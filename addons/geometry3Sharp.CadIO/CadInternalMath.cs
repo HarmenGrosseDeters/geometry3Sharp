@@ -75,27 +75,6 @@ namespace g3
     }
 
     /// <summary>
-    /// Fast collision-resistant comparer for packed 64-bit integer edge keys (compatible with netstandard2.0 and net48).
-    /// </summary>
-    internal sealed class CadEdgeKeyComparer : IEqualityComparer<long>
-    {
-        public static readonly CadEdgeKeyComparer Instance = new CadEdgeKeyComparer();
-
-        public bool Equals(long x, long y) => x == y;
-
-        public int GetHashCode(long key)
-        {
-            unchecked {
-                ulong z = (ulong)key;
-                z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9UL;
-                z = (z ^ (z >> 27)) * 0x94d049bb133111ebUL;
-                z = z ^ (z >> 31);
-                return (int)(z ^ (z >> 32));
-            }
-        }
-    }
-
-    /// <summary>
     /// Bit-exact 3D vertex coordinate key used for scale-invariant welding (normalizes -0.0 to +0.0).
     /// </summary>
     internal readonly struct CadVec3Key : IEquatable<CadVec3Key>
@@ -424,7 +403,36 @@ namespace g3
         }
 
         /// <summary>
+        /// Returns exact <c>2^exp</c> for normal IEEE-754 exponents in <c>[-1022, 1022]</c> (clamped).
+        /// </summary>
+        public static double Pow2(int exp)
+        {
+            if (exp > 1022) exp = 1022;
+            if (exp < -1022) exp = -1022;
+            return BitConverter.Int64BitsToDouble((long)(exp + 1023) << 52);
+        }
+
+        /// <summary>
+        /// Extracts the exact binary exponent <c>floor(log2(x))</c> of a finite positive double, including subnormals.
+        /// </summary>
+        public static int ExtractExp2(double x)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            if (biased != 0)
+                return biased - 1023;
+            long mant = bits & 0xFFFFFFFFFFFFFL;
+            int len = 0;
+            while (mant != 0) {
+                ++len;
+                mant >>= 1;
+            }
+            return len - 1075;
+        }
+
+        /// <summary>
         /// Builds a right-handed orthonormal frame (columns x, y, z) following IFC4 <c>IfcBuildAxes</c>.
+        /// Treats reference directions within <c>1e-12</c> rad of collinearity as parallel to avoid amplifying rounding noise.
         /// </summary>
         public static Matrix3d BuildIfcAxes(Vector3d axis, Vector3d refDirection)
         {
@@ -436,14 +444,118 @@ namespace g3
             if (r.x == 0.0 && r.y == 0.0 && r.z == 0.0)
                 r = (Math.Abs(z.x) < 0.9) ? Vector3d.AxisX : Vector3d.AxisY;
 
-            double proj = r.Dot(z);
-            Vector3d x = ScaleAndNormalize(r - proj * z);
-            if (x.x == 0.0 && x.y == 0.0 && x.z == 0.0) {
+            Vector3d perp = r - r.Dot(z) * z;
+            double perpLen = perp.Length;
+            Vector3d x;
+            if (!(perpLen >= 1e-12)) {
                 Vector3d fallback = (Math.Abs(z.x) < 0.9) ? Vector3d.AxisX : Vector3d.AxisY;
                 x = ScaleAndNormalize(fallback - fallback.Dot(z) * z);
+            } else {
+                x = ScaleAndNormalize(perp);
             }
             Vector3d y = ScaleAndNormalize(z.Cross(x));
             return new Matrix3d(x, y, z, false);
+        }
+
+        /// <summary>
+        /// Computes signed area of a 2D loop normalized as <c>signedMantissa * 2^exp2</c> with <c>1 &lt;= |signedMantissa| &lt; 2</c>,
+        /// avoiding overflow and underflow even at extreme scales such as <c>2^±540</c>.
+        /// </summary>
+        public static bool TryComputeScaledSignedArea2d(IReadOnlyList<Vector2d> pts, out double signedMantissa, out int exp2)
+        {
+            signedMantissa = 0.0;
+            exp2 = 0;
+            int n = pts.Count;
+            if (n < 3) return false;
+
+            double maxCoord = 0.0;
+            for (int i = 0; i < n; ++i) {
+                if (!IsFinite(pts[i])) return false;
+                double m = Math.Max(Math.Abs(pts[i].x), Math.Abs(pts[i].y));
+                if (m > maxCoord) maxCoord = m;
+            }
+            if (!(maxCoord > 0.0)) return false;
+
+            // Fast path: shift relative to pts[0] directly if all differences stay finite (keeps full precision at UTM).
+            Vector2d o = pts[0];
+            bool directOk = true;
+            double maxDiff = 0.0;
+            for (int i = 1; i < n; ++i) {
+                double dx = pts[i].x - o.x;
+                double dy = pts[i].y - o.y;
+                if (!MathUtil.IsFinite(dx) || !MathUtil.IsFinite(dy)) {
+                    directOk = false;
+                    break;
+                }
+                double m = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                if (m > maxDiff) maxDiff = m;
+            }
+
+            int scaleExp;
+            double sum = 0.0;
+            if (directOk) {
+                if (!(maxDiff > 0.0)) return false;
+                scaleExp = ExtractExp2(maxDiff);
+                double s;
+                if (scaleExp >= -1022 && scaleExp <= 1022) {
+                    s = Pow2(-scaleExp);
+                    for (int i = 1; i + 1 < n; ++i) {
+                        double x1 = (pts[i].x - o.x) * s;
+                        double y1 = (pts[i].y - o.y) * s;
+                        double x2 = (pts[i + 1].x - o.x) * s;
+                        double y2 = (pts[i + 1].y - o.y) * s;
+                        sum += x1 * y2 - y1 * x2;
+                    }
+                } else {
+                    // Subnormal or extreme differences: scale toward [1, 2) in two normal power-of-two steps.
+                    int s1 = scaleExp > 0 ? -512 : 512;
+                    int s2 = -scaleExp - s1;
+                    double f1 = Pow2(s1);
+                    double f2 = Pow2(s2);
+                    for (int i = 1; i + 1 < n; ++i) {
+                        double x1 = ((pts[i].x - o.x) * f1) * f2;
+                        double y1 = ((pts[i].y - o.y) * f1) * f2;
+                        double x2 = ((pts[i + 1].x - o.x) * f1) * f2;
+                        double y2 = ((pts[i + 1].y - o.y) * f1) * f2;
+                        sum += x1 * y2 - y1 * x2;
+                    }
+                }
+            } else {
+                // Differences overflowed (e.g. -1e308 to +1e308): pre-scale vertices into [-2, 2] before shifting.
+                scaleExp = ExtractExp2(maxCoord);
+                double s = Pow2(-scaleExp);
+                Vector2d os = new Vector2d(o.x * s, o.y * s);
+                for (int i = 1; i + 1 < n; ++i) {
+                    double x1 = pts[i].x * s - os.x;
+                    double y1 = pts[i].y * s - os.y;
+                    double x2 = pts[i + 1].x * s - os.x;
+                    double y2 = pts[i + 1].y * s - os.y;
+                    sum += x1 * y2 - y1 * x2;
+                }
+            }
+
+            if (!(sum != 0.0) || !MathUtil.IsFinite(sum))
+                return false;
+
+            double absSum = Math.Abs(sum);
+            int sumExp = ExtractExp2(absSum);
+            // Area = 0.5 * sum * 2^(2 * scaleExp).
+            exp2 = 2 * scaleExp - 1 + sumExp;
+            if (sumExp >= -1022 && sumExp <= 1022) {
+                signedMantissa = sum * Pow2(-sumExp);
+            } else {
+                int s1 = sumExp > 0 ? -512 : 512;
+                int s2 = -sumExp - s1;
+                signedMantissa = (sum * Pow2(s1)) * Pow2(s2);
+            }
+            return true;
+        }
+
+        /// <summary>Compares two normalized positive scaled area magnitudes <c>(absMantissa, exp2)</c>.</summary>
+        public static int CompareScaledArea((double mant, int exp) a, (double mant, int exp) b)
+        {
+            int cmpExp = a.exp.CompareTo(b.exp);
+            return cmpExp != 0 ? cmpExp : a.mant.CompareTo(b.mant);
         }
 
         /// <summary>
@@ -451,16 +563,13 @@ namespace g3
         /// </summary>
         public static double SignedArea2d(IReadOnlyList<Vector2d> pts)
         {
-            int n = pts.Count;
-            if (n < 3) return 0.0;
-            Vector2d o = pts[0];
-            double sum = 0.0;
-            for (int i = 1; i + 1 < n; ++i) {
-                Vector2d v1 = pts[i] - o;
-                Vector2d v2 = pts[i + 1] - o;
-                sum += v1.x * v2.y - v1.y * v2.x;
-            }
-            return 0.5 * sum;
+            if (!TryComputeScaledSignedArea2d(pts, out double m, out int e))
+                return 0.0;
+            if (e > 1023) return m > 0.0 ? double.PositiveInfinity : double.NegativeInfinity;
+            if (e < -1074) return 0.0;
+            if (e >= -1022 && e <= 1022) return m * Pow2(e);
+            int e1 = e > 0 ? 512 : -512;
+            return (m * Pow2(e1)) * Pow2(e - e1);
         }
 
         /// <summary>
@@ -629,6 +738,10 @@ namespace g3
             if (result.Status != Triangulation2Status.Success || result.Mesh == null) {
                 error = "Planar face triangulation returned " + result.Status +
                         (result.FailureDetail != null ? ": " + result.FailureDetail : ".");
+                return false;
+            }
+            if (result.Mesh.SteinerLimitReached) {
+                error = "Planar face triangulation hit Steiner limit.";
                 return false;
             }
 

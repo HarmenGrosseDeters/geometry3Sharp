@@ -77,7 +77,6 @@ namespace geometry3Sharp.CadIO.Tests
             string ifc = Header +
                 "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(10.,0.,0.),(10.,10.,0.),(0.,10.,0.),(3.,3.,0.),(3.,7.,0.),(7.,7.,0.),(7.,3.,0.)));\n" +
                 "#2=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),((5,6,7,8)));\n" +
-                "#3=IFCINDEXEDPOLYGONALFACE((1,2,3));\n" + // test plain face too on a shifted plane below
                 "#4=IFCCARTESIANPOINTLIST3D(((0.,0.,5.),(2.,0.,5.),(2.,2.,5.),(0.,2.,5.)));\n" +
                 "#5=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n" +
                 "#10=IFCPOLYGONALFACESET(#1,.F.,(#2),$);\n" +
@@ -89,7 +88,13 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(2, r.Model.Elements.Count);
 
             DMesh3 withVoid = r.Model.Elements[0].Mesh;
+            Assert.True(withVoid.CheckValidity(false, FailMode.ReturnOnly));
             Assert.True(withVoid.TriangleCount >= 8);
+            int boundaryEdges = 0;
+            foreach (int eid in withVoid.EdgeIndices()) {
+                if (withVoid.IsBoundaryEdge(eid)) ++boundaryEdges;
+            }
+            Assert.Equal(8, boundaryEdges);
             double area = 0.0;
             foreach (int tid in withVoid.TriangleIndices()) {
                 Index3i t = withVoid.GetTriangle(tid);
@@ -284,6 +289,120 @@ namespace geometry3Sharp.CadIO.Tests
                 Assert.True(Math.Abs(actualVol - expectedVol) <= expectedVol * relTol,
                     sim.Name + ": vol=" + actualVol + " expected=" + expectedVol);
             }
+        }
+
+        [Fact]
+        public void FacetedBrep_PickLargestAreaLoop_ExtremeScales_OuterBeatsInnerHole()
+        {
+            foreach (int exp in new[] { 540, -540 }) {
+                double s = Math.Pow(2.0, exp);
+                string s0 = MeshIOUtil.FormatDouble(0.0);
+                string s10 = MeshIOUtil.FormatDouble(10.0 * s);
+                string s3 = MeshIOUtil.FormatDouble(3.0 * s);
+                string s7 = MeshIOUtil.FormatDouble(7.0 * s);
+
+                // Inner hole listed BEFORE outer loop, both as plain IFCFACEBOUND (no IFCFACEOUTERBOUND).
+                string ifc = Header +
+                    "#1=IFCCARTESIANPOINT((" + s3 + "," + s3 + "," + s0 + "));\n" +
+                    "#2=IFCCARTESIANPOINT((" + s3 + "," + s7 + "," + s0 + "));\n" +
+                    "#3=IFCCARTESIANPOINT((" + s7 + "," + s7 + "," + s0 + "));\n" +
+                    "#4=IFCCARTESIANPOINT((" + s7 + "," + s3 + "," + s0 + "));\n" +
+                    "#5=IFCCARTESIANPOINT((" + s0 + "," + s0 + "," + s0 + "));\n" +
+                    "#6=IFCCARTESIANPOINT((" + s10 + "," + s0 + "," + s0 + "));\n" +
+                    "#7=IFCCARTESIANPOINT((" + s10 + "," + s10 + "," + s0 + "));\n" +
+                    "#8=IFCCARTESIANPOINT((" + s0 + "," + s10 + "," + s0 + "));\n" +
+                    "#10=IFCPOLYLOOP((#1,#2,#3,#4));\n" +
+                    "#11=IFCPOLYLOOP((#5,#6,#7,#8));\n" +
+                    "#12=IFCFACEBOUND(#10,.T.);\n" +
+                    "#13=IFCFACEBOUND(#11,.T.);\n" +
+                    "#14=IFCFACE((#12,#13));\n" +
+                    "#15=IFCCLOSEDSHELL((#14));\n" +
+                    "#16=IFCFACETEDBREP(#15);\n" +
+                    Footer;
+
+                IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+                Assert.True(r.Ok, "exp=" + exp + ": " + r.Error);
+                DMesh3 m = Assert.Single(r.Model.Elements).Mesh;
+                Assert.Equal(8, m.VertexCount);
+                Assert.True(m.TriangleCount >= 8, "exp=" + exp + ": expected outer minus hole triangulation, got " + m.TriangleCount);
+                int bnd = 0;
+                foreach (int eid in m.EdgeIndices()) {
+                    if (m.IsBoundaryEdge(eid)) ++bnd;
+                }
+                Assert.Equal(8, bnd);
+            }
+        }
+
+        [Fact]
+        public void Axis2Placement3D_CollinearAxisAndRefDir_ProducesOrthonormalFrame()
+        {
+            string ifc = Header +
+                "#1=IFCCARTESIANPOINT((0.,0.,0.));\n" +
+                "#2=IFCDIRECTION((1.,2.,3.));\n" +
+                "#3=IFCDIRECTION((3.,6.,9.));\n" +
+                "#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);\n" +
+                "#5=IFCLOCALPLACEMENT($,#4);\n" +
+                "#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n" +
+                "#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);\n" +
+                "#12=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#11));\n" +
+                "#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));\n" +
+                "#14=IFCWALL('g',$,'Collinear',$,$,#5,#13,$);\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            DMesh3 m = Assert.Single(r.Model.Elements).Mesh;
+            Vector3d ex = m.GetVertex(1) - m.GetVertex(0);
+            Vector3d ey = m.GetVertex(2) - m.GetVertex(0);
+            Assert.True(Math.Abs(ex.Length - 1.0) < 1e-12);
+            Assert.True(Math.Abs(ey.Length - 1.0) < 1e-12);
+            Assert.True(Math.Abs(ex.Dot(ey)) < 1e-12);
+            // Fallback for z=(1,2,3)/sqrt(14) uses AxisX projected orthogonal to z.
+            Vector3d z = new Vector3d(1, 2, 3).Normalized;
+            Assert.True(Math.Abs(ex.Dot(z)) < 1e-12);
+            Vector3d expectedEx = (Vector3d.AxisX - Vector3d.AxisX.Dot(z) * z).Normalized;
+            Assert.True((ex - expectedEx).Length < 1e-12);
+        }
+
+        [Fact]
+        public void PolygonalFaceSet_SkippedDegenerateFace_LeavesNoOrphanVertices()
+        {
+            string ifc = Header +
+                "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(2.,2.,0.),(0.,2.,0.),(10.,0.,0.),(11.,0.,0.),(12.,0.,0.)));\n" +
+                "#2=IFCINDEXEDPOLYGONALFACE((1,2,3,4));\n" +
+                "#4=IFCINDEXEDPOLYGONALFACE((5,6,7,6));\n" + // collinear quad -> fails TryTriangulatePlanarFace
+                "#10=IFCPOLYGONALFACESET(#1,.F.,(#2,#4),$);\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            Assert.NotEmpty(r.Warnings);
+            DMesh3 m = Assert.Single(r.Model.Elements).Mesh;
+            Assert.Equal(4, m.VertexCount);
+            Assert.Equal(2, m.TriangleCount);
+        }
+
+        [Fact]
+        public void MapConversion_MultipleEntities_DeterministicFirstWinsWithWarning_AndCtorValidatesScale()
+        {
+            string ifc = Header +
+                "#5=IFCMAPCONVERSION($,$,500.,600.,70.,3.,4.,1.0);\n" +
+                "#2=IFCMAPCONVERSION($,$,100.,200.,30.,3.,4.,1.0);\n" +
+                Footer;
+
+            IfcReadResult r = IfcPolygonalReader.ReadString(ifc);
+            Assert.True(r.Ok, r.Error);
+            Assert.NotNull(r.Model.MapConversion);
+            Assert.Equal(new Vector3d(100.0, 200.0, 30.0), r.Model.MapConversion.OriginOffset);
+            Assert.Contains(r.Warnings, w => w.Contains("Multiple IFCMAPCONVERSION"));
+
+            // Non-unit direction (3,4) -> (cos, sin) = (0.6, 0.8)
+            Vector3d mapped = r.Model.MapConversion.ToMap(new Vector3d(10, 0, 5));
+            Assert.True((mapped - new Vector3d(106.0, 208.0, 35.0)).Length < 1e-12);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => new IfcMapConversion("EPSG:25832", 0, 0, 0, 1, 0, 0.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new IfcMapConversion("EPSG:25832", 0, 0, 0, 1, 0, -2.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new IfcMapConversion("EPSG:25832", 0, 0, 0, 1, 0, double.NaN));
         }
     }
 }

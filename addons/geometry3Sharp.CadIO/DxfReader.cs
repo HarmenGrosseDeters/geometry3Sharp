@@ -125,6 +125,9 @@ namespace g3
             if (byteCount > opts.MaxFileBytes)
                 return DxfReadResult.Fail(DxfStatus.LimitExceeded, "DXF input exceeds MaxFileBytes (" + opts.MaxFileBytes + ").");
 
+            if (dxfText.Length > 0 && dxfText[0] == '\uFEFF')
+                dxfText = dxfText.Substring(1);
+
             if (dxfText.StartsWith("AutoCAD Binary DXF\r\n\x1a", StringComparison.Ordinal))
                 return DxfReadResult.Fail(DxfStatus.BinaryDxfUnsupported, "Binary DXF files are not supported.");
 
@@ -454,6 +457,8 @@ namespace g3
                         case 6: lineType = value.Trim(); break;
                         case 62:
                             int raw = ParseInt(value);
+                            if (raw == int.MinValue)
+                                throw Abort(DxfStatus.InvalidFormat, "Invalid DXF layer color index (int.MinValue) at line " + lineNumber + ".");
                             if (raw < 0) { isOff = true; color = -raw; }
                             else { isOff = false; color = raw; }
                             break;
@@ -720,6 +725,7 @@ namespace g3
                 }
 
                 bool closedSeq = false;
+                int seenVertices = 0;
                 while (TryReadPair(out int code, out string value)) {
                     if (code != 0)
                         continue;
@@ -732,7 +738,7 @@ namespace g3
                     if (!string.Equals(tag, "VERTEX", StringComparison.OrdinalIgnoreCase))
                         throw Abort(DxfStatus.InvalidFormat, "Expected VERTEX or SEQEND inside POLYLINE, got '" + tag + "' at line " + lineNumber + ".");
 
-                    if (poly.Vertices.Count >= options.MaxVerticesPerEntity)
+                    if (++seenVertices > options.MaxVerticesPerEntity)
                         throw Abort(DxfStatus.LimitExceeded, "POLYLINE exceeds MaxVerticesPerEntity (" + options.MaxVerticesPerEntity + ").");
 
                     Vector3d v = new Vector3d(0.0, 0.0, poly.Elevation);

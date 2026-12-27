@@ -188,8 +188,19 @@ namespace g3
             {
                 Linear = linear;
                 Translation = translation;
-                double det = linear.Row0.Dot(linear.Row1.Cross(linear.Row2));
-                FlipsOrientation = det < 0.0;
+                double maxAbs = 0.0;
+                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row0.x), Math.Max(Math.Abs(linear.Row0.y), Math.Abs(linear.Row0.z))));
+                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row1.x), Math.Max(Math.Abs(linear.Row1.y), Math.Abs(linear.Row1.z))));
+                maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(linear.Row2.x), Math.Max(Math.Abs(linear.Row2.y), Math.Abs(linear.Row2.z))));
+                if (maxAbs > 0.0 && CadInternalMath.IsFinite(maxAbs)) {
+                    double s = CadInternalMath.Pow2Inv(maxAbs);
+                    Vector3d r0 = linear.Row0 * s;
+                    Vector3d r1 = linear.Row1 * s;
+                    Vector3d r2 = linear.Row2 * s;
+                    FlipsOrientation = r0.Dot(r1.Cross(r2)) < 0.0;
+                } else {
+                    FlipsOrientation = false;
+                }
             }
 
             public Vector3d Apply(Vector3d p) => Linear * p + Translation;
@@ -215,12 +226,14 @@ namespace g3
             private readonly DMesh3 mesh = new DMesh3(false, false, false, false);
             private readonly Dictionary<CadVec3Key, int> vertexWeld = new Dictionary<CadVec3Key, int>();
             private readonly HashSet<string> activeBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            private readonly HashSet<string> emptyAnchorBlocks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             private readonly List<string> warnings = new List<string>();
             private readonly double maxAngleStepRad;
             private readonly int maxSegmentsPerCurve;
             private readonly int splineSamplesPerSpan;
             private Vector3d originOffset;
             private int expandedEntities;
+            private int anchorVisits;
 
             public Converter(DxfDocument doc, DxfConvertOptions options, CancellationToken cancellationToken)
             {
@@ -241,7 +254,7 @@ namespace g3
                 try {
                     if (options.AutoOriginOffset &&
                         originOffset.x == 0.0 && originOffset.y == 0.0 && originOffset.z == 0.0) {
-                        Vector3d? anchor = FindFirstAnchor(doc.Entities, Matrix3d.Identity, Vector3d.Zero, 0);
+                        Vector3d? anchor = FindFirstAnchor(doc.Entities, Matrix3d.Identity, Vector3d.Zero, 0, out _, out _);
                         if (anchor.HasValue && CadInternalMath.IsFinite(anchor.Value)) {
                             Vector3d a = anchor.Value;
                             originOffset = new Vector3d(Math.Round(a.x), Math.Round(a.y), Math.Round(a.z));
@@ -258,12 +271,57 @@ namespace g3
                 }
             }
 
-            private Vector3d? FindFirstAnchor(List<DxfEntity> entities, Matrix3d lin, Vector3d trans, int depth)
+            private Vector3d? FindFirstAnchor(List<DxfEntity> entities, Matrix3d lin, Vector3d trans, int depth, out bool hitLimit, out bool sawCycle)
             {
-                if (depth > options.MaxBlockNestingDepth) return null;
+                hitLimit = false;
+                sawCycle = false;
+                if (depth > options.MaxBlockNestingDepth) {
+                    hitLimit = true;
+                    return null;
+                }
+                int maxVisits = Math.Max(1, options.MaxExpandedEntities);
                 for (int i = 0; i < entities.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (++anchorVisits > maxVisits) {
+                        hitLimit = true;
+                        return null;
+                    }
                     DxfEntity e = entities[i];
                     if (e == null) continue;
+                    if (e is DxfInsert ins) {
+                        if (emptyAnchorBlocks.Contains(ins.BlockName))
+                            continue;
+                        if (activeBlocks.Contains(ins.BlockName)) {
+                            sawCycle = true;
+                            continue;
+                        }
+                        if (!doc.Blocks.TryGetValue(ins.BlockName, out DxfBlock? blk))
+                            continue;
+                        if (depth >= options.MaxBlockNestingDepth) {
+                            hitLimit = true;
+                            continue;
+                        }
+                        activeBlocks.Add(ins.BlockName);
+                        bool childHitLimit;
+                        bool childSawCycle;
+                        Vector3d? found;
+                        try {
+                            Affine3d child = ComposeInsertTransform(new Affine3d(lin, trans), ins, blk, 0, 0);
+                            found = FindFirstAnchor(blk.Entities, child.Linear, child.Translation, depth + 1, out childHitLimit, out childSawCycle);
+                        } finally {
+                            activeBlocks.Remove(ins.BlockName);
+                        }
+                        if (found.HasValue) return found;
+                        if (childHitLimit) hitLimit = true;
+                        if (childSawCycle) sawCycle = true;
+                        if (!childHitLimit && !childSawCycle)
+                            emptyAnchorBlocks.Add(ins.BlockName);
+                        continue;
+                    }
+
+                    if (!MatchesLayer(e.Layer))
+                        continue;
+
                     switch (e) {
                         case DxfLine line:
                             return lin * line.Start + trans;
@@ -292,18 +350,6 @@ namespace g3
                             return lin * face.V0 + trans;
                         case DxfSolid solid:
                             return lin * (CadInternalMath.DxfArbitraryAxisBasis(solid.Extrusion) * solid.V0) + trans;
-                        case DxfInsert ins when doc.Blocks.TryGetValue(ins.BlockName, out DxfBlock? blk): {
-                            if (activeBlocks.Contains(ins.BlockName)) return null;
-                            activeBlocks.Add(ins.BlockName);
-                            try {
-                                Affine3d child = ComposeInsertTransform(new Affine3d(lin, trans), ins, blk, 0, 0);
-                                Vector3d? found = FindFirstAnchor(blk.Entities, child.Linear, child.Translation, depth + 1);
-                                if (found.HasValue) return found;
-                            } finally {
-                                activeBlocks.Remove(ins.BlockName);
-                            }
-                            break;
-                        }
                     }
                 }
                 return null;
@@ -614,18 +660,22 @@ namespace g3
                 Vector3d normal = CadInternalMath.ScaleAndNormalize(ellipse.Extrusion);
                 if (normal.x == 0.0 && normal.y == 0.0 && normal.z == 0.0)
                     normal = Vector3d.AxisZ;
-                Vector3d bDir = CadInternalMath.ScaleAndNormalize(normal.Cross(aDir));
-                if (bDir.x == 0.0 && bDir.y == 0.0 && bDir.z == 0.0) {
-                    AddWarning("Skipped ELLIPSE whose major axis is parallel to extrusion.");
+                Vector3d cross = normal.Cross(aDir);
+                if (!(cross.Length >= 1e-12)) {
+                    AddWarning("Skipped ELLIPSE whose major axis is collinear with extrusion.");
                     return;
                 }
+                Vector3d bDir = CadInternalMath.ScaleAndNormalize(cross);
                 double bLen = aLen * ellipse.MinorToMajorRatio;
 
                 double start = ellipse.StartParameter;
                 double end = ellipse.EndParameter;
-                double sweep = end - start;
+                if (!CadInternalMath.IsFinite(start) || !CadInternalMath.IsFinite(end)) {
+                    AddWarning("Skipped ELLIPSE with non-finite parameter range.");
+                    return;
+                }
+                double sweep = (end - start) % MathUtil.TwoPI;
                 if (sweep <= 0.0) sweep += MathUtil.TwoPI;
-                if (sweep > MathUtil.TwoPI) sweep = MathUtil.TwoPI;
                 bool isClosed = Math.Abs(sweep - MathUtil.TwoPI) <= 1e-9;
 
                 double rMax = Math.Max(aLen, bLen);
@@ -680,8 +730,8 @@ namespace g3
                     return;
                 }
 
-                for (int i = 1; i < spline.Knots.Count; ++i) {
-                    if (!CadInternalMath.IsFinite(spline.Knots[i]) || spline.Knots[i] < spline.Knots[i - 1]) {
+                for (int i = 0; i < spline.Knots.Count; ++i) {
+                    if (!CadInternalMath.IsFinite(spline.Knots[i]) || (i > 0 && spline.Knots[i] < spline.Knots[i - 1])) {
                         AddWarning("Skipped SPLINE with non-monotonic or non-finite knot vector.");
                         return;
                     }
@@ -692,6 +742,13 @@ namespace g3
                     if (spline.Weights.Count != cpCount) {
                         AddWarning("Skipped SPLINE with mismatched weight and control-point counts.");
                         return;
+                    }
+                    for (int i = 0; i < spline.Weights.Count; ++i) {
+                        double w = spline.Weights[i];
+                        if (!CadInternalMath.IsFinite(w) || !(w > 0.0)) {
+                            AddWarning("Skipped SPLINE with non-positive or non-finite weight.");
+                            return;
+                        }
                     }
                     weights = spline.Weights;
                 }
@@ -710,7 +767,7 @@ namespace g3
                     for (int s = 0; s < steps; ++s) {
                         double u = u0 + (u1 - u0) * ((double)s / steps);
                         if (!TryEvalNurbs(n, p, u, spline.Knots, spline.ControlPoints, weights, basis, left, right, out Vector3d pt)) {
-                            AddWarning("SPLINE evaluation encountered zero homogeneous weight.");
+                            AddWarning("SPLINE evaluation encountered zero or non-finite homogeneous weight.");
                             return;
                         }
                         sampled.Add(xform.Apply(pt));
@@ -738,11 +795,19 @@ namespace g3
                 for (int i = 0; i < pts.Count; ++i)
                     ValidateFinite(pts[i], "SPLINE point");
 
-                var pts3 = new Vector3d[pts.Count];
-                var pts2 = new Vector2d[pts.Count];
+                bool appendClose = isClosed && pts.Count >= 2 &&
+                    (pts[pts.Count - 1].x != pts[0].x || pts[pts.Count - 1].y != pts[0].y || pts[pts.Count - 1].z != pts[0].z);
+                int outCount = appendClose ? pts.Count + 1 : pts.Count;
+
+                var pts3 = new Vector3d[outCount];
+                var pts2 = new Vector2d[outCount];
                 for (int i = 0; i < pts.Count; ++i) {
                     pts3[i] = pts[i];
                     pts2[i] = pts[i].xy;
+                }
+                if (appendClose) {
+                    pts3[outCount - 1] = pts3[0];
+                    pts2[outCount - 1] = pts2[0];
                 }
                 polyLines3d.Add(new PolyLine3d(pts3));
                 polyLines2d.Add(new PolyLine2d(pts2));
@@ -756,7 +821,13 @@ namespace g3
 
             private static int FindSpan(int n, int p, double u, List<double> knots)
             {
-                if (u >= knots[n + 1]) return n;
+                if (u >= knots[n + 1] || knots[p] == knots[n + 1]) {
+                    // For trailing knot multiplicity > p + 1, return the last valid non-degenerate span index <= n.
+                    int last = n;
+                    while (last > p && knots[last] >= knots[n + 1])
+                        --last;
+                    return last;
+                }
                 if (u <= knots[p]) return p;
                 int low = p;
                 int high = n + 1;
@@ -764,10 +835,13 @@ namespace g3
                 while (u < knots[mid] || u >= knots[mid + 1]) {
                     if (u < knots[mid]) high = mid;
                     else low = mid;
+                    if (low >= high) break;
                     int nextMid = (low + high) / 2;
                     if (nextMid == mid) break;
                     mid = nextMid;
                 }
+                if (mid < p) return p;
+                if (mid > n) return n;
                 return mid;
             }
 
@@ -798,18 +872,32 @@ namespace g3
                     basis[j] = saved;
                 }
 
+                double wScale = 1.0;
+                if (weights != null) {
+                    double maxW = 0.0;
+                    for (int j = 0; j <= p; ++j) {
+                        double w = weights[span - p + j];
+                        if (w > maxW) maxW = w;
+                    }
+                    if (!(maxW > 0.0) || !CadInternalMath.IsFinite(maxW)) {
+                        result = Vector3d.Zero;
+                        return false;
+                    }
+                    wScale = CadInternalMath.Pow2Inv(maxW);
+                }
+
                 double x = 0.0, y = 0.0, z = 0.0, wSum = 0.0;
                 for (int j = 0; j <= p; ++j) {
                     int idx = span - p + j;
                     Vector3d cp = controlPoints[idx];
-                    double w = (weights != null) ? weights[idx] : 1.0;
+                    double w = (weights != null) ? (weights[idx] * wScale) : 1.0;
                     double nw = basis[j] * w;
                     x += nw * cp.x;
                     y += nw * cp.y;
                     z += nw * cp.z;
                     wSum += nw;
                 }
-                if (wSum == 0.0 || !CadInternalMath.IsFinite(wSum)) {
+                if (!(wSum > 0.0) || !CadInternalMath.IsFinite(wSum)) {
                     result = Vector3d.Zero;
                     return false;
                 }
@@ -916,32 +1004,91 @@ namespace g3
 
                 double dx = p1.x - p0.x;
                 double dy = p1.y - p0.y;
-                double chord = Math.Sqrt(dx * dx + dy * dy);
-                if (!(chord > 0.0) || !CadInternalMath.IsFinite(chord))
+                if (dx == 0.0 && dy == 0.0)
                     return;
-
-                double absBulge = Math.Abs(bulge);
-                double theta = 4.0 * Math.Atan(bulge);
-                double radius = 0.25 * chord * (absBulge + 1.0 / absBulge);
-                if (!(radius > 0.0) || !CadInternalMath.IsFinite(radius)) {
+                if (!CadInternalMath.IsFinite(dx) || !CadInternalMath.IsFinite(dy)) {
                     dest.Add(p1);
                     return;
                 }
 
-                double h = 0.25 * chord * (1.0 / bulge - bulge);
-                double mx = 0.5 * (p0.x + p1.x);
-                double my = 0.5 * (p0.y + p1.y);
-                double perpX = -dy / chord;
-                double perpY = dx / chord;
-                double cx = mx + h * perpX;
-                double cy = my + h * perpY;
-
-                double startAngle = Math.Atan2(p0.y - cy, p0.x - cx);
-                int segs = ComputeArcSegments(radius, Math.Abs(theta));
-                for (int i = 1; i < segs; ++i) {
-                    double angle = startAngle + theta * ((double)i / segs);
-                    dest.Add(new Vector2d(cx + radius * Math.Cos(angle), cy + radius * Math.Sin(angle)));
+                double maxD = Math.Max(Math.Abs(dx), Math.Abs(dy));
+                int dExp = CadInternalMath.ExtractExp2(maxD);
+                double sdx, sdy;
+                if (dExp >= -1022 && dExp <= 1022) {
+                    double ds = CadInternalMath.Pow2(-dExp);
+                    sdx = dx * ds;
+                    sdy = dy * ds;
+                } else {
+                    int s1 = dExp > 0 ? -512 : 512;
+                    int s2 = -dExp - s1;
+                    double f1 = CadInternalMath.Pow2(s1);
+                    double f2 = CadInternalMath.Pow2(s2);
+                    sdx = (dx * f1) * f2;
+                    sdy = (dy * f1) * f2;
                 }
+
+                double sChord = Math.Sqrt(sdx * sdx + sdy * sdy);
+                if (!(sChord > 0.0) || !CadInternalMath.IsFinite(sChord)) {
+                    dest.Add(p1);
+                    return;
+                }
+
+                double absBulge = Math.Abs(bulge);
+                double theta = 4.0 * Math.Atan(bulge);
+                double factor = absBulge + 1.0 / absBulge;
+                double rScaled = 0.25 * sChord * factor;
+                if (!(rScaled > 0.0) || !CadInternalMath.IsFinite(rScaled)) {
+                    dest.Add(p1);
+                    return;
+                }
+
+                // True world radius used only for ChordTolerance; huge radii may stay safe via scaled fallback.
+                double radius = (dExp >= -1022 && dExp <= 1022)
+                    ? rScaled * CadInternalMath.Pow2(dExp)
+                    : (rScaled * CadInternalMath.Pow2(dExp > 0 ? 512 : -512)) * CadInternalMath.Pow2(dExp - (dExp > 0 ? 512 : -512));
+
+                // Center offset relative to p0 in scaled units avoids cancellation at 2^+-540 and huge |bulge|.
+                double perpX = -sdy / sChord;
+                double perpY = sdx / sChord;
+                double sh = 0.25 * sChord * (1.0 / bulge - bulge);
+                double vx = 0.5 * sdx + sh * perpX;
+                double vy = 0.5 * sdy + sh * perpY;
+                if (!CadInternalMath.IsFinite(vx) || !CadInternalMath.IsFinite(vy)) {
+                    dest.Add(p1);
+                    return;
+                }
+
+                // For extreme |bulge| where radius >> chord, evaluate chord points cleanly without losing precision.
+                if (absBulge > 1e8 && !CadInternalMath.IsFinite(radius)) {
+                    dest.Add(p1);
+                    return;
+                }
+
+                int segs = ComputeArcSegments(CadInternalMath.IsFinite(radius) ? radius : 0.0, Math.Abs(theta));
+                var arcPts = new Vector2d[Math.Max(0, segs - 1)];
+                double invScale1 = (dExp >= -1022 && dExp <= 1022) ? CadInternalMath.Pow2(dExp) : CadInternalMath.Pow2(dExp > 0 ? 512 : -512);
+                double invScale2 = (dExp >= -1022 && dExp <= 1022) ? 1.0 : CadInternalMath.Pow2(dExp - (dExp > 0 ? 512 : -512));
+                bool useTwoStep = !(dExp >= -1022 && dExp <= 1022);
+
+                for (int i = 1; i < segs; ++i) {
+                    double phi = theta * ((double)i / segs);
+                    double sinHalf = Math.Sin(0.5 * phi);
+                    double oneMinusCos = 2.0 * sinHalf * sinHalf;
+                    double sinPhi = Math.Sin(phi);
+                    // P(phi) = p0 + (I - R(phi)) * (center - p0).
+                    double sdpX = oneMinusCos * vx + sinPhi * vy;
+                    double sdpY = -sinPhi * vx + oneMinusCos * vy;
+                    double dpX = useTwoStep ? (sdpX * invScale1) * invScale2 : sdpX * invScale1;
+                    double dpY = useTwoStep ? (sdpY * invScale1) * invScale2 : sdpY * invScale1;
+                    Vector2d pt = new Vector2d(p0.x + dpX, p0.y + dpY);
+                    if (!CadInternalMath.IsFinite(pt)) {
+                        dest.Add(p1);
+                        return;
+                    }
+                    arcPts[i - 1] = pt;
+                }
+                for (int i = 0; i < arcPts.Length; ++i)
+                    dest.Add(arcPts[i]);
                 dest.Add(p1);
             }
 
@@ -968,7 +1115,8 @@ namespace g3
             private List<GeneralPolygon2d> BuildNestedPolygons(List<List<Vector2d>> rawLoops)
             {
                 var cleaned = new List<List<Vector2d>>(rawLoops.Count);
-                var areas = new List<double>(rawLoops.Count);
+                var areas = new List<(double mant, int exp)>(rawLoops.Count);
+                var isClockwise = new List<bool>(rawLoops.Count);
                 var bounds = new List<AxisAlignedBox2d>(rawLoops.Count);
 
                 for (int i = 0; i < rawLoops.Count; ++i) {
@@ -984,8 +1132,7 @@ namespace g3
                     if (dst.Count < 3)
                         continue;
 
-                    double signedArea = CadInternalMath.SignedArea2d(dst);
-                    if (!(Math.Abs(signedArea) > 0.0)) {
+                    if (!CadInternalMath.TryComputeScaledSignedArea2d(dst, out double signedMant, out int areaExp)) {
                         AddWarning("Skipped zero-area closed DXF loop during polygon nesting.");
                         continue;
                     }
@@ -995,7 +1142,8 @@ namespace g3
                         box.Contain(dst[k]);
 
                     cleaned.Add(dst);
-                    areas.Add(Math.Abs(signedArea));
+                    areas.Add((Math.Abs(signedMant), areaExp));
+                    isClockwise.Add(signedMant < 0.0);
                     bounds.Add(box);
                 }
 
@@ -1006,7 +1154,7 @@ namespace g3
                 var order = new int[m];
                 for (int i = 0; i < m; ++i) order[i] = i;
                 Array.Sort(order, (a, b) => {
-                    int cmp = areas[b].CompareTo(areas[a]);
+                    int cmp = CadInternalMath.CompareScaledArea(areas[b], areas[a]);
                     return cmp != 0 ? cmp : a.CompareTo(b);
                 });
 
@@ -1020,8 +1168,11 @@ namespace g3
                     // Walk already-placed loops from smallest enclosing area up to find immediate parent.
                     for (int oj = oi - 1; oj >= 0; --oj) {
                         int cand = order[oj];
-                        if (!(areas[cand] > areas[idx])) continue;
-                        if (!bounds[cand].Contains(bounds[idx])) continue;
+                        if (CadInternalMath.CompareScaledArea(areas[cand], areas[idx]) <= 0) continue;
+                        // Non-strict inclusive AABB check allows holes touching the outer bounding box (e.g. inscribed diamond).
+                        if (bounds[cand].Min.x > bounds[idx].Min.x || bounds[cand].Max.x < bounds[idx].Max.x ||
+                            bounds[cand].Min.y > bounds[idx].Min.y || bounds[cand].Max.y < bounds[idx].Max.y)
+                            continue;
                         if (IsLoopInsideLoop(cleaned[idx], cleaned[cand])) {
                             parent[idx] = cand;
                             depth[idx] = depth[cand] + 1;
@@ -1036,7 +1187,7 @@ namespace g3
                     int idx = order[oi];
                     if ((depth[idx] & 1) == 0) {
                         var poly = new Polygon2d(cleaned[idx]);
-                        if (poly.IsClockwise) poly.Reverse();
+                        if (isClockwise[idx]) poly.Reverse();
                         var gp = new GeneralPolygon2d(poly);
                         outerMap[idx] = gp;
                         result.Add(gp);
@@ -1048,8 +1199,9 @@ namespace g3
                         int pIdx = parent[idx];
                         if (pIdx >= 0 && outerMap.TryGetValue(pIdx, out GeneralPolygon2d? owner)) {
                             var hole = new Polygon2d(cleaned[idx]);
-                            if (!hole.IsClockwise) hole.Reverse();
-                            owner.AddHole(hole, bCheckContainment: false, bCheckOrientation: true);
+                            if (!isClockwise[idx]) hole.Reverse();
+                            // bCheckOrientation:false avoids unscaled Polygon2d.IsClockwise overflow/underflow at 2^+-540.
+                            owner.AddHole(hole, bCheckContainment: false, bCheckOrientation: false);
                         }
                     }
                 }
@@ -1058,13 +1210,52 @@ namespace g3
 
             private static bool IsLoopInsideLoop(List<Vector2d> inner, List<Vector2d> outer)
             {
-                // Shift relative to outer[0] if coordinates approach ExactPredicates' overflow bound (1e70).
-                bool shift = NeedsShift(outer) || NeedsShift(inner);
-                Vector2d origin = shift ? outer[0] : Vector2d.Zero;
-                IReadOnlyList<Vector2d> outerPts = shift ? ShiftLoop(outer, origin) : outer;
+                const double limit = 1e60;
+                double maxCoord = 0.0;
+                for (int i = 0; i < outer.Count; ++i)
+                    maxCoord = Math.Max(maxCoord, Math.Max(Math.Abs(outer[i].x), Math.Abs(outer[i].y)));
+                for (int i = 0; i < inner.Count; ++i)
+                    maxCoord = Math.Max(maxCoord, Math.Max(Math.Abs(inner[i].x), Math.Abs(inner[i].y)));
+
+                bool shift = maxCoord > limit;
+                Vector2d origin = outer[0];
+                double scale = 1.0;
+                bool useShiftOnly = shift;
+                if (shift) {
+                    for (int i = 0; i < outer.Count; ++i) {
+                        Vector2d d = outer[i] - origin;
+                        if (!CadInternalMath.IsFinite(d) || Math.Abs(d.x) > limit || Math.Abs(d.y) > limit) {
+                            useShiftOnly = false;
+                            break;
+                        }
+                    }
+                    if (useShiftOnly) {
+                        for (int i = 0; i < inner.Count; ++i) {
+                            Vector2d d = inner[i] - origin;
+                            if (!CadInternalMath.IsFinite(d) || Math.Abs(d.x) > limit || Math.Abs(d.y) > limit) {
+                                useShiftOnly = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (!useShiftOnly)
+                        scale = CadInternalMath.Pow2Inv(maxCoord);
+                }
+
+                IReadOnlyList<Vector2d> outerPts;
+                if (!shift) {
+                    outerPts = outer;
+                } else {
+                    var shifted = new List<Vector2d>(outer.Count);
+                    for (int i = 0; i < outer.Count; ++i)
+                        shifted.Add(useShiftOnly ? (outer[i] - origin) : new Vector2d(outer[i].x * scale, outer[i].y * scale));
+                    outerPts = shifted;
+                }
 
                 for (int i = 0; i < inner.Count; ++i) {
-                    Vector2d p = shift ? (inner[i] - origin) : inner[i];
+                    Vector2d p = !shift ? inner[i]
+                        : useShiftOnly ? (inner[i] - origin)
+                        : new Vector2d(inner[i].x * scale, inner[i].y * scale);
                     int verdict = CadInternalMath.ExactPointInPolygon2d(p, outerPts);
                     if (verdict != 0)
                         return verdict > 0;
@@ -1072,31 +1263,23 @@ namespace g3
                 for (int i = 0; i < inner.Count; ++i) {
                     Vector2d a = inner[i];
                     Vector2d b = inner[(i + 1) % inner.Count];
-                    Vector2d mid = new Vector2d(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
-                    Vector2d p = shift ? (mid - origin) : mid;
+                    Vector2d p;
+                    if (!shift) {
+                        p = new Vector2d(0.5 * a.x + 0.5 * b.x, 0.5 * a.y + 0.5 * b.y);
+                    } else if (useShiftOnly) {
+                        Vector2d sa = a - origin;
+                        Vector2d sb = b - origin;
+                        p = new Vector2d(0.5 * sa.x + 0.5 * sb.x, 0.5 * sa.y + 0.5 * sb.y);
+                    } else {
+                        Vector2d sa = new Vector2d(a.x * scale, a.y * scale);
+                        Vector2d sb = new Vector2d(b.x * scale, b.y * scale);
+                        p = new Vector2d(0.5 * sa.x + 0.5 * sb.x, 0.5 * sa.y + 0.5 * sb.y);
+                    }
                     int verdict = CadInternalMath.ExactPointInPolygon2d(p, outerPts);
                     if (verdict != 0)
                         return verdict > 0;
                 }
                 return false;
-            }
-
-            private static bool NeedsShift(List<Vector2d> loop)
-            {
-                const double limit = 1e60;
-                for (int i = 0; i < loop.Count; ++i) {
-                    if (Math.Abs(loop[i].x) > limit || Math.Abs(loop[i].y) > limit)
-                        return true;
-                }
-                return false;
-            }
-
-            private static List<Vector2d> ShiftLoop(List<Vector2d> loop, Vector2d origin)
-            {
-                var shifted = new List<Vector2d>(loop.Count);
-                for (int i = 0; i < loop.Count; ++i)
-                    shifted.Add(loop[i] - origin);
-                return shifted;
             }
 
             private static void ValidateFinite(Vector3d p, string label)

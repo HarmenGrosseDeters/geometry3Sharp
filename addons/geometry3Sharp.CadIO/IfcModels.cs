@@ -105,6 +105,9 @@ namespace g3
             double xAxisOrdinate,
             double scale)
         {
+            if (!(scale > 0.0) || !CadInternalMath.IsFinite(scale))
+                throw new ArgumentOutOfRangeException(nameof(scale), "Scale must be finite and greater than zero.");
+
             TargetCrsName = targetCrsName;
             Eastings = eastings;
             Northings = northings;

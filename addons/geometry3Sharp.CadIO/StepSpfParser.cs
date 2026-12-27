@@ -312,7 +312,8 @@ namespace g3
 
                 string typeName = rhs.Text.ToUpperInvariant();
                 bool keepAlways = RetainedTypes.Contains(typeName);
-                List<StepValue>? args = ParseArgList(depth: 0, keepValues: true);
+                bool keepValues = keepAlways || IsLikelyProductType(typeName);
+                List<StepValue>? args = ParseArgList(depth: 0, keepValues: keepValues);
                 Expect(TokenKind.Semicolon, ";");
 
                 if (args != null && (keepAlways || LooksLikeIfcProduct(args))) {
@@ -320,6 +321,36 @@ namespace g3
                 }
             }
         }
+
+        private static bool IsLikelyProductType(string typeName)
+        {
+            if (typeName.Length < 4 || !typeName.StartsWith("IFC", StringComparison.Ordinal))
+                return false;
+            return ProductTypes.Contains(typeName);
+        }
+
+        private static readonly HashSet<string> ProductTypes = new HashSet<string>(StringComparer.Ordinal) {
+            "IFCWALL", "IFCWALLSTANDARDCASE", "IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE",
+            "IFCBEAM", "IFCBEAMSTANDARDCASE", "IFCCOLUMN", "IFCCOLUMNSTANDARDCASE",
+            "IFCDOOR", "IFCDOORSTANDARDCASE", "IFCWINDOW", "IFCWINDOWSTANDARDCASE",
+            "IFCROOF", "IFCSTAIR", "IFCSTAIRFLIGHT", "IFCFOOTING", "IFCPILE",
+            "IFCPLATE", "IFCPLATESTANDARDCASE", "IFCMEMBER", "IFCMEMBERSTANDARDCASE",
+            "IFCRAILING", "IFCRAMP", "IFCRAMPFLIGHT", "IFCCURTAINWALL", "IFCCOVERING",
+            "IFCBUILDINGELEMENTPROXY", "IFCELEMENTASSEMBLY", "IFCFURNISHINGELEMENT", "IFCFURNITURE",
+            "IFCFLOWSEGMENT", "IFCFLOWTERMINAL", "IFCFLOWFITTING", "IFCFLOWCONTROLLER",
+            "IFCFLOWSTORAGEDEVICE", "IFCFLOWMOVINGDEVICE", "IFCFLOWTREATMENTDEVICE",
+            "IFCPIPEFITTING", "IFCPIPESEGMENT", "IFCDUCTFITTING", "IFCDUCTSEGMENT",
+            "IFCCABLECARRIERFITTING", "IFCCABLECARRIERSEGMENT", "IFCCABLEFITTING", "IFCCABLESEGMENT",
+            "IFCSPACE", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCCIVILELEMENT",
+            "IFCPROXY", "IFCGEOGRAPHICELEMENT", "IFCSHADINGDEVICE", "IFCTRANSPORTELEMENT",
+            "IFCDISCRETEACCESSORY", "IFCMECHANICALFASTENER", "IFCOPENINGELEMENT", "IFCFASTENER",
+            "IFCCHIMNEY", "IFCREINFORCINGBAR", "IFCREINFORCINGMESH", "IFCTENDON",
+            "IFCPROJECTIONELEMENT", "IFCVIRTUALELEMENT", "IFCANNOTATION", "IFCSURFACEFEATURE",
+            "IFCBRIDGE", "IFCBRIDGEPART", "IFCROAD", "IFCROADPART", "IFCRAILWAY",
+            "IFCFACILITY", "IFCFACILITYPART", "IFCSTRUCTURALCURVEMEMBER", "IFCSTRUCTURALSURFACEMEMBER",
+            "IFCEQUIPMENTELEMENT", "IFCDISTRIBUTIONELEMENT", "IFCDISTRIBUTIONCONTROLELEMENT",
+            "IFCSENSOR", "IFCACTUATOR", "IFCALARM", "IFCSOLARDEVICE", "IFCLIGHTFIXTURE"
+        };
 
         private static bool LooksLikeIfcProduct(List<StepValue> args)
         {
@@ -443,10 +474,16 @@ namespace g3
 
         private static bool IsNonFiniteWord(string word, out double value)
         {
-            if (string.Equals(word, "NAN", StringComparison.OrdinalIgnoreCase)) { value = double.NaN; return true; }
-            if (string.Equals(word, "INF", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(word, "INFINITY", StringComparison.OrdinalIgnoreCase)) {
-                value = double.PositiveInfinity;
+            bool neg = false;
+            string body = word;
+            if (word.Length > 0 && (word[0] == '+' || word[0] == '-')) {
+                neg = word[0] == '-';
+                body = word.Substring(1);
+            }
+            if (string.Equals(body, "NAN", StringComparison.OrdinalIgnoreCase)) { value = double.NaN; return true; }
+            if (string.Equals(body, "INF", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(body, "INFINITY", StringComparison.OrdinalIgnoreCase)) {
+                value = neg ? double.NegativeInfinity : double.PositiveInfinity;
                 return true;
             }
             value = 0.0;
@@ -516,7 +553,14 @@ namespace g3
                     case '.': return ReadDotEnumOrNumber();
                 }
 
-                if ((ch >= '0' && ch <= '9') || ch == '+' || ch == '-')
+                if (ch == '+' || ch == '-') {
+                    int next = PeekChar();
+                    if ((next >= 'A' && next <= 'Z') || (next >= 'a' && next <= 'z') || next == '_')
+                        return ReadKeyword((char)ch);
+                    return ReadNumber((char)ch);
+                }
+
+                if (ch >= '0' && ch <= '9')
                     return ReadNumber((char)ch);
 
                 if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_')
@@ -569,6 +613,8 @@ namespace g3
             var sb = new StringBuilder();
             long maxLen = Math.Max(1024L, options.MaxFileBytes);
             while (true) {
+                if ((++tokenCounter & 255) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
                 int ch = ReadChar();
                 if (ch < 0)
                     throw Abort(IfcStatus.InvalidFormat, "Unterminated string literal starting at line " + startLine + ".");

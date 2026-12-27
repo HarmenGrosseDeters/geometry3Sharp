@@ -214,23 +214,153 @@ namespace geometry3Sharp.CadIO.Tests
         }
 
         [Fact]
+        public void Dxf_EmptyLeafBinaryDag_AutoOriginOffset_CompletesQuicklyAndRespectsLayerAndCancel()
+        {
+            var doc = new DxfDocument();
+            doc.Blocks["E0"] = new DxfBlock("E0");
+            for (int i = 1; i <= 32; ++i) {
+                var blk = new DxfBlock("E" + i);
+                blk.Entities.Add(new DxfInsert { BlockName = "E" + (i - 1) });
+                blk.Entities.Add(new DxfInsert { BlockName = "E" + (i - 1) });
+                doc.Blocks[blk.Name] = blk;
+            }
+            doc.Entities.Add(new DxfInsert { BlockName = "E32" });
+            doc.Entities.Add(new DxfLine(new Vector3d(10, 20, 0), new Vector3d(11, 20, 0), "IGNORE"));
+            doc.Entities.Add(new DxfLine(new Vector3d(100000.0, 200000.0, 0), new Vector3d(100001.0, 200000.0, 0), "KEEP"));
+
+            // With memoization this completes in O(|blocks|) instead of 2^32 visits; hits MaxExpandedEntities in ProcessEntities.
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DxfConvertResult res = DxfGeometryConverter.Convert(doc, new DxfConvertOptions {
+                AutoOriginOffset = true,
+                LayerFilter = "KEEP",
+                MaxBlockNestingDepth = 35,
+                MaxExpandedEntities = 200
+            });
+            sw.Stop();
+            Assert.True(sw.ElapsedMilliseconds < 2000, "Empty-leaf DAG took " + sw.ElapsedMilliseconds + " ms");
+            Assert.Equal(DxfConvertStatus.LimitExceeded, res.Status);
+            Assert.Equal(new Vector3d(100000.0, 200000.0, 0.0), res.UsedOriginOffset);
+
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                DxfConvertResult cancelled = DxfGeometryConverter.Convert(doc, new DxfConvertOptions { AutoOriginOffset = true }, cts.Token);
+                Assert.Equal(DxfConvertStatus.Cancelled, cancelled.Status);
+            }
+        }
+
+        [Fact]
+        public void Dxf_WriterNewlineInjectionAndIntMinColorAndExportersCancel_HandledSafely()
+        {
+            var badLayer = new DxfDocument();
+            badLayer.Layers.Add(new DxfLayer("BAD\n0\nLINE"));
+            Assert.Equal(DxfStatus.InvalidFormat, DxfWriter.Write(new MemoryStream(), badLayer).Status);
+
+            var badCr = new DxfDocument();
+            badCr.Entities.Add(new DxfLine(Vector3d.Zero, Vector3d.AxisX, "L\rNAME"));
+            Assert.Equal(DxfStatus.InvalidFormat, DxfWriter.Write(new MemoryStream(), badCr).Status);
+
+            var badNul = new DxfDocument();
+            badNul.Blocks["B\0X"] = new DxfBlock("B\0X");
+            Assert.Equal(DxfStatus.InvalidFormat, DxfWriter.Write(new MemoryStream(), badNul).Status);
+
+            var badColor = new DxfDocument();
+            badColor.Layers.Add(new DxfLayer("MINC") { ColorIndex = int.MinValue });
+            Assert.Equal(DxfStatus.InvalidFormat, DxfWriter.Write(new MemoryStream(), badColor).Status);
+
+            string badColorDxf = "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n0\nLAYER\n2\nMINC\n62\n-2147483648\n0\nENDTAB\n0\nENDSEC\n0\nEOF\n";
+            Assert.Equal(DxfStatus.InvalidFormat, DxfReader.ReadString(badColorDxf).Status);
+
+            // Convenience exporters must return Cancelled instead of throwing OperationCanceledException.
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                var poly = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0, 1) }));
+                var pl2 = new PolyLine2d(new[] { new Vector2d(0, 0), new Vector2d(1, 0) });
+                var pl3 = new PolyLine3d(new[] { Vector3d.Zero, Vector3d.AxisX });
+                var mesh = new DMesh3(false, false, false, false);
+                mesh.AppendVertex(Vector3d.Zero);
+                mesh.AppendVertex(Vector3d.AxisX);
+                mesh.AppendVertex(Vector3d.AxisY);
+                mesh.AppendTriangle(0, 1, 2);
+
+                Assert.Equal(DxfStatus.Cancelled, DxfWriter.WritePolygons(new MemoryStream(), new[] { poly }, cancellationToken: cts.Token).Status);
+                Assert.Equal(DxfStatus.Cancelled, DxfWriter.WritePolyLines(new MemoryStream(), new[] { pl2 }, cancellationToken: cts.Token).Status);
+                Assert.Equal(DxfStatus.Cancelled, DxfWriter.WritePolyLines(new MemoryStream(), new[] { pl3 }, cancellationToken: cts.Token).Status);
+                Assert.Equal(DxfStatus.Cancelled, DxfWriter.WriteMesh(new MemoryStream(), mesh, cancellationToken: cts.Token).Status);
+            }
+        }
+
+        [Fact]
+        public void Dxf_SkippedFlag16PolylineVertices_CountTowardMaxVerticesPerEntity()
+        {
+            string dxf =
+                "0\nSECTION\n2\nENTITIES\n0\nPOLYLINE\n70\n0\n" +
+                "0\nVERTEX\n10\n0\n20\n0\n70\n16\n" +
+                "0\nVERTEX\n10\n1\n20\n0\n70\n16\n" +
+                "0\nVERTEX\n10\n2\n20\n0\n70\n16\n" +
+                "0\nSEQEND\n0\nENDSEC\n0\nEOF\n";
+            Assert.Equal(DxfStatus.LimitExceeded, DxfReader.ReadString(dxf, new DxfReadOptions { MaxVerticesPerEntity = 2 }).Status);
+        }
+
+        [Fact]
+        public void Ifc_AscendingPlacementChain_EnforcesMaxNestingDepthAcrossCacheHits()
+        {
+            // Ascending IDs populate placementCache bottom-up (#1 depth 1, #2 depth 2, #3 depth 3, #4 depth 4 -> exceeds 3).
+            string ifc = IfcHeader +
+                "#100=IFCAXIS2PLACEMENT3D($,$,$);\n" +
+                "#1=IFCLOCALPLACEMENT($,#100);\n" +
+                "#2=IFCLOCALPLACEMENT(#1,#100);\n" +
+                "#3=IFCLOCALPLACEMENT(#2,#100);\n" +
+                "#4=IFCLOCALPLACEMENT(#3,#100);\n" +
+                IfcFooter;
+            Assert.Equal(IfcStatus.NestingDepthExceeded, IfcPolygonalReader.ReadString(ifc, new IfcReadOptions { MaxNestingDepth = 3 }).Status);
+            Assert.True(IfcPolygonalReader.ReadString(ifc, new IfcReadOptions { MaxNestingDepth = 4 }).Ok);
+        }
+
+        [Fact]
+        public void Ifc_FallbackDetachEnforcesMaxVerticesPerMesh_AndSignedNonFiniteWordsRejected()
+        {
+            // Third identical triangle triggers NonManifoldID -> AppendTriangleWithFallback (+3 detached vertices = 6 total > MaxVerticesPerMesh = 4).
+            string dupTri = IfcHeader +
+                "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n" +
+                "#2=IFCTRIANGULATEDFACESET(#1,$,.F.,((1,2,3),(1,2,3),(1,2,3)),$);\n" +
+                IfcFooter;
+            Assert.Equal(IfcStatus.LimitExceeded, IfcPolygonalReader.ReadString(dupTri, new IfcReadOptions { MaxVerticesPerMesh = 4 }).Status);
+            IfcReadResult okDetach = IfcPolygonalReader.ReadString(dupTri, new IfcReadOptions { MaxVerticesPerMesh = 6 });
+            Assert.True(okDetach.Ok, okDetach.Error);
+            Assert.NotEmpty(okDetach.Warnings);
+
+            foreach (string badWord in new[] { "-INF", "-INFINITY", "-NAN", "+INF" }) {
+                string bad = IfcHeader +
+                    "#1=IFCCARTESIANPOINTLIST3D(((" + badWord + ",0.,0.),(1.,0.,0.),(0.,1.,0.)));\n" +
+                    "#2=IFCTRIANGULATEDFACESET(#1,$,.F.,((1,2,3)),$);\n" +
+                    IfcFooter;
+                Assert.Equal(IfcStatus.NonFiniteValue, IfcPolygonalReader.ReadString(bad).Status);
+            }
+        }
+
+        [Fact]
         public void SeededMutationFuzz_DxfAndIfc_NeverThrowUnhandledExceptions()
         {
-            string seedDxf = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n3\n70\n1\n10\n0\n20\n0\n42\n0.5\n10\n1\n20\n0\n10\n1\n20\n1\n0\nENDSEC\n0\nEOF\n";
-            string seedIfc = IfcHeader +
-                "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n" +
-                "#2=IFCTRIANGULATEDFACESET(#1,$,.F.,((1,2,3)),$);\n" +
-                IfcFooter;
+            string[] dxfSeeds = {
+                "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n90\n3\n70\n1\n10\n0\n20\n0\n42\n0.5\n10\n1\n20\n0\n10\n1\n20\n1\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nB1\n0\nLINE\n10\n0\n20\n0\n11\n1\n21\n0\n0\nENDBLK\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nB1\n10\n2\n20\n3\n0\nENDSEC\n0\nEOF\n",
+                "0\nSECTION\n2\nENTITIES\n0\nSPLINE\n70\n4\n71\n2\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n41\n1\n41\n0.7\n41\n1\n10\n0\n20\n0\n10\n1\n20\n1\n10\n2\n20\n0\n0\nPOLYLINE\n70\n8\n0\nVERTEX\n10\n0\n20\n0\n30\n0\n0\nSEQEND\n0\nENDSEC\n0\nEOF\n"
+            };
+            string[] ifcSeeds = {
+                IfcHeader + "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#2=IFCTRIANGULATEDFACESET(#1,$,.F.,((1,2,3)),$);\n" + IfcFooter,
+                IfcHeader + "#1=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(4.,0.,0.),(4.,4.,0.),(0.,4.,0.),(1.,1.,0.),(1.,3.,0.),(3.,3.,0.),(3.,1.,0.)));\n#2=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),((5,6,7,8)));\n#3=IFCPOLYGONALFACESET(#1,.F.,(#2),$);\n" + IfcFooter,
+                IfcHeader + "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n#3=IFCCARTESIANPOINT((0.,1.,0.));\n#4=IFCPOLYLOOP((#1,#2,#3));\n#5=IFCFACEOUTERBOUND(#4,.T.);\n#6=IFCFACE((#5));\n#7=IFCCLOSEDSHELL((#6));\n#8=IFCFACETEDBREP(#7);\n#9=IFCMAPCONVERSION($,$,10.,20.,30.,1.,0.,1.);\n#10=IFCLOCALPLACEMENT($,$);\n" + IfcFooter
+            };
 
             var rng = new Random(12345);
             string alphabet = "0123456789.-+eE\n(),;=#$*'/.:ABCDXYZ \t";
-            for (int i = 0; i < 100; ++i) {
-                string mutDxf = Mutate(seedDxf, rng, alphabet);
+            for (int i = 0; i < 150; ++i) {
+                string mutDxf = Mutate(dxfSeeds[i % dxfSeeds.Length], rng, alphabet);
                 DxfReadResult dr = DxfReader.ReadString(mutDxf, new DxfReadOptions { MaxEntities = 500, MaxVerticesPerEntity = 500 });
                 if (dr.Ok && dr.Document != null)
                     DxfGeometryConverter.Convert(dr.Document, new DxfConvertOptions { MaxExpandedEntities = 500 });
 
-                string mutIfc = Mutate(seedIfc, rng, alphabet);
+                string mutIfc = Mutate(ifcSeeds[i % ifcSeeds.Length], rng, alphabet);
                 IfcPolygonalReader.ReadString(mutIfc, new IfcReadOptions { MaxEntities = 500, MaxNestingDepth = 16 });
             }
         }

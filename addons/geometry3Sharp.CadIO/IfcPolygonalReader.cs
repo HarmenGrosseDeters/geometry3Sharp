@@ -137,7 +137,7 @@ namespace g3
             private readonly IfcReadOptions options;
             private readonly List<string> warnings;
             private readonly CancellationToken cancellationToken;
-            private readonly Dictionary<int, Affine3d> placementCache = new Dictionary<int, Affine3d>();
+            private readonly Dictionary<int, (Affine3d xform, int depth)> placementCache = new Dictionary<int, (Affine3d, int)>();
             private readonly Dictionary<int, Vector3d[]> pointListCache = new Dictionary<int, Vector3d[]>();
             private readonly HashSet<int> visitedGeomIds = new HashSet<int>();
             private readonly List<IfcMeshElement> elements = new List<IfcMeshElement>();
@@ -159,11 +159,11 @@ namespace g3
 
             public IfcModel Build()
             {
-                mapConversion = ParseMapConversion();
-
                 // Deterministic entity traversal ordered by ascending STEP #id.
                 var orderedIds = new List<int>(entities.Keys);
                 orderedIds.Sort();
+
+                mapConversion = ParseMapConversion(orderedIds);
 
                 // Pass 1: Extract geometry referenced by IfcProduct -> IfcProductDefinitionShape -> IfcShapeRepresentation.
                 for (int i = 0; i < orderedIds.Count; ++i) {
@@ -262,12 +262,18 @@ namespace g3
                        string.Equals(typeName, "IFCSHAPEREPRESENTATION", StringComparison.Ordinal);
             }
 
-            private IfcMapConversion? ParseMapConversion()
+            private IfcMapConversion? ParseMapConversion(List<int> orderedIds)
             {
-                foreach (var kv in entities) {
-                    StepEntity ent = kv.Value;
+                IfcMapConversion? first = null;
+                int firstId = 0;
+                for (int i = 0; i < orderedIds.Count; ++i) {
+                    StepEntity ent = entities[orderedIds[i]];
                     if (!string.Equals(ent.TypeName, "IFCMAPCONVERSION", StringComparison.Ordinal))
                         continue;
+                    if (first != null) {
+                        AddWarning("Multiple IFCMAPCONVERSION entities found; keeping #" + firstId + " and ignoring #" + ent.Id + ".");
+                        continue;
+                    }
                     if (ent.Args.Count < 5)
                         throw Abort(IfcStatus.InvalidFormat, "IFCMAPCONVERSION #" + ent.Id + " has fewer than 5 attributes.");
 
@@ -300,26 +306,31 @@ namespace g3
                     if (dir.x == 0.0 && dir.y == 0.0)
                         throw Abort(IfcStatus.InvalidFormat, "IFCMAPCONVERSION #" + ent.Id + " has zero XAxis direction.");
 
-                    return new IfcMapConversion(crsName, eastings, northings, height, abscissa, ordinate, scale);
+                    first = new IfcMapConversion(crsName, eastings, northings, height, abscissa, ordinate, scale);
+                    firstId = ent.Id;
                 }
-                return null;
+                return first;
             }
 
             private Affine3d ResolveLocalPlacement(int placementId)
             {
-                if (placementCache.TryGetValue(placementId, out Affine3d cached))
-                    return cached;
+                if (placementCache.TryGetValue(placementId, out var cached))
+                    return cached.xform;
 
                 // Walk parent chain iteratively to detect cycles and enforce MaxNestingDepth without stack overflow.
                 var chain = new List<int>();
                 var active = new HashSet<int>();
                 int curId = placementId;
                 Affine3d rootParent = Affine3d.Identity;
+                int rootDepth = 0;
 
                 while (true) {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (placementCache.TryGetValue(curId, out Affine3d hit)) {
-                        rootParent = hit;
+                    if (placementCache.TryGetValue(curId, out var hit)) {
+                        if (chain.Count + hit.depth > options.MaxNestingDepth)
+                            throw Abort(IfcStatus.NestingDepthExceeded, "IFCLOCALPLACEMENT chain exceeds MaxNestingDepth (" + options.MaxNestingDepth + ").");
+                        rootParent = hit.xform;
+                        rootDepth = hit.depth;
                         break;
                     }
                     if (!active.Add(curId))
@@ -340,6 +351,7 @@ namespace g3
                 }
 
                 Affine3d acc = rootParent;
+                int accDepth = rootDepth;
                 for (int i = chain.Count - 1; i >= 0; --i) {
                     int id = chain[i];
                     StepEntity ent = entities[id];
@@ -347,7 +359,8 @@ namespace g3
                     if (ent.Args.Count >= 2 && ent.Args[1].Kind == StepValueKind.EntityRef)
                         rel = ResolveAxis2Placement(ent.Args[1].RefId);
                     acc = Affine3d.Compose(acc, rel);
-                    placementCache[id] = acc;
+                    accDepth += 1;
+                    placementCache[id] = (acc, accDepth);
                 }
                 return acc;
             }
@@ -514,6 +527,18 @@ namespace g3
                 return mesh;
             }
 
+            private static int GetOrAddLocalVertex(List<Vector3d> localPts, Dictionary<CadVec3Key, int> localMap, Vector3d wp)
+            {
+                Vector3d norm = CadInternalMath.NormalizeZero(wp);
+                var key = new CadVec3Key(norm);
+                if (localMap.TryGetValue(key, out int id))
+                    return id;
+                id = localPts.Count;
+                localPts.Add(norm);
+                localMap[key] = id;
+                return id;
+            }
+
             private DMesh3 BuildPolygonalFaceSet(StepEntity item, Affine3d placement)
             {
                 if (item.Args.Count < 3 || item.Args[0].Kind != StepValueKind.EntityRef)
@@ -551,28 +576,31 @@ namespace g3
                     if (totalIndices > options.MaxIndicesPerFaceSet)
                         throw Abort(IfcStatus.LimitExceeded, "IFCPOLYGONALFACESET #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
 
+                    var localPts = new List<Vector3d>(outerRaw.Count);
+                    var localMap = new Dictionary<CadVec3Key, int>(outerRaw.Count);
+
                     var outerPts = new List<Vector3d>(outerRaw.Count);
-                    var outerVids = new List<int>(outerRaw.Count);
+                    var outerLocalIds = new List<int>(outerRaw.Count);
                     for (int k = 0; k < outerRaw.Count; ++k) {
                         int pIdx = ResolveOneBasedIndex(outerRaw[k], pts.Length, pnIndex, faceEnt.Id);
                         Vector3d wp = TransformPoint(pts[pIdx], placement);
-                        int vid = GetOrAddWeldedVertex(mesh, weld, wp);
-                        if (outerVids.Count == 0 || vid != outerVids[outerVids.Count - 1]) {
+                        int lid = GetOrAddLocalVertex(localPts, localMap, wp);
+                        if (outerLocalIds.Count == 0 || lid != outerLocalIds[outerLocalIds.Count - 1]) {
                             outerPts.Add(wp);
-                            outerVids.Add(vid);
+                            outerLocalIds.Add(lid);
                         }
                     }
-                    if (outerVids.Count > 1 && outerVids[outerVids.Count - 1] == outerVids[0]) {
-                        outerVids.RemoveAt(outerVids.Count - 1);
+                    if (outerLocalIds.Count > 1 && outerLocalIds[outerLocalIds.Count - 1] == outerLocalIds[0]) {
+                        outerLocalIds.RemoveAt(outerLocalIds.Count - 1);
                         outerPts.RemoveAt(outerPts.Count - 1);
                     }
 
                     List<IReadOnlyList<Vector3d>>? holes3d = null;
-                    List<IReadOnlyList<int>>? holeVids = null;
+                    List<IReadOnlyList<int>>? holeLocalIds = null;
                     if (isWithVoids && faceEnt.Args.Count >= 2 && faceEnt.Args[1].Kind == StepValueKind.List && faceEnt.Args[1].ListValue != null) {
                         var innerLists = faceEnt.Args[1].ListValue!;
                         holes3d = new List<IReadOnlyList<Vector3d>>(innerLists.Count);
-                        holeVids = new List<IReadOnlyList<int>>(innerLists.Count);
+                        holeLocalIds = new List<IReadOnlyList<int>>(innerLists.Count);
                         for (int h = 0; h < innerLists.Count; ++h) {
                             if (innerLists[h].Kind != StepValueKind.List || innerLists[h].ListValue == null)
                                 throw Abort(IfcStatus.InvalidFormat, "Invalid void loop in IFCINDEXEDPOLYGONALFACEWITHVOIDS #" + faceEnt.Id + ".");
@@ -586,10 +614,10 @@ namespace g3
                             for (int k = 0; k < innerRaw.Count; ++k) {
                                 int pIdx = ResolveOneBasedIndex(innerRaw[k], pts.Length, pnIndex, faceEnt.Id);
                                 Vector3d wp = TransformPoint(pts[pIdx], placement);
-                                int vid = GetOrAddWeldedVertex(mesh, weld, wp);
-                                if (hIds.Count == 0 || vid != hIds[hIds.Count - 1]) {
+                                int lid = GetOrAddLocalVertex(localPts, localMap, wp);
+                                if (hIds.Count == 0 || lid != hIds[hIds.Count - 1]) {
                                     hPts.Add(wp);
-                                    hIds.Add(vid);
+                                    hIds.Add(lid);
                                 }
                             }
                             if (hIds.Count > 1 && hIds[hIds.Count - 1] == hIds[0]) {
@@ -598,18 +626,19 @@ namespace g3
                             }
                             if (hIds.Count >= 3) {
                                 holes3d.Add(hPts);
-                                holeVids.Add(hIds);
+                                holeLocalIds.Add(hIds);
                             }
                         }
                     }
 
-                    if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerVids, holes3d, holeVids, out List<Index3i> tris, out string? triErr, cancellationToken)) {
+                    if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerLocalIds, holes3d, holeLocalIds, out List<Index3i> tris, out string? triErr, cancellationToken)) {
                         AddWarning("Skipped face #" + faceEnt.Id + " in IFCPOLYGONALFACESET #" + item.Id + ": " + triErr);
                         continue;
                     }
+                    // Commit vertices only after face triangulation succeeds (prevents orphan vertices).
                     for (int t = 0; t < tris.Count; ++t) {
                         Index3i tri = tris[t];
-                        AppendTriangleWithFallback(mesh, tri.a, tri.b, tri.c, item.Id);
+                        AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.b], localPts[tri.c], item.Id);
                     }
                 }
                 return mesh;
@@ -644,8 +673,8 @@ namespace g3
                     }
 
                     var bounds = faceEnt.Args[0].ListValue!;
-                    List<Vector3d>? outerPts = null;
-                    List<int>? outerVids = null;
+                    var localPts = new List<Vector3d>();
+                    var localMap = new Dictionary<CadVec3Key, int>();
                     var candidateLoops = new List<(List<Vector3d> pts, List<int> vids, bool isOuter)>(bounds.Count);
 
                     for (int b = 0; b < bounds.Count; ++b) {
@@ -677,24 +706,24 @@ namespace g3
                             throw Abort(IfcStatus.LimitExceeded, "IFCFACETEDBREP #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
 
                         var lPts = new List<Vector3d>(rawPts.Count);
-                        var lVids = new List<int>(rawPts.Count);
+                        var lIds = new List<int>(rawPts.Count);
                         for (int k = 0; k < rawPts.Count; ++k) {
                             int idx = orientation ? k : (rawPts.Count - 1 - k);
                             if (rawPts[idx].Kind != StepValueKind.EntityRef)
                                 throw Abort(IfcStatus.InvalidFormat, "Invalid point reference in IFCPOLYLOOP #" + loopEnt.Id + ".");
                             Vector3d wp = TransformPoint(ResolveCartesianPoint(rawPts[idx].RefId), placement);
-                            int vid = GetOrAddWeldedVertex(mesh, weld, wp);
-                            if (lVids.Count == 0 || vid != lVids[lVids.Count - 1]) {
+                            int lid = GetOrAddLocalVertex(localPts, localMap, wp);
+                            if (lIds.Count == 0 || lid != lIds[lIds.Count - 1]) {
                                 lPts.Add(wp);
-                                lVids.Add(vid);
+                                lIds.Add(lid);
                             }
                         }
-                        if (lVids.Count > 1 && lVids[lVids.Count - 1] == lVids[0]) {
-                            lVids.RemoveAt(lVids.Count - 1);
+                        if (lIds.Count > 1 && lIds[lIds.Count - 1] == lIds[0]) {
+                            lIds.RemoveAt(lIds.Count - 1);
                             lPts.RemoveAt(lPts.Count - 1);
                         }
-                        if (lVids.Count >= 3)
-                            candidateLoops.Add((lPts, lVids, isOuter));
+                        if (lIds.Count >= 3)
+                            candidateLoops.Add((lPts, lIds, isOuter));
                     }
 
                     if (candidateLoops.Count == 0)
@@ -707,27 +736,28 @@ namespace g3
                     if (outerIdx < 0)
                         outerIdx = PickLargestAreaLoop(candidateLoops);
 
-                    outerPts = candidateLoops[outerIdx].pts;
-                    outerVids = candidateLoops[outerIdx].vids;
+                    List<Vector3d> outerPts = candidateLoops[outerIdx].pts;
+                    List<int> outerLocalIds = candidateLoops[outerIdx].vids;
                     List<IReadOnlyList<Vector3d>>? holes3d = null;
-                    List<IReadOnlyList<int>>? holeVids = null;
+                    List<IReadOnlyList<int>>? holeLocalIds = null;
                     if (candidateLoops.Count > 1) {
                         holes3d = new List<IReadOnlyList<Vector3d>>(candidateLoops.Count - 1);
-                        holeVids = new List<IReadOnlyList<int>>(candidateLoops.Count - 1);
+                        holeLocalIds = new List<IReadOnlyList<int>>(candidateLoops.Count - 1);
                         for (int c = 0; c < candidateLoops.Count; ++c) {
                             if (c == outerIdx) continue;
                             holes3d.Add(candidateLoops[c].pts);
-                            holeVids.Add(candidateLoops[c].vids);
+                            holeLocalIds.Add(candidateLoops[c].vids);
                         }
                     }
 
-                    if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerVids, holes3d, holeVids, out List<Index3i> tris, out string? triErr, cancellationToken)) {
+                    if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerLocalIds, holes3d, holeLocalIds, out List<Index3i> tris, out string? triErr, cancellationToken)) {
                         AddWarning("Skipped face #" + faceEnt.Id + " in IFCFACETEDBREP #" + item.Id + ": " + triErr);
                         continue;
                     }
+                    // Commit vertices only after face triangulation succeeds (prevents orphan vertices).
                     for (int t = 0; t < tris.Count; ++t) {
                         Index3i tri = tris[t];
-                        AppendTriangleWithFallback(mesh, tri.a, tri.b, tri.c, item.Id);
+                        AppendWeldedTriangle(mesh, weld, localPts[tri.a], localPts[tri.b], localPts[tri.c], item.Id);
                     }
                 }
                 return mesh;
@@ -735,14 +765,47 @@ namespace g3
 
             private static int PickLargestAreaLoop(List<(List<Vector3d> pts, List<int> vids, bool isOuter)> loops)
             {
+                // Shared power-of-two scale across all loops prevents overflow/underflow at 2^+-540.
+                double maxAbs = 0.0;
+                for (int i = 0; i < loops.Count; ++i) {
+                    var pts = loops[i].pts;
+                    if (pts.Count == 0) continue;
+                    Vector3d o = pts[0];
+                    for (int k = 1; k < pts.Count; ++k) {
+                        Vector3d d = pts[k] - o;
+                        if (!CadInternalMath.IsFinite(d)) continue;
+                        double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                        if (m > maxAbs) maxAbs = m;
+                    }
+                }
+                if (!(maxAbs > 0.0))
+                    return 0;
+
+                int exp = CadInternalMath.ExtractExp2(maxAbs);
+                bool twoStep = exp < -1022 || exp > 1022;
+                int sExp1 = exp > 0 ? -512 : 512;
+                double s1 = twoStep ? CadInternalMath.Pow2(sExp1) : CadInternalMath.Pow2(-exp);
+                double s2 = twoStep ? CadInternalMath.Pow2(-exp - sExp1) : 1.0;
+
                 int bestIdx = 0;
                 double bestLen = -1.0;
                 for (int i = 0; i < loops.Count; ++i) {
                     var pts = loops[i].pts;
+                    if (pts.Count < 3) continue;
                     Vector3d o = pts[0];
                     Vector3d n = Vector3d.Zero;
-                    for (int k = 1; k + 1 < pts.Count; ++k)
-                        n += (pts[k] - o).Cross(pts[k + 1] - o);
+                    for (int k = 1; k + 1 < pts.Count; ++k) {
+                        Vector3d a = pts[k] - o;
+                        Vector3d b = pts[k + 1] - o;
+                        if (twoStep) {
+                            a = new Vector3d((a.x * s1) * s2, (a.y * s1) * s2, (a.z * s1) * s2);
+                            b = new Vector3d((b.x * s1) * s2, (b.y * s1) * s2, (b.z * s1) * s2);
+                        } else {
+                            a *= s1;
+                            b *= s1;
+                        }
+                        n += a.Cross(b);
+                    }
                     double len = n.LengthSquared;
                     if (len > bestLen) {
                         bestLen = len;
@@ -797,8 +860,10 @@ namespace g3
                 int v0 = GetOrAddWeldedVertex(mesh, weld, p0);
                 int v1 = GetOrAddWeldedVertex(mesh, weld, p1);
                 int v2 = GetOrAddWeldedVertex(mesh, weld, p2);
-                if (v0 == v1 || v1 == v2 || v0 == v2)
+                if (v0 == v1 || v1 == v2 || v0 == v2) {
+                    AddWarning("Skipped degenerate triangle after coordinate welding in IFC entity #" + entityId + ".");
                     return;
+                }
                 AppendTriangleWithFallback(mesh, v0, v1, v2, entityId);
             }
 
@@ -808,6 +873,10 @@ namespace g3
                     return;
                 if (mesh.AppendTriangle(v0, v1, v2) >= 0)
                     return;
+
+                // Enforce MaxVerticesPerMesh before detaching non-manifold or duplicate-edge triangles.
+                if ((long)mesh.VertexCount + 3 > options.MaxVerticesPerMesh)
+                    throw Abort(IfcStatus.LimitExceeded, "Mesh vertex count exceeds MaxVerticesPerMesh (" + options.MaxVerticesPerMesh + ").");
 
                 // Keep geometry visible with a warning rather than silently dropping non-manifold triangles.
                 Vector3d p0 = mesh.GetVertex(v0);

@@ -55,10 +55,13 @@ static class Program
             "#20=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,4,3),(1,3,2),(5,6,7),(5,7,8),(1,2,6),(1,6,5),(4,8,7),(4,7,3),(1,5,8),(1,8,4),(2,3,7),(2,7,6)),$);\n" +
             "ENDSEC;\nEND-ISO-10303-21;\n";
         IfcReadResult ifcRead = IfcPolygonalReader.ReadString(ifc);
-        check(ifcRead.Ok && ifcRead.Model != null && ifcRead.Model.Elements.Count == 1 &&
-              ifcRead.Model.Elements[0].Mesh.TriangleCount == 12 &&
-              ifcRead.Model.Elements[0].Mesh.IsClosed(),
-            "IFC triangulated box closed 12 triangles");
+        bool ifcBoxOk = ifcRead.Ok && ifcRead.Model != null && ifcRead.Model.Elements.Count == 1;
+        if (ifcBoxOk) {
+            DMesh3 m = ifcRead.Model.Elements[0].Mesh;
+            double vol = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+            ifcBoxOk = m.TriangleCount == 12 && m.IsClosed() && m.CheckValidity(false, FailMode.ReturnOnly) && Math.Abs(vol - 1.0) < 1e-12;
+        }
+        check(ifcBoxOk, "IFC triangulated box closed, valid, oriented, volume=1");
 
         return failures == 0 ? 0 : 1;
     }

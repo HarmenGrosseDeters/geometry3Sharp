@@ -115,65 +115,97 @@ namespace g3
         /// <summary>Exports 2D polygons (outer rings and holes) as closed <c>LWPOLYLINE</c> entities to <paramref name="path"/>.</summary>
         public static DxfWriteResult WritePolygons(string path, IEnumerable<GeneralPolygon2d> polygons, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildPolygonsDocument(polygons, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return WriteFile(path, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildPolygonsDocument(polygons, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return WriteFile(path, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports 2D polygons (outer rings and holes) as closed <c>LWPOLYLINE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WritePolygons(Stream stream, IEnumerable<GeneralPolygon2d> polygons, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildPolygonsDocument(polygons, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return Write(stream, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildPolygonsDocument(polygons, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return Write(stream, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports 2D polylines as <c>LWPOLYLINE</c> entities to <paramref name="path"/>.</summary>
         public static DxfWriteResult WritePolyLines(string path, IEnumerable<PolyLine2d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildPolyLines2dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return WriteFile(path, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildPolyLines2dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return WriteFile(path, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports 2D polylines as <c>LWPOLYLINE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WritePolyLines(Stream stream, IEnumerable<PolyLine2d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildPolyLines2dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return Write(stream, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildPolyLines2dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return Write(stream, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports 3D polylines as 3D <c>POLYLINE</c> entities to <paramref name="path"/>.</summary>
         public static DxfWriteResult WritePolyLines(string path, IEnumerable<PolyLine3d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildPolyLines3dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return WriteFile(path, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildPolyLines3dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return WriteFile(path, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports 3D polylines as 3D <c>POLYLINE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WritePolyLines(Stream stream, IEnumerable<PolyLine3d> polylines, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildPolyLines3dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return Write(stream, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildPolyLines3dDocument(polylines, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return Write(stream, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports a triangle mesh as <c>3DFACE</c> entities with optional double-precision <paramref name="originOffset"/>.</summary>
         public static DxfWriteResult WriteMesh(string path, DMesh3 mesh, Vector3d originOffset = default, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return WriteFile(path, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return WriteFile(path, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         /// <summary>Exports a triangle mesh as <c>3DFACE</c> entities to a leave-open stream.</summary>
         public static DxfWriteResult WriteMesh(Stream stream, DMesh3 mesh, Vector3d originOffset = default, string layer = "0", CancellationToken cancellationToken = default)
         {
-            DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, cancellationToken);
-            if (!build.Ok || doc == null) return build;
-            return Write(stream, doc, cancellationToken);
+            try {
+                DxfWriteResult build = BuildMeshDocument(mesh, originOffset, layer, out DxfDocument? doc, cancellationToken);
+                if (!build.Ok || doc == null) return build;
+                return Write(stream, doc, cancellationToken);
+            } catch (OperationCanceledException) {
+                return DxfWriteResult.Fail(DxfStatus.Cancelled, "DXF writing was cancelled.");
+            }
         }
 
         private static DxfWriteResult BuildPolygonsDocument(IEnumerable<GeneralPolygon2d> polygons, string layer, out DxfDocument? doc, CancellationToken cancellationToken)
@@ -350,10 +382,12 @@ namespace g3
             private void WriteTables(List<DxfLayer> layers)
             {
                 var ordered = new List<DxfLayer>(layers.Count + 1);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 bool hasZero = false;
                 for (int i = 0; i < layers.Count; ++i) {
                     DxfLayer l = layers[i];
-                    if (l == null) continue;
+                    if (l == null || string.IsNullOrEmpty(l.Name)) continue;
+                    if (!seen.Add(l.Name)) continue;
                     if (string.Equals(l.Name, "0", StringComparison.OrdinalIgnoreCase))
                         hasZero = true;
                     ordered.Add(l);
@@ -378,6 +412,8 @@ namespace g3
                     cancellationToken.ThrowIfCancellationRequested();
                     DxfLayer l = ordered[i];
                     int flags = (l.IsFrozen ? 1 : 0) | (l.IsLocked ? 4 : 0);
+                    if (l.ColorIndex == int.MinValue)
+                        throw new WriteAbortException(DxfStatus.InvalidFormat, "Layer '" + l.Name + "' has invalid ColorIndex (int.MinValue).");
                     int aci = Math.Abs(l.ColorIndex);
                     if (aci == 0) aci = 7;
                     if (l.IsOff) aci = -aci;
@@ -624,6 +660,13 @@ namespace g3
 
             private void Pair(int code, string value)
             {
+                if (value == null)
+                    throw new WriteAbortException(DxfStatus.InvalidFormat, "Null value for DXF group code " + code + ".");
+                for (int i = 0; i < value.Length; ++i) {
+                    char c = value[i];
+                    if (c == '\r' || c == '\n' || c == '\0')
+                        throw new WriteAbortException(DxfStatus.InvalidFormat, "Control character (CR/LF/NUL) is not allowed in DXF group code " + code + ".");
+                }
                 tw.Write(CadInternalMath.FormatInt(code));
                 tw.Write('\n');
                 tw.Write(value);

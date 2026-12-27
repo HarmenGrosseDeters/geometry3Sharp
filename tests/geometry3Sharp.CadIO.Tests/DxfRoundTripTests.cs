@@ -125,6 +125,12 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(2, rt.Blocks.Count);
             Assert.Equal(doc.Entities.Count, rt.Entities.Count);
 
+            var rtLine = Assert.IsType<DxfLine>(rt.Entities[0]);
+            Assert.Equal("WALLS", rtLine.Layer);
+            Assert.Equal(2, rtLine.ColorIndex);
+            Assert.Equal(new Vector3d(0, 0, 0), rtLine.Start);
+            Assert.Equal(new Vector3d(10, 5, 2), rtLine.End);
+
             var rtLw = Assert.IsType<DxfLwPolyline>(rt.Entities[1]);
             Assert.True(rtLw.IsClosed);
             Assert.Equal(3.5, rtLw.Elevation);
@@ -134,11 +140,39 @@ namespace geometry3Sharp.CadIO.Tests
             Assert.Equal(0.1, rtLw.Vertices[0].StartWidth);
             Assert.Equal(0.2, rtLw.Vertices[0].EndWidth);
 
+            var rtArc = Assert.IsType<DxfArc>(rt.Entities[4]);
+            Assert.Equal(new Vector3d(1, 2, 3), rtArc.Center);
+            Assert.Equal(5.0, rtArc.Radius);
+            Assert.Equal(0.0, rtArc.StartAngleDeg);
+            Assert.Equal(90.0, rtArc.EndAngleDeg);
+
+            var rtCircle = Assert.IsType<DxfCircle>(rt.Entities[5]);
+            Assert.Equal(new Vector3d(2, 3, 0), rtCircle.Center);
+            Assert.Equal(4.0, rtCircle.Radius);
+
+            var rtEllipse = Assert.IsType<DxfEllipse>(rt.Entities[6]);
+            Assert.Equal(new Vector3d(0, 0, 0), rtEllipse.Center);
+            Assert.Equal(new Vector3d(5, 0, 0), rtEllipse.MajorAxisEndpoint);
+            Assert.Equal(0.5, rtEllipse.MinorToMajorRatio);
+            Assert.Equal(0.0, rtEllipse.StartParameter);
+            Assert.True(Math.Abs(rtEllipse.EndParameter - MathUtil.TwoPI) < 1e-12);
+
             var rtSpline = Assert.IsType<DxfSpline>(rt.Entities[7]);
             Assert.Equal(2, rtSpline.Degree);
             Assert.True(rtSpline.IsRational);
             Assert.Equal(3, rtSpline.Weights.Count);
             Assert.True(Math.Abs(rtSpline.Weights[1] - MathUtil.SqrtTwoInv) < 1e-15);
+
+            var rtFace = Assert.IsType<Dxf3DFace>(rt.Entities[8]);
+            Assert.True(rtFace.IsQuad);
+            Assert.Equal(new Vector3d(0, 1, 0), rtFace.V3);
+            Assert.Equal(2, rtFace.InvisibleEdgeFlags);
+
+            var rtSolid = Assert.IsType<DxfSolid>(rt.Entities[9]);
+            Assert.True(rtSolid.IsQuad);
+            Assert.Equal(new Vector3d(2, 0, 0), rtSolid.V1);
+            Assert.Equal(new Vector3d(0, 2, 0), rtSolid.V2);
+            Assert.Equal(new Vector3d(2, 2, 0), rtSolid.V3);
 
             var rtIns = Assert.IsType<DxfInsert>(rt.Entities[10]);
             Assert.Equal(2, rtIns.ColumnCount);
@@ -363,6 +397,12 @@ namespace geometry3Sharp.CadIO.Tests
             DxfConvertResult res = DxfGeometryConverter.Convert(doc);
             Assert.True(res.Ok, res.Error);
             Assert.Equal(2, res.Mesh.TriangleCount);
+            AxisAlignedBox3d bounds = res.Mesh.CachedBounds;
+            // Column 0: base (1,0,0) -> mirror X (0,-1,0) -> pos (10,0,0) -> x in [9,10]; Column 1: x in [14,15].
+            Assert.True(Math.Abs(bounds.Min.x - 9.0) < 1e-12);
+            Assert.True(Math.Abs(bounds.Max.x - 15.0) < 1e-12);
+            Assert.True(Math.Abs(bounds.Min.y - 0.0) < 1e-12);
+            Assert.True(Math.Abs(bounds.Max.y - 1.0) < 1e-12);
             foreach (int tid in res.Mesh.TriangleIndices()) {
                 Index3i t = res.Mesh.GetTriangle(tid);
                 Vector3d n = (res.Mesh.GetVertex(t.b) - res.Mesh.GetVertex(t.a)).Cross(res.Mesh.GetVertex(t.c) - res.Mesh.GetVertex(t.a));
@@ -462,6 +502,222 @@ namespace geometry3Sharp.CadIO.Tests
             } finally {
                 CultureInfo.CurrentCulture = prev;
             }
+        }
+
+        [Fact]
+        public void PolygonNesting_InscribedDiamondHoleTouchingOuterAabb_NestsCorrectly()
+        {
+            var doc = new DxfDocument();
+            doc.Entities.Add(MakeRectLw(0, 0, 10, 10, clockwise: false));
+            var diamond = new DxfLwPolyline { IsClosed = true };
+            diamond.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(5, 0)));
+            diamond.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(10, 5)));
+            diamond.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(5, 10)));
+            diamond.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(0, 5)));
+            doc.Entities.Add(diamond);
+
+            DxfConvertResult res = DxfGeometryConverter.Convert(doc);
+            Assert.True(res.Ok, res.Error);
+            GeneralPolygon2d gp = Assert.Single(res.Polygons);
+            Assert.Single(gp.Holes);
+            Assert.True(Math.Abs(gp.Area - 50.0) < 1e-12);
+        }
+
+        [Fact]
+        public void PolygonNesting_ExtremePow2Scales_PreservesNestingAndWinding()
+        {
+            foreach (int exp in new[] { 540, -540 }) {
+                double s = Math.Pow(2.0, exp);
+                var doc = new DxfDocument();
+                // Outer 20s x 20s (given CW -> CCW), hole 12s x 12s (given CCW -> CW), island 4s x 4s (given CW -> CCW).
+                doc.Entities.Add(MakeRectLw(0, 0, 20 * s, 20 * s, clockwise: true));
+                doc.Entities.Add(MakeRectLw(4 * s, 4 * s, 16 * s, 16 * s, clockwise: false));
+                doc.Entities.Add(MakeRectLw(8 * s, 8 * s, 12 * s, 12 * s, clockwise: true));
+
+                DxfConvertResult res = DxfGeometryConverter.Convert(doc);
+                Assert.True(res.Ok, "exp=" + exp + ": " + res.Error);
+                Assert.Equal(2, res.Polygons.Count);
+
+                GeneralPolygon2d withHole = res.Polygons[0].Holes.Count == 1 ? res.Polygons[0] : res.Polygons[1];
+                Assert.Single(withHole.Holes);
+                Assert.True(withHole.Outer.VertexCount == 4);
+                Assert.True(withHole.Holes[0].VertexCount == 4);
+                // Verify windings via scaled signed area (unscaled Polygon2d.IsClockwise overflows/underflows at 2^+-540).
+                Assert.True(CadInternalMath.TryComputeScaledSignedArea2d(withHole.Outer.Vertices, out double outerM, out _));
+                Assert.True(CadInternalMath.TryComputeScaledSignedArea2d(withHole.Holes[0].Vertices, out double holeM, out _));
+                Assert.True(outerM > 0.0, "exp=" + exp + ": outer must be CCW");
+                Assert.True(holeM < 0.0, "exp=" + exp + ": hole must be CW");
+            }
+        }
+
+        [Fact]
+        public void BulgeArc_ExtremeScalesHugeBulgeAndOverflowChord_PreservesEndpointAndPrecision()
+        {
+            foreach (int exp in new[] { 540, -540 }) {
+                double s = Math.Pow(2.0, exp);
+                var doc = new DxfDocument();
+                var lw = new DxfLwPolyline { IsClosed = false };
+                lw.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(0, 0), bulge: 1.0));
+                lw.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(2 * s, 0)));
+                doc.Entities.Add(lw);
+
+                DxfConvertResult res = DxfGeometryConverter.Convert(doc);
+                Assert.True(res.Ok, res.Error);
+                PolyLine2d pl = Assert.Single(res.PolyLines2d);
+                Assert.True(pl.VertexCount >= 3);
+                Assert.Equal(new Vector2d(2 * s, 0), pl[pl.VertexCount - 1]);
+                double minY = double.PositiveInfinity;
+                foreach (Vector2d p in pl.Vertices) {
+                    Assert.True(p.IsFinite);
+                    minY = Math.Min(minY, p.y);
+                }
+                Assert.True(minY < -0.99 * s, "exp=" + exp + ": semicircle dipped to " + minY);
+            }
+
+            // Huge |bulge| stays finite and preserves exact endpoint.
+            var hugeBulgeDoc = new DxfDocument();
+            var hb = new DxfLwPolyline { IsClosed = false };
+            hb.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(0, 0), bulge: 1e10));
+            hb.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(2, 0)));
+            hugeBulgeDoc.Entities.Add(hb);
+            DxfConvertResult hbRes = DxfGeometryConverter.Convert(hugeBulgeDoc);
+            Assert.True(hbRes.Ok, hbRes.Error);
+            PolyLine2d hbPl = Assert.Single(hbRes.PolyLines2d);
+            Assert.Equal(new Vector2d(2, 0), hbPl[hbPl.VertexCount - 1]);
+            foreach (Vector2d p in hbPl.Vertices)
+                Assert.True(p.IsFinite);
+
+            // Chord difference overflowing double (-1e308 to +1e308) falls back cleanly without dropping p1.
+            var ovfDoc = new DxfDocument();
+            var ovf = new DxfLwPolyline { IsClosed = false };
+            ovf.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(-1e308, 0), bulge: 1.0));
+            ovf.Vertices.Add(new DxfLwPolylineVertex(new Vector2d(1e308, 0)));
+            ovfDoc.Entities.Add(ovf);
+            DxfConvertResult ovfRes = DxfGeometryConverter.Convert(ovfDoc);
+            Assert.True(ovfRes.Ok, ovfRes.Error);
+            PolyLine2d ovfPl = Assert.Single(ovfRes.PolyLines2d);
+            Assert.Equal(new Vector2d(1e308, 0), ovfPl[ovfPl.VertexCount - 1]);
+        }
+
+        [Fact]
+        public void Spline_NanKnot0NegativeWeightSkipped_HugeWeightScaled_AndClosedFlagClosed()
+        {
+            // Knots[0] = NaN must be skipped with warning.
+            var nanKnot = new DxfDocument();
+            var s1 = new DxfSpline { Degree = 2 };
+            s1.Knots.AddRange(new[] { double.NaN, 0.0, 0.0, 1.0, 1.0, 1.0 });
+            s1.ControlPoints.AddRange(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 1, 0), new Vector3d(2, 0, 0) });
+            nanKnot.Entities.Add(s1);
+            DxfConvertResult r1 = DxfGeometryConverter.Convert(nanKnot);
+            Assert.True(r1.Ok);
+            Assert.Empty(r1.PolyLines3d);
+            Assert.NotEmpty(r1.Warnings);
+
+            // Negative weight must be skipped with warning.
+            var negW = new DxfDocument();
+            var s2 = new DxfSpline { Degree = 2, Flags = 4 };
+            s2.Knots.AddRange(new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 });
+            s2.ControlPoints.AddRange(new[] { new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) });
+            s2.Weights.AddRange(new[] { 1.0, -0.5, 1.0 });
+            negW.Entities.Add(s2);
+            DxfConvertResult r2 = DxfGeometryConverter.Convert(negW);
+            Assert.True(r2.Ok);
+            Assert.Empty(r2.PolyLines3d);
+            Assert.NotEmpty(r2.Warnings);
+
+            // Huge weights (1e305) must scale safely and still trace the unit quarter circle.
+            var bigW = new DxfDocument();
+            var s3 = new DxfSpline { Degree = 2, Flags = 4 };
+            s3.Knots.AddRange(new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 });
+            s3.ControlPoints.AddRange(new[] { new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) });
+            s3.Weights.AddRange(new[] { 1e305, 1e305 * MathUtil.SqrtTwoInv, 1e305 });
+            bigW.Entities.Add(s3);
+            DxfConvertResult r3 = DxfGeometryConverter.Convert(bigW, new DxfConvertOptions { SplineSamplesPerSpan = 16 });
+            Assert.True(r3.Ok, r3.Error);
+            PolyLine3d pl3 = Assert.Single(r3.PolyLines3d);
+            foreach (Vector3d p in pl3.Vertices) {
+                Assert.True(p.IsFinite);
+                Assert.True(Math.Abs(p.Length - 1.0) < 1e-12);
+            }
+
+            // Closed spline whose evaluated end != start must close polyline explicitly.
+            var closedDoc = new DxfDocument();
+            var s4 = new DxfSpline { Degree = 2, Flags = 1 };
+            s4.Knots.AddRange(new[] { 0.0, 0.0, 0.0, 1.0, 1.0, 1.0 });
+            s4.ControlPoints.AddRange(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 2, 0), new Vector3d(3, 0, 0) });
+            closedDoc.Entities.Add(s4);
+            DxfConvertResult r4 = DxfGeometryConverter.Convert(closedDoc, new DxfConvertOptions { SplineSamplesPerSpan = 4 });
+            Assert.True(r4.Ok, r4.Error);
+            PolyLine3d pl4 = Assert.Single(r4.PolyLines3d);
+            Assert.Equal(pl4[0], pl4[pl4.VertexCount - 1]);
+        }
+
+        [Fact]
+        public void TinyMirrorInsert_CollinearEllipse_NegativeEllipseSweep_LayerDedup_AndBomString()
+        {
+            // Tiny mirror scale (-1e-110, 1e-110, 1e-110) must still flip winding so normal stays +Z.
+            var tinyMirror = new DxfDocument();
+            var blk = new DxfBlock("T");
+            blk.Entities.Add(new Dxf3DFace {
+                V0 = new Vector3d(0, 0, 0),
+                V1 = new Vector3d(1, 0, 0),
+                V2 = new Vector3d(0, 1, 0),
+                V3 = new Vector3d(0, 1, 0)
+            });
+            tinyMirror.Blocks["T"] = blk;
+            tinyMirror.Entities.Add(new DxfInsert { BlockName = "T", Scale = new Vector3d(-1e-110, 1e-110, 1e-110) });
+            DxfConvertResult tmRes = DxfGeometryConverter.Convert(tinyMirror);
+            Assert.True(tmRes.Ok, tmRes.Error);
+            Index3i tri = tmRes.Mesh.GetTriangle(0);
+            Vector3d a = tmRes.Mesh.GetVertex(tri.a) * Math.Pow(2, 366);
+            Vector3d b = tmRes.Mesh.GetVertex(tri.b) * Math.Pow(2, 366);
+            Vector3d c = tmRes.Mesh.GetVertex(tri.c) * Math.Pow(2, 366);
+            Assert.True((b - a).Cross(c - a).z > 0.0);
+
+            // Collinear ellipse normal & major axis skipped cleanly with warning.
+            var colEl = new DxfDocument();
+            colEl.Entities.Add(new DxfEllipse {
+                Center = Vector3d.Zero,
+                MajorAxisEndpoint = new Vector3d(1, 2, 3),
+                Extrusion = new Vector3d(3, 6, 9),
+                MinorToMajorRatio = 0.5
+            });
+            DxfConvertResult ceRes = DxfGeometryConverter.Convert(colEl);
+            Assert.True(ceRes.Ok);
+            Assert.Empty(ceRes.PolyLines3d);
+            Assert.NotEmpty(ceRes.Warnings);
+
+            // Negative ellipse sweep (0 to -3*PI) wraps to +PI (open half-ellipse).
+            var negEl = new DxfDocument();
+            negEl.Entities.Add(new DxfEllipse {
+                Center = Vector3d.Zero,
+                MajorAxisEndpoint = new Vector3d(2, 0, 0),
+                MinorToMajorRatio = 0.5,
+                StartParameter = 0.0,
+                EndParameter = -3.0 * Math.PI
+            });
+            DxfConvertResult neRes = DxfGeometryConverter.Convert(negEl);
+            Assert.True(neRes.Ok);
+            Assert.Empty(neRes.Polygons);
+            PolyLine2d nePl = Assert.Single(neRes.PolyLines2d);
+            Assert.True((nePl[nePl.VertexCount - 1] - new Vector2d(-2, 0)).Length < 1e-12);
+
+            // Duplicate case-insensitive layers deduplicated on write.
+            var dupLayerDoc = new DxfDocument();
+            dupLayerDoc.Layers.Add(new DxfLayer("WALLS") { ColorIndex = 1 });
+            dupLayerDoc.Layers.Add(new DxfLayer("walls") { ColorIndex = 2 });
+            string dupText = DxfWriter.WriteToString(dupLayerDoc);
+            DxfReadResult dupRead = DxfReader.ReadString(dupText);
+            Assert.True(dupRead.Ok, dupRead.Error);
+            int wallCount = 0;
+            foreach (DxfLayer l in dupRead.Document.Layers) {
+                if (string.Equals(l.Name, "WALLS", StringComparison.OrdinalIgnoreCase)) ++wallCount;
+            }
+            Assert.Equal(1, wallCount);
+
+            // Leading UTF-8 BOM stripped in ReadString.
+            DxfReadResult bomRead = DxfReader.ReadString("\uFEFF" + dupText);
+            Assert.True(bomRead.Ok, bomRead.Error);
         }
 
         private static DxfLwPolyline MakeRectLw(double x0, double y0, double x1, double y1, bool clockwise)
