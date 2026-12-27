@@ -32,7 +32,7 @@ namespace gs
 
         // rings of cells around the refined ones: triangles with a corner within Replace come from the new contour, the others from the coarse one; those that differ have a
         // corner within one ring, or a few more where intersecting triangles were moved. The new contour is wrong at its rim, the cells of the rings up to Contoured + 1.
-        const int LocalReplace = 3, LocalContoured = 6;
+        internal const int LocalReplace = 3, LocalContoured = 6;
         // A patch reaches up to a cell h0 of the first grid (or 1.5 tol) from its centre, the triangle that covers it lies within tol of it, and one that was replaced within a cell
         // of the replaced rings: patches farther than that from the region (in cells) are covered as before
         internal static double covered_reach(double h, double h0, double tol) { return (Math.Max(h0, 1.5 * tol) + tol) / h + LocalReplace + 1; }
@@ -70,7 +70,7 @@ namespace gs
         // (LargerCells) The old contour and the new one come from two methods, and where triangles were moved apart they split some quads along different diagonals. So the border between them follows the
         // edges that both have: a triangle of the new one is added across an edge that the old one does not have, and one of the old is left out where the new one does not have its edge. Both only grow,
         // so this ends. false: it would go farther than the new contour is right (misfit: the cells there). twin: the vertex of the old contour at the place of each new one, or -1
-        bool match_seam(DMesh3 coarse, DMesh3 fresh, bool[] drop, Func<Vector3d, int, bool> within, Vector3d origin, double h, List<Vector3i> misfit, out int[] twin, out bool[] keep, out bool[] take)
+        internal bool match_seam(DMesh3 coarse, DMesh3 fresh, bool[] drop, Func<Vector3d, int, bool> within, Vector3d origin, double h, List<Vector3i> misfit, out int[] twin, out bool[] keep, out bool[] take)
         {
             const int Right = LocalContoured - 1;
             var near = new Dictionary<Vector3i, List<int>>();
@@ -155,7 +155,7 @@ namespace gs
         }
 
         // each of the two crosses nothing in itself, but near the seam they need not be the same
-        static bool crosses_at_seam(DMesh3 result, Func<Vector3d, int, bool> within, double h)
+        internal static bool crosses_at_seam(DMesh3 result, Func<Vector3d, int, bool> within, double h)
         {
             var zone = new DMesh3(MeshComponents.None);
             var ids = new Dictionary<int, int>();

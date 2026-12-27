@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -260,6 +261,54 @@ namespace geometry3Sharp.Tests
                 o.CancelF = () => --left < 0;
                 o.Compute();
                 Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled || (o.Result != null && o.RefineRejectReason == "cancelled"), $"{k}: {o.ResultStatus} {o.RefineRejectReason}");
+            }
+        }
+
+        // two meshes with the same vertices, but some quads around the border of the new part split along the other diagonal: the parts taken from the two fit together
+        [Theory]
+        [InlineData(2, 0.3)] [InlineData(4, 0.5)] [InlineData(3, 0.5)]
+        public void QuadsSplitTheOtherWay_AtTheSeam_StillGiveAClosedMesh(int seed, double share)
+        {
+            const double h = 0.05;
+            DMesh3 old = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1.5, 1.5, 0.5)), EdgeVertices = 61, NoSharedVertices = false }.Generate().MakeDMesh();
+            var fresh = new DMesh3(old);
+            var random = new Random(seed);
+            foreach (int e in fresh.EdgeIndices().ToList()) {
+                Index2i t = fresh.GetEdgeT(e), v = fresh.GetEdgeV(e);
+                Vector3d along = fresh.GetVertex(v.a) - fresh.GetVertex(v.b);
+                bool diagonal = Math.Abs(along.x) > 1e-9 && Math.Abs(along.y) > 1e-9 && Math.Abs(along.z) < 1e-9;
+                DMesh3.EdgeFlipInfo info;
+                if (diagonal && random.NextDouble() < share) Assert.Equal(MeshResult.Ok, fresh.FlipEdge(e, out info));
+            }
+            var middle = new Vector3d(0, 0, 0.5);
+            Func<Vector3d, int, bool> within = (p, rings) => p.Distance(middle) <= rings * h;
+            var drop = new bool[old.MaxVertexID];
+            foreach (int v in old.VertexIndices()) drop[v] = within(old.GetVertex(v), MeshOffset.LocalReplace);
+            int[] twin; bool[] keep, take;
+            var o = new MeshOffset(old, 0.1);
+            Assert.True(o.match_seam(old, fresh, drop, within, new Vector3d(-2, -2, -1), h, new List<Vector3i>(), out twin, out keep, out take));
+            var joined = new DMesh3();
+            foreach (int v in old.VertexIndices()) Assert.Equal(v, joined.AppendVertex(old.GetVertex(v)));
+            foreach (int t in old.TriangleIndices()) if (keep[t]) Assert.True(joined.AppendTriangle(old.GetTriangle(t)) >= 0);
+            foreach (int t in fresh.TriangleIndices()) {
+                Index3i v = fresh.GetTriangle(t);
+                if (take[t]) Assert.True(joined.AppendTriangle(twin[v.a], twin[v.b], twin[v.c]) >= 0);
+            }
+            Assert.True(joined.IsClosed());
+            Assert.Equal(Invariance.Volume(old), Invariance.Volume(joined), 9);
+            Assert.True(o.SeamMatched > 0);
+        }
+
+        [Fact]
+        public void ACrossingAtTheSeam_IsFound()
+        {
+            const double h = 0.05;
+            DMesh3 m = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(Vector3d.Zero, 0.1 * Vector3d.One) }.Generate().MakeDMesh();
+            foreach (double x in new[] { 0.3, 0.1 }) {
+                DMesh3 other = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(new Vector3d(x, 0.03, 0.02), 0.1 * Vector3d.One) }.Generate().MakeDMesh(), both = new DMesh3(m);
+                MeshEditor.Append(both, other);
+                var at = new Vector3d(0.35, 0, 0);
+                Assert.Equal(x < 0.2, MeshOffset.crosses_at_seam(both, (p, rings) => p.Distance(at) <= rings * h, h));
             }
         }
     }

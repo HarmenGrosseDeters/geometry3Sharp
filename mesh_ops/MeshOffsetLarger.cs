@@ -127,7 +127,7 @@ namespace gs
         }
 
         // the deviation of the triangles of a later contour that are also in the first one (-1: not in it, or not certified), and the cells that touch the triangles that are not in the later one
-        static double[] known_deviations(LargeCellContour.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)
+        internal static double[] known_deviations(LargeCellContour.Stage first, DMesh3 later, Vector3d origin, double h, HashSet<Vector3i> changed)
         {
             var known = new double[later.MaxTriangleID];
             for (int t = 0; t < known.Length; ++t) known[t] = -1;
