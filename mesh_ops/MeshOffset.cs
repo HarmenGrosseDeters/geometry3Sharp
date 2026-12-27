@@ -935,6 +935,7 @@ namespace gs
                         Cover left = cover_again(mesh, tree, refined, d, h, near, nearby);
                         if (CancelF()) break;
                         if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
+                        left.AddThin(cover);
                         result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
                         SelfIntersectionFree = free2; MissingRefineFactor = F; RefineRejectReason = ""; if (F == FinestRound) finest = round;
                     }
@@ -944,7 +945,7 @@ namespace gs
                     phase("refinemissing");
                 }
                 if (repairing && CancelF()) RefineRejectReason = Cut;       // (the result of the last round that was kept)
-                set_cover(cover, beforeCover.Thin, result, h, wayBack, tol, sInv);
+                set_cover(cover, cover.Thin, result, h, wayBack, tol, sInv);
             }
 
             bool ok = way_back(result, dev, unc, wayBack, tol, refPt, sInv, recentred, phase);
