@@ -16,8 +16,8 @@ namespace gs
     /// component orientation (MeshRepairOrientation; triangles that are not joined agree with their neighbours), crack closing (MergeCoincidentEdges), collapse of tiny
     /// boundary edges, hole filling (SimpleHoleFiller / MinimalHoleFill / SmoothedHoleFill), bowtie
     /// disconnection, and as a last resort repeated erosion of boundary triangles (ErosionIterations) before
-    /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved and
-    /// optionally MeshPostRepairCleanup runs.
+    /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved (walls of
+    /// hollow spaces stay turned inward, see KeepHollowSpaces) and optionally MeshPostRepairCleanup runs.
     ///
     /// Behaviour: the input mesh is modified in place, and at the end <see cref="Mesh"/> is replaced by a new,
     /// compacted copy with vertex normals, so always read the result from <see cref="Mesh"/>.
@@ -275,8 +275,8 @@ namespace gs
         /// <summary> output (KeepHollowSpaces): the components of the result that were turned back because they are walls of hollow spaces in the mesh as given </summary>
         public int KeptHollowSpaces { get; private set; }
         /// <summary>
-        /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong: parts of the mesh as given that lie in no other part run both ways, outward and inward, so its
-        /// directions are not reliable. All of KeptHollowSpaces or 0
+        /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong in the mesh as given: all of them where parts that lie in no other part run both ways,
+        /// outward and inward, so that its directions are not reliable; else those that lie on other parts with more than half of their area, so that the wall between would have no thickness
         /// </summary>
         public int DoubtfulHollowSpaces { get; private set; }
         /// <summary>
@@ -358,8 +358,8 @@ namespace gs
             }
             if (given.TriangleCount == 0 || triangles_finite(Mesh) == false)
                 return;
-            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out bool mixed);
-            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : 0;
+            KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out int doubtful);
+            DoubtfulHollowSpaces = doubtful;
             UnclearHollowSpaces = unclear;
         }
 
