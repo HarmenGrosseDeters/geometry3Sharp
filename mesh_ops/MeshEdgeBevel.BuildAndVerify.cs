@@ -1467,28 +1467,95 @@ namespace g3
             }
             op /= nb;
 
-            // Build candidate tangent planes: shared-exponent area-weighted normal, then canonical star sector normals.
-            var candidates = new List<Vector3d>(MaxAlternatePlanes + 1);
-            if (TryComputeSharedExponentStarNormal(ctx.Input, ctx.InputWorkPos, star, out Vector3d nPrimary))
-                candidates.Add(nPrimary);
-            for (int si = 0; si < star.Sectors.Length && candidates.Count < MaxAlternatePlanes + 1; ++si) {
-                VertexSector sec = star.Sectors[si];
-                for (int fi = 0; fi < sec.SubFaceIds.Length && candidates.Count < MaxAlternatePlanes + 1; ++fi) {
-                    Vector3d fn = faceSet.Faces[sec.SubFaceIds[fi]].Normal;
-                    bool dup = false;
-                    for (int ci = 0; ci < candidates.Count; ++ci) {
-                        if (ScaledLength(candidates[ci] - fn) < 1e-6) { dup = true; break; }
-                    }
-                    if (!dup) candidates.Add(fn);
+            double cornerSpan = 0.0;
+            for (int i = 0; i < nb; ++i) {
+                double dist = ScaledLength(gammaPos[i] - op);
+                if (dist > cornerSpan)
+                    cornerSpan = dist;
+            }
+            double cornerDegenerateArea2 = Math.Min(ctx.DegenerateAreaWork2, 1e-12 * cornerSpan * cornerSpan);
+
+            // Build deterministic candidate tangent planes:
+            // 1. Shared-exponent area-weighted star normal
+            // 2. Newell normal of the 3D corner boundary loop gammaPos (maximizes signed projected area)
+            // 3. Unweighted average of unique sector face normals
+            // 4. Individual sector face normals
+            // 5. Algebraic tilted directions around the primary normal in the outward hemisphere
+            var candidates = new List<Vector3d>(32);
+            void AddCandidate(Vector3d nRaw)
+            {
+                if (!TryNormalizeScaled(nRaw, out Vector3d nUnit, out _))
+                    return;
+                for (int ci = 0; ci < candidates.Count; ++ci) {
+                    if (ScaledLength(candidates[ci] - nUnit) < 1e-6)
+                        return;
                 }
+                candidates.Add(nUnit);
             }
 
-            Vector2d[]? chosenP2 = null;
-            Vector3d chosenN = Vector3d.AxisZ;
-            Vector3d chosenU = Vector3d.AxisX;
-            Vector3d chosenV = Vector3d.AxisY;
-            int maxPlanes = Math.Min(candidates.Count, MaxAlternatePlanes + 1);
-            for (int ci = 0; ci < maxPlanes; ++ci) {
+            bool hasPrimary = TryComputeSharedExponentStarNormal(ctx.Input, ctx.InputWorkPos, star, out Vector3d nPrimary);
+            if (hasPrimary)
+                AddCandidate(nPrimary);
+
+            // Newell normal of gammaPos (centered at op for precision).
+            Vector3d newell = Vector3d.Zero;
+            for (int i = 0; i < nb; ++i) {
+                Vector3d a = gammaPos[i] - op;
+                Vector3d b = gammaPos[(i + 1) % nb] - op;
+                newell += a.Cross(b);
+            }
+            if (TryNormalizeScaled(newell, out Vector3d nNewell, out _)) {
+                if (!hasPrimary || nNewell.Dot(nPrimary) >= -1e-6)
+                    AddCandidate(nNewell);
+            }
+
+            // Collect sector face normals and their unweighted average.
+            var sectorNormals = new List<Vector3d>();
+            Vector3d faceNormalSum = Vector3d.Zero;
+            for (int si = 0; si < star.Sectors.Length; ++si) {
+                VertexSector sec = star.Sectors[si];
+                for (int fi = 0; fi < sec.SubFaceIds.Length; ++fi) {
+                    Vector3d fn = faceSet.Faces[sec.SubFaceIds[fi]].Normal;
+                    bool dup = false;
+                    for (int k = 0; k < sectorNormals.Count; ++k) {
+                        if (ScaledLength(sectorNormals[k] - fn) < 1e-6) { dup = true; break; }
+                    }
+                    if (!dup) {
+                        sectorNormals.Add(fn);
+                        faceNormalSum += fn;
+                    }
+                }
+            }
+            AddCandidate(faceNormalSum);
+            for (int k = 0; k < sectorNormals.Count && candidates.Count < 24; ++k)
+                AddCandidate(sectorNormals[k]);
+
+            // Pure algebraic hemisphere perturbations around the first candidate (no platform libm).
+            if (candidates.Count > 0) {
+                Vector3d baseN = candidates[0];
+                BuildTangentBasis(baseN, out Vector3d bU, out Vector3d bV);
+                const double t30 = 0.57735026918962576; // tan(30 deg)
+                const double t55 = 1.4281480067421145;  // tan(55 deg)
+                const double d45 = 0.70710678118654752; // 1 / sqrt(2)
+                double[] sx = { 1, -1, 0, 0, d45, -d45, d45, -d45 };
+                double[] sy = { 0, 0, 1, -1, d45, d45, -d45, -d45 };
+                for (int k = 0; k < 8; ++k)
+                    AddCandidate(baseN + t30 * (sx[k] * bU + sy[k] * bV));
+                for (int k = 0; k < 4; ++k)
+                    AddCandidate(baseN + t55 * (sx[k] * bU + sy[k] * bV));
+            }
+
+            bool useSphere = TryFindCommonRollingSphereN(star.Pos, star, edgeData, options, gammaPos, out Vector3d sphCenter, out double sphRad);
+            int sphSign = edgeData[star.SelectedEdgeIndices[0]].Sign;
+
+            string lastReason = "No simple 2D tangent projection found for corner vertex " + star.VertexId + ".";
+            bool anySimplePlane = false;
+
+            for (int ci = 0; ci < candidates.Count; ++ci) {
+                if (cancelToken.IsCancellationRequested) {
+                    reason = "Cancelled during corner 2D projection.";
+                    return MeshEdgeBevelStatus.Cancelled;
+                }
                 Vector3d nCand = candidates[ci];
                 BuildTangentBasis(nCand, out Vector3d tU, out Vector3d tV);
                 var p2 = new Vector2d[nb];
@@ -1496,31 +1563,73 @@ namespace g3
                     Vector3d d = gammaPos[i] - op;
                     p2[i] = new Vector2d(d.Dot(tU), d.Dot(tV));
                 }
-                if (IsSimpleCCWPolygon2D(p2, out _)) {
-                    chosenP2 = p2;
-                    chosenN = nCand;
-                    chosenU = tU;
-                    chosenV = tV;
-                    break;
+                if (!IsSimpleCCWPolygon2D(p2, out _)) {
+                    if (!ChargeWork(1)) {
+                        reason = "Work budget exceeded (MaxWorkUnits).";
+                        return MeshEdgeBevelStatus.NotClean;
+                    }
+                    continue;
                 }
-                // Charge every rejected alternate tangent plane to GlobalWorkCount (§4.4 item 2).
+
+                anySimplePlane = true;
+                var tryStatus = TryTriangulateCornerOnPlane(
+                    ctx, star, gamma, gammaPos, op, p2, nCand, tU, tV,
+                    segs, cornerGroupId, cornerDegenerateArea2,
+                    useSphere, sphCenter, sphRad, sphSign,
+                    out string planeReason);
+                if (tryStatus == MeshEdgeBevelStatus.Success)
+                    return MeshEdgeBevelStatus.Success;
+                if (tryStatus == MeshEdgeBevelStatus.Cancelled || tryStatus == MeshEdgeBevelStatus.NotClean) {
+                    reason = planeReason;
+                    return tryStatus;
+                }
+                lastReason = planeReason;
                 if (!ChargeWork(1)) {
                     reason = "Work budget exceeded (MaxWorkUnits).";
                     return MeshEdgeBevelStatus.NotClean;
                 }
             }
 
-            if (chosenP2 == null) {
-                reason = "No simple 2D tangent projection found for corner vertex " + star.VertexId + ".";
-                retryWithBackoff = true;
-                return MeshEdgeBevelStatus.RefusedGeometryTooThin;
-            }
+            reason = anySimplePlane ? lastReason : ("No simple 2D tangent projection found for corner vertex " + star.VertexId + ".");
+            retryWithBackoff = true;
+            return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+        }
 
-            // Locked-boundary 2D fill (§4.4 item 3).
+        struct PendingCornerVertex
+        {
+            public Vector3d Pos;
+            public Vector2f UV;
+            public Vector3f Color;
+            public bool HasExactNormal;
+            public Vector3d ExactNormal;
+        }
+
+        MeshEdgeBevelStatus TryTriangulateCornerOnPlane(
+            BuildContext ctx,
+            VertexStar star,
+            List<int> gamma,
+            Vector3d[] gammaPos,
+            Vector3d op,
+            Vector2d[] chosenP2,
+            Vector3d chosenN,
+            Vector3d chosenU,
+            Vector3d chosenV,
+            int segs,
+            int cornerGroupId,
+            double cornerDegenerateArea2,
+            bool useSphere,
+            Vector3d sphCenter,
+            double sphRad,
+            int sphSign,
+            out string reason)
+        {
+            reason = "";
+            int nb = gamma.Count;
             if (!ChargeWork(16 + nb)) {
                 reason = "Work budget exceeded (MaxWorkUnits).";
                 return MeshEdgeBevelStatus.NotClean;
             }
+
             var input2 = new ConstrainedMesh2Input();
             for (int i = 0; i < nb; ++i)
                 input2.Points.Add(chosenP2[i]);
@@ -1529,10 +1638,10 @@ namespace g3
                 ring[i] = i;
             input2.Rings.Add(new Mesh2Ring(ring, hole: false, marker: 0, locked: true));
 
-            ConstrainedTriangulation2Result triRes;
-            if (segs <= 1) {
-                triRes = new ConstrainedDelaunayMesh2().Compute(input2, cancelToken);
-            } else {
+            string lastErr = "Locked-boundary corner triangulation failed at vertex " + star.VertexId + ".";
+
+            // Method 1 (curved profiles): QualityMesh2 with locked boundary.
+            if (segs > 1) {
                 var lens = new double[nb];
                 for (int i = 0; i < nb; ++i) {
                     Vector2d d = chosenP2[(i + 1) % nb] - chosenP2[i];
@@ -1552,39 +1661,150 @@ namespace g3
                     MaxArea = maxArea > 0.0 ? (double?)maxArea : null,
                     SteinerLimit = steinerCap
                 };
-                triRes = qm.Compute(input2, cancelToken);
+                var qRes = qm.Compute(input2, cancelToken);
+                if (cancelToken.IsCancellationRequested) {
+                    reason = "Cancelled during corner 2D triangulation.";
+                    return MeshEdgeBevelStatus.Cancelled;
+                }
+                if (qRes.Status == Triangulation2Status.Success && qRes.Mesh != null && !qRes.Mesh.SteinerLimitReached) {
+                    var st = TryCommitConstrainedMeshCorner(
+                        ctx, star, gamma, gammaPos, op, chosenP2, chosenN, chosenU, chosenV,
+                        qRes.Mesh, cornerGroupId, cornerDegenerateArea2,
+                        useSphere, sphCenter, sphRad, sphSign, out string err1);
+                    if (st != MeshEdgeBevelStatus.RefusedGeometryTooThin) {
+                        reason = err1;
+                        return st;
+                    }
+                    lastErr = err1;
+                }
             }
 
+            // Method 2: ConstrainedDelaunayMesh2 (no Steiner refinement).
+            var cdtRes = new ConstrainedDelaunayMesh2().Compute(input2, cancelToken);
             if (cancelToken.IsCancellationRequested) {
                 reason = "Cancelled during corner 2D triangulation.";
                 return MeshEdgeBevelStatus.Cancelled;
             }
-            if (triRes.Status != Triangulation2Status.Success || triRes.Mesh == null || triRes.Mesh.SteinerLimitReached) {
-                reason = "Locked-boundary corner triangulation failed at vertex " + star.VertexId + ".";
-                retryWithBackoff = true;
-                return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+            if (cdtRes.Status == Triangulation2Status.Success && cdtRes.Mesh != null) {
+                var st = TryCommitConstrainedMeshCorner(
+                    ctx, star, gamma, gammaPos, op, chosenP2, chosenN, chosenU, chosenV,
+                    cdtRes.Mesh, cornerGroupId, cornerDegenerateArea2,
+                    useSphere, sphCenter, sphRad, sphSign, out string err2);
+                if (st != MeshEdgeBevelStatus.RefusedGeometryTooThin) {
+                    reason = err2;
+                    return st;
+                }
+                lastErr = err2;
             }
 
-            ConstrainedMesh2 cm = triRes.Mesh;
+            // Method 3: Strict interior star-fan from the 2D polygon centroid (avoids collinear boundary-chord slivers).
+            Vector2d centroid2 = Vector2d.Zero;
+            for (int i = 0; i < nb; ++i)
+                centroid2 += chosenP2[i];
+            centroid2 /= nb;
+            bool starShaped = true;
+            for (int i = 0; i < nb; ++i) {
+                if (ExactPredicates.Orient2d(chosenP2[i], chosenP2[(i + 1) % nb], centroid2) <= 0) {
+                    starShaped = false;
+                    break;
+                }
+            }
+            if (starShaped) {
+                if (TryLiftCornerInteriorPoint(
+                        ctx, gamma, gammaPos, op, chosenP2, chosenN, chosenU, chosenV,
+                        centroid2, useSphere, sphCenter, sphRad, sphSign, out PendingCornerVertex centerVert)) {
+                    var fanTris = new List<Index3i>(nb);
+                    bool fanOk = true;
+                    for (int i = 0; i < nb; ++i) {
+                        Vector3d a = gammaPos[i];
+                        Vector3d b = gammaPos[(i + 1) % nb];
+                        Vector3d c = centerVert.Pos;
+                        if (!CheckCornerTriangle(ctx, a, b, c, chosenN, cornerDegenerateArea2)) {
+                            fanOk = false;
+                            break;
+                        }
+                        fanTris.Add(new Index3i(i, (i + 1) % nb, nb));
+                    }
+                    if (fanOk) {
+                        int centerVid = ctx.AddVertex(centerVert.Pos, centerVert.UV, centerVert.Color);
+                        if (centerVert.HasExactNormal)
+                            ctx.AddExactNormal(centerVid, centerVert.ExactNormal);
+                        for (int i = 0; i < nb; ++i) {
+                            var st = AppendTriangleChecked(ctx.OutMesh, new Index3i(gamma[i], gamma[(i + 1) % nb], centerVid), cornerGroupId, out reason);
+                            if (st != MeshEdgeBevelStatus.Success)
+                                return st;
+                        }
+                        return MeshEdgeBevelStatus.Success;
+                    }
+                }
+            }
+
+            // Method 4: Exact Orient2d greedy max-area ear-clipping on the exact nb locked boundary vertices.
+            // Never merges boundary vertices and never splits any locked boundary edge.
+            if (TryEarClipSimplePolygon(chosenP2, gammaPos, out List<Index3i> earTris)) {
+                bool earsOk = true;
+                for (int ti = 0; ti < earTris.Count; ++ti) {
+                    Index3i t = earTris[ti];
+                    if (!CheckCornerTriangle(ctx, gammaPos[t.a], gammaPos[t.b], gammaPos[t.c], chosenN, cornerDegenerateArea2)) {
+                        earsOk = false;
+                        break;
+                    }
+                }
+                if (earsOk) {
+                    for (int ti = 0; ti < earTris.Count; ++ti) {
+                        Index3i t = earTris[ti];
+                        var st = AppendTriangleChecked(ctx.OutMesh, new Index3i(gamma[t.a], gamma[t.b], gamma[t.c]), cornerGroupId, out reason);
+                        if (st != MeshEdgeBevelStatus.Success)
+                            return st;
+                    }
+                    return MeshEdgeBevelStatus.Success;
+                }
+                lastErr = "Degenerate triangle area in general corner " + star.VertexId + ".";
+            }
+
+            reason = lastErr;
+            return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+        }
+
+        MeshEdgeBevelStatus TryCommitConstrainedMeshCorner(
+            BuildContext ctx,
+            VertexStar star,
+            List<int> gamma,
+            Vector3d[] gammaPos,
+            Vector3d op,
+            Vector2d[] chosenP2,
+            Vector3d chosenN,
+            Vector3d chosenU,
+            Vector3d chosenV,
+            ConstrainedMesh2 cm,
+            int cornerGroupId,
+            double cornerDegenerateArea2,
+            bool useSphere,
+            Vector3d sphCenter,
+            double sphRad,
+            int sphSign,
+            out string reason)
+        {
+            reason = "";
+            int nb = gamma.Count;
             int steinerCount = cm.Vertices.Count - nb;
             if (steinerCount > 0 && !ChargeWork(steinerCount)) {
                 reason = "Work budget exceeded (MaxWorkUnits).";
                 return MeshEdgeBevelStatus.NotClean;
             }
 
-            // Verify injective InputToVertex on 0..nb-1 (catches 2^-41 auto-tolerance merges!).
+            // Verify injective InputToVertex on 0..nb-1 (catches 2^-41 auto-tolerance merges).
             var usedMapped = new HashSet<int>();
-            var cmToOut = new int[cm.Vertices.Count];
-            for (int i = 0; i < cmToOut.Length; ++i)
-                cmToOut[i] = -1;
+            var cmIsBoundary = new int[cm.Vertices.Count];
+            for (int i = 0; i < cmIsBoundary.Length; ++i)
+                cmIsBoundary[i] = -1;
             for (int i = 0; i < nb; ++i) {
                 int mv = cm.InputToVertex[i];
                 if (mv < 0 || mv >= cm.Vertices.Count || !usedMapped.Add(mv)) {
                     reason = "Corner triangulation merged boundary vertices at vertex " + star.VertexId + ".";
-                    retryWithBackoff = true;
                     return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
-                cmToOut[mv] = gamma[i];
+                cmIsBoundary[mv] = i;
             }
 
             // Verify every locked boundary edge appears intact (zero splits).
@@ -1600,83 +1820,223 @@ namespace g3
                 int b = cm.InputToVertex[(i + 1) % nb];
                 if (!triEdgeSet.Contains(EdgeKey(a, b))) {
                     reason = "Locked boundary edge split in corner triangulation at vertex " + star.VertexId + ".";
-                    retryWithBackoff = true;
                     return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
             }
 
-            // 3D elevation: sphere guard or Floater (2003) mean-value coordinates.
-            bool useSphere = TryFindCommonRollingSphereN(star.Pos, star, edgeData, options, gammaPos, out Vector3d sphCenter, out double sphRad);
-            int sphSign = edgeData[star.SelectedEdgeIndices[0]].Sign;
-            var weights = new double[nb];
-
+            // Pre-lift all interior Steiner vertices and validate EVERY triangle before mutating ctx.OutMesh.
+            var liftedPositions = new Vector3d[cm.Vertices.Count];
+            var pendingInterior = new Dictionary<int, PendingCornerVertex>();
             for (int mv = 0; mv < cm.Vertices.Count; ++mv) {
-                if (cmToOut[mv] >= 0)
+                if (cmIsBoundary[mv] >= 0) {
+                    liftedPositions[mv] = gammaPos[cmIsBoundary[mv]];
                     continue;
-                Vector2d q = cm.Vertices[mv];
-                Vector3d pt3;
-                Vector2f uvPt;
-                Vector3f colPt;
-                if (TryComputeMeanValueWeights(chosenP2, q, weights, out int eA, out int eB, out double eT)) {
-                    pt3 = Vector3d.Zero;
-                    for (int i = 0; i < nb; ++i)
-                        pt3 += weights[i] * gammaPos[i];
-                    ctx.InterpolateWeighted(gamma, weights, out uvPt, out colPt);
-                } else if (eA >= 0) {
-                    pt3 = (1.0 - eT) * gammaPos[eA] + eT * gammaPos[eB];
-                    ctx.InterpolateLinear(gamma[eA], gamma[eB], eT, out uvPt, out colPt);
-                } else {
+                }
+                if (!TryLiftCornerInteriorPoint(
+                        ctx, gamma, gammaPos, op, chosenP2, chosenN, chosenU, chosenV,
+                        cm.Vertices[mv], useSphere, sphCenter, sphRad, sphSign, out PendingCornerVertex pv)) {
                     reason = "Mean-value coordinate lift failed at vertex " + star.VertexId + ".";
-                    retryWithBackoff = true;
                     return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
-
-                bool projectedSph = false;
-                if (useSphere) {
-                    // Project vertically along chosenN onto the rolling sphere so (q.x, q.y) stays unchanged
-                    // and every 2D CCW triangle keeps strictly positive Orient3d against chosenN.
-                    Vector3d pXY = op + q.x * chosenU + q.y * chosenV;
-                    Vector3d dXY = pXY - sphCenter;
-                    double hu = dXY.Dot(chosenU);
-                    double hv = dXY.Dot(chosenV);
-                    double r2 = hu * hu + hv * hv;
-                    double rad2 = sphRad * sphRad;
-                    if (r2 < rad2 && sphSign * (pt3 - sphCenter).Dot(chosenN) > 0.0) {
-                        double hz = sphSign * Math.Sqrt(rad2 - r2);
-                        Vector3d pSph = sphCenter + hu * chosenU + hv * chosenV + hz * chosenN;
-                        if (pSph.IsFinite) {
-                            pt3 = pSph;
-                            projectedSph = true;
-                        }
-                    }
-                }
-                if (!pt3.IsFinite) {
-                    reason = "Non-finite corner patch vertex at vertex " + star.VertexId + ".";
-                    retryWithBackoff = true;
-                    return MeshEdgeBevelStatus.RefusedGeometryTooThin;
-                }
-                int outVid = ctx.AddVertex(pt3, uvPt, colPt);
-                if (projectedSph && TryNormalizeScaled(pt3 - sphCenter, out Vector3d ns, out _))
-                    ctx.AddExactNormal(outVid, sphSign * ns);
-                cmToOut[mv] = outVid;
+                liftedPositions[mv] = pv.Pos;
+                pendingInterior[mv] = pv;
             }
 
-            // Emit and verify every triangle.
             for (int ti = 0; ti < cm.Triangles.Count; ++ti) {
                 Index3i t = cm.Triangles[ti];
-                int v0 = cmToOut[t.a];
-                int v1 = cmToOut[t.b];
-                int v2 = cmToOut[t.c];
-                if (!CheckEmittedTriangle(ctx, v0, v1, v2, chosenN, "general corner " + star.VertexId, out reason)) {
-                    retryWithBackoff = true;
+                if (t.a == t.b || t.b == t.c || t.c == t.a) {
+                    reason = "Degenerate duplicate vertex triangle in general corner " + star.VertexId + ".";
                     return MeshEdgeBevelStatus.RefusedGeometryTooThin;
                 }
-                var st = AppendTriangleChecked(ctx.OutMesh, new Index3i(v0, v1, v2), cornerGroupId, out reason);
+                if (!CheckCornerTriangle(ctx, liftedPositions[t.a], liftedPositions[t.b], liftedPositions[t.c], chosenN, cornerDegenerateArea2)) {
+                    reason = "Degenerate triangle area in general corner " + star.VertexId + ".";
+                    return MeshEdgeBevelStatus.RefusedGeometryTooThin;
+                }
+            }
+
+            // All checks passed: commit interior vertices and triangles to ctx.OutMesh.
+            var cmToOut = new int[cm.Vertices.Count];
+            for (int mv = 0; mv < cm.Vertices.Count; ++mv) {
+                if (cmIsBoundary[mv] >= 0) {
+                    cmToOut[mv] = gamma[cmIsBoundary[mv]];
+                } else {
+                    PendingCornerVertex pv = pendingInterior[mv];
+                    int outVid = ctx.AddVertex(pv.Pos, pv.UV, pv.Color);
+                    if (pv.HasExactNormal)
+                        ctx.AddExactNormal(outVid, pv.ExactNormal);
+                    cmToOut[mv] = outVid;
+                }
+            }
+
+            for (int ti = 0; ti < cm.Triangles.Count; ++ti) {
+                Index3i t = cm.Triangles[ti];
+                var st = AppendTriangleChecked(ctx.OutMesh, new Index3i(cmToOut[t.a], cmToOut[t.b], cmToOut[t.c]), cornerGroupId, out reason);
                 if (st != MeshEdgeBevelStatus.Success)
                     return st;
             }
-
             return MeshEdgeBevelStatus.Success;
+        }
+
+        static bool TryLiftCornerInteriorPoint(
+            BuildContext ctx,
+            List<int> gamma,
+            Vector3d[] gammaPos,
+            Vector3d op,
+            Vector2d[] chosenP2,
+            Vector3d chosenN,
+            Vector3d chosenU,
+            Vector3d chosenV,
+            Vector2d q,
+            bool useSphere,
+            Vector3d sphCenter,
+            double sphRad,
+            int sphSign,
+            out PendingCornerVertex result)
+        {
+            result = default;
+            int nb = gamma.Count;
+            var weights = new double[nb];
+            Vector3d pt3;
+            Vector2f uvPt;
+            Vector3f colPt;
+            if (TryComputeMeanValueWeights(chosenP2, q, weights, out int eA, out int eB, out double eT)) {
+                pt3 = Vector3d.Zero;
+                for (int i = 0; i < nb; ++i)
+                    pt3 += weights[i] * gammaPos[i];
+                ctx.InterpolateWeighted(gamma, weights, out uvPt, out colPt);
+            } else if (eA >= 0) {
+                pt3 = (1.0 - eT) * gammaPos[eA] + eT * gammaPos[eB];
+                ctx.InterpolateLinear(gamma[eA], gamma[eB], eT, out uvPt, out colPt);
+            } else {
+                return false;
+            }
+
+            bool projectedSph = false;
+            Vector3d exactN = Vector3d.Zero;
+            if (useSphere) {
+                Vector3d pXY = op + q.x * chosenU + q.y * chosenV;
+                Vector3d dXY = pXY - sphCenter;
+                double hu = dXY.Dot(chosenU);
+                double hv = dXY.Dot(chosenV);
+                double r2 = hu * hu + hv * hv;
+                double rad2 = sphRad * sphRad;
+                if (r2 < rad2 && sphSign * (pt3 - sphCenter).Dot(chosenN) > 0.0) {
+                    double hz = sphSign * Math.Sqrt(rad2 - r2);
+                    Vector3d pSph = sphCenter + hu * chosenU + hv * chosenV + hz * chosenN;
+                    if (pSph.IsFinite) {
+                        pt3 = pSph;
+                        projectedSph = TryNormalizeScaled(pt3 - sphCenter, out Vector3d ns, out _);
+                        if (projectedSph)
+                            exactN = sphSign * ns;
+                    }
+                }
+            }
+            if (!pt3.IsFinite)
+                return false;
+
+            result = new PendingCornerVertex {
+                Pos = pt3,
+                UV = uvPt,
+                Color = colPt,
+                HasExactNormal = projectedSph,
+                ExactNormal = exactN
+            };
+            return true;
+        }
+
+        static bool CheckCornerTriangle(
+            BuildContext ctx,
+            Vector3d a,
+            Vector3d b,
+            Vector3d c,
+            Vector3d refNormal,
+            double minArea2)
+        {
+            if (!a.IsFinite || !b.IsFinite || !c.IsFinite)
+                return false;
+            Vector3d cr = (b - a).Cross(c - a);
+            double area2 = ScaledLength(cr);
+            if (!(area2 > 2.0 * minArea2))
+                return false;
+            if (TryNormalizeScaled(refNormal, out Vector3d nUnit, out _)) {
+                double maxEdge = Math.Max(ScaledLength(b - a), Math.Max(ScaledLength(c - b), ScaledLength(a - c)));
+                double triScale = Math.Max(1e-12 * ctx.DiagWork, maxEdge);
+                if (ExactPredicates.Orient3d(a, b, c, a - triScale * nUnit) >= 0)
+                    return false;
+            }
+            return true;
+        }
+
+        // Exact Orient2d greedy ear-clipping for a simple CCW 2D polygon: preserves all nb locked boundary
+        // edges with zero Steiner points and prefers ears with larger 3D quality (area / perimeter^2).
+        static bool TryEarClipSimplePolygon(Vector2d[] p2, Vector3d[] pos3, out List<Index3i> tris)
+        {
+            int n = p2.Length;
+            tris = new List<Index3i>(Math.Max(0, n - 2));
+            if (n < 3)
+                return false;
+            if (n == 3) {
+                tris.Add(new Index3i(0, 1, 2));
+                return true;
+            }
+
+            var poly = new List<int>(n);
+            for (int i = 0; i < n; ++i)
+                poly.Add(i);
+
+            while (poly.Count > 3) {
+                int m = poly.Count;
+                int bestIdx = -1;
+                double bestScore = -1.0;
+
+                for (int i = 0; i < m; ++i) {
+                    int ia = poly[(i + m - 1) % m];
+                    int ib = poly[i];
+                    int ic = poly[(i + 1) % m];
+                    Vector2d a = p2[ia], b = p2[ib], c = p2[ic];
+                    if (ExactPredicates.Orient2d(a, b, c) <= 0)
+                        continue;
+
+                    bool empty = true;
+                    for (int j = 0; j < m; ++j) {
+                        int iv = poly[j];
+                        if (iv == ia || iv == ib || iv == ic)
+                            continue;
+                        Vector2d q = p2[iv];
+                        if (ExactPredicates.Orient2d(a, b, q) >= 0 &&
+                            ExactPredicates.Orient2d(b, c, q) >= 0 &&
+                            ExactPredicates.Orient2d(c, a, q) >= 0) {
+                            empty = false;
+                            break;
+                        }
+                    }
+                    if (!empty)
+                        continue;
+
+                    Vector3d pa = pos3[ia], pb = pos3[ib], pc = pos3[ic];
+                    double area2 = ScaledLength((pb - pa).Cross(pc - pa));
+                    double perim = ScaledLength(pb - pa) + ScaledLength(pc - pb) + ScaledLength(pa - pc);
+                    double score = perim > 0.0 ? area2 / (perim * perim) : 0.0;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestIdx = i;
+                    }
+                }
+
+                if (bestIdx < 0)
+                    return false;
+
+                int ba = poly[(bestIdx + m - 1) % m];
+                int bb = poly[bestIdx];
+                int bc = poly[(bestIdx + 1) % m];
+                tris.Add(new Index3i(ba, bb, bc));
+                poly.RemoveAt(bestIdx);
+            }
+
+            if (ExactPredicates.Orient2d(p2[poly[0]], p2[poly[1]], p2[poly[2]]) <= 0)
+                return false;
+            tris.Add(new Index3i(poly[0], poly[1], poly[2]));
+            return true;
         }
 
         static bool TryComputeSharedExponentStarNormal(

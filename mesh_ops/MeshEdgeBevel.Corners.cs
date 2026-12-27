@@ -796,7 +796,7 @@ namespace g3
             Vector2d b2 = new Vector2d(bHat.Dot(face.BasisU), bHat.Dot(face.BasisV));
             double den0 = u0.Dot(b2);
             double den1 = u1.Dot(b2);
-            if (Math.Abs(den0) < 1e-12 || Math.Abs(den1) < 1e-12) {
+            if (Math.Abs(den0) < 1e-12 || Math.Abs(den1) < 1e-12 || den0 * den1 < 0.0) {
                 bridged = true;
                 return p0;
             }

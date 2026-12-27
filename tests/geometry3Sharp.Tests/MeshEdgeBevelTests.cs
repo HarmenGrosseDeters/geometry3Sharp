@@ -1572,5 +1572,86 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => MeshEdgeBevel.FindSharpEdges(cube, double.NaN));
             Assert.Throws<InvalidOperationException>(() => MeshEdgeBevel.FindSharpEdges(MakeOpenLSheet(), 30.0, skipBoundaryEdges: false));
         }
+
+        [Fact]
+        public void NearStraightBend_UnequalSetbacks_BridgesWithoutMiterCutFailure()
+        {
+            // 175-degree convex bend and 185-degree reflex bend on a planar top face with unequal setbacks:
+            // the two rails are nearly parallel, so their intersection slides far along one edge with
+            // opposite-sign rail projections (den0 * den1 < 0) and must bridge locally instead of refusing.
+            double bend = 0.087; // ~2.5 deg per side -> 175 deg convex / 185 deg reflex at x = 0
+            foreach (double yMid in new[] { bend, -bend }) {
+                var poly = new[] {
+                    new Vector2d(-2.0, -2.0),
+                    new Vector2d(2.0, -2.0),
+                    new Vector2d(2.0, 0.0),
+                    new Vector2d(0.0, yMid),
+                    new Vector2d(-2.0, 0.0)
+                };
+                DMesh3 prism = MakeExtrudedPolygonZ(poly, 0.0, 1.0);
+                int eLeft = FindEdgeBetween(prism, new Vector3d(-2.0, 0.0, 1.0), new Vector3d(0.0, yMid, 1.0));
+                int eRight = FindEdgeBetween(prism, new Vector3d(0.0, yMid, 1.0), new Vector3d(2.0, 0.0, 1.0));
+
+                var bevel = new MeshEdgeBevel();
+                var opts = new MeshEdgeBevelOptions {
+                    Profile = BevelProfile.CircularArc,
+                    Segments = 3,
+                    MiterLimit = 4.0,
+                    EdgeWidths = new Dictionary<int, double> { { eLeft, 0.03 }, { eRight, 0.18 } }
+                };
+                var res1 = bevel.Compute(prism, new[] { eLeft, eRight }, opts);
+                Assert.True(res1.Status == MeshEdgeBevelStatus.Success,
+                    $"yMid={yMid}: expected Success, got {res1.Status}: {res1.Reason} ({res1.NotCleanReason})");
+                AssertCleanClosed(res1, prism);
+
+                // Determinism & instance reuse.
+                var res2 = bevel.Compute(prism, new[] { eLeft, eRight }, opts);
+                Assert.Equal(res1.Status, res2.Status);
+                AssertMeshesBitIdentical(res1.Mesh, res2.Mesh);
+            }
+        }
+
+        [Fact]
+        public void GeneralCornerPatch_HighValenceApexAndMixedSetbacks_SucceedsCleanly()
+        {
+            // Pentagonal pyramid: valence-5 apex with all lateral ridges + base loop beveled with CircularArc(3).
+            // Exercises BuildGeneralCornerPatch on a non-planar high-valence corner with small corner triangles
+            // and requires no locked-boundary splits.
+            const int n = 5;
+            DMesh3 pyr = new DMesh3();
+            int apex = pyr.AppendVertex(new Vector3d(0.0, 0.0, 0.8));
+            int baseCenter = pyr.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+            var ring = new int[n];
+            for (int i = 0; i < n; ++i) {
+                double ang = 2.0 * Math.PI * i / n;
+                ring[i] = pyr.AppendVertex(new Vector3d(Math.Cos(ang), Math.Sin(ang), 0.0));
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                pyr.AppendTriangle(ring[i], ring[j], apex);
+                pyr.AppendTriangle(ring[j], ring[i], baseCenter);
+            }
+
+            int[] sharp = MeshEdgeBevel.FindSharpEdges(pyr, 30.0);
+            Assert.True(sharp.Length >= 2 * n);
+
+            var bevel = new MeshEdgeBevel();
+            var opts = new MeshEdgeBevelOptions {
+                Width = 0.05,
+                Profile = BevelProfile.CircularArc,
+                Segments = 3,
+                ClampOverlap = true
+            };
+            var res = bevel.Compute(pyr, sharp, opts);
+            Assert.True(res.Status == MeshEdgeBevelStatus.Success || res.Status == MeshEdgeBevelStatus.SuccessClamped,
+                $"Expected Success/SuccessClamped, got {res.Status}: {res.Reason} ({res.NotCleanReason})");
+            AssertCleanClosed(res, pyr);
+            Assert.True(res.FallbackPatchCount >= 1);
+
+            // Determinism on reuse.
+            var res2 = bevel.Compute(pyr, sharp, opts);
+            Assert.Equal(res.Status, res2.Status);
+            AssertMeshesBitIdentical(res.Mesh, res2.Mesh);
+        }
     }
 }
