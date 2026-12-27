@@ -1,0 +1,841 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading;
+
+namespace g3
+{
+    /// <summary>
+    /// Clean-room IFC4 polygonal subset reader built on ISO 10303-21 (STEP-SPF).
+    /// Supports <c>IfcTriangulatedFaceSet</c> (with optional <c>PnIndex</c>), <c>IfcPolygonalFaceSet</c>
+    /// (<c>IfcIndexedPolygonalFace</c> and <c>IfcIndexedPolygonalFaceWithVoids</c>), <c>IfcFacetedBrep</c>
+    /// (<c>IfcClosedShell</c> / <c>IfcFace</c> / <c>IfcFaceOuterBound</c> / <c>IfcFaceBound</c> / <c>IfcPolyLoop</c>),
+    /// chained <c>IfcLocalPlacement</c> / <c>IfcAxis2Placement3D</c>, and <c>IfcMapConversion</c>.
+    /// </summary>
+    public static class IfcPolygonalReader
+    {
+        /// <summary>Reads an IFC file from <paramref name="path"/>.</summary>
+        public static IfcReadResult ReadFile(string path, IfcReadOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            if (path == null)
+                return IfcReadResult.Fail(IfcStatus.IoError, "Path is null.");
+            try {
+                using (var fs = File.OpenRead(path))
+                    return Read(fs, options, cancellationToken);
+            } catch (OperationCanceledException) {
+                return IfcReadResult.Fail(IfcStatus.Cancelled, "IFC reading was cancelled.");
+            } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException) {
+                return IfcReadResult.Fail(IfcStatus.IoError, e.Message);
+            }
+        }
+
+        /// <summary>Reads an IFC document from an in-memory STEP-SPF string.</summary>
+        public static IfcReadResult ReadString(string stepText, IfcReadOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            if (stepText == null)
+                return IfcReadResult.Fail(IfcStatus.InvalidFormat, "IFC input string is null.");
+            IfcReadOptions opts = options ?? new IfcReadOptions();
+            if (!ValidateOptions(opts, out string? optError))
+                return IfcReadResult.Fail(IfcStatus.InvalidFormat, optError!);
+
+            if (stepText.Length > opts.MaxFileBytes)
+                return IfcReadResult.Fail(IfcStatus.LimitExceeded, "IFC input exceeds MaxFileBytes (" + opts.MaxFileBytes + ").");
+            long utf8Bytes = Encoding.UTF8.GetByteCount(stepText);
+            if (utf8Bytes > opts.MaxFileBytes)
+                return IfcReadResult.Fail(IfcStatus.LimitExceeded, "IFC input exceeds MaxFileBytes (" + opts.MaxFileBytes + ").");
+
+            try {
+                using (var reader = new StringReader(stepText))
+                    return ReadFromTextReader(reader, opts, cancellationToken);
+            } catch (OperationCanceledException) {
+                return IfcReadResult.Fail(IfcStatus.Cancelled, "IFC reading was cancelled.");
+            } catch (CadLimitExceededException ex) {
+                return IfcReadResult.Fail(IfcStatus.LimitExceeded, ex.Message);
+            }
+        }
+
+        /// <summary>Reads an IFC document from <paramref name="stream"/> without closing or disposing it.</summary>
+        public static IfcReadResult Read(Stream stream, IfcReadOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            if (stream == null)
+                return IfcReadResult.Fail(IfcStatus.IoError, "Stream is null.");
+            if (!stream.CanRead)
+                return IfcReadResult.Fail(IfcStatus.IoError, "Stream is not readable.");
+
+            IfcReadOptions opts = options ?? new IfcReadOptions();
+            if (!ValidateOptions(opts, out string? optError))
+                return IfcReadResult.Fail(IfcStatus.InvalidFormat, optError!);
+
+            try {
+                var limited = new ByteLimitedStream(stream, opts.MaxFileBytes, cancellationToken);
+                using (var reader = new StreamReader(limited, Encoding.UTF8, true, 4096, leaveOpen: true))
+                    return ReadFromTextReader(reader, opts, cancellationToken);
+            } catch (OperationCanceledException) {
+                return IfcReadResult.Fail(IfcStatus.Cancelled, "IFC reading was cancelled.");
+            } catch (CadLimitExceededException ex) {
+                return IfcReadResult.Fail(IfcStatus.LimitExceeded, ex.Message);
+            } catch (IOException ex) {
+                return IfcReadResult.Fail(IfcStatus.IoError, ex.Message);
+            }
+        }
+
+        private static bool ValidateOptions(IfcReadOptions opts, out string? error)
+        {
+            if (opts.MaxEntities < 0) { error = "MaxEntities must be non-negative."; return false; }
+            if (opts.MaxFileBytes < 0) { error = "MaxFileBytes must be non-negative."; return false; }
+            if (opts.MaxNestingDepth < 0) { error = "MaxNestingDepth must be non-negative."; return false; }
+            if (opts.MaxVerticesPerMesh < 0) { error = "MaxVerticesPerMesh must be non-negative."; return false; }
+            if (opts.MaxIndicesPerFaceSet < 0) { error = "MaxIndicesPerFaceSet must be non-negative."; return false; }
+            if (opts.MaxWarnings < 0) { error = "MaxWarnings must be non-negative."; return false; }
+            if (!CadInternalMath.IsFinite(opts.OriginOffset)) { error = "OriginOffset must be finite."; return false; }
+            error = null;
+            return true;
+        }
+
+        private static IfcReadResult ReadFromTextReader(TextReader reader, IfcReadOptions options, CancellationToken cancellationToken)
+        {
+            var warnings = new List<string>();
+            try {
+                var spf = new StepSpfParser(reader, options, warnings, cancellationToken);
+                spf.Parse();
+
+                var builder = new Builder(spf.Entities, spf.Schemas, options, warnings, cancellationToken);
+                IfcModel model = builder.Build();
+                return new IfcReadResult(IfcStatus.Ok, model, warnings, null);
+            } catch (StepAbortException ex) {
+                return IfcReadResult.Fail(ex.Status, ex.Message, warnings);
+            }
+        }
+
+        private readonly struct Affine3d
+        {
+            public readonly Matrix3d Linear;
+            public readonly Vector3d Translation;
+
+            public Affine3d(Matrix3d linear, Vector3d translation)
+            {
+                Linear = linear;
+                Translation = translation;
+            }
+
+            public static readonly Affine3d Identity = new Affine3d(Matrix3d.Identity, Vector3d.Zero);
+
+            public Vector3d Apply(Vector3d p) => Linear * p + Translation;
+
+            public static Affine3d Compose(Affine3d parent, Affine3d local)
+            {
+                return new Affine3d(parent.Linear * local.Linear, parent.Linear * local.Translation + parent.Translation);
+            }
+        }
+
+        private sealed class Builder
+        {
+            private readonly Dictionary<int, StepEntity> entities;
+            private readonly List<string> schemas;
+            private readonly IfcReadOptions options;
+            private readonly List<string> warnings;
+            private readonly CancellationToken cancellationToken;
+            private readonly Dictionary<int, Affine3d> placementCache = new Dictionary<int, Affine3d>();
+            private readonly Dictionary<int, Vector3d[]> pointListCache = new Dictionary<int, Vector3d[]>();
+            private readonly HashSet<int> visitedGeomIds = new HashSet<int>();
+            private readonly List<IfcMeshElement> elements = new List<IfcMeshElement>();
+            private IfcMapConversion? mapConversion;
+
+            public Builder(
+                Dictionary<int, StepEntity> entities,
+                List<string> schemas,
+                IfcReadOptions options,
+                List<string> warnings,
+                CancellationToken cancellationToken)
+            {
+                this.entities = entities;
+                this.schemas = schemas;
+                this.options = options;
+                this.warnings = warnings;
+                this.cancellationToken = cancellationToken;
+            }
+
+            public IfcModel Build()
+            {
+                mapConversion = ParseMapConversion();
+
+                // Deterministic entity traversal ordered by ascending STEP #id.
+                var orderedIds = new List<int>(entities.Keys);
+                orderedIds.Sort();
+
+                // Pass 1: Extract geometry referenced by IfcProduct -> IfcProductDefinitionShape -> IfcShapeRepresentation.
+                for (int i = 0; i < orderedIds.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    StepEntity ent = entities[orderedIds[i]];
+                    if (IsDirectGeometryType(ent.TypeName) || IsHelperType(ent.TypeName))
+                        continue;
+
+                    if (ent.Args.Count < 7 || ent.Args[6].Kind != StepValueKind.EntityRef)
+                        continue;
+                    if (!entities.TryGetValue(ent.Args[6].RefId, out StepEntity? pds) ||
+                        !string.Equals(pds.TypeName, "IFCPRODUCTDEFINITIONSHAPE", StringComparison.Ordinal)) {
+                        continue;
+                    }
+
+                    string name = ent.Args[2].TryGetString(out string s) ? s : string.Empty;
+                    Affine3d placement = Affine3d.Identity;
+                    if (ent.Args[5].Kind == StepValueKind.EntityRef)
+                        placement = ResolveLocalPlacement(ent.Args[5].RefId);
+
+                    if (pds.Args.Count < 3 || pds.Args[2].Kind != StepValueKind.List || pds.Args[2].ListValue == null)
+                        continue;
+
+                    var reps = pds.Args[2].ListValue!;
+                    for (int r = 0; r < reps.Count; ++r) {
+                        if (reps[r].Kind != StepValueKind.EntityRef) continue;
+                        if (!entities.TryGetValue(reps[r].RefId, out StepEntity? rep) ||
+                            !string.Equals(rep.TypeName, "IFCSHAPEREPRESENTATION", StringComparison.Ordinal)) {
+                            continue;
+                        }
+                        if (rep.Args.Count < 4 || rep.Args[3].Kind != StepValueKind.List || rep.Args[3].ListValue == null)
+                            continue;
+
+                        var items = rep.Args[3].ListValue!;
+                        for (int k = 0; k < items.Count; ++k) {
+                            if (items[k].Kind != StepValueKind.EntityRef) continue;
+                            int itemId = items[k].RefId;
+                            if (!entities.TryGetValue(itemId, out StepEntity? item)) continue;
+                            if (!IsDirectGeometryType(item.TypeName)) continue;
+                            visitedGeomIds.Add(itemId);
+                            DMesh3? mesh = BuildGeometryItem(item, placement);
+                            if (mesh != null)
+                                elements.Add(new IfcMeshElement(ent.Id, item.Id, ent.TypeName, name, mesh));
+                        }
+                    }
+                }
+
+                // Pass 2: Validate every IfcLocalPlacement even if unreferenced by a product so cycles cannot hide.
+                for (int i = 0; i < orderedIds.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    StepEntity ent = entities[orderedIds[i]];
+                    if (string.Equals(ent.TypeName, "IFCLOCALPLACEMENT", StringComparison.Ordinal))
+                        ResolveLocalPlacement(ent.Id);
+                }
+
+                // Pass 3: Emit standalone geometry items not already claimed by an IfcProduct.
+                for (int i = 0; i < orderedIds.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    StepEntity ent = entities[orderedIds[i]];
+                    if (!IsDirectGeometryType(ent.TypeName) || visitedGeomIds.Contains(ent.Id))
+                        continue;
+                    visitedGeomIds.Add(ent.Id);
+                    DMesh3? mesh = BuildGeometryItem(ent, Affine3d.Identity);
+                    if (mesh != null)
+                        elements.Add(new IfcMeshElement(ent.Id, ent.Id, ent.TypeName, string.Empty, mesh));
+                }
+
+                return new IfcModel(schemas, elements, mapConversion);
+            }
+
+            private static bool IsDirectGeometryType(string typeName)
+            {
+                return string.Equals(typeName, "IFCTRIANGULATEDFACESET", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCPOLYGONALFACESET", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFACETEDBREP", StringComparison.Ordinal);
+            }
+
+            private static bool IsHelperType(string typeName)
+            {
+                return string.Equals(typeName, "IFCCARTESIANPOINTLIST3D", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCARTESIANPOINT", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCDIRECTION", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCAXIS2PLACEMENT3D", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCAXIS2PLACEMENT2D", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCLOCALPLACEMENT", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCINDEXEDPOLYGONALFACE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCINDEXEDPOLYGONALFACEWITHVOIDS", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCCLOSEDSHELL", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFACE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFACEOUTERBOUND", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCFACEBOUND", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCPOLYLOOP", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCMAPCONVERSION", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCPROJECTEDCRS", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCPRODUCTDEFINITIONSHAPE", StringComparison.Ordinal) ||
+                       string.Equals(typeName, "IFCSHAPEREPRESENTATION", StringComparison.Ordinal);
+            }
+
+            private IfcMapConversion? ParseMapConversion()
+            {
+                foreach (var kv in entities) {
+                    StepEntity ent = kv.Value;
+                    if (!string.Equals(ent.TypeName, "IFCMAPCONVERSION", StringComparison.Ordinal))
+                        continue;
+                    if (ent.Args.Count < 5)
+                        throw Abort(IfcStatus.InvalidFormat, "IFCMAPCONVERSION #" + ent.Id + " has fewer than 5 attributes.");
+
+                    string? crsName = null;
+                    if (ent.Args[1].Kind == StepValueKind.EntityRef &&
+                        entities.TryGetValue(ent.Args[1].RefId, out StepEntity? crs) &&
+                        string.Equals(crs.TypeName, "IFCPROJECTEDCRS", StringComparison.Ordinal) &&
+                        crs.Args.Count >= 1 &&
+                        crs.Args[0].TryGetString(out string rawName)) {
+                        crsName = rawName;
+                    }
+
+                    double eastings = RequireDouble(ent.Args[2], "IFCMAPCONVERSION.Eastings", ent.Id);
+                    double northings = RequireDouble(ent.Args[3], "IFCMAPCONVERSION.Northings", ent.Id);
+                    double height = RequireDouble(ent.Args[4], "IFCMAPCONVERSION.OrthogonalHeight", ent.Id);
+                    double abscissa = (ent.Args.Count > 5 && ent.Args[5].Kind != StepValueKind.Null)
+                        ? RequireDouble(ent.Args[5], "IFCMAPCONVERSION.XAxisAbscissa", ent.Id)
+                        : 1.0;
+                    double ordinate = (ent.Args.Count > 6 && ent.Args[6].Kind != StepValueKind.Null)
+                        ? RequireDouble(ent.Args[6], "IFCMAPCONVERSION.XAxisOrdinate", ent.Id)
+                        : 0.0;
+                    double scale = (ent.Args.Count > 7 && ent.Args[7].Kind != StepValueKind.Null)
+                        ? RequireDouble(ent.Args[7], "IFCMAPCONVERSION.Scale", ent.Id)
+                        : 1.0;
+
+                    if (!(scale > 0.0) || !CadInternalMath.IsFinite(scale))
+                        throw Abort(IfcStatus.InvalidFormat, "IFCMAPCONVERSION #" + ent.Id + " has non-positive or non-finite Scale.");
+
+                    Vector3d dir = CadInternalMath.ScaleAndNormalize(new Vector3d(abscissa, ordinate, 0.0));
+                    if (dir.x == 0.0 && dir.y == 0.0)
+                        throw Abort(IfcStatus.InvalidFormat, "IFCMAPCONVERSION #" + ent.Id + " has zero XAxis direction.");
+
+                    return new IfcMapConversion(crsName, eastings, northings, height, abscissa, ordinate, scale);
+                }
+                return null;
+            }
+
+            private Affine3d ResolveLocalPlacement(int placementId)
+            {
+                if (placementCache.TryGetValue(placementId, out Affine3d cached))
+                    return cached;
+
+                // Walk parent chain iteratively to detect cycles and enforce MaxNestingDepth without stack overflow.
+                var chain = new List<int>();
+                var active = new HashSet<int>();
+                int curId = placementId;
+                Affine3d rootParent = Affine3d.Identity;
+
+                while (true) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (placementCache.TryGetValue(curId, out Affine3d hit)) {
+                        rootParent = hit;
+                        break;
+                    }
+                    if (!active.Add(curId))
+                        throw Abort(IfcStatus.CyclicPlacement, "Cyclic IFCLOCALPLACEMENT detected involving #" + curId + ".");
+                    if (chain.Count >= options.MaxNestingDepth)
+                        throw Abort(IfcStatus.NestingDepthExceeded, "IFCLOCALPLACEMENT chain exceeds MaxNestingDepth (" + options.MaxNestingDepth + ").");
+
+                    if (!entities.TryGetValue(curId, out StepEntity? ent) ||
+                        !string.Equals(ent.TypeName, "IFCLOCALPLACEMENT", StringComparison.Ordinal)) {
+                        throw Abort(IfcStatus.InvalidFormat, "Missing or invalid IFCLOCALPLACEMENT #" + curId + ".");
+                    }
+                    chain.Add(curId);
+                    if (ent.Args.Count >= 1 && ent.Args[0].Kind == StepValueKind.EntityRef) {
+                        curId = ent.Args[0].RefId;
+                    } else {
+                        break;
+                    }
+                }
+
+                Affine3d acc = rootParent;
+                for (int i = chain.Count - 1; i >= 0; --i) {
+                    int id = chain[i];
+                    StepEntity ent = entities[id];
+                    Affine3d rel = Affine3d.Identity;
+                    if (ent.Args.Count >= 2 && ent.Args[1].Kind == StepValueKind.EntityRef)
+                        rel = ResolveAxis2Placement(ent.Args[1].RefId);
+                    acc = Affine3d.Compose(acc, rel);
+                    placementCache[id] = acc;
+                }
+                return acc;
+            }
+
+            private Affine3d ResolveAxis2Placement(int id)
+            {
+                if (!entities.TryGetValue(id, out StepEntity? ent))
+                    throw Abort(IfcStatus.InvalidFormat, "Missing axis placement entity #" + id + ".");
+
+                if (string.Equals(ent.TypeName, "IFCAXIS2PLACEMENT3D", StringComparison.Ordinal)) {
+                    Vector3d loc = (ent.Args.Count >= 1 && ent.Args[0].Kind == StepValueKind.EntityRef)
+                        ? ResolveCartesianPoint(ent.Args[0].RefId)
+                        : Vector3d.Zero;
+                    Vector3d axis = (ent.Args.Count >= 2 && ent.Args[1].Kind == StepValueKind.EntityRef)
+                        ? ResolveDirection(ent.Args[1].RefId)
+                        : Vector3d.AxisZ;
+                    Vector3d refDir = (ent.Args.Count >= 3 && ent.Args[2].Kind == StepValueKind.EntityRef)
+                        ? ResolveDirection(ent.Args[2].RefId)
+                        : Vector3d.AxisX;
+                    Matrix3d rot = CadInternalMath.BuildIfcAxes(axis, refDir);
+                    return new Affine3d(rot, loc);
+                }
+
+                if (string.Equals(ent.TypeName, "IFCAXIS2PLACEMENT2D", StringComparison.Ordinal)) {
+                    Vector3d loc = (ent.Args.Count >= 1 && ent.Args[0].Kind == StepValueKind.EntityRef)
+                        ? ResolveCartesianPoint(ent.Args[0].RefId)
+                        : Vector3d.Zero;
+                    Vector3d refDir = (ent.Args.Count >= 2 && ent.Args[1].Kind == StepValueKind.EntityRef)
+                        ? ResolveDirection(ent.Args[1].RefId)
+                        : Vector3d.AxisX;
+                    Matrix3d rot = CadInternalMath.BuildIfcAxes(Vector3d.AxisZ, new Vector3d(refDir.x, refDir.y, 0.0));
+                    return new Affine3d(rot, new Vector3d(loc.x, loc.y, 0.0));
+                }
+
+                throw Abort(IfcStatus.InvalidFormat, "Unsupported placement entity #" + id + " (" + ent.TypeName + ").");
+            }
+
+            private Vector3d ResolveCartesianPoint(int id)
+            {
+                if (!entities.TryGetValue(id, out StepEntity? ent) ||
+                    !string.Equals(ent.TypeName, "IFCCARTESIANPOINT", StringComparison.Ordinal) ||
+                    ent.Args.Count < 1 ||
+                    ent.Args[0].Kind != StepValueKind.List ||
+                    ent.Args[0].ListValue == null) {
+                    throw Abort(IfcStatus.InvalidFormat, "Missing or invalid IFCCARTESIANPOINT #" + id + ".");
+                }
+                var coords = ent.Args[0].ListValue!;
+                if (coords.Count < 2)
+                    throw Abort(IfcStatus.InvalidFormat, "IFCCARTESIANPOINT #" + id + " has fewer than 2 coordinates.");
+                double x = RequireDouble(coords[0], "IFCCARTESIANPOINT.X", id);
+                double y = RequireDouble(coords[1], "IFCCARTESIANPOINT.Y", id);
+                double z = coords.Count >= 3 ? RequireDouble(coords[2], "IFCCARTESIANPOINT.Z", id) : 0.0;
+                return new Vector3d(x, y, z);
+            }
+
+            private Vector3d ResolveDirection(int id)
+            {
+                if (!entities.TryGetValue(id, out StepEntity? ent) ||
+                    !string.Equals(ent.TypeName, "IFCDIRECTION", StringComparison.Ordinal) ||
+                    ent.Args.Count < 1 ||
+                    ent.Args[0].Kind != StepValueKind.List ||
+                    ent.Args[0].ListValue == null) {
+                    throw Abort(IfcStatus.InvalidFormat, "Missing or invalid IFCDIRECTION #" + id + ".");
+                }
+                var ratios = ent.Args[0].ListValue!;
+                if (ratios.Count < 2)
+                    throw Abort(IfcStatus.InvalidFormat, "IFCDIRECTION #" + id + " has fewer than 2 components.");
+                double x = RequireDouble(ratios[0], "IFCDIRECTION.X", id);
+                double y = RequireDouble(ratios[1], "IFCDIRECTION.Y", id);
+                double z = ratios.Count >= 3 ? RequireDouble(ratios[2], "IFCDIRECTION.Z", id) : 0.0;
+                return new Vector3d(x, y, z);
+            }
+
+            private Vector3d[] ResolvePointList3D(int id)
+            {
+                if (pointListCache.TryGetValue(id, out Vector3d[]? cached))
+                    return cached;
+                if (!entities.TryGetValue(id, out StepEntity? ent) ||
+                    !string.Equals(ent.TypeName, "IFCCARTESIANPOINTLIST3D", StringComparison.Ordinal) ||
+                    ent.Args.Count < 1 ||
+                    ent.Args[0].Kind != StepValueKind.List ||
+                    ent.Args[0].ListValue == null) {
+                    throw Abort(IfcStatus.InvalidFormat, "Missing or invalid IFCCARTESIANPOINTLIST3D #" + id + ".");
+                }
+                var rows = ent.Args[0].ListValue!;
+                if (rows.Count > options.MaxVerticesPerMesh)
+                    throw Abort(IfcStatus.LimitExceeded, "IFCCARTESIANPOINTLIST3D #" + id + " exceeds MaxVerticesPerMesh (" + options.MaxVerticesPerMesh + ").");
+
+                var pts = new Vector3d[rows.Count];
+                for (int i = 0; i < rows.Count; ++i) {
+                    if (rows[i].Kind != StepValueKind.List || rows[i].ListValue == null || rows[i].ListValue!.Count < 3)
+                        throw Abort(IfcStatus.InvalidFormat, "Invalid 3D point entry at index " + (i + 1) + " in IFCCARTESIANPOINTLIST3D #" + id + ".");
+                    var tuple = rows[i].ListValue!;
+                    double x = RequireDouble(tuple[0], "PointList.X", id);
+                    double y = RequireDouble(tuple[1], "PointList.Y", id);
+                    double z = RequireDouble(tuple[2], "PointList.Z", id);
+                    pts[i] = new Vector3d(x, y, z);
+                }
+                pointListCache[id] = pts;
+                return pts;
+            }
+
+            private Vector3d TransformPoint(Vector3d local, Affine3d placement)
+            {
+                Vector3d placed = placement.Apply(local);
+                Vector3d finalPt = (options.ApplyMapConversion && mapConversion != null)
+                    ? mapConversion.ToMapRelative(placed, options.OriginOffset)
+                    : (placed - options.OriginOffset);
+                if (!CadInternalMath.IsFinite(finalPt))
+                    throw Abort(IfcStatus.NonFiniteValue, "Transformed IFC vertex coordinate is non-finite.");
+                return CadInternalMath.NormalizeZero(finalPt);
+            }
+
+            private DMesh3? BuildGeometryItem(StepEntity item, Affine3d placement)
+            {
+                if (string.Equals(item.TypeName, "IFCTRIANGULATEDFACESET", StringComparison.Ordinal))
+                    return BuildTriangulatedFaceSet(item, placement);
+                if (string.Equals(item.TypeName, "IFCPOLYGONALFACESET", StringComparison.Ordinal))
+                    return BuildPolygonalFaceSet(item, placement);
+                if (string.Equals(item.TypeName, "IFCFACETEDBREP", StringComparison.Ordinal))
+                    return BuildFacetedBrep(item, placement);
+                return null;
+            }
+
+            private DMesh3 BuildTriangulatedFaceSet(StepEntity item, Affine3d placement)
+            {
+                if (item.Args.Count < 4 || item.Args[0].Kind != StepValueKind.EntityRef)
+                    throw Abort(IfcStatus.InvalidFormat, "Invalid IFCTRIANGULATEDFACESET #" + item.Id + ".");
+
+                Vector3d[] pts = ResolvePointList3D(item.Args[0].RefId);
+                if (item.Args[3].Kind != StepValueKind.List || item.Args[3].ListValue == null)
+                    throw Abort(IfcStatus.InvalidFormat, "IFCTRIANGULATEDFACESET #" + item.Id + " missing CoordIndex list.");
+
+                int[]? pnIndex = null;
+                if (item.Args.Count >= 5 && item.Args[4].Kind == StepValueKind.List && item.Args[4].ListValue != null)
+                    pnIndex = ParseIndexList(item.Args[4].ListValue!, pts.Length, "PnIndex", item.Id);
+
+                var coordIndex = item.Args[3].ListValue!;
+                if ((long)coordIndex.Count * 3 > options.MaxIndicesPerFaceSet)
+                    throw Abort(IfcStatus.LimitExceeded, "IFCTRIANGULATEDFACESET #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
+
+                var mesh = new DMesh3(false, false, false, false);
+                var weld = new Dictionary<CadVec3Key, int>();
+
+                for (int i = 0; i < coordIndex.Count; ++i) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (coordIndex[i].Kind != StepValueKind.List || coordIndex[i].ListValue == null || coordIndex[i].ListValue!.Count < 3)
+                        throw Abort(IfcStatus.InvalidFormat, "Invalid triangle tuple at index " + (i + 1) + " in IFCTRIANGULATEDFACESET #" + item.Id + ".");
+                    var tri = coordIndex[i].ListValue!;
+                    int p0 = ResolveOneBasedIndex(tri[0], pts.Length, pnIndex, item.Id);
+                    int p1 = ResolveOneBasedIndex(tri[1], pts.Length, pnIndex, item.Id);
+                    int p2 = ResolveOneBasedIndex(tri[2], pts.Length, pnIndex, item.Id);
+
+                    if (p0 == p1 || p1 == p2 || p0 == p2) {
+                        AddWarning("Skipped degenerate triangle in IFCTRIANGULATEDFACESET #" + item.Id + ".");
+                        continue;
+                    }
+
+                    Vector3d v0 = TransformPoint(pts[p0], placement);
+                    Vector3d v1 = TransformPoint(pts[p1], placement);
+                    Vector3d v2 = TransformPoint(pts[p2], placement);
+                    AppendWeldedTriangle(mesh, weld, v0, v1, v2, item.Id);
+                }
+                return mesh;
+            }
+
+            private DMesh3 BuildPolygonalFaceSet(StepEntity item, Affine3d placement)
+            {
+                if (item.Args.Count < 3 || item.Args[0].Kind != StepValueKind.EntityRef)
+                    throw Abort(IfcStatus.InvalidFormat, "Invalid IFCPOLYGONALFACESET #" + item.Id + ".");
+
+                Vector3d[] pts = ResolvePointList3D(item.Args[0].RefId);
+                if (item.Args[2].Kind != StepValueKind.List || item.Args[2].ListValue == null)
+                    throw Abort(IfcStatus.InvalidFormat, "IFCPOLYGONALFACESET #" + item.Id + " missing Faces list.");
+
+                int[]? pnIndex = null;
+                if (item.Args.Count >= 4 && item.Args[3].Kind == StepValueKind.List && item.Args[3].ListValue != null)
+                    pnIndex = ParseIndexList(item.Args[3].ListValue!, pts.Length, "PnIndex", item.Id);
+
+                var faces = item.Args[2].ListValue!;
+                long totalIndices = 0;
+
+                var mesh = new DMesh3(false, false, false, false);
+                var weld = new Dictionary<CadVec3Key, int>();
+
+                for (int f = 0; f < faces.Count; ++f) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (faces[f].Kind != StepValueKind.EntityRef || !entities.TryGetValue(faces[f].RefId, out StepEntity? faceEnt))
+                        throw Abort(IfcStatus.InvalidFormat, "Invalid face reference in IFCPOLYGONALFACESET #" + item.Id + ".");
+
+                    bool isWithVoids = string.Equals(faceEnt.TypeName, "IFCINDEXEDPOLYGONALFACEWITHVOIDS", StringComparison.Ordinal);
+                    bool isPlain = string.Equals(faceEnt.TypeName, "IFCINDEXEDPOLYGONALFACE", StringComparison.Ordinal);
+                    if (!isPlain && !isWithVoids)
+                        throw Abort(IfcStatus.InvalidFormat, "Unsupported face entity #" + faceEnt.Id + " (" + faceEnt.TypeName + ").");
+
+                    if (faceEnt.Args.Count < 1 || faceEnt.Args[0].Kind != StepValueKind.List || faceEnt.Args[0].ListValue == null)
+                        throw Abort(IfcStatus.InvalidFormat, "Face #" + faceEnt.Id + " missing CoordIndex list.");
+
+                    var outerRaw = faceEnt.Args[0].ListValue!;
+                    totalIndices += outerRaw.Count;
+                    if (totalIndices > options.MaxIndicesPerFaceSet)
+                        throw Abort(IfcStatus.LimitExceeded, "IFCPOLYGONALFACESET #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
+
+                    var outerPts = new List<Vector3d>(outerRaw.Count);
+                    var outerVids = new List<int>(outerRaw.Count);
+                    for (int k = 0; k < outerRaw.Count; ++k) {
+                        int pIdx = ResolveOneBasedIndex(outerRaw[k], pts.Length, pnIndex, faceEnt.Id);
+                        Vector3d wp = TransformPoint(pts[pIdx], placement);
+                        int vid = GetOrAddWeldedVertex(mesh, weld, wp);
+                        if (outerVids.Count == 0 || vid != outerVids[outerVids.Count - 1]) {
+                            outerPts.Add(wp);
+                            outerVids.Add(vid);
+                        }
+                    }
+                    if (outerVids.Count > 1 && outerVids[outerVids.Count - 1] == outerVids[0]) {
+                        outerVids.RemoveAt(outerVids.Count - 1);
+                        outerPts.RemoveAt(outerPts.Count - 1);
+                    }
+
+                    List<IReadOnlyList<Vector3d>>? holes3d = null;
+                    List<IReadOnlyList<int>>? holeVids = null;
+                    if (isWithVoids && faceEnt.Args.Count >= 2 && faceEnt.Args[1].Kind == StepValueKind.List && faceEnt.Args[1].ListValue != null) {
+                        var innerLists = faceEnt.Args[1].ListValue!;
+                        holes3d = new List<IReadOnlyList<Vector3d>>(innerLists.Count);
+                        holeVids = new List<IReadOnlyList<int>>(innerLists.Count);
+                        for (int h = 0; h < innerLists.Count; ++h) {
+                            if (innerLists[h].Kind != StepValueKind.List || innerLists[h].ListValue == null)
+                                throw Abort(IfcStatus.InvalidFormat, "Invalid void loop in IFCINDEXEDPOLYGONALFACEWITHVOIDS #" + faceEnt.Id + ".");
+                            var innerRaw = innerLists[h].ListValue!;
+                            totalIndices += innerRaw.Count;
+                            if (totalIndices > options.MaxIndicesPerFaceSet)
+                                throw Abort(IfcStatus.LimitExceeded, "IFCPOLYGONALFACESET #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
+
+                            var hPts = new List<Vector3d>(innerRaw.Count);
+                            var hIds = new List<int>(innerRaw.Count);
+                            for (int k = 0; k < innerRaw.Count; ++k) {
+                                int pIdx = ResolveOneBasedIndex(innerRaw[k], pts.Length, pnIndex, faceEnt.Id);
+                                Vector3d wp = TransformPoint(pts[pIdx], placement);
+                                int vid = GetOrAddWeldedVertex(mesh, weld, wp);
+                                if (hIds.Count == 0 || vid != hIds[hIds.Count - 1]) {
+                                    hPts.Add(wp);
+                                    hIds.Add(vid);
+                                }
+                            }
+                            if (hIds.Count > 1 && hIds[hIds.Count - 1] == hIds[0]) {
+                                hIds.RemoveAt(hIds.Count - 1);
+                                hPts.RemoveAt(hPts.Count - 1);
+                            }
+                            if (hIds.Count >= 3) {
+                                holes3d.Add(hPts);
+                                holeVids.Add(hIds);
+                            }
+                        }
+                    }
+
+                    if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerVids, holes3d, holeVids, out List<Index3i> tris, out string? triErr, cancellationToken)) {
+                        AddWarning("Skipped face #" + faceEnt.Id + " in IFCPOLYGONALFACESET #" + item.Id + ": " + triErr);
+                        continue;
+                    }
+                    for (int t = 0; t < tris.Count; ++t) {
+                        Index3i tri = tris[t];
+                        AppendTriangleWithFallback(mesh, tri.a, tri.b, tri.c, item.Id);
+                    }
+                }
+                return mesh;
+            }
+
+            private DMesh3 BuildFacetedBrep(StepEntity item, Affine3d placement)
+            {
+                if (item.Args.Count < 1 || item.Args[0].Kind != StepValueKind.EntityRef)
+                    throw Abort(IfcStatus.InvalidFormat, "Invalid IFCFACETEDBREP #" + item.Id + ".");
+                if (!entities.TryGetValue(item.Args[0].RefId, out StepEntity? shell) ||
+                    !string.Equals(shell.TypeName, "IFCCLOSEDSHELL", StringComparison.Ordinal) ||
+                    shell.Args.Count < 1 ||
+                    shell.Args[0].Kind != StepValueKind.List ||
+                    shell.Args[0].ListValue == null) {
+                    throw Abort(IfcStatus.InvalidFormat, "IFCFACETEDBREP #" + item.Id + " missing valid IFCCLOSEDSHELL.");
+                }
+
+                var mesh = new DMesh3(false, false, false, false);
+                var weld = new Dictionary<CadVec3Key, int>();
+                var faces = shell.Args[0].ListValue!;
+                long totalVertices = 0;
+
+                for (int f = 0; f < faces.Count; ++f) {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (faces[f].Kind != StepValueKind.EntityRef ||
+                        !entities.TryGetValue(faces[f].RefId, out StepEntity? faceEnt) ||
+                        !string.Equals(faceEnt.TypeName, "IFCFACE", StringComparison.Ordinal) ||
+                        faceEnt.Args.Count < 1 ||
+                        faceEnt.Args[0].Kind != StepValueKind.List ||
+                        faceEnt.Args[0].ListValue == null) {
+                        throw Abort(IfcStatus.InvalidFormat, "Invalid IFCFACE entry in IFCCLOSEDSHELL #" + shell.Id + ".");
+                    }
+
+                    var bounds = faceEnt.Args[0].ListValue!;
+                    List<Vector3d>? outerPts = null;
+                    List<int>? outerVids = null;
+                    var candidateLoops = new List<(List<Vector3d> pts, List<int> vids, bool isOuter)>(bounds.Count);
+
+                    for (int b = 0; b < bounds.Count; ++b) {
+                        if (bounds[b].Kind != StepValueKind.EntityRef || !entities.TryGetValue(bounds[b].RefId, out StepEntity? boundEnt))
+                            throw Abort(IfcStatus.InvalidFormat, "Invalid face bound reference in IFCFACE #" + faceEnt.Id + ".");
+
+                        bool isOuter = string.Equals(boundEnt.TypeName, "IFCFACEOUTERBOUND", StringComparison.Ordinal);
+                        bool isInner = string.Equals(boundEnt.TypeName, "IFCFACEBOUND", StringComparison.Ordinal);
+                        if (!isOuter && !isInner)
+                            throw Abort(IfcStatus.InvalidFormat, "Unsupported face bound #" + boundEnt.Id + " (" + boundEnt.TypeName + ").");
+                        if (boundEnt.Args.Count < 2 || boundEnt.Args[0].Kind != StepValueKind.EntityRef)
+                            throw Abort(IfcStatus.InvalidFormat, "Invalid face bound #" + boundEnt.Id + ".");
+
+                        bool orientation = true;
+                        if (boundEnt.Args[1].TryGetBool(out bool bOri))
+                            orientation = bOri;
+
+                        if (!entities.TryGetValue(boundEnt.Args[0].RefId, out StepEntity? loopEnt) ||
+                            !string.Equals(loopEnt.TypeName, "IFCPOLYLOOP", StringComparison.Ordinal) ||
+                            loopEnt.Args.Count < 1 ||
+                            loopEnt.Args[0].Kind != StepValueKind.List ||
+                            loopEnt.Args[0].ListValue == null) {
+                            throw Abort(IfcStatus.InvalidFormat, "Invalid IFCPOLYLOOP referenced by face bound #" + boundEnt.Id + ".");
+                        }
+
+                        var rawPts = loopEnt.Args[0].ListValue!;
+                        totalVertices += rawPts.Count;
+                        if (totalVertices > options.MaxIndicesPerFaceSet)
+                            throw Abort(IfcStatus.LimitExceeded, "IFCFACETEDBREP #" + item.Id + " exceeds MaxIndicesPerFaceSet.");
+
+                        var lPts = new List<Vector3d>(rawPts.Count);
+                        var lVids = new List<int>(rawPts.Count);
+                        for (int k = 0; k < rawPts.Count; ++k) {
+                            int idx = orientation ? k : (rawPts.Count - 1 - k);
+                            if (rawPts[idx].Kind != StepValueKind.EntityRef)
+                                throw Abort(IfcStatus.InvalidFormat, "Invalid point reference in IFCPOLYLOOP #" + loopEnt.Id + ".");
+                            Vector3d wp = TransformPoint(ResolveCartesianPoint(rawPts[idx].RefId), placement);
+                            int vid = GetOrAddWeldedVertex(mesh, weld, wp);
+                            if (lVids.Count == 0 || vid != lVids[lVids.Count - 1]) {
+                                lPts.Add(wp);
+                                lVids.Add(vid);
+                            }
+                        }
+                        if (lVids.Count > 1 && lVids[lVids.Count - 1] == lVids[0]) {
+                            lVids.RemoveAt(lVids.Count - 1);
+                            lPts.RemoveAt(lPts.Count - 1);
+                        }
+                        if (lVids.Count >= 3)
+                            candidateLoops.Add((lPts, lVids, isOuter));
+                    }
+
+                    if (candidateLoops.Count == 0)
+                        continue;
+
+                    int outerIdx = -1;
+                    for (int c = 0; c < candidateLoops.Count; ++c) {
+                        if (candidateLoops[c].isOuter) { outerIdx = c; break; }
+                    }
+                    if (outerIdx < 0)
+                        outerIdx = PickLargestAreaLoop(candidateLoops);
+
+                    outerPts = candidateLoops[outerIdx].pts;
+                    outerVids = candidateLoops[outerIdx].vids;
+                    List<IReadOnlyList<Vector3d>>? holes3d = null;
+                    List<IReadOnlyList<int>>? holeVids = null;
+                    if (candidateLoops.Count > 1) {
+                        holes3d = new List<IReadOnlyList<Vector3d>>(candidateLoops.Count - 1);
+                        holeVids = new List<IReadOnlyList<int>>(candidateLoops.Count - 1);
+                        for (int c = 0; c < candidateLoops.Count; ++c) {
+                            if (c == outerIdx) continue;
+                            holes3d.Add(candidateLoops[c].pts);
+                            holeVids.Add(candidateLoops[c].vids);
+                        }
+                    }
+
+                    if (!CadInternalMath.TryTriangulatePlanarFace(outerPts, outerVids, holes3d, holeVids, out List<Index3i> tris, out string? triErr, cancellationToken)) {
+                        AddWarning("Skipped face #" + faceEnt.Id + " in IFCFACETEDBREP #" + item.Id + ": " + triErr);
+                        continue;
+                    }
+                    for (int t = 0; t < tris.Count; ++t) {
+                        Index3i tri = tris[t];
+                        AppendTriangleWithFallback(mesh, tri.a, tri.b, tri.c, item.Id);
+                    }
+                }
+                return mesh;
+            }
+
+            private static int PickLargestAreaLoop(List<(List<Vector3d> pts, List<int> vids, bool isOuter)> loops)
+            {
+                int bestIdx = 0;
+                double bestLen = -1.0;
+                for (int i = 0; i < loops.Count; ++i) {
+                    var pts = loops[i].pts;
+                    Vector3d o = pts[0];
+                    Vector3d n = Vector3d.Zero;
+                    for (int k = 1; k + 1 < pts.Count; ++k)
+                        n += (pts[k] - o).Cross(pts[k + 1] - o);
+                    double len = n.LengthSquared;
+                    if (len > bestLen) {
+                        bestLen = len;
+                        bestIdx = i;
+                    }
+                }
+                return bestIdx;
+            }
+
+            private static int[] ParseIndexList(List<StepValue> raw, int maxTargetCount, string label, int entityId)
+            {
+                var result = new int[raw.Count];
+                for (int i = 0; i < raw.Count; ++i) {
+                    if (!raw[i].TryGetInt(out int idx))
+                        throw Abort(IfcStatus.InvalidFormat, "Non-integer entry in " + label + " on #" + entityId + ".");
+                    if (idx < 1 || idx > maxTargetCount)
+                        throw Abort(IfcStatus.InvalidIndex, label + " value " + idx + " out of range [1.." + maxTargetCount + "] on #" + entityId + ".");
+                    result[i] = idx;
+                }
+                return result;
+            }
+
+            private static int ResolveOneBasedIndex(StepValue val, int pointCount, int[]? pnIndex, int entityId)
+            {
+                if (!val.TryGetInt(out int idx))
+                    throw Abort(IfcStatus.InvalidFormat, "Non-integer face index on #" + entityId + ".");
+                if (pnIndex != null) {
+                    if (idx < 1 || idx > pnIndex.Length)
+                        throw Abort(IfcStatus.InvalidIndex, "CoordIndex " + idx + " out of PnIndex range [1.." + pnIndex.Length + "] on #" + entityId + ".");
+                    idx = pnIndex[idx - 1];
+                }
+                if (idx < 1 || idx > pointCount)
+                    throw Abort(IfcStatus.InvalidIndex, "Point index " + idx + " out of coordinate range [1.." + pointCount + "] on #" + entityId + ".");
+                return idx - 1;
+            }
+
+            private int GetOrAddWeldedVertex(DMesh3 mesh, Dictionary<CadVec3Key, int> weld, Vector3d p)
+            {
+                Vector3d norm = CadInternalMath.NormalizeZero(p);
+                var key = new CadVec3Key(norm);
+                if (weld.TryGetValue(key, out int vid))
+                    return vid;
+                if (mesh.VertexCount >= options.MaxVerticesPerMesh)
+                    throw Abort(IfcStatus.LimitExceeded, "Mesh vertex count exceeds MaxVerticesPerMesh (" + options.MaxVerticesPerMesh + ").");
+                vid = mesh.AppendVertex(norm);
+                weld[key] = vid;
+                return vid;
+            }
+
+            private void AppendWeldedTriangle(DMesh3 mesh, Dictionary<CadVec3Key, int> weld, Vector3d p0, Vector3d p1, Vector3d p2, int entityId)
+            {
+                int v0 = GetOrAddWeldedVertex(mesh, weld, p0);
+                int v1 = GetOrAddWeldedVertex(mesh, weld, p1);
+                int v2 = GetOrAddWeldedVertex(mesh, weld, p2);
+                if (v0 == v1 || v1 == v2 || v0 == v2)
+                    return;
+                AppendTriangleWithFallback(mesh, v0, v1, v2, entityId);
+            }
+
+            private void AppendTriangleWithFallback(DMesh3 mesh, int v0, int v1, int v2, int entityId)
+            {
+                if (v0 == v1 || v1 == v2 || v0 == v2)
+                    return;
+                if (mesh.AppendTriangle(v0, v1, v2) >= 0)
+                    return;
+
+                // Keep geometry visible with a warning rather than silently dropping non-manifold triangles.
+                Vector3d p0 = mesh.GetVertex(v0);
+                Vector3d p1 = mesh.GetVertex(v1);
+                Vector3d p2 = mesh.GetVertex(v2);
+                int u0 = mesh.AppendVertex(p0);
+                int u1 = mesh.AppendVertex(p1);
+                int u2 = mesh.AppendVertex(p2);
+                mesh.AppendTriangle(u0, u1, u2);
+                AddWarning("Detached triangle vertices due to non-manifold or duplicate edge in IFC entity #" + entityId + ".");
+            }
+
+            private static double RequireDouble(StepValue v, string label, int entityId)
+            {
+                if (!v.TryGetDouble(out double d))
+                    throw Abort(IfcStatus.InvalidFormat, "Expected numeric value for " + label + " on #" + entityId + ".");
+                if (!CadInternalMath.IsFinite(d))
+                    throw Abort(IfcStatus.NonFiniteValue, "Non-finite value for " + label + " on #" + entityId + ".");
+                return d;
+            }
+
+            private void AddWarning(string message)
+            {
+                if (warnings.Count < options.MaxWarnings)
+                    warnings.Add(message);
+            }
+
+            private static StepAbortException Abort(IfcStatus status, string message) => new StepAbortException(status, message);
+        }
+    }
+}

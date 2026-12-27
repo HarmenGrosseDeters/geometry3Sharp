@@ -466,3 +466,17 @@ Own implementation from standard exact geometric predicates, half-plane clipping
 | Exact curtain side classification and exact rational rounding | Existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `ExactPoint3.ToDouble` |
 | External real-data verification inputs (not committed; fetched to temp storage and deleted after runs) | USGS 3DEP Elevation Program DEM windows (US Government public domain, 17 U.S.C. § 105); public permissive (CC0 / CC-BY) web 3D models |
 
+---
+
+## Clean-room ASCII DXF & IFC4 polygonal reader (`addons/geometry3Sharp.CadIO`)
+
+Implemented strictly from published Autodesk DXF and ISO / buildingSMART specifications without reading or copying external CAD/BIM libraries (OpenCASCADE and libdxfrw were never consulted).
+
+| Part | Source |
+|---|---|
+| ASCII DXF group-code structure (`HEADER`, `TABLES`/`LAYER`, `BLOCKS`, `ENTITIES`), entity codes (`LINE`, `LWPOLYLINE` bulge convention, `POLYLINE`/`VERTEX`/`SEQEND`, `ARC`, `CIRCLE`, `ELLIPSE`, `SPLINE`, `3DFACE`, `SOLID`, `INSERT`), and Arbitrary Axis Algorithm | Autodesk, *DXF Reference* (ASCII DXF format specification) |
+| Rational B-spline (NURBS) span lookup and Cox–de Boor basis evaluation (`FindSpan`, `BasisFuns`) | L. Piegl, W. Tiller, *The NURBS Book*, 2nd ed., Springer 1997, Algorithms A2.1 and A2.2 |
+| STEP-SPF clear-text encoding (`ISO-10303-21;`, `HEADER`, `DATA`, comments, escaped strings, typed parameter values, entity references) | ISO 10303-21, *Industrial automation systems and integration — Clear text encoding of the exchange structure* |
+| IFC4 polygonal geometry entities (`IfcCartesianPointList3D`, `IfcAxis2Placement3D`, `IfcLocalPlacement`, `IfcTriangulatedFaceSet` with `PnIndex`, `IfcPolygonalFaceSet`, `IfcIndexedPolygonalFaceWithVoids`, `IfcFacetedBrep`, `IfcMapConversion`) | buildingSMART International, *IFC4 / IFC4.3 Schema Specification* |
+
+

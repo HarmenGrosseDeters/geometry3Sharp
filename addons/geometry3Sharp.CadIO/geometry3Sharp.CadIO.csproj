@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Optional package: clean-room ASCII DXF 2D/3D reader/writer and IFC4 polygonal subset reader
+    for geometry3Sharp. Zero third-party runtime dependencies beyond geometry3Sharp.Robust.
+  -->
+  <PropertyGroup>
+    <Version>1.0.0-beta.1</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">true</IsAotCompatible>
+    <RootNamespace>g3</RootNamespace>
+    <AssemblyName>geometry3Sharp.CadIO</AssemblyName>
+    <PackageId>geometry3Sharp.CadIO</PackageId>
+    <Title>geometry3Sharp.CadIO</Title>
+    <Authors>geometry3Sharp.Robust contributors</Authors>
+    <Description>Clean-room ASCII DXF 2D/3D reader/writer (with curve tessellation, block expansion, polygon nesting, and DMesh3 conversion) and ISO 10303-21 / IFC4 polygonal subset reader (IfcTriangulatedFaceSet, IfcPolygonalFaceSet, IfcFacetedBrep, IfcLocalPlacement, IfcMapConversion) for geometry3Sharp.</Description>
+    <PackageLicenseExpression>BSL-1.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>geometry3;cad;dxf;ifc;bim;step;spf;mesh;polygon;2d;3d;gis</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="geometry3Sharp.CadIO.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

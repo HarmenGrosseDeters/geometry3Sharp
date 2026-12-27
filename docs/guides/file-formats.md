@@ -84,6 +84,7 @@ if (readRes.code == IOCode.Ok)
 | Laser scans (experimental) | `g3.LasReader`, `g3.LasPointCloud`, `g3.LasReadOptions` | `.las` (uncompressed ASPRS LAS 1.0–1.5, formats 0–10; 1.5 formats 6–10) | Status-based (`LasStatus`, LAZ returns `Compressed`), double coordinates, classification/flags/RGB, raw WKT CRS, class filter, non-seekable streams; [LasReaderExample.cs](../examples/LasReaderExample.cs) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines (ellipses and splines as sampled lines) |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
+| CAD / BIM add-on | `g3.DxfReader`, `g3.DxfWriter`, `g3.DxfGeometryConverter`, `g3.IfcPolygonalReader` | `.dxf` (ASCII), `.ifc` (IFC4 polygonal subset) | Optional package [`geometry3Sharp.CadIO`](../../addons/geometry3Sharp.CadIO/README.md); zero extra runtime deps, block expansion, rational splines, exact polygon nesting, `IfcMapConversion` |
 
 `TetMeshReader` reads 4-node tetrahedra and 3-node triangles and leaves out points and lines. A file with another surface or
 volume element (quadrilateral, prism, pyramid, hexahedron, second-order element) fails with `UnsupportedFormat`, because the mesh
