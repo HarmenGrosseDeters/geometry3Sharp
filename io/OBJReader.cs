@@ -979,12 +979,12 @@ namespace g3
                 if (bUV && badUVs++ == 0)
                     uvLine = t.nLine;
             }
-            // (read by position, as many normals or UVs as positions also serve the corners that name none)
+            // (by position, a corner that names none still gets the entry of its vertex)
             bool byPosition = HasComplexVertices == false && UsedMaterials.Count <= 1;
-            if ((byPosition == false || nNormals != vPositions.Length / 3) && some_corners_name(t => t.vNormals))
-                emit_warning("[OBJReader] some face corners name a normal and others none: those get a default normal");
-            if ((byPosition == false || nUVs != vPositions.Length / 3) && some_corners_name(t => t.vUVs))
-                emit_warning("[OBJReader] some face corners name a UV and others none: those get a default UV");
+            if (some_corners_get_default(t => t.vNormals, nNormals, byPosition))
+                emit_warning("[OBJReader] some face corners name no normal: those get a default normal");
+            if (some_corners_get_default(t => t.vUVs, nUVs, byPosition))
+                emit_warning("[OBJReader] some face corners name no UV: those get a default UV");
             if (badNormals > 0)
                 emit_warning("[OBJReader] invalid normal index in " + badNormals + " triangles (first: line " + normalLine + "; the file has "
                     + nNormals + " normals): those corners get no normal of the file");
@@ -994,18 +994,25 @@ namespace g3
         }
 
 
-        // at least one corner of a face names an entry, and at least one names none
-        private bool some_corners_name(Func<Triangle, Index3i> indices)
+        // true if the file has normals (UVs) that are read, but a face corner ends up without one
+        private bool some_corners_get_default(Func<Triangle, Index3i> indices, int nEntries, bool byPosition)
         {
-            bool named = false, unnamed = false;
-            for (int k = 0; k < vTriangles.Length && !(named && unnamed); ++k) {
-                Index3i i = indices(vTriangles[k]);
+            int nVertices = vPositions.Length / 3;
+            if (nEntries == 0 || (byPosition && nEntries == nVertices))
+                return false;
+            var named = new HashSet<int>();     // by position: vertices a face names the entry of
+            var unnamed = new HashSet<int>();
+            for (int k = 0; k < vTriangles.Length; ++k) {
+                Triangle t = vTriangles[k];
+                Index3i i = indices(t);
                 for (int j = 0; j < 3; ++j) {
-                    named |= i[j] != -1;
-                    unnamed |= i[j] == -1;
+                    if (i[j] == -1)
+                        unnamed.Add(t.vIndices[j]);
+                    else if (i[j] == t.vIndices[j] && i[j] <= nEntries)
+                        named.Add(t.vIndices[j]);
                 }
             }
-            return named && unnamed;
+            return byPosition ? named.Count > 0 && !unnamed.IsSubsetOf(named) : unnamed.Count > 0;
         }
 
 

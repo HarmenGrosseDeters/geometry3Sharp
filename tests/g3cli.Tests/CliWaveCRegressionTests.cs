@@ -123,8 +123,63 @@ namespace g3cli.Tests
             var (exit, r) = Run("convert", input, dir.Path_("out.obj"));
             AssertOk(exit, r);
             string warnings = r["warnings"].ToJsonString();
-            Assert.Contains("name a normal and others none", warnings);
-            Assert.Contains("name a UV and others none", warnings);
+            Assert.Contains("some face corners name no normal", warnings);
+            Assert.Contains("some face corners name no UV", warnings);
+        }
+
+        [Fact]
+        public void Convert_CornersThatGetTheirVertexEntry_AreNotNamed()
+        {
+            using var dir = new TestMeshes();
+            // as many normals as vertices, and fewer UVs but every unnamed corner's vertex is named by another face
+            string input = dir.Path_("shared.obj");
+            File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 5 5 5\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\n" +
+                "vt 0 0\nvt 1 0\nvt 1 1\nf 1/1 2/2 3/3\nf 1 3 2\n");
+            var (exit, r) = Run("convert", input, dir.Path_("out.obj"));
+            AssertOk(exit, r);
+            Assert.DoesNotContain("face corners", r.ToJsonString());
+        }
+
+        [Fact]
+        public void Convert_LinePartAndBarePrimitive_WarnOnlyForWhatIsMadeUp()
+        {
+            using var dir = new TestMeshes();
+            string positions = "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}";
+            var data = new MemoryStream();
+            var w = new BinaryWriter(data);
+            foreach (float f in new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 })
+                w.Write(f);
+            string buffer = "\"buffers\":[{\"byteLength\":36,\"uri\":\"data:application/octet-stream;base64," + Convert.ToBase64String(data.ToArray()) + "\"}]," +
+                "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"accessors\":[" + positions + "],";
+            string withNormals = "{\"attributes\":{\"POSITION\":0,\"NORMAL\":0}}";
+            string bare = "{\"attributes\":{\"POSITION\":0}}", lines = "{\"attributes\":{\"POSITION\":0},\"mode\":1}";
+
+            string twoMeshes = dir.Path_("lines.gltf"), twoPrimitives = dir.Path_("bare.gltf");
+            File.WriteAllText(twoMeshes, "{\"asset\":{\"version\":\"2.0\"}," + buffer + "\"meshes\":[{\"primitives\":[" + withNormals + "]},{\"primitives\":[" + lines + "]}]}");
+            File.WriteAllText(twoPrimitives, "{\"asset\":{\"version\":\"2.0\"}," + buffer + "\"meshes\":[{\"primitives\":[" + withNormals + "," + bare + "]}]}");
+
+            var (e1, r1) = Run("convert", twoMeshes, dir.Path_("a.obj"));
+            AssertOk(e1, r1);
+            Assert.DoesNotContain("only some parts", r1.ToJsonString());
+            Assert.Contains(File.ReadAllLines(dir.Path_("a.obj")), l => l.StartsWith("vn "));
+
+            var (e2, r2) = Run("convert", twoPrimitives, dir.Path_("b.obj"));
+            AssertOk(e2, r2);
+            Assert.Contains("have no normals", r2["warnings"].ToJsonString());
+        }
+
+        [Theory]
+        [InlineData("vn nan 0 0\nf 1//1 2//1 3//1\n", "vertex normals")]
+        [InlineData("f 1 2 3\nv 0 0 1 nan 0 0\n", null)]
+        public void Convert_NormalThatIsNotFinite_IsLeftOut(string tail, string named)
+        {
+            using var dir = new TestMeshes();
+            string input = dir.Path_("nan.obj");
+            string colors = named == null ? " nan 0 0" : "";
+            File.WriteAllText(input, $"v 0 0 0{colors}\nv 1 0 0{colors}\nv 0 1 0{colors}\n" + (named == null ? "f 1 2 3\n" : tail));
+            var (exit, r) = Run("convert", input, dir.Path_("out.ply"));
+            AssertOk(exit, r);
+            Assert.Contains($"some {named ?? "vertex colors"} are not finite", r["warnings"].ToJsonString());
         }
 
         [Theory]

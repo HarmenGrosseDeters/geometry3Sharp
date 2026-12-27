@@ -71,14 +71,16 @@ namespace g3cli
             } else {
                 // a vertex attribute is kept only if every part has it: the others would get made-up values
                 MeshComponents comps = MeshComponents.None;
+                // (parts without triangles, eg a glTF mesh of lines only, don't count)
+                List<DMesh3> parts = builder.Meshes.Where(m => m.TriangleCount > 0).ToList();
                 Func<Func<DMesh3, bool>, string, bool> everyPart = (has, name) => {
-                    if (builder.Meshes.All(has))
+                    if (parts.All(has))
                         return true;
-                    if (builder.Meshes.Any(has))
+                    if (parts.Any(has))
                         warnings?.Add($"only some parts of the file have {name}: left out");
                     return false;
                 };
-                if (builder.Meshes.Count > 0) {
+                if (parts.Count > 0) {
                     if (everyPart(m => m.HasVertexNormals, "vertex normals")) comps |= MeshComponents.VertexNormals;
                     if (everyPart(m => m.HasVertexColors, "vertex colors")) comps |= MeshComponents.VertexColors;
                     if (everyPart(m => m.HasVertexUVs, "vertex UVs")) comps |= MeshComponents.VertexUVs;
