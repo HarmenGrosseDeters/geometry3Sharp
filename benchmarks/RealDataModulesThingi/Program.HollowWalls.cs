@@ -60,6 +60,11 @@ static partial class Program
         row["s_keep"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
         row["ok"] = okKeep; row["ok_fill"] = okFill;
         row["kept"] = keep.KeptHollowSpaces; row["unclear"] = keep.UnclearHollowSpaces; row["doubtful"] = keep.DoubtfulHollowSpaces; row["doubtful_all"] = keep.DoubtfulHollowSpaces == keep.KeptHollowSpaces;
+        if (keep.KeptHollowSpaces > 0) {
+            List<HollowJudge.Wall> shapes = HollowJudge.Judge(keep.Mesh, fill.Mesh);
+            row["shape"] = shapes.GroupBy(HollowJudge.Class).ToDictionary(g => g.Key, g => g.Count());
+            row["shapes"] = shapes.Where(w => HollowJudge.Class(w) != "dust").OrderByDescending(w => w.void_share).Take(12).Select(w => FormattableString.Invariant($"{HollowJudge.Class(w)} T{w.tris} s{w.void_share:F4} g{w.thin10:F4}/{w.thin50:F4}/{w.thin90:F4} t{w.touch:F2} b{w.beside} h{w.holds}/{w.holdsOther} d{w.deep} f{w.vol_rel:F4}")).ToArray();
+        }
         double d3 = diag * diag * diag;
         if (keep.KeptHollowSpaces > 0) {
             // how much of the area of each kept wall lies near the other parts, against the size of the wall, and its volume against that of the result; thin: 4 V / (A sqrt(A))
