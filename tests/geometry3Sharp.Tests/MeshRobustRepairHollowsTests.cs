@@ -624,6 +624,23 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a body stored inside out with a hollow space whose wall is stored twice: the file as given says 1 in the space, as in a body
+        [Fact]
+        public void AWallStoredTwiceInAnInsideOutBody_IsAHollowSpace()
+        {
+            DMesh3 turned = Reversed(Box(0, 5, 6)), wall = Ball(1, 2, true), result = Box(0, 5, 2);
+            foreach (Similarity sim in Similarity.All()) {
+                Func<DMesh3, DMesh3> at = m => Invariance.Transformed(m, sim);
+                DMesh3 reading = at(Joined(turned, wall)), given = at(Joined(turned, wall, wall));
+                MeshRobustRepairHollows.Count(reading, given, at(result), out int filled, out _);
+                Assert.True(filled == 1, sim.ToString());
+                DMesh3 back = MeshRobustRepairHollows.WithWalls(reading, given, at(result), true, () => false);
+                Assert.True(back != null && MeshRobustRepair.NotCleanReason(back, true) == "", sim.ToString());
+                MeshRobustRepairHollows.Count(reading, given, back, out filled, out _);
+                Assert.True(filled == 0, sim.ToString());
+            }
+        }
+
         // the weld may have moved the vertices of the one side a little: the other side is then beside it, not on it
         [Fact]
         public void TheOtherSideALittleBesideTheWall_IsTheOtherSide()
