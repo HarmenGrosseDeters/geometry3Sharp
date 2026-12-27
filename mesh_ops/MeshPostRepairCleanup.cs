@@ -894,7 +894,8 @@ namespace gs
         /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, whether or not the
         /// box of the shell contains the component's (so that the choice does not depend on the frame, except where walls touch or are coplanar), unless
         /// that shell lies mostly inside this one too (then neither encloses the other, and each stands alone; the same for the mirror, an outward shell in
-        /// an inside-out body). Limits: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an
+        /// an inside-out body). A shell that none encloses by itself, but that lies in several of the other orientation together, all but a hundredth of its surface,
+        /// is their cavity too (across_joints: a hollow across the joint of two bodies that touch). Limits: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an
         /// inside-out body is reversed with the body, and the scene differs from its mirror; identical outward and inward shells with a small shell inside stay refused, as before; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
@@ -973,6 +974,9 @@ namespace gs
             };
             // (the box of a first: no tree is built for a shell that cannot hold half of b's surface)
             Func<int, int, bool> mutual = (a, b) => box_share(pointsOf(b), boxes[a]) > 0.5 + 1e-6 && mostly_inside(pointsOf(b), treeOf(a));
+            // (across_joints, for a shell of few triangles again with the finer points: the centres of 12 triangles do not see that a corner lies outside)
+            Func<int, List<int>, Predicate<int>, bool> inSeveral = (k, near, inThis) => across_joints(boxes, near, pointsOf(k), treeOf, inThis)
+                && (closed[k].Length >= SpreadPoints || across_joints(boxes, near, spread_points(mesh, closed[k], inverted[k], depthOf(k)), treeOf, inThis));
             var sampleLists = new List<Vector3d>[closed.Count];
             Func<int, List<Vector3d>> samplesOf = k => sampleLists[k] ?? (sampleLists[k] = interior_samples(mesh, closed[k], inverted[k], depthOf(k)));
             var insideVotes = new NestingVotes(mesh, closed, containers, samplesOf);
@@ -1019,6 +1023,17 @@ namespace gs
                     if (nestedIn != null)
                         foreach (int j in nestedIn)
                             around += signs[j];
+                    // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
+                    if (nestedIn == null && inSeveral(i, overlaps[i], j => mutual(i, j)))
+                        around = -signs[i];
+                    // (the same for what lies in such a hollow, eg a body standing in it: the bodies around the hollow are around it too, but not
+                    // the hollows that a body around it has inside)
+                    else if (nestedIn != null) {
+                        int j = nestedIn.FindIndex(k => inSeveral(i, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
+                            l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
+                        if (j >= 0)
+                            around -= signs[nestedIn[j]];
+                    }
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     // (#3513) an inward shell around this one can be the wall of a hollow in a nearly closed open body, which no closed component shows: then it is no inverted
                     // body, and each such open body counts as one more outward shell around. (Asked at those walls and at an inward shell itself; not at an outward one: a body near the
@@ -1665,6 +1680,37 @@ namespace gs
             return found ?? new List<int>();
         }
 
+        // do the components near together enclose the points, all but a hundredth by area, two of them at least? By the sum of their winding numbers: where two touch each has about a half.
+        // One that lies in the shell of the points (inThis) is not around it, eg the inner wall of a thin hollow body that is inside out
+        static bool across_joints(List<AxisAlignedBox3d> boxes, List<int> near, List<(double area, Vector3d p)> pts, Func<int, DMeshAABBTree3> treeOf, Predicate<int> inThis)
+        {
+            const double Outside = 0.01;
+            if (near.Count < 2 || pts.Count == 0)
+                return false;
+            // (the boxes first: no tree is built for a shell that reaches out of all of them)
+            double total = 0, outside = 0;
+            foreach (var (area, p) in pts) {
+                total += area;
+                if (near.Exists(j => boxes[j].Contains(p)) == false)
+                    outside += area;
+            }
+            if (outside > Outside * total)
+                return false;
+            List<int> around = near.FindAll(j => inThis(j) == false);
+            if (around.Count < 2)
+                return false;
+            outside = 0;
+            foreach (var (area, p) in pts) {
+                double sum = 0;
+                foreach (int j in around)
+                    if (boxes[j].Contains(p))
+                        sum += treeOf(j).FastWindingNumber(p);
+                if (Math.Abs(sum) <= 0.5 && (outside += area) > Outside * total)
+                    return false;
+            }
+            return true;
+        }
+
         // for each box, the other boxes that overlap it and for which keep(i, j) holds: a sweep along x. (The pairs are recorded only if kept: for many
         // overlapping shells of the same orientation, which are of no interest, they would be all pairs.)
         internal static List<int>[] overlapping_boxes(List<AxisAlignedBox3d> boxes, Func<int, int, bool> keep)
@@ -1702,6 +1748,31 @@ namespace gs
                 if (!(area > 0) || nrm.IsNormalized == false)
                     continue;
                 pts.Add((area, c + (inverted ? depth : -depth) * nrm));
+            }
+            return pts;
+        }
+
+        // as share_points, but at least SpreadPoints of them: each triangle of a coarse mesh is divided into equal parts (the same ones in every order of its corners), with a point beside the centre of each
+        internal const int SpreadPoints = 256;
+        internal static List<(double area, Vector3d p)> spread_points(DMesh3 mesh, int[] tris, bool inverted, double depth)
+        {
+            if (tris.Length >= SpreadPoints)
+                return share_points(mesh, tris, inverted, depth);
+            int n = (int)Math.Ceiling(Math.Sqrt(SpreadPoints / (double)tris.Length));
+            var pts = new List<(double, Vector3d)>(tris.Length * n * n);
+            foreach (int t in tris) {
+                mesh.GetTriInfo(t, out Vector3d nrm, out double area, out _);
+                if (!(area > 0) || nrm.IsNormalized == false)
+                    continue;
+                Index3i tv = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c), beside = (inverted ? depth : -depth) * nrm;
+                // (in thirds of a part's side: the parts that stand like the triangle, then those between them)
+                for (int turned = 0; turned < 2; ++turned)
+                    for (int i = 0; i + turned < n; ++i)
+                        for (int j = 0; i + j + turned < n; ++j) {
+                            int u = 3 * i + 1 + turned, v = 3 * j + 1 + turned;
+                            pts.Add((area, (u * a + v * b + (3 * n - u - v) * c) / (3 * n) + beside));
+                        }
             }
             return pts;
         }

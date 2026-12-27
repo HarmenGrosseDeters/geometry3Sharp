@@ -109,6 +109,11 @@ namespace gs
         /// number, it sets Report.RepairVolumeNotConfirmed
         /// </summary>
         public int UnclearShellsFilled;
+        /// <summary>
+        /// with MeshRobustRepair: hollow spaces of the repaired copy whose wall lies in several bodies of the input together (MeshRobustRepair.HollowSpacesAcrossBodies). The wall can also be a body inside out; the
+        /// input does not say which. Not a fault by itself, sets no mark
+        /// </summary>
+        public int HollowSpacesAcrossBodies;
         /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
         public bool HollowSpacesPutBack;
         /// <summary>
