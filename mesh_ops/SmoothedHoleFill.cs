@@ -380,7 +380,7 @@ namespace gs
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                         // no other fill was possible, and what this one moved around the hole cuts the mesh now: none is right
-                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) break;
+                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && zz_cross(useLoop, snapshot)) break;
                         SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
@@ -450,6 +450,13 @@ namespace gs
 
         // true if a triangle that the fill added or moved intersects the mesh, and the triangles that were there before did not. FillIsSound looks at FillTriangles only:
         // around the sharp edge of a thin wedge that region can vanish, while the edge beside it is pulled through the other side
+        public static string ZzCross = ""; public static double ZzMs;
+        bool zz_cross(EdgeLoop useLoop, RegionSnapshot snapshot)
+        {
+            if (ZzOld) return false;
+            var w = System.Diagnostics.Stopwatch.StartNew(); bool r = moved_mesh_crosses(useLoop, snapshot); ZzMs += w.Elapsed.TotalMilliseconds;
+            ZzCross += r ? "STRIKE" : "pass"; return r;
+        }
         bool moved_mesh_crosses(EdgeLoop useLoop, RegionSnapshot snapshot)
         {
             if (!snapshot.Covers(FillTriangles)) return false;
@@ -459,7 +466,7 @@ namespace gs
             RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
             bool before = snapshot.Restore(useLoop, FillTriangles) && FillIntersectsMesh(Mesh, snapshot.Recorded());
             if (!filled.Restore(useLoop, null)) RestoreIncomplete = true;
-            return !before;
+            if (before) ZzCross += "KEPT"; return !before;
         }
 
         // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
@@ -535,7 +542,7 @@ namespace gs
             // Where the smoothing gave no sound coarse fill, that is the bare triangulation of the rim, with edges up to hundreds of times too long. Split down to
             // the asked length at once, a large one stays a bundle of needles: 1.5 million triangles where 150,000 are enough. So there the first way is
             // made in steps first, with longer edges before the asked ones
-            bool needles = !ZzOld && coarseEdge > FirstStep * TargetEdgeLength && area > NeedleTriangles * triangle_area(TargetEdgeLength);
+            bool needles = coarseEdge > FirstStep * TargetEdgeLength && area > NeedleTriangles * triangle_area(TargetEdgeLength);
             int[] ways = small ? new[] { 1, 2, 3, 0, 1, 2, 3, 0 } : needles ? new[] { InSteps, 0, 1, 2, 3, 0 } : new[] { 0, 1, 2, 3, 0 };
             if (coarseEdge > FirstStep * TargetEdgeLength) ZzLog += $" FAR{coarseEdge / TargetEdgeLength:F0},{area / triangle_area(TargetEdgeLength):F0}";
             ZzCoarse = new DMesh3(surface); bool finer = false;

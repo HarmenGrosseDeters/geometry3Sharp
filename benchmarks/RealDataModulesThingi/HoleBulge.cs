@@ -8,6 +8,38 @@ static class HoleBulge {
  // arms: L library, S copy switched off, H copy with held rings, R existing option
  public static int PerKind=2; static void Hole(string id,string kind,int n,DMesh3 holed,int[] loopV,Func<Vector3d,double> dist,bool flat,bool si,string arms="fL"){ if(n>=PerKind) return; foreach(double fine in P.Fines) P.Hole($"{id} {kind} {n} x{fine}",holed,loopV,fine,true,P.Which,dist,Gone); }
  // share of the rim's length whose triangle outside slopes away from the rim's plane by 5 to 60 degrees (a dome or a cone goes on there)
+        static DMesh3 Wedge(double degrees, int n, int k, double at, double hole, int seed)
+        {
+            var random = new Random(seed);
+            double h = Math.Tan(degrees * Math.PI / 360);
+            var m = new DMesh3();
+            var id = new int[2, n + 1, k + 1];
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i <= n; ++i)
+                    for (int j = 0; j <= k; ++j)
+                        id[side, i, j] = side == 1 && j == 0 ? id[0, i, 0] : m.AppendVertex(new Vector3d(2.0 * i / n, (double)j / k, (side == 0 ? h : -h) * j / k));
+            void Triangle(int a, int b, int c, bool turned)
+            {
+                if (a != b && b != c && c != a) m.AppendTriangle(a, turned ? c : b, turned ? b : c);
+            }
+            void Quad(int a, int b, int c, int d, bool turned, bool other = false)
+            {
+                if (other) { Triangle(b, c, d, turned); Triangle(b, d, a, turned); }
+                else { Triangle(a, b, c, turned); Triangle(a, c, d, turned); }
+            }
+            for (int side = 0; side < 2; ++side)
+                for (int i = 0; i < n; ++i)
+                    for (int j = 0; j < k; ++j) Quad(id[side, i, j], id[side, i + 1, j], id[side, i + 1, j + 1], id[side, i, j + 1], side == 1, random.Next(2) == 0);
+            for (int i = 0; i < n; ++i) Quad(id[0, i, k], id[0, i + 1, k], id[1, i + 1, k], id[1, i, k], false);
+            for (int j = 0; j < k; ++j) {
+                Quad(id[0, 0, j], id[0, 0, j + 1], id[1, 0, j + 1], id[1, 0, j], false);
+                Quad(id[0, n, j], id[0, n, j + 1], id[1, n, j + 1], id[1, n, j], true);
+            }
+            foreach (int t in m.TriangleIndices().ToArray())
+                if (m.GetTriCentroid(t).Distance(new Vector3d(at, 0, 0)) < hole) m.RemoveTriangle(t, true, false);
+            return new DMesh3(m, true);
+        }
+
  static void Revolved(string name,int n,(double r,double z)[] prof,int keep){ var m=new DMesh3(); foreach(var q in prof) for(int i=0;i<n;i++) m.AppendVertex(new Vector3d(q.r*Math.Cos(2*Math.PI*i/n),q.r*Math.Sin(2*Math.PI*i/n),q.z)); var top=new List<int>(); int k; for(k=0;k+1<prof.Length;k++) for(int i=0;i<n;i++){ int a=k*n+i,b=k*n+(i+1)%n; int t1=m.AppendTriangle(a,b,b+n),t2=m.AppendTriangle(a,b+n,a+n); if(k>=keep-1){top.Add(t1);top.Add(t2);} }
    int c0=m.AppendVertex(new Vector3d(0,0,prof[0].z)),c1=m.AppendVertex(new Vector3d(0,0,prof[^1].z)); for(int i=0;i<n;i++){ m.AppendTriangle(c0,(i+1)%n,i); top.Add(m.AppendTriangle(c1,k*n+i,k*n+(i+1)%n)); } var whole=new DMesh3(m); if(!Punch(m,top,out var h,out var lv)) throw new Exception("canary "+name); var tr=new DMeshAABBTree3(whole,true); Hole(name,"W",0,h,lv,p=>DP(tr,p),true,true); }
  static double Sloped(DMesh3 hm,int[] lv){ var pts=lv.Select(v=>hm.GetVertex(v)).ToArray(); Vector3d c=pts.Aggregate(Vector3d.Zero,(s,p)=>s+p)/pts.Length, nn=Vector3d.Zero; for(int k=0;k<pts.Length;k++) nn+=(pts[k]-c).Cross(pts[(k+1)%pts.Length]-c); nn.Normalize(); double all=0,sl=0; foreach(int e in EdgeLoop.FromVertices(hm,lv).Edges){ int t=hm.GetEdgeT(e).a; double len=hm.GetEdgePoint(e,0).Distance(hm.GetEdgePoint(e,1)); double ang=Math.Acos(Math.Min(1,Math.Abs(hm.GetTriNormal(t).Dot(nn))))*180/Math.PI; all+=len; if(ang>5&&ang<60) sl+=len; } return all>0?sl/all:0; }
@@ -22,7 +54,7 @@ static class HoleBulge {
   if(a[0]=="canary"){ var g=new GridBox3Generator(){Box=new Box3d(Vector3d.Zero,Vector3d.One),EdgeVertices=4,NoSharedVertices=false}; var b=g.Generate().MakeDMesh(); var tr=b.TriangleIndices().Where(t=>{var c=b.GetTriCentroid(t);return c.z>0.99&&Math.Abs(c.x)<0.45&&Math.Abs(c.y)<0.45;}).ToList(); Punch(b,tr,out var h,out var lv); var tb=new DMeshAABBTree3(b,true); Hole("box","F",0,h,lv,p=>DP(tb,p),true,true);
    int n=32; var m=new DMesh3(); for(int r=0;r<2;r++)for(int i=0;i<n;i++)m.AppendVertex(new Vector3d(Math.Cos(2*Math.PI*i/n),Math.Sin(2*Math.PI*i/n),2*r)); for(int i=0;i<n;i++){int p=i,q=(i+1)%n;m.AppendTriangle(p,q,q+n);m.AppendTriangle(p,q+n,p+n);} int c0=m.AppendVertex(Vector3d.Zero),c1=m.AppendVertex(new Vector3d(0,0,2)); var top=new List<int>(); for(int i=0;i<n;i++){m.AppendTriangle(c0,(i+1)%n,i); top.Add(m.AppendTriangle(c1,i+n,(i+1)%n+n));} Punch(m,top,out h,out lv); var tm=new DMeshAABBTree3(m,true); Hole("cyl","W",0,h,lv,p=>DP(tm,p),true,true);
    // the rule must leave the cap of a sphere alone and must fill the lid of a flat frustum (walls at 20 degrees) flat
-   Revolved("sph",32,Enumerable.Range(0,18).Select(i=>(-85+i*10)*Math.PI/180).Select(x=>(Math.Cos(x),Math.Sin(x))).ToArray(),14); Revolved("fru",4,new[]{(3.0,0.0),(2.0,0.364),(1.0,0.728)},3); return; }
+   Revolved("sph",32,Enumerable.Range(0,18).Select(i=>(-85+i*10)*Math.PI/180).Select(x=>(Math.Cos(x),Math.Sin(x))).ToArray(),14); Revolved("fru",4,new[]{(3.0,0.0),(2.0,0.364),(1.0,0.728)},3);{ var c=Wedge(0.7,8,9,1,0.39,70); var l=new MeshBoundaryLoops(c)[0]; P.Hole("canary wedge",c,l.Vertices,3.0/8/l.Edges.Average(x=>c.GetEdgePoint(x,0).Distance(c.GetEdgePoint(x,1))),true,null,p=>0,new Vector3d[0]); }  return; }
   string id=System.IO.Path.GetFileNameWithoutExtension(a[1]); DMesh3 M=StandardMeshReader.ReadMesh(a[1]); M=new DMesh3(M,true); var rnd=new Random(3930+(int)(long.Parse(id)%1000003)); bool clean=!MeshRepairMetrics.HasSelfIntersections(M);
   if(a[0]=="A"){ if(!M.IsClosed()){Console.WriteLine("{\"verdict\":\"notclosed\"}");return;} var tree=new DMeshAABBTree3(M,true); Func<Vector3d,double> D=p=>DP(tree,p); double A=M.TriangleIndices().Sum(t=>M.GetTriArea(t));
    var grp=new Dictionary<int,int>(); var G=new List<List<int>>(); foreach(int t in M.TriangleIndices()){ if(grp.ContainsKey(t))continue; Vector3d nn=M.GetTriNormal(t); double c=nn.Dot(M.GetTriCentroid(t)),tol=1e-5*M.CachedBounds.DiagonalLength; var o=new List<int>{t}; grp[t]=G.Count; for(int i=0;i<o.Count;i++){ var nb=M.GetTriNeighbourTris(o[i]); for(int j=0;j<3;j++) if(nb[j]>=0&&!grp.ContainsKey(nb[j])&&M.GetTriNormal(nb[j]).Dot(nn)>0.999999&&Math.Abs(nn.Dot(M.GetTriCentroid(nb[j]))-c)<tol){grp[nb[j]]=G.Count;o.Add(nb[j]);} } G.Add(o); }
