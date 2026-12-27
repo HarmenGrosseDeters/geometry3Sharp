@@ -459,7 +459,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
         bool compute_once()
@@ -588,7 +588,7 @@ namespace gs
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
-            var tree = new DMeshAABBTree3(mesh, true);
+            var tree = LargerCells ? new LargeCellContour.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true);
             UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
@@ -704,7 +704,7 @@ namespace gs
                 halvingFailed = true; halvingRefused = true;
                 return decide(false);
             };
-            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0, edgeSideLast = 0;
+            DualContouring dcLast = null; Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourLast = null; List<Vector3i> cellsLast = null; Func<Vector3i, double> nodeValueLast = null; Vector3d originLast = default(Vector3d); double hLast = 0;
             do {
                 retry = false;
                 dcLast = null;
@@ -714,6 +714,16 @@ namespace gs
                 Vector3d origin = box.Min - margin * Vector3d.One - h * GridShifts[gridAttempt];
                 Vector3d far = box.Max + margin * Vector3d.One;
                 double nxd = Math.Ceiling((far.x - origin.x) / h) + 1, nyd = Math.Ceiling((far.y - origin.y) / h) + 1, nzd = Math.Ceiling((far.z - origin.z) / h) + 1;
+                if (LargerCells && !laterGrid) {
+                    var untouched = new Snapshot(this);
+                    if (attempt_larger(mesh, tree as LargeCellContour.SlabAABBTree, d, h, origin, nxd, nyd, nzd, refPt, recentred, s * extent, sInv, phase))
+                        return ResultStatus == Status.Success;
+                    // (nothing of the attempt stays but its time)
+                    Dictionary<string, long> times = PhaseMilliseconds;
+                    untouched.Restore(this);
+                    PhaseMilliseconds = times;
+                    if (CancelF()) return fail(Status.Cancelled);
+                }
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
                 bool useSparse = !denseFits || ForceSparseForTests || nextSparse;
@@ -823,33 +833,8 @@ namespace gs
                 DMesh3 resultOfRound = null;
                 if (KeepFieldForTests) { FieldCellsForTests = cells; FieldValueForTests = nodeValue; FieldDimsForTests = new Vector3i(nx, ny, nz); }
                 if (cells.Count > 0) {
-                    // the side of the input along a sign-changing grid edge: every point of it is within h < |d| / 2 of a node whose
-                    // field is beyond the offset, so the edge stays off the input: outside it for an offset, inside for an inset
-                    double edgeSide = d > 0 ? 1 : -1;
-                    Vector3d gridOrigin = origin; double gridH = h; Func<Vector3i, double> gridValue = nodeValue; int gx = nx, gy = ny, gz = nz;      // (of this round, for the contour of a part of it later)
-                    Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourOf = (cellSize, values, per, contourCells) => {      // (per cells of it to one of the grid along each axis)
-                    var c = new DualContouring() {
-                        Implicit = new FieldImplicit() { Owner = this, Tree = tree, D = d },
-                        IsoValue = 0, CellSize = cellSize, CancelF = CancelF, ParallelCompute = UseParallel,
-                        QEFEigenTolerance = DualContouring.LegacyQEFEigenTolerance,   // pinned: the default changed with ExactHermite, this caller has its own HermiteF
-                        Simplify = false,   // pinned: uniform output
-                        // the threshold of NotCleanReason (area below 1e-12 of the squared diagonal of the RESULT's box) taken for the box of the GRID: every vertex of the
-                        // contour lies in the grid, so the result's box is inside it, its diagonal is at most the grid's and this floor is at least NotCleanReason's own
-                        // threshold on the result (a triangle that NotCleanReason calls degenerate is below the floor: as strict, or stricter). A quad split with a triangle
-                        // below it loses against one without (#2211)
-                        AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(gx * gridH, 2) + Math.Pow(gy * gridH, 2) + Math.Pow(gz * gridH, 2)) : 0,
-                        Bounds = new AxisAlignedBox3d(gridOrigin, gridOrigin + new Vector3d((gx - 1) * gridH, (gy - 1) * gridH, (gz - 1) * gridH)),
-                        CandidateCells = contourCells,
-                        NodeValueF = values,
-                        NodeValuesAreStored = true
-                    };
-                    c.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
-                        hermite(tree, d, edgeSide, cap, a, b, double.NaN, double.NaN, out point, out normal);
-                    c.HermiteValuesF = (Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal) =>
-                        hermite(tree, d, edgeSide, cap, a, b, fa, fb, out point, out normal);
-                    return c;
-                    };
-                    DualContouring dc = contourOf(gridH, gridValue, 1, cells);
+                    Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contourOf = contour_on_grid(tree, d, cap, origin, h, nx, ny, nz);
+                    DualContouring dc = contourOf(h, nodeValue, 1, cells);
                     if (!dc.IndicesFit())      // (a dense grid over 2^21 nodes along an axis, with a raised MaxGridNodes; SparseMaxAxis keeps the sparse grid below)
                         { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     dc.Generate();
@@ -924,34 +909,7 @@ namespace gs
                 bool repairing = false; missingRefineCells = 0; missingWork = new_missing_work();
                 if (RepairsMissing && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
                     repairing = cover.Bound > near;
-                    string reasonBefore = RefineRejectReason;
-                    if (at_limit(reasonBefore)) RefineRejectReason = "";      // (that of RefineUncertified: it does not end this repair)
-                    var badCells = new List<Vector3i>();
-                    var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + ad * Vector3d.One, originLast, hLast));
-                    MissingRound last = null;        // (the round before)
-                    MissingRound finest = null;      // (the round at the finest cells, if it is kept)
-                    for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
-                        List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
-                        Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
-                        var round = new MissingRound();
-                        DMesh3 refined = refine_missing(dcLast, localBase, nodeValueLast, originLast, hLast, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
-                        last = round;
-                        if (refined == null) {
-                            if (at_limit(RefineRejectReason)) break;
-                            // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
-                            if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
-                            continue;
-                        }
-                        Cover left = cover_again(mesh, tree, refined, d, h, near, nearby);
-                        if (CancelF()) break;
-                        if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
-                        left.AddThin(cover);
-                        result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
-                        SelfIntersectionFree = free2; MissingRefineFactor = F; RefineRejectReason = ""; if (F == FinestRound) finest = round;
-                    }
-                    if (cover.Bound > near && !at_limit(RefineRejectReason) && !CancelF())
-                        refine_tips(dcLast, localBase, finest, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, tol, near, ref result, ref cover, region, ref dev, ref unc);
-                    if (RefineRejectReason == "" && at_limit(reasonBefore)) RefineRejectReason = reasonBefore;
+                    repair_missing(dcLast, localBase, nodeValueLast, originLast, hLast, contourLast, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc);
                     phase("refinemissing");
                 }
                 if (repairing && CancelF()) RefineRejectReason = Cut;       // (the result of the last round that was kept)
@@ -970,6 +928,78 @@ namespace gs
                 wayBackBroke = true;
             }
             return ok;
+        }
+
+        // makes the contour of cells of this grid (or of one with per cells of it to one of the grid along each axis)
+        Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contour_on_grid(DMeshAABBTree3 tree, double d, double cap, Vector3d gridOrigin, double gridH, int gx, int gy, int gz)
+        {
+            // the side of the input along a sign-changing grid edge: every point of it is within h < |d| / 2 of a node whose
+            // field is beyond the offset, so the edge stays off the input: outside it for an offset, inside for an inset
+            double edgeSide = d > 0 ? 1 : -1;
+            return (cellSize, values, per, contourCells) => {
+                var c = new DualContouring() {
+                    Implicit = new FieldImplicit() { Owner = this, Tree = tree, D = d },
+                    IsoValue = 0, CellSize = cellSize, CancelF = CancelF, ParallelCompute = UseParallel,
+                    QEFEigenTolerance = DualContouring.LegacyQEFEigenTolerance,   // pinned: the default changed with ExactHermite, this caller has its own HermiteF
+                    Simplify = false,   // pinned: uniform output
+                    // the threshold of NotCleanReason (area below 1e-12 of the squared diagonal of the RESULT's box) taken for the box of the GRID: every vertex of the
+                    // contour lies in the grid, so the result's box is inside it, its diagonal is at most the grid's and this floor is at least NotCleanReason's own
+                    // threshold on the result (a triangle that NotCleanReason calls degenerate is below the floor: as strict, or stricter). A quad split with a triangle
+                    // below it loses against one without (#2211)
+                    AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(gx * gridH, 2) + Math.Pow(gy * gridH, 2) + Math.Pow(gz * gridH, 2)) : 0,
+                    Bounds = new AxisAlignedBox3d(gridOrigin, gridOrigin + new Vector3d((gx - 1) * gridH, (gy - 1) * gridH, (gz - 1) * gridH)),
+                    CandidateCells = contourCells,
+                    NodeValueF = values,
+                    NodeValuesAreStored = true
+                };
+                c.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
+                    hermite(tree, d, edgeSide, cap, a, b, double.NaN, double.NaN, out point, out normal);
+                c.HermiteValuesF = (Vector3d a, Vector3d b, double fa, double fb, out Vector3d point, out Vector3d normal) =>
+                    hermite(tree, d, edgeSide, cap, a, b, fa, fb, out point, out normal);
+                return c;
+            };
+        }
+
+        // the rounds with finer cells around what the check found missing, and the tips after them
+        void repair_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double hGrid, Func<double, Func<Vector3i, double>, int, List<Vector3i>, DualContouring> contour,
+            DMeshAABBTree3 tree, DMesh3 mesh, double d, double h, double tol, double near, ref DMesh3 result, ref Cover cover, ref List<Vector3i> region, ref double dev, ref int unc, bool owed = false)
+        {
+            // owed: cover is that of the result before cells became small (LargerCells): a round that is kept checks what changed, else it is checked here
+            string reasonBefore = RefineRejectReason;
+            if (at_limit(reasonBefore)) RefineRejectReason = "";      // (that of RefineUncertified: it does not end this repair)
+            var badCells = new List<Vector3i>();
+            var again = new RejectedCells(cell_at(mesh.CachedBounds.Max + Math.Abs(d) * Vector3d.One, origin, hGrid));
+            MissingRound last = null;        // (the round before)
+            MissingRound finest = null;      // (the round at the finest cells, if it is kept)
+            for (int F = Math.Max(2, 1 << RefineRounds); F <= FinestRound && cover.Bound > near && !CancelF(); F *= 2) {
+                List<Vector3i> region2 = region; double dev2 = dev; int unc2 = unc;
+                Func<Vector3d, bool> nearby = null; bool free2 = SelfIntersectionFree;
+                var round = new MissingRound();
+                DMesh3 refined = refine_missing(dc, local, nodeValue, origin, hGrid, tree, mesh, result, cover.Missing.Concat(cover.Open).ToList(), badCells, d, tol, F, ref region2, ref dev2, ref unc2, ref free2, out nearby, round, last);
+                last = round;
+                if (refined == null) {
+                    if (owed) { cover = local.Owed(result, null); owed = false; local.Unchecked = local.SinceResult; }
+                    if (at_limit(RefineRejectReason)) break;
+                    // (a few triangles, mostly at the border of the finer cells, are not certified: the same round once more with their cells among the finer ones)
+                    if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
+                    continue;
+                }
+                if (largerPath) LargerRoundForTests?.Invoke(result, refined, nearby);
+                Cover left = cover_again(mesh, tree, refined, d, h, near, nearby);
+                if (owed || (local != null && local.Unchecked)) left.Add(local.Owed(refined, nearby));
+                if (CancelF()) break;
+                if (!left.BetterThan(cover, h)) {
+                    if (owed) { cover = local.Owed(result, null); owed = false; local.Unchecked = local.SinceResult; }
+                    RefineRejectReason = "not less missing"; continue;
+                }
+                owed = false; if (local != null) local.Unchecked = false;
+                left.AddThin(cover);
+                result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
+                SelfIntersectionFree = free2; MissingRefineFactor = F; RefineRejectReason = ""; if (F == FinestRound) finest = round;
+            }
+            if (cover.Bound > near && !at_limit(RefineRejectReason) && !CancelF())
+                refine_tips(dc, local, finest, nodeValue, origin, hGrid, contour, tree, mesh, d, tol, near, ref result, ref cover, region, ref dev, ref unc);
+            if (RefineRejectReason == "" && at_limit(reasonBefore)) RefineRejectReason = reasonBefore;
         }
 
         // thin: the points of thin parts that the first result misses; result: still in the frame of the grid

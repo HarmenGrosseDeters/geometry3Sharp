@@ -394,7 +394,7 @@ namespace g3
                 }
             }
 
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             mesh.EnableTriangleGroups();
             var nodeToMeshVid = new int[nodeCount];
             double actualMaxZ = 0.0;

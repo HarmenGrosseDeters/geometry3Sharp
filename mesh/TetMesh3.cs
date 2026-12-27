@@ -18,7 +18,7 @@ namespace g3
         /// <summary> the boundary as a DMesh3 (vertices of the tet mesh that no boundary triangle uses are left out) </summary>
         public DMesh3 ToSurfaceMesh()
         {
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             var map = new Dictionary<int, int>();
             foreach (Index3i t in BoundaryTriangles) {
                 var m = Index3i.Zero;
