@@ -578,6 +578,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> the same for a solid thinner than the step to the points: the empty place lies between two thin layers that the body fills too, and only the search through all the gaps finds it </summary>
+        [Theory]
+        [InlineData(2e-4)]
+        [InlineData(1e-6)]
+        public void AThinDoubledSolid_PressedIntoASmallerHollow_IsRead(double t)
+        {
+            DMesh3 body = Join(Box(-15, -15, -10, 15, 15, 10), Reversed(DoublePyramid(10, 0, t / 2))), core = BothSides(DoublePyramid(10.1, 0, 1.01 * t / 2)), probe = Box(-1, -1, -1, 1, 1, 1);
+            foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                var o = new ExactMeshBoolean(Invariance.Transformed(Join(body, core), f), Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Difference);
+                Assert.True(o.Compute(), f.Name);
+                Assert.Single(o.DoubledInputs);
+            }
+        }
+
+        /// <summary> a thin solid stored with both sides just below the surface of a body: solid in the file. What is empty lies behind its own opposite wall, so the search stops there </summary>
+        [Theory]
+        [InlineData(2e-4)]
+        [InlineData(1e-6)]
+        public void AThinDoubledSolid_JustBelowASurface_IsNotMissing(double t)
+        {
+            DMesh3 body = Box(-15, -15, -10, 15, 15, 0), sheet = BothSides(DoublePyramid(10, -t, t / 2)), probe = Box(-12, -12, -1, 12, 12, 1);
+            // (alone, the point one step away is empty; with a plate above, the gap between the two)
+            foreach (DMesh3 file in new[] { Join(body, sheet), Join(Join(body, Box(-15, -15, t, 15, 15, 10)), sheet) })
+                foreach (Similarity f in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large, Similarity.Rotated }) {
+                    var o = new ExactMeshBoolean(Invariance.Transformed(file, f), Invariance.Transformed(probe, f), ExactMeshBoolean.Operations.Intersection);
+                    Assert.True(o.Compute(), f.Name);
+                    Assert.Equal(f.Name + ": 0", f.Name + ": " + (o.DoubledInputs?.Count ?? 0));
+                }
+        }
+
         /// <summary>
         /// a solid that is stored with both sides and pressed into a hollow that is a little too small for it: beside its walls lies a thin layer that the body fills too, and the empty place comes after
         /// it. Only the first gap was asked, so the solid was missing in the result
