@@ -265,6 +265,7 @@ namespace gs
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
             RegionSnapshot snapshot = guarded ? null : new RegionSnapshot(Mesh);
             activeSnapshot = snapshot;
+            bool crossed = false;       // the fill inside the hole was tried, or is not wanted
             List<double> lengths = new List<double>();
             double boundary = guarded ? mean_boundary_edge(useLoop) : 0;
             // (edges far shorter than those of the rim: a coarse fill, then refined; before it the asked length itself where that costs little: it gave a sound
@@ -376,7 +377,7 @@ namespace gs
                         else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                         // no other fill was possible, and what this one moved around the hole cuts the mesh now: none is right
-                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) break;
+                        if (!VolumeGuardRetried && !ConstrainedFallbackUsed && moved_mesh_crosses(useLoop, snapshot)) { crossed = true; break; }
                         SurroundingsRemeshed = !VolumeGuardRetried && !ConstrainedFallbackUsed;
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
@@ -394,7 +395,7 @@ namespace gs
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
             // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
-            if (FallBackToConstrained && !insideDeclined && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
+            if (FallBackToConstrained && !insideDeclined && !crossed && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
                 if (c.Apply()) {
                     take_outputs(c);
