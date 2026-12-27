@@ -194,7 +194,7 @@ class Script(unittest.TestCase):
             parts = [r for s in range(3) for r in rr.plan(f, "web", 1600, 10, s, 3)]
             self.assertEqual(sorted(r["id"] for r in parts), sorted(r["id"] for r in whole))
             with self.assertRaises(SystemExit):
-                rr.plan(f, "web", 1995, 10)
+                rr.plan(f, "web", 2295, 10)
             with self.assertRaises(SystemExit):
                 rr.plan(f, "web", 0, 1, ids=["nothing"])
 
@@ -210,7 +210,7 @@ class Script(unittest.TestCase):
                                                   for t in box(0, 0, 0, 1, 1, 1)[1]) + "endsolid a\n")
                 return True
             real = rr.repair_and_judge
-            late = lambda src, mode, d: {"mode": mode, "verdict": "timeout", "detail": "", "ms": 9} if os.path.getsize(src) < 600 else real(src, mode, d)
+            late = lambda src, mode, d, *_: {"mode": mode, "verdict": "timeout", "detail": "", "ms": 9} if os.path.getsize(src) < 600 else real(src, mode, d)
             with unittest.mock.patch.object(ra, "_download_one", fetch), unittest.mock.patch.object(rr, "repair_and_judge", late), unittest.mock.patch.object(rr, "canary_ok", lambda r: True):
                 self.assertEqual(rr.run(c, out, os.path.join(td, "d"), ["robust"]), 0)
             with open(out) as f:
@@ -266,6 +266,64 @@ class Script(unittest.TestCase):
                      "measure 4 (the other 1 ", "was not compared because the directions of the faces in the file contradict each other or enclose too little: 1 of 1 (a)",
                      "missing are 1 of 6 files", "missing are 1 of 2 shards", "right, all files: 0 of 4"):
             self.assertIn(part, t)
+
+
+class Pairs(unittest.TestCase):
+    """the paired comparison on made rows with known answers, and on the real programs"""
+    def test_mcnemar(self):
+        for won, lost, p in ((6, 0, 0.03125), (5, 0, 0.0625), (9, 1, 0.021484375), (3, 3, 1), (0, 0, 1)):
+            self.assertAlmostEqual(rr.mcnemar(won, lost), p)
+            self.assertAlmostEqual(rr.mcnemar(lost, won), p)
+
+    def table(self, won, lost, files=300, source="web"):
+        rows = []
+        for i in range(files):
+            new, old = ("right", "lost_surface") if i < won else ("lost_surface", "right") if i < won + lost else ("right", "right") if i % 2 else ("refused", "lost_body")
+            for m, v in zip(rr.PAIR, (new, old)):
+                rows.append({"source": source, "id": f"f{i}", "mode": m, "verdict": v, "plain": v, "ms": 10})
+        with tempfile.TemporaryDirectory() as td:
+            f = os.path.join(td, "r")
+            with open(f, "w") as w:
+                w.writelines(json.dumps(r) + "\n" for r in rows)
+            with contextlib.redirect_stdout(io.StringIO()) as o:
+                rr.pairs([f])
+        return o.getvalue()
+
+    def test_the_bar(self):
+        self.assertIn(": CLEARLY BETTER", self.table(9, 0))
+        self.assertIn("net +9 of 300", self.table(9, 0))
+        for won, lost in ((8, 0), (0, 9), (24, 15), (0, 0)):         # (net 8; the wrong way round; net 9, but p = 0.2)
+            self.assertIn("not clearly better", self.table(won, lost), (won, lost))
+        self.assertNotIn("better", self.table(9, 0, source="thingi"))
+        self.assertNotIn("better", self.table(9, 0, files=200))
+        self.assertIn("won 2: f0, f1\nlost 1: f2", self.table(2, 1))
+
+    def test_a_mark_changes_nothing(self):
+        big = box(0, 0, 0, 10, 10, 10)
+        plate = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], [(0, 1, 2), (0, 2, 3)]
+        for given, result, plain in ((big, big, "right"), (plate, box(0, 0, -0.05, 10, 10, 0.05), "look_sheets"), (merge(*big, *box(10, 4, 4, 13, 4.05, 6)), big, "lost_surface")):
+            j = judged(*given, *result)
+            self.assertEqual({rr.verdict_without_marks({"apply_ok": True, "marks": m}, j) for m in ("None", "ThickenedSurface", "OuterSurface")}, {plain})
+        self.assertEqual(rr.verdict_without_marks({"apply_ok": False, "marks": "None"}, judged(*big, *big)), "refused")
+
+    def test_near_the_limit_it_is_made_three_times(self):
+        def times(ms):
+            left = list(ms)
+            def runs(cmd, limit):
+                if cmd[0] != "dotnet":
+                    return {}, 0, False, False, ""
+                x = left.pop(0)
+                open(cmd[-1], "w").close()
+                return ({"apply_ok": True, "elapsed_ms": x}, x, False, False, "") if x < 1000 * rr.STOP_S else (None, x, True, False, "")
+            with tempfile.TemporaryDirectory() as td, unittest.mock.patch.object(ra, "_run_subprocess_json", runs):
+                r = rr.repair_and_judge("in", "robust_old", td, True)
+            return r["verdict"] == "timeout", len(ms) - len(left), r["plain"] == "timeout"
+        self.assertEqual(times([90000, 1, 1]), (False, 1, False))
+        self.assertEqual(times([130000, 110000, 115000]), (False, 3, False))
+        self.assertEqual(times([110000, 125000, 130000]), (True, 3, True))
+        self.assertEqual(times([119000, 200000, 200000]), (True, 3, True))
+        self.assertEqual(times([150000, 1, 1]), (True, 1, True))
+        self.assertEqual(times([200000, 1, 1]), (True, 1, True))
 
 
 def damage(v, t):
