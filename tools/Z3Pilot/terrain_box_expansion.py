@@ -13,7 +13,8 @@ from check_pilot_obligations import main, source_contract, verify
 
 SOURCE = 'mesh_ops/TerrainSlopeDesign.cs'
 ANCHORS = [
-    ('var box2 = toeBox;', 'var map = new SlopeMap(kernel)', '17ca83735ef43ee3cb3974e4ec4d7e5093e8019829ec8919c3eda1be38a35617'),
+    ('var box2 = toeBox;', 'var map = new SlopeMap(kernel) { StraightPoints = straightPoints, StraightEnds = straightEnds };',
+     '17ca83735ef43ee3cb3974e4ec4d7e5093e8019829ec8919c3eda1be38a35617'),
 ]
 BOX = 'math/AxisAlignedBox2d.cs'
 BOX_ANCHORS = [
