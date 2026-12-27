@@ -369,7 +369,7 @@ namespace g3
         /// (<c>X = M11..M13</c>, <c>Y = M21..M23</c>, <c>Z = M31..M33</c>) into a unit quaternion.
         /// </summary>
         /// <remarks>
-        /// Requires an affine matrix whose last column is <c>(0, 0, 0, 1)</c> and all 16 entries are finite.
+        /// Requires an affine matrix whose last column is <c>(0, 0, 0, 1)</c> (M44 up to <c>1e-5</c>, the rounding of an inverted matrix) and all 16 entries are finite.
         /// Uniform or non-uniform positive scaling is removed by normalization; shear is orthogonalized in
         /// <c>X -&gt; Y -&gt; Z</c> order. Any non-finite entry, non-affine last column, zero-length axis, or
         /// singular/left-handed basis (normalized determinant <c>&lt;= 1e-6</c>) throws <see cref="ArgumentException"/>.
@@ -392,7 +392,7 @@ namespace g3
         /// into a unit quaternion.
         /// </summary>
         /// <remarks>
-        /// Requires an affine matrix whose last column is <c>(0, 0, 0, 1)</c> and all 16 entries are finite.
+        /// Requires an affine matrix whose last column is <c>(0, 0, 0, 1)</c> (M44 up to <c>1e-5</c>, the rounding of an inverted matrix) and all 16 entries are finite.
         /// Uniform or non-uniform positive scaling is removed by normalization; shear is orthogonalized in
         /// <c>X -&gt; Y -&gt; Z</c> order. Any non-finite entry, non-affine last column, zero-length axis, or
         /// singular/left-handed basis (normalized determinant <c>&lt;= 1e-6</c>) throws <see cref="ArgumentException"/>.
@@ -412,7 +412,7 @@ namespace g3
         /// <paramref name="originOffset"/> back to <c>M41..M43</c> in double precision.
         /// </summary>
         /// <remarks>
-        /// Requires <paramref name="m"/> to be affine (last column <c>(0, 0, 0, 1)</c>, all 16 entries finite) with a
+        /// Requires <paramref name="m"/> to be affine (last column <c>(0, 0, 0, 1)</c>, M44 up to <c>1e-5</c>, all 16 entries finite) with a
         /// right-handed non-singular upper-left 3x3 (normalized determinant <c>&gt; 1e-6</c>);
         /// <paramref name="originOffset"/> is added directly to <c>M41..M43</c> without a finiteness check.
         /// </remarks>
@@ -443,7 +443,8 @@ namespace g3
             if (!IsFinite(m))
                 throw new ArgumentException("Matrix4x4 contains non-finite entries.", nameof(m));
 
-            if (m.M14 != 0f || m.M24 != 0f || m.M34 != 0f || m.M44 != 1f)
+            // Matrix4x4.Invert gives an affine matrix M44 = 1 only up to its float rounding (a few 1e-7); M14, M24 and M34 stay exactly 0.
+            if (m.M14 != 0f || m.M24 != 0f || m.M34 != 0f || MathF.Abs(m.M44 - 1f) > 1e-5f)
                 throw new ArgumentException("Matrix4x4 must be affine (last column must be (0, 0, 0, 1)).", nameof(m));
 
             Vector3d x = new Vector3d(m.M11, m.M12, m.M13);

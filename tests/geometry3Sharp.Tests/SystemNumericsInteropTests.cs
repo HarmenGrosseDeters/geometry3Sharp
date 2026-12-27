@@ -29,6 +29,39 @@ namespace geometry3Sharp.Tests
                 $"Expected {expected}, got {actual} (tol={tol})");
         }
 
+        // Matrix4x4.Invert leaves M44 = 1 only up to float rounding: an inverted rigid transform (eg a view matrix to a camera frame) is
+        // still a frame, and maps points back.
+        [Fact]
+        public void InvertedRigidTransforms_AreFrames()
+        {
+            var r = new Random(1);
+            Func<float> f = () => (float)(2 * r.NextDouble() - 1);
+            int rounded = 0;
+            for (int i = 0; i < 200; ++i)
+            {
+                var m = System.Numerics.Matrix4x4.CreateFromQuaternion(
+                            System.Numerics.Quaternion.Normalize(new System.Numerics.Quaternion(f(), f(), f(), f())))
+                      * System.Numerics.Matrix4x4.CreateTranslation(f(), f(), f());
+                Assert.True(System.Numerics.Matrix4x4.Invert(m, out System.Numerics.Matrix4x4 inverse));
+                if (inverse.M44 != 1f) ++rounded;
+                var p = new Vector3f(f(), f(), f());
+                Vector3f there = System.Numerics.Vector3.Transform(p.ToNumerics(), m).ToG3();
+                Assert.True((inverse.ToFrame3f().FromFrameP(there) - p).Length < 1e-5f);
+                Assert.True((inverse.ToFrame3d().FromFrameP((Vector3d)there) - (Vector3d)p).Length < 1e-5);
+            }
+            Assert.True(rounded > 0, "no inverse is rounded: the case tests nothing");
+
+            var offHigh = System.Numerics.Matrix4x4.Identity;
+            offHigh.M44 = 1.0001f;
+            Assert.Throws<ArgumentException>(() => offHigh.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => offHigh.ToFrame3d());
+
+            var offLow = System.Numerics.Matrix4x4.Identity;
+            offLow.M44 = 0.9999f;
+            Assert.Throws<ArgumentException>(() => offLow.ToFrame3f());
+            Assert.Throws<ArgumentException>(() => offLow.ToFrame3d());
+        }
+
         [Fact]
         public void FloatVectors_RoundTrip_BitIdentical()
         {
