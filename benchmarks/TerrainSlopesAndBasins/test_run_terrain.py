@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for benchmarks/TerrainSlopesAndBasins/run_terrain.py."""
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -320,6 +323,23 @@ class TestRunTerrain(unittest.TestCase):
                 f.write(b"corrupted_tile_bytes")
             with self.assertRaisesRegex(RuntimeError, "Tile SHA-256 mismatch"):
                 rt._verify_tile_sha256(tile_p, good_sha)
+
+    def test_report_names_right_designs_that_are_mostly_undecided(self):
+        rows = [
+            {"idx": i, "tile_id": f"t{i}", "kind": "real_utm", "mode": "fill_pad", "verdict": verdict, "detail": "", "elapsed_ms": 1.0,
+             "oracle_cut_vol": 0.0, "oracle_fill_vol": fill, "oracle_undecided_vol": undecided}
+            for i, (verdict, fill, undecided) in enumerate(
+                [("right", 100.0, 0.9), ("right", 100.0, 1.1), ("right", 0.1, 0.004), ("right", 0.1, 0.006), ("wrong_shape", 100.0, 5.0)])
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "rows.jsonl")
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(r) + "\n" for r in rows)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(rt.cmd_report(argparse.Namespace(rows=path)), 0)
+        self.assertIn("Right with more undecided volume than the volume limit: 2/5", out.getvalue())
+        self.assertEqual([l.split()[1] for l in out.getvalue().splitlines() if l.startswith("  undecided:")], ["idx=1", "idx=3"])
 
     def test_resume_provenance_and_split_mismatch(self):
         prov = {

@@ -1188,7 +1188,8 @@ def run_selfcheck():
 
         # Honest fills whose terrain has a ridge just above the slope, diagonal to the judge's grid, with a hollow of 0.6 m behind it: the slope
         # ends at the ridge. 7 mm high it is 2 cm wide, and the judge must name the hollow as undecided; 6 cm high it is 10 cm wide, a flood
-        # on 0.25 m cells steps over it and the finer grid must not
+        # on 0.25 m cells steps over it and the finer grid must not. The design for a ridge 1 mm below the slope fills the hollow: against the
+        # ground with the ridge of 7 mm it must pass too
         def ridge_z(x, y, height):
             dist = math.hypot(max(30 - x, 0, x - 50), max(30 - y, 0, y - 50))
             below = 0.0 if dist == 0 else 1.0 if dist < 12 and x - y < 10 else -1.0
@@ -1199,7 +1200,7 @@ def run_selfcheck():
             return 100.0 if dist == 0 else 103.0 - 0.5 * dist - below
 
         ridge_canary = {}
-        for height in (0.007, 0.06):
+        for height, built_for in ((0.007, 0.007), (0.06, 0.06), (0.007, -0.001)):
             z_ridge = [[ridge_z(x, y, height) for x in range(81)] for y in range(81)]
             ridge_tin = os.path.join(td, "ridge_81.g3tb")
             write_g3tb(ridge_tin, *build_grid_tin(z_ridge, hill_x0, hill_y0, 1.0))
@@ -1207,14 +1208,19 @@ def run_selfcheck():
             ridge_files = [os.path.join(td, f"ridge_{n}") for n in ("spec.json", "reg.g3tb", "comp.g3tb", "catch.bin")]
             with open(ridge_files[0], "w", encoding="utf-8") as sf:
                 json.dump(ridge_spec, sf)
-            dr = _run_subprocess_json(["dotnet", DRIVER_DLL, "slope", ridge_tin] + ridge_files, 30.0)[0]
+            built_tin = os.path.join(td, "ridge_built_81.g3tb")
+            write_g3tb(built_tin, *build_grid_tin([[ridge_z(x, y, built_for) for x in range(81)] for y in range(81)], hill_x0, hill_y0, 1.0))
+            dr = _run_subprocess_json(["dotnet", DRIVER_DLL, "slope", built_tin] + ridge_files, 30.0)[0]
             if not dr or dr.get("status") != "Success":
                 raise RuntimeError(f"Ridge canary: the driver failed: {dr}")
             jr = _run_subprocess_json([JUDGE_BIN, "slope", ridge_tin] + ridge_files + [repr(dr["used_origin_x"]), repr(dr["used_origin_y"])], 60.0)[0]
+            if jr and built_for != height:      # (the driver's volumes are against its own ground)
+                cut, fill = jr["ref_cut_vol"], jr["ref_fill_vol"]
+                dr.update(cut_volume=cut, fill_volume=fill, volume=cut + fill, piece_vol_sum=cut + fill)
             verdict = classify_slope_verdict(dr, jr, tolerance=ridge_spec["tolerance"])[:2] if jr else ("judge failed", "")
-            if verdict[0] != "right" or (jr["oracle_undecided_vol"] > 1.0) != (height < 0.01):
-                raise RuntimeError(f"Ridge canary {height}: expected right, got {verdict}, undecided volume {jr and jr['oracle_undecided_vol']}")
-            ridge_canary[height] = {"fill_volume": dr["fill_volume"], "oracle_fill_volume": jr["oracle_fill_vol"], "undecided_volume": jr["oracle_undecided_vol"]}
+            if verdict[0] != "right" or (jr["oracle_undecided_vol"] > 1.0) != (height < 0.01) or (dr["fill_volume"] > jr["oracle_fill_vol"] + 5.0) != (built_for < 0):
+                raise RuntimeError(f"Ridge canary {height}, built for {built_for}: expected right, got {verdict}, undecided volume {jr and jr['oracle_undecided_vol']}")
+            ridge_canary[height if built_for == height else f"{height}, built for {built_for}"] = {"fill_volume": dr["fill_volume"], "oracle_fill_volume": jr["oracle_fill_vol"], "undecided_volume": jr["oracle_undecided_vol"]}
 
         # A basin with level ground exactly at half its depth, at heights whose mean is not a double: the judge must take the level that the
         # library was asked for
@@ -1830,6 +1836,13 @@ def cmd_report(args):
                 f"  NoDaylight: idx={r['idx']} tile={r['tile_id']} mode={r['mode']} relief={r.get('relief_m')} "
                 f"reaches_boundary={r.get('oracle_reaches_boundary')} oracle_cut={r.get('oracle_cut_vol')} oracle_fill={r.get('oracle_fill_vol')}"
             )
+
+    # more undecided than the judge's volume limit: "right" then says nothing about these hollows
+    undecided = [r for r in rows if r["verdict"] == "right" and _is_finite_number(r.get("oracle_undecided_vol")) and r["oracle_undecided_vol"]
+                 > max(SLOPE_ORACLE_L1_ABS_TOL, SLOPE_ORACLE_L1_REL_TOL * (r["oracle_cut_vol"] + r["oracle_fill_vol"]))]
+    print(f"\nRight with more undecided volume than the volume limit: {len(undecided)}/{len(rows)}")
+    for r in undecided:
+        print(f"  undecided: idx={r['idx']} tile={r['tile_id']} kind={r['kind']} mode={r['mode']} {r['oracle_undecided_vol']:.3f} of {r['oracle_cut_vol'] + r['oracle_fill_vol']:.3f} m^3")
 
     slow_20 = [r for r in rows if _is_finite_number(r.get("elapsed_ms")) and r["elapsed_ms"] > 20000.0]
     print(f"\nRuns > 20 s: {len(slow_20)}/{len(rows)}")
