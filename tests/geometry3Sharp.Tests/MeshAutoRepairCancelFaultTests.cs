@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
                 }
             };
             Assert.False(arCrack.Apply());
-            Assert.Equal(new[] { "orient_1", "cracks_unique" }, stages);
+            Assert.Equal(new[] { "orient_loose", "orient_1", "cracks_unique" }, stages);
         }
     }
 }
