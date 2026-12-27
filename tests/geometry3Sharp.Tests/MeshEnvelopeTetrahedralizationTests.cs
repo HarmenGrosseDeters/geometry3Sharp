@@ -19,6 +19,9 @@ namespace geometry3Sharp.Tests
         // one side of the box with its two triangles turned the other way, still closed
         static DMesh3 OneSideTurned() { var m = new DMesh3(Box(0, 0, 0, 10, 10, 10)); foreach (int t in m.TriangleIndices().Where(t => m.GetTriBounds(t).Max.x == 0).ToArray()) { Index3i i = m.GetTriangle(t); m.RemoveTriangle(t, false); m.AppendTriangle(i.a, i.c, i.b); } return new DMesh3(m, true); }
 
+        // the first n triangles turned the other way
+        static DMesh3 FirstTurned(DMesh3 of, int n) { var m = new DMesh3(); foreach (int v in of.VertexIndices()) m.AppendVertex(of.GetVertex(v)); foreach (int t in of.TriangleIndices()) { Index3i i = of.GetTriangle(t); if (n-- > 0) m.AppendTriangle(i.a, i.c, i.b); else m.AppendTriangle(i.a, i.b, i.c); } return m; }
+
         // shape, its volume, parts, through holes of the solid
         static readonly Dictionary<string, (Func<DMesh3> mesh, double volume, int shells, int euler)> Shapes = new Dictionary<string, (Func<DMesh3>, double, int, int)> {
             ["cube"] = (() => Box(0, 0, 0, 10, 10, 10), 1000, 1, 2),
@@ -28,7 +31,10 @@ namespace geometry3Sharp.Tests
             ["two apart"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(11, 0, 0, 15, 10, 10)), 1400, 2, 4),
             ["two that cross"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(5, 3, 4, 16, 7, 8)), 1096, 1, 2),
             ["two that touch along a face"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(10, 2, 2, 18, 8, 8)), 1288, 1, 2),
+            ["two that touch along an edge"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(10, 10, 0, 16, 16, 10)), 1360, 1, 2),
             ["one side turned"] = (OneSideTurned, 1000, 1, 2),
+            // (the larger part of a shell decides, not its first triangle: a hollow stays a hollow)
+            ["hollow with one side turned"] = (() => And(Box(0, 0, 0, 10, 10, 10), FirstTurned(Turned(Box(3, 3, 3, 7, 7, 7)), 2)), 936, 2, 4),
             ["inside out"] = (() => Turned(Box(0, 0, 0, 10, 10, 10)), 1000, 1, 2),
         };
         public static IEnumerable<object[]> ShapeNames() => Shapes.Keys.Select(k => new object[] { k });
@@ -58,11 +64,11 @@ namespace geometry3Sharp.Tests
         [Theory, MemberData(nameof(ShapeNames))]
         public void TheTetsFillTheSolid_WithinTheTolerance(string name)
         {
-            var (mesh, volume, shells, euler) = Shapes[name]; DMesh3 input = mesh(); MeshEnvelopeTetrahedralization t = Tets(input, x => { x.InsertedForTest = m => Assert.Null(m.Check(true)); x.ImprovedForTest = m => Assert.Null(m.Check(false)); });
+            var (mesh, volume, shells, euler) = Shapes[name]; DMesh3 input = mesh(); MeshEnvelopeTetrahedralization t = Tets(input, x => { x.InsertedForTest = m => Assert.Null(m.Check(true)); x.ImprovedForTest = m => Assert.Null(m.Check(false)); x.ImproverForTest = i => Assert.Equal(-1, i.StaleStar()); });
             AssertGood(t, input); Assert.InRange(Volume(t.Result) / volume, 0.97, 1.03);
             DMesh3 border = t.Result.ToSurfaceMesh(); var parts = new MeshConnectedComponents(border); parts.FindConnectedT();
             Assert.Equal(shells, parts.Count); Assert.Equal(euler, border.VertexCount - border.EdgeCount + border.TriangleCount);
-            Assert.Equal(name == "one side turned" ? 2 : 0, t.Counts.TryGetValue("triangles_turned", out long turned) ? turned : 0);
+            Assert.Equal(name.Contains("side turned") ? 2 : 0, t.Counts.TryGetValue("triangles_turned", out long turned) ? turned : 0);
         }
 
         [Fact]
@@ -206,6 +212,35 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i <= 20; ++i) foreach (Vector3d p in new[] { new Vector3d(14, 3 + 0.1 * i, 5), new Vector3d(10 + 0.2 * i, 3, 5), new Vector3d(10 + 0.2 * i, 5, 5) }) { tree.FindNearestTriangle(p, out double d2); Assert.InRange(Math.Sqrt(d2) / size, 0, 0.0015); }
             // outside the fin a few vertices have very many tets; asking all of them for every short edge took 94 million steps in place of 13
             Assert.InRange(t.Counts["work"], 1, 30000000);
+        }
+
+        // the tets of the fin's rim are given to the outside
+        [Fact]
+        public void ALostRim_IsReported()
+        {
+            DMesh3 input = And(Box(0, 0, 0, 10, 10, 10), Box(9, 3, 4.985, 14, 5, 5.015)); Vector3d low = input.GetBounds().Min; double scale = 0;
+            MeshEnvelopeTetrahedralization t = Tets(input, x => { x.MaxWholeDistance = 0; x.SimplifiedForTest = (m, _, __) => scale = m.GetBounds().DiagonalLength / input.GetBounds().DiagonalLength;
+                x.ImprovedForTest = m => { for (int k = 0; k < m.NT; ++k) if (m.Alive(k) && m.Label[k] == 1 && m.Centroid(k).x > 13.8 * scale) m.Label[k] = 0; }; });
+            Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("the rim of a thin wall or gap is lost", t.Error); Assert.True(t.Counts["thin_places_lost"] > 0);
+        }
+
+        static DMesh3 Wedge(double length, double width, double height, int n, int k)
+        {
+            var m = new DMesh3(); int[,] top = new int[n + 1, k + 1], bottom = new int[n + 1, k + 1];
+            for (int i = 0; i <= n; ++i) for (int j = 0; j <= k; ++j) { double z = height / 2 * (1 - i / (double)n); top[i, j] = m.AppendVertex(new Vector3d(length * i / n, width * j / k, z)); bottom[i, j] = i == n ? top[i, j] : m.AppendVertex(new Vector3d(length * i / n, width * j / k, -z)); }
+            void quad(int a, int b, int c, int d) { if (a != b && b != c) m.AppendTriangle(a, b, c); if (c != d && d != a) m.AppendTriangle(a, c, d); }
+            for (int i = 0; i < n; ++i) for (int j = 0; j < k; ++j) { quad(top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]); quad(bottom[i, j], bottom[i, j + 1], bottom[i + 1, j + 1], bottom[i + 1, j]); }
+            for (int j = 0; j < k; ++j) quad(top[0, j], top[0, j + 1], bottom[0, j + 1], bottom[0, j]);
+            for (int i = 0; i < n; ++i) { quad(top[i, 0], bottom[i, 0], bottom[i + 1, 0], top[i + 1, 0]); quad(top[i, k], top[i + 1, k], bottom[i + 1, k], bottom[i, k]); }
+            Assert.True(m.IsClosed()); return m;
+        }
+        // a sharp edge can move far along its flat sides at a small error of the quadrics, and nothing after the simplification would see it: the border would still be near the input
+        [Theory, InlineData(24), InlineData(74)]
+        public void TheSimplifiedSurface_IsWithinTheTolerance_BothWays(int n)
+        {
+            DMesh3 input = Wedge(12, 10, 0.4, n, n + 2); double most = double.MaxValue; int left = 0; bool stop = false; Assert.Equal(n > 50, input.TriangleCount > 20000);
+            MeshEnvelopeTetrahedralization t = Tets(input, x => { x.SimplifiedForTest = (a, b, eps) => { most = Math.Max(Farthest(a, b, 2), Farthest(b, a, 6)) / eps; left = b.TriangleCount; stop = true; }; x.CancelF = () => stop; });
+            Assert.Equal(TetStatus.Cancelled, t.Status); Assert.InRange(most, 0, 0.85); Assert.InRange(left, 8, 1000);
         }
 
         // above 20,000 triangles the surface is simplified in two stages

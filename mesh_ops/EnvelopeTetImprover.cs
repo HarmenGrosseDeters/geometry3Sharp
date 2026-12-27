@@ -72,6 +72,16 @@ namespace gs
             }
             most = starMost[u]; inside = starInside[u];
         }
+        /// <summary> (tests) a vertex whose kept energies are not those of its tets, or -1 </summary>
+        internal int StaleStar()
+        {
+            for (int v = 0; v < M.NV; ++v) {
+                if (M.VT[v].N == 0 || starMost[v] < 0) continue; double a = 0, b = 0;
+                foreach (int t in M.VT[v].Span) { int o = 4 * t; double e = weighted(Energy(M.P[M.V[o]], M.P[M.V[o + 1]], M.P[M.V[o + 2]], M.P[M.V[o + 3]]), M.Label[t]); a = Math.Max(a, e); if (M.Label[t] == 1) b = Math.Max(b, e); }
+                if (a != starMost[v] || b != starInside[v]) return v;
+            }
+            return -1;
+        }
         static bool positive(in Vector3d a, in Vector3d b, in Vector3d c, in Vector3d d) => ExactPredicates.Orient3d(a, b, c, d) > 0;
 
         int add(int a, int b, int c, int d, byte label)
@@ -487,9 +497,12 @@ namespace gs
                 }
                 for (int again = 0; again < 5; ++again) {
                     var cut = at_bad((v, x) => !bad.Contains(x) && out_of(v, x) > 1.01 * r); if (cut.Count == 0) break;
-                    foreach (var (v, x) in cut) if (is_edge(v, x)) split_at(v, x, M.P[v] + (r / M.P[v].Distance(M.P[x])) * (M.P[x] - M.P[v]));
+                    // (a tet that is flat up to rounding may turn over at one point of the edge and not at another)
+                    foreach (var (v, x) in cut) if (is_edge(v, x)) for (double f = 1; f > 0.5 && split_at(v, x, M.P[v] + (f * r / M.P[v].Distance(M.P[x])) * (M.P[x] - M.P[v])) < 0; f -= 0.06) { }
                 }
-                foreach (int v in bad) foreach (int t in M.VT[v].Span) if (M.Label[t] != 1) { M.Label[t] = 1; set_energy(t); for (int i = 0; i < 4; ++i) changed[M.V[4 * t + i]] = round; }
+                // what still reaches out of the tube stays outside: it would be a spike as long as the edge that could not be cut (a sharp wedge got one of 10 % of the diagonal), which no later step takes back
+                bool short_at(int v, int t) { for (int i = 0; i < 4; ++i) { int x = M.V[4 * t + i]; if (!bad.Contains(x) && out_of(v, x) > 1.02 * r) return false; } return true; }
+                foreach (int v in bad) foreach (int t in M.VT[v].Span) if (M.Label[t] != 1 && short_at(v, t)) { M.Label[t] = 1; set_energy(t); for (int i = 0; i < 4; ++i) changed[M.V[4 * t + i]] = round; }
             }
             return total;
         }
@@ -523,7 +536,8 @@ namespace gs
                 if (!M.Alive(t) || M.Label[t] != 1) continue;
                 for (int f = 0; f < 4; ++f) {
                     int nb = M.Neighbour(t, f); if (nb >= 0 && M.Label[nb] == 1) continue;
-                    Work.Add(1, "the border was checked"); if (!within(M.V[4 * t + EnvelopeTetComplex.F[3 * f]], M.V[4 * t + EnvelopeTetComplex.F[3 * f + 1]], M.V[4 * t + EnvelopeTetComplex.F[3 * f + 2]])) n++;
+                    Vector3d a = M.P[M.V[4 * t + EnvelopeTetComplex.F[3 * f]]], b = M.P[M.V[4 * t + EnvelopeTetComplex.F[3 * f + 1]]], c = M.P[M.V[4 * t + EnvelopeTetComplex.F[3 * f + 2]]];
+                    Work.Add(1, "the border was checked"); if (!within(a, b, c) && !bounds.IsWithin(inputTree, a, b, c, Eps, 16)) n++;      // (a face that touches the limit needs finer pieces to be shown: 97489 has one at 0.99997 Eps)
                 }
             }
             return n;

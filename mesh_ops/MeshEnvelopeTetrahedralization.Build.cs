@@ -30,7 +30,7 @@ namespace gs
             }
             s = s ?? Simplified(true);
             S = ShellsAndEuler(s) == ShellsAndEuler(input) ? s : input;
-            Plain = new DMesh3(S, true); HalveLongEdges(EdgeLength * diagonal); work.Ask();
+            SimplifiedForTest?.Invoke(input, S, eps); Plain = new DMesh3(S, true); HalveLongEdges(EdgeLength * diagonal); work.Ask();
             return null;
         }
         Func<bool> Cancel { get { return CancelF == NeverCancel ? null : CancelF; } }
