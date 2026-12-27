@@ -264,31 +264,6 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary>
-        /// a file whose lost surface is nearly all inside other bodies: winding numbers and rays are asked for a few samples of each place first. Asked for each sample, the mark took 4 to 5 times as
-        /// long as the whole repair before it; now about half as long (the best of three runs)
-        /// </summary>
-        [Fact]
-        public void OverlappingBodies_TakeLittleTime()
-        {
-            var parts = new DMesh3[12];
-            var random = new Random(7);
-            for (int i = 0; i < parts.Length; ++i) {
-                parts[i] = new Sphere3Generator_NormalizedCube() { Radius = 0.3 + 0.1 * random.NextDouble(), EdgeVertices = 12 }.Generate().MakeDMesh();
-                MeshTransforms.Translate(parts[i], random.NextDouble(), random.NextDouble(), random.NextDouble());
-            }
-            double best = double.PositiveInfinity;
-            for (int run = 0; run < 3; ++run) {
-                var r = new MeshRobustRepair(Join(parts));
-                var time = System.Diagnostics.Stopwatch.StartNew();
-                Assert.True(r.Apply());
-                Assert.Equal(None, r.ResultLosses);
-                double mark = r.PhaseMilliseconds["lost_pieces"];
-                best = Math.Min(best, mark / (time.Elapsed.TotalMilliseconds - mark));
-            }
-            Assert.True(best < 1.8, "the mark takes " + best + " times as long as the repair");
-        }
-
         [Fact]
         public void TheLengthsOfTheLastInput_AreNotKept()
         {
@@ -465,6 +440,40 @@ namespace geometry3Sharp.Tests
             Assert.True(asked > 1);
             Assert.True(double.IsNaN(r.LostPieceLength) && double.IsNaN(r.FilledPieceLength));
             Assert.Equal(None, r.ResultLosses);
+        }
+
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshRobustRepairLostPiecesTests.`) still select them
+        public class WallClock
+        {
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshRobustRepairLostPiecesTests
+            {
+                /// <summary>
+                /// a file whose lost surface is nearly all inside other bodies: winding numbers and rays are asked for a few samples of each place first. Asked for each sample, the mark took 4 to 5 times as
+                /// long as the whole repair before it; now about half as long (the best of three runs)
+                /// </summary>
+                [Fact]
+                public void OverlappingBodies_TakeLittleTime()
+                {
+                    var parts = new DMesh3[12];
+                    var random = new Random(7);
+                    for (int i = 0; i < parts.Length; ++i) {
+                        parts[i] = new Sphere3Generator_NormalizedCube() { Radius = 0.3 + 0.1 * random.NextDouble(), EdgeVertices = 12 }.Generate().MakeDMesh();
+                        MeshTransforms.Translate(parts[i], random.NextDouble(), random.NextDouble(), random.NextDouble());
+                    }
+                    double best = double.PositiveInfinity;
+                    for (int run = 0; run < 3; ++run) {
+                        var r = new MeshRobustRepair(Join(parts));
+                        var time = System.Diagnostics.Stopwatch.StartNew();
+                        Assert.True(r.Apply());
+                        Assert.Equal(None, r.ResultLosses);
+                        double mark = r.PhaseMilliseconds["lost_pieces"];
+                        best = Math.Min(best, mark / (time.Elapsed.TotalMilliseconds - mark));
+                    }
+                    Assert.True(best < 1.8, "the mark takes " + best + " times as long as the repair");
+                }
+            }
         }
     }
 }
