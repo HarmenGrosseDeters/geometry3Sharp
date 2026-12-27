@@ -247,6 +247,14 @@ namespace g3cli
                     if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
                         throw new CommandException(ResultCodes.OperationFailed, "MeshAutoRepair failed");
                     result = repair.Mesh;
+                    // (additive: the walls of hollow spaces that stay hollow, those of them that may be solids turned wrong, and those that are filled because too little of the wall was left)
+                    o["hollow_spaces_kept"] = repair.KeptHollowSpaces;
+                    o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
+                    o["hollow_spaces_unclear"] = repair.UnclearHollowSpaces;
+                    if (repair.DoubtfulHollowSpaces > 0)
+                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways");
+                    if (repair.UnclearHollowSpaces > 0)
+                        warnings.Add(repair.UnclearHollowSpaces + " part(s) may be walls of hollow spaces, but too little of them is left to say so: they are filled");
                 } else {
                     if (args.Integer("solidify_resolution") < 8 || args.Integer("solidify_resolution") > 2048)
                         throw new CommandException(ResultCodes.InvalidArguments, "'solidify_resolution' must be in 8..2048");

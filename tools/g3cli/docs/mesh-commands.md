@@ -26,6 +26,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **Scale disparity:** If far-apart parts make the clean-check degenerate threshold engulf real triangles, `repair` fails with `operation_failed` (`result_code: "scale_disparity"`) and writes nothing.
 
 - **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). For `--method auto`, if the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>"; `--method robust` refuses unclean results with `operation_failed` (#2733).
+- **Hollow spaces with `--method auto`:** `hollow_spaces_kept`, `hollow_spaces_doubtful` (kept, but maybe solids that are only turned wrong in the file) and `hollow_spaces_unclear` (filled, too little of the wall was left); the last two also give a warning.
 - **`--refuse-filled-hollows`** (default `true`): `--method robust` puts the wall of a hollow space that the repair filled back into the result; where it cannot, it fails with `operation_failed` (`result_code: "hollow_filled"`) and writes nothing. `false` writes the result and only counts them (`hollow_spaces_filled`).
 - **Clean input:** a `robust` input that is clean as a whole (one or more parts) is returned as it is (`result_path: PassThrough`; `volume_iou` and `phase_milliseconds` are empty) unless `--tolerance` is set.
 

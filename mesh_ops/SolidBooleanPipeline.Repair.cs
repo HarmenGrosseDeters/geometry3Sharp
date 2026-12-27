@@ -107,7 +107,7 @@ namespace gs
                 auto.Apply();
                 if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
                     continue;
-                TurnCavitiesBack(input, auto.Mesh, out int filled);
+                int filled = auto.UnclearHollowSpaces;
                 ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation, shareOnly: true);
                 if (check == null)
                     return null;
@@ -253,16 +253,20 @@ namespace gs
         }
 
         /// <summary>
-        /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
+        /// MeshAutoRepair (KeepHollowSpaces) orients every component outward first, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
         /// so that the winding number is the absolute value of the one of the input as given: the same solid by the nonzero rule, and never negative where components do not cross. Which way a
         /// component runs in the input is taken from its triangles that the repair kept, by position or (moved by a weld) within KeptDistance of the diagonal; one without such triangles stays outward
         /// and does not count for those inside it. A component that crosses or touches another one is in it if most of its area is. Turned is only a component that is one of the input:
         /// more than 3/4 of its area is kept, or more than half and it is no sliver. Returns the number of components turned; left: those that run against the solid around them in the input, enclose
         /// something, and stay outward although they may be hollow spaces
         /// </summary>
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left)
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) => TurnCavitiesBack(given, repaired, out left, out _);
+
+        // mixed: components that nothing is around run both ways in the input, so some of them are turned wrong there, and a part inside another one may be too. Asked only if something is turned
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left, out bool mixed)
         {
             left = 0;
+            mixed = false;
             var parts = new MeshConnectedComponents(repaired);
             parts.FindConnectedT();
             if (parts.Count < 2)
@@ -388,17 +392,19 @@ namespace gs
             var trees = new DMeshAABBTree3[count];
             var places = new Dictionary<(Vector3d, Vector3d, Vector3d), int>[count];
             var turn = new List<int>();
+            Func<int, int, int> aroundBy = (k, j) => {
+                if (j == k || way[j] == 0 || !box[j].Intersects(box[k]))
+                    return 0;
+                if (trees[j] == null) {
+                    trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
+                    places[j] = trianglesByPosition(trees[j].Mesh);
+                }
+                return timesAround(trees[j], places[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
+            };
             for (int k = 0; k < count; ++k) {
                 int around = 0;     // the winding number of the input in front of component k
-                for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j) {
-                    if (j == k || way[j] == 0 || !box[j].Intersects(box[k]))
-                        continue;
-                    if (trees[j] == null) {
-                        trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
-                        places[j] = trianglesByPosition(trees[j].Mesh);
-                    }
-                    around += Math.Sign(way[j]) * timesAround(trees[j], places[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
-                }
+                for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j)
+                    around += Math.Sign(way[j]) * aroundBy(k, j);
                 if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
                     continue;
                 if (hollow[k])
@@ -406,6 +412,17 @@ namespace gs
                 else
                     left++;
             }
+            bool outward = false, inward = false;
+            for (int k = 0; k < count && turn.Count > 0 && !(outward && inward); ++k) {
+                if (!hollow[k] || round[k] <= 1e-4 || (way[k] > 0 ? outward : inward))
+                    continue;
+                bool free = true;
+                for (int j = 0; j < count && free; ++j)
+                    free = aroundBy(k, j) == 0;
+                outward |= free && way[k] > 0;
+                inward |= free && way[k] < 0;
+            }
+            mixed = outward && inward;
             foreach (int k in turn)
                 foreach (int t in parts[k].Indices)
                     repaired.ReverseTriOrientation(t);
