@@ -516,15 +516,20 @@ namespace g3cli.Tests
             Assert.Contains("only a much smaller cell_size can bring it back", r["warnings"].ToJsonString());
         }
 
-        // sharper tips stay uncertified after refinement: the warning then names the fallback alone
-        [Fact]
-        public void MeshOffset_StillUncertifiedAfterRefinement_NamesTheFallbackOnly()
+        // after refinement the warning names the fallback alone, and only where triangles are left without a proof. The first star was one of these until the bound of a triangle got
+        // tighter (#3894): sampled, its result is 0.983 of half a cell off at most. The second is the sharpest one that is still not proven
+        [Theory]
+        [InlineData(0.05, 0.08, "--distance=-0.02", false)]
+        [InlineData(0.02, 0.08, "--distance=-0.01", true)]
+        public void MeshOffset_StillUncertifiedAfterRefinement_NamesTheFallbackOnly(double inner, double height, string distance, bool uncertified)
         {
-            var (exit, r) = Run("offset", Star(0.05, 0.08), m.Path_("off_star_sharp.obj"), "--distance=-0.02", "--method", "mesh_offset", "--refine-uncertified", "--refine-missing-surface", "false", "--compact");
+            var (exit, r) = Run("offset", Star(inner, height), m.Path_("off_star_sharp.obj"), distance, "--method", "mesh_offset", "--refine-uncertified", "--refine-missing-surface", "false", "--compact");
             Assert.Equal(0, exit);
             Assert.False(r["band_certified"].GetValue<bool>());
+            Assert.Equal(uncertified, r["uncertified_triangles"].GetValue<int>() > 0);
             string warnings = r["warnings"].ToJsonString();
-            Assert.Contains("; fallback_to_finer_cell brings most such results within it", warnings);
+            if (uncertified) Assert.Contains("; fallback_to_finer_cell brings most such results within it", warnings);
+            else Assert.DoesNotContain("fallback_to_finer_cell", warnings);
             Assert.DoesNotContain("refine_uncertified", warnings);
         }
 

@@ -145,8 +145,7 @@ namespace gs
             for (int i = 0; i < idx.Length; ++i) idx[i] = i;
             Array.Sort(idx, (x, y) => list[x].Triangles != list[y].Triangles ? list[y].Triangles.CompareTo(list[x].Triangles) : x.CompareTo(y));
             foreach (int i in idx) r.ComponentList.Add(list[i]);
-            foreach (int vid in mesh.VertexIndices())
-                if (mesh.IsBowtieVertex(vid)) r.BowtieVertices++;
+            r.BowtieVertices = MeshIterators.bowtie_vertices(mesh).Count;
             return r;
         }
 

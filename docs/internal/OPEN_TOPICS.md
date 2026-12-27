@@ -1,6 +1,6 @@
 # Open topics
 
-The open issues of geometry3Sharp by area, one line each, as of 2026-12-26 (Berlin). The issue holds the state and the
+The open issues of geometry3Sharp by area, one line each, as of 2026-12-27 (Berlin). The issue holds the state and the
 numbers. A session that opens or closes an issue updates its line here. The earlier board, with its history per topic, is
 [at 4d423f74](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md).
 The plan for the current week is in [plans/](plans/week-2026-12-28.md).
@@ -29,6 +29,8 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2359 20 s rule: MeshRobustRepair exact.resolve takes 2-2.3 h on rotated 719k-triangle inputs, then is rejected ...
 - #2230 20 s rule: box-tree self-joins quadratic on fan-capped cylinders (128k triangles: pipeline 194 s, ...
 - #2221 Repair 2.0: MeshRobustRepair speed and frame invariance (step 0: baseline, upper bounds, literature)
+- #4191 SmoothedHoleFill: the smoothing undoes OffsetDistance almost completely
+- #4178 SmoothedHoleFill: Apply() is true though remeshing the surroundings tore the surface open
 
 ## Offsets
 
@@ -41,17 +43,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Terrain
 
-- #4045 Terrain slope: with several toes, an open toe's end line cuts off the slopes of the other toes (Success, ...
-- #3989 TerrainPolygonStatistics: area, height range and volume per plan polygon over one or two height fields ...
-- #3908 TerrainSlopeDesign (LocalFrame = false): CatchLines diverges from SlopeRegion border by up to 5 mm at UTM ...
-- #3907 Terrain slope: rounding refusals (U toes at UTM without LocalFrame; toe slit with Direction Auto)
-- #3891 Terrain slope: with two open toes, one toe's slope reaches past its end limit, and surface and composite can ...
 - #3870 TerrainSlopeDesign: uncut wall at a toe start, and two Auto refusals left after #3859
 - #3852 Later: route search with a slope limit on a height grid (from the lignite demo)
-- #3844 Scattered-point terrain TIN: breaklines, outline and holes (design)
 - #2971 Terrain routing: no grade-limited geodesic (surface-shortest path violates 6-10 degree limits by 8-54 degrees)
-- #4110 TerrainSlopeDesign refuses a toe along terrain vertices when both are turned (CompositeFailed, not simple after ...
-- #4108 TerrainScatteredTIN: border edges of a turned grid can be metres off the points, with MaxErrorMet true
 - #4103 TerrainPolygonStatistics: many thin slanted holes are several times slower than expected
 
 ## Meshing, remeshing and reduction
@@ -67,7 +61,8 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3190 VolumetricMeshUntangler: >20 s on 165k-170k boundary-locked hex meshes (50881, 636816)
 - #3092 [Parked] Hex meshing Stage 0 (Option B octree-dual): pre-registered design, canaries, and HexMe + Thingi10K ...
 - #4153 Reducer moves thin-walled coarse models far: the quadric position cuts off a corner that midpoint placement keeps
-- #4141 ConstrainedDelaunayMesh2: a star of segments crossed by other constraints grows with n^2
+- #4200 Reducer: the projection can leave a small part on the wrong side of the surface
+- #4171 Over 20 s: guarded remesh with crossings (43 s at 79k triangles) and Reducer with a two-sided limit (25 s at 353k)
 
 ## Other modules
 
@@ -83,7 +78,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3084 Approximate convex decomposition (MeshConvexDecomposition): design and pre-registered Thingi10K vs CoACD ...
 - #2782 Research track 3 (pre-registration): robust medial axis / skeleton pruning by carried volume and flow
 - #4136 MeshSheetExtension: a sheet curved towards its rim is treated as flat (grazing exits accepted)
-- #4104 Laplacian smoothing and deforming: solve directly first (up to 6 times faster), keep the factor
+- #4216 Geodesics: about 20 s on 936 triangles (long chain seed 1601572)
+- #4215 MeshPrincipalCurvature: no valid vertex on a closed mesh in a tiny frame far from the origin (seed 1603550)
+- #4205 UV atlas takes 340 s on a 77,000-triangle model: SLIM on every folded chart in every split round
 
 ## Tests, bug hunt and checks
 
@@ -102,8 +99,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #1786 Stabilisation phase: dogfood scenarios, pipeline fuzzer, contract audit
 - #929 [local] net48 vs net10 runtime comparison: booleans and alpha wrap, then re-measure the net10-only and ...
 - #4106 Nightly: Nightly_LongChainsOfTheDay: (IoRoundTrip): status: stl: # triangles read, # written
-- #4101 The daily net48 run failed or did not finish
 - #4098 Release rates: repair and file formats on random real files (registration and results)
+- #4225 The daily net48 run failed or did not finish
+- #4201 Nightly: Nightly_LongChainsOfTheDay: (MiteredOffset): status: Outward: Failed: output failed world-coordinate ...
 
 ## Demos
 
@@ -121,5 +119,5 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 Walk on stars; hexahedra until a user has a tolerance; quads (paused); medial axis; the fragment puzzle; 90 % on web models
 and rules for single groups of files; closing small rims (#3770); ChooseReadingFirst (#3806); clean-up around changes
 (#3957); booleans twice as fast; a new thin-part method for MiteredOffset (#1806); exact cut halves from one partition (not
-now); a local frame as default for slope design; a list of known failures in CI; a mark for skins beside a solid (#3494). Parked items that have no issue are only in the
+now); a local frame as default for slope design; a list of known failures in CI. Parked items that have no issue are only in the
 old board linked above.

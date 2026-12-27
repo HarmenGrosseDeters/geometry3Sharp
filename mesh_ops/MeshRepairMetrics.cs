@@ -114,7 +114,49 @@ namespace gs
             }
             int[] atAfter = byPosition(after);
             var atBefore = new Lazy<int[]>(() => byPosition(before));     // (only for a pair that intersects after the snap: rare)
-            Func<int, int, bool> isNew = (ta, tb) => {
+            Func<int, int, bool> isNew = new_pair_rule(before, after, moved, atAfter, atBefore);
+            return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
+        }
+
+        // the triangle pairs of after that intersect where the same pair of before (the same triangles, other vertex positions) does
+        // not, with the pair rule of HasNewSelfIntersections. A triangle that is degenerate after and was not before is paired with
+        // itself: the self-join skips degenerate triangles
+        internal static List<Index2i> NewSelfIntersectionPairs(DMesh3 before, DMesh3 after)
+        {
+            var moved = new bool[after.MaxVertexID];
+            bool any = false;
+            foreach (int v in after.VertexIndices()) {
+                Vector3d p = before.GetVertex(v), q = after.GetVertex(v);
+                moved[v] = p.x != q.x || p.y != q.y || p.z != q.z;
+                any |= moved[v];
+            }
+            var found = new List<Index2i>();
+            if (!any)
+                return found;
+            foreach (int t in after.TriangleIndices()) {
+                Index3i it = after.GetTriangle(t);
+                if (!moved[it.a] && !moved[it.b] && !moved[it.c])
+                    continue;
+                Triangle3d A = triangle(after, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                A = triangle(before, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    found.Add(new Index2i(t, t));
+            }
+            // (a triangle that collapsed touches its neighbours too: with its vertices back, most of those pairs are gone)
+            if (found.Count > 0)
+                return found;
+            // (vertices that came to one position only now are not one vertex: two walls that lie on each other after the move intersect)
+            int[] atAfter = byPosition(after, before);
+            var atBefore = new Lazy<int[]>(() => byPosition(before));
+            found.AddRange(self_intersection_pairs(after, int.MaxValue, new_pair_rule(before, after, moved, atAfter, atBefore)));
+            return found;
+        }
+
+        static Func<int, int, bool> new_pair_rule(DMesh3 before, DMesh3 after, bool[] moved, int[] atAfter, Lazy<int[]> atBefore)
+        {
+            return (ta, tb) => {
                 Index3i ia = after.GetTriangle(ta), ib = after.GetTriangle(tb);
                 if (!moved[ia.a] && !moved[ia.b] && !moved[ia.c] && !moved[ib.a] && !moved[ib.b] && !moved[ib.c])
                     return false;
@@ -125,7 +167,6 @@ namespace gs
                 return ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B)
                     || !Remesher.pair_intersects(mapped(ia, atBefore.Value), ref A, mapped(ib, atBefore.Value), ref B);
             };
-            return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
         }
 
         /// <summary>
@@ -148,13 +189,14 @@ namespace gs
         }
 
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
-        static int[] byPosition(DMesh3 mesh)
+        // also: only of those that share their position in that mesh too
+        static int[] byPosition(DMesh3 mesh, DMesh3 also = null)
         {
             var id = new int[mesh.MaxVertexID];
-            var first = new Dictionary<(double, double, double), int>(mesh.VertexCount);
+            var first = new Dictionary<(Vector3d, Vector3d), int>(mesh.VertexCount);
             foreach (int v in mesh.VertexIndices()) {
-                Vector3d p = mesh.GetVertex(v);
-                var key = (p.x + 0.0, p.y + 0.0, p.z + 0.0);
+                Vector3d p = mesh.GetVertex(v), q = also == null ? Vector3d.Zero : also.GetVertex(v);
+                var key = (new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0), new Vector3d(q.x + 0.0, q.y + 0.0, q.z + 0.0));
                 if (!first.TryGetValue(key, out int f))
                     first.Add(key, f = v);
                 id[v] = f;
@@ -242,7 +284,7 @@ namespace gs
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri) ?? boxes);
+                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes);
                     List<Index2i> tasks = tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
@@ -419,11 +461,12 @@ namespace gs
                 }
             }
             // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
+            Matrix3d frame = Matrix3d.Identity;
             if (partN == null) {
                 boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
-                }) ?? boxes;
+                }, out frame) ?? boxes;
                 if (withoutHub.Count > 0) {
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);
@@ -656,15 +699,16 @@ namespace gs
                             break;
                         }
                         TriangleBoxTree targetTree = it.Kind == 1 ? treeN : treeG[it.B];
+                        var axes = new double[TriangleSeparatingAxes.Stride];
+                        Matrix3d f = frame;
                         for (int pos = it.From; pos < it.To && !stop; ++pos) {
                             if (cancel.IsCancellationRequested) break;
                             int li = mine[pos];
                             hits.Clear();
-                            // (#2230) when OutlierBoxPartition is null (or for hub-to-hub Kind 2), skip QueryAgainstAxes
-                            // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
-                            // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
-                            targetTree.Query(boxes[li], hits);
-                            w += hits.Count;
+                            // (#4050) a thin triangle of a fan runs across the face, so no frame makes its box flat, and the box alone
+                            // meets all walls up to its far end: its own axes leave out those it does not come near
+                            Index3i tv = mesh.GetTriangle(tids[li]);
+                            ExactMeshAlignedBoxes.Query(targetTree, ref f, boxes[li], mesh.GetVertex(tv.a), mesh.GetVertex(tv.b), mesh.GetVertex(tv.c), mine.Count, pos - it.From, ref w, axes, hits);
                             foreach (int hit in hits) {
                                 int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];
                                 // (two triangles that share a hub belong to the star of the smallest hub they share)
@@ -791,7 +835,7 @@ namespace gs
                 return VolumeIoU(scaled(input, scale), scaled(result, scale), out missing, out extra, samples, seed);
             // the solid the solidify fallback sees: inside-out inputs (winding number -1 inside) count as
             // their solid, not as none
-            return volume_iou_oriented(OrientedForVolume(input) ?? WindingContouring.OrientedCopy(input), input, result, out missing, out extra, samples, seed);
+            return volume_iou_of(new SolidReference(input), SolidReference.Unoriented(result), out missing, out extra, samples, seed);
         }
 
         /// <summary>
@@ -805,29 +849,38 @@ namespace gs
             return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input) : null;
         }
 
-        // VolumeIoU of an input whose oriented copy is given (original: the input itself, for the closed parts). Without a solid
-        // in the oriented copy (NaN) but with closed parts that no open body encloses, and only then, the reference is the solid of those
-        // closed parts (ClosedReference) and only what the result lacks of it is judged (#1932)
-        static double volume_iou_oriented(DMesh3 oriented, DMesh3 original, DMesh3 result, out double missing, out double extra, int samples, int seed)
+        /// <summary> VolumeIoU of two solids whose inside tests (and trees) exist already </summary>
+        internal static double VolumeIoU(SolidReference input, SolidReference result, out double missing, out double extra, int samples, int seed)
         {
-            Func<Vector3d, bool> inside = winding_inside(oriented);
-            SampleRegion region = sample_region(oriented, result);
-            double iou = volume_iou(inside, region, result, out missing, out extra, samples, seed);
+            missing = extra = 0;
+            if (input.Mesh.TriangleCount == 0)
+                return 0;
+            double scale = normalizing_scale(input.Mesh, result.Mesh);
+            if (scale != 1)
+                return volume_iou_of(input.Scaled(scale), SolidReference.Unoriented(scaled(result.Mesh, scale)), out missing, out extra, samples, seed);
+            return volume_iou_of(input, result, out missing, out extra, samples, seed);
+        }
+
+        // Without a solid in the input's oriented copy (NaN) but with closed parts that no open body encloses, and only then, the reference is the solid of those
+        // closed parts (ClosedReference) and only what the result lacks of it is judged (#1932)
+        static double volume_iou_of(SolidReference input, SolidReference result, out double missing, out double extra, int samples, int seed)
+        {
+            SampleRegion region = sample_region(input.Mesh, result.Mesh);
+            double iou = volume_iou(input.Inside, region, result.Inside, out missing, out extra, samples, seed, false);
             if (double.IsNaN(iou)) {
-                if (has_solid(inside, oriented, seed, region)) {
+                if (has_solid(input.Inside, input.Mesh, seed, region)) {
                     missing = extra = double.NaN;
                     return 0;
                 }
-                DMesh3 closed = ClosedReference(original);
+                SolidReference closed = input.ClosedOnly();
                 if (closed != null) {
-                    Func<Vector3d, bool> closedInside = winding_inside(closed);
-                    double share = missing_share(closedInside, closed_region(closed), SolidInside(result), samples, seed, false, double.NaN, 0);
+                    double share = missing_share(closed.Inside, closed_region(closed.Mesh), result.Inside, samples, seed, false, double.NaN, 0);
                     if (double.IsNaN(share) == false) {
                         missing = share;
                         extra = double.NaN;     // (extra volume is not judged: open parts of the input may be closed in the result)
                         return 1 - share;
                     }
-                    if (has_solid(closedInside, closed, seed)) {
+                    if (has_solid(closed.Inside, closed.Mesh, seed)) {
                         missing = extra = double.NaN;
                         return 0;
                     }

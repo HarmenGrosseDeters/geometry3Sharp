@@ -175,6 +175,8 @@ namespace g3
             // (after the whole file: a face may name a vertex that comes later)
             split_inward_polygons();
             warn_invalid_attribute_indices();
+            if (m_bOBJHasPerVertexColors && vColors.Length != vPositions.Length)
+                emit_warning("[OBJReader] only some vertices have a color: all colors are dropped");
 
             if (nWarningLevel >= 1)
                 emit_warning("[OBJReader] completed parse. building.");
@@ -481,8 +483,15 @@ namespace g3
                                 float u = MeshIOUtil.ParseFloat(tokens[1]), v = MeshIOUtil.ParseFloat(tokens[2]);
                                 vUVs.Add(u); vUVs.Add(v);
                                 nMaxUVLength = Math.Max(nMaxUVLength, tokens.Length - 1);
-                            } 
-                            if ( tokens.Length != 3 )
+                            } else if (tokens.Length == 2) {
+                                // "vt u" (v is 0): leaving the line out would shift the index of every later one
+                                bool bNumber = float.TryParse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float u);
+                                vUVs.Add(bNumber ? u : 0); vUVs.Add(0);
+                                if (bNumber == false)
+                                    emit_warning("[OBJReader] UV has unknown format: " + line);
+                                nMaxUVLength = Math.Max(nMaxUVLength, 1);
+                            }
+                            if ( tokens.Length < 2 || tokens.Length > 3 )
                                 emit_warning("[OBJReader] UV has unknown format: " + line);
                         }
 
