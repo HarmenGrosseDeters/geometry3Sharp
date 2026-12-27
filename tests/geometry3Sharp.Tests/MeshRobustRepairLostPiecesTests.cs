@@ -232,23 +232,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Outer, r.ResultLosses);
         }
 
-        /// <summary> as above, on random scenes with many thin bodies close under the top of the cube and a flat bar close above it: the length is that without the bodies, which nobody sees </summary>
+        /// <summary> as above, on random scenes with many thin bodies close under the top of the cube and a bar close above it, flat or rising: the length is that without the bodies, which nobody sees </summary>
         [Theory]
         [InlineData(15)]
         [InlineData(30)]
         [InlineData(60)]
-        public void AFlatPieceCloseAboveManyBodies_IsAsLongAsWithoutThem(int bodies)
+        public void APieceCloseAboveManyBodies_IsAsLongAsWithoutThem(int bodies)
         {
             var random = new Random(bodies);
-            DMesh3 cube = Box(0, 0, -0.986, 1, 1, 0.014);       // (a cell of the first look is 0.035 wide: the bodies and the bar share the one from 0 on)
-            for (int scene = 0; scene < 5; ++scene) {
+            for (int scene = 0; scene < 6; ++scene) {
+                // (a cell of the first look is 0.035 wide, and one of the close look half of that. The bodies share the first with a flat bar; with one that rises, from less than half a percent above them, the second too)
+                bool rises = scene % 2 == 1;
+                double top = rises ? 0.0095 : 0.014;
+                DMesh3 cube = Box(0, 0, top - 1, 1, 1, top);
                 var parts = new System.Collections.Generic.List<DMesh3>() { cube };
                 for (int k = 0; k < bodies; ++k) {
-                    double x = 0.45 * random.NextDouble(), y = 0.45 * random.NextDouble(), z = 0.0005 + 0.009 * random.NextDouble();
+                    double x = 0.45 * random.NextDouble(), y = 0.45 * random.NextDouble(), z = top - 0.0055 - (rises ? 0.0035 : 0.007) * random.NextDouble();
                     parts.Add(Box(x + 0.01, y + 0.01, z, x + 0.5, y + 0.5, z + 0.002));
                 }
-                double from = 0.1 + 0.3 * random.NextDouble(), at = 0.1 + 0.8 * random.NextDouble(), above = 0.014 + 1.74 * (0.008 + 0.003 * random.NextDouble());
+                double from = 0.1 + 0.3 * random.NextDouble(), at = 0.1 + 0.8 * random.NextDouble(), above = top + (rises ? 0.0045 : 1.74 * (0.008 + 0.003 * random.NextDouble()));
                 DMesh3 bar = Box(from, at, above, from + 0.35, at + 0.01, above + 0.002);
+                if (rises)
+                    foreach (int v in bar.VertexIndices())
+                        bar.SetVertex(v, bar.GetVertex(v) + new Vector3d(0, 0, bar.GetVertex(v).x > from + 0.1 ? 0.012 : 0));
                 parts.Insert(random.Next(1, parts.Count), bar);
                 MeshRobustRepairLostPieces.Piece gone, alone;
                 Assert.True(MeshRobustRepairLostPieces.Longest(Join(parts.ToArray()), cube, () => false, out gone, out _));
