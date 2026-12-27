@@ -1760,5 +1760,106 @@ namespace geometry3Sharp.Tests
             Assert.False(unclean.RoundingClean);
             Assert.False(Certified(unclean));
         }
+
+        static DMesh3 Reversed(DMesh3 mesh) { var r = new DMesh3(mesh); r.ReverseOrientation(); return r; }
+        // (a turned box is not convex any more in doubles, a tetrahedron is. Away from the origin: the sum lies elsewhere than the operand)
+        static DMesh3 SmallTetrahedron()
+        {
+            var m = new DMesh3();
+            foreach (var v in new[] { new Vector3d(2, 0, 0), new Vector3d(2.125, 0, 0), new Vector3d(2, 0.125, 0), new Vector3d(2, 0, 0.125) }) m.AppendVertex(v);
+            m.AppendTriangle(0, 2, 1); m.AppendTriangle(0, 1, 3); m.AppendTriangle(1, 2, 3); m.AppendTriangle(2, 0, 3);
+            return m;
+        }
+        static DMesh3 Together(params DMesh3[] parts) { var m = new DMesh3(); foreach (DMesh3 p in parts) MeshEditor.Append(m, p); return m; }
+
+        /// <summary>
+        /// a part that is inside out beside a larger one is turned: its walls were swept without its inside, so the sum had a hollow box (#3930). A part smaller than the tool came out right, and still does
+        /// </summary>
+        [Theory]
+        [InlineData(0.75)]
+        [InlineData(0.0625)]
+        public void APartThatIsInsideOut_IsTurned(double size)
+        {
+            DMesh3 one = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)), tool = SmallTetrahedron();
+            DMesh3 other = MakeBox(new Vector3d(3, 0, 0), new Vector3d(3 + size, size, size)), hollow = Reversed(MakeBox(new Vector3d(0.25, 0.25, 0.25), new Vector3d(0.75, 0.75, 0.75)));
+            var cases = new (DMesh3 file, DMesh3 meant)[] {
+                (Together(one, Reversed(other)), Together(one, other)),
+                (Together(Reversed(other), one), Together(other, one)),
+                (Together(one, hollow, Reversed(other)), Together(one, hollow, other)),
+            };
+            foreach (var (file, meant) in cases)
+                foreach (Similarity sim in Similarity.All())
+                    foreach (bool swap in new[] { false, true }) {
+                        DMesh3 a = Invariance.Transformed(file, sim), b = Invariance.Transformed(tool, sim), c = Invariance.Transformed(meant, sim);
+                        var op = swap ? new ExactMeshMinkowskiSum(b, a) : new ExactMeshMinkowskiSum(a, b);
+                        var expected = swap ? new ExactMeshMinkowskiSum(b, c) : new ExactMeshMinkowskiSum(c, b);
+                        Assert.True(expected.Compute(), sim.Name + expected.Error);
+                        for (int run = 0; run < 2; ++run) {
+                            Assert.True(op.Compute(), sim.Name + op.Error);
+                            Assert.True(op.ExactVolumeRational.Equals(expected.ExactVolumeRational), sim.Name);
+                            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
+                            gs.SolidBooleanTurnedInput turned = swap ? op.TurnedInputB : op.TurnedInputA;
+                            Assert.Equal((1, 12, 0), (turned.Parts, turned.Triangles, turned.UnclearParts));
+                            Assert.Null(swap ? op.TurnedInputA : op.TurnedInputB);
+                            Assert.InRange(turned.Volume / (size * size * size * sim.Scale * sim.Scale * sim.Scale), 1 - 1e-4, 1 + 1e-4);
+                            Assert.Same(a, swap ? op.MeshB : op.MeshA);
+                        }
+                        op.TurnInsideOutParts = false;
+                        Assert.Equal(size < 0.1, op.Compute());        // (smaller than the tool its swept walls fill it)
+                        if (size < 0.1) Assert.InRange(op.ExactVolume / expected.ExactVolume, 1 - 1e-9, 1 + 1e-9);
+                        Assert.Null(swap ? op.TurnedInputB : op.TurnedInputA);
+                        Assert.Null(expected.TurnedInputA);
+                        Assert.Null(expected.TurnedInputB);
+                    }
+        }
+
+        /// <summary> as given (TurnInsideOutParts = false), or where it is not clear what a part is: refused, not swept as a hollow box. The wall of a hollow space is no such part </summary>
+        [Fact]
+        public void APartThatStaysInsideOut_IsRefused_ButNotTheWallOfAHollowSpace()
+        {
+            DMesh3 one = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)), tool = SmallTetrahedron();
+            DMesh3 beside = Reversed(MakeBox(new Vector3d(3, 0, 0), new Vector3d(3.75, 0.75, 0.75))), hollow = Reversed(MakeBox(new Vector3d(0.25, 0.25, 0.25), new Vector3d(0.75, 0.75, 0.75)));
+            DMesh3 body = MakeBox(new Vector3d(0.375, 0.375, 0.375), new Vector3d(0.625, 0.625, 0.625)), far = MakeBox(new Vector3d(5, 5, 5), new Vector3d(6, 6, 6));
+            var clean = ExactMeshMinkowskiSum.MinkowskiStatus.Success;
+            var refused = ExactMeshMinkowskiSum.MinkowskiStatus.InconsistentOrientation;
+            var cases = new (DMesh3 mesh, bool turn, ExactMeshMinkowskiSum.MinkowskiStatus status)[] {
+                (Together(one, beside), false, refused),
+                (Together(beside, one), false, refused),
+                (Together(one, far, beside), false, refused),      // (in the box around an outward part, but not in the part)
+                (Together(one, hollow), false, clean),
+                (Together(one, hollow), true, clean),
+                (Together(one, hollow, body), true, clean),
+                (Together(one, hollow, Reversed(body)), true, clean),      // (a hollow in a hollow: the outward part is around it, so the sum may be hollow there)
+                (Together(one, beside, body), false, refused),
+            };
+            for (int i = 0; i < cases.Length; ++i)
+                foreach (Similarity sim in Similarity.All()) {
+                    DMesh3 mesh = Invariance.Transformed(cases[i].mesh, sim), other = Invariance.Transformed(tool, sim);
+                    foreach (var op in new[] { new ExactMeshMinkowskiSum(mesh, other), new ExactMeshMinkowskiSum(other, mesh) }) {
+                        op.TurnInsideOutParts = cases[i].turn;
+                        Assert.Equal(cases[i].status == clean, op.Compute());
+                        Assert.Equal(sim.Name + i + cases[i].status, sim.Name + i + op.Status);
+                    }
+                }
+        }
+
+        /// <summary> hollow spaces that overlap, and one whose wall is stored twice a little apart: the winding number is negative where both lie, but nothing is inside out </summary>
+        [Fact]
+        public void HollowSpacesThatOverlap_AreNoPartInsideOut()
+        {
+            DMesh3 one = MakeBox(Vector3d.Zero, new Vector3d(4, 4, 4)), tool = SmallTetrahedron(), hollow = Reversed(MakeBox(new Vector3d(1, 1, 1), new Vector3d(2.5, 2.5, 2.5)));
+            DMesh3 twice = Reversed(MakeBox(new Vector3d(1.002, 1.002, 1.002), new Vector3d(2.502, 2.502, 2.502))), second = Reversed(MakeBox(new Vector3d(2, 1.5, 1.5), new Vector3d(3.25, 3, 3)));
+            // (what the file means: the hollows as one, less the walls in it, which a sum keeps)
+            Func<DMesh3, DMesh3, double> volume = (a, b) => {
+                var sum = new ExactMeshMinkowskiSum(a, b);
+                Assert.True(sum.Compute(), sum.Status + " " + sum.Error);
+                return Invariance.Volume(sum.Result);
+            };
+            double plain = volume(Together(one, hollow), tool), doubled = volume(Together(one, hollow, twice), tool);
+            Assert.InRange(doubled / plain, 1 - 1e-3, 1 + 1e-3);
+            double both = volume(Together(one, hollow, second), tool);
+            Assert.InRange(both, 0.9 * plain, plain);
+            Assert.Equal(both, volume(tool, Together(second, one, hollow)), 9);
+        }
     }
 }

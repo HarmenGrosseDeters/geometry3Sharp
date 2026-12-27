@@ -48,9 +48,10 @@ check        the same limits on volume, parts, holes and distance as the default
 
 ## Limits
 
-- **Time.** At the median about four times that of the default mesher, and about nine times what an estimate from the sizes says. Half of it are the questions whether a step stays within the envelope.
+- **Time.** At the median about twice that of the default mesher (whose checks and finer tries are in that time), and about nine times what an estimate from the sizes says. Half of it are the questions whether a step stays within the envelope.
 - **Walls near or below 2 `eps`** can lose too much volume and are refused then.
 - **Sharp edges of the input.** Tets at an edge of 2 degrees are as flat as that edge. The mesh is refined there in vain, for a minute or more, and refused (`TetsTooFlat`).
+- **Walls about as thin as the tolerance.** The tets there have to be as small as the wall is thick. A fin of 0.6 tolerances took 70 s, a disc of 1.2 tolerances 3 minutes and was refused; from about 2 tolerances on such parts take seconds.
 - **Gaps narrower than `eps`** that keep tets flat are closed after 20 rounds. If that joins parts or closes a hole, the check refuses the result.
 
 ## Measured
@@ -63,6 +64,15 @@ Closed inputs among 100 random Thingi10K models that the method had not seen (80
 | 1st percentile of the dihedral angles, where the rival's own route works | 19.1 degrees | 10.1 degrees |
 | Tets, median, where the rival's own route works | 6,922 | 13,315 |
 | Time, median | 9.0 s | 14.6 s |
+
+The class of the library on 275 closed models that were known before (so this is no success rate for new ones), judged by the first of the two checks:
+
+| | the class | `SurfaceTolerance` | default |
+|---|---|---|---|
+| Solved | 270 | 248 | 215 |
+| Solved with a tet below 5 degrees | 6 | 62 | 1 |
+| Wrong and reported as `Success` | 0 | 4 | 1 |
+| Time, median and sum | 7.9 s, 5,587 s | 13.6 s, 5,710 s | 4.7 s, 2,489 s |
 
 Sources: #2964, comments 8111997862, 8114044520 and 8114044762, measured on the prototype. Its nine extra successes all lie where the rival refuses its own route and falls back to the wrap. Where both routes work they solve the same share (59 and 60 of 61). So the gain is few and well shaped tets, not more solved models.
 

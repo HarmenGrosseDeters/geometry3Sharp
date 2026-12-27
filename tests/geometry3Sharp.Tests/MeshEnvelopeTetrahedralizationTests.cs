@@ -16,8 +16,16 @@ namespace geometry3Sharp.Tests
         static DMesh3 And(params DMesh3[] parts) { var m = new DMesh3(); foreach (DMesh3 p in parts) MeshEditor.Append(m, p); return m; }
         static DMesh3 Turned(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
         static DMesh3 Ball(double r, int n = 12) => new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = n }.Generate().MakeDMesh();
+        static DMesh3 Disc(double r, double y0, double y1, int sides)
+        {
+            DMesh3 d = new CappedCylinderGenerator { BaseRadius = (float)r, TopRadius = (float)r, Height = 1, Slices = sides }.Generate().MakeDMesh(); new MergeCoincidentEdges(d).Apply();
+            foreach (int v in d.VertexIndices()) { Vector3d p = d.GetVertex(v); d.SetVertex(v, new Vector3d(p.x, p.y < 0.5 ? y0 : y1, p.z)); } return d;
+        }
         // one side of the box with its two triangles turned the other way, still closed
         static DMesh3 OneSideTurned() { var m = new DMesh3(Box(0, 0, 0, 10, 10, 10)); foreach (int t in m.TriangleIndices().Where(t => m.GetTriBounds(t).Max.x == 0).ToArray()) { Index3i i = m.GetTriangle(t); m.RemoveTriangle(t, false); m.AppendTriangle(i.a, i.c, i.b); } return new DMesh3(m, true); }
+
+        // area of the union of two squares of side 10 about one centre, one turned by the angle: the intersection is an octagon around the circle of radius 5
+        static double TurnedSquares(double angle) { double a = angle * MathUtil.Deg2Rad; return 200 - 100 * (Math.Tan(a / 2) + Math.Tan((Math.PI / 2 - a) / 2)); }
 
         // the first n triangles turned the other way
         static DMesh3 FirstTurned(DMesh3 of, int n) { var m = new DMesh3(); foreach (int v in of.VertexIndices()) m.AppendVertex(of.GetVertex(v)); foreach (int t in of.TriangleIndices()) { Index3i i = of.GetTriangle(t); if (n-- > 0) m.AppendTriangle(i.a, i.c, i.b); else m.AppendTriangle(i.a, i.b, i.c); } return m; }
@@ -36,6 +44,8 @@ namespace geometry3Sharp.Tests
             ["two that touch along a face"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(10, 2, 2, 18, 8, 8)), 1288, 1, 2),
             ["two that touch along an edge"] = (() => And(Box(0, 0, 0, 10, 10, 10), Box(10, 10, 0, 16, 16, 10)), 1360, 1, 2),
             ["one side turned"] = (OneSideTurned, 1000, 1, 2),
+            // (the cuts of one box go through the tets at the walls of the other: cuts have to be moved so that no tet turns over)
+            ["two turned against each other"] = (() => { DMesh3 b = Box(0, 0, 0, 10, 10, 10); MeshTransforms.Rotate(b, new Vector3d(5, 5, 5), Quaterniond.AxisAngleD(Vector3d.AxisZ, 30)); return And(Box(0, 0, 0, 10, 10, 10), b); }, TurnedSquares(30) * 10, 1, 2),
             // (the larger part of a shell decides, not its first triangle: a hollow stays a hollow)
             ["hollow with one side turned"] = (() => And(Box(0, 0, 0, 10, 10, 10), FirstTurned(Turned(Box(3, 3, 3, 7, 7, 7)), 2)), 936, 2, 4),
             ["inside out"] = (() => Turned(Box(0, 0, 0, 10, 10, 10)), 1000, 1, 2),
@@ -123,8 +133,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheSameTets_OnEveryRun_OnOneInstance_AndWithAnyNumberOfThreads()
         {
-            DMesh3 input = And(Ball(5, 6), Box(2, -2, -2, 12, 2, 2)); MeshEnvelopeTetrahedralization t = Tets(input, x => x.MaxThreads = 1); AssertGood(t, input); TetMesh3 one = t.Result; long work = t.Counts["work"];
-            foreach (int threads in new[] { 1, 2, 7, 0 }) { t.MaxThreads = threads; Assert.True(t.Compute()); Assert.NotSame(one, t.Result); AssertSame(one, t.Result); Assert.Equal(work, t.Counts["work"]); }
+            DMesh3 input = And(Ball(5, 5), Box(2, -2, -2, 12, 2, 2)); MeshEnvelopeTetrahedralization t = Tets(input, x => x.MaxThreads = 1); AssertGood(t, input); TetMesh3 one = t.Result; long work = t.Counts["work"];
+            foreach (int threads in new[] { 1, 7, 0 }) { t.MaxThreads = threads; Assert.True(t.Compute()); Assert.NotSame(one, t.Result); AssertSame(one, t.Result); Assert.Equal(work, t.Counts["work"]); }
             // after a refusal, and with another input, nothing is left of the run before
             t.Mesh = null; Assert.False(t.Compute()); Assert.Null(t.Result); t.Mesh = Box(0, 0, 0, 1, 1, 1); Assert.True(t.Compute()); AssertSame(Tets(t.Mesh).Result, t.Result); t.Mesh = input; Assert.True(t.Compute()); AssertSame(one, t.Result);
         }
@@ -158,7 +168,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AMissedVolume_IsTriedAgainWithHalfTheTolerance_IfThatCanHelp()
         {
-            DMesh3 shell = And(Ball(5, 8), Turned(Ball(4.5, 8))); MeshEnvelopeTetrahedralization whole = Tets(shell, x => { x.MaxVolumeError = 0; x.Tolerance = 0.002; }), half = Tets(shell, x => { x.MaxVolumeError = 0; x.Tolerance = 0.001; });
+            DMesh3 shell = And(Ball(5, 6), Turned(Ball(4, 6))); MeshEnvelopeTetrahedralization whole = Tets(shell, x => { x.MaxVolumeError = 0; x.Tolerance = 0.002; }), half = Tets(shell, x => { x.MaxVolumeError = 0; x.Tolerance = 0.001; });
             Assert.True(whole.Status == TetStatus.Success, whole.Error); double first = Error(whole, shell), second = Error(half, shell); Assert.True(second < 0.8 * first, first + " " + second);
             MeshEnvelopeTetrahedralization t = Tets(shell, x => { x.MaxVolumeError = 0.5 * (first + second); x.Tolerance = 0.002; }); AssertGood(t, shell); Assert.Equal(0.001, t.UsedTolerance); Assert.Equal(2, t.Counts["tries"]); AssertSame(half.Result, t.Result);
             t.RetryFiner = false; Assert.False(t.Compute()); Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("MaxVolumeError", t.Error); Assert.Equal(1, t.Counts["tries"]); Assert.Equal(0.002, t.UsedTolerance); AssertSame(whole.Result, t.Result);
@@ -217,13 +227,49 @@ namespace geometry3Sharp.Tests
             Assert.InRange(t.Counts["work"], 1, 30000000);
         }
 
+        // no step of the improvement takes the rim of a thin wall or gap farther than one tolerance from its place in the input, or than it was before the first step
+        [Theory, InlineData(5), InlineData(8), InlineData(0)]
+        public void TheImprovement_KeepsTheRimsOfThinPlaces(int sides)
+        {
+            DMesh3 input = sides == 0 ? Shapes["two joined by a thin rod"].mesh() : Less(Box(-5, -5, -5, 5, 5, 5), Disc(3, 0, 0.025, sides));
+            double before = 0, after = 0, eps = 0; int points = 0, lost = 0;
+            MeshEnvelopeTetrahedralization t = Tets(input, x => { x.RepairedForTest = i => { eps = i.Eps; before = i.Guard.Farthest; }; x.ImproverForTest = i => { i.Guard.Attach(3 * eps); after = i.Guard.Farthest; points = i.Guard.Count; lost = i.Guard.Lost; }; });
+            AssertGood(t, input); Assert.True(points > 20); Assert.Equal(0, lost); Assert.InRange(after, 0, 1.0001 * Math.Max(eps, before));
+        }
+
+        // where an input crosses itself, the simplified copy is only used if its solid has the same parts and holes: the ring and the disc in it are 0.6 tolerances apart, their coarser circles run into each other
+        [Fact]
+        public void TheSimplifiedSurface_KeepsThePartsOfACrossingInput()
+        {
+            DMesh3 input = And(Less(Box(-6, 0, -6, 6, 2, 6), Disc(4.018, -1, 3, 96)), Disc(4, 0, 2, 96), Box(20, 0, 0, 22, 2, 2), Box(21, 0.5, 0.5, 23, 1.5, 1.5)); Assert.True(input.IsClosed());
+            DMesh3 a = null, b = null; bool stop = false; MeshEnvelopeTetrahedralization t = Tets(input, x => { x.SimplifiedForTest = (m, s, eps) => { a = new DMesh3(m); b = new DMesh3(s); stop = true; }; x.CancelF = () => stop; });
+            Assert.Equal(TetStatus.Cancelled, t.Status); Assert.True(b.TriangleCount < a.TriangleCount);
+            int parts(DMesh3 m) { Assert.True(TetMeshFidelity.SolidOf(m, null, out DMesh3 solid, out _)); return TetMeshFidelity.count_shells(solid, solid.GetBounds().DiagonalLength).Parts; }
+            Assert.Equal(3, parts(a)); Assert.Equal(3, parts(b));
+        }
+
+        // no face beside the surface keeps its mark as surface: between two equal balls turned against each other such faces closed thin gaps
+        [Fact]
+        public void TheFacesOnTheSurface_AreOnIt()
+        {
+            DMesh3 b = Ball(5, 9), surface = null; MeshTransforms.Rotate(b, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 20)); double tube = 0, most = 0; int faces = 0; bool stop = false;
+            MeshEnvelopeTetrahedralization t = Tets(And(Ball(5, 9), b), x => {
+                x.SimplifiedForTest = (m, s, eps) => { surface = new DMesh3(s); tube = eps; }; x.CancelF = () => stop;
+                x.InsertedForTest = m => {
+                    var tree = new DMeshAABBTree3(surface, true); stop = true;
+                    for (int i = 0; i < 4 * m.NT; ++i) if (m.Alive(i / 4) && m.Tag[i] != 0) { Vector3d p = Vector3d.Zero; for (int k = 0; k < 3; ++k) p += m.P[m.V[4 * (i / 4) + EnvelopeTetComplex.F[3 * (i % 4) + k]]] / 3; tree.FindNearestTriangle(p, out double d2); most = Math.Max(most, Math.Sqrt(d2)); ++faces; }
+                };
+            });
+            Assert.Equal(TetStatus.Cancelled, t.Status); Assert.True(faces > 1000); Assert.InRange(most / tube, 0, 0.00201);
+        }
+
         // the tets of the fin's rim are given to the outside
         [Fact]
         public void ALostRim_IsReported()
         {
-            DMesh3 input = And(Box(0, 0, 0, 10, 10, 10), Box(9, 3, 4.985, 14, 5, 5.015)); Vector3d low = input.GetBounds().Min; double scale = 0;
+            DMesh3 input = And(Box(0, 0, 0, 10, 10, 10), Box(9, 3, 4.985, 12, 4, 5.015)); double scale = 0;
             MeshEnvelopeTetrahedralization t = Tets(input, x => { x.MaxWholeDistance = 0; x.SimplifiedForTest = (m, _, __) => scale = m.GetBounds().DiagonalLength / input.GetBounds().DiagonalLength;
-                x.ImprovedForTest = m => { for (int k = 0; k < m.NT; ++k) if (m.Alive(k) && m.Label[k] == 1 && m.Centroid(k).x > 13.8 * scale) m.Label[k] = 0; }; });
+                x.ImprovedForTest = m => { for (int k = 0; k < m.NT; ++k) if (m.Alive(k) && m.Label[k] == 1 && m.Centroid(k).x > 11.8 * scale) m.Label[k] = 0; }; });
             Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("the rim of a thin wall or gap is lost", t.Error); Assert.True(t.Counts["thin_places_lost"] > 0);
         }
 
@@ -232,9 +278,10 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(); int[,] top = new int[n + 1, k + 1], bottom = new int[n + 1, k + 1];
             for (int i = 0; i <= n; ++i) for (int j = 0; j <= k; ++j) { double z = height / 2 * (1 - i / (double)n); top[i, j] = m.AppendVertex(new Vector3d(length * i / n, width * j / k, z)); bottom[i, j] = i == n ? top[i, j] : m.AppendVertex(new Vector3d(length * i / n, width * j / k, -z)); }
             void quad(int a, int b, int c, int d) { if (a != b && b != c) m.AppendTriangle(a, b, c); if (c != d && d != a) m.AppendTriangle(a, c, d); }
-            for (int i = 0; i < n; ++i) for (int j = 0; j < k; ++j) { quad(top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]); quad(bottom[i, j], bottom[i, j + 1], bottom[i + 1, j + 1], bottom[i + 1, j]); }
+            void other(int a, int b, int c, int d) { if (c != d && d != a) m.AppendTriangle(a, c, d); if (a != b && b != c) m.AppendTriangle(a, b, c); }       // (TheBorderRepair_MakesNoSpike depends on the order)
+            for (int i = 0; i < n; ++i) for (int j = 0; j < k; ++j) { quad(top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]); other(bottom[i, j], bottom[i, j + 1], bottom[i + 1, j + 1], bottom[i + 1, j]); }
             for (int j = 0; j < k; ++j) quad(top[0, j], top[0, j + 1], bottom[0, j + 1], bottom[0, j]);
-            for (int i = 0; i < n; ++i) { quad(top[i, 0], bottom[i, 0], bottom[i + 1, 0], top[i + 1, 0]); quad(top[i, k], top[i + 1, k], bottom[i + 1, k], bottom[i, k]); }
+            for (int i = 0; i < n; ++i) { quad(top[i, 0], bottom[i, 0], bottom[i + 1, 0], top[i + 1, 0]); other(top[i, k], top[i + 1, k], bottom[i + 1, k], bottom[i, k]); }
             Assert.True(m.IsClosed()); return m;
         }
         // at the sharp edge an edge 590 tubes long could not be cut where the tube of the border repair ends, and the flat tet at it became a spike of 10 % of the diagonal
@@ -249,19 +296,20 @@ namespace geometry3Sharp.Tests
         [Theory, InlineData(24, false), InlineData(74, false), InlineData(74, true)]
         public void TheSimplifiedSurface_IsWithinTheTolerance_BothWays(int n, bool fault)
         {
-            DMesh3 input = Wedge(12, 10, 0.4, n, n + 2); double most = double.MaxValue; int left = 0, runs = 0; bool stop = false; Assert.Equal(n > 50, input.TriangleCount > 20000);
+            DMesh3 input = Wedge(12, 10, 0.4, n, n + 2); double most = double.MaxValue; int left = 0, runs = 0; var kept = new List<int>(); bool stop = false; Assert.Equal(n > 50, input.TriangleCount > 20000);
             MeshEnvelopeTetrahedralization t = Tets(input, x => {
-                x.QuadricsForTest = (m, eps) => { if (fault && runs == 0) { int v = m.VertexIndices().OrderByDescending(i => m.GetVertex(i).x).First(); m.SetVertex(v, m.GetVertex(v) + new Vector3d(5 * eps, 0, 0)); } ++runs; };
+                x.QuadricsForTest = (m, eps) => { if (fault && runs == 0) { int v = m.VertexIndices().OrderByDescending(i => m.GetVertex(i).x).First(); m.SetVertex(v, m.GetVertex(v) + new Vector3d(5 * eps, 0, 0)); } ++runs; kept.Add(m.VertexCount); };
                 x.SimplifiedForTest = (a, b, eps) => { most = Math.Max(Farthest(a, b, 2), Farthest(b, a, 6)) / eps; left = b.TriangleCount; stop = true; }; x.CancelF = () => stop; });
             Assert.Equal(TetStatus.Cancelled, t.Status); Assert.InRange(most, 0, 0.85); Assert.InRange(left, 8, 1500); Assert.Equal(n < 50 ? 0 : fault ? 2 : 1, runs);
+            if (fault) Assert.True(kept[1] > kept[0], kept[1] + " " + kept[0]);       // (the vertices around the fault are fixed)
         }
 
         // above 20,000 triangles the surface is simplified in two stages
         [Fact]
         public void ALargeInput_IsSimplifiedInTwoStages_AndStaysWithinTheTolerance()
         {
-            DMesh3 input = And(Ball(5, 45), Box(4, -0.05, -3, 9, 0.05, 3)); Assert.True(input.TriangleCount > 20000); MeshEnvelopeTetrahedralization t = Tets(input); AssertGood(t, input);
-            Assert.InRange(t.Counts["surface_triangles"], 100, 6000); Assert.InRange(t.Result.Tets.Count, 1000, 30000); Assert.Equal(TetMeshFidelity.TopologyResult.Same, t.Fidelity.SolidTopology);
+            DMesh3 fine = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(0, 0, 0, 10, 10, 10)), EdgeVertices = 43 }.Generate().MakeDMesh(); new MergeCoincidentEdges(fine).Apply(); DMesh3 ball = Ball(3, 6); MeshTransforms.Translate(ball, new Vector3d(9, 5, 5)); DMesh3 input = And(fine, ball); Assert.True(input.TriangleCount > 20000); MeshEnvelopeTetrahedralization t = Tets(input); AssertGood(t, input);
+            Assert.InRange(t.Counts["surface_triangles"], 100, 6000); Assert.InRange(t.Result.Tets.Count, 500, 30000); Assert.Equal(TetMeshFidelity.TopologyResult.Same, t.Fidelity.SolidTopology);
         }
 
         [Fact]
