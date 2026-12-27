@@ -154,6 +154,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(marked ? Narrow : None, r.ResultLosses);
         }
 
+        // a sheet that became a plate is inside the solid, but not filled
+        [Fact]
+        public void AThickenedSheet_IsNoFilledPiece()
+        {
+            DMesh3 sheet = Sheet(0.2);
+            MeshRobustRepair r = Run(Join(Cube(), sheet), Join(Cube(), Box(0.09, 0.49, 1.085, 0.31, 0.53, 1.115)));
+            Assert.Equal(0.0, r.FilledPieceLength);
+            Assert.Equal(0.0, r.LostPieceLength);
+            // (a block around it is no plate)
+            r = Run(Join(Cube(), sheet), Join(Cube(), Box(0.09, 0.4, 1.05, 0.31, 0.62, 1.15)));
+            Assert.True(r.FilledPieceLength > 0.1);
+            Assert.Equal(Narrow, r.ResultLosses);
+        }
+
         // it describes only: the mesh, the success and the other numbers are those without it, and a caller that refuses open surfaces refuses no more than before
         [Fact]
         public void TheMark_ChangesNothingElse()

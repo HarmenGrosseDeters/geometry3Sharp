@@ -504,7 +504,7 @@ namespace g3cli
                 parts.Add(bodies);
             if (wall || open)
                 parts.Add("the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
-                " of the input: " + percent(repair.LostSurfaceShare) + " of its area" + (repair.LostPieceLength > 0 ? ", the longest piece " + percent(repair.LostPieceLength) + " of its diagonal" : ""));
+                " of the input: " + percent(repair.LostSurfaceShare) + " of its area" + (repair.LostSurfaceShare <= MeshRobustRepair.LostSurfaceMarkShare && repair.LostPieceLength > 0 ? ", the longest piece " + percent(repair.LostPieceLength) + " of its diagonal" : ""));
             if (repair.FilledPieceLength >= MeshRobustRepair.LostPieceMarkLength)
                 parts.Add("the repair filled space of the input (eg a bore or a narrow gap), the longest piece " + percent(repair.FilledPieceLength) + " of its diagonal");
             return string.Join("; ", parts);
