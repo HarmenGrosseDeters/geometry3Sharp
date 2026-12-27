@@ -215,7 +215,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 - **Thin walls:** if a limit on the shape is missed, it runs once more with half the tolerance (`RetryFiner`). For walls near or below twice the tolerance set a smaller `Tolerance`.
 - **Sharp edges:** an input with edges sharper than about 5° is mostly refused with `TetsTooFlat`, as the tets there are as flat as the edge.
 - **Size:** `EdgeLength` (default 5 % of the diagonal) is the length aimed at inside; tets get smaller where the shape needs it.
-- **Time:** at the median about four times that of `MeshTetrahedralization`, seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, `MaxWorkPerTriangle`, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `CancelF` ends the call.
+- **Time:** at the median about twice that of `MeshTetrahedralization` with its defaults (275 real models; three times above 10,000 triangles), seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, `MaxWorkPerTriangle`, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `CancelF` ends the call.
 
 ### Limit: enclosed cavities are refused (#2081)
 
