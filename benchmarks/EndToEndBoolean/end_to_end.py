@@ -620,26 +620,29 @@ def oriented(V, F, W, G, tol=1e-6):
     return triangles(V, F, 0), triangles(W, G, len(V))
 
 def import_check(d, cases):
-    """does the library read what is in the file? Against libigl's readers (trimesh for glb, there with the winding): distinct triangles that one of the two does not
-    have, and their share of the area"""
-    import igl, numpy as np
+    """(run branch only) walls that run inward (or outward in a file inside out) and lie in several bodies together: which files have one, and what the rule for them changes"""
     names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
-    n = Counter()
-    for k in sorted({r[x] for r in load(cases) for x in "ab"}):
-        w = tempfile.mkdtemp(prefix="read"); o = os.path.join(w, "o.off"); r = {"id": k, "ext": names[k].rsplit(".", 1)[-1]}
+    n = Counter(); t0 = time.time()
+    def one(k, f):
+        w = tempfile.mkdtemp(prefix="read"); r = {"id": k}
         try:
-            q = subprocess.run(["dotnet", TOOL, "read", names[k], o], capture_output=True, text=True, timeout=300); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
-            if r["ext"] == "glb":
-                V, F = read_glb(names[k]); r["raw"] = len(F); A, B = oriented(V, F, *read_off(o))
-            else:
-                x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F); A, B = distinct(V, F), distinct(*read_off(o))
-            total = sum(A.values()) or 1.0
-            r.update(distinct_raw=len(A), distinct=len(B), missing=len(A.keys() - B.keys()), missing_area=round(sum(A[t] for t in A.keys() - B.keys()) / total, 6), extra=len(B.keys() - A.keys()), extra_area=round(sum(B[t] for t in B.keys() - A.keys()) / total, 6))
-            n["same" if r["missing"] == r["extra"] == 0 else "differs"] += 1
-        except Exception as e: r["error"] = repr(e)[:200]; n["error"] += 1
-        shutil.rmtree(w, ignore_errors=True)
-        if r.get("missing", 1) or r.get("extra", 1) or r["raw"] != r["tris"]: print("import| " + json.dumps(r), flush=True)
-    print("import check:", dict(n))
+            q = subprocess.run(["dotnet", TOOL, "read", f, os.path.join(w, "o.off")], capture_output=True, text=True, timeout=400); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
+        except Exception as e: r["error"] = repr(e)[:200]
+        shutil.rmtree(w, ignore_errors=True); return r
+    # canary: two blocks that touch with a hollow across the joint, and the same with the hollow in one block
+    c = tempfile.mkdtemp(prefix="canary")
+    for name, lo, hi, want in (("across", (-0.7, -0.6, -0.6), (0.7, 0.6, 0.6), 1), ("inside", (-0.9, -0.6, -0.6), (-0.2, 0.6, 0.6), 0)):
+        V, F = [], []
+        hv, hf = box(lo, hi)
+        for v, f in (box((-1, -1, -1), (0, 1, 1)), box((0, -1, -1), (1, 1, 1)), (hv, [t[::-1] for t in hf])): F += [[i + len(V) for i in t] for t in f]; V += v
+        write_off(os.path.join(c, name + ".off"), V, F); r = one(name, os.path.join(c, name + ".off")); print("canary| " + json.dumps(r), flush=True)
+        if r.get("across", {}).get("walls") != want: sys.exit("canary failed")
+    with tp.ThreadPoolExecutor(4) as ex:
+        for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab"})):
+            a = r.get("across") or {}
+            n["files"] += 1; n["error"] += "error" in r; n["several parts"] += a.get("comps", 0) > 1; n["a part that runs inward"] += a.get("inward", 0) > 0 and a.get("comps", 0) > 1; n["wall across"] += a.get("walls", 0) > 0
+            if a.get("walls") or "error" in r: print("across| " + json.dumps(r), flush=True)
+    print("census:", dict(n), round(time.time() - t0), "s")
 
 def box(lo, hi):
     import itertools

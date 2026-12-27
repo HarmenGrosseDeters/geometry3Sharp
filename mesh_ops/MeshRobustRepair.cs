@@ -1088,7 +1088,7 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = HollowSpacesAcrossBodies = 0;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
             ResultVolumeIoU = double.NaN;
@@ -1364,6 +1364,16 @@ namespace gs
         /// <summary> (tests, benchmarks) the second reading was needed, but it is the same mesh as the first one, so its repair would have been too </summary>
         internal bool SecondReadingSkipped { get; private set; }
 
+        // (run branch only) the walls in several bodies together, and how many components the file has, of these running inward
+        public static string[] AcrossCensus(DMesh3 input, out int components, out int inward)
+        {
+            DMesh3 m = new MeshRobustRepair(new DMesh3(input)).welded_reading(input, () => false, false, out _) ?? input;
+            var comps = new MeshConnectedComponents(m); comps.FindConnectedT();
+            components = comps.Count; inward = 0;
+            foreach (var c in comps.Components) { Vector3d o = m.GetVertex(m.GetTriangle(c.Indices[0]).a); if (MeshMeasurements.VolumeArea(m, c.Indices, v => m.GetVertex(v) - o).x < 0) ++inward; }
+            return MeshRobustRepairHollowsAcross.Find(m, () => false)?.Info.ToArray() ?? new string[0];
+        }
+
         // WeldedOriented by this instance's reading; compares it with the other reading
         DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
@@ -1544,6 +1554,7 @@ namespace gs
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
             DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
             DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
+            MeshRobustRepairHollowsAcross across = MeshRobustRepairHollowsAcross.Find(givenWelded ?? Mesh, CancelF);
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
@@ -1625,6 +1636,8 @@ namespace gs
                 }
                 end_phase("hollows_check");
             }
+            if (across != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0)
+                HollowSpacesAcrossBodies = across.CountKept(Mesh);
             HollowSpacesFilled += thinWalls.Count;
             ThinHollowSpacesFilled += thinWalls.Count;
             // (such an input with a body inside out that could not be turned: the result, solid where the winding number is positive, does not have it)
@@ -3568,6 +3581,11 @@ namespace gs
         /// also sees shells and bodies with holes, and looks at the result. Only reported
         /// </summary>
         public int UnclearShellsFilled { get; private set; }
+        /// <summary>
+        /// the number of hollow spaces in Mesh whose wall lies in several bodies of the last Apply()'s input together and in none of them alone, eg across the joint of two bodies that touch. The wall can
+        /// also be a body inside out; the input does not say which, and the repair takes it for a hollow space, as the winding number of the file does. Only reported
+        /// </summary>
+        public int HollowSpacesAcrossBodies { get; private set; }
 
         /// <summary>
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half

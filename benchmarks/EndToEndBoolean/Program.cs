@@ -24,7 +24,7 @@ static class Program
             case "read":
                 DMesh3 all = ReadAll(a[1], out int meshes);
                 if (all != null) WriteOff(all, a[2]);
-                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
+                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + ",\"across\":" + JsonSerializer.Serialize(Census(all)) + "}");
                 return 0;
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
@@ -142,6 +142,53 @@ static class Program
         for (int i = 0; i < 2; ++i) info["reads_" + "AB"[i]] = Reads(m[i]);
         Console.WriteLine(JsonSerializer.Serialize(info));
         return 0;
+    }
+
+    // (run branch only) the repair with rules of the hollow spaces switched off: result, and the points where it differs from the one with all, by the winding number of the input there
+    static object Rules(DMesh3 input, DMesh3 with)
+    {
+        var o = new List<string>();
+        var b = input.GetBounds(); var g = new Random(7); var pts = new Vector3d[40000];
+        for (int k = 0; k < pts.Length; ++k) pts[k] = b.Min + new Vector3d(g.NextDouble() * b.Width, g.NextDouble() * b.Height, g.NextDouble() * b.Depth);
+        var ti = new DMeshAABBTree3(input, true); ti.FastWindingNumber(Vector3d.Zero);
+        Func<DMesh3, bool[]> inside = m => { if (m == null) return null; var t = new DMeshAABBTree3(m, true); t.FastWindingNumber(Vector3d.Zero); return pts.Select(p => t.FastWindingNumber(p) > 0.5).ToArray(); };
+        var a = inside(with);
+        foreach (string off in new[] { "13" }) {
+            if ((DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds > 400) { o.Add("no time for " + off); continue; }
+            Environment.SetEnvironmentVariable("G3_HOLLOWS_OFF", off);
+            try {
+                var r = new MeshRobustRepair(new DMesh3(input)) { MeasureResultVolumeIoU = true };
+                bool ok = r.Apply();
+                string s = "off " + off + ": " + (ok ? r.ResultPath.ToString() : "refused") + " losses " + r.ResultLosses + " volume " + (ok ? MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x.ToString("G6") : "") + " iou " + r.ResultVolumeIoU.ToString("F5") + " triangles " + (ok ? r.Mesh.TriangleCount : 0) + " of " + (with == null ? 0 : with.TriangleCount);
+                if (ok && a != null) {
+                    var c = inside(r.Mesh);
+                    var filled = new SortedDictionary<double, int>(); var empty = new SortedDictionary<double, int>();
+                    for (int k = 0; k < pts.Length; ++k) if (a[k] != c[k]) { double w = Math.Round(4 * ti.FastWindingNumber(pts[k])) / 4; var d = a[k] ? filled : empty; d[w] = (d.TryGetValue(w, out int q) ? q : 0) + 1; }
+                    s += " solid " + c.Count(x => x) + " with " + a.Count(x => x) + " only with " + string.Join(" ", filled.Select(x => x.Key + ":" + x.Value)) + " only without " + string.Join(" ", empty.Select(x => x.Key + ":" + x.Value));
+                }
+                o.Add(s);
+                if (off == "13" && ok && with != null && c_same(r.Mesh, with)) { o.Add("same"); break; }
+            } catch (Exception e) { o.Add("off " + off + " " + e.GetType().Name); }
+        }
+        Environment.SetEnvironmentVariable("G3_HOLLOWS_OFF", null);
+        return o;
+    }
+    static bool c_same(DMesh3 a, DMesh3 b) { return a.TriangleCount == b.TriangleCount && a.VertexIndices().Zip(b.VertexIndices(), (i, j) => a.GetVertex(i) == b.GetVertex(j)).All(x => x); }
+
+    // (run branch only) walls in several bodies together: how many, and the repair with and without the rule for them
+    static object Census(DMesh3 m)
+    {
+        double size = m.GetBounds().MaxDim; if (!(size > 0)) return null;
+        MeshTransforms.Translate(m, -m.GetBounds().Center); MeshTransforms.Scale(m, 1 / size);
+        string[] walls = MeshRobustRepair.AcrossCensus(m, out int comps, out int inward);
+        var o = new Dictionary<string, object> { ["comps"] = comps, ["inward"] = inward, ["walls"] = walls.Length };
+        if (walls.Length == 0) return o;
+        o["info"] = walls.Take(5);
+        var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true };
+        bool ok = r.Apply();
+        o["with"] = (ok ? r.ResultPath.ToString() : "refused " + r.ResultReason) + " counted " + r.HollowSpacesAcrossBodies + " losses " + r.ResultLosses + " volume " + (ok ? MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x.ToString("G6") : "");
+        o["without"] = Rules(m, ok ? r.Mesh : null);
+        return o;
     }
 
     static int Run(string dir, string path)

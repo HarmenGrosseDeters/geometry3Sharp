@@ -861,11 +861,11 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     // (no shell encloses it by itself, but several bodies of the other orientation do together, eg a hollow across the joint of two that touch)
-                    if (nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf, j => mutual(i, j)))
+                    if (MeshRobustRepairHollows.Off(1) == false && nestedIn == null && across_joints(boxes, overlaps[i], pts_i ?? (pts_i = pointsOf(i)), treeOf, j => mutual(i, j)))
                         around = -signs[i];
                     // (the same for what lies in such a hollow, eg a body standing in it: the bodies around the hollow are around it too, but not
                     // the hollows that a body around it has inside)
-                    else if (nestedIn != null) {
+                    else if (MeshRobustRepairHollows.Off(1) == false && nestedIn != null) {
                         int j = nestedIn.FindIndex(k => across_joints(boxes, overlaps[k].FindAll(l => l != i && boxes[l].Intersects(boxes[i]) && nestedIn.Contains(l) == false),
                             pts_i ?? (pts_i = pointsOf(i)), treeOf, l => mutual(i, l) || (signs[k] != signs[i] && mutual(k, l))));
                         if (j >= 0)
