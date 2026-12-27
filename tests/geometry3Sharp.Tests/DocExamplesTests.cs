@@ -2616,5 +2616,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
 #endif
         }
+
+        [Fact]
+        public void ThreeMFExtensionsExample_RoundTripsExtensionsAndCleanBeamLattice()
+        {
+            List<DMesh3> meshes;
+            DMesh3 latticeMesh;
+            ThreeMFExtensionData ext = ThreeMFExtensionsExample.RoundTripManufacturingPackage(out meshes, out latticeMesh);
+            Assert.Equal(2, meshes.Count);
+            Assert.True(meshes[0].HasTriangleGroups);
+            Assert.Equal(2, ext.PropertyGroups.Count);
+            Assert.Equal(2, ext.Meshes[0].TriangleSets.Count);
+            Assert.Equal("Shell", ext.Meshes[0].TriangleSets[0].Name);
+            Assert.Equal("Core", ext.Meshes[0].TriangleSets[1].Name);
+            Assert.Single(ext.BeamLattices);
+            Assert.True(latticeMesh.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(latticeMesh, checkSelfIntersections: true));
+        }
     }
 }
