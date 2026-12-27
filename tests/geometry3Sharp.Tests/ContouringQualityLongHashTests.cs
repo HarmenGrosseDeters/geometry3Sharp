@@ -42,7 +42,8 @@ namespace geometry3Sharp.Tests
             while (root != null && !File.Exists(Path.Combine(root.FullName, "CLAUDE.md"))) root = root.Parent;
             Assert.NotNull(root);
             string[] files = { "mesh_ops/TerrainSafety.cs", "mesh_ops/TerrainSlopeMap.cs",
-                "mesh_ops/TerrainSlopeComposite.cs", "mesh_ops/TerrainSlopeOverlay.cs",
+                "mesh_ops/TerrainSlopeMap.Domain.cs", "mesh_ops/TerrainSlopeMap.Simplify.cs", "mesh_ops/TerrainSlopeMap.Realize.cs", "mesh_ops/TerrainSlopeMap.Repair.cs",
+                "mesh_ops/TerrainSlopeComposite.cs", "mesh_ops/TerrainSlopeComposite.Bounds.cs", "mesh_ops/TerrainSlopeComposite.Triangulate.cs", "mesh_ops/TerrainSlopeOverlay.cs",
                 "mesh_ops/MeshGeodesicPath.cs", "mesh_ops/WindingContouring.cs", "mesh_generators/DualContouring.cs", "mesh_generators/DualContouring.CellPatches.cs", "mesh_generators/DualContouring.Crossings.cs", "mesh_generators/DualContouring.Diagnostics.cs", "mesh_generators/DualContouring.Qef.cs", "mesh_generators/DualContouring.Refinement.cs", "mesh_generators/DualContouring.Sampling.cs", "mesh_generators/DualContouring.SelfIntersections.cs" };
             int count = 0;
             foreach (string file in files)

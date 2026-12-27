@@ -168,7 +168,7 @@ namespace gs
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (input == null) throw new ArgumentNullException(nameof(input));
-            SolidTopology = TopologyResult.NotComparable; InputShape = ResultShape = null; ShapeNote = null;
+            SolidTopology = TopologyResult.NotComparable; InputShape = ResultShape = null; ShapeNote = null; InputShells = ResultShells = null;
             bool unknown(string why) { ShapeNote = why; return true; }
             DMesh3 boundary = result.ToSurfaceMesh();
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return unknown("there is nothing to compare");
@@ -181,7 +181,7 @@ namespace gs
             if (solid == null) return unknown(why_not);
             double size = input.GetBounds().DiagonalLength;
             Shells want = count_shells(solid, size), got = count_shells(boundary, size);
-            InputShape = want.Counted(); ResultShape = got.Counted();
+            InputShape = want.Counted(); ResultShape = got.Counted(); InputShells = want; ResultShells = got;
             // where the solid touches itself, both readings are right: parts that touch are one or several
             int joinable = touching_parts(solid, ThinPart * size); bool touches = joinable > 0 || touches_itself(solid);
             var differs = new List<string>();
@@ -214,7 +214,7 @@ namespace gs
         static bool one_shell(DMesh3 m) { var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); return parts.Count == 1; }
 
         // the least and the most parts, hollow spaces and through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
-        static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
+        internal static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
         {
             DMesh3 closed = welded(input);
             foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {
@@ -254,6 +254,8 @@ namespace gs
             return true;
         }
 
+        // (what CompareSolid counted, with the thin ones that it leaves out; null: not counted)
+        internal Shells? InputShells, ResultShells;
         internal struct Shells
         {
             public int Parts, Hollows, ThinParts, ThinHollows, Holes, HollowHoles;
@@ -263,9 +265,9 @@ namespace gs
         // (margin > 1: thin already if that much thicker than the limit)
         internal static Shells count_shells(DMesh3 m, double diagonal, double margin = 1)
         {
-            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells();
+            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells(); double unit = unit_for(diagonal); diagonal *= unit;
             foreach (MeshConnectedComponents.Component c in parts) {
-                (double volume, double area, double size) = measure_shell(m, c.Indices);
+                (double volume, double area, double size) = measure_shell(m, c.Indices, unit);
                 bool thin = size < (margin > 1 ? SmallShell + margin * ThinPart : SmallShell) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;
                 if (volume > 0) { if (thin) n.ThinParts++; else n.Parts++; } else if (volume < 0) { if (thin) n.ThinHollows++; else n.Hollows++; }
                 if (thin || volume == 0) continue;
@@ -273,10 +275,10 @@ namespace gs
             }
             return n;
         }
-        static (double Volume, double Area, double Diagonal) measure_shell(DMesh3 m, int[] triangles)
+        static (double Volume, double Area, double Diagonal) measure_shell(DMesh3 m, int[] triangles, double unit = 1)
         {
-            double six = 0, two = 0; var box = AxisAlignedBox3d.Empty; Vector3d o = m.GetVertex(m.GetTriangle(triangles[0]).a), p = o, q = o, r = o;       // (relative to a vertex: far from the origin the products cancel)
-            foreach (int t in triangles) { m.GetTriVertices(t, ref p, ref q, ref r); six += (p - o).Dot((q - o).Cross(r - o)); two += (q - p).Cross(r - p).Length; box.Contain(p); box.Contain(q); box.Contain(r); }
+            double six = 0, two = 0; var box = AxisAlignedBox3d.Empty; Vector3d o = m.GetVertex(m.GetTriangle(triangles[0]).a), p = o, q = o, r = o, from = unit == 1 ? o : Vector3d.Zero;       // (relative to a vertex: far from the origin the products cancel)
+            foreach (int t in triangles) { m.GetTriVertices(t, ref p, ref q, ref r); if (unit != 1) { p = unit * (p - o); q = unit * (q - o); r = unit * (r - o); } six += (p - from).Dot((q - from).Cross(r - from)); two += (q - p).Cross(r - p).Length; box.Contain(p); box.Contain(q); box.Contain(r); }
             return (six / 6, two / 2, box.DiagonalLength);
         }
         // vertices at equal positions, or one vertex with several fans
