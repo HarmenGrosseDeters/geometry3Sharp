@@ -98,6 +98,51 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> a box inside out of which only a corner lies outside the bodies around it (seen on a web model): it reaches out of them, so it is a body and not their hollow space </summary>
+        [Fact]
+        public void AWallWithACornerOutOfTheBodies_IsNoHollowSpace()
+        {
+            // (2 % of its area, and none of the centres of its 12 triangles)
+            DMesh3 low = Box(new Vector3d(0.5, 0, -0.25), new Vector3d(0.5, 1, 0.75)), high = Box(new Vector3d(0.5, -0.275, 0.75), new Vector3d(0.5, 0.725, 0.25));
+            DMesh3 wall = Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false), file = Joined(Left(), low, high, wall);
+            foreach (Similarity sim in Similarity.All())
+                Assert.Equal(sim.Name + " 1", sim.Name + " " + Flips(Invariance.Transformed(file, sim)));
+            MeshRobustRepair r = Repaired(file);
+            Assert.Equal(4 + 3 + 0.725 + 0.7 * 0.15 * 0.1, Invariance.Volume(r.Mesh), 6);
+            Assert.Equal(0, r.HollowSpacesAcrossBodies);
+            // the check of the result does not take it for a filled hollow space either
+            Assert.Equal(0, MeshRobustRepairHollows.Count(file, file, Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)))).Filled);
+            // with the corner in a body it is a hollow space
+            DMesh3 full = Joined(Left(), low, Box(new Vector3d(0.5, 0, 0.75), new Vector3d(0.5, 1, 0.25)), wall);
+            Assert.Equal(0, Flips(full));
+            Assert.Equal(8 - 1.4 * 1.44, Invariance.Volume(Repaired(full).Mesh), 6);
+            // and with less than a hundredth of the wall outside (0.3 %, seen by some points of a finer wall) it still is one
+            DMesh3 nearly = Joined(Left(), Box(new Vector3d(0.5, 0, -0.235), new Vector3d(0.5, 1, 0.765)), Box(new Vector3d(0.5, -0.235, 0.75), new Vector3d(0.5, 0.765, 0.25)),
+                Box(new Vector3d(0.25, 0.7, 0.75), new Vector3d(0.25, 0.3, 0.25)), Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false, 8));
+            Assert.Equal(0, Flips(nearly));
+            Assert.Equal(1, MeshRobustRepairHollows.Count(nearly, nearly, Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)))).Filled);
+        }
+
+        /// <summary> the finer points of a coarse mesh: enough of them, each in its triangle, the same for every order of the corners, and all parts of the same size </summary>
+        [Fact]
+        public void SpreadPoints_CoverEachTriangleEvenly()
+        {
+            var m = new DMesh3();
+            Vector3d a = new Vector3d(0, 0, 0), b = new Vector3d(3, 0, 0), c = new Vector3d(1, 2, 0);
+            foreach (Vector3d[] t in new[] { new[] { a, b, c }, new[] { b, c, a } })
+                m.AppendTriangle(m.AppendVertex(t[0]), m.AppendVertex(t[1]), m.AppendVertex(t[2]));
+            Func<int, List<Vector3d>> points = t => MeshPostRepairCleanup.spread_points(m, new[] { t }, false, 0.5).Select(x => x.p).OrderBy(p => Math.Round(p.x, 9)).ThenBy(p => p.y).ToList();
+            List<Vector3d> first = points(0), second = points(1);
+            Assert.Equal(256, first.Count);
+            for (int i = 0; i < first.Count; ++i) {
+                Assert.True(first[i].Distance(second[i]) < 1e-9);
+                Vector3d q = MathUtil.BarycentricCoords(new Vector3d(first[i].x, first[i].y, 0), a, b, c);
+                Assert.True(q.x > 0.01 && q.y > 0.01 && q.z > 0.01 && first[i].z == -0.5);
+            }
+            Assert.True((first.Aggregate(Vector3d.Zero, (s, p) => s + p) / 256).Distance(new Vector3d(4 / 3.0, 2 / 3.0, -0.5)) < 1e-9);
+            Assert.True(first.Zip(first.Skip(1), (p, q) => p.Distance(q)).Min() > 0.05);
+        }
+
         /// <summary> a wall in several bodies together can be a hollow space or a body inside out, the file does not say which: the result has the space and counts it </summary>
         [Fact]
         public void AHollowSpaceAcrossSeveralBodies_IsCounted()
@@ -227,6 +272,10 @@ namespace geometry3Sharp.Tests
             DMesh3 body = Box(Vector3d.Zero, new Vector3d(1, 1, 1)), hollow = Box(Vector3d.Zero, new Vector3d(0.7, 0.6, 0.6), false);
             DMesh3 input = Joined(Left(), Right(), hollow), outside = Joined(Left(), Right(), Box(new Vector3d(0, 0, 0.46), new Vector3d(0.7, 0.6, 0.6), false));
             DMesh3 beside = Box(new Vector3d(0, 0, 1.55), new Vector3d(1, 1, 0.55));
+            DMesh3 left = Box(new Vector3d(-0.5, 0, 0), new Vector3d(0.5, 1, 1), true, 5), right = Right(5);
+            foreach (DMesh3 part in new[] { left, right })
+                part.RemoveTriangle(part.TriangleIndices().First(t => part.GetTriCentroid(t).z > 0.99));
+            DMesh3 open = Joined(left, right, hollow);
             foreach (Similarity sim in Similarity.All()) {
                 Func<DMesh3, DMesh3, string> count = (m, result) => {
                     DMesh3 given = Invariance.Transformed(m, sim);
@@ -236,6 +285,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(sim.Name + ": 1 0", sim.Name + ": " + count(input, body));
                 Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(input, Joined(body, hollow)));
                 // a part that reaches out of the two a little, also where a third part makes the box around them larger: it crosses them
+                // open bodies are not around it (seen on a web model with small parts between open sheets): the winding number alone does not make them solid
+                Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(open, body));
                 Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(outside, body));
                 Assert.Equal(sim.Name + ": 0 0", sim.Name + ": " + count(Joined(outside, Box(new Vector3d(0, 0, 1.55), new Vector3d(0.01, 0.01, 0.5))), body));
             }
