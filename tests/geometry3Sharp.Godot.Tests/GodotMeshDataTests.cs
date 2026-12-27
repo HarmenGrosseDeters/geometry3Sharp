@@ -707,7 +707,10 @@ namespace geometry3Sharp.Godot.Tests
             }.Generate().MakeDMesh();
             openCutter.RemoveTriangle(0);
 
-            var badPipe = new SolidBooleanPipeline(block, openCutter, ExactMeshBoolean.Operations.Difference);
+            var badPipe = new SolidBooleanPipeline(block, openCutter, ExactMeshBoolean.Operations.Difference)
+            {
+                RepairOnRefusal = false
+            };
             Assert.False(badPipe.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, badPipe.Status);
             Assert.Equal(SolidBooleanResultKind.None, badPipe.Report.ResultKind);
