@@ -35,7 +35,7 @@ namespace g3
     }
 
 
-    public static class MeshOps
+    public static partial class MeshOps
     {
 
     }
