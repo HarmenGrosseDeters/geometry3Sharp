@@ -55,7 +55,7 @@ namespace gs
             largerPath = true;
             var later = new List<ThinPatch>();
             try {
-                if (check && RepairsMissing && !suppressRefine && !suppressMissing && cover.Bound > near) {
+                if (check && RepairsMissing && !suppressRefine && !suppressMissing && (cover.Bound > near || stage.Uncertified > 0)) {
                     var around = new HashSet<Vector3i>();      // what the checks so far don't hold for
                     double cap = ad + 2 * h;
                     Func<Vector3i, double> value = values_on_demand(tree, d, cap, origin, h, nx, ny, nz);
@@ -112,7 +112,12 @@ namespace gs
                         return true;
                     };
                     List<Vector3i> region = null;
-                    repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc, true);
+                    bool lacks = cover.Bound > near;
+                    if (!lacks) {      // (only triangles without a certificate: the small cells around them can miss what the larger ones had)
+                        cover = local.Owed(result, null);
+                        local.Unchecked = false;
+                    }
+                    repair_missing(null, local, value, origin, h, contour, tree, mesh, d, h, tol, near, ref result, ref cover, ref region, ref dev, ref unc, lacks);
                     if (!paid && CancelF()) return false;
                     if (RefineRejectReason == "seam" || (SeamsRejected > 0 && cover.Bound > near)) { LargerReason = "join"; return false; }
                     if (CancelF()) RefineRejectReason = Cut;
@@ -121,7 +126,10 @@ namespace gs
             } finally { largerPath = false; }
             // (cells made small for the repair can miss a thin part that the larger ones had, and the repair then follows it from ring to ring until its limit. The grid of one size can be complete there:
             // what it completes must not be lost)
-            if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut && !(unc == 0 && cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
+            if (check && RepairsMissing && !suppressRefine && !suppressMissing && RefineRejectReason != Cut) {
+                if (!(cover.Bound + wayBack <= tol)) { LargerReason = "incomplete"; return false; }
+                if (unc > 0 && (ExtraCertifyDepth > 0 || !BadAsInTheOrdinaryGrid(maker, stage, origin, h))) { LargerReason = "uncertified"; return false; }
+            }
             // (thin parts that an earlier mesh showed: each is measured against the result, as in MeshOffset)
             cover.AddThin(first);
             cover.AddThin(new Cover { Thin = later });
@@ -131,6 +139,16 @@ namespace gs
             if (wayBackBroke) { wayBackBroke = false; LargerReason = "way back"; return false; }
             UsedLargerCells = true;
             return true;
+        }
+
+        // Are the triangles without a certificate all where only small cells are, as far around as a repair looks? The grid of one size has the same cells and the same values there, so the same
+        // triangles, and its repair does the same with them: it gives no certificate either (unless ExtraCertifyDepth asks for more levels, which this path does not use)
+        internal static bool BadAsInTheOrdinaryGrid(LargeCellContour maker, LargeCellContour.Stage stage, Vector3d origin, double h)
+        {
+            if (stage.Bad.Count != stage.Uncertified || stage.Bad.Count == 0) return false;       // (not known which)
+            var cells = new HashSet<Vector3i>();
+            foreach (int t in stage.Bad) for (int k = 0; k < 3; ++k) cells.Add(cell_at(stage.Mesh.GetTriVertex(t, k), origin, h));
+            return maker.NearLarger(stage, new List<Vector3i>(cells), LocalContoured + 1).Count == 0;
         }
 
         // the deviation of the triangles of a later contour that are also in the first one (-1: not in it, or not certified), and the cells that touch the triangles that are not in the later one

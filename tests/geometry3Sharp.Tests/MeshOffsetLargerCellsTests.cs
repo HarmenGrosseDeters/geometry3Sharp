@@ -226,12 +226,12 @@ namespace geometry3Sharp.Tests
         }
 
         // the points on the edges of the grid leave nearly no thin triangles
-        // a triangle of large cells without a certificate, far from the missing sheet: the cells there become small as well, and the grid of one size is not needed
+        // a triangle of large cells without a certificate, far from the missing sheet, or with nothing missing at all: the cells there become small as well, and the grid of one size is not needed
         [Theory]
-        [InlineData(false)] [InlineData(true)]
-        public void ATriangleWithoutACertificate_IsMadeAgainWithSmallCells(bool whole)
+        [InlineData(false, 0.4)] [InlineData(true, 0.4)] [InlineData(false, 4)] [InlineData(true, 4)]
+        public void ATriangleWithoutACertificate_IsMadeAgainWithSmallCells(bool whole, double cells)
         {
-            DMesh3 m = BlockWithPlate(0.4);
+            DMesh3 m = BlockWithPlate(cells);
             int moved = -1;
             MeshOffset o = Run(m, -Ad, true, x => {
                 x.LargerWholeForTests = whole;
@@ -249,6 +249,68 @@ namespace geometry3Sharp.Tests
             // (at once, not by a later round of the repair, which may be rejected)
             Assert.Equal(0, o.LargerMadeSmall);
             Assert.Equal(1, o.LargerJoined + o.LargerWholeAgain);
+        }
+
+        // triangles that get no certificate on the grid of one size either (a tolerance too tight for the edges): the result with larger cells is as good, so it is kept, and not both are made.
+        // It never has more of them, and none where the grid of one size has none
+        [Theory]
+        [InlineData(2)] [InlineData(4)] [InlineData(8)] [InlineData(9)] [InlineData(11)] [InlineData(22)]
+        public void WhereTheOrdinaryGridHasNoCertificateEither_TheLargerCellsAreKept(int seed)
+        {
+            var random = new Random(seed);
+            Func<double, double, double> between = (a, b) => a + (b - a) * random.NextDouble();
+            // a block with a pyramid on it, or a pit of that shape in it
+            int n = 3 + random.Next(9);
+            double radius = between(0.05, 0.35), height = (seed % 2 == 0 ? 1 : -1) * between(0.05, 0.3), cx = between(-0.3, 0.3), cy = between(-0.3, 0.3), foot = 0.5 - 0.05 * Math.Sign(height);
+            var pyramid = new DMesh3();
+            for (int i = 0; i < n; ++i) pyramid.AppendVertex(new Vector3d(cx + radius * Math.Cos(2 * Math.PI * i / n), cy + radius * Math.Sin(2 * Math.PI * i / n), foot));
+            int tip = pyramid.AppendVertex(new Vector3d(cx + between(-0.2, 0.2), cy, 0.5 + height)), middle = pyramid.AppendVertex(new Vector3d(cx, cy, foot));
+            for (int i = 0; i < n; ++i) { pyramid.AppendTriangle(i, (i + 1) % n, tip); pyramid.AppendTriangle((i + 1) % n, i, middle); }
+            if (height < 0) pyramid.ReverseOrientation();
+            var block = new TrivialBox3Generator { NoSharedVertices = false, Box = new Box3d(Vector3d.Zero, new Vector3d(0.8, 0.7, 0.5)) }.Generate().MakeDMesh();
+            var both = new ExactMeshBoolean(block, pyramid, height > 0 ? ExactMeshBoolean.Operations.Union : ExactMeshBoolean.Operations.Difference);
+            Assert.True(both.Compute());
+            DMesh3 m = both.Result;
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, between(0, 90)));
+            Action<MeshOffset> tight = x => x.BandTolerance = 0.35 * H;
+            MeshOffset one = Run(m, -Ad, false, tight), larger = Run(m, -Ad, true, tight);
+            Assert.True(one.UncertifiedTriangles > 0);
+            Assert.True(larger.UsedLargerCells, larger.LargerReason);
+            Assert.InRange(larger.UncertifiedTriangles, 0, one.UncertifiedTriangles);
+            Assert.InRange(larger.BandDeviation, 0, one.BandDeviation * (1 + 1e-12));
+            Assert.True(larger.SurfaceComplete && larger.SelfIntersectionFree);
+            Assert.True(1.2 * larger.Result.TriangleCount < one.Result.TriangleCount, $"{larger.Result.TriangleCount} of {one.Result.TriangleCount}");
+            if (larger.UncertifiedTriangles == 0) return;
+            // more levels of the proof are asked for: only the grid of one size has them
+            Assert.Equal("uncertified", Run(m, -Ad, true, x => { tight(x); x.ExtraCertifyDepth = 1; }).LargerReason);
+        }
+
+        // the statement behind it: such a triangle has no larger cell near it
+        [Fact]
+        public void ATriangleNearALargerCell_MayGetACertificateOnTheOrdinaryGrid()
+        {
+            int near = 0, far = 0;
+            Run(BlockWithPlate(4), Ad, true, x => x.LargerFirstForTests = first => {
+                var maker = new LargeCellContour();
+                int bad = first.Uncertified;
+                Assert.Equal(0, bad);
+                Assert.False(MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H));
+                foreach (int t in first.Mesh.TriangleIndices().Where(t => t % 11 == 0)) {
+                    first.Bad.Clear(); first.Bad.Add(t); first.Uncertified = 1;
+                    double least = double.MaxValue;
+                    Vector3d p = first.Mesh.GetTriCentroid(t);
+                    for (int k = 1; k <= 2; ++k)
+                        foreach (LargeCellContour.OctreeLeaf leaf in first.Grid.ByLevel[k].Values)
+                            if (leaf.Kind != LargeCellContour.LeafKind.Empty) least = Math.Min(least, first.Grid.CellBox(k, leaf.I, leaf.J, leaf.L).Distance(p));
+                    bool same = MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H);
+                    if (least <= 5 * H) { ++near; Assert.False(same); }
+                    if (least > 9 * Math.Sqrt(3) * H) { ++far; Assert.True(same); }
+                    first.Uncertified = 2;       // (one of them is not known)
+                    Assert.False(MeshOffset.BadAsInTheOrdinaryGrid(maker, first, first.Grid.Origin, H));
+                }
+                first.Bad.Clear(); first.Uncertified = 0;
+            });
+            Assert.True(near > 100, near + " near, " + far + " far");
         }
 
         // a polygon between large cells that does not fit into the mesh: contoured once more with small cells there, and not given up
