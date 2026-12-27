@@ -1202,6 +1202,7 @@ namespace gs
         // rim is all it has. No triangulation of the rim as it was has less area than its area vector (an area that a slit doesn't have: never less than nothing)
         bool shrunk_to_nothing()
         {
+            if (FillTriangles.Length == 0) return false;        // (the remeshing can leave no triangle of the fill)
             Vector3d around = Vector3d.Zero;
             for (int i = 1; i + 1 < rim.Length; ++i) around += (rim[i] - rim[0]).Cross(rim[i + 1] - rim[0]);
             double area = 0;
