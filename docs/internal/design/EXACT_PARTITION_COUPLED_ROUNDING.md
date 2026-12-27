@@ -136,3 +136,15 @@ Full in-process before/after measurements (`EnableCoupledEscalation = false` vs 
 The weight of a defect in the comparison of a step is 4, that of a pinch 1: a cut can leave pinches that the next round removes.
 
 **Order.** The step must run last. Before the escalation it changed results that the escalation makes clean without it (4 clean scenes became marked, 38 other ones changed).
+
+## 7. What the repeated checks keep (#3982)
+
+`audit_global` runs again after each repair pass, about ten times in a hard scene, though few triangles change in between.
+
+**Crossings (`CrossingMemory`).** Whether two triangles cross depends on their three corners and the places of these alone, and the test is exact. So a pair keeps its answer while neither triangle changes. The memory holds the places, the sorted corners and the triangles that crossed another one. A triangle is unchanged if the last audit had one with the same three corners, each at the same place; nobody reports changes to it, so no repair step can forget one. The next audit tests the pairs of three kinds of triangles: those that crossed another one, the changed ones, and all whose boxes meet that of a changed one. Two unchanged triangles that did not cross still don't. Degenerate triangles, double faces, orientation, nesting and volumes are checked in full each time.
+
+**Walls ahead of a point (`ShellWalls`).** The questions whether a shell lies in another one, or a material in another one, send a ray along x. A triangle whose box lies beside the point, or before it, is not hit; this holds at the exact points too, since rounding keeps the order of coordinates. After 100 questions to the same shell a box tree finds the others.
+
+**Crossings that no move ends (`PairOrder.Fixed`).** Policy R2 tries about 2,000 places for a corner that it cannot cure. Only two sides of a triangle move with its corner. If the third side already meets a triangle with which it shares no corner, the two cross at every place where the moved triangle is not degenerate, so this is tested once.
+
+**What did not pay.** Determinants with the corner in one row change linearly with it, so signs at the 8 ends of a box hold in all of it. That ended 10 % of the remaining tests and saved no time: the other crossings are contacts without a strict sign, or end within the box (not told apart). Skipping a corner near which nothing has changed since a failed search never applied in two slow scenes: each pass there also collapses edges, which ends what was kept.
