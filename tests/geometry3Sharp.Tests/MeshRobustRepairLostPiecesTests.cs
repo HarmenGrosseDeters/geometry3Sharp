@@ -62,6 +62,14 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
+        /// <summary> how often a repair that ended with this result asks CancelF for the mark, after the result stands (for tests that cancel at every call) </summary>
+        internal static int Questions(DMesh3 given, MeshRobustRepair r)
+        {
+            int n = 1;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, r.Mesh, () => { System.Threading.Interlocked.Increment(ref n); return false; }, out _, out _));
+            return n;
+        }
+
         static double Diagonal(DMesh3 m) { return m.CachedBounds.DiagonalLength; }
 
         [Fact]
