@@ -265,5 +265,65 @@ namespace geometry3Sharp.Tests
             fpB.RemeshIteration();
             Assert.Equal("", Invariance.Difference(fastA, fastB));
         }
+
+        // a ball at x = 20 and a box: while turn(r) is true the smoothing turns the ball inside out, so it is held (InvertingPartsHeld)
+        static (DMesh3, Remesher) HeldBall(Func<Remesher, bool> turn, Action onSmooth)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(m, new Vector3d(20, 0, 0));
+            new MeshEditor(m).AppendMesh(new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 2)), EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh());
+            return (m, CheckedBall(m, 0.5, turn, onSmooth));
+        }
+
+        static Remesher CheckedBall(DMesh3 m, double edge, Func<Remesher, bool> turn, Action onSmooth)
+        {
+            var r = new Remesher(m) { SmoothSpeedT = 0.5, MinTriangleQuality = 0, PreventNormalFlips = false, EnableParallelSmooth = false,
+                EnableParallelProjection = false, PreventSelfIntersections = true, CheckedPasses = true };
+            r.CustomSmoothF = (mesh, v, t) => {
+                onSmooth?.Invoke();
+                Vector3d p = mesh.GetVertex(v);
+                return p.x > 15 && turn(r) ? new Vector3d(p.x, p.y, -p.z) : MeshUtil.UniformSmooth(mesh, v, t);
+            };
+            r.SetTargetEdgeLength(edge);
+            return r;
+        }
+
+        // new edge lengths release a held part, also when the first (unguarded) attempt of the pass is rejected and repeated
+        [Fact]
+        public void CheckedPass_RepeatedAttemptKeepsTheReleaseOfHeldParts()
+        {
+            int phase = 1;
+            var (m, r) = HeldBall(x => phase == 1 || !x.PreventSelfIntersections, null);
+            r.BasicRemeshPass();
+            Assert.Equal(1, r.InvertingPartsHeld);
+            phase = 2;
+            r.SetTargetEdgeLength(0.3);
+            r.BasicRemeshPass();
+            Assert.Equal(0, r.InvertingPartsHeld);
+        }
+
+        // a cancelled pass with new edge lengths does not keep the held part under them: the next pass is that of a new object
+        [Fact]
+        public void CheckedPass_AfterCancel_HeldPartIsAsForANewObject()
+        {
+            bool turns = true, cancelInPass = false, cancel = false;
+            var (m, r) = HeldBall(x => turns, () => cancel |= cancelInPass);
+            r.BasicRemeshPass();
+            Assert.Equal(1, r.InvertingPartsHeld);
+            turns = false;
+            r.SetTargetEdgeLength(0.3);
+            r.Progress = new ProgressCancel(() => cancel);
+            cancelInPass = true;
+            r.BasicRemeshPass();
+            cancelInPass = false;
+            r.Progress = null;     // (ProgressCancel stays cancelled)
+            var other = new DMesh3(m);
+            Remesher fresh = CheckedBall(other, 0.3, x => false, null);
+            r.BasicRemeshPass();
+            fresh.BasicRemeshPass();
+            Assert.Equal(0, r.InvertingPartsHeld);
+            Assert.Equal(other.TriangleCount, m.TriangleCount);
+            Assert.Equal(other.VertexCount, m.VertexCount);
+        }
     }
 }

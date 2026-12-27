@@ -43,7 +43,8 @@ namespace g3
             MeshConstraints constraintsBefore = constraints?.Copy();
             var partsBefore = (int[])PartOfVertex?.Clone();
             var heldBefore = (bool[])heldVertices?.Clone();
-            int heldCountBefore = InvertingPartsHeld, holdAttemptsBefore = holdAttempts;
+            int heldCountBefore = InvertingPartsHeld;
+            Vector2d heldLengthsBefore = heldLengths;
             ComponentSigns signsBefore = signsCached;
             bool signsValid = signsTimestamp == mesh.Timestamp, heldValid = heldTimestamp == mesh.Timestamp;
             var volumeBefore = (volumeRatio, volumeFirst, volumeLast, volumeMeasured);
@@ -55,9 +56,6 @@ namespace g3
                 if (constraints != null)
                     constraints.CopyFrom(constraintsBefore);
                 PartOfVertex = (int[])partsBefore?.Clone();
-                heldVertices = (bool[])heldBefore?.Clone();
-                InvertingPartsHeld = heldCountBefore;
-                holdAttempts = holdAttemptsBefore;
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;
                 heldTimestamp = heldValid ? mesh.Timestamp : -1;
@@ -81,6 +79,10 @@ namespace g3
                     BasicRemeshPass();
                     if (Cancelled()) {
                         restore();
+                        // a cancelled pass also leaves the held parts as before it. A repeated attempt does not: what an attempt released or held stays so
+                        heldVertices = heldBefore;
+                        InvertingPartsHeld = heldCountBefore;
+                        heldLengths = heldLengthsBefore;
                         nestingCached = nesting;
                         nestingTimestamp = mesh.Timestamp;
                         ModifiedEdgesLastPass = 0;
