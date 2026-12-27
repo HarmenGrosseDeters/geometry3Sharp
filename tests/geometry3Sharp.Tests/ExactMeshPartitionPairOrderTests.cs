@@ -195,6 +195,67 @@ namespace geometry3Sharp.Tests
             Assert.True(better > 50 && set > 5 && doubled > 0, better + " better, " + set + " set aside, " + doubled + " double faces");
         }
 
+        // the moves of one vertex and of two in the coupled phase, with and without what is remembered: the same ones, to the same places
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void CoupledMoves_WithRememberedCrossings_AreTheSame(int seed)
+        {
+            var r = new Random(seed);
+            int single = 0, pairs = 0;
+            for (int scene = 0; scene < 50; ++scene) {
+                // a crumpled net, and triangles through it
+                const int n = 4;
+                var pos = new List<Vector3d>();
+                var tris = new List<Index3i>();
+                for (int i = 0; i <= n; ++i)
+                    for (int j = 0; j <= n; ++j) pos.Add(new Vector3d(i + 0.25 * r.Next(-3, 4), j + 0.25 * r.Next(-3, 4), 0.25 * r.Next(-2, 3)));
+                for (int i = 0; i < n; ++i)
+                    for (int j = 0; j < n; ++j) {
+                        int a = i * (n + 1) + j, b = a + n + 1;
+                        tris.Add(new Index3i(a, b, a + 1));
+                        tris.Add(new Index3i(b, b + 1, a + 1));
+                    }
+                for (int k = 0; k < 6; ++k) {
+                    var at = new Vector3d(r.Next(n), r.Next(n), -1);
+                    tris.Add(new Index3i(pos.Count, pos.Count + 1, pos.Count + 2));
+                    for (int c = 0; c < 3; ++c) pos.Add(at + 0.25 * new Vector3d(r.Next(8), r.Next(8), r.Next(9)));
+                }
+                ExactMeshPartition.CoupledComplexState State(bool forget)
+                {
+                    var none = new int[tris.Count];
+                    for (int i = 0; i < none.Length; ++i) none[i] = -1;
+                    var state = new ExactMeshPartition.CoupledComplexState {
+                        Owner = new ExactMeshPartition(Array.Empty<DMesh3>()) { RoundingMaxDisplacement = 0.25 },
+                        Pos = pos.ToArray(), OrigPos = pos.ToArray(), VComp = new int[pos.Count],
+                        CompMaxAbs = new[] { Math.Pow(2, 50) }, CompDiag = new[] { 8.0 }, AreaDiag = new[] { 8.0 },      // (steps from 0.25 on)
+                        MergedVerts = new List<int>[pos.Count], Tris = tris.ToArray(), Sheets = new int[tris.Count],
+                        SheetKeys = new List<Index2i> { new Index2i(1, 0) }, ShellBack = none, ShellFront = none, Shells = new List<ExactMeshPartition.CoupledShell>()
+                    };
+                    state.Pairs.ForgetForTest = forget;
+                    state.RebuildAdjacencyAndTree();
+                    return state;
+                }
+                ExactMeshPartition.CoupledComplexState with = State(false), without = State(true);
+                for (int k = 0; k < 12; ++k) {
+                    int u = r.Next((n + 1) * (n + 1)), v = r.Next(2) == 0 ? u + 1 : u + n + 1;
+                    if (k % 2 == 0 || v >= (n + 1) * (n + 1)) {
+                        bool moved = ExactMeshPartition.try_move_single_vertex_discrete(with, u, false, new List<int>(), new List<Index2i>());
+                        Assert.Equal(ExactMeshPartition.try_move_single_vertex_discrete(without, u, false, new List<int>(), new List<Index2i>()), moved);
+                        if (moved) ++single;
+                    } else {
+                        bool moved = ExactMeshPartition.try_move_pair_discrete(with, u, v, false);
+                        Assert.Equal(ExactMeshPartition.try_move_pair_discrete(without, u, v, false), moved);
+                        if (moved) ++pairs;
+                    }
+                    Assert.Equal(without.Pos, with.Pos);
+                    Assert.Equal((without.TotalSingleEvals, without.TotalJointEvals), (with.TotalSingleEvals, with.TotalJointEvals));
+                }
+            }
+            Assert.True(single > 5 && pairs > 5, single + " moves of one vertex, " + pairs + " of two");
+        }
+
         // two vertices of one edge move: the crossings set aside are those of triangles with one of them only, by the side that stays
         [Theory]
         [InlineData(1)]

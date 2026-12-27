@@ -356,6 +356,9 @@ namespace g3
             int stride;
             bool remember;
 
+            /// <summary> for tests: remember nothing, as with too many pairs </summary>
+            internal bool ForgetForTest;
+
             public void Reset(int countA, int countB)
             {
                 for (int i = 0; i < Found.Count; ++i)
@@ -368,7 +371,7 @@ namespace g3
                 Fixed.Clear();
                 if (FixedOf.Length < countA) FixedOf = new int[2 * countA];
                 stride = countB;
-                remember = (long)countA * countB <= MaxPairs;
+                remember = (long)countA * countB <= MaxPairs && !ForgetForTest;
                 if (remember && countA * countB > seen.Length)
                     seen = new bool[countA * countB];
             }
