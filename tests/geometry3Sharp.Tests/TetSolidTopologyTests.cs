@@ -401,6 +401,18 @@ namespace geometry3Sharp.Tests
             TetMeshFidelity f = Compared(tets, input); Assert.Equal(lost ? TetMeshFidelity.TopologyResult.Different : TetMeshFidelity.TopologyResult.Same, f.SolidTopology); Assert.Equal(lost ? "lost 1 part of the input" : null, f.ShapeNote);
         }
 
+        // places on the rim of a sheet have ways as long as the sheet: one of them must not outvote those on its faces (second review of PR 4387). Sheets of 0.5 % of the diagonal on a cube, of many sizes
+        [Fact]
+        public void ALostSheet_ThickerThanTheMargin_IsMissed()
+        {
+            var r = new Random(5);
+            for (int k = 0; k < 40; ++k) {
+                Cells cube = Shape(At(0, 10), At(0, 10), At(0, 10)), sheet = Shape(At(0, 2 + 8 * r.NextDouble()), At(0, 2 + 8 * r.NextDouble()), At(10, 10.087)); DMesh3 input = MeshOf(cube, sheet);
+                Assert.NotEqual(TetMeshFidelity.TopologyResult.Different, Compared(CellTets(cube, sheet), input).SolidTopology);
+                TetMeshFidelity f = Compared(CellTets(cube), input); Assert.True(f.SolidTopology == TetMeshFidelity.TopologyResult.Different, "sheet " + k); Assert.Equal("lost 1 body of the input", f.ShapeNote);
+            }
+        }
+
         [Fact]
         public void ACancelledSearchForLostBodies_SaysSo()
         {
