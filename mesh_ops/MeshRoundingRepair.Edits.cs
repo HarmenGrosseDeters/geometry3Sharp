@@ -419,6 +419,9 @@ namespace g3
             }
             if (Mesh.CollapseEdge(b, a, out info) != MeshResult.Ok)
                 return false;
+            // (two triangles are gone without a mark_dirty)
+            foreach (int t in removed)
+                drop_from_far_trees(t);
             if (ruleLockedAtA != null) {
                 if (RuleLockedEdges.Contains(LockedKey(a, b)) == false) {
                     if (FixedVertexF != null && FixedVertexF(b)) RuleLocksReroutedThroughFixed++;

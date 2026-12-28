@@ -224,6 +224,7 @@ namespace g3
             tree = new TriangleBoxTree(new List<AxisAlignedBox3d>(boxAt));
             dirty.Clear();
             dirtyTree = null;
+            farTree = farDirtyTree = null;
             pending.Clear();
             pendingSet.Clear();
             version++;
@@ -237,6 +238,7 @@ namespace g3
             if (exactAtStart != null && tid >= 0 && tid < exactAtStart.Length)
                 exactAtStart[tid] = new Index3i(-1, -1, -1);
             dirty.Add(tid);
+            drop_from_far_trees(tid);
             pairsStale.Add(tid);
             if (dirtyTree != null && pendingSet.Add(tid))
                 pending.Add(tid);
@@ -276,6 +278,7 @@ namespace g3
                 boxes.Add(box(Mesh.GetTriangle(t)));
             }
             dirtyTree = new TriangleBoxTree(boxes);
+            farDirtyTree = null;
             DirtyTreeBuilds++;
             dirtyTreeLog?.Add(((long)evaluations << 32) | (uint)dirtyTids.Count);
             pending.Clear();
@@ -297,31 +300,47 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        int near_core(AxisAlignedBox3d query, List<int> result)
+        int near_core(AxisAlignedBox3d query, List<int> result, bool notFar = false)
         {
             int count = 0;
             result?.Clear();
-            // (the list overload: no list and no closure per query)
-            hits.Clear();
-            tree.Query(query, hits);
-            foreach (int i in hits) {
-                int t = treeTids[i];
-                if (dirty.Contains(t) == false && Mesh.IsTriangle(t))
-                    { result?.Add(t); count++; }
+            int save = movedV, save2 = movedV2;
+            if (notFar) {
+                // (near_not_far: the triangles that are apart are counted there)
+                movedV = movedV2 = -1;
+                if (farTree == null)
+                    farTree = far_tree(tree, treeTids, dirty, ref farLeafOf);
+                query_far_tree(farTree, query, result);
+                movedV = save;
+                movedV2 = save2;
+            } else {
+                // (the list overload: no list and no closure per query)
+                hits.Clear();
+                tree.Query(query, hits);
+                foreach (int i in hits) {
+                    int t = treeTids[i];
+                    if (dirty.Contains(t) == false && Mesh.IsTriangle(t))
+                        { result?.Add(t); count++; }
+                }
             }
             if (dirty.Count == 0)
                 return count;
-            int save = movedV, save2 = movedV2;
             movedV = movedV2 = -1;
             if (dirtyTree == null || pending.Count > 256)
                 rebuild_dirty_tree();
             // (a triangle in the tree that changed since is in pending, with its current box; one removed since is skipped)
-            hits.Clear();
-            dirtyTree.Query(query, hits);
-            foreach (int i in hits) {
-                int t = dirtyTids[i];
-                if (pendingSet.Contains(t) == false && Mesh.IsTriangle(t))
-                    { result?.Add(t); count++; }
+            if (notFar) {
+                if (farDirtyTree == null)
+                    farDirtyTree = far_tree(dirtyTree, dirtyTids, pendingSet, ref farDirtyLeafOf);
+                query_far_tree(farDirtyTree, query, result);
+            } else {
+                hits.Clear();
+                dirtyTree.Query(query, hits);
+                foreach (int i in hits) {
+                    int t = dirtyTids[i];
+                    if (pendingSet.Contains(t) == false && Mesh.IsTriangle(t))
+                        { result?.Add(t); count++; }
+                }
             }
             if (pending.Count > MaxPendingScanned)
                 MaxPendingScanned = pending.Count;
@@ -342,7 +361,9 @@ namespace g3
                         { result?.Add(t); count++; }
                 }
             }
-            if (check && result != null)
+            while (notFar && dismissedBefore.Count < result.Count)
+                dismissedBefore.Add(dismissed);
+            if (check && result != null && notFar == false)
                 check_near(query, result);
             movedV = save;
             movedV2 = save2;

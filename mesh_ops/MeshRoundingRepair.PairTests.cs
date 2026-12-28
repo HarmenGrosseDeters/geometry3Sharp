@@ -12,6 +12,7 @@ namespace g3
             drop_range(tid);
             index_changed(tid);
             snapshot_before_edit();
+            drop_from_far_trees(tid);
             pairsStale.Add(tid);
             Mesh.RemoveTriangle(tid, removeIsolatedVertices, false);
         }

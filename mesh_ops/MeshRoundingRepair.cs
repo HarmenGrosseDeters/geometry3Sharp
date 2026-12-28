@@ -1338,6 +1338,7 @@ namespace g3
             evaluations = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
             reset_effort();
             useFarPairs = NoFarPairsOnThisThread == false && LegacyEffortOnThisThread == false;
+            reset_far_queries();
             // (the partner lists hold for no mesh yet: the caller may have changed it since the last Apply)
             partners.Clear();
             partnersAt = -1;

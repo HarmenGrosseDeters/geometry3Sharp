@@ -868,7 +868,7 @@ namespace g3
                 // star filter: every way of listing them lists those, so the count does not depend on it. A query of near also
                 // counts those the filter takes: near lists every one of them, the hub's whole star, and the count must bound
                 // that work)
-                bool nearListed = false;
+                bool nearListed = false, notFar = false;
                 if (batchHub >= 0 && batch_query(t)) {
                     int count = batch_neighbours(t, ref tris[i], tris, degen, removedSet, scratch);
                     if (legacyEffort)
@@ -881,7 +881,7 @@ namespace g3
                     if (check)
                         check_listed(t, ref tris[i], -1, scratch, removedSet);
                 } else {
-                    near(box(t), scratch);
+                    notFar = near_not_far(i, t, ref tris[i], scratch);
                     nearListed = true;
                     if (legacyEffort)
                         enumeratedNeighbours += scratch.Count;
@@ -903,7 +903,11 @@ namespace g3
                 // are tested, not the whole star)
                 toTest.Clear();
                 long chargedBefore = enumeratedNeighbours;
+                int listed = 0;
+                var counted = Index2i.Zero;
                 foreach (int x in scratch) {
+                    if (notFar)
+                        count_dismissed(dismissedBefore[listed++], ref counted);
                     if (removedSet.Contains(x))
                         continue;
                     // (tested by the pass of the old partners: counted there, once, as an exact test; not as a neighbour, so that the
@@ -947,6 +951,8 @@ namespace g3
                         if (recording) recordPairs.Add(new Index2i(i, x));
                     }
                 }
+                if (notFar)
+                    count_dismissed(dismissed, ref counted);
                 if (check && legacyEffort == false && nearListed == false)
                     check_charge(i, t, ref tris[i], enumeratedNeighbours - chargedBefore, removedSet);
                 if (ordered) {
