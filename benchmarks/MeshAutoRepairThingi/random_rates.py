@@ -15,6 +15,8 @@ import argparse
 import csv
 import json
 import math
+import importlib.metadata
+import struct
 import os
 import shutil
 import subprocess
@@ -35,7 +37,10 @@ OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
-MODES = [*PAIR] + ra.MODES
+# MeshFix (GPL) as the reference the repair bar names (#4466): the pymeshfix package run as a black box, never read. Its default keeps the largest part only,
+# so it runs a second way that keeps all parts, and the better of the two counts for a file.
+MESHFIX = {"meshfix": True, "meshfix_all": False}     # mode: remove_smallest_components
+MODES = [*PAIR] + ra.MODES + list(MESHFIX)
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
@@ -140,6 +145,7 @@ def classify_robust(drv, j):
 
 
 def classify(mode, drv, j, **kw):
+    mode = "robust" if mode in MESHFIX else mode      # (judged by the same rules as our repair)
     # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
     if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
         if mode in PAIR:
@@ -157,12 +163,37 @@ def verdict_without_marks(drv, j):
     return classify_robust(dict(drv, marks="ThickenedSurface"), dict(j, out_si_capped=False))[0]
 
 
+def read_g3ar(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    _, nv, nt = struct.unpack_from("<iii", data, 4)
+    verts = [struct.unpack_from("<ddd", data, 16 + 24 * i) for i in range(nv)]
+    tris = [struct.unpack_from("<iii", data, 16 + 24 * nv + 12 * i) for i in range(nt)]
+    return verts, tris
+
+
+def meshfix_tool(mode, in_g3ar, out):
+    """one MeshFix call in its own process, so that the time limit holds for it as for our repair; the time is the call's, without starting Python"""
+    import numpy as np
+    import pymeshfix
+    verts, tris = read_g3ar(in_g3ar)
+    v, f = np.asarray(verts, np.float64).reshape(-1, 3), np.asarray(tris, np.int32).reshape(-1, 3)
+    start = time.perf_counter()
+    rv, rf = pymeshfix.clean_from_arrays(v, f, remove_smallest_components=MESHFIX[mode])
+    ms = 1000 * (time.perf_counter() - start)
+    if len(rf):
+        ra.write_g3ar(out, rv, rf)
+    print(json.dumps({"apply_ok": bool(len(rf)), "elapsed_ms": ms, "library": "pymeshfix " + importlib.metadata.version("pymeshfix")}))
+
+
 def repair_and_judge(in_g3ar, mode, td, paired=False):
     """one run: the row without the file's own fields"""
     out = os.path.join(td, f"out_{mode}.g3ar")
     if os.path.exists(out):
         os.remove(out)
     def repair(target):
+        if mode in MESHFIX:
+            return ra._run_subprocess_json([sys.executable, os.path.abspath(__file__), "meshfix-tool", mode, in_g3ar, target], REPAIR_TIMEOUT_S)
         return ra._run_subprocess_json(["dotnet", OLD_DLL if mode == "robust_old" else ra.DRIVER_DLL, "repair", in_g3ar, "robust" if mode in PAIR else mode, target], STOP_S if paired else REPAIR_TIMEOUT_S)
     drv, wall, late, crashed, err = repair(out)
     times = []
@@ -275,6 +306,13 @@ def run(cases, out, data, modes):
         emit(w, {"id": CANARY, "source": "canary", **row, **prov})
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
+        for m in [m for m in modes if m in MESHFIX]:       # a clean closed box has to come through MeshFix as it is, or it was not run
+            box = os.path.join(td, "box.g3ar")
+            ra.write_g3ar(box, *ra._make_box_verts_tris(0, 0, 0, 1, 1, 1))
+            fixed = repair_and_judge(box, m, td)
+            print("canary", m, fixed["verdict"], fixed.get("library"), flush=True)
+            if fixed["verdict"] != "right":
+                sys.exit(f"CANARY FAILED: {m} does not give a clean box back")
         paired = "robust_old" in modes      # (alone for a third version, whose rows are read beside those of the first run)
         if paired:
             old = repair_and_judge(src, "robust_old", td, True)
@@ -402,9 +440,28 @@ def summary(paths, planned=0, shards=0, without=()):
                 ex = "" if v == "right" else "; ".join(f"{r['id']} {r.get('reason') or r['detail']}" for r in sub[:6])
                 print(f"| {v} | {n} | {quiet} | {tris[len(tris) // 2]} | {ex} |")
             print()
+    against_meshfix(rows)
     if missing:
         print("INCOMPLETE, no rate may be taken from this run: missing are " + " and ".join(missing))
     return 2 if bad_canary else 3 if missing else 0
+
+
+def against_meshfix(rows):
+    """our repair against the better of MeshFix's two ways on the same files, per group of damage (the bar of #4466: right at least as often)"""
+    by = {}
+    for r in rows:
+        by.setdefault((r["source"], r["id"]), {})[r["mode"]] = r
+    pairs_ = [(k[0], m.get("robust", {}), [m[x] for x in MESHFIX if x in m]) for k, m in by.items()]
+    pairs_ = [(source, ours, theirs) for source, ours, theirs in pairs_ if ours and theirs]
+    if not pairs_:
+        return
+    print("## Against MeshFix on the same files\n")
+    print("| list | damage | files | ours right | MeshFix right, better way | only ours | only MeshFix |\n|---|---|---:|---:|---:|---:|---:|")
+    groups = sorted({(source, ours.get("group", "unknown")) for source, ours, _ in pairs_}) + sorted({(source, "all") for source, _, _ in pairs_})
+    for source, kind in groups:
+        mine = [(ours["verdict"] == "right", any(t["verdict"] == "right" for t in theirs)) for s, ours, theirs in pairs_ if s == source and kind in ("all", ours.get("group", "unknown"))]
+        print(f"| {source} | {kind} | {len(mine)} | {sum(a for a, _ in mine)} | {sum(b for _, b in mine)} | {sum(a and not b for a, b in mine)} | {sum(b and not a for a, b in mine)} |")
+    print()
 
 
 def mcnemar(won, lost):
@@ -453,10 +510,13 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust,meshfix,meshfix_all")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
+    p = sp.add_parser("meshfix-tool"); p.add_argument("mode", choices=sorted(MESHFIX)); p.add_argument("input"); p.add_argument("out")
     a = ap.parse_args(argv)
+    if a.cmd == "meshfix-tool":
+        return meshfix_tool(a.mode, a.input, a.out)
     if a.cmd == "plan":
         plan(a.out, a.source, a.first, a.count, a.shard, a.shards, [i for i in a.ids.replace(" ", "").split(",") if i])
         return 0

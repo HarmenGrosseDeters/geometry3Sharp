@@ -27,6 +27,19 @@ def judged(vi, ti, vo, to):
     return j
 
 
+class MeshFix(unittest.TestCase):
+    def test_judged_as_our_repair_and_counted_by_the_better_way(self):
+        # a crossing left in the result is a fault for MeshFix as for our repair
+        j = judged(*box(0, 0, 0, 1, 1, 1), *merge(*box(0, 0, 0, 1, 1, 1), *box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)))
+        self.assertEqual(rr.classify("meshfix_all", OK, j)[0], rr.classify("robust", OK, j)[0])
+        self.assertNotEqual(rr.classify("meshfix", OK, j)[0], "right")
+        rows = [{"source": "web", "id": "a", "mode": m, "verdict": v, "group": "clean"} for m, v in (("robust", "wrong_shape"), ("meshfix", "lost_body"), ("meshfix_all", "right"))]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rr.against_meshfix(rows)
+        self.assertIn("| web | clean | 1 | 0 | 1 | 0 | 1 |", out.getvalue())
+
+
 class Judge(unittest.TestCase):
     def setUp(self):
         self.big = box(0, 0, 0, 10, 10, 10)
