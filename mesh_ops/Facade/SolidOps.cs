@@ -1363,6 +1363,10 @@ namespace g3
                         detail += " (" + r.UnclearShellsFilled.ToString(CultureInfo.InvariantCulture) + " unclear nested shell(s) filled)";
                     if (r.HollowSpacesPutBack)
                         detail += " (hollow space wall(s) restored)";
+                    if (r.WallsAcrossBodies > 0)
+                        detail += " (" + r.WallsAcrossBodies.ToString(CultureInfo.InvariantCulture) + " wall(s) in several bodies together, of hollow spaces or of bodies inside out)";
+                    if (r.WallsUnderAHole > 0)
+                        detail += " (" + r.WallsUnderAHole.ToString(CultureInfo.InvariantCulture) + " wall(s) under a hole, of hollow spaces or of bodies inside out)";
                     warnings.Add(detail + ".");
                 }
             }
