@@ -6,6 +6,9 @@ This guide helps you choose between topology-preserving repair (`MeshAutoRepair`
 
 ## Decision Tree: Which Repair or Wrap Class?
 
+**A broken file? Start with `MeshRobustRepair`.** On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3; `MeshAutoRepair` with default settings got 27 right.
+Take `MeshAutoRepair` for a mesh that is mostly good and whose triangles should stay, and check its result.
+
 ```text
 Need to preserve original triangles?
 ├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair (PostRepairCleanup = true)
