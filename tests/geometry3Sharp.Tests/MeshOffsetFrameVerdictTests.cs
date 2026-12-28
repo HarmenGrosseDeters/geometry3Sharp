@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
         internal static DMesh3 FuzzerInput(int seed, out double distance)
         {
             PipelineChain chain = PipelineFuzzer.Generate(seed);
-            DMesh3 m = PipelineFuzzer.BuildInput(chain);
+            DMesh3 m = PipelineFuzzer.BuildInput(chain, portable: true);       // (the last digit of its points decides if the contouring is repeated in a far frame)
             foreach (PipelineStepSpec spec in chain.Steps) {
                 if (spec.Name == "Offset") {
                     var rng = new Random(spec.Seed);
