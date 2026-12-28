@@ -38,7 +38,8 @@ namespace g3
 
         /// <summary>
         /// "Normal" meshes are counter-clockwise (normals point outward). Unity is CW though...
-        /// Set to true to reverse the triangle orientation.
+        /// Set to true to reverse the triangle orientation. Only the winding changes: the vertex normals still point outward, as a
+        /// left-handed engine (eg Unity) needs them; taken counter-clockwise, they then oppose the faces.
         /// </summary>
         public bool Clockwise = false;
 
@@ -134,7 +135,8 @@ namespace g3
         /// <summary> Create a new DMesh3 from the generated arrays. Generate() must have been called. </summary>
         public virtual DMesh3 MakeDMesh()
         {
-            DMesh3 m = new DMesh3();
+            // (without a normals array: MakeMesh enables it where the generator's normals are wanted, so that none are claimed otherwise, #4360)
+            DMesh3 m = DMesh3.WithoutNormals();
             MakeMesh(m);
             return m;
         }
