@@ -173,22 +173,25 @@ static class PartitionRealData
         }
         solid.Sort((x, y) => x.volume.CompareTo(y.volume));
         foreach (DMesh3 h in hollow) {
-            Vector3d p = h.GetVertex(h.VertexIndices().First());
-            int k = solid.FindIndex(s => Inside(s.mesh, p));
+            int k = solid.FindIndex(s => Inside(s.mesh, h));
             if (k < 0) return null;
             MeshEditor.Append(solid[k].mesh, h);
         }
         return solid.Count < 2 ? null : solid.Skip(Math.Max(0, solid.Count - MaxParts)).Select(s => s.mesh).ToList();
     }
 
-    static bool Inside(DMesh3 m, Vector3d p)
+    // whether the hollow is inside: from its first corner that is on no edge of the solid (every line through a corner on an edge meets the edge)
+    static bool Inside(DMesh3 m, DMesh3 hollow)
     {
         var tree = new Tree(Copy(m));
         var hits = new List<(double t, int tri, int sign)>();
         var random = new Random(1);
-        P3 d;
-        do { d = new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5); d = (1 / d.Length) * d; } while (!tree.Line(new P3(p.x, p.y, p.z), d, hits));
-        return hits.Where(h => h.t < 0).Sum(h => -h.sign) > 0;
+        foreach (Vector3d p in hollow.Vertices())
+            for (int tries = 0; tries < 20; ++tries) {
+                var d = new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                if (tree.Line(new P3(p.x, p.y, p.z), (1 / d.Length) * d, hits)) return hits.Where(h => h.t < 0).Sum(h => -h.sign) > 0;
+            }
+        return false;
     }
 
     static DMesh3 Map(DMesh3 m, Func<Vector3d, Vector3d> f)
@@ -209,9 +212,9 @@ static class PartitionRealData
     }
 
     // the box turned, with a corner on one edge of every triangle, as near to it as doubles are, and a needle between
-    static DMesh3 Needles(DMesh3 box)
+    static DMesh3 Needles(DMesh3 box, double degrees = 40)
     {
-        MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(Vector3d.One.Normalized, 40));
+        if (degrees != 0) MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(Vector3d.One.Normalized, degrees));
         foreach (int t in box.TriangleIndices().ToArray()) {
             Index3i tri = box.GetTriangle(t);
             int a = tri[t % 3], b = tri[(t + 1) % 3], c = tri[(t + 2) % 3], p = box.AppendVertex(Vector3d.Lerp(box.GetVertex(a), box.GetVertex(b), 0.3 + 0.02 * t));
@@ -554,6 +557,19 @@ static class PartitionRealData
         var needles = Partition(thin, PartitionMaterialRule.ExactOccupancyMask);
         string off = needles.Compute() && needles.RoundingClean ? new Judge(thin.Select(Copy)).Check(Copy(needles)) : needles.Status.ToString();
         Check("inputs with needles: right " + off, off == "");
+        // the same without the turn: triangles without area on straight edges, and places on them that no line gets through
+        var flat = new List<DMesh3> { Needles(Box(new Vector3d(-0.7, -0.5, -0.6), new Vector3d(0.6, 0.8, 0.5)), 0), Needles(Box(new Vector3d(0.1, -0.3, -0.2), new Vector3d(1.3, 1.1, 0.9)), 0) };
+        var straight = Partition(flat, PartitionMaterialRule.ExactOccupancyMask);
+        var flatJudge = new Judge(flat.Select(Copy));
+        off = straight.Compute() && straight.RoundingClean ? flatJudge.Check(Copy(straight)) : straight.Status.ToString();
+        Check("inputs with triangles without area on straight edges: right, no line lost " + off, off == "" && flatJudge.LinesLost == 0);
+        // a hollow that touches another solid with its first corner still finds the solid that it is in
+        DMesh3 touching = Cube(0, 3), hole = Cube(1, 2);
+        hole.ReverseOrientation();
+        MeshEditor.Append(touching, hole);
+        MeshEditor.Append(touching, Cube(0.5, 1));
+        List<DMesh3> split = Parts(touching);
+        Check("a hollow at a corner of another solid", split != null && split.Count == 2 && split[0].TriangleCount == 12 && split[1].TriangleCount == 24);
         var again = new Judge(known.Select(Copy));
         Check("the same lines every time", again.Lines == judge.Lines && again.PairsBetween == judge.PairsBetween && again.PairsBetween > 0);
         DMesh3 open = Cube(0, 1), turned = Cube(0, 1);
