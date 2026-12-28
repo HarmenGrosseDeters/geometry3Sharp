@@ -254,6 +254,19 @@ namespace gs
     /// bit-identical rotations and exact 2^k-scaled translations, and UTM-scale offsets remain accurate.
     /// Transcendental functions route through <see cref="CoreMath"/> for cross-platform bit determinism.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Supported overlap:</b> At least 60% mutual surface overlap is recommended. Below 45% overlap (especially
+    /// around 30%), alignments are frequently refused with <see cref="PointCloudRegistrationStatus.InsufficientCorrespondences"/>
+    /// or <see cref="PointCloudRegistrationStatus.Ambiguous"/>, and a final surface-consistency check rejects poses whose
+    /// coherent points strongly contradict the opposite surface's free space or interior or show a spatially coherent
+    /// residual bias.
+    /// </para>
+    /// <para>
+    /// <b>Typical accuracy (separately sampled clouds, no sensor noise):</b> roughly <c>1e-4</c> of the cloud bounding
+    /// diagonal without outliers, and roughly <c>2e-3</c> of the cloud diagonal with 20% random background outliers.
+    /// </para>
+    /// </remarks>
     public sealed class PointCloudRegistration
     {
         const int FpfhBinsPerFeature = 11;
@@ -943,6 +956,18 @@ namespace gs
                 Options.MinCorrespondences, Options.Loss,
                 isGlobalOnly: false,
                 checkDistinctCompetitor: Options.Mode == PointCloudRegistrationMode.GlobalThenFine);
+
+            if (result.IsSuccess && (Options.Mode == PointCloudRegistrationMode.GlobalThenFine || Options.Loss != RegistrationRobustLoss.None)) {
+                EvaluateSurfaceConsistency(
+                    result,
+                    srcFinePts, srcFineN, srcFineValid,
+                    dstFinePts, dstFineN, dstFineValid,
+                    rCur, tCurNorm, normDiag,
+                    cosMaxAngle, Options.MaxNormalAngleDeg,
+                    allowParallel, cancellationToken);
+                if (cancellationToken.IsCancellationRequested)
+                    return Fail(result, PointCloudRegistrationStatus.Cancelled, "Operation was cancelled.");
+            }
             return result;
         }
 
@@ -3049,6 +3074,269 @@ namespace gs
 
             result.Status = PointCloudRegistrationStatus.Success;
             result.Message = string.Empty;
+        }
+
+        // Second-sign consistency check executed once on the final winning alignment.
+        // Estimated overlap alone cannot separate low-overlap wrong shifts/flips from valid partial or outlier-heavy
+        // scans, so we check (1) coherent points contradicting the opposite surface's free space or interior and
+        // (2) spatially coherent tight-inlier residual bias (which distinguishes systematic flips from zero-mean noise).
+        static void EvaluateSurfaceConsistency(
+            PointCloudRegistrationResult result,
+            Vector3d[] srcPts,
+            Vector3d[] srcNrm,
+            bool[] srcValid,
+            Vector3d[] dstPts,
+            Vector3d[] dstNrm,
+            bool[] dstValid,
+            Matrix3d r,
+            Vector3d t,
+            double normDiag,
+            double cosMaxAngle,
+            double maxNormalAngleDeg,
+            bool allowParallel,
+            CancellationToken ct)
+        {
+            if (maxNormalAngleDeg >= 180.0 || ct.IsCancellationRequested)
+                return;
+
+            ExtractCoherentCloud(srcPts, srcNrm, srcValid, r, t, applyTransform: true, allowParallel, ct,
+                out Vector3d[] cohSrcPts, out Vector3d[] cohSrcNrm);
+            if (ct.IsCancellationRequested) return;
+            ExtractCoherentCloud(dstPts, dstNrm, dstValid, Matrix3d.Identity, Vector3d.Zero, applyTransform: false, allowParallel, ct,
+                out Vector3d[] cohDstPts, out Vector3d[] cohDstNrm);
+            if (ct.IsCancellationRequested) return;
+
+            int nS = cohSrcPts.Length;
+            int nT = cohDstPts.Length;
+            if (nS < 12 || nT < 12)
+                return;
+
+            double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
+            double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
+            for (int i = 0; i < nS; ++i) {
+                Vector3d p = cohSrcPts[i];
+                if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+                if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+            }
+            for (int j = 0; j < nT; ++j) {
+                Vector3d p = cohDstPts[j];
+                if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+                if (p.z < minZ) minZ = p.z; if (p.z > maxZ) maxZ = p.z;
+            }
+            double dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+            double cohDiag = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (!MathUtil.IsFinite(cohDiag) || !(cohDiag > 0.0))
+                cohDiag = normDiag;
+            if (!(cohDiag > 0.0))
+                return;
+
+            var srcTree = new KdTree3d(cohSrcPts);
+            var dstTree = new KdTree3d(cohDstPts);
+
+            double rLo = 0.04 * cohDiag;
+            double rOff = 0.03 * cohDiag;
+            double rTight = 0.025 * cohDiag;
+            double rTightSq = rTight * rTight;
+            double rPlane = 0.005 * cohDiag;
+            double tightDeg = Math.Min(maxNormalAngleDeg, 45.0);
+            double cosTight = Math.Max(cosMaxAngle, CoreMath.Cos(tightDeg * (Math.PI / 180.0)));
+
+            // 1. Bidirectional signed free-space (exterior) and penetration (interior) contradiction.
+            int extS = 0, intS = 0, tightCount = 0;
+            var tightPts = new Vector3d[nS];
+            var tightSgn = new double[nS];
+
+            for (int i = 0; i < nS; ++i) {
+                if (ct.IsCancellationRequested) return;
+                Vector3d p = cohSrcPts[i];
+                int j = dstTree.FindNearest(p, out double d2);
+                if (j < 0) continue;
+                double d = Math.Sqrt(d2);
+                Vector3d diff = p - cohDstPts[j];
+                double sgn = diff.Dot(cohDstNrm[j]);
+                if (d > rLo) {
+                    if (sgn > rOff) ++extS;
+                    else if (sgn < -rOff) ++intS;
+                }
+                if (d2 <= rTightSq && cohSrcNrm[i].Dot(cohDstNrm[j]) >= cosTight) {
+                    Vector3d nSum = cohSrcNrm[i] + cohDstNrm[j];
+                    double nLen = nSum.Length;
+                    if (nLen > 1e-12) {
+                        double spl = diff.Dot(nSum) / nLen;
+                        if (MathUtil.IsFinite(spl) && Math.Abs(spl) <= rPlane) {
+                            tightPts[tightCount] = p;
+                            tightSgn[tightCount] = spl;
+                            ++tightCount;
+                        }
+                    }
+                }
+            }
+
+            int extT = 0, intT = 0;
+            for (int j = 0; j < nT; ++j) {
+                if (ct.IsCancellationRequested) return;
+                Vector3d q = cohDstPts[j];
+                int i = srcTree.FindNearest(q, out double d2);
+                if (i < 0) continue;
+                double d = Math.Sqrt(d2);
+                if (d > rLo) {
+                    double sgn = (q - cohSrcPts[i]).Dot(cohSrcNrm[i]);
+                    if (sgn > rOff) ++extT;
+                    else if (sgn < -rOff) ++intT;
+                }
+            }
+
+            double extFrac = Math.Max((double)extS / nS, (double)extT / nT);
+            double intFrac = Math.Max((double)intS / nS, (double)intT / nT);
+            if (extFrac > 0.22 || intFrac > 0.18 || extFrac + intFrac > 0.34) {
+                result.Status = PointCloudRegistrationStatus.InsufficientCorrespondences;
+                result.Message = "Aligned clouds have too many coherent points contradicting the opposite surface's free space or interior.";
+                return;
+            }
+
+            // 2. Spatially coherent tight-inlier residual bias (rejects systematic thin-wall flips while allowing zero-mean noise).
+            if (tightCount >= 12) {
+                var tightArr = new Vector3d[tightCount];
+                var absRes = new double[tightCount];
+                for (int i = 0; i < tightCount; ++i) {
+                    tightArr[i] = tightPts[i];
+                    absRes[i] = Math.Abs(tightSgn[i]);
+                }
+                double medAbs = Median(absRes, tightCount);
+                if (medAbs > 0.0 && MathUtil.IsFinite(medAbs)) {
+                    double thr = 0.2 * medAbs;
+                    var tightTree = new KdTree3d(tightArr);
+                    int kQuery = Math.Min(tightCount, 7);
+                    var idxBuf = new int[kQuery];
+                    var distBuf = new double[kQuery];
+                    int agree = 0, totalNbr = 0, biasSamples = 0;
+                    double biasSum = 0.0;
+
+                    for (int i = 0; i < tightCount; ++i) {
+                        if (ct.IsCancellationRequested) return;
+                        double ri = tightSgn[i];
+                        if (Math.Abs(ri) < thr) continue;
+                        int found = tightTree.FindKNearest(tightArr[i], kQuery, idxBuf, distBuf);
+                        int sgnI = ri >= 0.0 ? 1 : -1;
+                        double nbrSum = 0.0;
+                        int nbrCnt = 0;
+                        for (int tIdx = 0; tIdx < found; ++tIdx) {
+                            int j = idxBuf[tIdx];
+                            if (j == i) continue;
+                            double rj = tightSgn[j];
+                            if ((rj >= 0.0 ? 1 : -1) == sgnI) ++agree;
+                            ++totalNbr;
+                            nbrSum += rj;
+                            ++nbrCnt;
+                        }
+                        if (nbrCnt > 0) {
+                            biasSum += Math.Abs(nbrSum / nbrCnt) / cohDiag;
+                            ++biasSamples;
+                        }
+                    }
+
+                    if (biasSamples >= 8 && totalNbr > 0) {
+                        double signAgr = (double)agree / totalNbr;
+                        double cohBias = biasSum / biasSamples;
+                        if (cohBias > 1.2e-3 && signAgr >= 0.70) {
+                            result.Status = PointCloudRegistrationStatus.InsufficientCorrespondences;
+                            result.Message = "Aligned surfaces exhibit a spatially coherent point-to-plane residual bias.";
+                        }
+                    }
+                }
+            }
+        }
+
+        // Retains surface-coherent points by rejecting isolated outliers whose 4th-nearest-neighbor distance
+        // exceeds 2.5 * median(d4). Deterministic and strictly 2^k scale-invariant.
+        static void ExtractCoherentCloud(
+            Vector3d[] pts,
+            Vector3d[] nrm,
+            bool[] valid,
+            Matrix3d r,
+            Vector3d t,
+            bool applyTransform,
+            bool allowParallel,
+            CancellationToken ct,
+            out Vector3d[] outPts,
+            out Vector3d[] outNrm)
+        {
+            int n = pts.Length;
+            int validCount = 0;
+            for (int i = 0; i < n; ++i)
+                if (valid[i]) ++validCount;
+
+            var vPts = new Vector3d[validCount];
+            var vNrm = new Vector3d[validCount];
+            int w = 0;
+            for (int i = 0; i < n; ++i) {
+                if (!valid[i]) continue;
+                vPts[w] = applyTransform ? (r * pts[i] + t) : pts[i];
+                vNrm[w] = applyTransform ? (r * nrm[i]) : nrm[i];
+                ++w;
+            }
+
+            if (validCount < 8) {
+                outPts = vPts;
+                outNrm = vNrm;
+                return;
+            }
+
+            var tree = new KdTree3d(vPts);
+            const int kQuery = 5; // self + 4 nearest neighbors
+            var d4 = new double[validCount];
+
+            Action<int, NeighborWork> body = (i, work) => {
+                if (ct.IsCancellationRequested) return;
+                int found = tree.FindKNearest(vPts[i], kQuery, work.Indices, work.DistSq);
+                d4[i] = found >= kQuery ? Math.Sqrt(work.DistSq[found - 1]) : 0.0;
+            };
+
+            if (allowParallel && validCount >= 128)
+                gParallel.ForRange(validCount, () => new NeighborWork(kQuery), body);
+            else {
+                var work = new NeighborWork(kQuery);
+                for (int i = 0; i < validCount; ++i) body(i, work);
+            }
+
+            if (ct.IsCancellationRequested) {
+                outPts = vPts;
+                outNrm = vNrm;
+                return;
+            }
+
+            var d4Copy = new double[validCount];
+            Array.Copy(d4, d4Copy, validCount);
+            double medD4 = Median(d4Copy, validCount);
+            if (!(medD4 > 0.0) || !MathUtil.IsFinite(medD4)) {
+                outPts = vPts;
+                outNrm = vNrm;
+                return;
+            }
+
+            double maxD4 = 2.5 * medD4;
+            int keep = 0;
+            for (int i = 0; i < validCount; ++i)
+                if (d4[i] <= maxD4) ++keep;
+
+            if (keep < 6) {
+                outPts = vPts;
+                outNrm = vNrm;
+                return;
+            }
+
+            outPts = new Vector3d[keep];
+            outNrm = new Vector3d[keep];
+            int ow = 0;
+            for (int i = 0; i < validCount; ++i) {
+                if (d4[i] <= maxD4) {
+                    outPts[ow] = vPts[i];
+                    outNrm[ow] = vNrm[i];
+                    ++ow;
+                }
+            }
         }
 
         static void RunGncIrls(

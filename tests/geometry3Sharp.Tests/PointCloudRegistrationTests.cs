@@ -1346,5 +1346,69 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(fullOk >= 3, $"Expected clean full-overlap touching-boxes recovery, got {fullOk}/4");
         }
+
+        [Fact]
+        public void SurfaceConsistency_RefusesFreeSpaceContradiction()
+        {
+            var (basePts, baseNrm) = BuildSteppedBlock(0.08);
+            double diag = Diagonal(basePts);
+
+            // Add a coherent slab floating in front of the top face (+Z) of source only (~30% of source).
+            var srcPts = new List<Vector3d>(basePts);
+            var srcNrm = new List<Vector3d>(baseNrm);
+            int extraTarget = (int)(basePts.Length * 0.45);
+            int side = (int)Math.Ceiling(Math.Sqrt(extraTarget));
+            for (int ix = 0; ix < side && srcPts.Count - basePts.Length < extraTarget; ++ix) {
+                for (int iy = 0; iy < side && srcPts.Count - basePts.Length < extraTarget; ++iy) {
+                    double x = 0.05 + 1.1 * ix / Math.Max(1, side - 1);
+                    double y = 0.05 + 0.7 * iy / Math.Max(1, side - 1);
+                    double z = 0.9 + 0.14 * diag;
+                    srcPts.Add(new Vector3d(x, y, z));
+                    srcNrm.Add(Vector3d.AxisZ);
+                }
+            }
+
+            var opts = new PointCloudRegistrationOptions {
+                Mode = PointCloudRegistrationMode.FineOnly,
+                Loss = RegistrationRobustLoss.Tukey,
+                FineMaxIterations = 30
+            };
+            PointCloudRegistrationResult res = PointCloudRegistration.Register(srcPts, basePts, srcNrm, baseNrm, opts);
+            Assert.Equal(PointCloudRegistrationStatus.InsufficientCorrespondences, res.Status);
+            Assert.Contains("free space", res.Message);
+        }
+
+        [Fact]
+        public void SurfaceConsistency_RefusesCoherentResidualBias_AllowsZeroMeanNoise()
+        {
+            var (basePts, baseNrm) = BuildSteppedBlock(0.08);
+            double diag = Diagonal(basePts);
+
+            // Constant outward shell offset along every normal: stationary for symmetric point-to-plane ICP,
+            // so the residual magnitude (~0.002 * diag) is spatially coherent across all faces.
+            var offsetPts = new Vector3d[basePts.Length];
+            double offset = 0.0022 * diag;
+            for (int i = 0; i < basePts.Length; ++i)
+                offsetPts[i] = basePts[i] + baseNrm[i] * offset;
+
+            var opts = new PointCloudRegistrationOptions {
+                Mode = PointCloudRegistrationMode.FineOnly,
+                Loss = RegistrationRobustLoss.Tukey,
+                FineMaxIterations = 30
+            };
+            PointCloudRegistrationResult biased = PointCloudRegistration.Register(offsetPts, basePts, baseNrm, baseNrm, opts);
+            Assert.Equal(PointCloudRegistrationStatus.InsufficientCorrespondences, biased.Status);
+            Assert.Contains("coherent point-to-plane residual bias", biased.Message);
+
+            // Zero-mean normal noise of the same magnitude cancels locally and must still succeed.
+            var rng = new UniformRng(0xCAFEBABE12345678UL);
+            var noisyPts = new Vector3d[basePts.Length];
+            double sigma = 0.0022 * diag;
+            for (int i = 0; i < basePts.Length; ++i)
+                noisyPts[i] = basePts[i] + baseNrm[i] * (rng.NextGaussianApprox() * sigma);
+
+            PointCloudRegistrationResult noisy = PointCloudRegistration.Register(noisyPts, basePts, baseNrm, baseNrm, opts);
+            Assert.True(noisy.IsSuccess, $"{noisy.Status}: {noisy.Message}");
+        }
     }
 }
