@@ -101,7 +101,7 @@ Cases where the library reports success and the result can be wrong:
   filled gap has no sure sign ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
 - `MeshRobustRepair` can end in the alpha wrap with only a thin skin around the surface and most of the solid missing (up
   to 98 % on a built case, 73 to 89 % on two web files). The result is marked `EnclosedSpace` in `ResultLosses`. The mark
-  also appears on usable results around enclosed air, eg a lampshade (5 of 16 marked ones). Check marked results, or set
+  also appears on usable results around enclosed air, eg a lampshade (all 5 marks among 16 wraps of random web models). Check marked results, or set
   `RefuseWrapMissingVolume` to refuse them ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
 - `MeshRobustRepair` and `MeshAutoRepair`: in a file that has triangles stored twice and also gaps or turned triangles, an
   edge of the surface can be turned.
