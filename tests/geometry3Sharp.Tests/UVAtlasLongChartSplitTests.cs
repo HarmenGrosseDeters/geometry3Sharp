@@ -82,6 +82,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, atlas.Overlap.InvertedTriangles);
         }
 
+        [Theory]
+        [InlineData(0.005)]
+        [InlineData(0.01)]
+        public void NearSquareStrip_GainBelowMinimum_IsDropped(double padding)
+        {
+            // Area = 1.65, long side = 1.65 / sqrt(1.65) = 1.2845 > 1.0, so splitting is tried.
+            // Splitting gains less than MinLongChartCoverageGain (0.02), so the cut must be dropped.
+            DMesh3 rect = Strip(length: 1.65, width: 1.0, nx: 16, ny: 8);
+            var atlas = new UVAtlasGenerator(rect) { Padding = padding };
+            Assert.True(atlas.Compute(), atlas.Error);
+
+            Assert.Equal(1, atlas.ChartCount);
+            Assert.Equal(0.0, atlas.SeamLength, 12);
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+            Assert.Equal(0, atlas.CollapsedTriangleCount);
+        }
+
         [Fact]
         public void LongStrip_ExplicitSingleChartConesOrUnpacked_DoesNotSplit()
         {
@@ -227,7 +245,8 @@ namespace geometry3Sharp.Tests
         {
             // Pinched diamond inside the left half (len=25.96, dy=1e-16, dz=1e-4) stays clean when packed
             // as one chart, yet collapses 2 non-degenerate triangles in UVPacker when split and repacked.
-            // Removing the overlap/inversion/collapsed gate in trySplitLongCharts causes this test to fail.
+            // Raised distortion limits keep piece 0 within limits (deltaOver == 0) so the split reaches
+            // the overlap/inversion/collapsed gate in trySplitLongCharts instead of stopping earlier.
             const double len = 25.96, y = 0.5, dy = 1e-16, dz = 1e-4;
             var m = new DMesh3();
             int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
@@ -256,6 +275,67 @@ namespace geometry3Sharp.Tests
             var uv = new Vector2d[m.MaxVertexID];
             foreach (int vid in m.VertexIndices())
                 uv[vid] = new Vector2d(m.GetVertex(vid).x, m.GetVertex(vid).y);
+
+            var inputOv = UVOverlap.Compute(m, uv);
+            Assert.Equal(0, inputOv.OverlappingPairs);
+            Assert.Equal(0, inputOv.InvertedTriangles);
+            Assert.Equal(0, inputOv.DegenerateTriangles);
+
+            var gen = new UVAtlasGenerator(m) { MaxConformalDistortion = 1e9, MaxAreaDistortion = 1e9 };
+            int chartCount; double coverage; UVOverlap ov;
+            bool accepted = gen.TrySplitChartForTest(m, uv, out chartCount, out coverage, out ov);
+            Assert.False(accepted);
+            Assert.Equal(1, chartCount);
+            Assert.Equal(0, ov.OverlappingPairs);
+            Assert.Equal(0, ov.InvertedTriangles);
+            Assert.Equal(0, UVAtlasGenerator.CollapsedTriangles(m, ov));
+        }
+
+        [Fact]
+        public void LongStrip_OverlapGate_DropsSplitWithOverlappingTriangles()
+        {
+            // Flat strip with a narrow slope-1/2 dyadic slit (eps = 2^-55, dx = -1e-16, len = 18.511).
+            // All triangles are thick and non-degenerate (distortion is exact: conformal=1, area=0),
+            // and both the input and the single-chart pack are clean. When split and repacked,
+            // floating-point rounding in UVPacker pushes the lower lip across the upper lip edge,
+            // producing 4 overlapping pairs with 0 inverted and 0 collapsed triangles.
+            // Removing the overlap check from trySplitLongCharts causes this test to fail.
+            const double len = 18.511, dx = -1e-16;
+            double eps = Math.Pow(2.0, -55);
+            var m = new DMesh3();
+            int V(double x, double y) => m.AppendVertex(new Vector3d(x, y, 0));
+            int v00 = V(-0.5, -0.5);
+            int v0mB = V(-0.5, -0.25 - eps);
+            int v0mT = V(-0.5, -0.25);
+            int v01 = V(-0.5, 0.5);
+            int vt0 = V(0.0, 0.0);
+            int vt1 = V(0.25, 0.125);
+            int vb1 = V(dx, 0.5 * dx - eps);
+            int tip = V(0.375, 0.1875);
+            int bm = V(len * 0.5 - 0.5, -0.5);
+            int tm = V(len * 0.5 - 0.5, 0.5);
+            int br = V(len - 0.5, -0.5);
+            int tr = V(len - 0.5, 0.5);
+            m.AppendTriangle(v00, vb1, v0mB);
+            m.AppendTriangle(v00, bm, vb1);
+            m.AppendTriangle(bm, tip, vb1);
+            m.AppendTriangle(v01, v0mT, vt0);
+            m.AppendTriangle(v01, vt0, vt1);
+            m.AppendTriangle(v01, vt1, tip);
+            m.AppendTriangle(v01, tip, tm);
+            m.AppendTriangle(bm, tm, tip);
+            m.AppendTriangle(bm, br, tr);
+            m.AppendTriangle(bm, tr, tm);
+
+            var uv = new Vector2d[m.MaxVertexID];
+            foreach (int vid in m.VertexIndices())
+                uv[vid] = new Vector2d(m.GetVertex(vid).x, m.GetVertex(vid).y);
+
+            Assert.True(MeshDiscCut.IsDiscs(m, out string why), why);
+            var inputOv = UVOverlap.Compute(m, uv);
+            Assert.Equal(0, inputOv.OverlappingPairs);
+            Assert.Equal(0, inputOv.InvertedTriangles);
+            Assert.Equal(0, inputOv.DegenerateTriangles);
 
             var gen = new UVAtlasGenerator(m);
             int chartCount; double coverage; UVOverlap ov;
