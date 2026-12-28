@@ -36,3 +36,8 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1227-3 | browser demos: issue and fix for the failing Pages check (no deploy since 12-23) | coordinator | 2026-12-27 | done 2026-12-27 (#4318) |
 | R1228-1 | release gate: update repair rating (146 of 300, by damage) and ask the owner which damage range must be robust | coordinator; Harmen | 2026-12-28 | done 2026-12-28 (owner: closed or holes up to 0.1 %) |
 | R1228-2 | release gate: list #4386, #4397, #4412 with blocks-beta yes or no | coordinator | 2026-12-28 | open |
+| R1228-3 | README pipeline row (web 73 of 105, recipe before #4129): measure on today's defaults or quote 65 of 300 | rating thread ("Rate every feature beyond robust") | 2026-12-28 | open |
+| R1228-4 | README repair row (4,449 of 4,476 "clean", probe commit): replace with 197 of 200 and 146 of 300 | rating thread | 2026-12-28 | open |
+| R1228-5 | README alpha wrap row: not re-run since two default changes; rerun the 800 or say so | rating thread | 2026-12-28 | open |
+| R1228-6 | README reading row (after #4439) and release list rows without a run (convex decomposition) or out of date (MeshOffset) | rating thread | 2026-12-28 | open |
+| R1228-7 | performance phase (12-24): no retro tracked it; plan against result every Monday, first 2027-01-04 | retro; "Plan the performance phase again" | 2026-12-28 | open |
