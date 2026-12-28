@@ -1049,10 +1049,10 @@ R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boo
 Source: the coordinator's relay. PR and issue states checked on GitHub at about 18:00; the wording of Harmen's answers and their times were not re-read in the chat.
 
 Harmen:
-- Reducer checks its result and repeats with protection if needed (card, 12:16, as in the entry of 12:20; PR 4464, open).
-- Clean up all options and test the idea behind each (message in the afternoon, exact time not confirmed; issues #4491 to #4500, PR 4484 merged, PR 4507 open).
+- Reducer checks its result and repeats with protection if needed (card answered 11:16; the 12:16 in the entry of 12:20 is wrong; PR 4464, open).
+- Clean up all options and test the idea behind each (after the 14:38 message warning against piling up options; issues #4491 to #4500, PR 4484 merged, PR 4507 open).
 - Cleanup in `MeshAutoRepair` stays off; PR 4462 closed, branch kept (thumbs-up on the coordinator's post, 17:53). The thin-part cures for master are PR 4489 (green, not merged).
-- Remesher and Reducer in parallel as the automatic choice by size, if the measures aren't clearly worse (time not confirmed).
+- Remesher and Reducer in parallel as the automatic choice by size, if the measures aren't clearly worse (Harmen's first message on it: 11:39).
 
 Coordinator:
 - PR 4512 waits for PR 4515 (same code, 4515 uses it); 4515 needs an answer on its missed memory bar.
