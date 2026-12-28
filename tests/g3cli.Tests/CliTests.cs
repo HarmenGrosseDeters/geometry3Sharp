@@ -276,6 +276,15 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_AutoSaysThatItKeepsCrossings()
+        {
+            var (exit, r) = Run("repair", m.Overlapping, m.Path_("auto_overlap.obj"), "--method", "auto");
+            AssertOk(exit, r);
+            Assert.Single(r["warnings"].AsArray(), w => S(w).Contains("self-intersections"));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("use method 'robust'"));
+        }
+
+        [Fact]
         public void Repair_RobustReportsFallback()
         {
             // overlapping shells: MeshAutoRepair keeps the self-intersections, so they are resolved exactly

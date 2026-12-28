@@ -1601,7 +1601,8 @@ namespace g3
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
-            if (MovePointsAtOpenEdges && MaxPasses > 0 && pairs.Count == 0 && bad.Count == 0 && crossed_left() > 0) {
+            if ((MovePointsAtOpenEdges || CureCrossedContacts) && MaxPasses > 0 && pairs.Count == 0 && crossed_left() > 0
+                && (bad.Count == 0 || (MovePointsAtOpenEdges == false && CureCrossedBesideDegenerate))) {
                 int before = InitialCrossedContacts;
                 open_edge_stage(ref pairs, ref bad, true);
                 contact_order_stage(false);

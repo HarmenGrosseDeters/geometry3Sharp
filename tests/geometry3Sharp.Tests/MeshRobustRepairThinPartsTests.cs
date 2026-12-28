@@ -179,6 +179,118 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshRobustRepair.thin_part_changed(m, outer));
         }
 
+        // a large body that only starts in the range of a thin part, and changes, is not in the part's box
+        [Fact]
+        public void ALargeBodyThatStartsBesideAThinPart_DoesNotCount()
+        {
+            DMesh3 Scene(double large)
+            {
+                DMesh3 m = Box(Vector3d.Zero, new Vector3d(1, 1, 1e-3), 3);
+                MeshEditor.Append(m, Box(new Vector3d(0.5, 0.5, 5e-4), new Vector3d(9, 9, large), 2));
+                return m;
+            }
+            Assert.False(MeshRobustRepair.thin_part_changed(Scene(9), Scene(8.9)));
+        }
+
+        // beside an open sheet, and with a triangle missing in the block: such a file has no exact result, so only the thin parts go back
+        static DMesh3 Opened(DMesh3 m, bool sheet)
+        {
+            var res = new DMesh3(m);
+            if (sheet) {
+                int a = res.AppendVertex(new Vector3d(1.1, 1, 0.6)), b = res.AppendVertex(new Vector3d(1.3, 1, 0.6)), c = res.AppendVertex(new Vector3d(1.3, 1.2, 0.62)), d = res.AppendVertex(new Vector3d(1.1, 1.2, 0.6));
+                res.AppendTriangle(a, b, c);
+                res.AppendTriangle(a, c, d);
+            } else
+                // (the last triangle of the bar)
+                Assert.Equal(MeshResult.Ok, res.RemoveTriangle(res.TriangleIndices().Last()));
+            Assert.False(res.IsClosed());
+            return res;
+        }
+
+        public static IEnumerable<object[]> OpenSeeds() => Enumerable.Range(1, 12).SelectMany(i => new[] { new object[] { i, false }, new object[] { i, true } });
+
+        [Theory]
+        [MemberData(nameof(OpenSeeds))]
+        public void BesideAnOpenPart_AThinGapStaysOpen(int seed, bool sheet)
+        {
+            DMesh3 m = Opened(BlockWithAGap(seed), sheet);
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.Equal(0, Filled(repair.Mesh));
+            // (the rest of the scene is there as well: the block and the bar)
+            Assert.InRange(Invariance.Volume(repair.Mesh), 0.36, 0.362);
+            // (the result is still that of the repaired mesh. Without its sheet a file is closed, and is resolved itself)
+            if (sheet == false)
+                Assert.False(repair.UsedInput);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void BesideAnOpenPart_InEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = Opened(BlockWithAGap(3), false);
+            var repair = new MeshRobustRepair(Invariance.Transformed(m, s));
+            Assert.True(repair.Apply(), repair.ResultReason);
+            DMesh3 back = Invariance.MappedBack(repair.Mesh, s);
+            Assert.Equal(0, Filled(back));
+            if (s.IsExact) {
+                var unscaled = new MeshRobustRepair(m);
+                Assert.True(unscaled.Apply());
+                Assert.Equal("", Invariance.Difference(unscaled.Mesh, back));
+            }
+        }
+
+        // a fin of 2e-6 on the block and a loose sheet far away: repaired one by one. The fin as given has triangles too small for the whole scene, and with them all of the file was refused
+        [Fact]
+        public void AFinTooThinForTheScene_RefusesNothing()
+        {
+            var r = new Random(3);
+            DMesh3 m = Box(Vector3d.Zero, new Vector3d(0.9, 0.8, 0.5), 3), fin = Box(new Vector3d(0.4, 0.3, 0.45), new Vector3d(0.4 + 2e-6, 0.3 + 4e-6, 0.9), 2);
+            Split(fin, 1 + r.Next(3), r);
+            Assert.Equal(MeshResult.Ok, m.PokeTriangle(r.Next(m.MaxTriangleID), out DMesh3.PokeTriangleInfo poke));
+            Assert.Equal(MeshResult.Ok, m.PokeTriangle(poke.new_t1, new Vector3d(1e-10, 1 - 2e-10, 1e-10), out poke));
+            MeshEditor.Append(m, fin);
+            MeshEditor.Append(m, Box(new Vector3d(-0.2, 0.1, 0.02), new Vector3d(0.15, 0.18, 0.1), 2));
+            int a = m.AppendVertex(new Vector3d(2, 1, 0.6)), b = m.AppendVertex(new Vector3d(2.3, 1, 0.6)), c = m.AppendVertex(new Vector3d(2.3, 1.3, 0.62)), d = m.AppendVertex(new Vector3d(2, 1.3, 0.6));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.Equal(2, repair.ClusterCount);
+        }
+
+        // the parts of a box go back together, and not at all where one of them is open: what the repair stage made of that one would go too
+        [Fact]
+        public void PartsGoBackByBoxes()
+        {
+            DMesh3 block = Box(new Vector3d(5, 0, 0), new Vector3d(6, 1, 1), 2), plate = Box(Vector3d.Zero, new Vector3d(1, 1, 1e-3), 3), thinner = Box(Vector3d.Zero, new Vector3d(1, 1, 5e-4), 2);
+            DMesh3 inside = Box(new Vector3d(0.2, 0.2, 2e-4), new Vector3d(0.6, 0.6, 4e-4), 2), opened = new DMesh3(inside);
+            opened.RemoveTriangle(0);
+            DMesh3 Of(params DMesh3[] parts)
+            {
+                var m = new DMesh3();
+                foreach (DMesh3 p in parts)
+                    MeshEditor.Append(m, p);
+                return m;
+            }
+            var boxes = new List<AxisAlignedBox3d>() { new AxisAlignedBox3d(-0.1, -0.1, -0.1, 1.1, 1.1, 0.1) };
+            DMesh3 res = MeshRobustRepair.with_parts_as_given(Of(block, thinner), Of(block, plate, inside), boxes);
+            Assert.Equal(block.TriangleCount + plate.TriangleCount + inside.TriangleCount, res.TriangleCount);
+            Assert.Equal(1 + 1e-3 + 0.16 * 2e-4, Invariance.Volume(res), 12);
+            Assert.Null(MeshRobustRepair.with_parts_as_given(Of(block, thinner, inside), Of(block, plate, opened), boxes));
+        }
+
+        [Fact]
+        public void WithoutVolumeChecks_TheInputIsNotTaken()
+        {
+            var repair = new MeshRobustRepair(BlockWithAGap(3)) { MinVolumeIoU = 0 };
+            Assert.True(repair.Apply());
+            Assert.False(repair.UsedInput);
+        }
+
         // many thin parts: the search for the parts in a box must not go through all of them
         [Fact]
         public void ManyThinParts_AreAskedOnce()
@@ -207,7 +319,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", reason);
             DMesh3 open = BlockWithAGap(3);
             open.RemoveTriangle(0);
-            Assert.Null(repair.resolved_input(open));
+            Assert.Null(repair.resolved_as_given(open, open));
             Assert.Equal(reason, repair.ExactResolveReason);
             Assert.Equal(iou, repair.RepairVolumeIoU);
             Assert.Same(rounding, repair.ExactResolveRounding);
