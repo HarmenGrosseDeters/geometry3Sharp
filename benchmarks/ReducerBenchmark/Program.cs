@@ -8,6 +8,7 @@
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- queries     (envelope vs bounds per query)
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- share [rounds]  (shared deviation queries A/B)
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- twosided [rounds] [files]  (MaxDeviationTwoSided, TwoSided.cs)
+//   dotnet run -c Release --project benchmarks/ReducerBenchmark -- pair <folder> | pair-large <n>  (the option as a default, TwoSidedPair.cs)
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- fallback [rounds] [files]  (FastCollapseEndpointFallback variants; EndpointFallback.cs)
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- envelope [bracket|full|psi] [case]  (reduction with the exact polyhedral envelope; EnvelopeSimplification.cs)
 //   dotnet run -c Release --project benchmarks/ReducerBenchmark -- flat-regions [rounds] [case]  (issue 3738: MaxDeviation on flat inputs, with and without the flat regions; FlatInputs.cs)
@@ -173,6 +174,8 @@ static class Program
     static void Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "twosided") { TwoSided.Run(BumpySphere, Terrain, args); return; }
+        if (args.Length > 1 && args[0] == "pair") { TwoSidedPair.Run(Terrain(80), args[args.Length - 1]); return; }
+        if (args.Length > 1 && args[0] == "pair-large") { TwoSidedPair.RunLarge(Terrain(80), int.Parse(args[1])); return; }
         if (args.Length > 0 && args[0] == "fallback") { EndpointFallback.Run(BumpySphere, Terrain, args); return; }
         if (args.Length > 0 && args[0] == "envelope") { EnvelopeSimplification.Run(BumpySphere, Terrain, args); return; }
         if (args.Length > 0 && (args[0] == "flat" || args[0] == "flat-regions")) { FlatInputs.Run(BumpySphere, Terrain, args); return; }
