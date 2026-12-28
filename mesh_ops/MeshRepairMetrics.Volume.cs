@@ -282,12 +282,17 @@ namespace gs
                 AxisAlignedBox3d box = TriangleBounds(part);
                 var rnd = new Random(seed + 7919 * k);
                 int inside = 0, covered = 0;
+                // (a sheet in a coordinate plane: each point of its box lies on it, where it adds one half. With no more than that the point is solid by this part only if the whole is at the limit to the
+                // last digits, so the whole, which is far larger, is not asked)
+                double enough = box.Width == 0 || box.Height == 0 || box.Depth == 0 ? DecidedInside - DecidedOutside + 1e-6 : 0;
                 // (up to where half of the 64 points are covered, or more than half are not: the rest cannot change the answer)
                 for (int tries = 0; tries < 2048 && covered < 32 && inside - covered <= 32; ++tries) {
                     if (Volatile.Read(ref found))
                         return;
                     var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
                     double byPart = reading.Counted(parts[k].Value[0], own.FastWindingNumber(p));
+                    if (Math.Abs(byPart) < enough)
+                        continue;
                     int side = reading.SolidByPart(p, byPart, DecidedInside, DecidedOutside);
                     if (side == 0)
                         continue;

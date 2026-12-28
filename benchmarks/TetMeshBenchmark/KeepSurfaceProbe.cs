@@ -16,7 +16,7 @@ static class KeepSurfaceProbe
     {
         var inv = CultureInfo.InvariantCulture;
         string F(double x) => x.ToString("G6", inv);
-        DMesh3 input = SurfaceRouteProbe.Weld(StandardMeshReader.ReadMesh(args[1])); string id = args[2];
+        DMesh3 input = SurfaceRouteProbe.Weld(StandardMeshReader.ReadMergedMesh(args[1])); string id = args[2];
         if (args.Length > 4) {
             var raw = new MeshTetrahedralization(input) { KeepInputSurface = true, Improve = false }; raw.Compute();
             if (raw.Result != null)

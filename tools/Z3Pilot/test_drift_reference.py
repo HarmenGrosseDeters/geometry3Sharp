@@ -271,6 +271,10 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.SweptParts.cs', 'removedNow.Clear();', 'removedNow.Clear(); apply();'),
             ('MeshRoundingRepair.SweptParts.cs', 'movedV = saveV; movedV2 = saveV2;', 'movedV = saveV;'),
             ('MeshRoundingRepair.SweptParts.cs', 'movedMany = null;\n            begin_edit();', 'movedMany = null;'),
+            # the refusal of an edit that crosses the sheets (#3379): it accepts an edit that an earlier check refused, moves a vertex, or lists triangles
+            ('MeshRoundingRepair.cs', 'if (accepted && RefuseCrossingEdits', 'accepted = true;\n            if (accepted && RefuseCrossingEdits'),
+            ('MeshRoundingRepair.ContactOrder.cs', 'return more > 0;', 'set_vertex(0, movedPos); return more > 0;'),
+            ('MeshRoundingRepair.ContactOrder.cs', 'return more > 0;', 'removed.Clear(); return more > 0;'),
             # the positions a caller forbids (#3130): a move that is allowed skips the rest, the joint move asks for one vertex only
             ('MeshRoundingRepair.cs', 'if (AllowedPositionF != null && AllowedPositionF(v, p) == false)\n                return false;',
              'if (AllowedPositionF != null)\n                return AllowedPositionF(v, p);'),
