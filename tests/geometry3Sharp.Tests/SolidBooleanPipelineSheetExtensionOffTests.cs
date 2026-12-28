@@ -134,7 +134,7 @@ namespace geometry3Sharp.Tests
             switch (name) {
                 case "RepairPath": return MeshRobustRepair.ResultPaths.None.Equals(value);
                 case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
-                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
+                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "WallsAcrossBodies": case "WallsUnderAHole": case "OpenPartsLost": return 0.Equals(value);
                 case "OpenPartsLostAreaShare": return 0.0.Equals(value);
                 case "RepairLosses": return MeshRobustRepair.Losses.None.Equals(value);
                 case "LostSurfaceShare": case "LostOpenSurfaceShare": case "ThickenedSurfaceShare": case "WrapMissingVolumeShare": case "DividedSpaceShare": return true;      // (measured in every repair by MeshRobustRepair)

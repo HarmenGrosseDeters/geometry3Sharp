@@ -10,8 +10,9 @@ TRX = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
 
 
 def listed_classes(text):
-    """class -> number of the indented test names after the header of `dotnet test --list-tests`"""
-    classes, on = collections.Counter(), False
+    """class -> number of distinct test names after the header of `dotnet test --list-tests` (two theory rows with the same values are
+    listed twice and run once: xunit skips the duplicate)"""
+    names, on = set(), False
     for line in text.splitlines():
         if line.startswith("The following Tests are available"):
             on = True
@@ -19,8 +20,8 @@ def listed_classes(text):
             method = line.strip().split("(", 1)[0]
             if "." not in method:
                 raise ValueError(f"no class in the listed test name: {line.strip()[:200]}")
-            classes[method.rsplit(".", 1)[0].split(".")[-1]] += 1
-    return classes
+            names.add(line.strip())
+    return collections.Counter(n.split("(", 1)[0].rsplit(".", 1)[0].split(".")[-1] for n in names)
 
 
 def ran_classes(trx_text):

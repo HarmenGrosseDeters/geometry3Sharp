@@ -55,14 +55,20 @@ namespace g3
 
             NewVertexInfo vinfo = new NewVertexInfo();
             int[] mapV = new_vertex_map(copy.MaxVertexID);
-            foreach ( int vid in copy.vertices_refcount ) {
+            int maxV = copy.vertices_refcount.max_index;
+            for (int vid = 0; vid < maxV; ++vid) {
+                if (!copy.vertices_refcount.isValidUnsafe(vid))
+                    continue;
                 copy.GetVertex(vid, ref vinfo, bNormals, bColors, bUVs);
                 mapV[vid] = AppendVertex(vinfo);
             }
 
             // [TODO] would be much faster to explicitly copy triangle & edge data structures!!
 
-            foreach ( int tid in copy.triangles_refcount ) {
+            int maxT = copy.triangles_refcount.max_index;
+            for (int tid = 0; tid < maxT; ++tid) {
+                if (!copy.triangles_refcount.isValidUnsafe(tid))
+                    continue;
                 Index3i t = copy.GetTriangle(tid);
                 t.a = mapV[t.a]; t.b = mapV[t.b]; t.c = mapV[t.c];
                 int g = (copy.HasTriangleGroups) ? copy.GetTriangleGroup(tid) : InvalidID;

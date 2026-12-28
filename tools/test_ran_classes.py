@@ -43,6 +43,9 @@ class RanClassesTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("ran only 2 of 3 listed tests: A", out)
 
+    def test_a_theory_row_listed_twice_runs_once(self):
+        self.assertEqual(self.run_main(['A.M(x: 1E-07)', 'A.M(x: 1E-07)'], trx("A"))[0], 0)
+
     def test_an_unlisted_class_fails(self):
         self.assertEqual(self.run_main(["A.M"], trx("A", "B"))[0], 1)
 

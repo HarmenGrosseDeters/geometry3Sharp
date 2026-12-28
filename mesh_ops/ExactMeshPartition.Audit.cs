@@ -446,6 +446,15 @@ namespace g3
                             places?.Add((new[] { vtx }, false));
                         }
                     }
+                    if (exactFans.AllSteps) {
+                        foreach (Index2i side in exactFans.SidesMade(m, matTris)) {
+                            matHasDefect = true;
+                            var box = new AxisAlignedBox3d(pos[side.a]);
+                            box.Contain(pos[side.b]);
+                            pinchBoxes.Add(box);
+                            places?.Add((new[] { side.a, side.b }, false));
+                        }
+                    }
                 }
 
                 if (matHasDefect)

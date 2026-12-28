@@ -1,6 +1,6 @@
 # Open topics
 
-The open issues of geometry3Sharp by area, one line each, as of 2026-12-27 (Berlin). The issue holds the state and the
+The open issues of geometry3Sharp by area, one line each, as of 2026-12-28 (Berlin). The issue holds the state and the
 numbers. A session that opens or closes an issue updates its line here. The earlier board, with its history per topic, is
 [at 4d423f74](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md).
 The plan for the current week is in [plans/](plans/week-2026-12-28.md).
@@ -16,6 +16,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2751 Boolean package: open items handed over from #1774 and the net48 limb-kernel port (#929)
 - #1047 20 s rule: ExactMeshBoolean on Thingi10K 42327 with its rotated copy takes 18 to 26 s per operation; the time ...
 - #3913 G8: Can the last unclean rounded results be cured? (proof-first study and pre-registration)
+- #4412 NotCleanReason changes with the scale: below about 2^-20 small hollows that touch their wall are called inside-out ...
+- #4407 SolidPlaneCut: the exact way gives the two halves cut faces that nearly coincide (slow partitions of the pieces)
+- #4397 Partition: a contact along a side that the rounding made is reported as clean
 
 ## Repair
 
@@ -31,10 +34,13 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2221 Repair 2.0: MeshRobustRepair speed and frame invariance (step 0: baseline, upper bounds, literature)
 - #4191 SmoothedHoleFill: the smoothing undoes OffsetDistance almost completely
 - #4178 SmoothedHoleFill: Apply() is true though remeshing the surroundings tore the surface open
+- #4400 20 s rule: MeshRobustRepair takes 70 s for 1,000 small cracked boxes (part_solid asks the exact winding number)
+- #4388 MeshRobustRepair refuses a right result for a body inside a solid with cracks
+- #4386 MeshRobustRepair: a small far part comes out flat and is accepted without a mark
+- #4322 20 s rule: four MeshRobustRepair tests take 10 to 30 s alone (two are single library calls above 20 s)
 
 ## Offsets
 
-- #3894 MeshOffset: 2 minutes to give up on a box when the band tolerance cannot be met
 - #3201 MeshOffset: 0.005 runtime tail (grid density, 218/299 Inward & 240/300 Outward >= 20 s; split out of K4)
 - #3147 MeshOffset inward by a small wall on thin parts: 28-120 s and millions of triangles (PrintPrep fallback)
 - #3134 Offset real-data census on Thingi10K at PrintPrep distances (MeshOffset & MeshMiteredOffset)
@@ -43,7 +49,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Terrain
 
-- #3870 TerrainSlopeDesign: uncut wall at a toe start, and two Auto refusals left after #3859
 - #3852 Later: route search with a slope limit on a height grid (from the lignite demo)
 - #2971 Terrain routing: no grade-limited geodesic (surface-shortest path violates 6-10 degree limits by 8-54 degrees)
 - #4103 TerrainPolygonStatistics: many thin slanted holes are several times slower than expected
@@ -60,7 +65,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2229 Remesh 2.0: clean safe remeshing and reduction against meshoptimizer and PMP (step 0: baseline, reference ...
 - #3190 VolumetricMeshUntangler: >20 s on 165k-170k boundary-locked hex meshes (50881, 636816)
 - #3092 [Parked] Hex meshing Stage 0 (Option B octree-dual): pre-registered design, canaries, and HexMe + Thingi10K ...
-- #4153 Reducer moves thin-walled coarse models far: the quadric position cuts off a corner that midpoint placement keeps
 - #4200 Reducer: the projection can leave a small part on the wrong side of the surface
 - #4171 Over 20 s: guarded remesh with crossings (43 s at 79k triangles) and Reducer with a two-sided limit (25 s at 353k)
 
@@ -78,9 +82,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3084 Approximate convex decomposition (MeshConvexDecomposition): design and pre-registered Thingi10K vs CoACD ...
 - #2782 Research track 3 (pre-registration): robust medial axis / skeleton pruning by carried volume and flow
 - #4136 MeshSheetExtension: a sheet curved towards its rim is treated as flat (grazing exits accepted)
-- #4216 Geodesics: about 20 s on 936 triangles (long chain seed 1601572)
 - #4215 MeshPrincipalCurvature: no valid vertex on a closed mesh in a tiny frame far from the origin (seed 1603550)
 - #4205 UV atlas takes 340 s on a 77,000-triangle model: SLIM on every folded chart in every split round
+- #4351 Data layout and allocations: where the time goes
 
 ## Tests, bug hunt and checks
 
@@ -98,10 +102,8 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3138 OpenSCAD comparison (Manifold & CGAL): pre-registered 50-model benchmark and .csg evaluator
 - #1786 Stabilisation phase: dogfood scenarios, pipeline fuzzer, contract audit
 - #929 [local] net48 vs net10 runtime comparison: booleans and alpha wrap, then re-measure the net10-only and ...
-- #4106 Nightly: Nightly_LongChainsOfTheDay: (IoRoundTrip): status: stl: # triangles read, # written
 - #4098 Release rates: repair and file formats on random real files (registration and results)
-- #4225 The daily net48 run failed or did not finish
-- #4201 Nightly: Nightly_LongChainsOfTheDay: (MiteredOffset): status: Outward: Failed: output failed world-coordinate ...
+- #4289 Sorting of the 19 feature pull requests 4263 to 4281 (triage, not a review)
 
 ## Demos
 

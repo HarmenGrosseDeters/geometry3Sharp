@@ -232,11 +232,13 @@ namespace g3cli.Tests
         public void Report_SaysWhatTheRepairDidWithInnerShells()
         {
             var report = new SolidBooleanReport();
-            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshRobustRepair", UnclearHollowSpaces = 3, UnclearShellsFilled = 2, HollowSpacesPutBack = true });
+            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshRobustRepair", UnclearHollowSpaces = 3, UnclearShellsFilled = 2, WallsAcrossBodies = 4, WallsUnderAHole = 5, HollowSpacesPutBack = true });
             JsonNode r = Assert.Single(Commands.SerializeSolidBooleanReport(report)["repaired_inputs"].AsArray());
             Assert.Equal(1, I(r["index"]));
             Assert.Equal(3, I(r["unclear_hollow_spaces"]));
             Assert.Equal(2, I(r["unclear_shells_filled"]));
+            Assert.Equal(4, I(r["walls_across_bodies"]));
+            Assert.Equal(5, I(r["walls_under_a_hole"]));
             Assert.True(B(r["hollow_spaces_put_back"]));
         }
 
@@ -261,6 +263,10 @@ namespace g3cli.Tests
             Assert.Contains("open surface", text);
             Assert.Equal("", Commands.LossWarning(Commands.LossesOf(report.RepairedInputs[1])));
             Assert.Contains("a closed body", Commands.LossWarning(Commands.LossesOf(new SolidBooleanInputRepair { RepairLosses = MeshRobustRepair.Losses.Body })));
+            var walls = new SolidBooleanInputRepair { RepairLosses = MeshRobustRepair.Losses.UnclearHollowSpace, WallsAcrossBodies = 21, WallsUnderAHole = 34 };
+            text = Commands.LossWarning(Commands.LossesOf(walls));
+            Assert.Contains("several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: 21", text);
+            Assert.Contains("under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: 34", text);
         }
 
         [Fact]
