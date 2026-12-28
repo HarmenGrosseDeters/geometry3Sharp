@@ -1072,11 +1072,18 @@ namespace gs
                     if (!solid)
                         continue;
                     Vector3d o = mesh.GetVertex(mesh.GetTriangle(part.Indices[0]).a);
-                    double volume = 0;
+                    double volume = 0, area = 0;
                     foreach (int t in part.Indices) {
                         Index3i tv = mesh.GetTriangle(t);
                         volume += SixVolume(mesh.GetVertex(tv.a) - o, mesh.GetVertex(tv.b) - o, mesh.GetVertex(tv.c) - o);
+                        area += mesh.GetTriArea(t);
                         budget.partOf[t] = budget.allowed.Count;
+                    }
+                    // (a flat sheet stored with both sides is closed, its volume is rounding noise: no volume to hold, as for an open part)
+                    if (Math.Abs(volume) <= MeshPostRepairCleanup.NoVolume * area * bounds.DiagonalLength) {
+                        foreach (int t in part.Indices)
+                            budget.partOf[t] = -1;
+                        continue;
                     }
                     budget.allowed.Add(MaxVolumeChange * Math.Abs(volume));
                     budget.spent.Add(0);

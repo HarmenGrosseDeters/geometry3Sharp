@@ -76,6 +76,8 @@ namespace gs
         // the largest change of the volume of a closed component by collapses and flips, as a share of it, in all over an Apply() (#3423). Set by
         // MeshAutoRepair for its cleanup step; no limit otherwise
         internal double MaxVolumeChange = double.PositiveInfinity;
+        // six times the volume of a closed part up to this share of its area times its diagonal is rounding: the part has no volume
+        internal const double NoVolume = 1e-12;
         /// <summary> maximum number of degenerate-triangle / fold passes (stops earlier when a pass changes nothing) </summary>
         public int MaxPasses = 10;
 
@@ -714,6 +716,7 @@ namespace gs
                 int c = areas.Count;
                 double sum = 0, six = 0;
                 bool open = false;
+                AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
                 Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(seed).a);
                 componentOfTriangle[seed] = c;
                 stack.Push(seed);
@@ -723,6 +726,7 @@ namespace gs
                     Vector3d a = Vector3d.Zero, b = Vector3d.Zero, v = Vector3d.Zero;
                     Mesh.GetTriVertices(t, ref a, ref b, ref v);
                     six += (a - o).Dot((b - o).Cross(v - o));
+                    bounds.Contain(a); bounds.Contain(b); bounds.Contain(v);
                     Index3i nb = Mesh.GetTriNeighbourTris(t);
                     for (int j = 0; j < 3; ++j) {
                         open |= nb[j] == DMesh3.InvalidID;
@@ -733,7 +737,8 @@ namespace gs
                     }
                 }
                 areas.Add(sum);
-                volumes.Add(open ? double.PositiveInfinity : Math.Abs(six));
+                // (a flat sheet stored with both sides is closed, its volume is rounding noise: no volume to hold, as for an open part)
+                volumes.Add(open || Math.Abs(six) <= NoVolume * sum * bounds.DiagonalLength ? double.PositiveInfinity : Math.Abs(six));
             }
             componentArea = areas.ToArray();
             componentVolume = volumes.ToArray();

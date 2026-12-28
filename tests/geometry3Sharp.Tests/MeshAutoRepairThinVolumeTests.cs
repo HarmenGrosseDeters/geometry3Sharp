@@ -102,6 +102,52 @@ namespace g3.tests
             }
         }
 
+        // a flat sheet stored with both sides is closed and has no volume; turned, its measured volume is rounding noise, which allowed no
+        // collapse at all (155 triangles without area stayed, not 6)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ATurnedTwoSidedSheetIsRepairedAsALevelOne(bool cleanup)
+        {
+            DMesh3 level = TwoSidedSheet();
+            var turned = new DMesh3(level, true);
+            var turn = new Quaterniond(1, 2, 3, 4);
+            turn.Normalize();
+            foreach (int v in turned.VertexIndices())
+                turned.SetVertex(v, turn * turned.GetVertex(v));
+            var flat = new MeshAutoRepair(new DMesh3(level, true)) { PostRepairCleanup = cleanup };
+            var other = new MeshAutoRepair(turned) { PostRepairCleanup = cleanup };
+            Assert.True(flat.Apply());
+            Assert.True(other.Apply());
+            Assert.True(Degenerate(other.Mesh) <= Degenerate(flat.Mesh) + 3, $"{Degenerate(level)}: {Degenerate(flat.Mesh)} {Degenerate(other.Mesh)}");
+            Assert.True(Degenerate(other.Mesh) < 30, $"{Degenerate(other.Mesh)}");
+        }
+
+        static int Degenerate(DMesh3 m)
+        {
+            int n = 0;
+            double limit = 1e-12 * m.CachedBounds.DiagonalLength * m.CachedBounds.DiagonalLength;
+            foreach (int t in m.TriangleIndices())
+                if (m.GetTriArea(t) <= limit)
+                    ++n;
+            return n;
+        }
+
+        // a box without thickness, merged: both sides of a 10 x 6 sheet, 12 of its edges split near an end or in the middle
+        static DMesh3 TwoSidedSheet()
+        {
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(5, 0, 3)), EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            m = new DMesh3(m, true, MeshComponents.None);
+            var r = new Random(6);
+            var edges = new System.Collections.Generic.List<int>(m.EdgeIndices());
+            for (int k = 0; k < 12; ++k) {
+                DMesh3.EdgeSplitInfo info;
+                m.SplitEdge(edges[k], out info, r.Next(2) == 0 ? 1e-7 : .5);
+            }
+            return m;
+        }
+
         // short edges that hold no volume are collapsed as before
         [Fact]
         public void FlatShortEdgesStillCollapse()
