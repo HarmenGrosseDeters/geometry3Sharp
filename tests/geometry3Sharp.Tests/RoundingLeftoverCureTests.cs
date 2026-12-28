@@ -396,6 +396,8 @@ namespace geometry3Sharp.Tests
                     ExactMeshBoolean some = run(limit);
                     Assert.False(some.RoundingClean, limit + " of " + all.Rounding.OpenEdgePairTests);
                     Assert.False(some.Counts.ContainsKey("rounding_leftover_cure"));
+                    // (the work of the try is told all the same)
+                    Assert.InRange(some.Counts["rounding_leftover_pair_tests"], limit == 0 ? 0 : 1, limit + 100);
                     Assert.Equal("", Invariance.Difference(run(0).Result, some.Result));
                 }
             } finally {

@@ -44,17 +44,36 @@ namespace g3
             RemovedTriangles += PointTrianglesRemoved;
             // (the vertices that got a copy have an id too)
             PointIdF = (v) => v < ids.Count ? ids[v] : -1;
+            // (without it false_contacts goes on counting the vertices that are gone)
             index_positions();
             bad.RemoveAll(t => Mesh.IsTriangle(t) == false);
+            // (a safeguard: no crossing with such a triangle is known. The tree and lastPairs are not renewed: nothing asks them after this last step)
             pairs.RemoveAll(p => Mesh.IsTriangle(p.a) == false || Mesh.IsTriangle(p.b) == false);
-            tree = null;
-            lastPairs = null;
-            // (the contact edges at these triangles were not judged before)
+            // (the contact edges at these triangles were not judged before. What was crossed at the start stays what it was)
             if (bad.Count == 0 && pairs.Count == 0 && false_contacts().Count == 0) {
                 int first = InitialCrossedContacts;
                 contact_order_stage(false);
                 InitialCrossedContacts = first;
             }
+        }
+
+        // The exact points per vertex, for the mesh as it is after Apply. A copy that the step made has a new id, or that of a vertex the repair removed: it gets the point of
+        // the vertex it was copied from. exact and pointId: the points and their ids before Apply (equal ids are equal points)
+        internal ExactPoint3[] with_points_of_copies(ExactPoint3[] exact, int[] pointId)
+        {
+            if (PointTrianglesRemoved == 0)
+                return exact;
+            var at = new Dictionary<int, int>();
+            for (int v = 0; v < pointId.Length; ++v)
+                at[pointId[v]] = v;
+            var all = new ExactPoint3[Math.Max(exact.Length, Mesh.MaxVertexID)];
+            Array.Copy(exact, all, exact.Length);
+            foreach (int v in Mesh.VertexIndices()) {
+                int id = PointIdF(v);
+                if (v >= pointId.Length || pointId[v] != id)
+                    all[v] = exact[at[id]];
+            }
+            return all;
         }
 
         // for tests: the step alone on Mesh, on its triangles without an area; the number taken out

@@ -74,9 +74,10 @@ namespace geometry3Sharp.Tests
             Assert.True(on.Rounding.MaxDrift <= on.Rounding.MaxLength);
         }
 
-        static MeshRoundingRepair Left(int crossings, int degenerate, int contacts, int disparity = 0)
+        static MeshRoundingRepair Left(int crossings, int degenerate, int contacts, int disparity = 0, int removed = 0, int crossed = 0)
         {
-            return new MeshRoundingRepair(new DMesh3()) { RemainingIntersections = crossings, RemainingDegenerate = degenerate, RemainingFalseContacts = contacts, ScaleDisparity = disparity };
+            return new MeshRoundingRepair(new DMesh3()) { RemainingIntersections = crossings, RemainingDegenerate = degenerate, RemainingFalseContacts = contacts, ScaleDisparity = disparity,
+                RemovedResolvable = removed, RemainingCrossedContacts = crossed };
         }
 
         /// <summary> the second result replaces the first one where it is clean, or has fewer defects and no kind of them more </summary>
@@ -91,6 +92,11 @@ namespace geometry3Sharp.Tests
             Assert.False(ExactMeshBoolean.leftover_cure_is_better(Left(0, 4, 0), failed));
             Assert.False(ExactMeshBoolean.leftover_cure_is_better(Left(0, 1, 2), failed));
             Assert.False(ExactMeshBoolean.leftover_cure_is_better(Left(0, 1, 0, 1), failed));
+            // (a part that could stay is gone; sheets crossed in a contact edge)
+            Assert.False(ExactMeshBoolean.leftover_cure_is_better(Left(0, 1, 0, 0, 1), failed));
+            Assert.False(ExactMeshBoolean.leftover_cure_is_better(Left(0, 1, 0, 0, 0, 1), failed));
+            Assert.True(ExactMeshBoolean.leftover_cure_is_better(Left(0, 1, 0, 0, 1), Left(1, 3, 1, 0, 1)));
+            Assert.True(ExactMeshBoolean.leftover_cure_is_better(Left(0, 0, 0, 0, 0, 1), Left(0, 0, 0, 0, 0, 2)));
         }
 
         // ---- triangles with two corners at one point ----
@@ -130,7 +136,9 @@ namespace geometry3Sharp.Tests
         public void APairOnOneEdge_IsTakenOutAndTheRestJoined()
         {
             DMesh3 m = Named(Pair, out _);
-            Assert.Equal(2, Repair(m).TakeOutPointTrianglesForTests());
+            MeshRoundingRepair r = Repair(m);
+            Assert.Equal(2, r.TakeOutPointTrianglesForTests());
+            Assert.Equal(2, r.RemovedTriangles);
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             Assert.Equal(new Vector2i(4, 5), new Vector2i(m.TriangleCount, m.VertexCount));
             Assert.Equal(4, m.BoundaryEdgeIndices().Count());
@@ -174,6 +182,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector2i(2, 0), new Vector2i(r.RemainingDegenerate, r.RemainingCrossedContacts));
             Assert.Equal(2, r.TakeOutPointTrianglesForTests());
             Assert.Equal(1, r.RemainingCrossedContacts);
+            // (at the start none was seen)
+            Assert.Equal(0, r.InitialCrossedContacts);
+        }
+
+        const string TwoFans = "P2,L,C P2,D,M C,P1,P2 P1,D,P2";
+
+        /// <summary>
+        /// the same where the step also frees a vertex, and a copy at another place takes its id: a list of the positions that still has the vertex at the old place would call that a
+        /// contact of two points, and the crossing would not be looked for
+        /// </summary>
+        [Fact]
+        public void AFreedIdUsedAgain_IsNoContact()
+        {
+            DMesh3 m = Named(Pair + " P3,C2,X P3,Y,C2", out Dictionary<string, int> near);
+            Named(TwoFans, out Dictionary<string, int> far, new Vector3d(5, 0, 0), m);
+            MeshRoundingRepair r = Repair(m);
+            Assert.Equal(4, r.TakeOutPointTrianglesForTests());
+            // (the case is that one: an id of the first place is at the second now)
+            Assert.Contains(near.Values, v => m.IsVertex(v) && m.GetVertex(v) == new Vector3d(5, 0, 0));
+            Assert.Equal(1, r.RemainingCrossedContacts);
+        }
+
+        /// <summary> a vertex that only they used goes with them </summary>
+        [Fact]
+        public void NoVertexStaysAlone()
+        {
+            DMesh3 m = Named("P1,C,P2 P2,C,P1", out _);
+            Named("P1,L,D", out _, new Vector3d(5, 0, 0), m);
+            Assert.Equal(2, Repair(m).TakeOutPointTrianglesForTests());
+            Assert.Equal(new Vector2i(1, 3), new Vector2i(m.TriangleCount, m.VertexCount));
+        }
+
+        /// <summary> the exact points per vertex: a copy has that of its original, with the id of a removed vertex (which had another point) as with a new one </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TheExactPoints_FollowTheCopies(bool freeId)
+        {
+            var m = new DMesh3();
+            int free = m.AppendVertex(new Vector3d(7, 7, 7));
+            Named(TwoFans + " P1,Q,R", out _, default(Vector3d), m);
+            int[] pointId = Enumerable.Range(0, m.MaxVertexID).Select(v => 10 + m.VertexIndices().First(u => m.GetVertex(u) == m.GetVertex(v))).ToArray();
+            ExactPoint3[] exact = m.Vertices().Select(p => ExactPoint3.FromInteger((long)p.x, (long)p.y, (long)p.z)).ToArray(), given = (ExactPoint3[])exact.Clone();
+            int max = m.MaxVertexID;
+            if (freeId)
+                m.RemoveVertex(free);
+            var r = new MeshRoundingRepair(m) { PointIdF = v => v < pointId.Length ? pointId[v] : -1, SharedPositionsTouch = true, MovePointsAtOpenEdges = true };
+            Assert.Same(exact, r.with_points_of_copies(exact, pointId));
+            Assert.Equal(2, r.TakeOutPointTrianglesForTests());
+            Assert.Equal(freeId, m.MaxVertexID == max);
+            Assert.True(freeId ? m.GetVertex(free) == P : m.IsVertex(max));
+            ExactPoint3[] after = r.with_points_of_copies(exact, pointId);
+            Assert.All(m.VertexIndices(), v => Assert.Equal(m.GetVertex(v), after[v].ToVector3d()));
+            Assert.Equal(given, exact);
         }
 
         /// <summary> one that can't be joined holds only its own group back </summary>
@@ -241,7 +303,12 @@ namespace geometry3Sharp.Tests
         [InlineData(174, 4, 2e-4, 1e3)]
         public void ABoolean_IsCleanWithoutThem(int seed, int copies, double small, double far)
         {
-            ExactMeshBoolean on = Computed(Sheets(seed, copies, small, far));
+            ExactMeshBoolean on = Sheets(seed, copies, small, far);
+            on.ComputeExactVertices = true;
+            Computed(on);
+            Assert.Equal(on.Rounding.OpenEdgePairTests, on.Counts["rounding_leftover_pair_tests"]);
+            // (the surface stays within the bound; a vertex can also move along it)
+            Assert.All(on.Result.VertexIndices(), v => Assert.InRange(on.ResultExactVertices[v].ToVector3d().Distance(on.Result.GetVertex(v)), 0, 1.5 * on.Rounding.MaxLength));
             Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
             Assert.Equal(2, on.Rounding.PointTrianglesRemoved);
             Assert.True(on.Result.CheckValidity(eFailMode: FailMode.ReturnOnly) && Invariance.AllFinite(on.Result));
@@ -256,6 +323,54 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", BooleanFuzzCheck.SameBits(first, on.Result, 1));
             foreach (double s in new[] { 1024.0, 1.0 / 4096 })
                 Assert.Equal("", BooleanFuzzCheck.SameBits(first, Computed(Sheets(seed, copies, small, far, p => s * p)).Result, s));
+        }
+
+        static Vector3d Offset(Random r, double size) { return new Vector3d((r.NextDouble() - .5) * size, (r.NextDouble() - .5) * size, (r.NextDouble() - .5) * size); }
+
+        static DMesh3 Moved(DMesh3 m, Func<Vector3d, Vector3d> f)
+        {
+            var moved = new DMesh3(m);
+            foreach (int v in moved.VertexIndices())
+                moved.SetVertex(v, f(m.GetVertex(v)));
+            return moved;
+        }
+
+        // a rough ball against copies of a part of it, each turned a little (a scene of the review of PR 4524)
+        static ExactMeshBoolean RoughBall(int seed)
+        {
+            var r = new Random(seed * 7919 + 1);
+            double small = Math.Pow(10, -3 - r.NextDouble() * 5), far = r.Next(3) == 0 ? Math.Pow(10, r.Next(1, 4)) : 0;
+            Ops op = new[] { Ops.Union, Ops.Union, Ops.Intersection, Ops.Difference }[r.Next(4)];
+            Func<Vector3d, Vector3d, Vector3d> turn = (p, k) => { Vector3d c = k.Cross(p); return p + 2 / (1 + k.Dot(k)) * (c + k.Cross(c)); };
+            Func<Vector3d, Vector3d> single = p => new Vector3d((float)p.x, (float)p.y, (float)p.z);
+            Vector3d frame = Offset(r, 3);
+            int copies = 1 + r.Next(5);
+            DMesh3 a = Moved(new Sphere3Generator_NormalizedCube() { Radius = .5, EdgeVertices = 3 + r.Next(4) }.Generate().MakeDMesh(), p => p + Offset(r, .03));
+            a = Moved(a, p => single(turn(p, frame)));
+            DMesh3 part = new DMesh3(a), b = new DMesh3();
+            foreach (int t in part.TriangleIndices().ToArray())
+                if (r.Next(4) == 0)
+                    part.RemoveTriangle(t);
+            part.CompactInPlace();
+            for (int i = 0; i < 1 + copies / 2; i++) {
+                Vector3d k = Offset(r, small), shift = Offset(r, r.Next(2) == 0 ? 0 : small * .1);
+                MeshEditor.Append(b, Moved(part, p => single(turn(p, k) + shift)));
+            }
+            if (r.Next(2) == 0) {
+                DMesh3 swap = a; a = b; b = swap;
+            }
+            var away = new Vector3d(far, 1.3 * far, .7 * far);
+            return new ExactMeshBoolean(Moved(a, p => p + away), Moved(b, p => p + away), op) { AllowOpenMeshes = true, RoundingLeftoverCure = true, ComputeExactVertices = true };
+        }
+
+        /// <summary> results with copies of a vertex: every exact point belongs to its vertex (that of a removed vertex was up to 50,000 times the bound away), and the end is judged on the mesh as it is </summary>
+        [Fact]
+        public void ABooleanWithCopies_HasTheRightExactPoints()
+        {
+            ExactMeshBoolean on = Computed(RoughBall(712));
+            Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
+            Assert.True(on.Rounding.PointTrianglesRemoved > 0);
+            Assert.All(on.Result.VertexIndices(), v => Assert.InRange(on.ResultExactVertices[v].ToVector3d().Distance(on.Result.GetVertex(v)), 0, 1.5 * on.Rounding.MaxLength));
         }
 
         /// <summary> the option on the frames of the harness: what it calls clean is clean </summary>
