@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using g3;
 
 namespace gs
@@ -42,6 +43,7 @@ namespace gs
         const int Samples = 1024, LeastSamples = 16;    // (points on all of the new surface, and on each piece of it)
         const int Ways = 256;                           // (one of them may slip through a seam; a window that takes 2 % of the view leaves the space open)
         const int WayStep = 99;                         // (odd, so every way is asked once: ways that follow each other look to different sides, and an opening is met early)
+        const int Asked = 64;                           // (triangles for each question whether the caller cancels)
         const double Closed = 0.5;                      // (of the points on a piece, as many are closed off at least)
         const double AtEdge = 0.02;                     // (how near to a free edge the rim has to be, as a share of the size: a grid or a wrap ends some cells beside it)
         const double OpenRim = 0.5;                     // (with more than this share of its rim there it closes an opening)
@@ -77,15 +79,19 @@ namespace gs
                 else
                     gParallel.ForEach(Interval1i.Range(n), f);
             }
+            // (the caller is asked once in a while: a triangle takes microseconds, and a small model would be asked more often here than in all of its repair)
+            bool stopped = false;
             each(ids.Count, k => {
-                if (cancel())
+                if (k % Asked == 0 && !Volatile.Read(ref stopped) && cancel())
+                    Volatile.Write(ref stopped, true);
+                if (Volatile.Read(ref stopped))
                     return;
                 Index3i v = result.GetTriangle(ids[k]);
                 Vector3d a = result.GetVertex(v.a), b = result.GetVertex(v.b), c = result.GetVertex(v.c), m = (a + b + c) / 3;
                 added[ids[k]] = IsFar(file, m, AddedDistance * size) || IsFar(file, 0.5 * (a + m), AddedDistance * size) || IsFar(file, 0.5 * (b + m), AddedDistance * size)
                     || IsFar(file, 0.5 * (c + m), AddedDistance * size);
             });
-            if (cancel())
+            if (stopped || cancel())
                 return null;
             var pieces = new MeshConnectedComponents(result) { FilterF = t => added[t] };
             pieces.FindConnectedT();

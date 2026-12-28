@@ -190,10 +190,10 @@ namespace geometry3Sharp.Tests
         }
 
         // solids that touch, in an odd number of them
-        static ExactMeshBoolean Odd(string family, int seed, bool cure, long most = 12500000)
+        static ExactMeshBoolean Odd(string family, int seed, bool cure, long most = 12500000, bool search = true)
         {
             List<DMesh3> solids = BooleanManySolidsCases.Make(family, seed, out _).ToList();
-            var op = new ExactMeshBoolean(solids, w => w.Count(x => x > 0) % 2 == 1) { RoundingConflictSearch = true, RoundingLeftoverCure = cure, RoundingLeftoverCureMaxPairTests = most };
+            var op = new ExactMeshBoolean(solids, w => w.Count(x => x > 0) % 2 == 1) { RoundingConflictSearch = search, RoundingLeftoverCure = cure, RoundingLeftoverCureMaxPairTests = most };
             Assert.True(op.Compute(), op.Error);
             return op;
         }
@@ -237,7 +237,8 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.NoContactOrderOnThisThread = true;
             try {
-                ExactMeshBoolean off = Odd(family, seed, false), on = Odd(family, seed, true);
+                // (off without the search: that switches off the last step for crossed contacts of every Boolean too, #3379)
+                ExactMeshBoolean off = Odd(family, seed, false, search: false), on = Odd(family, seed, true);
                 int crossed = ContactEdgeOrder.WrongEdges(off.Result);
                 Assert.True(crossed > 0 && off.RoundingClean == false);
                 Assert.Equal(crossed, off.Rounding.RemainingCrossedContacts);

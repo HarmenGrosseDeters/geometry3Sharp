@@ -475,5 +475,112 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // ---- the shortcuts (#4428): the same answers as when each sample is asked each question
+
+        static void SameWithoutShortcuts(DMesh3 given, DMesh3 result, bool askFilled = true)
+        {
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, result, () => false, out var gone, out var filled, 0, askFilled, shortcuts: false));
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, result, () => false, out var goneNow, out var filledNow, 0, askFilled));
+            Assert.Equal((gone.Length, gone.OfSolid, filled.Length), (goneNow.Length, goneNow.OfSolid, filledNow.Length));
+        }
+
+        static DMesh3 Turned(DMesh3 m, System.Random r)
+        {
+            MeshTransforms.Rotate(m, m.CachedBounds.Center, new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 360 * r.NextDouble()));
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)] [InlineData(6)]
+        public void Shortcuts_GiveTheSameAnswers(int seed)
+        {
+            var r = new System.Random(seed);
+            DMesh3 a = Turned(Box(0, 0, 0, 1, 0.8, 0.5), r), b = Turned(Box(0.3, 0.2, 0.2, 1.2, 0.9, 0.9), r), bar = Turned(Bar(0.3), r), given = Join(a, b, bar, Turned(Sheet(0.3), r));
+            var union = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+            Assert.True(union.Compute());
+            SameWithoutShortcuts(given, union.Result);
+            // (moved by about the limit of what is lost: some patches are half in, half out)
+            DMesh3 moved = new DMesh3(union.Result);
+            MeshTransforms.Translate(moved, new Vector3d(0.002, 0.0015, 0.001) * r.NextDouble() * Diagonal(given));
+            SameWithoutShortcuts(given, moved);
+            // (an open result has no sides)
+            foreach (int t in System.Linq.Enumerable.ToArray(moved.TriangleIndices()))
+                if (r.Next(4) == 0)
+                    moved.RemoveTriangle(t);
+            SameWithoutShortcuts(given, moved);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Shortcuts_GiveTheSameAnswers_ForAFilledGap(bool askFilled)
+        {
+            SameWithoutShortcuts(Join(TwoBoxes(0.05), Turned(Bar(0.3), new System.Random(1))), Filled(), askFilled);
+        }
+
+        // a repair of a small model asks a few dozen times whether to stop: 736 questions made a test that cancels at each of them take 23 s (#4428)
+        [Fact]
+        public void TheCallerIsNotAsked_ForSamplesThatNeedNoQuestion()
+        {
+            DMesh3 given = Join(Box(0, 0, 0, 1, 1, 1), Box(2, 0, 0, 3, 1, 1));
+            int asked = 0;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, given, () => { System.Threading.Interlocked.Increment(ref asked); return false; }, out _, out _));
+            DMesh3 moved = new DMesh3(given);
+            MeshTransforms.Translate(moved, new Vector3d(0.001, 0, 0));
+            asked = 0;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, moved, () => { System.Threading.Interlocked.Increment(ref asked); return false; }, out _, out _));
+            Assert.InRange(asked, 3, 40);
+        }
+
+        // the samples of single triangles: one that lies across the end of the result, needles, and one with a corner far outside of its longest edge's middle
+        [Fact]
+        public void MarkFar_IsWhatEachSampleSays()
+        {
+            var r = new System.Random(7);
+            DMesh3 result = Join(Cube(), Box(1.001, 0, 0, 1.6, 0.4, 0.3));
+            var tree = new DMeshAABBTree3(result, true);
+            int near = 0, far = 0;
+            for (int i = 0; i < 120; ++i) {
+                var m = new DMesh3();
+                Vector3d P() { return new Vector3d(2 * r.NextDouble() - 0.2, 1.4 * r.NextDouble() - 0.2, r.Next(2) == 0 ? 1.0 : 1.004 * r.NextDouble()); }
+                Vector3d a = P(), b = P(), c = i % 3 == 0 ? a + 0.6 * (b - a) + 0.004 * r.NextDouble() * Vector3d.AxisY : P();
+                if (i % 2 == 0)
+                    a.z = b.z = c.z = 1 + 0.004 * r.NextDouble();
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                var points = new System.Collections.Generic.List<Vector3d>();
+                var rows = new System.Collections.Generic.List<MeshRobustRepairLostPieces.Rows>();
+                MeshRobustRepairLostPieces.sample(m, new bool[1], 2, points, new System.Collections.Generic.List<Vector3d>(), new System.Collections.Generic.List<double>(), rows);
+                if (rows.Count == 0)
+                    continue;
+                sbyte[] each = new sbyte[points.Count], patches = new sbyte[points.Count];
+                MeshRobustRepairLostPieces.mark_far(rows[0], points, tree, 0.004, each, () => false, eachSample: true);
+                MeshRobustRepairLostPieces.mark_far(rows[0], points, tree, 0.004, patches, () => false);
+                Assert.Equal(each, patches);
+                for (int k = 0; k < points.Count; ++k)
+                    Assert.Equal(tree.FindNearestTriangle(points[k], out _, 0.004) == DMesh3.InvalidID ? 1 : 0, each[k]);
+                foreach (sbyte e in each)
+                    if (e == 0) ++near; else ++far;
+            }
+            Assert.True(near > 5000 && far > 5000, near + " " + far);
+        }
+
+        [Fact]
+        public void ARay_IsStoppedByTheSameQuestion_WhateverWasHitBefore()
+        {
+            var r = new System.Random(5);
+            DMesh3 m = Join(Cube(), Turned(Box(1.5, 0, 0, 2, 0.5, 0.5), r), Sheet(0.4));
+            var tree = new DMeshAABBTree3(m, true);
+            int hits = 0, hit = DMesh3.InvalidID;
+            for (int i = 0; i < 3000; ++i) {
+                var ray = new Ray3d(new Vector3d(4 * r.NextDouble() - 1, 3 * r.NextDouble() - 1, 3 * r.NextDouble() - 1), new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized);
+                bool any = tree.HitsAnyTriangle(ray, ref hit);
+                Assert.Equal(tree.FindNearestHitTriangle(ray) != DMesh3.InvalidID, any);
+                Assert.Equal(any, tree.HitsAnyTriangle(ray));
+                Assert.True(any == false || MeshQueries.TriangleIntersection(m, hit, ray).Result == IntersectionResult.Intersects);
+                hits += any ? 1 : 0;
+            }
+            Assert.InRange(hits, 300, 2700);
+        }
     }
 }

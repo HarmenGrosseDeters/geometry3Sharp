@@ -6,16 +6,23 @@ namespace gs
 {
     // Thin gaps, plates and pins that the repair stage narrowed (#4098). Its cleanups collapse triangles that are small for the whole mesh, and the two sides of a gap of 1e-5 of the model then meet
     // here and there. The volume check does not see that: such a gap is 1e-5 of the solid. So the volume of each thin part is compared with its own.
-    // Not where a part of the input is open: the input itself has no exact result then
+    // Where one has not kept it, the input itself is resolved. An input with an open part has no exact result: there the thin parts of the input go into the repaired mesh, in the place of what became of them
     public partial class MeshRobustRepair
     {
         /// <summary> a closed component is thin if its thickness (of a slab: 2 V / A) is less than this share of its diagonal </summary>
         internal const double ThinPart = 0.01;
 
-        // whether a thin closed component of the input has not kept its volume in the repaired mesh, to CleanedVolumeChange. Asked of all components in its box, on both sides (one can lie in another)
         internal static int ThinSeen, ThinTaken;    // (measuring branch only)
-        internal static bool thin_part_changed(DMesh3 input, DMesh3 repaired)
+        // of a cluster (apply_clusters): the box of all of them
+        AxisAlignedBox3d? wholeScene;
+
+        internal static bool thin_part_changed(DMesh3 input, DMesh3 repaired) => thin_parts_changed(input, repaired) != null;
+
+        // the boxes of the thin closed components of the input that have not kept their volume in the repaired mesh, to CleanedVolumeChange; null if there is none. Asked of all components in such a box,
+        // on both sides (one can lie in another)
+        static List<AxisAlignedBox3d> thin_parts_changed(DMesh3 input, DMesh3 repaired)
         {
+            List<AxisAlignedBox3d> changed = null;
             Solids given = Solids.Of(input), there = null;
             for (int c = 0; c < given.Boxes.Count; ++c) {
                 double diagonal = given.Boxes[c].DiagonalLength;
@@ -25,9 +32,40 @@ namespace gs
                 AxisAlignedBox3d around = given.Boxes[c];
                 around.Expand(MeshRobustRepairLostParts.BoxPadding * diagonal);
                 if (Math.Abs(there.VolumeIn(around) - given.VolumeIn(around)) > CleanedVolumeChange * given.Volumes[c])
-                    return true;
+                    (changed = changed ?? new List<AxisAlignedBox3d>()).Add(around);
             }
-            return false;
+            return changed;
+        }
+
+        // The repaired mesh with all components of the input in these boxes in the place of its own there. A box with an open one is left as it is: what the repair stage made of that would go too. Null if
+        // no box is left
+        internal static DMesh3 with_parts_as_given(DMesh3 repaired, DMesh3 input, List<AxisAlignedBox3d> boxes)
+        {
+            Solids given = Solids.Of(input), there = Solids.Of(repaired);
+            var from = new HashSet<int>();
+            var replaced = new HashSet<int>();
+            foreach (AxisAlignedBox3d box in boxes) {
+                List<int> own = given.In(box);
+                if (own.Exists(c => given.Open[c]))
+                    continue;
+                from.UnionWith(own);
+                replaced.UnionWith(there.In(box));
+            }
+            if (from.Count == 0)
+                return null;
+            var mesh = new DMesh3();
+            MeshEditor.Append(mesh, components(repaired, there, c => replaced.Contains(c) == false));
+            MeshEditor.Append(mesh, components(input, given, from.Contains));
+            return mesh;
+        }
+
+        static DMesh3 components(DMesh3 mesh, Solids of, Func<int, bool> which)
+        {
+            var triangles = new List<int>();
+            foreach (int t in mesh.TriangleIndices())
+                if (which(of.ComponentOf[mesh.GetTriangle(t).a]))
+                    triangles.Add(t);
+            return new DSubmesh3(mesh, triangles).SubMesh;
         }
 
         // the components of a mesh: their boxes, the size of their volumes (0: not closed) and their areas
@@ -35,6 +73,8 @@ namespace gs
         {
             public List<AxisAlignedBox3d> Boxes;
             public double[] Volumes, Areas;
+            public bool[] Open;
+            public int[] ComponentOf;       // by vertex
             int axis;           // the one along which the boxes are spread most
             int[] order;        // the components by the start of their boxes along it
             double[] starts;
@@ -43,10 +83,11 @@ namespace gs
             {
                 int[] componentOf;
                 var s = new Solids { Boxes = MeshRepairMetrics.ComponentBoxes(mesh, out componentOf) };
+                s.ComponentOf = componentOf;
                 int n = s.Boxes.Count;
                 s.Volumes = new double[n];
                 s.Areas = new double[n];
-                var open = new bool[n];
+                bool[] open = s.Open = new bool[n];
                 foreach (int e in mesh.BoundaryEdgeIndices())
                     open[componentOf[mesh.GetEdgeV(e).a]] = true;
                 foreach (int t in mesh.TriangleIndices()) {
@@ -75,32 +116,42 @@ namespace gs
                 return s;
             }
 
-            // of the closed components whose boxes are in around
-            public double VolumeIn(AxisAlignedBox3d around)
+            // the components whose boxes are in around, in a fixed order
+            public List<int> In(AxisAlignedBox3d around)
             {
                 int k = Array.BinarySearch(starts, around.Min[axis]);
                 if (k < 0)
                     k = ~k;
                 while (k > 0 && starts[k - 1] >= around.Min[axis])
                     --k;
-                double volume = 0;
+                var found = new List<int>();
                 for (; k < order.Length && starts[k] <= around.Max[axis]; ++k)
                     if (around.Contains(Boxes[order[k]]))
-                        volume += Volumes[order[k]];
+                        found.Add(order[k]);
+                return found;
+            }
+
+            // of the closed ones among them
+            public double VolumeIn(AxisAlignedBox3d around)
+            {
+                double volume = 0;
+                foreach (int c in In(around))
+                    volume += Volumes[c];
                 return volume;
             }
         }
 
-        // the exact result of the input itself, or null, with the report of the one before
-        internal DMesh3 resolved_input(DMesh3 reference)
+        // the exact result of the input itself, or of the repaired mesh with its thin parts, or null, with the report of the one before
+        internal DMesh3 resolved_as_given(DMesh3 asGiven, DMesh3 reference)
         {
             var before = (MeshRobustRepair)MemberwiseClone();
-            DMesh3 res = resolve_exactly(reference, reference, false);
+            DMesh3 res = resolve_exactly(asGiven, reference, false);
             if (res == null) {
                 ExactResolveReason = before.ExactResolveReason;
                 ExactResolveRounding = before.ExactResolveRounding;
                 SeparatedRounding = before.SeparatedRounding;
                 raisedResult = before.raisedResult;
+                notClosedFrom = before.notClosedFrom;
                 RepairVolumeIoU = before.RepairVolumeIoU;
                 GenusBefore = before.GenusBefore;
                 GenusAfter = before.GenusAfter;

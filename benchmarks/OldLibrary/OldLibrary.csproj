@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- measuring branch only: the library of master 1d7e1727a, beside the one of this branch, for a comparison file by file -->
+  <!-- measuring branch only: the library of master 71c2c0409, beside the one of this branch, for a comparison file by file -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>geometry3SharpOld</AssemblyName>

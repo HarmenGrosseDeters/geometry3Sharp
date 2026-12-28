@@ -94,7 +94,7 @@ static class ObbRunner
             results.Add(o);
             if (ops[i].GetProperty("op").GetString() == "load-mesh") {
                 var t = Stopwatch.StartNew();
-                DMesh3 m = StandardMeshReader.ReadMesh(ops[i].GetProperty("path").GetString());
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(ops[i].GetProperty("path").GetString());
                 o["io_ms"] = t.Elapsed.TotalMilliseconds;
                 o["import_ms"] = 0.0;
                 if (m == null) { status = "invalid_input"; o["error"] = "could not read the mesh"; }
@@ -162,7 +162,7 @@ static class ObbRunner
             try {
                 if (op == "load-mesh") {
                     var t = Stopwatch.StartNew();
-                    DMesh3 m = StandardMeshReader.ReadMesh(ops[i].GetProperty("path").GetString());
+                    DMesh3 m = StandardMeshReader.ReadMergedMesh(ops[i].GetProperty("path").GetString());
                     o["io_ms"] = t.Elapsed.TotalMilliseconds;
                     o["import_ms"] = 0.0;
                     if (m == null) { status = "invalid_input"; o["error"] = "could not read the mesh"; }
