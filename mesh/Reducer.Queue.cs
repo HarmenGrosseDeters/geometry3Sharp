@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -59,8 +59,18 @@ namespace g3
             EdgeQueue = new IndexPriorityQueue(MaxEID);
             double[] errors = new double[MaxEID];
 
+            StageProgressReporter rep = activeProgress;
+            int done = 0;
+            if (rep != null) {
+                rep.BeginStage("queue", MaxEID);
+                if (Cancelled())
+                    return;
+            }
+
             // vertex quadrics can be computed in parallel
             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
+                if (rep != null && Cancelled())
+                    return;
                 for (int eid = start_eid; eid <= end_eid; eid++) {
                     if (is_queued(eid)) {
                         Index2i ev = mesh.GetEdgeV(eid);
@@ -70,7 +80,11 @@ namespace g3
                         EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
                     }
                 }
+                if (rep != null)
+                    rep.ReportParallelAdd("queue", ref done, end_eid - start_eid + 1, MaxEID);
             });
+            if (rep != null && Cancelled())
+                return;
 
             PriorityScale = priority_scale_for(errors);
             float[] edgeErrors = new float[MaxEID];
@@ -91,6 +105,8 @@ namespace g3
                     EdgeQueue.Insert(edge.eid, edgeErrors[i]);
                 }
             }
+            if (rep != null)
+                rep.CompleteStage("queue", MaxEID);
 
             /* 
             // previous code that does unsorted insert. This is marginally slower, but
