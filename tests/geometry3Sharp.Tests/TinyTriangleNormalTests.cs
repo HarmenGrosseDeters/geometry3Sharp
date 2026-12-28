@@ -198,6 +198,12 @@ namespace geometry3Sharp.Tests
             Vector3d far = new Vector3d(10, 0, 0), beside = new Vector3d(10, 5e-17, 0);
             Assert.Equal(Vector3d.AxisZ, MathUtil.FastNormalArea(ref o, ref far, ref beside, out double sliver));
             Assert.Equal(2.5e-16, sliver, 1e-30);
+            // a small sliver has a normal, with edges of one length and of two very different ones, in both orders
+            foreach ((double one, double two) in new[] { (1e-9, 1e-9), (1e-6, 1e-12), (1e-12, 1e-6) }) {
+                Vector3d along = new Vector3d(one, 0, 0), next = new Vector3d(two, 1e-13 * two, 0);
+                Assert.Equal(Vector3d.AxisZ, MathUtil.FastNormalArea(ref o, ref along, ref next, out double small));
+                Assert.Equal(0.5e-13, small / (one * two), 1e-20);
+            }
             // a triangle of size 100 with one edge of 1e-16: no normal, as before; the same shape a thousandth as large has the same relative edge, and none either
             foreach (double size in new[] { 100.0, 1.0, 1e-3, 1e-30 }) {
                 double edge = 1e-16 * Math.Min(1, size);
