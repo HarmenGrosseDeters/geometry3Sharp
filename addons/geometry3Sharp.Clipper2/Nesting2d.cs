@@ -75,7 +75,7 @@ namespace g3.Clipper2
         /// <summary>Maximum Clipper-tested candidate positions evaluated per (part, sheet, orientation) pair (must be &gt;= 1; default <c>256</c>). Free box-corner placements do not count against this limit.</summary>
         public int MaxCandidatesPerOrientation { get; set; } = 256;
 
-        /// <summary>Global deterministic limit on Clipper-tested placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>). Free box-corner placements do not count against this limit.</summary>
+        /// <summary>Global deterministic limit on Clipper-tested placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>). Free box-corner placements do not count against this limit, so it does not bound the time: about 500 parts are fine, 2,000 take from half a minute to over a minute.</summary>
         public int MaxPlacementAttempts { get; set; } = 100000;
 
         /// <summary>Optional cooperative cancellation source.</summary>
