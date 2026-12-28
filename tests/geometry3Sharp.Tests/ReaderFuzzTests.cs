@@ -51,7 +51,9 @@ namespace geometry3Sharp.Tests
                 case "3mf": return new ThreeMFFormatReader();
                 case "3mf-ext": return new ThreeMFFormatReader();   // basematerials, m:colorgroup, t:trianglesets, and b:beamlattice
                 case "glb": return new GLTFFormatReader();
+                case "glb-materials": return new GLTFFormatReader();
                 case "gltf": return new GLTFFormatReader();       // the text container, buffers embedded as data URIs
+                case "gltf-materials": return new GLTFFormatReader();
                 case "g3mesh": return new BinaryG3FormatReader();
             }
             throw new ArgumentException(extension);
@@ -128,6 +130,53 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
+        static byte[] WriteGltfMaterials(bool binary)
+        {
+            DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
+            var triToMat = new IndexMap(false, mesh.MaxTriangleID);
+            int k = 0;
+            foreach (int ti in mesh.TriangleIndices()) {
+                triToMat[ti] = k % 2;
+                k++;
+            }
+            var mat0 = new PbrMaterial {
+                name = "fuzz_metal",
+                BaseColorFactor = new Vector4f(0.25f, 0.5f, 0.75f, 1.0f),
+                MetallicFactor = 0.85f,
+                RoughnessFactor = 0.2f,
+                EmissiveFactor = new Vector3f(0.1f, 0.05f, 0.0f),
+                BaseColorTextureUri = "albedo.png",
+                NormalTextureUri = "normal.png"
+            };
+            var mat1 = new PbrMaterial {
+                name = "fuzz_mask",
+                BaseColorFactor = new Vector4f(0.1f, 0.7f, 0.2f, 0.9f),
+                MetallicFactor = 0.0f,
+                RoughnessFactor = 0.6f,
+                AlphaMode = PbrAlphaMode.Mask,
+                AlphaCutoff = 0.4f,
+                DoubleSided = true,
+                BaseColorTextureUri = "albedo.png"
+            };
+            var wm = new WriteMesh(mesh, "mat_sphere") {
+                Materials = new List<GenericMaterial> { mat0, mat1 },
+                TriToMaterialMap = triToMat
+            };
+            WriteOptions opts = MeshFormatTestUtil.AllAttributes(binary);
+            opts.bWriteMaterials = true;
+            var writer = new GLTFWriter { WriteMaterials = true };
+            if (binary) {
+                using (var ms = new MemoryStream()) {
+                    Assert.Equal(IOCode.Ok, writer.WriteGLB(ms, new List<WriteMesh> { wm }, opts).code);
+                    return ms.ToArray();
+                }
+            } else {
+                var sw = new StringWriter();
+                Assert.Equal(IOCode.Ok, writer.WriteGLTF(sw, new List<WriteMesh> { wm }, opts).code);
+                return Encoding.UTF8.GetBytes(sw.ToString());
+            }
+        }
+
         static byte[] WriteThreeMFExt()
         {
             DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
@@ -174,6 +223,10 @@ namespace geometry3Sharp.Tests
                     Encoding.UTF8.GetString(Write(extension.Replace("-continued", ""), binary)), @"(?m)^((?:v\w?|f) \S+) ", "$1 \\\n"));
             if (extension == "obj-groups-mtl")
                 return WriteObjGroupsMtl();
+            if (extension == "glb-materials")
+                return WriteGltfMaterials(true);
+            if (extension == "gltf-materials")
+                return WriteGltfMaterials(false);
             if (IsPoly(extension))
                 return WritePoly(extension, binary);
             if (extension == "materials-ply")
@@ -211,7 +264,9 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "3mf", true };
             yield return new object[] { "3mf-ext", true };
             yield return new object[] { "glb", true };
+            yield return new object[] { "glb-materials", true };
             yield return new object[] { "gltf", false };
+            yield return new object[] { "gltf-materials", false };
             yield return new object[] { "obj", false };
             yield return new object[] { "obj-groups-mtl", false };
             yield return new object[] { "obj-continued", false };
@@ -333,8 +388,12 @@ namespace geometry3Sharp.Tests
                         result = MaterialComplexIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out materials);
                     else if (extension == "poly-ply")
                         result = PolyMeshIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out poly);
-                    else
-                        result = FormatReader(extension).ReadFile(new MemoryStream(data, false), builder, ReadOptions.Defaults, null);
+                    else {
+                        ReadOptions opts = ReadOptions.Defaults;
+                        if (extension.EndsWith("-materials"))
+                            opts.ReadMaterials = true;
+                        result = FormatReader(extension).ReadFile(new MemoryStream(data, false), builder, opts, null);
+                    }
 #if NETCOREAPP
                     allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 #endif
@@ -384,6 +443,34 @@ namespace geometry3Sharp.Tests
                     return "Ok with an invalid mesh: " + problem;
                 if (requireFinite && mesh.Vertices().All(v => v.IsFinite) == false)
                     return "Ok with non-finite coordinates";
+            }
+            if (extension.EndsWith("-materials")) {
+                foreach (GenericMaterial gm in builder.Materials) {
+                    if (gm is PbrMaterial pm) {
+                        if (!MathUtil.IsFinite(pm.BaseColorFactor.x) || !MathUtil.IsFinite(pm.BaseColorFactor.y) ||
+                            !MathUtil.IsFinite(pm.BaseColorFactor.z) || !MathUtil.IsFinite(pm.BaseColorFactor.w) ||
+                            pm.BaseColorFactor.x < 0f || pm.BaseColorFactor.x > 1f ||
+                            pm.BaseColorFactor.y < 0f || pm.BaseColorFactor.y > 1f ||
+                            pm.BaseColorFactor.z < 0f || pm.BaseColorFactor.z > 1f ||
+                            pm.BaseColorFactor.w < 0f || pm.BaseColorFactor.w > 1f)
+                            return "Ok with invalid PbrMaterial.BaseColorFactor";
+                        if (!MathUtil.IsFinite(pm.MetallicFactor) || pm.MetallicFactor < 0f || pm.MetallicFactor > 1f)
+                            return "Ok with invalid PbrMaterial.MetallicFactor";
+                        if (!MathUtil.IsFinite(pm.RoughnessFactor) || pm.RoughnessFactor < 0f || pm.RoughnessFactor > 1f)
+                            return "Ok with invalid PbrMaterial.RoughnessFactor";
+                        if (!MathUtil.IsFinite(pm.EmissiveFactor.x) || !MathUtil.IsFinite(pm.EmissiveFactor.y) || !MathUtil.IsFinite(pm.EmissiveFactor.z) ||
+                            pm.EmissiveFactor.x < 0f || pm.EmissiveFactor.x > 1f ||
+                            pm.EmissiveFactor.y < 0f || pm.EmissiveFactor.y > 1f ||
+                            pm.EmissiveFactor.z < 0f || pm.EmissiveFactor.z > 1f)
+                            return "Ok with invalid PbrMaterial.EmissiveFactor";
+                        if (!MathUtil.IsFinite(pm.AlphaCutoff) || pm.AlphaCutoff < 0f)
+                            return "Ok with invalid PbrMaterial.AlphaCutoff";
+                    }
+                }
+                foreach (int mid in builder.MaterialAssignment) {
+                    if (mid < -1 || mid >= builder.Materials.Count)
+                        return $"Ok with out-of-range MaterialAssignment {mid} (materials={builder.Materials.Count})";
+                }
             }
             return "";
         }
