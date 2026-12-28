@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -79,6 +80,72 @@ namespace geometry3Sharp.Tests
             MeshWindingNumberSolidify solidify = Solidify(sheets);
             Assert.True(solidify.Compute(), solidify.ResultReason);
             Assert.Equal(0, solidify.Result.TriangleCount);
+        }
+
+        // two cubes that share an edge: the contour has two sheets that touch there
+        static DMesh3 CubesSharingAnEdge(double shift, double angle)
+        {
+            DMesh3 Cube(Vector3d c) => new TrivialBox3Generator { Box = new Box3d(c, new Vector3d(.5, .5, .5)) }.Generate().MakeDMesh();
+            DMesh3 cubes = Cube(Vector3d.Zero);
+            MeshEditor.Append(cubes, Cube(new Vector3d(1, 1, shift)));
+            MeshTransforms.Rotate(cubes, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, angle));
+            return cubes;
+        }
+
+        // far from the origin, rounding made the two sheets cross, also at half the cell: refused (SelfIntersectingResult)
+        [Theory]
+        [InlineData(48, 0.013, 17.0)]
+        [InlineData(48, 0.11, 30.0)]
+        public void TouchingSheets_AtMapCoordinates_AreParted(int resolution, double shift, double angle)
+        {
+            DMesh3 input = CubesSharingAnEdge(shift, angle);
+            MeshTransforms.Translate(input, new Vector3d(5e5, 5.6e6, 100));
+            MeshWindingNumberSolidify solidify = new MeshWindingNumberSolidify(input);
+            solidify.GridResolution = resolution;
+            Assert.True(solidify.Compute(), solidify.ResultReason);
+            DMesh3 first = solidify.Result;
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(first, checkSelfIntersections: true));
+            Assert.True(solidify.Compute(), "again: " + solidify.ResultReason);
+            Assert.Equal(first.VertexIndices().Select(v => first.GetVertex(v)), solidify.Result.VertexIndices().Select(v => solidify.Result.GetVertex(v)));
+            // a power of two scales the result bit for bit
+            DMesh3 scaled = new DMesh3(input);
+            MeshTransforms.Scale(scaled, 1024);
+            MeshWindingNumberSolidify big = new MeshWindingNumberSolidify(scaled);
+            big.GridResolution = resolution;
+            Assert.True(big.Compute(), big.ResultReason);
+            Assert.Equal(first.VertexIndices().Select(v => 1024 * first.GetVertex(v)), big.Result.VertexIndices().Select(v => big.Result.GetVertex(v)));
+        }
+
+        // two tetrahedra of height 1, the tip of the upper one dipping the given depth into the top face of the lower one
+        static DMesh3 TipInFace(double depth)
+        {
+            DMesh3 mesh = new DMesh3();
+            void Tetrahedron(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+            {
+                int i = mesh.AppendVertex(a), j = mesh.AppendVertex(b), k = mesh.AppendVertex(c), l = mesh.AppendVertex(d);
+                mesh.AppendTriangle(i, j, k);
+                mesh.AppendTriangle(i, l, j);
+                mesh.AppendTriangle(j, l, k);
+                mesh.AppendTriangle(k, l, i);
+            }
+            Tetrahedron(new Vector3d(-2, -1, 0), new Vector3d(0, 2, 0), new Vector3d(2, -1, 0), new Vector3d(0, 0, -1));
+            Tetrahedron(new Vector3d(0, 0, -depth), new Vector3d(1, -0.5, 1), new Vector3d(0, 1, 1), new Vector3d(-1, -0.5, 1));
+            return mesh;
+        }
+
+        [Fact]
+        public void PartTouchingSheets_OnlyCuresHairlineCrossings()
+        {
+            DMesh3 hairline = TipInFace(1e-9), original = TipInFace(1e-9);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(hairline));
+            Assert.True(MeshWindingNumberSolidify.part_touching_sheets(hairline, 1.0));
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(hairline));
+            foreach (int v in hairline.VertexIndices())
+                Assert.InRange(hairline.GetVertex(v).Distance(original.GetVertex(v)), 0, 3.01e-3);
+            // a real overlap is not cured
+            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(0.1), 1.0));
+            // nothing crosses: nothing to cure
+            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(-0.1), 1.0));
         }
     }
 }

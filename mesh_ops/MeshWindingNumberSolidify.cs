@@ -497,6 +497,7 @@ namespace gs
             // an empty result. Result is set after this last poll, so a CancelF that throws there leaves no result either
             if (Cancelled())
                 return false;
+            bool parted = false;
             if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && (knownFree == false || CleanupResult)) {      // (a contour that is free can get intersections from the cleanup: 38498, #2665)
                 bool intersects = processed != null && (SelfIntersectionVerdictForTests != null ? SelfIntersectionVerdictForTests(processed, retryDepth) : MeshRepairMetrics.HasSelfIntersections(processed));
                 end_phase("selfint");
@@ -504,18 +505,23 @@ namespace gs
                     // (8 times the nodes: a padded grid can be too large for it; not found to help there either)
                     long retryLimit = PaddedRetryNodeLimitForTests > 0 ? PaddedRetryNodeLimitForTests : MaxPaddedRetryNodes;
                     if (retryDepth > 0 || 8 * paddedNodes > retryLimit) {
-                        ResultReason = SelfIntersectingResult;
-                        return false;
+                        // the last chance before a refusal
+                        parted = part_touching_sheets(processed, cellSize);
+                        if (parted == false) {
+                            ResultReason = SelfIntersectingResult;
+                            return false;
+                        }
+                    } else {
+                        // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
+                        retryDepth = 1; retryCell = baseCell / 2;
+                        bool again;
+                        try { again = compute_unit(); }
+                        finally { retryDepth = 0; retryCell = 0; }
+                        RetriedOnSelfIntersections = true;
+                        if (!again && Cancelled() == false && ResultReason == "")
+                            ResultReason = SelfIntersectingResult;
+                        return again;
                     }
-                    // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
-                    retryDepth = 1; retryCell = baseCell / 2;
-                    bool again;
-                    try { again = compute_unit(); }
-                    finally { retryDepth = 0; retryCell = 0; }
-                    RetriedOnSelfIntersections = true;
-                    if (!again && Cancelled() == false && ResultReason == "")
-                        ResultReason = SelfIntersectingResult;
-                    return again;
                 }
             }
             // an input with volume that gives nothing is thinner than the cells (#1831): not a success
@@ -525,11 +531,52 @@ namespace gs
             }
             Result = processed;
             // the result is the certified contour only without the cleanup and the reduction
-            bool postProcessed = CleanupResult || ReduceTolerance > 0;
+            bool postProcessed = CleanupResult || ReduceTolerance > 0 || parted;
             TopologyCertified = ContourTopologyCertified && !postProcessed;
             if (ContourTopologyCertified && postProcessed)
                 TopologyCertificateStatus = ContouringCertificateStatus.PostProcessing;
             return true;
+        }
+
+        /// <summary>
+        /// Two sheets of the contour can touch or nearly touch. Far from the origin, rounding then makes them cross. Moves the
+        /// corners of the crossing triangles a little (at most 1/1000 of the cell, three times at most) towards their
+        /// neighbours, which lie on their own sheet. Returns true, with the mesh changed, if that leaves no self-intersection.
+        /// </summary>
+        internal static bool part_touching_sheets(DMesh3 mesh, double cellSize)
+        {
+            const int MaxPairs = 1000;          // more than this is not a matter of rounding
+            for (int round = 0; round <= 3; ++round) {
+                List<Index2i> crossing = MeshRepairMetrics.self_intersection_pairs(mesh, MaxPairs);
+                if (crossing.Count == 0)
+                    return round > 0;
+                if (round == 3 || crossing.Count >= MaxPairs)
+                    return false;
+                var corners = new HashSet<int>();
+                foreach (Index2i pair in crossing) {
+                    foreach (int t in new[] { pair.a, pair.b }) {
+                        Index3i tri = mesh.GetTriangle(t);
+                        corners.Add(tri.a);
+                        corners.Add(tri.b);
+                        corners.Add(tri.c);
+                    }
+                }
+                var moved = new List<(int v, Vector3d p)>();
+                foreach (int v in corners) {
+                    Vector3d p = mesh.GetVertex(v), sum = Vector3d.Zero;
+                    int n = 0;
+                    foreach (int w in mesh.VtxVerticesItr(v)) {
+                        sum += mesh.GetVertex(w) - p;
+                        ++n;
+                    }
+                    double length = n > 0 ? sum.Length / n : 0;
+                    if (length > 0)
+                        moved.Add((v, p + (sum / n) * Math.Min(1, 1e-3 * cellSize / length)));
+                }
+                foreach (var (v, p) in moved)       // (after all targets are known: the order does not matter)
+                    mesh.SetVertex(v, p);
+            }
+            return false;
         }
 
         /// <summary>
