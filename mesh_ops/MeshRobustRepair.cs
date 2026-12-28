@@ -1795,6 +1795,7 @@ namespace gs
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
             InputWrapReason = "";
+            ThinPartsChanged = -1;
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
             LostParts = new LostPart[0];

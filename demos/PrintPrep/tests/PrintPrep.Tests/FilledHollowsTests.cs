@@ -155,18 +155,25 @@ public class FilledHollowsTests
     [Fact]
     public void AGapDoesNotStandForWhatIsNotFound()
     {
-        DMesh3 file = Pocket(0.0005, 0.05, 0.3, x: 20, seed: 2);
-        MeshEditor.Append(file, Turned(Pocket(0.0005, 0.01, 1.5)));
-        RepairResult r = RepairPipeline.RepairForPrint(file);
+        RepairResult r = RepairPipeline.RepairForPrint(TwoGaps(0.02));
         Assert.Equal((false, 2, 1), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
+        Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
+    }
 
-        // the pocket alone, without its block and bar
-        static DMesh3 Turned(DMesh3 with)
-        {
-            var pieces = new MeshConnectedComponents(with);
-            pieces.FindConnectedT();
-            return new DSubmesh3(with, pieces.Components.OrderBy(c => c.Indices.Max(t => with.GetTriBounds(t).DiagonalLength)).First().Indices).SubMesh;
-        }
+    // A narrower second gap. The repair left a part of the first one empty, which was not found, and the file was refused; since #4419 it closes more of it. Both are at rounding level, are found and are told
+    [Fact]
+    public void TwoGapsAtRoundingLevelThatAreFoundAreClosedAndTold()
+    {
+        RepairResult r = RepairPipeline.RepairForPrint(TwoGaps(0.01));
+        Assert.Equal((true, 2, 2), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
+        Assert.All(r.Filled, s => Assert.True(s.Thickness < 1e-5 * r.Mesh!.GetBounds().DiagonalLength && s.Volume < 1e-9, s.ToString()));
+    }
+
+    private static DMesh3 TwoGaps(double secondFlat)
+    {
+        DMesh3 file = Pocket(0.0005, 0.05, 0.3, x: 20, seed: 2);
+        MeshEditor.Append(file, Smallest(Pocket(0.0005, secondFlat, 1.5)));
+        return file;
     }
 
     private static DMesh3 Minus(DMesh3 a, params DMesh3[] cuts)
@@ -413,5 +420,22 @@ public class FilledHollowsTests
         Assert.True(r.Printable, r.Message);
         Vector3d at = Assert.Single(RepairPipeline.RepairForPrint(file).Filled).Center;
         Assert.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"at ({at.x:G5}, {at.y:G5}, {at.z:G5})"), r.Message);
+    }
+
+    // a flat gap at rounding level that another body crosses: the library counts it as no hollow space, so its mark has to name it
+    [Theory]
+    [InlineData(0.03, 0.003, 20, true)]
+    [InlineData(0.02, 0.004, 20, true)]
+    [InlineData(0.6, 0.05, 10, false)]
+    public void PrepareNamesANarrowGapThatIsClosed(double half, double flat, double x, bool closed)
+    {
+        DMesh3 file = Pocket(half, flat, 1.5, x);
+        RepairResult repair = RepairPipeline.RepairForPrint(file);
+        Assert.True(repair.Applied, repair.ResultReason);
+        Assert.Equal(0, repair.HollowSpacesFilled);
+        Assert.Equal(closed, repair.NarrowSpaceFilled);
+        PartPreparation.Result r = PartPreparation.Prepare(file, 160);
+        Assert.True(r.Printable, r.Message);
+        Assert.Equal(closed, r.Message.Contains(PartPreparation.NarrowSpace));
     }
 }
