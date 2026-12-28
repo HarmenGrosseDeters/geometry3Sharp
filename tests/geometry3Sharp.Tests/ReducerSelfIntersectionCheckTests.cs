@@ -267,29 +267,38 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // a cancel while the pairs are counted ends the count (the whole one takes seconds), with the finished reduction
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void CancelDuringTheCheck_EndsIt(bool pairCoincident)
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ReducerSelfIntersectionCheckTests.`) still select them
+        public class WallClock
         {
-            DMesh3 input = Bars(2000);
-            var clock = new System.Diagnostics.Stopwatch();
-            bool cancel = false;
-            int thread = System.Environment.CurrentManagedThreadId;
-            var m = new DMesh3(input);
-            var r = new Reducer(m) { PairCoincidentVertices = pairCoincident };
-            r.Progress = new ProgressCancel(() => {
-                Assert.Equal(thread, System.Environment.CurrentManagedThreadId);
-                // (no question of the reduction takes this long: the time runs from the first one on)
-                if (!clock.IsRunning) clock.Start();
-                return cancel = clock.ElapsedMilliseconds > 300;
-            });
-            var whole = System.Diagnostics.Stopwatch.StartNew();
-            r.ReduceToTriangleCount(input.TriangleCount);
-            Assert.True(cancel);
-            Assert.Equal(ReducerCheckStatus.NotChecked, r.CheckStatus);
-            Assert.True(whole.Elapsed.TotalSeconds < 2, "the count went on for " + whole.Elapsed.TotalSeconds + " s");
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ReducerSelfIntersectionCheckTests
+            {
+                // a cancel while the pairs are counted ends the count (the whole one takes seconds), with the finished reduction
+                [Theory]
+                [InlineData(false)]
+                [InlineData(true)]
+                public void CancelDuringTheCheck_EndsIt(bool pairCoincident)
+                {
+                    DMesh3 input = Bars(2000);
+                    var clock = new System.Diagnostics.Stopwatch();
+                    bool cancel = false;
+                    int thread = System.Environment.CurrentManagedThreadId;
+                    var m = new DMesh3(input);
+                    var r = new Reducer(m) { PairCoincidentVertices = pairCoincident };
+                    r.Progress = new ProgressCancel(() => {
+                        Assert.Equal(thread, System.Environment.CurrentManagedThreadId);
+                        // (no question of the reduction takes this long: the time runs from the first one on)
+                        if (!clock.IsRunning) clock.Start();
+                        return cancel = clock.ElapsedMilliseconds > 300;
+                    });
+                    var whole = System.Diagnostics.Stopwatch.StartNew();
+                    r.ReduceToTriangleCount(input.TriangleCount);
+                    Assert.True(cancel);
+                    Assert.Equal(ReducerCheckStatus.NotChecked, r.CheckStatus);
+                    Assert.True(whole.Elapsed.TotalSeconds < 2, "the count went on for " + whole.Elapsed.TotalSeconds + " s");
+                }
+            }
         }
 
         [Fact]
