@@ -151,11 +151,19 @@ namespace geometry3Sharp.Tests
 
         // (the whole file is not asked at the points of a sheet: hundreds of them took half of the time of a repair)
         [Theory]
-        [InlineData(1, false)]
-        [InlineData(2, true)]
-        public void TheWhole_IsAskedOnlyWhereASheetCoversItself(int rounds, bool asked)
+        [InlineData(1, 0, false)]
+        [InlineData(1, 1, false)]
+        [InlineData(1, 2, false)]
+        [InlineData(2, 0, true)]
+        [InlineData(2, 1, true)]
+        [InlineData(2, 2, true)]
+        public void TheWhole_IsAskedOnlyWhereASheetCoversItself(int rounds, int axis, bool asked)
         {
             DMesh3 sheet = Disk(rounds);
+            foreach (int v in sheet.VertexIndices()) {
+                Vector3d p = sheet.GetVertex(v);
+                sheet.SetVertex(v, axis == 0 ? new Vector3d(p.z, p.x, p.y) : axis == 1 ? new Vector3d(p.y, p.z, p.x) : p);
+            }
             var reading = MeshRepairMetrics.SolidReference.Unoriented(sheet);
             Assert.False(MeshRepairMetrics.LosesAPartOrCavity(reading, reading));
             sheet.SetVertex(0, sheet.GetVertex(0));     // (from here on each question to its tree throws)
