@@ -63,6 +63,15 @@ static class Program
             var r = new RemesherPro(m) { KeepOpenBorders = keep };
             r.SetTargetEdgeLength(h);
             r.FastestRemesh();
+        } else if (op == "region") {        // half of the triangles, cut across the longest side of the box
+            AxisAlignedBox3d box = input.GetBounds();
+            int axis = box.Width >= box.Height && box.Width >= box.Depth ? 0 : box.Height >= box.Depth ? 1 : 2;
+            var at = input.TriangleIndices().Select(t => input.GetTriCentroid(t)[axis]).OrderBy(x => x).ToArray();
+            double middle = at[at.Length / 2];
+            var r = new RegionRemesher(m, m.TriangleIndices().Where(t => m.GetTriCentroid(t)[axis] < middle).ToArray()) { KeepOpenBorders = keep };
+            r.SetTargetEdgeLength(h);
+            passes(r);
+            status = r.BackPropropagate() ? "" : "NotPutBack";
         } else passes(make(m));
         seconds = sw.Elapsed.TotalSeconds;
         return m;
@@ -71,10 +80,10 @@ static class Program
     static void Run(DMesh3 input, string id)
     {
         double h = Math.Max(MeanEdge(input), input.GetBounds().DiagonalLength / 200);
-        { DMesh3 warm = Sheet(20, 0.5); foreach (string op in new[] { "plain", "guarded", "pro" }) foreach (bool k in new[] { false, true }) Apply(op, k, warm, 1.5, out _, out _); }
+        { DMesh3 warm = Sheet(20, 0.5); foreach (string op in new[] { "plain", "guarded", "pro", "region" }) foreach (bool k in new[] { false, true }) Apply(op, k, warm, 1.5, out _, out _); }
         bool closed = input.IsClosed();
         int had = MeshRepairMetrics.SelfIntersections(input);
-        foreach (var (op, how, factor) in new[] { ("plain1", "plain", 1.0), ("plain2", "plain", 2.0), ("guarded1", "guarded", 1.0), ("pro1", "pro", 1.0), ("held1", "held", 1.0), ("held2", "held", 2.0), ("fixed1", "fixed", 1.0), ("fixed2", "fixed", 2.0) }) {
+        foreach (var (op, how, factor) in new[] { ("plain1", "plain", 1.0), ("plain2", "plain", 2.0), ("guarded1", "guarded", 1.0), ("pro1", "pro", 1.0), ("region1", "region", 1.0), ("region2", "region", 2.0), ("held1", "held", 1.0), ("held2", "held", 2.0), ("fixed1", "fixed", 1.0), ("fixed2", "fixed", 2.0) }) {
             if ((how == "held" || how == "fixed") && closed) continue;
             Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op })); Console.Out.Flush();
             var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op, ["tris_in"] = input.TriangleCount, ["border_edges"] = input.BoundaryEdgeIndices().Count(), ["crossings_in"] = had };
@@ -168,11 +177,11 @@ static class Program
     static int Canary()
     {
         var bad = new List<string>();
-        foreach (double wave in new[] { 0, 1.0 }) foreach (string op in new[] { "plain", "guarded", "pro" }) {
+        foreach (double wave in new[] { 0, 1.0 }) foreach (string op in new[] { "plain", "guarded", "pro", "region" }) {
             DMesh3 m = Sheet(24, wave);
             double a0 = Area(Apply(op, false, m, 2.5, out _, out _)) / Area(m), a1 = Area(Apply(op, true, m, 2.5, out _, out _)) / Area(m);
             Console.WriteLine($"{op} wave {wave}: {a0:F4} {a1:F4}");
-            if (!(a0 < 0.95)) bad.Add($"{op} {wave}: the old rule keeps {a0}");
+            if (!(a0 < (op == "region" ? 0.97 : 0.95))) bad.Add($"{op} {wave}: the old rule keeps {a0}");
             if (!(a1 > 0.995 - 0.02 * wave && a1 < 1.005)) bad.Add($"{op} {wave}: the new rule keeps {a1}");
         }
         DMesh3 flat = Sheet(24, 0), moved = new DMesh3(flat);
