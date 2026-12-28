@@ -48,7 +48,11 @@ static partial class Program
 
     static void OpenCompare(DMesh3 mesh, double diag)
     {
-        row["boundary_edges_in"] = mesh.BoundaryEdgeIndices().Count();
+        int open = mesh.BoundaryEdgeIndices().Count();
+        row["boundary_edges_in"] = open;
+        // (a random quarter of the files, and every file with enough open edges for the boundary trees)
+        row["random_quarter"] = seed % 4 == 0;
+        if (seed % 4 != 0 && open < 1000) { skipped = true; return; }
         DMesh3 rot = new DMesh3(mesh);
         MeshTransforms.Rotate(rot, mesh.CachedBounds.Center, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37));
         MeshTransforms.Translate(rot, new Vector3d(0.1, 0.05, 0.02) * diag);
