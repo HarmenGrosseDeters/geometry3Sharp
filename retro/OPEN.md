@@ -31,6 +31,8 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1226-2 | Nightly and daily net48 on the current head, both green before release talk | CI / release thread | 2026-12-26 | open |
 | R1226-3 | boolean default: judge canary for vanishing lids, one number with SHA | boolean thread | 2026-12-26 | done 2026-12-26 (one number, owner yes) |
 | R1226-4 | #3494 'decided to leave': owner decision or remove from gate list | coordinator | 2026-12-26 | done 2026-12-26 (#4192) |
-| R1227-1 | master CI: 3MF tests on .NET 11, and net11 finishes within its limit | 3MF / CI thread; Harmen (OK for CI change) | 2026-12-27 | open |
-| R1227-2 | batch thirteen: name the test that runs past the Windows and net48 limits before merging; no higher timeouts | merge / boolean thread | 2026-12-27 | open |
-| R1227-3 | browser demos: issue and fix for the failing Pages check (no deploy since 12-23) | coordinator | 2026-12-27 | open |
+| R1227-1 | master CI: 3MF tests on .NET 11, and net11 finishes within its limit | 3MF / CI thread; Harmen (OK for CI change) | 2026-12-27 | done 2026-12-27 (#4314, #4327) |
+| R1227-2 | batch thirteen: name the test that runs past the Windows and net48 limits before merging; no higher timeouts | merge / boolean thread | 2026-12-27 | done 2026-12-28 (#4348, #4416; #4413) |
+| R1227-3 | browser demos: issue and fix for the failing Pages check (no deploy since 12-23) | coordinator | 2026-12-27 | done 2026-12-27 (#4318) |
+| R1228-1 | release gate: update repair rating (146 of 300, by damage) and ask the owner which damage range must be robust | coordinator; Harmen | 2026-12-28 | open |
+| R1228-2 | release gate: list #4386, #4397, #4412 with blocks-beta yes or no | coordinator | 2026-12-28 | open |
