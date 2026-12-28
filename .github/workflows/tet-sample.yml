@@ -18,8 +18,11 @@ on:
         description: 'pilot (known models, with the planted faults) or full (the 200 registered ones)'
         default: 'pilot'
       shards:
-        description: number of shard jobs, 1-100, six at a time
+        description: number of shard jobs, 1-100
         default: '1'
+      parallel:
+        description: jobs at the same time, 1-12 (4 with all other measurements while a full-ci runs)
+        default: '4'
 
 env:
   DOTNET_NOLOGO: true
@@ -95,7 +98,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: ${{ fromJSON(inputs.parallel) }}
       matrix:
         shard: ${{ fromJSON(needs.guard.outputs.matrix) }}
     steps:
