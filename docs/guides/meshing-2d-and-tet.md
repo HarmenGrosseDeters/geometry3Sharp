@@ -164,6 +164,7 @@ if (hull.Dimension == 2) {
 - **Limits of that check:** where parts touch anywhere, another number of through holes is `NotComparable`, also if the filled holes are elsewhere. The holes of all bodies are counted together. A body stored inside out counts as a body, but where it overlaps another one the solid has a gap.
 - **How far the surfaces are apart:** `Fidelity.WholeSurfaceDistance`, an upper bound that is at most 0.05 % of the diagonal too large, between vertices too. `SurfaceDistance` and `MaxRelativeDistance` look at the vertices only and miss eg a filled groove. Faces inside the input and in slits narrower than 0.01 % of the diagonal do not count. For an open input it is measured from the input to the tets only. `MaxWholeDistance` (default `0.02`) refuses a result above 2 % of the diagonal, after finer tries. A value below the limit can count such faces, which makes it larger but not above the limit. Without the limit `MeasureDistance = true` reports it.
 - **Not counted by `RequireSameSolid`:** pieces and hollow spaces below 1 % of the diagonal, pieces thinner than 0.01 % and hollow spaces thinner than 0.2 %.
+- **Bodies that touch:** they may be joined in the tets, but none may be missing. More than half of each body has to be in the tets, or within 0.2 % of the diagonal of them. So a sheet up to 0.4 % of the diagonal thick that lies on another body can be missing without being noticed, between two bodies one up to 0.9 %.
 - **Following a CAD part closely:** for less than 5 %, set the wrap yourself: alpha bridges narrow concave detail, so a smaller offset alone is not enough. `RelativeAlpha = 400` with `RelativeOffset = 10000` kept volume drift within 1 %, surface distance within 0.5 % of the diagonal and every dihedral angle above 5° on 58 of 73 closed CAD parts with at most 400 vertices (median drift 0.5 %, worst 3.3 %; 3 to 48 s, median 10 s).
 - **The cost of 400 / 10000** on five of them against the defaults: 59 to 105 times the tets and 12 to 25 times the time. `RelativeAlpha = 300` met it on 53, with about 40 % fewer tets. Check `Fidelity` on your own input. Measurements: [issue 2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736).
 - **Example:** [TetMeshExample.cs](../examples/TetMeshExample.cs)
@@ -196,6 +197,28 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 - **Edges** of the input can move by the tolerance too, so sharp edges are not kept exactly. Use `KeepInputSurface` for that; if both are set, `KeepInputSurface` counts.
 - **Other options:** size, wrap and crease options act on the wrap only. `CancelF` ends the call without starting the wrap.
 - **Time:** about three times that of the wrap at the median, from seconds to several minutes; a try that ends in the wrap costs its time on top. The work is limited by counts, not by a clock, so a result is the same on every machine.
+
+### Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`)
+
+**Experimental.** A class of its own that fills a closed surface directly. The border of the tets stays within `Tolerance` (default `0.001`, 0.1 % of the bounding box diagonal) of the input. Example: [EnvelopeTetExample.cs](../examples/EnvelopeTetExample.cs). How it works: [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md)
+
+| You want | Use |
+|---|---|
+| tets from any input, also open or damaged, in the shortest time | `MeshTetrahedralization` with its defaults |
+| fewer tets near the input's surface, with the wrap as fallback | `SurfaceTolerance` |
+| the fewest tets and the largest angles from a closed input, eg for a simulation that runs many times | `MeshEnvelopeTetrahedralization` |
+| the input's own triangles as the border, small parts | `KeepInputSurface` |
+
+- **How often it works:** on 212 closed Thingi10K models it had never seen it gave a right result for 97 % (95 % interval 94 to 99 %), `SurfaceTolerance` for 86 % and the default for 81 %. CAD exports, scans and web models are not measured yet. Numbers: [Measured](../algorithms/ENVELOPE_TET_MESHING.md#measured).
+- **Input:** closed. Parts may cross or touch and become one solid; hollow spaces stay empty; a closed shell with some faces wound the wrong way is turned. An open surface is refused with `InputNotSupported`: close it first, eg with `MeshRobustRepair`.
+- **`Success`:** the tets are valid (`TetMeshQuality.NotValidReason`), no dihedral angle is below 1° and at most 1 % of the tets are below 5°. The limits on volume, parts, holes and distance are those of `MeshTetrahedralization` with the same names and defaults (`MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance`).
+- **The tolerance holds one way:** no point of the tets' border is farther than `UsedTolerance` from the input. The other way, from the input to the border, is only measured and limited by `MaxWholeDistance` (2 %); read `Fidelity.WholeSurfaceDistance`. Sharp edges can move by the tolerance.
+- **What a `Success` does not promise:** parts and hollow spaces below 1 % of the diagonal (hollow spaces also if thinner than 0.2 %) can be lost or added; `Counts` has their numbers (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`). One right at the limit can count as small on one side only, so compare the sums with `Fidelity.InputShape` and `ResultShape`. Where parts touch, the number of parts and holes can be uncertain: that is a success with `Fidelity.SolidTopology == NotComparable`, and `Fidelity.ShapeNote` says why.
+- **No success:** `Status` and `Error` say why. With `InputNotFollowed` and `TetsTooFlat` the tets are still in `Result`. There is no fallback to the wrap.
+- **Thin walls:** if a limit on the shape is missed, it runs once more with half the tolerance (`RetryFiner`). For walls near or below twice the tolerance set a smaller `Tolerance`.
+- **Sharp edges:** an input with edges sharper than about 5° is mostly refused with `TetsTooFlat`, as the tets there are as flat as the edge.
+- **Size:** `EdgeLength` (default 5 % of the diagonal) is the length aimed at inside; tets get smaller where the shape needs it.
+- **Time:** at the median about twice that of `MeshTetrahedralization` with its defaults (275 real models; three times above 10,000 triangles), seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, `MaxWorkPerTriangle`, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `CancelF` ends the call.
 
 ### Limit: enclosed cavities are refused (#2081)
 

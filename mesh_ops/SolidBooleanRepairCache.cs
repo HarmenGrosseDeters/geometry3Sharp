@@ -27,6 +27,7 @@ namespace gs
             public bool HollowSpacesPutBack;
             public int OpenPartsLost;
             public double OpenPartsLostAreaShare;
+            public SolidBooleanInputRepair.LossesOfRepair Losses;
             public string Refused;
             public SolidBooleanPipeline.CopyDifference Difference;
 

@@ -18,7 +18,8 @@ namespace gs
         /// <summary>
         /// do the tets have the parts, through holes and hollow spaces of the input's solid (where the winding number is not 0). The same as Topology for an input of one shell whose faces do not cross; where they do, for several shells, or where
         /// Topology is NotComparable for another reason, both are counted on the solid that an exact boolean gives (InputShape, ResultShape). NotComparable: not checked, or it could not be (ShapeNote says why).
-        /// Not counted: pieces and hollow spaces smaller than 1 % of the input's diagonal, pieces thinner than 0.01 % of it, hollow spaces thinner than 0.2 %. Parts that touch (closer than 0.01 %) may be joined
+        /// Not counted: pieces and hollow spaces smaller than 1 % of the input's diagonal, pieces thinner than 0.01 % of it, hollow spaces thinner than 0.2 %. Parts that touch (closer than 0.01 %) may be joined,
+        /// but none of them, and no body of the input, may be missing: more than half of each is in the tets or within 0.2 % of the diagonal of them (asked at 64 places of each)
         /// </summary>
         public TopologyResult SolidTopology { get; private set; }
         /// <summary> the counts behind SolidTopology for the solid of the input and for the tets; null if nothing was counted (one shell whose faces do not cross, or it could not be checked) </summary>
@@ -168,7 +169,7 @@ namespace gs
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (input == null) throw new ArgumentNullException(nameof(input));
-            SolidTopology = TopologyResult.NotComparable; InputShape = ResultShape = null; ShapeNote = null;
+            SolidTopology = TopologyResult.NotComparable; InputShape = ResultShape = null; ShapeNote = null; InputShells = ResultShells = null;
             bool unknown(string why) { ShapeNote = why; return true; }
             DMesh3 boundary = result.ToSurfaceMesh();
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return unknown("there is nothing to compare");
@@ -181,20 +182,24 @@ namespace gs
             if (solid == null) return unknown(why_not);
             double size = input.GetBounds().DiagonalLength;
             Shells want = count_shells(solid, size), got = count_shells(boundary, size);
-            InputShape = want.Counted(); ResultShape = got.Counted();
+            InputShape = want.Counted(); ResultShape = got.Counted(); InputShells = want; ResultShells = got;
             // where the solid touches itself, both readings are right: parts that touch are one or several
             int joinable = touching_parts(solid, ThinPart * size); bool touches = joinable > 0 || touches_itself(solid);
+            // (the numbers alone do not say which part is missing: two that touch may be joined, and a third one lost looks the same)
+            if (!missing_shell(input, solid, boundary, size, !hollowsFilled, cancel, out string missing)) return false;
             var differs = new List<string>();
             if (got.Parts < want.Parts - joinable || got.Parts > want.Parts + want.ThinParts) differs.Add(got.Parts + " parts instead of " + want.Parts);
             if (!hollowsFilled && (got.Hollows < want.Hollows || got.Hollows > want.Hollows + want.ThinHollows)) differs.Add(got.Hollows + " hollow spaces instead of " + want.Hollows);
+            if (missing != null && differs.Count == 0) differs.Add(missing);
             bool holes = got.Holes == want.Holes || hollowsFilled && got.Holes == want.Holes - want.HollowHoles; string other = got.Holes + " through holes instead of " + want.Holes;
             if (!holes && !touches) differs.Add(other);
+            if (missing != null) { SolidTopology = TopologyResult.Different; ShapeNote = string.Join(", ", differs); return true; }
             if (differs.Count > 0) {
                 // faces that nearly coincide leave slits of no width between crossing bodies, and each is a hole of the exact solid (#2964, 112530: 43 holes, 27 to 31 if its surface moves by 0.01 %).
                 // In the same way bodies that lie on each other are one part or several, and a hollow space that only such a slit opens is one or none
                 Shells least = want, most = want; least.Parts -= joinable;
                 // (a move by 0.01 % joins only bodies nearer to each other than twice that, and takes none that is not nearly as thin: more lost ones than that need no further solids, which cost most of the time)
-                bool lost = got.Parts < least.Parts && got.Parts < count_shells(solid, size, 4).Parts - touching_parts(solid, 2.1 * ThinPart * size, true);
+                bool lost = got.Parts < least.Parts && got.Parts < count_shells(solid, size, NearlyThin).Parts - touching_parts(solid, 2.1 * ThinPart * size, true);
                 if (!lost && !counts_if_moved(input, size, cancel, ref least, ref most)) return false;
                 // (where the solid touches itself, contacts can open a hollow space of the input, whatever way the surface moves)
                 int opened = touches ? Math.Max(0, count_shells(input, size).Hollows - want.Hollows) : 0;
@@ -214,7 +219,7 @@ namespace gs
         static bool one_shell(DMesh3 m) { var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); return parts.Count == 1; }
 
         // the least and the most parts, hollow spaces and through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
-        static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
+        internal static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
         {
             DMesh3 closed = welded(input);
             foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {
@@ -254,6 +259,8 @@ namespace gs
             return true;
         }
 
+        // (what CompareSolid counted, with the thin ones that it leaves out; null: not counted)
+        internal Shells? InputShells, ResultShells;
         internal struct Shells
         {
             public int Parts, Hollows, ThinParts, ThinHollows, Holes, HollowHoles;
@@ -263,20 +270,67 @@ namespace gs
         // (margin > 1: thin already if that much thicker than the limit)
         internal static Shells count_shells(DMesh3 m, double diagonal, double margin = 1)
         {
-            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells();
+            var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); var n = new Shells(); double unit = unit_for(diagonal); diagonal *= unit;
             foreach (MeshConnectedComponents.Component c in parts) {
-                (double volume, double area, double size) = measure_shell(m, c.Indices);
-                bool thin = size < (margin > 1 ? SmallShell + margin * ThinPart : SmallShell) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area;
+                (double volume, double area, double size) = measure_shell(m, c.Indices, unit);
+                bool thin = is_thin(volume, area, size, diagonal, margin);
                 if (volume > 0) { if (thin) n.ThinParts++; else n.Parts++; } else if (volume < 0) { if (thin) n.ThinHollows++; else n.Hollows++; }
                 if (thin || volume == 0) continue;
                 int holes = 1 - euler_number(m, c.Indices) / 2; n.Holes += holes; if (volume < 0) n.HollowHoles += holes;
             }
             return n;
         }
-        static (double Volume, double Area, double Diagonal) measure_shell(DMesh3 m, int[] triangles)
+        const int PlacesPerShell = 64; const double NearlyThin = 4;
+        // a part of the solid or a body of the input that the tets do not have, or a hollow space that they fill; null: none. Bodies that touch or cross are one part of the solid, so each shell of the input is asked too. A body is
+        // there if more than half of it is in the tets or nearer to them than ThinHollow (a wall as thin as the tolerance may move by its own thickness), a hollow space if more than half of it is outside of them or as near.
+        // Asked at PlacesPerShell places: from points spread evenly over the shell, somewhere on the way through the material (or the space) to the next wall. Each counts as much as that way is long, but no more than the shell is thick, 6 * volume / area (else one place on the rim of a sheet, whose way is as long as the sheet, outvotes all those on its faces). Shells that are thin,
+        // or would be if the surface moved by 0.01 %, are not asked. false: cancelled
+        internal static bool missing_shell(DMesh3 input, DMesh3 solid, DMesh3 boundary, double diagonal, bool hollows, Func<bool> cancel, out string missing)
         {
-            double six = 0, two = 0; var box = AxisAlignedBox3d.Empty; Vector3d o = m.GetVertex(m.GetTriangle(triangles[0]).a), p = o, q = o, r = o;       // (relative to a vertex: far from the origin the products cancel)
-            foreach (int t in triangles) { m.GetTriVertices(t, ref p, ref q, ref r); six += (p - o).Dot((q - o).Cross(r - o)); two += (q - p).Cross(r - p).Length; box.Contain(p); box.Contain(q); box.Contain(r); }
+            missing = null; double unit = unit_for(diagonal), near = ThinHollow * diagonal, lift = 1e-3 * ThinPart * diagonal; var asked = new List<(DMesh3 Mesh, int[] Triangles, bool Body)>(); int shells = 0;
+            foreach (DMesh3 m in new[] { solid, welded(input) }) {
+                var parts = new MeshConnectedComponents(m); parts.FindConnectedT(); shells = Math.Max(shells, parts.Count);
+                if (parts.Count > 1) foreach (MeshConnectedComponents.Component c in parts) {
+                    (double volume, double area, double size) = measure_shell(m, c.Indices, unit); if (volume == 0 || is_thin(volume, area, size, unit * diagonal, NearlyThin)) continue;
+                    // (a shell of the input can be inside out as a whole: what it encloses is a body if the solid is there)
+                    if (volume > 0 || m != solid) asked.Add((m, c.Indices, true)); else if (hollows) asked.Add((m, c.Indices, false));
+                }
+            }
+            if (asked.Count == 0 || shells < 2) return true;
+            var walls = new DMeshAABBTree3(solid, autoBuild: true); var tets = new DMeshAABBTree3(boundary, autoBuild: true); var there = new bool[asked.Count];
+            gParallel.ForEach(Interval1i.Range(asked.Count), k => {
+                if (cancel != null && cancel()) return;
+                (DMesh3 m, int[] triangles, bool body) = asked[k]; Vector3d a = Vector3d.Zero, b = a, c = a; double all = 0, area = 0, found = 0, sum = 0; int done = 0; 
+                (double volume, double extent, _) = measure_shell(m, triangles, unit); bool given = m != solid, turned = !body || given && volume < 0; double longest = 6 * Math.Abs(volume) / extent / unit; DMesh3 shell = given ? new DSubmesh3(m, triangles).SubMesh : solid; DMeshAABBTree3 own = given ? new DMeshAABBTree3(shell, autoBuild: true) : walls;
+                foreach (int t in triangles) { m.GetTriVertices(t, ref a, ref b, ref c); all += (unit * (b - a)).Cross(unit * (c - a)).Length; }
+                foreach (int t in triangles) {
+                    m.GetTriVertices(t, ref a, ref b, ref c); Vector3d n = (unit * (b - a)).Cross(unit * (c - a)); double l = n.Length; area += l;
+                    for (; done < PlacesPerShell && (done + 0.5) * all <= area * PlacesPerShell; ++done) {
+                        // (a sequence that spreads the places over a triangle, also over a large one, and along the ways: their middles alone would lie in a few planes, where another body can run through)
+                        double u = (0.5 + 0.8191725133961645 * done) % 1, v = (0.5 + 0.6710436067037893 * done) % 1, w = (0.5 + 0.5497004779019703 * done) % 1; if (u + v > 1) { u = 1 - u; v = 1 - v; }
+                        Vector3d into = (turned ? 1 / l : -1 / l) * n, from = a + u * (b - a) + v * (c - a) + lift * into; var ray = new Ray3d(from, into, true);
+                        int hit = own.FindNearestHitTriangle(ray); if (hit == DMesh3.InvalidID) continue;
+                        double way = MeshQueries.TriangleIntersection(shell, hit, ray).RayParameter; Vector3d place = from + w * way * into; way = Math.Min(way, longest);
+                        // (what a shell of the input encloses is no body where another one makes it hollow)
+                        if (given && !walls.IsInside(place)) continue;
+                        sum += way; if (tets.IsInside(place) == body || tets.FindNearestTriangle(place, out _, near) != DMesh3.InvalidID) found += way;
+                    }
+                }
+                there[k] = !(found <= 0.5 * sum) || sum == 0;
+            });
+            if (cancel != null && cancel()) return false;
+            int lost = 0, given_lost = 0, filled = 0; for (int k = 0; k < asked.Count; ++k) if (!there[k]) { if (!asked[k].Body) ++filled; else if (asked[k].Mesh == solid) ++lost; else ++given_lost; }
+            // (reads on after "the tets have")
+            var what = new List<string>(); if (lost > 0) what.Add("lost " + lost + (lost == 1 ? " part" : " parts") + " of the input"); else if (given_lost > 0) what.Add("lost " + given_lost + (given_lost == 1 ? " body" : " bodies") + " of the input");
+            if (filled > 0) what.Add("filled " + filled + (filled == 1 ? " hollow space" : " hollow spaces") + " of the input");
+            if (what.Count > 0) missing = string.Join(", ", what);
+            return true;
+        }
+        static bool is_thin(double volume, double area, double size, double diagonal, double margin) { return size < (margin > 1 ? SmallShell + margin * ThinPart : SmallShell) * diagonal || 2 * Math.Abs(volume) < margin * (volume > 0 ? ThinPart : ThinHollow) * diagonal * area; }
+        static (double Volume, double Area, double Diagonal) measure_shell(DMesh3 m, int[] triangles, double unit = 1)
+        {
+            double six = 0, two = 0; var box = AxisAlignedBox3d.Empty; Vector3d o = m.GetVertex(m.GetTriangle(triangles[0]).a), p = o, q = o, r = o, from = unit == 1 ? o : Vector3d.Zero;       // (relative to a vertex: far from the origin the products cancel)
+            foreach (int t in triangles) { m.GetTriVertices(t, ref p, ref q, ref r); if (unit != 1) { p = unit * (p - o); q = unit * (q - o); r = unit * (r - o); } six += (p - from).Dot((q - from).Cross(r - from)); two += (q - p).Cross(r - p).Length; box.Contain(p); box.Contain(q); box.Contain(r); }
             return (six / 6, two / 2, box.DiagonalLength);
         }
         // vertices at equal positions, or one vertex with several fans

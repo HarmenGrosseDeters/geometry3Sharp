@@ -136,10 +136,28 @@ namespace gs
             return null;
         }
 
-        /// <summary> radius-edge ratio and the six dihedral angles (degrees) of one tetrahedron; false if it is degenerate </summary>
+        // the angles need products of up to eight lengths, which leave the range of double for tets above 2^127 or below about 2^-127: a wedge of 2 degrees times 2^150 had a smallest angle of 90 degrees.
+        // Such a tet is measured scaled by a power of 2, which changes no bit of an angle or a ratio; the bound leaves room for flat tets and short edges
+        static bool out_of_range(in Vector3d ba, in Vector3d ca, in Vector3d da)
+        {
+            double s = ba.LengthSquared + ca.LengthSquared + da.LengthSquared;
+            return !(s >= 7.5231638452626401e-37 && s <= 1.329227995784916e36);       // 2^-120, 2^120; (also if it is infinite, not a number or 0)
+        }
+        static void to_unit_size(ref Vector3d a, ref Vector3d b, ref Vector3d c, ref Vector3d d)
+        {
+            double m = Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, Math.Max(c.MaxAbs, d.MaxAbs)));
+            if (!(m <= double.MaxValue)) return;
+            double l = Math.Max((b - a).MaxAbs, Math.Max((c - a).MaxAbs, (d - a).MaxAbs)); if (!(l > 0)) return;       // (infinite: the difference of two very large ones, the exponent is 1024 then)
+            int e = -exponent_of(l); scale(ref a, e); scale(ref b, e); scale(ref c, e); scale(ref d, e);
+        }
+        static int exponent_of(double x) { int e = 0; while (x < 1e-300) { x *= 1.8446744073709552e19; e -= 64; } return e + (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1023; }
+        static void scale(ref Vector3d p, int e) { p = new Vector3d(ExactPoint3.ScaleB(p.x, e), ExactPoint3.ScaleB(p.y, e), ExactPoint3.ScaleB(p.z, e)); }
+
+        /// <summary> radius-edge ratio and the six dihedral angles (degrees) of one tetrahedron, right at every size; false if it is degenerate </summary>
         public static bool Measure(Vector3d a, Vector3d b, Vector3d c, Vector3d d, out double radiusEdge, out double minDihedral, out double maxDihedral)
         {
             radiusEdge = double.PositiveInfinity; minDihedral = 0; maxDihedral = 180;
+            if (out_of_range(b - a, c - a, d - a)) to_unit_size(ref a, ref b, ref c, ref d);
             var p = new[] { a, b, c, d };
             // outward normals (unnormalised) of the facets opposite each vertex
             var n = new Vector3d[4];
@@ -206,6 +224,7 @@ namespace gs
         internal static double MinDihedralPositive(Vector3d a, Vector3d b, Vector3d c, Vector3d d, double capDegrees, double tanCapSq, out bool fpPositive)
         {
             Vector3d ba = b - a, ca = c - a, da = d - a;
+            if (out_of_range(ba, ca, da)) { to_unit_size(ref a, ref b, ref c, ref d); ba = b - a; ca = c - a; da = d - a; }
             fpPositive = ba.Cross(ca).Dot(da) / 6.0 > 0;
             if (!fpPositive) return 0;
             Vector3d n0 = (c - b).Cross(d - b);

@@ -266,6 +266,7 @@ namespace geometry3Sharp.Tests
             SolidBooleanInputRepair r = p.Report.RepairedInputs.Single(x => x.Index == 0);
             Assert.Equal("MeshRobustRepair", r.Method);
             Assert.Equal(underAHole ? "0 1" : "1 0", r.WallsAcrossBodies + " " + r.WallsUnderAHole);
+            Assert.True(r.RepairLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
         }
 
         // a body with a hole in its top and a hollow space below it. depth: of the hollow's top below the hole

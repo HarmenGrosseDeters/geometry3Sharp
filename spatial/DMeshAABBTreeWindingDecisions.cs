@@ -116,7 +116,7 @@ namespace g3
                     return 0;
                 runs = build_winding_runs();
             }
-            if (runs.Nodes == null)
+            if (runs == null || runs.Nodes == null)
                 return 0;
             double reach = 8 * runs.MaxCoordinate;
             if (!(Math.Abs(p.x) <= reach && Math.Abs(p.y) <= reach && Math.Abs(p.z) <= reach))
@@ -178,7 +178,12 @@ namespace g3
 
         WindingRuns build_winding_runs()
         {
-            lock (winding_runs_lock) {
+            bool taken = false;
+            try {
+                // (never block concurrent callers while one thread builds the flat decision arrays: racing callers fall back to FastWindingNumber)
+                System.Threading.Monitor.TryEnter(winding_runs_lock, ref taken);
+                if (!taken)
+                    return null;
                 WindingRuns runs = winding_runs;
                 if (runs != null && runs.Cache == FastWindingCache && runs.Beta == FWNBeta)
                     return runs;
@@ -196,6 +201,9 @@ namespace g3
                 }
                 winding_runs = runs;
                 return runs;
+            } finally {
+                if (taken)
+                    System.Threading.Monitor.Exit(winding_runs_lock);
             }
         }
 
