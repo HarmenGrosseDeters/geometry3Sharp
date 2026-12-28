@@ -267,6 +267,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1)]
         [InlineData(2)]
         [InlineData(3)]
+        [InlineData(13)]           // (a pair whose sweep crosses a triangle that crossed before, and may)
         public void CoupledMoves_WithRememberedCrossings_AreTheSame(int seed)
         {
             var r = new Random(seed);
