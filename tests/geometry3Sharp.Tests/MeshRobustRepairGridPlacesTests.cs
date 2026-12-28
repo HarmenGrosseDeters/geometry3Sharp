@@ -140,6 +140,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(without.Mesh, r.Mesh));
         }
 
+        // a large open sheet that no solid can keep: refused, whatever the second grid would do
+        [Theory]
+        [InlineData(1.0, true)]
+        [InlineData(0.2, false)]
+        public void RefusedForALargeLoss_NoSecondGrid(double size, bool refused)
+        {
+            DMesh3 sheet = Box(Vector3d.Zero, new Vector3d(size, size, size));
+            MeshEditor.RemoveTriangles(sheet, sheet.TriangleIndices().Where(t => sheet.GetTriNormal(t).z < 0.5).ToList());
+            MeshTransforms.Translate(sheet, 0, 0, 1.2 - size);
+            MeshRobustRepair r = Repair(Join(sheet, WithBar(0.03)));
+            Assert.Equal(refused == false, r.Apply());
+            Assert.Equal(refused ? MeshRobustRepair.SurfaceLost : "", r.ResultReason);
+            Assert.True(r.GridPlacesBefore > 30, r.GridPlacesBefore.ToString());
+            Assert.Equal(refused ? "refused anyway" : "", r.GridSecondReason);
+            Assert.Equal(refused ? -1 : 0, r.GridPlacesAfter);
+        }
+
         [Fact]
         public void NothingLost_NoSecondGrid()
         {
