@@ -30,6 +30,10 @@ setup (SDK install): [docs/internal/QA.md#5-local-setup](docs/internal/QA.md#5-l
   scheduled job. The scheduled tier is `[Trait("Category", "Nightly")]` (`.github/workflows/nightly.yml`, daily on master and
   on demand; PR and master CI exclude it): only for a check whose run is the check and takes more than 10 s, with the
   reason in the test (eg the exact reference path of the 2D mesher oracle); it must still finish in the job's time budget.
+- Options (owner 2026-12-28): add one only if a caller can judge it; otherwise choose automatically. Tuning constants are
+  not public. A new option that starts switched off needs, in the same PR, an issue that names the test it must pass and a
+  date at most four weeks ahead, and its XML doc says "Experimental" with both. By that date it becomes the default, is
+  removed, or stays with one sentence on who turns it on and why. `SolidOps` carries only the options most callers set.
 - A new reader or input format is added to `ReaderFuzzTests`.
 - Licenses: implement from papers; port only from MIT / Apache / BSD / zlib sources, never from GPL code (CGAL,
   parts of TetWild). List the sources in `docs/SOURCES.md`.
