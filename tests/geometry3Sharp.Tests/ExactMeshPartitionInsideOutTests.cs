@@ -73,6 +73,10 @@ namespace geometry3Sharp.Tests
             AssertVolumes(Run(rule, other, Join(Box(0, 0, 0, 2, 2, 2, turned: true), Box(1, 1, 1, 3, 3, 3, turned: true), Box(7, 7, 7, 8, 8, 8))), (1, 15));
             // each input by itself: another solid at the same place turns nothing back
             AssertVolumes(Run(rule, Box(0, 0, 0, 2, 2, 2, turned: true), Box(0, 0, 0, 2, 2, 2), Box(1, 0, 0, 2, 1, 1, turned: true)), (0, 8), (2, 1));
+            // here the walls are those of the first solid, with the region behind them
+            AssertVolumes(Run(rule, Box(0, 0, 0, 2, 2, 2), Box(0, 0, 0, 2, 2, 2, turned: true)), (1, 8));
+            // in one input the two cancel out: nothing is left to name
+            AssertVolumes(Run(rule, Join(Box(0, 0, 0, 2, 2, 2), Box(0, 0, 0, 2, 2, 2, turned: true)), other));
         }
 
         [Fact]
@@ -97,18 +101,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void WithByNesting_ATurnedPartIsTurned_AndNotNamed()
+        {
+            var p = new ExactMeshPartition(new[] { Join(Box(0, 0, 0, 2, 2, 2), Box(5, 0, 0, 6, 1, 3, turned: true)) }) { Orientation = ExactMeshBoolean.OrientationModes.ByNesting };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Empty(p.InsideOutVolumes);
+            Assert.Equal(11, p.ExactMaterialVolumes.Values.Sum(v => (v.Lo + v.Hi) / 2), 12);
+        }
+
+        [Fact]
         public void EveryCompute_StartsAnew()
         {
             DMesh3 one = Join(Box(0, 0, 0, 2, 2, 2), Box(5, 0, 0, 6, 1, 3, turned: true));
             var p = new ExactMeshPartition(new[] { one, Box(1, 1, 1, 3, 3, 3) });
             Assert.True(p.Compute());
             MaterialVolumeInterval first = p.InsideOutVolumes[0];
+            Dictionary<int, MaterialVolumeInterval> kept = p.InsideOutVolumes;
             Assert.True(p.Compute());
             Assert.Equal((first.Lo, first.Hi), (p.InsideOutVolumes[0].Lo, p.InsideOutVolumes[0].Hi));
             var both = new DMesh3(one);
             one.Copy(Box(0, 0, 0, 2, 2, 2));
             Assert.True(p.Compute());
             Assert.Empty(p.InsideOutVolumes);
+            // (what the caller kept stays as it was)
+            Assert.Equal(first.Lo, Assert.Single(kept).Value.Lo);
             one.Copy(both);
             Assert.True(p.Compute());
             one.RemoveTriangle(one.TriangleCount - 1);
