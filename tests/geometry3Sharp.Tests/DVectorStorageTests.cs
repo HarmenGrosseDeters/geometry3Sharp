@@ -726,6 +726,7 @@ namespace geometry3Sharp.Tests
             var b = new TestPQNode { Id = 2 };
 
             Assert.False(pq.Contains(a));
+            Assert.Null(pq.First);
             pq.Enqueue(a, 1.0f);
             Assert.True(pq.Contains(a));
             Assert.False(pq.Contains(b));
@@ -734,10 +735,18 @@ namespace geometry3Sharp.Tests
             pq.Clear(bFreeMemory: true);
             Assert.False(pq.Contains(a));
             Assert.False(pq.Contains(b));
+            Assert.Null(pq.First);
             pq.Enqueue(b, 2.0f);
             Assert.True(pq.Contains(b));
+            Assert.Equal(b, pq.First);
             Assert.Equal(b, pq.Dequeue());
             Assert.False(pq.Contains(b));
+            Assert.Null(pq.First);
+
+            pq.Enqueue(a, 3.0f);
+            pq.Clear(bFreeMemory: false);
+            Assert.False(pq.Contains(a));
+            Assert.Null(pq.First);
         }
     }
 }

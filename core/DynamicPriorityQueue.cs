@@ -76,7 +76,7 @@ namespace g3
         /// node at head of queue
         /// </summary>
         public T First {
-            get { return nodes[1]; }
+            get { return num_nodes > 0 ? nodes[1] : null; }
         }
 
         /// <summary>
