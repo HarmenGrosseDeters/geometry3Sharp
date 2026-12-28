@@ -227,6 +227,7 @@ namespace g3 {
 				MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 				if ( result == MeshResult.Ok ) {
 					mesh.SetVertex(iKeep, vNewPos);
+                    forget_folds_back(iKeep);
                     if (guardRemovedVertices != null && iCollapse < guardRemovedVertices.Length)
                         guardRemovedVertices[iCollapse] = true;
                     if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
@@ -329,6 +330,7 @@ namespace g3 {
                     COUNT_FLIPS++;
 					MeshResult result = mesh.FlipEdge(edgeID, out flipInfo);
 					if ( result == MeshResult.Ok ) {
+                        forget_folds_back(a); forget_folds_back(b); forget_folds_back(c); forget_folds_back(d);
                         if (PreventSelfIntersections)
                             update_triangle_grid(t0, t1);
                         DoDebugChecks();
@@ -358,6 +360,7 @@ namespace g3 {
 				if ( result == MeshResult.Ok ) {
                     if (PartOfVertex != null)
                         set_part_of_split(splitInfo.vNew, a, b, c);
+                    forget_folds_back(splitInfo.vNew);
                     Vector3d vMid = mesh.GetVertex(splitInfo.vNew);
                     update_after_split(edgeID, a, b, ref splitInfo);
                     if (PreventSelfIntersections)
