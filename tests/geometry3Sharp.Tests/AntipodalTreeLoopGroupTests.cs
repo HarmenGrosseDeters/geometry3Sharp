@@ -70,6 +70,36 @@ namespace geometry3Sharp.Tests
             int[] all = loops.Concat(t.Roots.Where(k => t.Group[k] == false)).SelectMany(k => Enumerable.Range(t.Lo[k], t.Hi[k] - t.Lo[k])).OrderBy(q => q).ToArray();
             Assert.Equal(Enumerable.Range(0, g.Length / 2), all);
             Assert.DoesNotContain(true, Tree.Build(Loops(new Random(1), 1, false, 3)).Group);
+            // (a chain that ends straight above its start is open)
+            foreach (Vector3d up in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ }) {
+                Vector3d p = new Vector3d(9, 9, 9) * Grid, q = p + new Vector3d(1, 2, 3) * 1024;
+                t = Tree.Build(g.Concat(new[] { p, q, q, p + 512 * up }).ToArray());
+                Assert.Equal(6, t.Roots.Length);
+            }
+        }
+
+        /// <summary> one small loop at the rim of its group and 40 tiny ones that hold the centre near 0: the whole area sits at the largest distance, and the value is off by 0.56 to 0.97 of
+        /// its bound (from the review of PR 4589: with half the remainder, or d instead of d - r, the value is outside) </summary>
+        [Fact]
+        public void TheRemainder_IsNearlyReached()
+        {
+            var segs = new List<Vector3d>();
+            Action<double, double, double> loop = (x, y, h) => {
+                Vector3d[] c = { new Vector3d(x, y - h, -h), new Vector3d(x, y + h, -h), new Vector3d(x, y + h, h), new Vector3d(x, y - h, h) };
+                for (int i = 0; i < 4; ++i) { segs.Add(c[i] * Grid); segs.Add(c[(i + 1) % 4] * Grid); }
+            };
+            loop(1, 0, 1.0 / 64);
+            for (int i = 0; i < 40; ++i)
+                loop(0, (i - 19.5) / 1024, 1.0 / 16384);
+            Vector3d[] g = segs.ToArray();
+            Tree t = Tree.Build(g);
+            foreach (double d in new[] { 3.0, 4, 10, 100 }) {
+                var p = new Vector3d(d * Grid, 0, 0);
+                var x1 = new Vector3d(0, 0.6, 0.8);
+                Assert.Equal(0, ExactMeshBoolean.antipodal_value(p, p.x, x1, 0, g, out double wf, out double bf, out _, 0, 0, 1e-6));
+                Assert.Equal(0, ExactMeshBoolean.antipodal_tree_value(p, p.x, x1, 0, g, t, 0.35, 0, 0, out double wh, out double bh, out _));
+                Assert.InRange(Math.Abs(wh - wf) / (bh + bf), 0.5, 1);
+            }
         }
 
         /// <summary> what a group stores bounds its loops: the ball, the areas, the lengths, the moment; and halves are halves, so the tree is not deep </summary>
