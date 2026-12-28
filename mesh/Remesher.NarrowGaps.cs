@@ -16,7 +16,7 @@ namespace g3
         // cosine of 45 degrees: the smallest bend of a crease whose vertices only move along it (KeepNarrowGaps)
         const double CosCrease = 0.70710678118654752;
 
-        // the rules added when KeepNarrowGaps became the default (2026-12-23), at a flip, on a knife edge and on a crease, and since: the better end of a collapse and the check of its neighbours. The remeshed copy of QuadRemesher
+        // the three rules added when KeepNarrowGaps became the default (2026-12-23): at a flip, on a knife edge and on a crease. The remeshed copy of QuadRemesher
         // (RemeshedCopyKeepsWalls) was measured without them and is made without them
         internal bool GapRulesAtBends = true;
 
@@ -168,7 +168,8 @@ namespace g3
         // the collapse of v onto its neighbour other, at p, would push a triangle of v through one that shares a vertex with it: at detail much smaller than the
         // edge length asked for, a collapse that turns every triangle little can still fold one over its neighbours. (PreventSelfIntersections looks at the whole mesh.)
         // It only happens where the surface already folds back near the edge (on five web models all of 20 refused collapses had two triangles more than 160
-        // degrees apart at a vertex they touch, and 99 % of the collapses have none), so the neighbours are read there only
+        // degrees apart at a vertex they touch, and 99 % of the collapses have none), so the neighbours are read there only.
+        // Where the triangles cross already, as the input may, nothing is refused: the collapse may well remove the crossing
         internal bool collapse_folds_over_neighbours(int v, int other, ref Vector3d p)
         {
             bool folded = folds_back(other);
@@ -182,10 +183,17 @@ namespace g3
             }
             if (folded == false)
                 return false;
+            Vector3d now = mesh.GetVertex(v);
+            return moved_fan_crosses(v, other, ref p) && moved_fan_crosses(v, v, ref now) == false;
+        }
+
+        // the triangles of v without those of vertex to, with v moved to p and called to, cross each other or a triangle that shares a vertex with them
+        bool moved_fan_crosses(int v, int other, ref Vector3d p)
+        {
             movedCorners.Clear();
             foreach (int tid in mesh.VtxTrianglesFast(v)) {
                 Index3i t = mesh.GetTriangle(tid);
-                if (t.a == other || t.b == other || t.c == other)
+                if (other != v && (t.a == other || t.b == other || t.c == other))
                     continue;
                 int x = t.a == v ? t.b : t.b == v ? t.c : t.a, y = t.a == v ? t.c : t.b == v ? t.a : t.b;
                 Vector3d vX = mesh.GetVertex(x), vY = mesh.GetVertex(y);
@@ -206,7 +214,12 @@ namespace g3
             Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
             add_moved_triangle(c, d, a, ref vC, ref vD, ref vA);
             add_moved_triangle(c, d, b, ref vC, ref vD, ref vB);
-            return moved_triangles_cross(-1, t0, t1);
+            if (moved_triangles_cross(-1, t0, t1) == false)
+                return false;
+            movedCorners.Clear();
+            add_moved_triangle(a, b, c, ref vA, ref vB, ref vC);
+            add_moved_triangle(a, b, d, ref vA, ref vB, ref vD);
+            return moved_triangles_cross(-1, t0, t1) == false;
         }
 
         // a triangle as an operation would leave it crosses another one of its corners, without the triangles of vertex gone, t0 and t1 (the operation removes or

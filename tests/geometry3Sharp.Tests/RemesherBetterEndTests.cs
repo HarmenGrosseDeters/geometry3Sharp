@@ -73,6 +73,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
+        // Where the input crosses itself, a collapse may remove the crossing: 79 pairs are left of 342. When the check refused every triangle that crosses, 162 were
+        [Fact]
+        public void CrossingsOfTheInputCanGo()
+        {
+            int before = 0, after = 0;
+            foreach (double push in new[] { 2.6, 3.2, 4 }) {
+                DMesh3 input = Leaning(48, 1, 40, 0.14, push);
+                before += MeshRepairMetrics.SelfIntersections(input);
+                after += MeshRepairMetrics.SelfIntersections(Remeshed(input, 4 * input.EdgeIndices().Average(e => Length(input, e))));
+            }
+            Assert.True(before > 300 && after < 110, $"{before} pairs before, {after} after");
+        }
+
         static bool Has(Index3i t, int v) => t.a == v || t.b == v || t.c == v;
         static int Shared(Index3i a, Index3i b) => (Has(b, a.a) ? 1 : 0) + (Has(b, a.b) ? 1 : 0) + (Has(b, a.c) ? 1 : 0);
 
