@@ -1123,6 +1123,9 @@ namespace gs
         {
             RepeatedTrianglesDropped = 0;
             UsedFullReading = false;
+            FullReadingRan = false;
+            ParallelReadingsLaunched = false;
+            ParallelReadingsCancelledSecond = false;
             CurvedSheetsCapped = CurvedSheetCapsRefused = 0;
             rawReferenceMesh = rawReferenceFor = null;
             lostPartInput = null;
@@ -1330,39 +1333,15 @@ namespace gs
             return ok;
         }
 
-        bool apply_two_readings()
+        // Trial switch (#4467): run plain and full orientation readings concurrently on isolated instances/caches.
+        internal bool ParallelReadings;
+        internal int ParallelReadingsMaxTriangles = 150000;
+        internal bool ParallelReadingsLaunched { get; private set; }
+        internal bool ParallelReadingsCancelledSecond { get; private set; }
+        internal bool FullReadingRan { get; private set; }
+
+        MeshRobustRepair prepare_full_reading(DMesh3 given, bool inward, bool isolated)
         {
-            SecondReadingSkipped = false;
-            readings = null;
-            if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
-                return apply_one_reading();
-            DMesh3 given = copy_to_read(), worked = Mesh;
-            bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
-            var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread };
-            bool ok = apply_one_reading();
-            readings = null;
-            if ((repeats || inputTouching) == false)
-                return ok;
-            // (KeepExactOnLoss: which reading runs and stands is decided by the results of the fallbacks, as without it: an exact result that passed all checks in the other reading is the better one)
-            double loss = ok ? loss_before(given, null) : double.PositiveInfinity;
-            end_phase("loss");
-            // (cancelled, the measure says 0)
-            if (CancelF()) {
-                Mesh = new DMesh3(given);
-                return false;
-            }
-            if (loss <= MeshRobustRepairLoss.MaxShare)
-                return ok;
-            // (a file that is inside out as a whole is read as its mirror image in storage: the reading keeps the direction of the input, and one that runs inward throughout says less)
-            bool inward = MeshRobustRepairLoss.RunsInward(given);
-            // (the same mesh in both readings: the second repair would repeat the first one, and it is not better than itself. Only the check that is made in the full reading alone is left)
-            if (compared.Differ == false && inward == false && Clusters.Count == 0 && (repeats == false || MeshRobustRepairRepeats.Drop(new DMesh3(given)) == 0)
-                && (ok == false || inputTouching == false || lacks_inside_out(worked) == false)) {
-                RetryCountedWork += counted_work();
-                SecondReadingSkipped = true;
-                return ok;
-            }
-            resultTree = null;          // (the second repair needs the memory)
             DMesh3 outward = new DMesh3(given);
             if (inward)
                 outward.ReverseOrientation();
@@ -1375,51 +1354,240 @@ namespace gs
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
             c.ResolveLostParts = ResolveLostParts;
             c.FullReading = true;
-            bool again = c.apply_one_reading();
-            Func<Vector3d, bool> solidBefore = MeshRobustRepairLoss.HasToBeSolid(ok, replacedResult ?? Mesh);
-            double lossAgain = again ? c.loss_before(given, solidBefore) : double.PositiveInfinity;
-            if (CancelF()) {
-                Mesh = new DMesh3(given);
-                return false;
+            if (isolated) {
+                c.readCopy = c.readCopyOf = null;
+                c.readCopyStamp = c.readCopyOfStamp = 0;
+                c.givenFor = null;
+                c.givenWelded = null;
+                c.givenStamp = 0;
+                c.readings = null;
+                c.resolves = DisableApplyCacheOnThisThread ? null : new MeshRobustRepairResolves() { KeepsPutBack = c.KeepExactOnLoss };
             }
-            bool take = again ? MeshRobustRepairLoss.IsBetter(ok, loss, lossAgain)
-                : ok && c.lacksInsideOut && MeshRobustRepairLoss.RefusalStands(MeshRobustRepairLoss.Solid(given, Mesh, true, false));
-            // (only the second reading kept an exact result: is that one good enough?)
-            if (take == false && again && c.replacedResult != null && replacedResult == null)
-                take = MeshRobustRepairLoss.IsBetter(ok, loss, c.result_loss(given, solidBefore));
-            // (only the first one did, and the second one is a fallback's: is it better than the kept one, not only than what that replaced?)
-            // The loss does not see a hollow space that the kept one filled, where the first fallback's result was no better. Then much more of the input's surface lies inside of its solid, or it has solid
-            // where the input decides nothing and the second result has none
-            if (take && again && replacedResult != null && c.replacedResult == null && (c.UsedSolidify || c.UsedAlphaWrap)) {
-                double tol = lost_area_tolerance(given, stage_term(c.UsedAlphaWrap ? ResultPaths.AlphaWrap : ResultPaths.Solidify));
-                double open = 0;
-                take = MeshRobustRepairLoss.IsBetter(ok, result_loss(given), lossAgain) || far_surface(given, Mesh, tol) > far_surface(given, c.Mesh, tol) + MeshRobustRepairLoss.MaxShare;
-                if (take == false)
-                    MeshRobustRepairLoss.OpenSpace(given, Mesh, c.Mesh, tol, out open);
-                take |= open > MeshRobustRepairLoss.MaxOpen;
+            return c;
+        }
+
+        bool apply_two_readings()
+        {
+            SecondReadingSkipped = false;
+            FullReadingRan = false;
+            ParallelReadingsLaunched = false;
+            ParallelReadingsCancelledSecond = false;
+            readings = null;
+            if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
+                return apply_one_reading();
+            DMesh3 given = copy_to_read(), worked = Mesh;
+            bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
+
+            // Capture caller thread-static state for worker isolation and deterministic 1/2/4-core budgeting.
+            int origMaxThreads = gParallel.MaxThreadsOnThisThread;
+            bool origSerial = gParallel.SerialOnThisThread;
+            int origSerialOrder = gParallel.SerialOrderOnThisThread;
+            long origSmallBudget = gParallel.SmallLoopBudgetTicksOnThisThread;
+            int origChunk = gParallel.ChunkForTestsOnThisThread;
+            bool origDisableCache = DisableApplyCacheOnThisThread;
+            bool origLocalizedReplay = UseLocalizedReplay;
+            bool origSearchNearest = MeshRobustRepairLostArea.SearchNearestOnThisThread;
+            int effectiveThreads = origMaxThreads > 0 ? origMaxThreads : Environment.ProcessorCount;
+
+            bool canParallel = ParallelReadings
+                && effectiveThreads >= 2
+                && origSerial == false
+                && RepairF == null
+                && ConfigureRepair == null
+                && given.TriangleCount <= ParallelReadingsMaxTriangles;
+
+            bool? inwardPre = null;
+            bool launchSecond = false;
+            if (canParallel) {
+                bool touchPre = false;
+                DMesh3 plainPre = WeldedOriented(given, CancelF, false, repeats, out touchPre);
+                if (repeats || touchPre) {
+                    inwardPre = MeshRobustRepairLoss.RunsInward(given);
+                    bool diffPre = origDisableCache;
+                    if (touchPre && diffPre == false) {
+                        DMesh3 fullPre = WeldedOriented(given, CancelF, true, repeats, out _);
+                        diffPre = plainPre == null || fullPre == null ? plainPre != fullPre : same_mesh(plainPre, fullPre) == false;
+                    }
+                    bool dropsRepeat = repeats && MeshRobustRepairRepeats.Drop(new DMesh3(given)) > 0;
+                    launchSecond = diffPre || inwardPre.Value || dropsRepeat;
+                }
             }
-            foreach (var kv in c.PhaseMilliseconds)
-                add_phase("full_" + kv.Key, kv.Value);
-            secondRefused = again ? null : c;
-            if (take == false) {
-                RetryCountedWork += c.counted_work();
-                return ok;
+
+            Func<bool> parentCancel = CancelF ?? (() => false);
+            int stopSecond = 0;
+            int userCancelled = 0;
+            object cancelLock = new object();
+            bool PollUserCancel()
+            {
+                lock (cancelLock) {
+                    if (userCancelled != 0)
+                        return true;
+                    if (parentCancel()) {
+                        userCancelled = 1;
+                        return true;
+                    }
+                    return false;
+                }
             }
-            // (refused because of what the second reading shows. In Mesh stays the better result of the two: the caller of a refused repair may use it, and it should not be worse than before)
-            if (again == false && left_worse(c, given)) {
+
+            MeshRobustRepair cPar = null;
+            System.Threading.Thread worker = null;
+            Exception workerEx = null;
+            bool againPar = false;
+            bool workerJoined = false;
+            bool ok;
+            double loss;
+            bool inward;
+            var compared = readings = new Readings() { Differ = origDisableCache };
+
+            try {
+                if (launchSecond) {
+                    int plainThreads = effectiveThreads / 2;
+                    int fullThreads = effectiveThreads - plainThreads;
+                    cPar = prepare_full_reading(given, inwardPre.Value, isolated: true);
+                    cPar.CancelF = () => System.Threading.Volatile.Read(ref stopSecond) != 0 || PollUserCancel();
+                    CancelF = PollUserCancel;
+                    gParallel.MaxThreadsOnThisThread = plainThreads;
+                    ParallelReadingsLaunched = true;
+
+                    worker = new System.Threading.Thread(() => {
+                        int prevMax = gParallel.MaxThreadsOnThisThread;
+                        bool prevSerial = gParallel.SerialOnThisThread;
+                        int prevOrder = gParallel.SerialOrderOnThisThread;
+                        long prevBudget = gParallel.SmallLoopBudgetTicksOnThisThread;
+                        int prevChunk = gParallel.ChunkForTestsOnThisThread;
+                        bool prevDisableCache = DisableApplyCacheOnThisThread;
+                        bool prevLocalized = UseLocalizedReplay;
+                        bool prevSearch = MeshRobustRepairLostArea.SearchNearestOnThisThread;
+                        try {
+                            gParallel.MaxThreadsOnThisThread = fullThreads;
+                            gParallel.SerialOnThisThread = origSerial;
+                            gParallel.SerialOrderOnThisThread = origSerialOrder;
+                            gParallel.SmallLoopBudgetTicksOnThisThread = origSmallBudget;
+                            gParallel.ChunkForTestsOnThisThread = origChunk;
+                            DisableApplyCacheOnThisThread = origDisableCache;
+                            UseLocalizedReplay = origLocalizedReplay;
+                            MeshRobustRepairLostArea.SearchNearestOnThisThread = origSearchNearest;
+                            againPar = cPar.apply_one_reading();
+                        } catch (Exception ex) {
+                            workerEx = ex;
+                        } finally {
+                            gParallel.MaxThreadsOnThisThread = prevMax;
+                            gParallel.SerialOnThisThread = prevSerial;
+                            gParallel.SerialOrderOnThisThread = prevOrder;
+                            gParallel.SmallLoopBudgetTicksOnThisThread = prevBudget;
+                            gParallel.ChunkForTestsOnThisThread = prevChunk;
+                            DisableApplyCacheOnThisThread = prevDisableCache;
+                            UseLocalizedReplay = prevLocalized;
+                            MeshRobustRepairLostArea.SearchNearestOnThisThread = prevSearch;
+                        }
+                    }) { IsBackground = true, Name = "MeshRobustRepair.FullReading" };
+                    worker.Start();
+                }
+
+                ok = apply_one_reading();
+                readings = null;
+                if ((repeats || inputTouching) == false)
+                    return ok;
+                // (KeepExactOnLoss: which reading runs and stands is decided by the results of the fallbacks, as without it: an exact result that passed all checks in the other reading is the better one)
+                loss = ok ? loss_before(given, null) : double.PositiveInfinity;
+                end_phase("loss");
+                // (cancelled, the measure says 0)
                 if (CancelF()) {
                     Mesh = new DMesh3(given);
                     return false;
                 }
-                RetryCountedWork += c.counted_work();
-                ResultReason = InsideOutPartLost;
-                return false;
+                if (loss <= MeshRobustRepairLoss.MaxShare)
+                    return ok;
+                // (a file that is inside out as a whole is read as its mirror image in storage: the reading keeps the direction of the input, and one that runs inward throughout says less)
+                inward = inwardPre ?? MeshRobustRepairLoss.RunsInward(given);
+                // (the same mesh in both readings: the second repair would repeat the first one, and it is not better than itself. Only the check that is made in the full reading alone is left)
+                if (compared.Differ == false && inward == false && Clusters.Count == 0 && (repeats == false || MeshRobustRepairRepeats.Drop(new DMesh3(given)) == 0)
+                    && (ok == false || inputTouching == false || lacks_inside_out(worked) == false)) {
+                    RetryCountedWork += counted_work();
+                    SecondReadingSkipped = true;
+                    return ok;
+                }
+
+                resultTree = null;          // (the second repair needs the memory)
+                MeshRobustRepair c;
+                bool again;
+                if (worker != null) {
+                    worker.Join();
+                    workerJoined = true;
+                    gParallel.MaxThreadsOnThisThread = origMaxThreads;
+                    CancelF = parentCancel;
+                    cPar.CancelF = parentCancel;
+                    if (workerEx != null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(workerEx).Throw();
+                    c = cPar;
+                    again = againPar;
+                } else {
+                    c = prepare_full_reading(given, inward, isolated: false);
+                    again = c.apply_one_reading();
+                }
+                FullReadingRan = true;
+
+                Func<Vector3d, bool> solidBefore = MeshRobustRepairLoss.HasToBeSolid(ok, replacedResult ?? Mesh);
+                double lossAgain = again ? c.loss_before(given, solidBefore) : double.PositiveInfinity;
+                if (CancelF()) {
+                    Mesh = new DMesh3(given);
+                    return false;
+                }
+                bool take = again ? MeshRobustRepairLoss.IsBetter(ok, loss, lossAgain)
+                    : ok && c.lacksInsideOut && MeshRobustRepairLoss.RefusalStands(MeshRobustRepairLoss.Solid(given, Mesh, true, false));
+                // (only the second reading kept an exact result: is that one good enough?)
+                if (take == false && again && c.replacedResult != null && replacedResult == null)
+                    take = MeshRobustRepairLoss.IsBetter(ok, loss, c.result_loss(given, solidBefore));
+                // (only the first one did, and the second one is a fallback's: is it better than the kept one, not only than what that replaced?)
+                // The loss does not see a hollow space that the kept one filled, where the first fallback's result was no better. Then much more of the input's surface lies inside of its solid, or it has solid
+                // where the input decides nothing and the second result has none
+                if (take && again && replacedResult != null && c.replacedResult == null && (c.UsedSolidify || c.UsedAlphaWrap)) {
+                    double tol = lost_area_tolerance(given, stage_term(c.UsedAlphaWrap ? ResultPaths.AlphaWrap : ResultPaths.Solidify));
+                    double open = 0;
+                    take = MeshRobustRepairLoss.IsBetter(ok, result_loss(given), lossAgain) || far_surface(given, Mesh, tol) > far_surface(given, c.Mesh, tol) + MeshRobustRepairLoss.MaxShare;
+                    if (take == false)
+                        MeshRobustRepairLoss.OpenSpace(given, Mesh, c.Mesh, tol, out open);
+                    take |= open > MeshRobustRepairLoss.MaxOpen;
+                }
+                foreach (var kv in c.PhaseMilliseconds)
+                    add_phase("full_" + kv.Key, kv.Value);
+                secondRefused = again ? null : c;
+                if (take == false) {
+                    RetryCountedWork += c.counted_work();
+                    return ok;
+                }
+                // (refused because of what the second reading shows. In Mesh stays the better result of the two: the caller of a refused repair may use it, and it should not be worse than before)
+                if (again == false && left_worse(c, given)) {
+                    if (CancelF()) {
+                        Mesh = new DMesh3(given);
+                        return false;
+                    }
+                    RetryCountedWork += c.counted_work();
+                    ResultReason = InsideOutPartLost;
+                    return false;
+                }
+                c.RetryCountedWork += counted_work();
+                c.FullReading = false;
+                c.FullReadingRan = true;
+                c.ParallelReadingsLaunched = ParallelReadingsLaunched;
+                c.ParallelReadingsCancelledSecond = ParallelReadingsCancelledSecond;
+                c.CancelF = parentCancel;
+                take_over(c);
+                UsedFullReading = true;
+                return again;
+            } finally {
+                readings = null;
+                if (worker != null && workerJoined == false) {
+                    System.Threading.Volatile.Write(ref stopSecond, 1);
+                    ParallelReadingsCancelledSecond = true;
+                    worker.Join();
+                }
+                gParallel.MaxThreadsOnThisThread = origMaxThreads;
+                CancelF = parentCancel;
+                if (cPar != null)
+                    cPar.CancelF = parentCancel;
             }
-            c.RetryCountedWork += counted_work();
-            c.FullReading = false;
-            take_over(c);
-            UsedFullReading = true;
-            return again;
         }
 
         // the exact resolves of the running Apply(), shared by its attempts, clusters and readings
