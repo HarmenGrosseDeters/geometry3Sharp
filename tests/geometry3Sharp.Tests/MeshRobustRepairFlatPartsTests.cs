@@ -48,6 +48,7 @@ namespace geometry3Sharp.Tests
         static void AssertBothBoxes(MeshRobustRepair repair, double distance, double size)
         {
             Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.True(repair.Mesh.IsCompact);
             Assert.Equal(200, Solid(repair.Mesh, Vector3d.Zero, 1));
             Assert.Equal(200, Solid(repair.Mesh, new Vector3d(distance, 0, 0), size));
         }
