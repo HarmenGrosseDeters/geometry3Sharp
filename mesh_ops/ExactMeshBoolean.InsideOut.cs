@@ -296,7 +296,7 @@ namespace g3
         }
 
         // The triangles of a closed mesh by its closed parts: the components of the mesh that are closed by their own vertices (so a turned box that touches a larger one along an edge is
-        // a part of its own); the others, closed by position only, joined across the edges by position, also those with more than two triangles
+        // a part of its own); the others, closed by position only, joined across the edges by position that have two triangles, and what is not closed by that across the other edges
         static List<List<int>> closed_parts(DMesh3 mesh)
         {
             var parts = new List<List<int>>();
@@ -341,7 +341,10 @@ namespace g3
             int n = start.Length - 1;
             int[] parent = ExactMeshEdgeGroups.NewForest(n);
             var at = new Dictionary<long, int>(EdgeKeyComparer.Instance);
-            for (int c = 0; c < n; ++c)
+            for (int c = 0; c < n; ++c) {
+                // (two solids that touch along an edge are two parts: one of them can be turned)
+                if (is_closed(edges, triangles, start[c], start[c + 1]))
+                    continue;
                 for (int k = start[c]; k < start[c + 1]; ++k) {
                     if (open[triangles[k]] == false)
                         continue;
@@ -357,6 +360,7 @@ namespace g3
                             at[key] = c;
                     }
                 }
+            }
             var index = new int[n];
             for (int c = 0; c < n; ++c)
                 index[c] = -1;
@@ -371,6 +375,30 @@ namespace g3
                     }
                     parts[index[r]].Add(triangles[k]);
                 }
+        }
+
+        // do the triangles [from, to) run each edge as often one way as the other (asked only for the edges without a neighbour)
+        static bool is_closed(EdgeTable edges, int[] triangles, int from, int to)
+        {
+            Dictionary<long, int> balance = null;
+            int unequal = 0;
+            for (int k = from; k < to; ++k) {
+                Index3i w = edges.Welded[triangles[k]];
+                for (int j = 0; j < 3; ++j) {
+                    int a = w[j], b = w[(j + 1) % 3];
+                    if (a == b || edges.Neighbour[3 * triangles[k] + j] >= 0)
+                        continue;
+                    if (balance == null)
+                        balance = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                    long key = ExactMeshArrangement.EdgeKey(a, b);
+                    int count;
+                    balance.TryGetValue(key, out count);
+                    int now = count + (a < b ? 1 : -1);
+                    unequal += (now != 0 ? 1 : 0) - (count != 0 ? 1 : 0);
+                    balance[key] = now;
+                }
+            }
+            return unequal == 0;
         }
     }
 }
