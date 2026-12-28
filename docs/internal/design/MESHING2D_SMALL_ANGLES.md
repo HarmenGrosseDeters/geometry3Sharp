@@ -383,12 +383,9 @@ and three in `MeetKind`. Surviving: the same-source check (equivalent: a pair (a
 
 ## 7. Left open
 
-- **`SpansSmallAngle`** (own follow-up, not in this PR):
-  - Its strict apex test in doubles misses shared endpoints when t rounds to 1 + ε. Those triangles are not excused by the mesher and are refined
-    further: safe, but more triangles.
-  - It also accepts a computed t1 == 1 where the exact value is 1 + δ, and it picks the corner in doubles. Near-ties become likelier with the
-    near-180° triangles this rule leaves.
-  - An exact test (as `MeetKind`) would fix both and stay oracle-consistent; measured first.
+- **`SpansSmallAngle`** (update 2026-12-28, #4502: exact shared-endpoint `kind == 1` fixed in `PairOf`):
+  - `PairOf` now takes the exact shared endpoint vertex directly when `MeetKind == 1` (instead of `t1 * d1`, which cancels when `cross` is tiny) and sets `pair.Small = true` for `kind == 1`. On the 100-model Thingi10K slice audit (#4451), this eliminated all 9/9 shared-endpoint Fig. 26 blow-ups (`SteinerLimitReached` 33 → 24) and all 8 unexempt `c11` cases without touching the oracle or adding Terminator.
+  - Remaining follow-up: `t1 == 1` / `t2 == 1` rounding on non-shared-endpoint `kind == 2` pairs (T-junctions / crossings) in doubles.
 - The cascade through causes 1 and 2 (cdt): the Terminator, with a wider oracle excuse, is the ROADMAP research item.
 - The near-contact features of cdt and stmlf (a vertex very close to a segment it does not touch).
 - Lenses up to 28.6°: not applicable, Rand's bound is for Chew's second algorithm, not for lenses (meshing2d.md, Open).

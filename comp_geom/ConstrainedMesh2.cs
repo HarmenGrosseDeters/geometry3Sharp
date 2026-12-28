@@ -472,6 +472,8 @@ namespace g3
         public ConstrainedMesh2 Mesh { get; }
         /// <summary> Inputs that were ignored or adjusted, with the reason (seeds on constraints, conflicting heights, ...). </summary>
         public IReadOnlyList<string> Diagnostics { get; }
+        /// <summary> True when the operation succeeded without hitting the Steiner point limit. </summary>
+        public bool QualityMet => Status == Triangulation2Status.Success && Mesh != null && !Mesh.SteinerLimitReached;
 
         internal ConstrainedTriangulation2Result(Triangulation2Status status, Triangulation2FailureKind kind, ConstrainedMesh2 mesh,
             IReadOnlyList<string> diagnostics, Vector2d? problem = null, string detail = null)
