@@ -155,7 +155,7 @@ static class Program
     static DMesh3 Reduced(DMesh3 input, int triangles, bool target, bool guard)
     {
         var m = new DMesh3(input);
-        var r = new Reducer(m) { PreventSelfIntersections = guard };
+        var r = new Reducer(m) { PreventSelfIntersections = guard, CheckSelfIntersections = false };
         if (target) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
         r.ReduceToTriangleCount(triangles);
         return m;
@@ -192,10 +192,17 @@ static class Program
     {
         var list = new List<Op>();
         foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r25", 0.25), ("r10", 0.1) })
-            foreach (string arm in new[] { "def", "tgt", "on", "chk", "chk_tgt" }) {
+            foreach (string arm in new[] { "def", "tgt", "on", "chk", "chk_tgt", "lib", "lib_tgt" }) {
                 double q = ratio; string how = arm;
                 list.Add(new Op { Name = name + "_" + arm, Limit = m => 0, Apply = (input, s) => {
                     int n = Math.Max(4, (int)(s.Target * q));
+                    if (how.StartsWith("lib")) {
+                        var m = new DMesh3(input);
+                        var r = new Reducer(m);
+                        if (how == "lib_tgt") r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                        r.ReduceToTriangleCount(n);
+                        return new Outcome { Mesh = m, Status = r.CheckStatus.ToString() };
+                    }
                     if (how.StartsWith("chk")) return CheckAndRepeat(input, n, how == "chk_tgt", s.Row);
                     return new Outcome { Mesh = Reduced(input, n, how == "tgt", how == "on") };
                 } });
@@ -284,6 +291,13 @@ static class Program
                 if (Kept.TryGetValue(twin, out DMesh3 other)) {
                     row["same_as"] = twin; row["same_bits"] = SameBits(a.Mesh, other, 1);
                     if ((bool)row["same_bits"]) { Console.WriteLine(JsonSerializer.Serialize(row)); Console.Out.Flush(); return; }
+                }
+            }
+            if (op.Name.Contains("_lib")) {
+                string twin = op.Name.Replace("lib", "chk");
+                if (Kept.TryGetValue(twin, out DMesh3 other)) {
+                    row["same_as"] = twin; row["same_bits"] = SameBits(a.Mesh, other, 1);
+                    Console.WriteLine(JsonSerializer.Serialize(row)); Console.Out.Flush(); return;
                 }
             }
             sw.Restart();
