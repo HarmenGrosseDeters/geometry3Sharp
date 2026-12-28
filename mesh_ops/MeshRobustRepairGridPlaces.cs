@@ -122,8 +122,21 @@ namespace gs
         }
         bool refine_lost_places(DMesh3 from, bool stopIfSelfIntersecting, MeshRobustRepairSolidifyGuard.Input parts, MeshRobustRepairGridPlaces places)
         {
-            if (places.Look(Solidify.Result, CancelF) == false)
+            // (where much of the file is far from the result, the repair may refuse it anyway. Asked before the winding numbers of all that surface: for 47,000 loose pieces they took longer than the whole repair)
+            bool refused = false, askedRefused = false;
+            Func<double, bool> goOn = far => {
+                if (far > MaxLostSurfaceShare && noSecondGrid == false) {
+                    askedRefused = true;
+                    refused = refused_anyway();
+                }
+                return refused == false;
+            };
+            if (places.Look(Solidify.Result, CancelF, true, goOn) == false)
                 return false;
+            if (refused) {
+                GridSecondReason = "refused anyway";
+                return CancelF() == false;
+            }
             GridPlacesBefore = places.Sought.Count;
             // (a result that the guard refuses: the wrap or the clusters, each with cells of its own size, do better than a quarter of a cell that is far too large)
             if (parts != null && MeshRobustRepairSolidifyGuard.TooCoarse(parts, Solidify.Result, guard_cell(Solidify)))
@@ -143,7 +156,7 @@ namespace gs
                 secondGridWaits = true;
                 return CancelF() == false;
             }
-            if (refused_anyway()) {
+            if (askedRefused == false && refused_anyway()) {
                 GridSecondReason = "refused anyway";
                 return CancelF() == false;
             }
@@ -286,29 +299,37 @@ namespace gs
             public double Area;
         }
 
-        /// <summary> once for each instance. false if cancelled </summary>
-        public bool Look(DMesh3 result, Func<bool> cancelF, bool parallel = true)
+        /// <summary>
+        /// once for each instance. false if cancelled. goOnF, if any, gets the share of the file's surface that is far from the result (also where it bounds no solid or lies deep in one) before the slow part;
+        /// where it says no, there are no Points
+        /// </summary>
+        public bool Look(DMesh3 result, Func<bool> cancelF, bool parallel = true, Func<double, bool> goOnF = null)
         {
             var ids = new List<int>(file.TriangleIndices());
             var found = new Found[ids.Count];
             var gone = new bool[file.MaxTriangleID];
             var made = new DMeshAABBTree3(result, true);
             made.FastWindingNumber(Vector3d.Zero);
-            Action<int> look = i => { found[i] = look_at(ids[i], made, out gone[ids[i]]); };
-            for (int first = 0; first < ids.Count; first += batch) {
-                if (cancelF())
-                    return false;
-                int end = Math.Min(ids.Count, first + batch);
-                if (parallel)
-                    gParallel.ForEach(new Interval1i(first, end - 1), look);
-                else
-                    for (int i = first; i < end; ++i)
-                        look(i);
-            }
-            goneShells = goneShells ?? gone_shells(ids, found, gone);
-            double lost = 0, all = 0;
+            var away = new List<Sample>[ids.Count];
+            var asked = new List<int>();
+            if (for_each(ids.Count, i => { away[i] = far_samples(ids[i], made, out gone[ids[i]]); }, cancelF, parallel) == false)
+                return false;
+            double all = 0, far = 0;
             for (int i = 0; i < ids.Count; ++i) {
                 all += file.GetTriArea(ids[i]);
+                if (away[i] == null)
+                    continue;
+                asked.Add(i);
+                foreach (Sample s in away[i])
+                    far += s.Area;
+            }
+            if (goOnF != null && goOnF(all > 0 ? far / all : 0) == false)
+                return cancelF() == false;
+            if (for_each(asked.Count, k => { found[asked[k]] = look_at(ids[asked[k]], away[asked[k]], made, ref gone[ids[asked[k]]]); }, cancelF, parallel) == false)
+                return false;
+            goneShells = goneShells ?? gone_shells(ids, found, gone);
+            double lost = 0;
+            for (int i = 0; i < ids.Count; ++i) {
                 if (found[i] == null)
                     continue;
                 lost += found[i].Area;
@@ -324,6 +345,22 @@ namespace gs
                         foreach (int i in g.Points)
                             Sought.Add(Points[i]);
             return cancelF() == false;
+        }
+
+        // false if cancelled
+        static bool for_each(int count, Action<int> f, Func<bool> cancelF, bool parallel)
+        {
+            for (int first = 0; first < count; first += batch) {
+                if (cancelF())
+                    return false;
+                int end = Math.Min(count, first + batch);
+                if (parallel)
+                    gParallel.ForEach(new Interval1i(first, end - 1), f);
+                else
+                    for (int i = first; i < end; ++i)
+                        f(i);
+            }
+            return true;
         }
 
         HashSet<int> gone_shells(List<int> ids, Found[] found, bool[] gone)
@@ -363,8 +400,8 @@ namespace gs
             public double Area;
         }
 
-        // gone: every sample bounds a solid and is far from the result
-        Found look_at(int t, DMeshAABBTree3 made, out bool gone)
+        // the samples of a triangle that are far from the result, null if there are none. gone: all of them are
+        List<Sample> far_samples(int t, DMeshAABBTree3 made, out bool gone)
         {
             gone = true;
             Vector3d a = file.GetTriVertex(t, 0), b = file.GetTriVertex(t, 1), c = file.GetTriVertex(t, 2), normal = file.GetTriNormal(t);
@@ -385,7 +422,7 @@ namespace gs
                 c = last;
                 ab = ca;
             }
-            double far = Far * cell, spacing = Spacing * cell, step = 0.01 * far;
+            double far = Far * cell, spacing = Spacing * cell;
             int rows = (int)Math.Min(maxRow, Math.Ceiling(2 * area / ab / spacing));
             // every second row backwards, so that samples that follow each other are neighbours
             int at = 0, near = DMesh3.InvalidID;
@@ -406,9 +443,17 @@ namespace gs
                         gone = false;
                 }
             }
-            if (away == null)
-                return null;
-            sbyte[] known = beside[t] ?? (beside[t] = new sbyte[at]);
+            if (away != null && beside[t] == null)
+                beside[t] = new sbyte[at];
+            return away;
+        }
+
+        // what those samples say. gone: false if one of them bounds no solid
+        Found look_at(int t, List<Sample> away, DMeshAABBTree3 made, ref bool gone)
+        {
+            Vector3d normal = file.GetTriNormal(t);
+            double far = Far * cell, step = 0.01 * far;
+            sbyte[] known = beside[t];
             Func<Sample, sbyte> ask = s => {
                 if (known[s.At] == 0) {
                     double behind = tree.FastWindingFor(s.X - step * normal, sure, 1 - sure), before = tree.FastWindingFor(s.X + step * normal, sure, 1 - sure);

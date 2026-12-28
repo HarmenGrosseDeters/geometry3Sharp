@@ -868,6 +868,7 @@ namespace gs
                 resultTree = null;
                 readCopy = readCopyOf = null;
                 gridPlaces = null;
+                goneAsked = null;
             }
             // (a refused or failed Apply() that left the input in Mesh leaves it as given)
             if (reversed && ReferenceEquals(Mesh, given) && ok == false) {

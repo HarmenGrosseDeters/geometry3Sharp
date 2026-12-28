@@ -151,10 +151,49 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(sheet, 0, 0, -1 - size);
             MeshRobustRepair r = Repair(Join(sheet, WithBar(0.03)));
             Assert.Equal(refused == false, r.Apply());
+            // (asked before the slow search, and not a second time at the end)
+            Assert.Equal(refused ? 1 : 0, r.GoneSharesReused);
+            Assert.Equal(refused, double.IsNaN(r.LostSolidLength));
             Assert.Equal(refused ? MeshRobustRepair.SurfaceLost : "", r.ResultReason);
-            Assert.True(r.GridPlacesBefore > 30, r.GridPlacesBefore.ToString());
+            if (refused)
+                Assert.Equal(0, r.GridPlacesBefore);
+            else
+                Assert.True(r.GridPlacesBefore > 30, r.GridPlacesBefore.ToString());
             Assert.Equal(refused ? "refused anyway" : "", r.GridSecondReason);
             Assert.Equal(refused ? -1 : 0, r.GridPlacesAfter);
+        }
+
+        // the last question is about the second grid's result: the share of the first one is no answer
+        [Fact]
+        public void TheShareOfTheFirstGrid_IsNotThatOfTheSecond()
+        {
+            DMesh3 sheet = Box(Vector3d.Zero, new Vector3d(0.4, 0.4, 0.4));
+            MeshEditor.RemoveTriangles(sheet, sheet.TriangleIndices().Where(t => sheet.GetTriNormal(t).z < 0.5).ToList());
+            MeshTransforms.Translate(sheet, 0, 0, -1.4);
+            DMesh3 given = Join(sheet, WithBar(0.03));
+            MeshRobustRepair r = Repair(given), asked = Repair(given);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.GridPlacesAfter);
+            Assert.Equal(0, r.GoneSharesReused);
+            MeshRobustRepair.DisableApplyCacheOnThisThread = true;
+            try {
+                Assert.True(asked.Apply());
+            } finally {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = false;
+            }
+            Assert.InRange(r.GoneSurfaceShare, 0.05, 0.1);
+            Assert.Equal(asked.GoneSurfaceShare, r.GoneSurfaceShare);
+        }
+
+        [Fact]
+        public void SameTriangles_AsksEveryPosition()
+        {
+            DMesh3 a = Box(Vector3d.Zero, Vector3d.One), moved = new DMesh3(a), without = new DMesh3(a);
+            moved.SetVertex(3, moved.GetVertex(3) * (1 + 1e-15));
+            without.RemoveTriangle(5);
+            Assert.True(MeshRobustRepair.same_triangles(a, new DMesh3(a)));
+            Assert.False(MeshRobustRepair.same_triangles(a, moved));
+            Assert.False(MeshRobustRepair.same_triangles(a, without));
         }
 
         [Fact]
