@@ -40,7 +40,8 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static double BorderLength(DMesh3 m) => m.BoundaryEdgeIndices().Sum(e => { Index2i ev = m.GetEdgeV(e); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); });
+        static double Length(DMesh3 m, int e) { Index2i ev = m.GetEdgeV(e); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
+        static double BorderLength(DMesh3 m) => m.BoundaryEdgeIndices().Sum(e => Length(m, e));
 
         static DMesh3 Remeshed(DMesh3 input, double edge, Action<Remesher> set = null)
         {
@@ -127,6 +128,37 @@ namespace geometry3Sharp.Tests
             Assert.True(half.BackPropropagate());
             Assert.Equal(576, Invariance.Area(region), 6);
             Assert.True(region.CheckValidity(eFailMode: FailMode.ReturnOnly));
+        }
+
+        // the end that the border chooses is tested like any other: the collapse leaves no edge longer than MaxEdgeLength
+        [Fact]
+        public void CollapsesAtTheBorderLeaveNoLongEdge()
+        {
+            for (int seed = 0; seed < 6; ++seed) {
+                DMesh3 m = Sheet(0);
+                var random = new Random(seed);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, m.GetVertex(v) + 0.7 * new Vector3d(random.NextDouble(), random.NextDouble(), 0));
+                var r = new Remesher(m) { EnableSplits = false, EnableFlips = false, EnableSmoothing = false };
+                r.SetTargetEdgeLength(2);
+                Assert.True(m.EdgeIndices().Max(e => Length(m, e)) <= r.MaxEdgeLength);
+                for (int k = 0; k < 4; ++k)
+                    r.BasicRemeshPass();
+                Assert.True(m.TriangleCount < 1152 && m.EdgeIndices().Max(e => Length(m, e)) <= r.MaxEdgeLength);
+            }
+        }
+
+        // a collapse along the border goes to one of its two ends, also with the rules that else take the middle, which would cut a round border shorter each time
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACollapseMakesNoNewBorderPoint(bool keepNarrowGaps)
+        {
+            DMesh3 input = Ring();
+            var before = new HashSet<Vector3d>(input.Vertices());
+            DMesh3 m = Remeshed(input, 2.5, r => { r.EnableSplits = false; r.KeepNarrowGaps = keepNarrowGaps; });
+            Assert.True(m.BoundaryEdgeIndices().Count() < 0.7 * input.BoundaryEdgeIndices().Count());
+            Assert.All(m.VertexIndices().Where(m.IsBoundaryVertex), v => Assert.Contains(m.GetVertex(v), before));
         }
 
         // a fixed vertex one cell inside the border takes every short edge, also the one from the border

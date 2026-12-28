@@ -461,11 +461,15 @@ namespace gs
 
             // 6. Populate DMesh3 vertices in canonical order
             var mesh = new DMesh3();
-            var vertexMass = new List<Vector3d>(nActive + nActive / 8);
-            var vertexPlane = new List<Vector3d>(nActive + nActive / 8);
-            var vertexLeaf = new List<OctreeLeaf>(nActive + nActive / 8);
-            var vertexLast = new List<Vector3d>(nActive + nActive / 8);
-            var vertexPatches = new List<int>(nActive + nActive / 8);
+            int totalPatches = 0;
+            for (int idx = 0; idx < nActive; ++idx)
+                totalPatches += cellPatchesArr[idx].Length;
+            mesh.ReserveCapacity(totalPatches, 2 * totalPatches);
+            var vertexMass = new List<Vector3d>(totalPatches);
+            var vertexPlane = new List<Vector3d>(totalPatches);
+            var vertexLeaf = new List<OctreeLeaf>(totalPatches);
+            var vertexLast = new List<Vector3d>(totalPatches);
+            var vertexPatches = new List<int>(totalPatches);
 
             for (int idx = 0; idx < nActive; ++idx) {
                 OctreeLeaf leaf = activeLeaves[idx];
