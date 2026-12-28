@@ -58,6 +58,28 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
+        // smoothing in place reads neighbours that other threads were moving: another result on every run
+        [Fact]
+        public void Remesher_InPlaceSmoothing_IsTheSameInEveryRun()
+        {
+            DMesh3 Smoothed(bool parallel, bool inPlace, bool progress) {
+                DMesh3 mesh = NoisySphere();
+                var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableFlips = false, EnableCollapses = false, EnableSplits = false,
+                    EnableParallelSmooth = parallel, EnableSmoothInPlace = inPlace, SmoothSpeedT = 0.5 };
+                if (progress) r.Progress = ProgressCancel.FromProgress(new Progress<OperationProgress>(_ => { }));
+                r.SetTargetEdgeLength(0.3);
+                for (int k = 0; k < 2; ++k)
+                    r.BasicRemeshPass();
+                return mesh;
+            }
+            DMesh3 sequential = Smoothed(false, true, false);
+            for (int run = 0; run < 4; ++run)
+                AssertIdentical(sequential, Smoothed(true, true, run % 2 == 1));
+            // it is smoothing in place: not the result of the buffered pass
+            DMesh3 buffered = Smoothed(true, false, false);
+            Assert.Contains(sequential.VertexIndices(), v => sequential.GetVertex(v) != buffered.GetVertex(v));
+        }
+
         [Trait("Category", "Slow")]
         [Fact]
         public void Remesher_ParallelSmoothing_MatchesSequential()
