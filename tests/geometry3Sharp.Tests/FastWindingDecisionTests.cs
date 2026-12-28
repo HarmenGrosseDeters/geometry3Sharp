@@ -206,6 +206,43 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Many tiny triangles on each other, far from the origin: there the rounding of their centroids is more than the rest of the bound
+        [Theory]
+        [InlineData(1e3, 1e-3, 1500)]
+        [InlineData(1e9, 1e-3, 12000)]
+        [InlineData(1e11, 1e-3, 1500)]
+        [InlineData(1e11, 1e-2, 1500)]
+        public void TheBoundHolds_ForAStackFarFromTheOrigin(double far, double radius, int triangles)
+        {
+            var random = new Random(3);
+            Func<double, Vector3d> any = r => r * new Vector3d(2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1);
+            Vector3d center = far * new Vector3d(0.7, -0.9, 0.4);
+            var m = new DMesh3();
+            for (int k = 0; k < triangles; ++k) {
+                Vector3d a = center + any(radius), b = center + any(radius), c = center + any(radius);
+                // (all of them turned the same way, so that their errors add up)
+                if ((b - a).Cross(c - a).z < 0)
+                    (b, c) = (c, b);
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+            }
+            foreach (double beta in new[] { 2.0, 3.0 }) {
+                DMeshAABBTree3 tree = AskedWithin(m, beta);
+                int computed = 0;
+                double largest = 0;
+                for (int k = 0; k < 60; ++k) {
+                    // (far from the stack the rest of the bound falls faster than this error)
+                    Vector3d p = center + 3 * Math.Pow(300, random.NextDouble()) * radius * any(1).Normalized;
+                    double full = tree.GetExactWindingCache().Evaluate(p), w = tree.FastWindingNumberWithBound(p, 1e9, out _, out double bound);
+                    Assert.True(Math.Abs(full - w) <= bound, beta + " " + (p - center) + ": " + full + " and " + w + ", bound " + bound);
+                    double f = tree.FastWindingWithin(p, out double error);
+                    Assert.True(Math.Abs(full - f) <= error, beta + " " + (p - center) + ": " + full + " and " + f + ", within " + error);
+                    computed += MathUtil.IsFinite(bound) ? 1 : 0;
+                    largest = Math.Max(largest, Math.Abs(full - w));
+                }
+                Assert.True(computed > 30 && largest > 1e-9, computed + ", " + largest);
+            }
+        }
+
         [Fact]
         public void Within_NoBound_WhereThereIsNoProof()
         {
