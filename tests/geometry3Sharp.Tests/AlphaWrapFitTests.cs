@@ -199,6 +199,80 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(fit.Result), 215.0, 217.0);
         }
 
+        /// <summary> the result is moved back from the origin with rounding, so the fit has to come after the move: its sheets lie on the input and on each other </summary>
+        [Fact]
+        public void AtMapCoordinates_TheFittedResultIsClean()
+        {
+            for (int seed = 1; seed <= 12; ++seed) {
+                DMesh3 input = Pile(seed);
+                MeshTransforms.Translate(input, new Vector3d(632117.25, 5712043.5, 113.75));
+                var w = Wrap(input, true, x => { x.RelativeAlpha = 15; x.RelativeOffset = 300; });
+                Assert.NotEqual(Vector3d.Zero, w.plan_centering());
+                AssertClean(w.Result, "pile " + seed);
+                Assert.False(w.FitReport.KeptPlainWrap);
+                Distances(w.Result, input, out _, out double far);
+                Assert.InRange(w.ResultDistanceBound, far, far + 2 * w.UsedAlpha + 2 * w.UsedOffset);
+            }
+        }
+
+        [Fact]
+        public void PointsBesideTheTriangles_KeepThePlainWrap_PointsOnThemDoNot()
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            var rnd = new Random(7);
+            Func<Vector3d> any = () => new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
+            Func<Func<Vector3d>, bool, MeshAlphaWrap> run = (point, fit) => Wrap(box, fit, x => { x.Alpha = 0.3; x.Offset = 0.02; x.Points = Enumerable.Range(0, 200).Select(i => point()).ToList(); });
+            // a cloud that joins the box: the fitted surface would shrink away from it
+            foreach (Func<Vector3d> beside in new Func<Vector3d>[] { () => new Vector3d(1.1, -0.5, -0.5) + 0.8 * any(), () => new Vector3d(2.5, -0.5, -0.5) + any() }) {
+                rnd = new Random(7); DMesh3 plain = run(beside, false).Result;
+                rnd = new Random(7); var w = run(beside, true);
+                Assert.True(w.FitReport.KeptPlainWrap);
+                Assert.True(w.FitReport.PointsToFittedMean > w.FitReport.PointsToWrapMean && w.FitReport.PointsToFittedMax > w.FitReport.PointsToWrapMax + w.UsedOffset);
+                Assert.Equal("", Invariance.GeometricDifference(plain, w.Result));
+            }
+            // points on the box, as of a scan of it
+            rnd = new Random(7);
+            var on = run(() => { Vector3d p = 2 * any() - Vector3d.One; return new Vector3d(1, p.y, p.z); }, true);
+            Assert.False(on.FitReport.KeptPlainWrap);
+            Assert.True(on.FitReport.PointsToFittedMean < 0.1 * on.FitReport.PointsToWrapMean && on.FitReport.PointsToWrapMean > 0.01);
+            Assert.InRange(Volume(on.Result), 7.95, 8.05);
+        }
+
+        /// <summary> each of the six distances alone makes the fitted surface the worse one: the means at once, the largest ones above one offset </summary>
+        [Fact]
+        public void EachDistance_DecidesAlone()
+        {
+            const double Offset = 0.5;
+            Func<MeshAlphaWrap.FitToInputReport> same = () => new MeshAlphaWrap.FitToInputReport {
+                WrapMeanDistance = 1, FittedMeanDistance = 1, WrapMaxDistance = 1, FittedMaxDistance = 1.5, InputToWrapMean = 1, InputToFittedMean = 1,
+                InputToWrapMax = 1, InputToFittedMax = 1.5, PointsToWrapMean = 1, PointsToFittedMean = 1, PointsToWrapMax = 1, PointsToFittedMax = 1.5 };
+            Assert.False(same().FittedIsWorse(Offset));
+            foreach (string name in new[] { "FittedMeanDistance", "FittedMaxDistance", "InputToFittedMean", "InputToFittedMax", "PointsToFittedMean", "PointsToFittedMax" }) {
+                var field = typeof(MeshAlphaWrap.FitToInputReport).GetField(name);
+                foreach (double more in new[] { 0.001, double.NaN, double.PositiveInfinity }) {
+                    var report = same();
+                    field.SetValue(report, (double)field.GetValue(report) + more);
+                    Assert.True(report.FittedIsWorse(Offset), name + " " + more);
+                }
+            }
+        }
+
+        [Fact]
+        public void OneOffsetMore_IsAllowedForTheLargestDistance()
+        {
+            var before = Wrap(LShape(), true);
+            foreach (double offsets in new[] { 0.9, 1.1 }) {
+                // the vertex farthest along x, pulled out along x: this far from the input
+                double by = before.FitReport.WrapMaxDistance + offsets * before.UsedOffset;
+                var w = Wrap(LShape(), true, x => x.ChangeFittedForTests = m => {
+                    int v = m.VertexIndices().OrderByDescending(i => m.GetVertex(i).x).ThenBy(i => i).First();
+                    m.SetVertex(v, m.GetVertex(v) + by * Vector3d.AxisX);
+                });
+                Assert.Equal(by, w.FitReport.FittedMaxDistance, 6);
+                Assert.Equal(offsets > 1, w.FitReport.KeptPlainWrap);
+            }
+        }
+
         [Fact]
         public void AWorseResult_IsNotReturned()
         {
@@ -343,24 +417,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void NoStep_TurnsATriangleOver()
+        public void NoStep_TurnsATriangleOver_OrMakesItTooSmall()
         {
-            double lowest = 1; int splits = 0;
+            double lowest = 1, lowestFlip = 1, thinnest = double.MaxValue; int splits = 0, flips = 0;
             for (int seed = 1; seed <= 6; ++seed)
                 Wrap(Pile(seed), true, x => { x.RelativeAlpha = 15; x.RelativeOffset = 300; x.ConfigureFit = p => {
                     p.Window = 1; p.Tolerance *= 0.2; p.MinEdgeLength *= 0.2;
+                    double diagonal = p.Mesh.GetBounds().DiagonalLength;
                     var normals = new Dictionary<int, Vector3d>();
                     foreach (int t in p.Mesh.TriangleIndices()) normals[t] = p.Mesh.GetTriNormal(t);
                     p.OnStep = (box, e, v) => {
                         Index2i et = p.Mesh.GetEdgeT(e);
+                        Vector3d both = v < 0 ? normals[et.a] + normals[et.b] : Vector3d.Zero;
                         foreach (int t in v >= 0 ? p.Mesh.VtxTrianglesItr(v).ToArray() : new[] { et.a, et.b }) {
                             Vector3d n = p.Mesh.GetTriNormal(t);
+                            thinnest = Math.Min(thinnest, p.Mesh.GetTriArea(t) / (diagonal * diagonal));
+                            if (v < 0) { flips++; lowestFlip = Math.Min(lowestFlip, n.Dot(both)); }
                             // (a split keeps the ids of the two old triangles; a flip is held to the sum of both normals instead)
                             if (v >= 0 && normals.TryGetValue(t, out Vector3d old)) { splits++; lowest = Math.Min(lowest, n.Dot(old)); }
                             normals[t] = n;
                         }
                     }; }; });
-            Assert.True(splits > 1000);
+            Assert.True(splits > 1000 && flips > 1000);
+            Assert.True(lowestFlip > 0, "a flip turned a triangle against both old ones");
+            Assert.True(thinnest >= 0.999e-12, "a triangle of " + thinnest + " diagonal^2");
             Assert.True(lowest >= Math.Cos(100.001 * MathUtil.Deg2Rad), "a triangle turned by " + Math.Acos(lowest) * MathUtil.Rad2Deg);
         }
 

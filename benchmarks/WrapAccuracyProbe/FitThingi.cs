@@ -51,12 +51,30 @@ static class FitThingi
                     rows.Add(r);
                     ok &= r.Faults == "";
                 }
+                // the same model far from the origin, as at map coordinates: there the result is moved back with rounding
+                Row far = Judge(Moved(input), Settings[0].alpha, Settings[0].offset, null, out string farStatus);
+                if (far == null) { Console.WriteLine($"row|{name}|{input.TriangleCount}||moved|not run: {farStatus}"); ok = false; }
+                else {
+                    far.Setting = "moved";
+                    Print(name, input, far);
+                    rows.Add(far);
+                    ok &= far.Faults == "";
+                }
                 if (ok) passed++;
             } catch (Exception e) { Console.WriteLine($"row|{name}|error {e.GetType().Name}"); }
         }
         foreach (var g in rows.GroupBy(r => r.Setting)) Summary(g.Key, g.ToList());
         Console.WriteLine($"REAL-DATA SUMMARY: cases={cases} passed={passed}");
         return 0;
+    }
+
+    // as a model of 2 m at UTM coordinates
+    static DMesh3 Moved(DMesh3 input)
+    {
+        var m = new DMesh3(input, true);
+        AxisAlignedBox3d box = m.GetBounds();
+        MeshTransforms.Translate(m, new Vector3d(632117.25, 5712043.5, 113.75) * (0.5 * box.DiagonalLength) - box.Center);
+        return m;
     }
 
     static bool Canary()

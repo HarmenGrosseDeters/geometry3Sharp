@@ -401,7 +401,8 @@ namespace gs
         /// of the class doc do not hold. Do not use it where the wrap has to enclose the input.</para>
         /// <para>The result is compared with the plain wrap at the end, in both directions (FitReport). If its mean distance is larger, or its
         /// largest distance is larger by more than one Offset (the surface over a closed gap moves by up to that much with its rim), the plain
-        /// wrap is returned, with FitReport.KeptPlainWrap set. Input points without triangles are not followed.
+        /// wrap is returned, with FitReport.KeptPlainWrap set. Input points (Points) are not followed, and the ones off the triangles can end up outside; the comparison
+        /// counts their distances too, so the plain wrap is returned where the fitted surface has left them.
         /// The tetrahedra of ExtractTetMesh() are those of the wrap before. Together with SnapToInput, SnapReport describes the final result.</para>
         /// </summary>
         public bool FitToInput = false;
@@ -425,6 +426,17 @@ namespace gs
             public double WrapMeanDistance, WrapMaxDistance, FittedMeanDistance, FittedMaxDistance;
             /// <summary> the same from the input to the surface </summary>
             public double InputToWrapMean, InputToWrapMax, InputToFittedMean, InputToFittedMax;
+            /// <summary> the same from the input points (Points) to the surface (0 without points) </summary>
+            public double PointsToWrapMean, PointsToWrapMax, PointsToFittedMean, PointsToFittedMax;
+
+            // the rule of KeptPlainWrap (written so that a NaN is worse). One offset more is allowed for the largest distances: every vertex moves by about that much, so
+            // a lid over a gap can move that far with its rim
+            internal bool FittedIsWorse(double offset)
+            {
+                return !(FittedMeanDistance <= WrapMeanDistance && FittedMaxDistance <= WrapMaxDistance + offset
+                    && InputToFittedMean <= InputToWrapMean && InputToFittedMax <= InputToWrapMax + offset
+                    && PointsToFittedMean <= PointsToWrapMean && PointsToFittedMax <= PointsToWrapMax + offset);
+            }
         }
         /// <summary> output of FitToInput (null if it did not run) </summary>
         public FitToInputReport FitReport;
@@ -628,7 +640,7 @@ namespace gs
                     foreach (int v in Result.VertexIndices()) Result.SetVertex(v, Result.GetVertex(v) + shift);
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
                 if (snap) {
-                    // (after the move back: a snapped surface lies on the input, and rounding it afterwards can push two parts of it through each other)
+                    // (after the move back: a snapped or fitted surface lies on the input, and rounding it afterwards can push two parts of it through each other)
                     ok = snap_to_input();
                     if (Result != null)
                         ResultDistanceBound = distance_bound(Result, shift);
@@ -683,7 +695,7 @@ namespace gs
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
         /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
         /// flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates: set CenterInput false
-        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. SnapToInput runs after the move back, in the coordinates of the input, so its result and its report are not rounded afterwards. Set false for the coordinates of before.
+        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. SnapToInput and FitToInput run after the move back, in the coordinates of the input, so their result is not rounded afterwards. Set false for the coordinates of before.
         /// </summary>
         public bool CenterInput = true;
         Vector3d centerShift = Vector3d.Zero;
@@ -1029,6 +1041,23 @@ namespace gs
             return true;
         }
 
+        // mean and largest distance of the input points to a surface
+        void points_distance(DMeshAABBTree3 tree, double reach, out double mean, out double max)
+        {
+            var d = new double[Points.Count];
+            const int Chunk = 4096;
+            for (int off = 0; off < d.Length; off += Chunk) {
+                int start = off;
+                AlphaWrapVertexRounds.Run(team, Math.Min(Chunk, d.Length - off), i => {
+                    Vector3d p = Points[start + i];
+                    d[start + i] = Math.Sqrt(MeshQueries.TriDistanceSqr(tree.Mesh, AlphaWrapFitPass.NearestTriangle(tree, p, reach), p));
+                });
+            }
+            double sum = 0; max = 0;
+            foreach (double x in d) { sum += x; if (!(x <= max)) max = x; }
+            mean = sum / d.Length;
+        }
+
         // FitToInput: refines the snapped wrap; the plain wrap in its place if that is nearer to the input
         bool fit_to_input(ref DMesh3 mesh, DMeshAABBTree3 inputTree, Func<bool> cancel)
         {
@@ -1053,10 +1082,13 @@ namespace gs
             // (the pass keeps the distances at the edge midpoints and centroids; only the vertices are missing)
             report.FittedMeanDistance = fit.MeanAfter;
             report.FittedMaxDistance = vertexMax <= fit.MaxAfter ? fit.MaxAfter : vertexMax;
-            // (written so that a NaN keeps the plain wrap)
-            // (one offset on the largest distances: every vertex moves by about that much, so a lid over a gap can move that far with its rim)
-            report.KeptPlainWrap = !(report.FittedMeanDistance <= report.WrapMeanDistance && report.FittedMaxDistance <= report.WrapMaxDistance + UsedOffset
-                && report.InputToFittedMean <= report.InputToWrapMean && report.InputToFittedMax <= report.InputToWrapMax + UsedOffset);
+            if (Points != null && Points.Count > 0) {
+                if (cancel()) return false;
+                points_distance(plainTree, reach, out report.PointsToWrapMean, out report.PointsToWrapMax);
+                if (cancel()) return false;
+                points_distance(fittedTree, report.Tolerance, out report.PointsToFittedMean, out report.PointsToFittedMax);
+            }
+            report.KeptPlainWrap = report.FittedIsWorse(UsedOffset);
             if (report.KeptPlainWrap)
                 mesh = new DMesh3(plain, true);
             FitReport = report;
