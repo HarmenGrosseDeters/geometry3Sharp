@@ -39,7 +39,7 @@ Traps, dead ends and a symptom table that the code does not show, for [BOOLEAN_A
 - The cell graph is tested against the per-piece path.
 - `BooleanCertificate` is the only check of a whole result from the inputs alone.
 
-More dropped ideas are in [the reflection report](../research/BOOLEAN_REFLECTION.md). "s3" to "s8" in the speed ledger are section numbers of the long paper as of commit `0771d22c`.
+More dropped ideas are in [the reflection report](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/5236e5c4bcfe501f87bfd9454726c41b0561fa7f/docs/internal/research/BOOLEAN_REFLECTION.md). "s3" to "s8" in the speed ledger are section numbers of the long paper as of commit `0771d22c`.
 
 ## Open
 
