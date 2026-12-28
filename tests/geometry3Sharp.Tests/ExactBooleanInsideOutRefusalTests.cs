@@ -375,6 +375,11 @@ namespace geometry3Sharp.Tests
                     Assert.True(op.Compute() != refused, name + ": " + op.Error);
                     Assert.Equal(refused ? Status.InsideOutInput : Status.Success, op.Status);
                 }
+            // (the length is that of its own input, not of a first one 100 times larger)
+            var second = new ExactMeshBoolean(Box(-20000, 0, 0, -10000, 10000, 10000), Join(cube, unit, Turned(Box(102, 0, 1, 103, 1, 1.875))), Ops.Union);
+            Assert.False(second.Compute());
+            Assert.Equal(Status.InsideOutInput, second.Status);
+            Assert.StartsWith("input mesh 1 ", second.Error);
             // (and standing on the whole top of the other)
             var onTop = new ExactMeshBoolean(Join(cube, unit, Turned(Box(101, 0, 1, 102, 1, 1.875))), B, Ops.Union);
             Assert.False(onTop.Compute());
