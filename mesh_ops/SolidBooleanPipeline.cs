@@ -1347,6 +1347,10 @@ namespace gs
         bool autoRefusalRouted;
         // the sheet that the boolean named when it refused (the pipeline's index of the boolean's SheetWitnessMesh), -1 if it did not refuse a sheet
         int refusedInput;
+        // the open tool that the last route tried as a sheet and that is no surface by its own triangles (NotSurface, OrientationInconsistent: they do not depend on the first input), and
+        // the boolean's text; -1: none
+        int noSurfaceInput;
+        string noSurfaceText;
         // SheetExtension: the extended sheets that the current run uses in place of the inputs (by the input's index; null: none), the tries of this Compute and their time
         SortedDictionary<int, DMesh3> extended;
         List<SolidBooleanSheetExtension> sheetExt = new List<SolidBooleanSheetExtension>();

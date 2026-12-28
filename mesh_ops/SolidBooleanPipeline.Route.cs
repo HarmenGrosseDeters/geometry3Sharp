@@ -115,12 +115,17 @@ namespace gs
             sheetExtMs = 0;
             pendingProbe = new Dictionary<int, bool>();
             bool gridTried = false;
+            noSurfaceInput = -1;
             bool done = compute(total, true);
             if (autoRefusal != ExactMeshBoolean.SheetRefusal.None) {
                 ExactMeshBoolean.SheetRefusal refusal = autoRefusal;
                 string text = autoRefusalText;
                 int refused = refusedInput;
                 bool routed = autoRefusalRouted;
+                if (routed && (refusal == ExactMeshBoolean.SheetRefusal.NotSurface || refusal == ExactMeshBoolean.SheetRefusal.OrientationInconsistent)) {
+                    noSurfaceInput = refused;
+                    noSurfaceText = refusal + ": " + text;
+                }
                 // the Grid step answers a refused sheet before the tool is given up as a sheet (one try: not again after the fallback)
                 if (refusal == ExactMeshBoolean.SheetRefusal.RimInsideWorkpiece) {
                     int stepsBefore = route.Count;

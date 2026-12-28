@@ -125,11 +125,14 @@ namespace gs
                 return "a part of an input can be read in two ways" + end;
             for (int i = 0; i < given.Count; ++i) {
                 // (an open tool of a Difference may stay as it is, a cutting surface: repairSolids)
-                if (statedSheet(i) || (Operation == ExactMeshBoolean.Operations.Difference && i > 0))
+                bool tool = Operation == ExactMeshBoolean.Operations.Difference && i > 0;
+                // (one that is no surface either stays refused whatever the repair makes of the first input, unless InputRepair may close it)
+                bool noSurface = tool && i == noSurfaceInput && InputRepair == InputRepairModes.Refuse;
+                if (statedSheet(i) || (tool && !noSurface))
                     continue;
                 double open = OpenShare(given[i]);
                 if (open > RepairOnRefusalMarkOpenShare)
-                    return "input " + i + " is wide open (OpenShare " + open.ToString("G3", CultureInfo.InvariantCulture) + ")" + end;
+                    return "input " + i + " is wide open (OpenShare " + open.ToString("G3", CultureInfo.InvariantCulture) + ")" + (noSurface ? " and no cutting surface either (" + noSurfaceText + ")" : "") + end;
             }
             return null;
         }
