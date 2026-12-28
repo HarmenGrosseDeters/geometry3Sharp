@@ -311,7 +311,7 @@ static class Stuffing
         Console.WriteLine("method,param," + TetFiles.Header + ",max_dihedral,input_min_dihedral,extra");
         // G3_STUFF_FILE=<mesh>: that mesh instead of the procedural inputs (fetched by hand, never committed)
         if (Environment.GetEnvironmentVariable("G3_STUFF_FILE") is string file)
-            procedural = new[] { new KeyValuePair<string, DMesh3>(System.IO.Path.GetFileName(file), StandardMeshReader.ReadMesh(file)) };
+            procedural = new[] { new KeyValuePair<string, DMesh3>(System.IO.Path.GetFileName(file), StandardMeshReader.ReadMergedMesh(file)) };
         else procedural = procedural.Concat(HardInputs());
         foreach (var kv in procedural) {
             if (only != null && !kv.Key.Contains(only)) continue;

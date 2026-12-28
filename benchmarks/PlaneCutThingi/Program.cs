@@ -24,7 +24,7 @@ static class PlaneCutThingi
     {
         if (args.Length < 1) { Console.Error.WriteLine("usage: PlaneCutThingi <mesh> [planes] [budget_s] | canary"); return 1; }
         if (args[0] == "canary") return Canary();
-        DMesh3 mesh = StandardMeshReader.ReadMesh(args[0]);
+        DMesh3 mesh = StandardMeshReader.ReadMergedMesh(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Console.WriteLine("{\"verdict\":\"empty\"}"); return 0; }
         if (!mesh.IsClosed()) new MergeCoincidentEdges(mesh).Apply();      // (STL: a triangle soup)
         Console.WriteLine(JsonSerializer.Serialize(Measure(new DMesh3(mesh, true), args.Length > 1 ? int.Parse(args[1]) : 20, args.Length > 2 ? double.Parse(args[2]) : 120)));

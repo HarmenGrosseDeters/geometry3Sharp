@@ -7,7 +7,7 @@ namespace PrintPrep.Core.Checks;
 
 /// <summary>What the reader made of a file, beside a count of the file's own faces that does not use the reader.</summary>
 /// <param name="Meshes">Meshes with triangles that the reader returned (an ASCII STL gives one per solid).</param>
-/// <param name="FirstMeshTriangles">Triangles of the first of them: all that <c>StandardMeshReader.ReadMesh</c> returns.</param>
+/// <param name="FirstMeshTriangles">Triangles of the first of them.</param>
 /// <param name="FileFaces">Triangles written in the file; -1 if they were not counted (OFF, PLY, a file without a face that this count can read).</param>
 /// <param name="FileFacesDistinct">The same without repeated faces (same corners, same orientation) and faces with two equal corners.</param>
 /// <param name="FileArea">Area of the distinct faces.</param>
