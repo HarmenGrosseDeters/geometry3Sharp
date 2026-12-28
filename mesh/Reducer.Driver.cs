@@ -45,11 +45,16 @@ namespace g3
             init_localized_masks();
 
             begin_setup();
+            bool patches = use_patches();
             ensure_deviation_reference();
-            ensure_triangle_grid();
-            ensure_parts();
+            if (patches == false) {
+                ensure_triangle_grid();
+                ensure_parts();
+            }
             ensure_obstacle_deg_cache();
-            if (replayed == false) {
+            if (patches) {
+                setup_in_parallel();
+            } else if (replayed == false) {
                 Precompute();
                 ensure_reference_normals();
                 if (Cancelled())
@@ -58,6 +63,19 @@ namespace g3
             }
             if (Cancelled())
                 return;
+            if (patches) {
+                if (reduce_in_patches_checked() == false)
+                    return;
+                if (ReduceMode == TargetModes.TriangleCount && mesh.TriangleCount <= TargetCount) {
+                    end_setup();
+                    Reproject();
+                    end_pass();
+                    return;
+                }
+                // (what is left: a few collapses, or those at the borders of the last patches)
+                ensure_triangle_grid();
+                ensure_parts();
+            }
             InitializeQueue();
             if (Cancelled())
                 return;
