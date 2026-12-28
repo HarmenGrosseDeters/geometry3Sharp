@@ -153,6 +153,53 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Shrunk(given, Join(flat, At(Box(2), 0.05, Far + new Vector3d(0.05, 0, 0)))));
         }
 
+        // 400 clean boxes as loose triangles: far more than 4096 pieces, but few parts, as their corners lie at the same places
+        [Fact]
+        public void AFileOfManyLooseTriangles_IsAskedToo()
+        {
+            var rnd = new Random(100);
+            DMesh3 given = Scene(100, 100, 0.05, 2e-6), clean = new DMesh3();
+            for (int i = 0; i < 400; ++i)
+                AppendCracked(clean, Box(2), 0.05, new Vector3d(-10 - i % 20, 5 + i / 20, 0), 0, rnd);
+            DMesh3 result = Join(Box(2), At(Box(2), 0.05, new Vector3d(100, 0, 0), true));
+            Assert.Equal(1, Shrunk(given, result));
+            MeshEditor.Append(given, clean);
+            MeshEditor.Append(result, clean);
+            Assert.True(given.TriangleCount > 4096);
+            double whole = 0.05 * 2 * Half.Length;
+            Assert.Equal(400, MeshRobustRepairLostParts.Parts(given, true, out _).Count(p => Math.Abs(p.Bounds.DiagonalLength - whole) < 1e-9));
+            Assert.Equal(1, Shrunk(given, result));
+        }
+        // ... and with more than 4096 pieces that share no corner nothing is measured, which is not "none"
+        [Fact]
+        public void TooManyPieces_AreNotMeasured()
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < 4097; ++i)
+                AppendCracked(m, new DSubmesh3(Box(2), new[] { 0 }).SubMesh, 0.1, new Vector3d(i % 64, i / 64, 0), 0, new Random(1));
+            Assert.Equal(-1, Shrunk(m, m));
+            m.RemoveTriangle(0);
+            Assert.Equal(0, Shrunk(m, m));
+        }
+        // a wrap of the file as it is makes a solid around its surfaces: nothing is said about its parts
+        [Fact]
+        public void AWrapOfTheFile_IsNotAsked()
+        {
+            var sheets = new DMesh3();      // two wavy sheets, one above the other: their boxes do not meet
+            foreach (double z in new[] { 0, 2.5 }) {
+                DMesh3 sheet = new GriddedRectGenerator() { EdgeVertices = 13, Width = 10, Height = 10, IndicesMap = new Index2i(1, 2) }.Generate().MakeDMesh();
+                foreach (int v in sheet.VertexIndices()) {
+                    Vector3d p = sheet.GetVertex(v);
+                    sheet.SetVertex(v, new Vector3d(p.x, p.y, z + Math.Sin(p.x) * Math.Cos(0.7 * p.y)));
+                }
+                MeshEditor.Append(sheets, sheet);
+            }
+            var r = new MeshRobustRepair(sheets) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.005 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.NotEqual("", r.InputWrapReason);
+            Assert.Equal(-1, r.PartsShrunk);
+        }
+
         [Fact]
         public void ACancelledCount_SaysNothing()
         {

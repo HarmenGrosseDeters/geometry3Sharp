@@ -12,7 +12,7 @@ namespace gs
     {
         /// <summary>
         /// MarkLostSurface: the number of separate parts of the input (components whose boxes meet are one part) of which the result has only a remnant, eg a small box beside a far larger body that came
-        /// out flat: less than ShrunkPartShare of the part's volume, and of the points in the middle of its walls that are solid in the input. Above 0, ResultLosses has Body, unless it names lost surface already. -1 if not measured.
+        /// out flat: less than ShrunkPartShare of the part's volume, and of the points in the middle of its walls that are solid in the input. Above 0, ResultLosses has Body, unless it names lost surface already. -1 if not measured, eg with more than 4096 components that share no corner.
         /// Sheets and open bowls are no such parts, and a part whose box meets another part of the result is not asked
         /// </summary>
         public int PartsShrunk { get; private set; } = -1;
@@ -33,10 +33,12 @@ namespace gs
             end_phase("shrunk_parts");
         }
 
-        /// <summary> PartsShrunk; -1 if cancelled </summary>
+        /// <summary> PartsShrunk; -1 if cancelled, or if the input has more components than MeshRobustRepairLostParts looks at </summary>
         internal static int shrunk_parts(DMesh3 given, DMesh3 result, Func<bool> cancelF)
         {
-            List<MeshRobustRepairLostParts.Part> parts = MeshRobustRepairLostParts.Parts(given);
+            List<MeshRobustRepairLostParts.Part> parts = MeshRobustRepairLostParts.Parts(given, true, out string skipped);
+            if (parts == null && skipped == "too many components")
+                return -1;
             if (parts == null || result.TriangleCount == 0)
                 return 0;
             List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(result, out int[] componentOf);
