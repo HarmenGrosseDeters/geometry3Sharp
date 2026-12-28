@@ -26,8 +26,8 @@ import run_autorepair as ra
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
 MODES = ["robust"] + ra.MODES
-REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
-JUDGE_TIMEOUT_S = 300.0
+REPAIR_TIMEOUT_S = 60.0     # (branch run: as run_autorepair.py)
+JUDGE_TIMEOUT_S = 120.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
@@ -38,9 +38,19 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
-    path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
-    with open(path, newline="", encoding="utf-8") as f:
-        rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
+    if source == "thingi":     # branch run: the registered sample, ids of the run of 9ca7df4d (pilot idx 0..9, main 10..109), paths from the PrintPrep list
+        with open(os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source]), newline="", encoding="utf-8") as f:
+            paths = {r["file_id"]: r["path"] for r in csv.DictReader(f)}
+        reg = {}
+        for split in ("pilot", "main"):
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "results", f"rows_{split}.jsonl"), encoding="utf-8") as f:
+                for r in map(json.loads, f):
+                    reg[r["idx"]] = {"idx": r["idx"], "source": source, "id": r["file_id"], "path": paths[r["file_id"]], "split": split}
+        rows = [reg[i] for i in sorted(reg)]
+    else:
+        path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
     if ids:
         by_id = {r["id"]: r for r in rows}
         unknown = [i for i in ids if i not in by_id]
@@ -116,14 +126,21 @@ def repair_and_judge(in_g3ar, mode, td):
             j, judge_ms, jl, jc, _ = ra._run_subprocess_json([ra.JUDGE_BIN, in_g3ar, out], JUDGE_TIMEOUT_S)
             failed = jl or jc or not j
     # (a refusal without a result has nothing to judge, but it is a refusal)
+    old = None
+    if not late and not crashed and not failed and mode != "robust":     # the same judge as in the run of 9ca7df4d
+        oj, _, ol, oc, _ = ra._run_subprocess_json([ra.JUDGE_BIN + "_1228", in_g3ar, out], JUDGE_TIMEOUT_S)
+        old = ra.classify_autorepair_verdict(drv, oj, judge_failed=ol or oc or not oj)
     if failed and isinstance(drv, dict) and drv.get("apply_ok") is False:
         verdict, detail = "refused", "no_result"
     else:
         verdict, detail = classify(mode, drv, j, timed_out=late, crashed=crashed, judge_failed=failed)
     row = {"mode": mode, "verdict": verdict, "detail": detail, "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall),
            "judge_ms": round(judge_ms)}
+    if old:
+        row["old_verdict"] = old[0]
     if isinstance(drv, dict):
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason") if drv.get(k) is not None})
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", "apply_ok") if drv.get(k) is not None})
+        row.update({k: v for k, v in drv.items() if k.startswith("sig_")})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
     if isinstance(j, dict):
@@ -146,6 +163,8 @@ def run(cases, out, data, modes):
         sys.exit("--data must be outside the repository")
     os.makedirs(data, exist_ok=True)
     ra.run_selfcheck()
+    import subprocess
+    subprocess.check_call(["g++", "-O3", "-std=c++17", "-pthread", os.path.join(os.path.dirname(os.path.abspath(__file__)), "judge_autorepair_1228.cpp"), "-o", ra.JUDGE_BIN + "_1228"])
     prov = {k: v for k, v in ra._compute_provenance().items() if k != "library_dll_sha256"}
     print("selfcheck ok", json.dumps(prov), flush=True)
 
@@ -164,7 +183,7 @@ def run(cases, out, data, modes):
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
         for c in todo:
-            head = {"id": c["id"], "idx": c["idx"], "source": c["source"]}
+            head = {"id": c["id"], "idx": c["idx"], "source": c["source"], **({"split": c["split"]} if "split" in c else {})}
             f = os.path.join(data, os.path.basename(c["path"]))
             state, load = "", None
             if not ra._download_one(BASES[c["source"]] + c["path"], f):
