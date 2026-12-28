@@ -482,7 +482,7 @@ namespace g3
             // the boxes of the triangles of a sheared wall span many rows, so most pairs that pass them are far apart: those are left out by the axes of
             // one of the two before the exact test (#4463). Apart there means no common point, so the answer is the same
             double[] axes = new double[TriangleSeparatingAxes.Stride], otherAxes = new double[TriangleSeparatingAxes.Stride];
-            bool[] done = new bool[Mesh.MaxTriangleID];     // a pair with a triangle that was asked before has been tested
+            bool[] done = new bool[Mesh.MaxTriangleID];     // a pair with a triangle that is done has been tested
             foreach (int tid in triangles) {
                 Index3i tv = Mesh.GetTriangle(tid);
                 Triangle3d t = new Triangle3d();
@@ -517,7 +517,8 @@ namespace g3
                 });
                 if (crosses)
                     return true;
-                done[tid] = true;
+                // (not for corners near the range of a double or beyond: the tree does not reach such a pair from both sides)
+                done[tid] = t.V0.MaxAbs < double.MaxValue / 4 && t.V1.MaxAbs < double.MaxValue / 4 && t.V2.MaxAbs < double.MaxValue / 4;
             }
             return false;
         }
