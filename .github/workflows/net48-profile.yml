@@ -4,9 +4,11 @@ name: net48 profile harness (#929)
 # why is net48 slower). Manual only. net48-compare.yml times one fixed boolean stratum; this takes any harness.
 #
 # The harness is a console project in the folder `harness` of the ref, with TargetFrameworks net10.0 and net48 (net48 uses the library's
-# netstandard2.0 build). It gets `args` and then the ten model files of five fixed Thingi10K pairs (a1 b1 a2 b2 ...; the pairs are rows 0000
-# to 0004 of benchmarks/BooleanComparison/thingi-pairs/pairs.csv). It prints its rows to stdout, and a line "CANARY PASS" after checking a case
-# with a known result; without that line on both runtimes the run fails. Models are fetched at run time, never committed or uploaded.
+# netstandard2.0 build). It gets `args`, then `--out <report.json>`, then the ten model files of five fixed Thingi10K pairs (a1 b1 a2 b2 ...;
+# rows 0000 to 0004 of benchmarks/BooleanComparison/thingi-pairs/pairs.csv). It prints a line "CANARY PASS" after checking a case with a known
+# result (without it on every run the job fails) and writes the report as {"Results": [{"Name", "MedianMs", "MinMs", "MaxMs", "Hash"}]}, with a
+# case whose name starts with "control". net10.0 runs twice, as the harness is set and with tiered PGO on. The run counts only if no repeat of
+# the control case is above 1.3 times its median. Models are fetched at run time, never committed or uploaded.
 on:
   workflow_dispatch:
     inputs:
@@ -104,6 +106,10 @@ jobs:
           git rev-parse HEAD; nproc; dotnet --version
           dotnet build "$HARNESS" -c Release -f net10.0
           dotnet build "$HARNESS" -c Release -f net48
+          # net10.0 once more with the runtime's default (tiered PGO on), which is what users get, whatever the harness sets
+          dotnet build "$HARNESS" -c Release -f net10.0 -p:TieredPGO=true -o "$(cygpath -m "$RUNNER_TEMP/pgo")"
+          # (the second build shares obj: build net10.0 again as the harness has it)
+          dotnet build "$HARNESS" -c Release -f net10.0 --no-incremental
       - name: Fetch the ten models (outside the repository, never committed)
         run: |
           cd "$RUNNER_TEMP/sampler/benchmarks/BooleanComparison"
@@ -131,14 +137,53 @@ jobs:
           [ "${#models[@]}" -eq 10 ] || { echo "not ten models"; exit 1; }
           read -r -a extra <<< "$ARGS"
           sha=$(git rev-parse HEAD)
+          out=$(cygpath -m "$RUNNER_TEMP/reports"); mkdir -p "$out"
+          pgo=$(cygpath -m "$RUNNER_TEMP/pgo")
+          name=$(basename "$HARNESS")
+          grep -H "TieredPGO" "$pgo/$name.runtimeconfig.json" || true
+          run_one() {   # $1: label, $2: round, then the command
+            local label=$1 r=$2; shift 2
+            echo "=== round $r, $label, commit $sha"
+            "$@" "${extra[@]}" --out "$out/$label-$r.json" "${models[@]}" 2>&1 | tee run.log
+            if grep -F "CANARY FAIL" run.log > /dev/null || ! grep -E "CANARY PASS([^A-Za-z]|\$)" run.log > /dev/null; then echo "the canary did not pass or did not run on $label"; exit 1; fi
+          }
           for ((r = 1; r <= ROUNDS; r++)); do
-            order="net48 net10.0"; [ $((r % 2)) -eq 0 ] && order="net10.0 net48"
+            order="net48 net10.0 net10.0-pgo"; [ $((r % 2)) -eq 0 ] && order="net10.0-pgo net10.0 net48"
             for f in $order; do
-              echo "=== round $r, $f, commit $sha"
-              dotnet run --project "$HARNESS" -c Release -f "$f" --no-build -- "${extra[@]}" "${models[@]}" 2>&1 | tee "run-$f.log"
-              if grep -F "CANARY FAIL" "run-$f.log" > /dev/null || ! grep -E "CANARY PASS([^A-Za-z]|\$)" "run-$f.log" > /dev/null; then echo "the canary did not pass or did not run on $f"; exit 1; fi
+              if [ "$f" = net10.0-pgo ]; then run_one "$f" "$r" dotnet "$pgo/$name.dll"
+              else run_one "$f" "$r" dotnet run --project "$HARNESS" -c Release -f "$f" --no-build --; fi
             done
           done
+      # a result hash that differs between the runtimes is a finding, printed here; it does not fail the job
+      - name: Ratios, hashes and the control case
+        run: |
+          python - "$(cygpath -m "$RUNNER_TEMP/reports")" <<'PY'
+          import json, os, statistics, sys
+          folder, runs = sys.argv[1], {}
+          for f in sorted(os.listdir(folder)):
+              label = f[:-5].rsplit("-", 1)[0]
+              with open(os.path.join(folder, f), encoding="utf-8-sig") as h:
+                  for c in json.load(h)["Results"]:
+                      runs.setdefault(c["Name"], {}).setdefault(label, []).append(c)
+          unsteady = []
+          print("| case | net10.0 ms | net10.0 default PGO ms | net48 ms | net48 / net10.0 | net48 / default PGO | hashes |")
+          print("|---|---:|---:|---:|---:|---:|---|")
+          for case, by in runs.items():
+              ms = {k: statistics.median(c["MedianMs"] for c in v) for k, v in by.items()}
+              a, p, b = ms["net10.0"], ms["net10.0-pgo"], ms["net48"]
+              hashes = {c["Hash"] for v in by.values() for c in v}
+              print(f"| {case} | {a:.3f} | {p:.3f} | {b:.3f} | {b / a:.2f} | {b / p:.2f} | {'equal' if len(hashes) == 1 else 'DIFFERENT'} |")
+              if case.startswith("control"):
+                  for k, v in by.items():
+                      low, high = min(c["MinMs"] for c in v), max(c["MaxMs"] for c in v)
+                      print(f"control {k}: {low:.3f} to {high:.3f} ms over all repeats")
+                      if high > 1.3 * statistics.median(c["MedianMs"] for c in v):
+                          unsteady.append(k)
+          if not any(case.startswith("control") for case in runs):
+              sys.exit("no control case in the reports: the run does not count")
+          if unsteady:
+              sys.exit("the control case is not steady on " + ", ".join(unsteady) + ": the run does not count")
+          PY
       - name: Delete the data
         if: always()
         run: rm -rf "$RUNNER_TEMP/data" "$RUNNER_TEMP/data_meta"
