@@ -321,7 +321,7 @@ namespace g3
                     }
                     double step = 0;
                     for (int i = 0; i < N; ++i) step = Math.Max(step, Math.Max(Math.Abs(du[i]), Math.Abs(dv[i])));
-                    converged = step <= 1e-6 * Math.Sqrt(pm.SurfaceArea);
+                    converged = !damped && step <= 1e-6 * Math.Sqrt(pm.SurfaceArea);
                     stuck = !converged;
                     break;
                 }
