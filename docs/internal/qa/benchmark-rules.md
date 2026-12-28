@@ -1,6 +1,6 @@
 # Rules for benchmarks and real-data runs
 
-One page. Each rule comes from a mistake we made; where a workflow can check it, the check is in `tools/dispatch_guard.py` (first step of the `plan` job of 13 measurement workflows, a `guard` job in 26 more) or in the summary script, and the text is only the reason. Measured basis: [perf/WORKFLOW_INVENTORY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/WORKFLOW_INVENTORY_2026-12.md).
+One page. Each rule comes from a mistake we made; where a workflow can check it, the check is in `tools/dispatch_guard.py` (first step of the `plan` job of 13 measurement workflows, a `guard` job in 27 more) or in the summary script, and the text is only the reason. Measured basis: [perf/WORKFLOW_INVENTORY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/WORKFLOW_INVENTORY_2026-12.md).
 
 | # | Rule | Mistake behind it | Enforced by |
 |---|---|---|---|

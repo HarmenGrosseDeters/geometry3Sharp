@@ -70,7 +70,7 @@ DMesh3 exactResult = exactOp.Result;
 
 ## 2. Fail-Closed Diagnosis & Repair (`SolidBooleanPipeline`)
 
-Real triangle soups frequently arrive with open cracks or inverted shell winding. By default, `SolidBooleanPipeline` refuses both instead of guessing geometry silently: callers run O(V + T) `Diagnose()` first, inspect `Report.InputDiagnostics` and strongly typed `Report.Remediations`, and opt into specific policies (`AutoRepair`, `ByNesting`, `TargetFraction`).
+Real triangle soups frequently arrive with open cracks or inverted shell winding. `Compute()` by default repairs such an input on a copy and refuses what it cannot confirm (`RepairOnRefusal`). To decide yourself, run O(V + T) `Diagnose()` first, inspect `Report.InputDiagnostics` and strongly typed `Report.Remediations`, and opt into specific policies (`AutoRepair`, `ByNesting`, `TargetFraction`).
 
 <!-- snippet: Tutorial04BooleansAndOffsetsExample.cs#t04_pipeline_diagnose -->
 ```csharp

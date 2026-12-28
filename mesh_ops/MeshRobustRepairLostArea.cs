@@ -355,13 +355,13 @@ namespace gs
         {
             int stride = (gone.Count + MaxSorted - 1) / MaxSorted, n = (gone.Count + stride - 1) / stride;
             var tree = new DMeshAABBTree3(input, true);
-            tree.WindingNumber(Vector3d.Zero);      // (its cache, before the parallel queries; that of the result is there since the samples were sorted by it)
+            var winding = new SolidBooleanPipeline.ResultCheck.WindingNumber(tree);     // (its caches, before the parallel queries; that of the result is there since the samples were sorted by it)
             double step = 1e-9 * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
             var behind = new Behind[n];
             var sheet = new bool[n];
             Action<int> look = (k) => {
                 GoneSample g = gone[k * stride];
-                behind[k] = behind_of(input, tree, result, g.Triangle, g.Point, step, moved);
+                behind[k] = behind_of(input, tree, winding, result, g.Triangle, g.Point, step, moved);
                 sheet[k] = g.Near && lost_both_sides(input, tree, result, g.Triangle, g.Point, step, tolerance) == false && (behind[k] == Behind.NoSolid || (behind[k] == Behind.Gone && lost_a_wall(input, tree, result, g.Triangle, g.Point, step, moved) == false));
             };
             const int batch = 1024;
@@ -395,7 +395,7 @@ namespace gs
         // surface bounds a solid. An open sheet has no such side, unless it curves around the space beside it so far that this reads as closed (a box without its
         // lid). The solid is kept where the result is solid behind p too: half way for a thin wall, and not deeper than moved, so that a boss that is gone does
         // not count as moved because the body below it is there
-        static Behind behind_of(DMesh3 input, DMeshAABBTree3 tree, DMeshAABBTree3 result, int t, Vector3d p, double step, double moved)
+        static Behind behind_of(DMesh3 input, DMeshAABBTree3 tree, SolidBooleanPipeline.ResultCheck.WindingNumber winding, DMeshAABBTree3 result, int t, Vector3d p, double step, double moved)
         {
             Vector3d normal = input.GetTriNormal(t);
             if (!(normal.LengthSquared > 0.5))
@@ -411,7 +411,7 @@ namespace gs
                 if (cross.Find() == false)
                     continue;
                 double half = 0.5 * cross.RayParameter;
-                if (!(Math.Abs(tree.WindingNumber(p + (step + half) * d)) >= SolidWinding))
+                if (winding.IsAtLeast(p + (step + half) * d, SolidWinding) == false)
                     continue;
                 if (result == null || !(result.WindingNumber(p + (step + Math.Min(half, moved)) * d) > 0.5))
                     return Behind.Gone;
