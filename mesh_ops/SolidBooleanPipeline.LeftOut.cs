@@ -281,9 +281,10 @@ namespace gs
                     if (solid == null || near[k] == false || byParity && layer[k] || cancel())
                         return;
                     Vector3d c = Inside(copy, ids[k]), way = FoldStep * size * copy.GetTriNormal(ids[k]);
-                    if (layer[k] && Math.Abs(solid.At(c + way)) >= 0.5 == Math.Abs(solid.At(c - way)) >= 0.5)
+                    if (layer[k] && Math.Abs(solid.At(c + way)) < 0.5 && Math.Abs(solid.At(c - way)) < 0.5)
                         return;
-                    // (a lid that lies on the solid around its pit: that point can be above the solid, others are above the pit)
+                    // (a lid that lies on the solid around its pit: that point can be above the solid, others are above the pit. And with solid on both sides a small body can touch the face of
+                    // a large one there, whose other parts bound the solid: without that face the copy would be open)
                     var samples = new Vector3d[FoldSamples * FoldSamples];
                     Index3i v = copy.GetTriangle(ids[k]);
                     MeshRobustRepairLostArea.Samples(copy.GetVertex(v.a), copy.GetVertex(v.b), copy.GetVertex(v.c), FoldSamples, samples, 0);

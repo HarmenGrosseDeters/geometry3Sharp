@@ -789,6 +789,52 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // (a floor under a roof and a wall beside them, both with a body on the middle of a face)
+        static DMesh3 FloorAndWall(double gap) => Join(Box(0, 0, 0, 10, 10, 1), Box(1, 1, 1 + gap, 9, 9, 2), Box(0, 0, 4, 10, 10, 5), Box(10.5, 0, 0, 11.5, 10, 5), Box(11.5 + gap, 1, .5, 12, 9, 4.5));
+
+        // a floor under a roof, and a body on the middle of the floor. The floor bounds the solid beside the body: it was taken for a sheet, and the room under the roof for a pit it closed (web pair 754)
+        [Theory]
+        [InlineData(0)] [InlineData(1e-7)]
+        public void AFaceThatABodyTouchesInItsMiddle_IsNotLeftOut(double gap)
+        {
+            DMesh3 given = FloorAndWall(gap);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(given, s);
+                foreach (bool sameTriangles in new[] { true, false }) {
+                    DMesh3 copy = new DMesh3(m);
+                    if (sameTriangles == false)
+                        foreach (int t in m.TriangleIndices())      // (each split at its centre, as a repair splits them)
+                            Assert.Equal(MeshResult.Ok, copy.PokeTriangle(t, out _));
+                    SolidBooleanPipeline.CopyDifference d = SolidBooleanPipeline.CopyDifference.Find(m, copy, false, () => false);
+                    Assert.True(d.Parts.Count == 0 && d.LeftOut.Count == 0, s.Name + " " + sameTriangles + " " + d.Parts.Count);
+                }
+            }
+        }
+
+        // a repair that keeps such a body: its result was refused for "parts left out that could enclose" a multiple of the solid
+        [Theory]
+        [InlineData(Ops.Union)] [InlineData(Ops.Intersection)] [InlineData(Ops.Difference)]
+        public void ARepairedInputWithABodyOnAFace_IsConfirmed(Ops op)
+        {
+            DMesh3 given = Join(FloorAndWall(1e-7), Holed()), tool = Box(8, 8, -1, 11, 12, 6);
+            MeshTransforms.Translate(given, -20, 0, 0);
+            MeshTransforms.Translate(tool, -20, 0, 0);
+            SolidBooleanPipeline p = Run(given, tool, op);
+            Assert.True(p.Status == PS.Success, Text(p));
+            Assert.Empty(p.Report.LeftOutParts);
+            Assert.True(p.Result.IsClosed());
+        }
+
+        // a lid with a pillar through its middle: solid on both sides there, and nothing around it. It is lost all the same
+        [Fact]
+        public void ALidWithAPillarThroughItsMiddle_IsLeftOut()
+        {
+            DMesh3 given = Join(Pit(), Box(0.7, 0.7, 0.1, 1.3, 1.3, 3), BothSides(Square(0.3, 0.3, 1.7, 1.7, 2)));
+            SolidBooleanPipeline.CopyDifference d = SolidBooleanPipeline.CopyDifference.Find(given, given, false, () => false);
+            Assert.Equal(4, d.Parts.Sum(x => x.Triangles));
+            Assert.InRange(d.LeftOut.Sum(x => x.Volume), 1.0, 4.0);
+        }
+
         // a lid of n x k cells; diagonals: which cells have the first one
         static DMesh3 Grid(double x0, double x1, double z, int n, int k, System.Func<int, bool> first, bool down)
         {
