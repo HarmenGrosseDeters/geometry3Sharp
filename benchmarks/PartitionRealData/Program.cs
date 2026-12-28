@@ -34,19 +34,20 @@ static class PartitionRealData
         int need = kind == "overlap" ? 3 : kind == "touch" ? 2 : 1;
         var solids = new List<DMesh3>();
         var used = new List<int>();
-        int noSolid = 0, noSolidAccepted = 0, noSolidFailed = 0;
+        int noSolid = 0, noSolidClosed = 0, noSolidAccepted = 0, noSolidNamed = 0, noSolidFailed = 0, unreadable = 0;
         List<DMesh3> inputs = null;
         for (int i = 0; i < files.Length && inputs == null; ++i) {
             Stage("judge of a file");
             DMesh3 m = Load(files[i]);
-            if (m == null) continue;
+            if (m == null) { ++unreadable; continue; }
             var alone = new Judge(new[] { Copy(m) }, 100);
             if (!alone.Usable) {      // the right answer is to refuse it
                 ++noSolid;
+                if (alone.Closed) ++noSolidClosed;      // (inside out as a whole)
                 using var cancel = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
                 try {
                     var p = new ExactMeshPartition(new[] { m }) { Cancellation = cancel.Token };
-                    if (p.Compute()) ++noSolidAccepted; else if (p.Status == PartitionStatus.Cancelled) ++noSolidFailed;
+                    if (p.Compute()) { ++noSolidAccepted; if (p.InsideOutVolumes.Count > 0) ++noSolidNamed; } else if (p.Status == PartitionStatus.Cancelled) ++noSolidFailed;
                 } catch (Exception) { ++noSolidFailed; }
                 continue;
             }
@@ -56,7 +57,8 @@ static class PartitionRealData
             inputs = Build(kind, solids, random);
             if (inputs == null) { solids.RemoveAt(solids.Count - 1); used.RemoveAt(used.Count - 1); }
         }
-        row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_accepted"] = noSolidAccepted; row["no_solid_failed"] = noSolidFailed;
+        if (stages) Console.WriteLine("files " + JsonSerializer.Serialize(used));      // (before the partitions: a scene without an answer names them too)
+        row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_closed"] = noSolidClosed; row["no_solid_accepted"] = noSolidAccepted; row["no_solid_named"] = noSolidNamed; row["no_solid_failed"] = noSolidFailed; row["unreadable"] = unreadable;
         if (inputs == null) { row["verdict"] = "no scene"; return row; }
         // (the first partition of a process also compiles the code)
         for (int i = 0; i < 2; ++i) Partition(new List<DMesh3> { Box(Vector3d.Zero, Vector3d.One), Box(0.5 * Vector3d.One, 1.7 * Vector3d.One) }, PartitionMaterialRule.LowestIndexWins).Compute();
@@ -71,7 +73,8 @@ static class PartitionRealData
     static DMesh3 Load(string path)
     {
         DMesh3 m;
-        try { m = StandardMeshReader.ReadMesh(path); } catch (Exception) { return null; }
+        // (a glb holds a mesh for each material and part; ReadMesh gives the first one only)
+        try { m = path.EndsWith(".glb") ? StandardMeshReader.ReadMergedMesh(path) : StandardMeshReader.ReadMesh(path); } catch (Exception) { return null; }
         if (m == null || m.TriangleCount == 0) return null;
         if (!m.IsClosed()) new MergeCoincidentEdges(m).Apply();      // (STL: a triangle soup)
         return new DMesh3(m, true);
@@ -282,6 +285,10 @@ static class PartitionRealData
         int tris = inputs.Sum(m => m.TriangleCount);
         row["inputs"] = inputs.Count; row["tris"] = tris; row["usable"] = judge.Usable; row["crossings"] = judge.InputCrossings; row["winding"] = new[] { judge.MinWinding, judge.MaxWinding };
         row["pairs_between"] = judge.PairsBetween; row["pairs_first_two"] = judge.PairsFirstTwo; row["lines"] = judge.Lines; row["lines_lost"] = judge.LinesLost;
+        // a region that an input goes round the wrong way is not in the result: a part that is inside out, or a hollow that sticks out. (Shorter pieces: rounding)
+        int[] insideOut = Enumerable.Range(0, inputs.Count).Where(i => judge.InsideOut[i] > 1e-6).ToArray();
+        row["inside_out"] = insideOut; row["inside_out_length"] = judge.InsideOut.Max();
+        if (stages) Console.WriteLine("facts " + JsonSerializer.Serialize(new Dictionary<string, object> { ["tris"] = tris, ["usable"] = judge.Usable, ["crossings"] = judge.InputCrossings }));      // (for a scene without an answer)
         var runs = new List<Dictionary<string, object>>();
         row["runs"] = runs;
         Result regions = null; Dictionary<int, bool[]> masks = null;
@@ -303,7 +310,9 @@ static class PartitionRealData
             Result r;
             try { r = Copy(p); } catch (Exception e) { run["verdict"] = "exception"; run["why"] = "reading the result: " + e.GetType().Name; continue; }
             run["materials"] = r.Materials.Count; run["walls"] = r.Walls.Count; run["absorbed"] = p.AbsorbedCells.Count;
-            string bad = judge.Check(r);
+            run["sides_of_4"] = SidesOfFour(r);
+            string bad = Join(judge.Check(r), insideOut.All(p.InsideOutVolumes.ContainsKey) ? "" : "an input that is partly inside out is not named");
+            if (p.InsideOutVolumes.Count > 0) run["inside_out"] = p.InsideOutVolumes.OrderBy(x => x.Key).Select(x => new[] { x.Key, x.Value.Hi / Math.Pow(judge.Diagonal, 3) }).ToArray();
             if (rule == PartitionMaterialRule.ExactOccupancyMask) {
                 regions = r; masks = p.OccupancyMaskOfMaterial;
                 bad = Join(bad, judge.CheckSums(r.Volumes, (m, i) => masks[m][i], judge.Tolerance(p.AbsorbedCells.Count > 0)));
@@ -331,6 +340,22 @@ static class PartitionRealData
             if (refused > 0) row["booleans_refused"] = refused;
         }
         static string Join(string a, string b) => a == "" ? b : b == "" ? a : a + "; " + b;
+    }
+
+    // the sides at which one material has more than two walls: there it touches itself. Whether the exact result does so too is not known here
+    static int SidesOfFour(Result r)
+    {
+        var walls = new Dictionary<(int, int, int), int>();
+        for (int t = 0; t < r.Back.Length; ++t)
+            for (int k = 0; k < 3; ++k) {
+                int a = r.Walls.T[3 * t + k], b = r.Walls.T[3 * t + (k + 1) % 3];
+                foreach (int m in new[] { r.Back[t], r.Front[t] }) {
+                    if (m == 0) continue;
+                    var key = (m, Math.Min(a, b), Math.Max(a, b));
+                    walls[key] = walls.GetValueOrDefault(key) + 1;
+                }
+            }
+        return walls.Count(x => x.Value > 2);
     }
 
     // ---- planted faults ----
@@ -463,6 +488,7 @@ static class PartitionRealData
             && Has(first, 1, 8) && Has(first, 2, 7) && Has(first, 3, 8));
         var last = Partition(known, PartitionMaterialRule.HighestIndexWins);
         Check("volumes 6.875, 8, 8 and 0.125", last.Compute() && last.RoundingClean && Has(last, 1, 6.875) && Has(last, 2, 8) && Has(last, 3, 8) && Has(last, 4, 0.125));
+        Check("no side with four walls of one material", SidesOfFour(Copy(first)) == 0 && SidesOfFour(Copy(last)) == 0);
         static bool Has(ExactMeshPartition p, int m, double v) => p.ExactMaterialVolumes.TryGetValue(m, out MaterialVolumeInterval i) && i.Lo <= v && v <= i.Hi && i.Hi - i.Lo < 1e-12;
 
         var ball = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8 }.Generate().MakeDMesh();
@@ -493,6 +519,7 @@ static class PartitionRealData
                 Result r = Copy(p);
                 int more = r.Materials[1].Count - r.Walls.Count;
                 Check("a contact along an edge, size " + h + ", " + k + ": right, and split " + pinch.Check(r), ok && more > 0 && pinch.Check(r) == "");
+                Check("  the side of the contact is counted", SidesOfFour(r) > 0);
                 if (k > 0) continue;
                 Result turnedBack = r.Copy();
                 Check("another diagonal beside it is found", Flip(turnedBack.Materials[1]) && pinch.Check(turnedBack) != "");
@@ -534,6 +561,17 @@ static class PartitionRealData
         turned.ReverseOrientation();
         Check("an open input is no solid and refused", !new Judge(new[] { Copy(open) }).Usable && !Partition(new List<DMesh3> { open }, PartitionMaterialRule.LowestIndexWins).Compute());
         Check("an inside-out input is no solid", !new Judge(new[] { Copy(turned) }).Usable);
+        // a part that is inside out beside others, and a hollow that sticks out: seen by the judge and named by the partition; a hollow inside is no fault
+        foreach (var (what, at, share) in new[] { ("a part beside its solid", 5.0, 1.0), ("a hollow that sticks out", 1.5, 0.5), ("a hollow", 0.5, 0.0) }) {
+            DMesh3 mixed = Cube(0, 2), extra = Box(new Vector3d(at, 0.5, 0.5), new Vector3d(at + 1, 1.5, 1.5));
+            extra.ReverseOrientation();
+            MeshEditor.Append(mixed, extra);
+            var solids = new List<DMesh3> { Cube(1, 3), mixed };
+            var found = new Judge(solids.Select(Copy));
+            var p = Partition(solids, PartitionMaterialRule.LowestIndexWins);
+            bool named = p.Compute() && (share == 0 ? p.InsideOutVolumes.Count == 0 : p.InsideOutVolumes.Count == 1 && Math.Abs(p.InsideOutVolumes[1].Mid - share) < 1e-9);
+            Check(what + ": seen " + (share > 0) + " and named", found.InsideOut[0] == 0 && found.InsideOut[1] > 0.1 == share > 0 && named);
+        }
         return failures > 0 ? 1 : 0;
     }
 }

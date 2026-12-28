@@ -87,6 +87,9 @@ namespace g3
         /// <summary> Optional cancellation token checked between construction, cancellation, and boolean stages. </summary>
         public CancellationToken Cancellation = CancellationToken.None;
 
+        /// <summary> Optional progress receiver notified per sweep stage. </summary>
+        public IProgress<OperationProgress> Progress;
+
         /// <summary> Test seam invoked with each <see cref="ExactMeshBoolean"/> instance before <c>Compute()</c> runs. </summary>
         internal Action<ExactMeshBoolean> BooleanCreatedHook;
         /// <summary>

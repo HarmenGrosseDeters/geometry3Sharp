@@ -278,6 +278,12 @@ over the whole net10.0 suite on Windows: about 30-40 min wall time, 60-80 billed
   first everything else and, being the lighter one, the Clipper2 tests, benchmark smoke runs and net48 builds.
 - Budget: 5-8 min wall time, 10-16 billed minutes (Windows minutes count twice). The measured run is in the PR that added the job.
 
+### The whole suite on Windows by hand (owner 2026-12-21: manual test workflows)
+
+The Windows leg of a PR runs a selection, and a selection too long for one command line falls back to a small fixed set without failing.
+`windows-full.yml` runs every net10.0 test class (without Nightly) on Windows in the three shards of `linux`. It starts by hand only and sets
+no status. Its job `complete` fails when a class of the full test list is in none of the three trx files (`tools/ran_classes.py`).
+
 ## 2.16 Cost audit: net48 on pull requests, weekly coverage (owner 2026-12-03)
 
 A 30-day audit of the runner hours (owner 2026-12-03, after the mutation decision of the same day,

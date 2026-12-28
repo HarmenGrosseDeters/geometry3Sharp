@@ -105,11 +105,12 @@ namespace gs
                 Vector3d a = m.GetVertex(v.a), ab = m.GetVertex(v.b) - a, ac = m.GetVertex(v.c) - a;
                 wall.TriangleFilterF = t => t != tid;
                 for (int j = 0; j < count; ++j) {
-                    // (its centre, then a sequence that fills a square evenly, folded into the triangle)
+                    // (its centre, or for several a sequence that fills a square evenly, folded into the triangle. Not the centre there: it can lie exactly on the joint of two bodies,
+                    // where neither has the point if they are inside out)
                     double x = 1.0 / 3, y = x;
-                    if (j > 0) {
-                        x = (0.5 + 0.7548776662466927 * j) % 1;
-                        y = (0.5 + 0.5698402909980532 * j) % 1;
+                    if (count > 1) {
+                        x = (0.5 + 0.7548776662466927 * (j + 1)) % 1;
+                        y = (0.5 + 0.5698402909980532 * (j + 1)) % 1;
                         if (x + y > 1) {
                             x = 1 - x;
                             y = 1 - y;

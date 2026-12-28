@@ -10,6 +10,17 @@ namespace g3
     // material of a cell from its winding vector
     public sealed partial class ExactMeshPartition
     {
+        // the walls of the regions that an input goes round the wrong way: a piece with such a region of the input on one side only, seen from the other side
+        static void add_inside_out(List<KeptPiece>[] walls, ExactMeshArrangement.OutputTriangle ot, int[] wFront, int[] wBack)
+        {
+            for (int m = 0; m < wFront.Length; ++m) {
+                bool front = wFront[m] < 0;
+                if (front == wBack[m] < 0) continue;
+                if (walls[m] == null) walls[m] = new List<KeptPiece>();
+                walls[m].Add(new KeptPiece { Tri = front ? new Index3i(ot.A, ot.C, ot.B) : new Index3i(ot.A, ot.B, ot.C), BackMat = 1, FrontMat = 0 });
+            }
+        }
+
         void compute_back_winding(ExactMeshArrangement arr, ExactMeshArrangement.OutputTriangle ot, int[] wFront, List<int> st, int[] wBack)
         {
             int nm = wFront.Length;

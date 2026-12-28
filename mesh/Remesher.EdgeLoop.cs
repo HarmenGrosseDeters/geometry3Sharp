@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -43,6 +43,11 @@ namespace g3 {
             int new_eid = (cur_eid + nPrime) % nMaxEdgeID;
             bDone = (new_eid == 0);
             return new_eid;
+        }
+
+        internal virtual int progress_edge_count()
+        {
+            return nMaxEdgeID;
         }
 
 

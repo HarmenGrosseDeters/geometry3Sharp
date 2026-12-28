@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -6,6 +6,8 @@ namespace g3
 {
 	public partial class Reducer
 	{
+        internal StageProgressReporter activeProgress;
+
         /// <summary>
         /// Run the reduction with the current target mode (normally called by the ReduceTo... functions).
         /// Quadrics are recomputed from the current mesh on each call.
@@ -16,6 +18,9 @@ namespace g3
                 return;
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
             begin_pass();
             start_collapse_log();
             bool replayed = ReplayLog != null && can_replay();
@@ -50,6 +55,25 @@ namespace g3
             begin_ops();
 
             begin_collapse();
+            StageProgressReporter rep = activeProgress;
+            int collapseTotal = 0;
+            int collapseStart = 0;
+            bool determinateCollapse = false;
+            if (rep != null) {
+                if (ReduceMode == TargetModes.VertexCount) {
+                    collapseStart = mesh.VertexCount;
+                    collapseTotal = Math.Max(0, collapseStart - TargetCount);
+                    determinateCollapse = collapseTotal > 0;
+                } else if (ReduceMode == TargetModes.TriangleCount) {
+                    collapseStart = mesh.TriangleCount;
+                    collapseTotal = Math.Max(0, collapseStart - TargetCount);
+                    determinateCollapse = collapseTotal > 0;
+                }
+                rep.BeginStage("collapse", determinateCollapse ? collapseTotal : 0);
+                if (Cancelled())
+                    return;
+            }
+            int collapsedOps = 0;
             bowtieState = new sbyte[mesh.MaxVertexID];
             bowtieStamp = mesh.ShapeTimestamp;
             try {
@@ -99,11 +123,24 @@ namespace g3
                         if (pairTwin != null && pairTwin[vKept] >= 0)
                             UpdateNeighbours(pairTwin[vKept]);
                     }
+                    if (rep != null) {
+                        collapsedOps++;
+                        if (determinateCollapse) {
+                            int cur = ReduceMode == TargetModes.VertexCount ? mesh.VertexCount : mesh.TriangleCount;
+                            rep.ReportUnits("collapse", Math.Max(0, collapseStart - cur), collapseTotal);
+                        } else {
+                            rep.ReportIndeterminate("collapse", collapsedOps);
+                        }
+                        if (Cancelled())
+                            return;
+                    }
                 }
             }
             } finally {
                 bowtieState = null;
             }
+            if (rep != null && determinateCollapse)
+                rep.CompleteStage("collapse", collapseTotal);
             end_collapse();
             end_ops();
 
@@ -113,6 +150,9 @@ namespace g3
             Reproject();
 
             end_pass();
+            } finally {
+                activeProgress = prevProgress;
+            }
         }
 
 
@@ -193,6 +233,9 @@ namespace g3
                 return;
 
             ensure_vertex_pairs();
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
             start_collapse_log();
             init_localized_masks();
             MinEdgeLength = fMinEdgeLength;
@@ -220,6 +263,13 @@ namespace g3
 
             int N = mesh.MaxEdgeID;
             int num_last_pass = 0;
+            StageProgressReporter rep = activeProgress;
+            int totalSteps = (rep != null && nRounds > 0 && N > 0 && (long)nRounds * N <= int.MaxValue) ? nRounds * N : 0;
+            if (rep != null) {
+                rep.BeginStage("collapse", totalSteps);
+                if (Cancelled())
+                    return;
+            }
             bowtieState = new sbyte[mesh.MaxVertexID];
             bowtieStamp = mesh.ShapeTimestamp;
             try {
@@ -228,6 +278,14 @@ namespace g3
 
                 Vector3d va = Vector3d.Zero, vb = Vector3d.Zero;
                 for (int eid = 0; eid < N; ++eid) {
+                    if (rep != null) {
+                        if (totalSteps > 0)
+                            rep.ReportUnits("collapse", ri * N + eid + 1, totalSteps);
+                        else
+                            rep.ReportIndeterminate("collapse", num_last_pass);
+                        if (Cancelled())
+                            return;
+                    }
                     if (!mesh.IsEdge(eid))
                         continue;
                     if (mesh.IsBoundaryEdge(eid))
@@ -259,6 +317,8 @@ namespace g3
             } finally {
                 bowtieState = null;
             }
+            if (rep != null && totalSteps > 0)
+                rep.CompleteStage("collapse", totalSteps);
             end_collapse();
             end_ops();
 
@@ -268,6 +328,9 @@ namespace g3
             Reproject();
 
             end_pass();
+            } finally {
+                activeProgress = prevProgress;
+            }
         }
 
 
