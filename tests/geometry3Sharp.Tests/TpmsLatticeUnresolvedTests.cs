@@ -72,7 +72,7 @@ namespace geometry3Sharp.Tests
 
         public static System.Collections.Generic.IEnumerable<object[]> ResolvedCases()
         {
-            yield return new object[] { TpmsStyle.Sheet, 0.3, 16, false, false };           // wall about 1.55 cubes (auto TwoLevelSheet)
+            yield return new object[] { TpmsStyle.Sheet, 0.3, 16, false, false };           // wall about 1.55 cubes (MC accepted under fallback rule)
             yield return new object[] { TpmsStyle.Sheet, 0.1, 16, false, true };            // the thin wall with the option made for it
             yield return new object[] { TpmsStyle.SkeletalLow, 0.3, 16, false, false };
             yield return new object[] { TpmsStyle.SkeletalLow, 0.3, 16, true, false };      // enclosure filling 0.80 of the grown box: the voids stay

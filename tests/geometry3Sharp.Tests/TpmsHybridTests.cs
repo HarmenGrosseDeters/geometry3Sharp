@@ -69,7 +69,7 @@ namespace geometry3Sharp.Tests
             // Also the sliver guard must be the pure one: it uses the larger of the two GradientRatios, which is the I-WP's (pinned here, so a change of the ratios fails loudly)
             Assert.True(TpmsLattice.GradientRatio(TpmsType.IWP) >= TpmsLattice.GradientRatio(TpmsType.Gyroid));
             foreach (TpmsStyle style in new[] { TpmsStyle.Sheet, TpmsStyle.SkeletalLow, TpmsStyle.SkeletalHigh }) {
-                var pure = new TpmsLattice { Type = TpmsType.IWP, Style = style, CellSize = L, Divisions = 14, VolumeFraction = 0.35, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2)), DisableAutoTwoLevel = true };
+                var pure = new TpmsLattice { Type = TpmsType.IWP, Style = style, CellSize = L, Divisions = 14, VolumeFraction = 0.35, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2)) };
                 pure.Compute();
                 AssertOk(pure);
                 var one = new TpmsLattice { Type = TpmsType.IWP, SecondType = TpmsType.Gyroid, Blend = new TpmsBlendWeight(p => 1.0, 0), Style = style, CellSize = L, Divisions = 14, VolumeFraction = 0.35, Box = pure.Box };

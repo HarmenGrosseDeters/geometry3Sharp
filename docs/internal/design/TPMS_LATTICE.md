@@ -418,19 +418,28 @@ measured the alternative that is built here: the two sides of the wall as the tw
 - **Found on the way, not changed:** with a `DomainMesh`, the distance outside the bounds of the mesh is a lower bound (the box distance), so
   next to the bounds the cut lies up to a cube outside the mesh; marching cubes has the same (0.757 against a radius of 0.7 at 10 divisions).
 
-### 10.1 Automatic selection and loose-part reporting (#4513)
+### 10.1 Marching-cubes-first fallback and loose-part reporting (#4513)
 
-- **Automatic routing (no new public input option):** even when `TwoLevelSheet` is left at `false`, `TpmsLattice.Compute()` routes a plain
-  constant-fraction `Sheet` lattice (no `Enclosure`, no hybrid `SecondType`, no `VolumeFractionAt`) to `TwoLevelMarchingTetrahedra` whenever
-  the estimated wall thickness falls below 2 grid cubes: `(WallThickness / CellSize) * Divisions < 2.0` when `WallThickness > 0`, or
+- **Fallback rule (no new public input option):** even when `TwoLevelSheet` is left at `false`, a plain constant-fraction `Sheet` lattice
+  (no `Enclosure`, no hybrid `SecondType`, no `VolumeFractionAt`) whose estimated wall thickness falls below `AutoTwoLevelMinWallCubes` (`2.0`)
+  grid cubes — `(WallThickness / CellSize) * Divisions < 2.0` when `WallThickness > 0`, or
   `(fraction / AreaRatio(Type)) * (minPeriod / CellSize) * Divisions < 2.0` otherwise (with `minPeriod = Math.Min(CellSize, MinLocalCellSize)`
-  for a `PhaseMap` or `Grade`). For the default Gyroid sheet (`AreaRatio = 3.094512`, `VolumeFraction = 0.3`, `Divisions = 16`), the wall is
-  1.55 cubes thick, so default calls now use `TwoLevelMarchingTetrahedra` instead of marching cubes.
+  for a `PhaseMap` or `Grade`) — runs marching cubes first. Its result is kept bit for bit when all three hold:
+  1. `Status == TpmsStatus.Ok`,
+  2. `SolidBodyCount <= domainBodies` (positive-volume shells counted via `CountSolidBodies`; `domainBodies` is `Math.Max(1, CountSolidBodies(local))` for `DomainMesh`, or `1` for a box), and
+  3. `Math.Abs(RealizedVolumeFraction - fraction) <= AutoTwoLevelMaxVolumeErrorRatio * fraction` (`AutoTwoLevelMaxVolumeErrorRatio = 0.05`).
+- **Fallback comparison (`TwoLevelIsBetter`):** when any condition fails, `TwoLevelMarchingTetrahedra` also runs (sharing the sticky `CancelF`
+  wrapper so cancellation stops the call immediately). The better outcome is kept in strict order: first `Status == Ok`, then fewer
+  `LoosePartCount`, then smaller `Math.Abs(RealizedVolumeFraction - fraction)`. On broken walls both methods run, so wall-clock time is the
+  sum of marching cubes plus `TwoLevelMarchingTetrahedra`; sound marching-cubes results (such as the site model showcase plinth core) are
+  unchanged bit for bit and pay no second pass.
 - **Additive output fields:** `ComponentCount` (edge-connected closed triangle shells via `MeshConnectedComponents.FindConnectedT`, including interior cavities),
-  `LoosePartCount` (separate solid bodies beyond the main one: edge-connected shells with positive signed volume minus one, ignoring interior cavities while counting separate bodies of a disconnected `DomainMesh`), and `TwoLevelSheetUsed` (`true` when the two-level path ran, explicitly or automatically).
+  `LoosePartCount` (separate solid bodies beyond the main one: edge-connected shells with positive signed volume minus one, ignoring interior cavities while counting separate bodies of a disconnected `DomainMesh`), and `TwoLevelSheetUsed` (`true` when the returned mesh came from the two-level path, explicitly or via fallback).
   All three reset to `0` / `false` at the start of `Compute()` and stay `0` unless `Status == TpmsStatus.Ok`. Because `TwoLevelSheet` has no refusal ratio, callers should check both `RealizedVolumeFraction` and `LoosePartCount` before printing.
 - **Internal test hook:** `internal bool DisableAutoTwoLevel;` keeps the raw marching-cubes path reachable for tests that verify the
   `NotResolved` refusal guard or compare marching cubes against `TwoLevelMarchingTetrahedra`.
-- **Default-change approval:** the 100-model comparison (86 valid closed domains, `CellSize = diag / 6`, `Divisions = 16`, `VolumeFraction = 0.3`)
-  is recorded on issue #4513; changing the default behavior awaits owner sign-off.
+- **Note on non-`Ok` check:** every non-`Ok` exit from `RunContourPass` leaves `RealizedVolumeFraction` at `0` (`ContouringFailed`,
+  `NotClean`, `SelfIntersecting`, empty `NotResolved`) or below `0.5 * fraction` (`NotResolved` with mesh), so removing the explicit
+  `Status == TpmsStatus.Ok` clause from `mcAccepted` alone is algebraically shadowed by the 5 % volume check; `TwoLevelIsBetter` checks
+  `Ok` explicitly so a `NotResolved` MC result never beats an `Ok` two-level result.
 

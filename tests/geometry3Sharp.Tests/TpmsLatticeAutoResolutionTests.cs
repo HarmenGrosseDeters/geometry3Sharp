@@ -8,9 +8,9 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Tests for automatic <see cref="TwoLevelMarchingTetrahedra"/> selection on thin plain constant-fraction Sheet lattices
-    /// and the <see cref="TpmsLattice.ComponentCount"/>, <see cref="TpmsLattice.LoosePartCount"/>, and
-    /// <see cref="TpmsLattice.TwoLevelSheetUsed"/> outputs (issue #4513).
+    /// Tests for the marching-cubes-first <see cref="TwoLevelMarchingTetrahedra"/> fallback on thin plain
+    /// constant-fraction Sheet lattices and the <see cref="TpmsLattice.ComponentCount"/>,
+    /// <see cref="TpmsLattice.LoosePartCount"/>, and <see cref="TpmsLattice.TwoLevelSheetUsed"/> outputs (issue #4513).
     /// </summary>
     public class TpmsLatticeAutoResolutionTests
     {
@@ -47,8 +47,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DefaultGyroidSheet_UsesTwoLevelAutomatically_OnBoxAndSphere()
+        public void DefaultGyroidSheet_KeepsMarchingCubesWhenHealthy_FallsBackOnBrokenSphere()
         {
+            // Healthy box (wall ~1.55 cubes < 2.0, MC Ok, lp = 0, vf = 0.2900 within 5% of 0.30):
+            // keeps marching cubes bit for bit (kills Mutant 1: rule always on).
             var box = new TpmsLattice {
                 Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.3,
                 Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2))
@@ -57,10 +59,22 @@ namespace geometry3Sharp.Tests
             box.Compute();
             AssertCleanOk(box);
             Assert.False(box.TwoLevelSheet);
-            Assert.True(box.TwoLevelSheetUsed);
-            Assert.InRange(box.RealizedVolumeFraction, 0.27, 0.34);
+            Assert.False(box.TwoLevelSheetUsed);
+            Assert.Equal(0, box.LoosePartCount);
+            Assert.InRange(box.RealizedVolumeFraction, 0.285, 0.315);
             AssertComponentsMatch(box);
 
+            var boxMc = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.3,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2)),
+                DisableAutoTwoLevel = true
+            };
+            boxMc.Compute();
+            AssertCleanOk(boxMc);
+            Assert.Equal("", Invariance.Difference(boxMc.Mesh, box.Mesh));
+
+            // Broken sphere (MC Ok, vf = 0.2958, but lp = 30 > 0):
+            // falls back to TwoLevelMarchingTetrahedra (kills Mutant 2: rule always off).
             DMesh3 sphere = MakeSphere(Vector3d.Zero, 1.5, 12);
             var onSphere = new TpmsLattice {
                 DomainMesh = sphere, CellSize = sphere.GetBounds().DiagonalLength / 6.0
@@ -92,6 +106,105 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void NotResolvedMarchingCubes_SelectsOkTwoLevelEvenWithLooseParts()
+        {
+            // Gyroid (Div=8, VF=0.30, [0,1]^3): MC is NotResolved (vf=0.1274, lp=0),
+            // TwoLevel is Ok (vf=0.3236, lp=1). Kills Mutant 3b (accepted check removed from fallback + selection).
+            var mc = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), DisableAutoTwoLevel = true
+            };
+            mc.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, mc.Status);
+
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
+            };
+            t.Compute();
+            AssertCleanOk(t);
+            Assert.True(t.TwoLevelSheetUsed);
+            Assert.Equal(1, t.LoosePartCount);
+            AssertComponentsMatch(t);
+        }
+
+        [Fact]
+        public void LoosePartsCondition_TriggersFallbackWhenVolumeWithinFivePercent()
+        {
+            // SchwarzP (Div=18, VF=0.18, [0,2]^3): MC is Ok with vf=0.1722 (err=4.33% <= 5%), lp=64.
+            // Kills Mutant 4 (loose-parts condition removed from MC acceptance).
+            var mc = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 18, VolumeFraction = 0.18,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2)), DisableAutoTwoLevel = true
+            };
+            mc.Compute();
+            AssertCleanOk(mc);
+            Assert.True(Math.Abs(mc.RealizedVolumeFraction - 0.18) <= 0.05 * 0.18);
+            Assert.True(mc.LoosePartCount > 0);
+
+            var t = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 18, VolumeFraction = 0.18,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2))
+            };
+            t.Compute();
+            AssertCleanOk(t);
+            Assert.True(t.TwoLevelSheetUsed);
+            Assert.Equal(0, t.LoosePartCount);
+            AssertComponentsMatch(t);
+        }
+
+        [Fact]
+        public void VolumeErrorCondition_TriggersFallbackWhenNoLooseParts()
+        {
+            // SchwarzP (Div=10, VF=0.35, [0,1]^3): MC is Ok with lp=0, vf=0.3187 (err=8.94% > 5%);
+            // TwoLevel is Ok with lp=0, vf=0.3604 (err=2.97%).
+            // Kills Mutant 5 (5% volume condition removed from MC acceptance).
+            var mc = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 10, VolumeFraction = 0.35,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), DisableAutoTwoLevel = true
+            };
+            mc.Compute();
+            AssertCleanOk(mc);
+            Assert.Equal(0, mc.LoosePartCount);
+            Assert.True(Math.Abs(mc.RealizedVolumeFraction - 0.35) > 0.05 * 0.35);
+
+            var t = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 10, VolumeFraction = 0.35,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
+            };
+            t.Compute();
+            AssertCleanOk(t);
+            Assert.True(t.TwoLevelSheetUsed);
+            Assert.Equal(0, t.LoosePartCount);
+            Assert.True(Math.Abs(t.RealizedVolumeFraction - 0.35) < 0.015);
+            AssertComponentsMatch(t);
+        }
+
+        [Fact]
+        public void FallbackKeepsMarchingCubes_WhenTwoLevelIsNotBetter()
+        {
+            // Gyroid (Div=12, VF=0.25, [0,1]^3): MC is Ok with lp=0 and err > 5% (triggers fallback),
+            // but TwoLevel does not improve on MC, so MC is kept bit for bit.
+            var mc = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), DisableAutoTwoLevel = true
+            };
+            mc.Compute();
+            AssertCleanOk(mc);
+            Assert.Equal(0, mc.LoosePartCount);
+            Assert.True(Math.Abs(mc.RealizedVolumeFraction - 0.25) > 0.05 * 0.25);
+
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
+            };
+            t.Compute();
+            AssertCleanOk(t);
+            Assert.False(t.TwoLevelSheetUsed);
+            Assert.Equal("", Invariance.Difference(mc.Mesh, t.Mesh));
+        }
+
+        [Fact]
         public void WallThicknessHalfCube_RoutesToTwoLevel()
         {
             var t = new TpmsLattice {
@@ -106,29 +219,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ThresholdEdge_BelowTwoCubesUsesTwoLevel_AboveTwoCubesStaysMarchingCubes()
+        public void ThresholdEdge_BelowTwoCubesFallsBack_AboveTwoCubesStaysMarchingCubes()
         {
-            // wallInCubes = 1.95 -> auto TwoLevelMarchingTetrahedra
+            // Neovius on [0,1]^3: both 1.95 and 2.05 cubes have lp = 0 and > 5% volume error on MC.
+            // wallInCubes = 1.95 -> eligible, falls back to TwoLevelMarchingTetrahedra.
             var thin = new TpmsLattice {
-                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
-                WallThickness = 1.95 / 16.0, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1))
+                Type = TpmsType.Neovius, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
+                WallThickness = 1.95 / 16.0, Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
             };
             thin.Compute();
             AssertCleanOk(thin);
             Assert.True(thin.TwoLevelSheetUsed);
 
-            // wallInCubes = 2.05 -> stays on MarchingCubes, bit-identical to DisableAutoTwoLevel = true
+            // wallInCubes = 2.05 -> ineligible, stays on MarchingCubes bit-identical to DisableAutoTwoLevel = true.
             var thick = new TpmsLattice {
-                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
-                WallThickness = 2.05 / 16.0, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1))
+                Type = TpmsType.Neovius, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
+                WallThickness = 2.05 / 16.0, Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
             };
             thick.Compute();
             AssertCleanOk(thick);
             Assert.False(thick.TwoLevelSheetUsed);
 
             var forcedMc = new TpmsLattice {
-                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
-                WallThickness = 2.05 / 16.0, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1)),
+                Type = TpmsType.Neovius, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
+                WallThickness = 2.05 / 16.0, Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One),
                 DisableAutoTwoLevel = true
             };
             forcedMc.Compute();
@@ -198,7 +312,8 @@ namespace geometry3Sharp.Tests
         public void GradedPeriod_UsesMinLocalCellSize_ToTriggerTwoLevel()
         {
             // At CellSize = 1.0, Divisions = 16, VF = 0.42: nominal wallInCubes ~= 2.17 (>= 2.0).
-            // With LinearGrade compressing the local period to 0.7 near z = 0, local wallInCubes ~= 1.52 (< 2.0).
+            // With LinearGrade compressing the local period to 0.7 near z = 0, local wallInCubes ~= 1.52 (< 2.0),
+            // and MC has > 5% volume error, so fallback selects TwoLevelMarchingTetrahedra.
             var graded = new TpmsLattice {
                 Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.42,
                 Box = new AxisAlignedBox3d(new Vector3d(-0.5, -0.5, 0), new Vector3d(0.5, 0.5, 1.0)),
@@ -217,6 +332,26 @@ namespace geometry3Sharp.Tests
             DMesh3 second = MakeSphere(new Vector3d(2.0, 0, 0), 1.0, 8);
             MeshEditor.Append(twoSpheres, second);
 
+            // Healthy 2-body domain (VF = 0.35): MC has 2 solid bodies <= 2 domain bodies and err ~3.0% <= 5% -> stays on MC bit-identically.
+            var healthy = new TpmsLattice {
+                DomainMesh = twoSpheres, Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
+                CellSize = 1.0, Divisions = 16, VolumeFraction = 0.35
+            };
+            healthy.Compute();
+            AssertCleanOk(healthy);
+            Assert.False(healthy.TwoLevelSheetUsed);
+            Assert.Equal(2, healthy.ComponentCount);
+            Assert.Equal(1, healthy.LoosePartCount);
+            AssertComponentsMatch(healthy);
+
+            var healthyMc = new TpmsLattice {
+                DomainMesh = twoSpheres, Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
+                CellSize = 1.0, Divisions = 16, VolumeFraction = 0.35, DisableAutoTwoLevel = true
+            };
+            healthyMc.Compute();
+            Assert.Equal("", Invariance.Difference(healthyMc.Mesh, healthy.Mesh));
+
+            // Broken 2-body domain (VF = 0.30): MC has lp = 13 -> falls back to TwoLevel (lp = 1).
             var t = new TpmsLattice {
                 DomainMesh = twoSpheres, Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
                 CellSize = 1.0, Divisions = 16, VolumeFraction = 0.3
@@ -229,7 +364,7 @@ namespace geometry3Sharp.Tests
             mcc.FindConnectedT();
             Assert.True(mcc.Count >= 2, "expected at least two components from disjoint spheres, got " + mcc.Count);
             AssertComponentsMatch(t);
-            Assert.True(t.LoosePartCount >= 1, "expected at least one loose solid body from disjoint spheres, got " + t.LoosePartCount);
+            Assert.Equal(1, t.LoosePartCount);
 
             // Reuse on an invalid input must reset ComponentCount, LoosePartCount, and TwoLevelSheetUsed
             t.Divisions = 1;
@@ -253,11 +388,12 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AutoTwoLevel_IsInvariantUnderSimilarities_Reusable_AndDeterministic()
         {
+            // SchwarzP (Div=10, VF=0.35) triggers fallback via the >5% volume check across all similarity frames.
             TpmsLattice reference = null;
             foreach (Similarity s in Similarity.All()) {
                 var t = new TpmsLattice {
-                    Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, VolumeFraction = 0.3,
-                    CellSize = s.Scale, Divisions = 16,
+                    Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, VolumeFraction = 0.35,
+                    CellSize = s.Scale, Divisions = 10,
                     Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1) * s.Scale),
                     Origin = s.Apply(Vector3d.Zero), Rotation = s.Rotation
                 };
@@ -294,6 +430,7 @@ namespace geometry3Sharp.Tests
             };
             neovius.Compute();
             AssertCleanOk(neovius);
+            Assert.False(neovius.TwoLevelSheetUsed);
             Assert.Equal(28, neovius.ComponentCount);   // 1 positive solid + 27 interior cavity shells
             Assert.Equal(0, neovius.LoosePartCount);
             AssertComponentsMatch(neovius);
@@ -304,6 +441,7 @@ namespace geometry3Sharp.Tests
             };
             lidinoid.Compute();
             AssertCleanOk(lidinoid);
+            Assert.True(lidinoid.TwoLevelSheetUsed);
             Assert.Equal(94, lidinoid.ComponentCount);  // 3 positive solids + 91 interior cavity shells
             Assert.Equal(2, lidinoid.LoosePartCount);
             AssertComponentsMatch(lidinoid);
