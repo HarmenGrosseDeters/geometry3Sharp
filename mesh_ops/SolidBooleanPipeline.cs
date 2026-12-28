@@ -213,8 +213,6 @@ namespace gs
     {
         /// <summary> the index of the sheet in Inputs </summary>
         public int Input;
-        /// <summary> true: the caller stated the sheet in InputRoles; false: the pipeline routed the open tool to the sheet role by itself </summary>
-        public bool Stated;
         /// <summary> the helper's status: Success (the strip was built, or nothing was to add: see Applied) or its refusal </summary>
         public MeshSheetExtension.ExtensionStatus Status;
         /// <summary> the helper's witness where it refused, else empty </summary>
@@ -1046,21 +1044,13 @@ namespace gs
             /// <summary> no extension: the run is the run without this option, bit for bit (the default) </summary>
             Off = 0,
             /// <summary> only a sheet the caller stated in InputRoles (the caller's word that the tool is a cutting surface) </summary>
-            StatedSheets = 1,
-            /// <summary>
-            /// also an open tool that the pipeline routed to the sheet role by itself (no entry in InputRoles). Such a tool may be a closed body that lost a face near
-            /// the surface, which shape cannot tell from a sheet, and it is then continued and cut as an open surface, with Success, instead of being repaired by InputRepair
-            /// (eg a box tool [3,7]^2 x [2,9.95] without its lid in the cube [0,10]^3: AutoRepair without the option gives a closed cavity of volume 872.8; with this mode the
-            /// walls are continued to the surface and the cut is an open pocket of volume 872.0, a clean Solid, and nothing in Status or ResultKind says so). The only signals are
-            /// Report.SheetExtensions: Stated == false and AddedArea. Use StatedSheets where a tool may be such a body
-            /// </summary>
-            AlsoAutoRoutedTools = 2
+            StatedSheets = 1
         }
 
         /// <summary>
         /// Experimental, as <see cref="MeshSheetExtension"/>. Default Off (nothing changes, nothing extra is computed: bit for bit the run without this option). A sheet meant as a through cut can end a
         /// little short of the workpiece's surface (by about 0.1 % to 1 % of its size): the sheet role then refuses it with RimInsideWorkpiece. With
-        /// StatedSheets (or AlsoAutoRoutedTools) the pipeline continues the rim of the refused sheet straight up to the first input's surface with
+        /// StatedSheets the pipeline continues the rim of the refused sheet straight up to the first input's surface with
         /// <see cref="MeshSheetExtension"/> (limit: 5 % of the sheet's bounding box diagonal, the helper's default; its refusals are respected, among them a strip
         /// that meets another tool, CutNotClean and GapBelowResolution) and cuts again. The order of a run: the direct sheet cut, the grid retry
         /// (AutomaticSteps; it answers a rim that is meant to lie in a face, exactly and without a convention), then the extension, then the fallback

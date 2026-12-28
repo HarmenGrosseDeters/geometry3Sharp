@@ -315,7 +315,7 @@ g3cli convert part.obj part.stl --binary=false
 
 ## `solid_boolean` & `solid_boolean_diagnose`
 
-Wraps `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline.cs`) with exact classification, `SafeRounding`, optional verification (`none`, `no_invented_surface`, `rounding_volume`, `exact_quantities`, `topology_preservation`, `input_intent_guard`, `standard`, or comma-separated combinations), optional `BatchUnion` (`off`, `auto`, `force_batched`), optional `SheetExtension` (`off`, `stated_sheets`, `also_auto_routed_tools`), optional reduction, and strongly-typed `remediations[]` on every refusal or actionable warning.
+Wraps `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline.cs`) with exact classification, `SafeRounding`, optional verification (`none`, `no_invented_surface`, `rounding_volume`, `exact_quantities`, `topology_preservation`, `input_intent_guard`, `standard`, or comma-separated combinations), optional `BatchUnion` (`off`, `auto`, `force_batched`), optional `SheetExtension` (`off`, `stated_sheets`), optional reduction, and strongly-typed `remediations[]` on every refusal or actionable warning.
 
 ```bash
 # Fast read-only O(V+T) pre-flight check (no boolean, no output file)
