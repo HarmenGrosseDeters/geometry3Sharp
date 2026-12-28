@@ -8,7 +8,7 @@ namespace gs
     public partial class MeshRobustRepair
     {
         // the vertices the last Apply() moved apart, in its working frame: where each went -> where it was
-        readonly Dictionary<Vector3d, Vector3d> movedApart = new Dictionary<Vector3d, Vector3d>();
+        Dictionary<Vector3d, Vector3d> movedApart = new Dictionary<Vector3d, Vector3d>();
 
         /// <summary>
         /// After Apply(): moves the vertices of Mesh that the repair moved apart, and that nothing moved since, back to the point where their sheets touch. The mesh is closed as before, but it touches

@@ -178,6 +178,11 @@ namespace ParallelReadingsTrial
             }
             int inTris = mesh.TriangleCount;
             int inVerts = mesh.VertexCount;
+            if (inTris > maxTris)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(new { parse_ok = true, in_verts = inVerts, in_tris = inTris, skipped_large = true }));
+                return 0;
+            }
             var repair = new MeshRobustRepair(mesh);
             FParReadings.SetValue(repair, parallel);
             FParMaxTris.SetValue(repair, maxTris);
@@ -203,7 +208,7 @@ namespace ParallelReadingsTrial
             }
             catch (Exception ex)
             {
-                error = ex.GetType().Name + ": " + ex.Message;
+                error = ex.ToString();
             }
             finally
             {

@@ -17,6 +17,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -60,6 +61,50 @@ def key_fields(r):
     )
 
 
+def build_summary(args, selected, skipped, next_idx, complete):
+    total_ser = sum(x["ser_ms"] for x in selected)
+    total_par = sum(x["par_ms"] for x in selected)
+    total_ser0 = sum(x["ser_runs_ms"][0] for x in selected if len(x["ser_runs_ms"]) >= 2)
+    total_ser1 = sum(x["ser_runs_ms"][1] for x in selected if len(x["ser_runs_ms"]) >= 2)
+    ctrl_delta_pct = (total_ser1 - total_ser0) / total_ser0 * 100.0 if total_ser0 > 0 else 0.0
+    delta_pct = (total_par - total_ser) / total_ser * 100.0 if total_ser > 0 else 0.0
+    slower = [x for x in selected if x["par_ms"] > x["ser_ms"]]
+    ratios_pk = [x["par_peak_mb"] / x["ser_peak_mb"] for x in selected if x["ser_peak_mb"] > 0]
+    total_mismatch = sum(len(x["mismatches"]) for x in selected)
+    return {
+        "seed": args.seed,
+        "target": args.target,
+        "complete": complete,
+        "next_idx": next_idx,
+        "found": len(selected),
+        "skipped": skipped,
+        "total_ser_ms": round(total_ser, 1),
+        "total_par_ms": round(total_par, 1),
+        "total_delta_pct": round(delta_pct, 2),
+        "control_ser0_ms": round(total_ser0, 1),
+        "control_ser1_ms": round(total_ser1, 1),
+        "control_delta_pct": round(ctrl_delta_pct, 2),
+        "median_speedup_pct": round(statistics.median((x["par_ms"] - x["ser_ms"]) / x["ser_ms"] * 100.0 for x in selected), 2) if selected else 0.0,
+        "median_peak_ratio": round(statistics.median(ratios_pk), 3) if ratios_pk else 0.0,
+        "max_peak_ratio": round(max(ratios_pk), 3) if ratios_pk else 0.0,
+        "max_par_peak_mb": round(max(x["par_peak_mb"] for x in selected), 2) if selected else 0.0,
+        "launched_count": sum(1 for x in selected if x["par_launched"]),
+        "cancelled_count": sum(1 for x in selected if x["par_cancelled"]),
+        "slower_count": len(slower),
+        "mismatch_count": total_mismatch,
+        "models": selected,
+    }
+
+
+def save_checkpoint(path, summary):
+    if not path:
+        return
+    tmp_path = path + ".tmp"
+    with open(tmp_path, "w") as w:
+        json.dump(summary, w, indent=2)
+    os.replace(tmp_path, path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=20261228)
@@ -70,11 +115,13 @@ def main():
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--out", default="")
     ap.add_argument("--parity-count", type=int, default=10)
+    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--time-budget-s", type=float, default=0.0)
     args = ap.parse_args()
 
     # 1. Canary
     cproc = subprocess.run(["dotnet", DLL, "canary"], capture_output=True, text=True, timeout=60)
-    print(cproc.stdout.strip())
+    print(cproc.stdout.strip(), flush=True)
     if cproc.returncode != 0:
         print(cproc.stderr.strip(), file=sys.stderr)
         sys.exit(1)
@@ -85,14 +132,32 @@ def main():
     rng = random.Random(args.seed)
     rng.shuffle(rows)
 
-    tmp = tempfile.mkdtemp(prefix="g7_4467_")
     selected = []
     skipped = {"download_fail": 0, "parse_fail": 0, "too_large": 0, "single_reading": 0, "second_skipped": 0, "timeout_or_error": 0}
+    start_idx = 0
+    if args.resume and args.out and os.path.exists(args.out):
+        with open(args.out) as f:
+            state = json.load(f)
+        selected = state.get("models", [])
+        skipped = state.get("skipped", skipped)
+        start_idx = state.get("next_idx", 0)
+        print(f"Resuming from idx={start_idx}, found={len(selected)}/{args.target}", flush=True)
+
+    t_start = time.monotonic()
+    tmp = tempfile.mkdtemp(prefix="g7_4467_")
+    next_idx = start_idx
+    complete = False
     try:
-        print(f"Scanning shuffled web_random_order.csv (seed={args.seed}, total={len(rows)}) for first {args.target} files read twice...")
-        for idx, row in enumerate(rows[:args.max_scan]):
+        print(f"Scanning shuffled web_random_order.csv (seed={args.seed}, total={len(rows)}, start={start_idx}) for first {args.target} files read twice...", flush=True)
+        for idx in range(start_idx, min(args.max_scan, len(rows))):
             if len(selected) >= args.target:
+                complete = True
                 break
+            if args.time_budget_s > 0 and (time.monotonic() - t_start) >= args.time_budget_s:
+                print(f"Time budget {args.time_budget_s:.0f}s reached at idx={idx}, found={len(selected)}/{args.target}", flush=True)
+                break
+            row = rows[idx]
+            next_idx = idx + 1
             fid = row["file_id"]
             dst = os.path.join(tmp, f"{fid}.glb")
             try:
@@ -113,6 +178,7 @@ def main():
                 continue
             if r_ser.get("timed_out") or r_ser.get("error"):
                 skipped["timeout_or_error"] += 1
+                print(f"    skip {fid}: timeout/error ({r_ser.get('ms', 0):.0f}ms) {(r_ser.get('error') or '')[:80]}", flush=True)
                 os.remove(dst)
                 continue
             if not r_ser.get("full_ran"):
@@ -121,6 +187,9 @@ def main():
                 else:
                     skipped["single_reading"] += 1
                 os.remove(dst)
+                if next_idx % 10 == 0:
+                    print(f"...scanned {next_idx}, found {len(selected)}/{args.target}, skipped={skipped}", flush=True)
+                    save_checkpoint(args.out, build_summary(args, selected, skipped, next_idx, False))
                 continue
             # Keep! Measure interleaved rounds + parity on first parity_count
             print(f"[{len(selected)+1:2d}/{args.target}] KEEP {fid} tris={r_ser['in_tris']} ser4={r_ser['ms']:.1f}ms used_full={r_ser['used_full']} kept={r_ser['resolves_kept']}/{r_ser['resolves_asked']} (scanned {idx+1})", flush=True)
@@ -147,13 +216,16 @@ def main():
             base_key = key_fields(r_ser)
             mismatches = []
             for label, rr in [("ser4", x) for x in ser_runs] + [("par4", x) for x in par_runs] + list(parity.items()):
-                if key_fields(rr) != base_key:
-                    mismatches.append((label, key_fields(rr)))
+                if key_fields(rr) != base_key or rr.get("error"):
+                    mismatches.append((label, key_fields(rr), (rr.get("error") or "")[:300]))
 
             ser_ms = statistics.median(x["ms"] for x in ser_runs)
             par_ms = statistics.median(x["ms"] for x in par_runs)
-            ser_pk = max(x["peak_mb"] for x in ser_runs)
-            par_pk = max(x["peak_mb"] for x in par_runs)
+            ser_pks = [x.get("peak_mb", 0.0) for x in ser_runs]
+            par_pks = [x.get("peak_mb", 0.0) for x in par_runs]
+            ser_pk = max(ser_pks) if ser_pks else 0.0
+            par_pk = max(par_pks) if par_pks else 0.0
+            print(f"    -> DONE {fid}: ser={ser_ms:.1f}ms par={par_ms:.1f}ms serPk={ser_pk:.1f}MB parPk={par_pk:.1f}MB launched={all(x.get('par_launched') for x in par_runs)} cancel={any(x.get('par_cancelled') for x in par_runs)} mismatches={len(mismatches)}", flush=True)
             selected.append({
                 "id": fid,
                 "in_tris": r_ser["in_tris"],
@@ -163,8 +235,11 @@ def main():
                 "par_runs_ms": [round(x["ms"], 2) for x in par_runs],
                 "ser_peak_mb": round(ser_pk, 2),
                 "par_peak_mb": round(par_pk, 2),
+                "ser_peak_runs_mb": [round(p, 2) for p in ser_pks],
+                "par_peak_runs_mb": [round(p, 2) for p in par_pks],
                 "used_full": r_ser["used_full"],
                 "par_launched": all(x.get("par_launched") for x in par_runs),
+                "par_cancelled": any(x.get("par_cancelled") for x in par_runs),
                 "ser_resolves_asked": r_ser["resolves_asked"],
                 "ser_resolves_kept": r_ser["resolves_kept"],
                 "ser_roundings_kept": r_ser["roundings_kept"],
@@ -173,35 +248,14 @@ def main():
                 "mismatches": mismatches,
                 "parity_checked": len(parity) > 0,
             })
+            save_checkpoint(args.out, build_summary(args, selected, skipped, next_idx, len(selected) >= args.target))
 
-        total_ser = sum(x["ser_ms"] for x in selected)
-        total_par = sum(x["par_ms"] for x in selected)
-        delta_pct = (total_par - total_ser) / total_ser * 100.0 if total_ser > 0 else 0.0
-        slower = [x for x in selected if x["par_ms"] > x["ser_ms"]]
-        ratios_pk = [x["par_peak_mb"] / x["ser_peak_mb"] for x in selected if x["ser_peak_mb"] > 0]
-        total_mismatch = sum(len(x["mismatches"]) for x in selected)
-
-        summary = {
-            "seed": args.seed,
-            "target": args.target,
-            "found": len(selected),
-            "skipped": skipped,
-            "total_ser_ms": round(total_ser, 1),
-            "total_par_ms": round(total_par, 1),
-            "total_delta_pct": round(delta_pct, 2),
-            "median_speedup_pct": round(statistics.median((x["par_ms"] - x["ser_ms"]) / x["ser_ms"] * 100.0 for x in selected), 2) if selected else 0.0,
-            "median_peak_ratio": round(statistics.median(ratios_pk), 3) if ratios_pk else 0.0,
-            "max_peak_ratio": round(max(ratios_pk), 3) if ratios_pk else 0.0,
-            "max_par_peak_mb": round(max(x["par_peak_mb"] for x in selected), 2) if selected else 0.0,
-            "slower_count": len(slower),
-            "mismatch_count": total_mismatch,
-            "models": selected,
-        }
-        print("\n=== SUMMARY ===")
-        print(json.dumps({k: v for k, v in summary.items() if k != "models"}, indent=2))
-        if args.out:
-            with open(args.out, "w") as w:
-                json.dump(summary, w, indent=2)
+        if len(selected) >= args.target or next_idx >= min(args.max_scan, len(rows)):
+            complete = True
+        summary = build_summary(args, selected, skipped, next_idx, complete)
+        save_checkpoint(args.out, summary)
+        print("\n=== SUMMARY ===" if complete else "\n=== PAUSED ===", flush=True)
+        print(json.dumps({k: v for k, v in summary.items() if k != "models"}, indent=2), flush=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

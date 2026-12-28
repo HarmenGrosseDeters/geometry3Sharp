@@ -1361,6 +1361,7 @@ namespace gs
                 c.givenWelded = null;
                 c.givenStamp = 0;
                 c.readings = null;
+                c.movedApart = new Dictionary<Vector3d, Vector3d>();
                 c.resolves = DisableApplyCacheOnThisThread ? null : new MeshRobustRepairResolves() { KeepsPutBack = c.KeepExactOnLoss };
             }
             return c;
@@ -1522,6 +1523,9 @@ namespace gs
                         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(workerEx).Throw();
                     c = cPar;
                     again = againPar;
+                    foreach (var kv in c.movedApart)
+                        remember_contact(kv.Value, kv.Key);
+                    c.movedApart = movedApart;
                 } else {
                     c = prepare_full_reading(given, inward, isolated: false);
                     again = c.apply_one_reading();

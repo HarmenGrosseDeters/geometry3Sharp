@@ -14,3 +14,6 @@ Trial harness for **#4467**: measures running the plain and full orientation rea
 dotnet build benchmarks/ParallelReadingsTrial/ParallelReadingsTrial.csproj -c Release
 python3 -u benchmarks/ParallelReadingsTrial/run_trial.py --seed 20261228 --target 30 --max-scan 2000 --max-tris 150000 --timeout-s 60 --rounds 3 --parity-count 10 --out results.json
 ```
+
+For chunked runs, pass `--time-budget-s <seconds>` and `--resume` with the same `--out` file.
+
