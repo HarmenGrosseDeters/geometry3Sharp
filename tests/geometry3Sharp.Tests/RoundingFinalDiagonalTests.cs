@@ -281,5 +281,41 @@ namespace geometry3Sharp.Tests
             Assert.True(ok, repair.NotCleanReason);
             Assert.Equal(0, repair.RemainingDegenerate);
         }
+
+        [Fact]
+        public void DiagonalGrowthDuringRepair_RaisesTheThresholdOfEveryPart()
+        {
+            // two cubes side by side; the box of both grows, and only the second cube has a sliver just above 1e-12 * diag^2
+            var mesh = MakeDiagonalGrowthCube(out int[] sliverA, out int[] fixedA, out int[] bumpA, 3e-11);
+            var second = MakeDiagonalGrowthCube(out int[] sliverB, out int[] fixedB, out int[] bumpB, 1.1e-11 * (1 + 2e-6));
+            foreach (int v in second.VertexIndices())
+                second.SetVertex(v, second.GetVertex(v) + new Vector3d(2, 0, 0));
+            new MeshEditor(mesh).AppendMesh(second, out int[] map);
+            sliverB = Array.ConvertAll(sliverB, v => map[v]);
+            bumpB = Array.ConvertAll(bumpB, v => map[v]);
+            var fixSet = new HashSet<int>(fixedA);
+            fixSet.UnionWith(sliverA);
+            fixSet.UnionWith(sliverB);
+            foreach (int v in fixedB)
+                fixSet.Add(map[v]);
+            Func<int, int, bool> lockA = TriEdgeLock(bumpA, sliverA), lockB = TriEdgeLock(bumpB, sliverB);
+            double initDiag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+            double area = MathUtil.Area(mesh.GetVertex(sliverB[0]), mesh.GetVertex(sliverB[1]), mesh.GetVertex(sliverB[2]));
+            Assert.True(area >= 1e-12 * initDiag * initDiag);
+
+            var repair = new MeshRoundingRepair(mesh) {
+                FixedVertexF = v => fixSet.Contains(v),
+                FixedHard = true,
+                LockedEdgeF = (a, b) => lockA(a, b) || lockB(a, b),
+                RemoveTinyComponents = false,
+                MaxDisplacement = 1e-4
+            };
+            bool ok = repair.Apply();
+            double finalDiag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+            Assert.True(area < 1e-12 * finalDiag * finalDiag, $"expected diagonal growth: init={initDiag:R} final={finalDiag:R}");
+            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
+            Assert.False(ok);
+            Assert.Equal(1, repair.RemainingDegenerate);
+        }
     }
 }
