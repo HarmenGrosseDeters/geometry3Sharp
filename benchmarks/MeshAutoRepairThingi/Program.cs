@@ -9,6 +9,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using g3;
@@ -26,6 +28,8 @@ static class Program
         "none", "utm", "tiny"
     };
 
+    static readonly string[] Shares = { "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare" };
+
     static int Main(string[] args)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
@@ -33,7 +37,7 @@ static class Program
         CultureInfo.CurrentUICulture = CultureInfo.InvariantCulture;
 
         if (args.Length < 1) {
-            Console.Error.WriteLine("usage: load <meshPath> <transform> <out.g3ar> | repair <in.g3ar> <mode> <out.g3ar>");
+            Console.Error.WriteLine("usage: load <meshPath> <transform> <out.g3ar> | repair <in.g3ar> <mode> <out.g3ar> | damage <in.g3ar>");
             return 2;
         }
         try {
@@ -42,6 +46,8 @@ static class Program
                     return RunLoad(args);
                 case "repair":
                     return RunRepair(args);
+                case "damage":
+                    return RunDamage(args);
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -52,6 +58,100 @@ static class Program
             }));
             return 1;
         }
+    }
+
+    // the damage of a file before any repair (#4098), on corners taken as one where their positions are equal, so that a file without shared corners does not read as open everywhere
+    static int RunDamage(string[] args)
+    {
+        if (args.Length != 2) {
+            Console.Error.WriteLine("usage: damage <in.g3ar>");
+            return 2;
+        }
+        DMesh3 mesh = ReadG3ar(args[1], out int _);
+        var ids = new Dictionary<Vector3d, int>();
+        var tris = new List<Index3i>();
+        var at = new List<Vector3d>();
+        double area = 0;
+        int degenerate = 0, copies = 0;
+        var known = new HashSet<(int, int, int)>();
+        foreach (int tid in mesh.TriangleIndices()) {
+            Index3i t = mesh.GetTriangle(tid);
+            var w = new Index3i();
+            for (int j = 0; j < 3; ++j) {
+                Vector3d p = mesh.GetVertex(t[j]) + Vector3d.Zero;       // (-0 is 0)
+                if (ids.TryGetValue(p, out int id) == false) {
+                    ids[p] = id = at.Count;
+                    at.Add(p);
+                }
+                w[j] = id;
+            }
+            double a = 0.5 * (at[w.b] - at[w.a]).Cross(at[w.c] - at[w.a]).Length;
+            if (w.a == w.b || w.b == w.c || w.c == w.a || !(a > 0)) {
+                degenerate++;
+                if (w.a == w.b || w.b == w.c || w.c == w.a)
+                    continue;
+            }
+            int lo = Math.Min(w.a, Math.Min(w.b, w.c)), hi = Math.Max(w.a, Math.Max(w.b, w.c));
+            if (known.Add((lo, w.a + w.b + w.c - lo - hi, hi)) == false) {
+                copies++;
+                continue;
+            }
+            area += a;
+            tris.Add(w);
+        }
+        // (count, and count of one direction less the other)
+        var edges = new Dictionary<(int, int), (int n, int turn)>();
+        int[] part = Enumerable.Range(0, at.Count).ToArray(), rim = Enumerable.Range(0, at.Count).ToArray();
+        int root(int[] of, int v) { while (of[v] != v) v = of[v] = of[of[v]]; return v; }
+        foreach (Index3i t in tris)
+            for (int j = 0; j < 3; ++j) {
+                int a = t[j], b = t[(j + 1) % 3];
+                var key = a < b ? (a, b) : (b, a);
+                edges.TryGetValue(key, out var e);
+                edges[key] = (e.n + 1, e.turn + (a < b ? 1 : -1));
+                part[root(part, a)] = root(part, b);
+            }
+        int open = 0, many = 0, turned = 0;
+        double openLength = 0;
+        foreach (var kv in edges) {
+            if (kv.Value.n == 1) {
+                open++;
+                openLength += at[kv.Key.Item1].Distance(at[kv.Key.Item2]);
+                rim[root(rim, kv.Key.Item1)] = root(rim, kv.Key.Item2);
+            } else if (kv.Value.n > 2)
+                many++;
+            else if (kv.Value.turn != 0)
+                turned++;
+        }
+        // (the flat lid over each connected set of open edges: half the sum of the cross products along it. 0 for a slit, and a loose sheet counts with its own size)
+        var lids = new Dictionary<int, Vector3d>();
+        foreach (var kv in edges)
+            if (kv.Value.n == 1) {
+                int r = root(rim, kv.Key.Item1);
+                Vector3d a = at[kv.Key.Item1] - at[r], b = at[kv.Key.Item2] - at[r];
+                lids.TryGetValue(r, out Vector3d sum);
+                lids[r] = sum + 0.5 * kv.Value.turn * a.Cross(b);
+            }
+        double lid = lids.Values.Sum(v => v.Length), largest = lids.Count == 0 ? 0 : lids.Values.Max(v => v.Length);
+        int parts = tris.Select(t => root(part, t.a)).Distinct().Count();
+        // (crossings: the number of triangle pairs that meet beyond their common corners, up to a limit)
+        const int Limit = 200000;
+        object pairs = typeof(MeshRepairMetrics).GetMethod("SelfIntersectionsByPosition", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, new object[] { mesh, Limit, System.Threading.CancellationToken.None });
+        string share(double k, double n) => FmtDouble(n > 0 ? k / n : 0);
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("dmg_open_edges", share(open, edges.Count)),
+            ("dmg_open_length", share(openLength, Math.Sqrt(area))),
+            ("dmg_rims", lids.Count.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_lid_area", share(lid, area)),
+            ("dmg_largest_lid", share(largest, area)),
+            ("dmg_many_edges", share(many, edges.Count)),
+            ("dmg_turned_edges", share(turned, edges.Count)),
+            ("dmg_copies", share(copies, mesh.TriangleCount)),
+            ("dmg_no_area", share(degenerate, mesh.TriangleCount)),
+            ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
+            ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
+        return 0;
     }
 
     static int RunLoad(string[] args)
@@ -132,6 +232,7 @@ static class Program
         bool applyOk = false;
         string exceptionStr = null;
         string path = null, marks = null, reason = null;   // (robust only)
+        var shares = new List<(string, string)>();
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
         bool outIsClosed = false;
@@ -142,8 +243,12 @@ static class Program
                 var robust = new MeshRobustRepair(mesh);   // (library defaults)
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
-                path = robust.ResultPath.ToString();
-                marks = robust.ResultLosses.ToString();
+                // (this driver is also built against older versions of the library, which lack some of these)
+                Func<string, object> get = name => typeof(MeshRobustRepair).GetProperty(name)?.GetValue(robust) ?? typeof(MeshRobustRepair).GetField(name)?.GetValue(robust);
+                path = get("ResultPath")?.ToString();
+                marks = get("ResultLosses")?.ToString();
+                foreach (string name in Shares)
+                    shares.Add((name, get(name) is double d ? FmtDouble(d) : "null"));
                 reason = Sanitize(robust.ResultReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
@@ -174,8 +279,9 @@ static class Program
         if (mesh != null)
             WriteG3ar(outPath, mesh);
 
-        Console.WriteLine(JsonObj(new (string, string)[] {
+        Console.WriteLine(JsonObj(shares.Concat(new (string, string)[] {
             ("mode", JsonStr(modeName)),
+            ("library", JsonStr(typeof(DMesh3).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion)),
             ("apply_ok", applyOk ? "true" : "false"),
             ("elapsed_ms", FmtDouble(sw.Elapsed.TotalMilliseconds)),
             ("in_verts", inVerts.ToString(CultureInfo.InvariantCulture)),
@@ -190,7 +296,7 @@ static class Program
             ("marks", JsonStr(marks)),
             ("reason", JsonStr(reason)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
-        }));
+        }).ToArray()));
         return exceptionStr == null ? 0 : 1;
     }
 
