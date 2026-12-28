@@ -51,7 +51,7 @@ static partial class Program
                 case "geodesic": Geodesic(mesh, diag, seed); break;
                 case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
-                case "holefill": HoleFill(mesh, diag, seed); break;
+                case "holefill": QuadRobustProbe(mesh, diag); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
@@ -835,5 +835,251 @@ static partial class Program
         // G3_WELD=1 (the scanned-sets workflow, OBJ files of scans: the reader keeps a vertex per texture seam, so the surface is open along the seams): join the coincident edges first
         if (Environment.GetEnvironmentVariable("G3_WELD") == "1") new MergeCoincidentEdges(a).Apply();
         return a;
+    }
+
+    // Branch-only G5 QuadRemesher robustness probe (#2535)
+    static void QuadRobustProbe(DMesh3 mesh, double diag)
+    {
+        double edge = 0.04 * mesh.GetBounds().DiagonalLength;
+        row["edge"] = edge;
+        row["in_euler"] = mesh.VertexCount - mesh.EdgeCount + mesh.TriangleCount;
+        row["in_closed"] = mesh.IsClosed();
+        var inComps = new MeshConnectedComponents(mesh);
+        inComps.FindConnectedT();
+        row["in_comps"] = inComps.Count;
+
+        var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+        var sw = Stopwatch.StartNew();
+        qr.Compute();
+        row["quad_ms"] = sw.ElapsedMilliseconds;
+        row["q_status"] = qr.Status.ToString();
+        row["not_clean_reason"] = qr.NotCleanReason;
+        row["q_error"] = Head(qr.Error);
+        row["qr_folded"] = qr.FoldedFaces;
+        row["qr_dist"] = qr.ResultDistance;
+        row["finer_scale"] = qr.FinerScale;
+        row["remeshed_run"] = qr.RemeshedRun;
+
+        if (qr.Status == QuadRemeshStatus.NoFaces || qr.Status == QuadRemeshStatus.NotClean) {
+            double wall2p05 = QuadWall2P05(mesh);
+            double ratio = edge > 0 && wall2p05 > 0 ? wall2p05 / edge : -1;
+            row["wall_2p05_over_e"] = ratio;
+            row["is_thin_wall"] = wall2p05 > 0 && wall2p05 <= 0.97 * edge;
+            refused = qr.Status.ToString();
+            return;
+        }
+        if (qr.Status != QuadRemeshStatus.Success) {
+            refused = qr.Status.ToString();
+            return;
+        }
+
+        bool silent = qr.NotCleanReason == null;
+        row["reported_unclean"] = !silent;
+
+        DPolyMesh pm = qr.Result;
+        if (pm == null || pm.FaceCount == 0) {
+            row["finite"] = false;
+            if (silent) Defect("silent_empty", 1);
+            return;
+        }
+        row["faces"] = pm.FaceCount;
+        row["verts"] = pm.VertexCount;
+
+        bool finite = true;
+        for (int i = 0; i < pm.VertexCount; i++) {
+            Vector3d p = pm.GetVertex(i);
+            if (!double.IsFinite(p.x) || !double.IsFinite(p.y) || !double.IsFinite(p.z)) { finite = false; break; }
+        }
+        row["finite"] = finite;
+        if (!finite) {
+            if (silent) Defect("silent_non_finite", 1);
+            return;
+        }
+
+        int quads = 0, degenFaces = 0;
+        var uEdges = new Dictionary<long, List<int>>();
+        var dEdges = new Dictionary<long, int>();
+        var vFaces = new List<int>[pm.VertexCount];
+        long nv = pm.VertexCount;
+        long UK(int a, int b) => a < b ? a * nv + b : b * nv + a;
+        long DK(int a, int b) => a * nv + b;
+        double vol6 = 0;
+        for (int f = 0; f < pm.FaceCount; f++) {
+            int fn = pm.FaceVertexCount(f);
+            if (fn == 4) quads++;
+            if (fn < 3) { degenFaces++; continue; }
+            var fvs = new int[fn];
+            bool bad = false;
+            for (int k = 0; k < fn; k++) {
+                int vid = pm.GetFaceVertex(f, k);
+                if (vid < 0 || vid >= pm.VertexCount) { bad = true; break; }
+                fvs[k] = vid;
+                if (vFaces[vid] == null) vFaces[vid] = new List<int>(4);
+                vFaces[vid].Add(f);
+            }
+            if (bad) { degenFaces++; continue; }
+            bool dup = false;
+            for (int i = 0; i < fn && !dup; i++)
+                for (int j = i + 1; j < fn; j++)
+                    if (fvs[i] == fvs[j]) { dup = true; break; }
+            if (dup) { degenFaces++; continue; }
+            for (int k = 0; k < fn; k++) {
+                int a = fvs[k], b = fvs[(k + 1) % fn];
+                long uk = UK(a, b);
+                if (!uEdges.TryGetValue(uk, out var list)) { list = new List<int>(2); uEdges[uk] = list; }
+                list.Add(f);
+                long dk = DK(a, b);
+                dEdges[dk] = dEdges.TryGetValue(dk, out int dc) ? dc + 1 : 1;
+            }
+            Vector3d p0 = pm.GetVertex(fvs[0]);
+            for (int k = 1; k + 1 < fn; k++) {
+                Vector3d p1 = pm.GetVertex(fvs[k]), p2 = pm.GetVertex(fvs[k + 1]);
+                vol6 += p0.Dot(p1.Cross(p2));
+            }
+        }
+        row["quad_frac"] = (double)quads / pm.FaceCount;
+
+        int boundaryEdges = 0, nonManifoldEdges = 0, inconsistentOrient = 0, bowtieVerts = 0;
+        foreach (var kv in uEdges) {
+            if (kv.Value.Count == 1) boundaryEdges++;
+            else if (kv.Value.Count > 2) nonManifoldEdges++;
+        }
+        foreach (var kv in dEdges) if (kv.Value != 1) inconsistentOrient++;
+        for (int vid = 0; vid < pm.VertexCount; vid++) {
+            var inc = vFaces[vid];
+            if (inc == null || inc.Count <= 2) continue;
+            var localSet = new HashSet<int>(inc);
+            var seen = new HashSet<int>();
+            var q = new Queue<int>();
+            q.Enqueue(inc[0]); seen.Add(inc[0]);
+            while (q.Count > 0) {
+                int cf = q.Dequeue();
+                int fn = pm.FaceVertexCount(cf);
+                for (int k = 0; k < fn; k++) {
+                    int a = pm.GetFaceVertex(cf, k), b = pm.GetFaceVertex(cf, (k + 1) % fn);
+                    if (a != vid && b != vid) continue;
+                    foreach (int nb in uEdges[UK(a, b)])
+                        if (localSet.Contains(nb) && seen.Add(nb)) q.Enqueue(nb);
+                }
+            }
+            if (seen.Count != inc.Count) bowtieVerts++;
+        }
+
+        var skipped = new List<int>();
+        DMesh3 tris = pm.ToDMesh3(out int[] _, skipped);
+        bool triClosed = skipped.Count == 0 && tris.TriangleCount > 0 && tris.IsClosed();
+        bool topoOk = triClosed && QuadComponentEulers(mesh).SequenceEqual(QuadComponentEulers(tris));
+
+        var prc = new PolyRemeshCheck(mesh, pm, edge) { ComputeDistance = triClosed };
+        bool prcRan = prc.Compute();
+        degenFaces = Math.Max(degenFaces, prcRan ? prc.DegenerateFaces.Count : 0);
+        bool orientOk = triClosed && prcRan && !prc.InsideOut && vol6 > 0;
+        int foldedPrc = prcRan ? prc.FoldedFaces : -1;
+        double hCertE = prcRan ? prc.Hausdorff : double.NaN;
+
+        var inTree = new DMeshAABBTree3(mesh, true);
+        var outDists = new List<double>(pm.VertexCount);
+        for (int i = 0; i < pm.VertexCount; i++) {
+            inTree.FindNearestTriangle(pm.GetVertex(i), out double d2);
+            outDists.Add(Math.Sqrt(Math.Max(0, d2)));
+        }
+        outDists.Sort();
+        double maxOutE = outDists.Count > 0 && edge > 0 ? outDists[outDists.Count - 1] / edge : double.NaN;
+        double p95OutE = outDists.Count > 0 && edge > 0 ? outDists[(int)Math.Min(outDists.Count - 1, Math.Round(0.95 * (outDists.Count - 1)))] / edge : double.NaN;
+
+        double maxInE = double.NaN, p95InE = double.NaN;
+        if (tris.TriangleCount > 0) {
+            var outTree = new DMeshAABBTree3(tris, true);
+            var inDists = new List<double>(mesh.VertexCount);
+            foreach (int vid in mesh.VertexIndices()) {
+                outTree.FindNearestTriangle(mesh.GetVertex(vid), out double d2);
+                inDists.Add(Math.Sqrt(Math.Max(0, d2)));
+            }
+            inDists.Sort();
+            maxInE = inDists.Count > 0 && edge > 0 ? inDists[inDists.Count - 1] / edge : double.NaN;
+            p95InE = inDists.Count > 0 && edge > 0 ? inDists[(int)Math.Min(inDists.Count - 1, Math.Round(0.95 * (inDists.Count - 1)))] / edge : double.NaN;
+        }
+
+        int selfInt = -1;
+        try { selfInt = tris.TriangleCount > 0 ? MeshRepairMetrics.SelfIntersections(tris) : -1; }
+        catch { selfInt = -2; }
+
+        row["non_manifold_edges"] = nonManifoldEdges;
+        row["boundary_edges"] = boundaryEdges;
+        row["inconsistent_orient"] = inconsistentOrient;
+        row["bowtie_verts"] = bowtieVerts;
+        row["degen_faces"] = degenFaces;
+        row["tri_closed"] = triClosed;
+        row["tri_skipped"] = skipped.Count;
+        row["topo_ok"] = topoOk;
+        row["orient_ok"] = orientOk;
+        row["signed_vol"] = vol6 / 6.0;
+        row["prc_ran"] = prcRan;
+        row["folded_prc"] = foldedPrc;
+        row["crossed"] = prcRan ? prc.CrossedFaces.Count : -1;
+        row["opposed"] = prcRan ? prc.OpposedFaces.Count : -1;
+        row["layered"] = prcRan ? prc.LayeredFaces.Count : -1;
+        row["against_nearest"] = prcRan ? prc.AgainstNearest : -1;
+        row["h_cert_e"] = hCertE;
+        row["max_out_e"] = maxOutE;
+        row["max_in_e"] = maxInE;
+        row["p95_out_e"] = p95OutE;
+        row["p95_in_e"] = p95InE;
+        row["self_int"] = selfInt;
+        row["self_int_clean_silent"] = silent && selfInt > 0;
+
+        if (silent) {
+            if (nonManifoldEdges > 0) Defect("silent_non_manifold", nonManifoldEdges);
+            if (boundaryEdges > 0) Defect("silent_open_boundary", boundaryEdges);
+            if (inconsistentOrient > 0) Defect("silent_inconsistent_orient", inconsistentOrient);
+            if (bowtieVerts > 0) Defect("silent_bowtie", bowtieVerts);
+            if (!triClosed) Defect("silent_tri_open", Math.Max(1, skipped.Count));
+            if (!topoOk) Defect("silent_topo_mismatch", 1);
+            if (!orientOk) Defect("silent_orient_inverted", 1);
+            if (foldedPrc > 0) Defect("silent_folded", foldedPrc);
+            if (degenFaces > 0) Defect("silent_degen_faces", degenFaces);
+            if (!(hCertE <= 1.0)) Defect("silent_h_cert_far", double.IsFinite(hCertE) ? hCertE : -1);
+            if (!(maxOutE <= 1.0)) Defect("silent_max_out_far", double.IsFinite(maxOutE) ? maxOutE : -1);
+            if (!(maxInE <= 1.0)) Defect("silent_max_in_far", double.IsFinite(maxInE) ? maxInE : -1);
+        }
+    }
+
+    static int[] QuadComponentEulers(DMesh3 m)
+    {
+        var comps = new MeshConnectedComponents(m);
+        comps.FindConnectedT();
+        var r = new List<int>();
+        foreach (var c in comps.Components) {
+            var vs = new HashSet<int>(); var es = new HashSet<int>();
+            foreach (int t in c.Indices) {
+                Index3i tv = m.GetTriangle(t), te = m.GetTriEdges(t);
+                for (int k = 0; k < 3; ++k) { vs.Add(tv[k]); es.Add(te[k]); }
+            }
+            r.Add(vs.Count - es.Count + c.Indices.Length);
+        }
+        r.Sort();
+        return r.ToArray();
+    }
+
+    static double QuadWall2P05(DMesh3 caller)
+    {
+        DMesh3 copy = new DMesh3(caller);
+        var wt = new MeshWallThickness(copy) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+        if (!wt.Compute()) return 0;
+        var items = new List<KeyValuePair<double, double>>();
+        double total = 0;
+        foreach (int t in copy.TriangleIndices()) {
+            double th = wt.TriangleThickness[t];
+            if (!(th > 0) || double.IsInfinity(th)) continue;
+            double area = copy.GetTriArea(t);
+            if (!(area > 0) || double.IsInfinity(area)) continue;
+            items.Add(new KeyValuePair<double, double>(th, area)); total += area;
+        }
+        if (items.Count == 0 || !(total > 0)) return 0;
+        items.Sort((x, y) => { int c = x.Key.CompareTo(y.Key); return c != 0 ? c : x.Value.CompareTo(y.Value); });
+        double acc = 0, p05 = items[items.Count - 1].Key;
+        foreach (var it in items) { acc += it.Value; if (acc >= 0.05 * total) { p05 = it.Key; break; } }
+        double twoP05 = 2.0 * p05;
+        return MathUtil.IsFinite(twoP05) && twoP05 > 0 ? twoP05 : 0;
     }
 }

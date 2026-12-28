@@ -6,6 +6,7 @@
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
     <ServerGarbageCollection>false</ServerGarbageCollection>
+    <NoWarn>$(NoWarn);G3EXP004</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
