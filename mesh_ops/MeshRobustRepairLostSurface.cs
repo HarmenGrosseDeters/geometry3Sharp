@@ -255,7 +255,11 @@ namespace gs
             ResultReason = c.ResultReason;
             ResultPath = c.ResultPath;
             stageFillCount = c.stageFillCount;
-            stageFillShare = c.stageFillShare;
+            stageFillArea = c.stageFillArea;
+            capFillCount = c.capFillCount;
+            capFillArea = c.capFillArea;
+            fillsInResult = c.fillsInResult;
+            resultIsInput = c.resultIsInput;
             UsedInput = c.UsedInput;
             UsedSolidify = c.UsedSolidify;
             SolidifyResolved = c.SolidifyResolved;
