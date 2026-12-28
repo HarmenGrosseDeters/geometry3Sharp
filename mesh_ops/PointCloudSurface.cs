@@ -460,13 +460,13 @@ namespace gs
         // With ScannerPositions, PointCloudNormals skips alpha escalation, so the wrap can enter a gap and form a thin hollow skin
         // around the points rather than enclosing the solid. Sample points just inside the oriented surface: if more than
         // HollowWrapThreshold of those inside the winding number (w > 0.5) lie outside the wrap, the wrap does not enclose the solid.
+        // If no sample lies inside the winding number (e.g. a very thin solid where the probe overshoots), keep the wrap.
         private static bool WrapEnclosesSolid(DMesh3 ps, double[] pointSpacing, PointAABBTree3 pointTree, DMeshAABBTree3 wrapTree, double hole, bool parallel)
         {
             int m = ps.VertexCount;
             if (m == 0) return true;
-            wrapTree.IsInside(ps.GetVertex(0));
             int step = Math.Max(1, m / WrapCheckSamples);
-            int sampleCount = (m + step - 1) / step;
+            int sampleCount = (m - 1) / step + 1;
             byte[] state = new byte[sampleCount];
             Action<int> body = (k) => {
                 int i = k * step;
@@ -474,7 +474,8 @@ namespace gs
                 double len2 = n.LengthSquared;
                 if (len2 < 1e-20) return;
                 n /= Math.Sqrt(len2);
-                Vector3d q = ps.GetVertex(i) - (1.5 * hole * pointSpacing[i]) * n;
+                Vector3d q = ps.GetVertex(i) - hole * (1.5 * pointSpacing[i]) * n;
+                if (!q.IsFinite) return;
                 if (pointTree.FastWindingNumber(q) > 0.5)
                     state[k] = wrapTree.IsInside(q) ? (byte)1 : (byte)2;
             };

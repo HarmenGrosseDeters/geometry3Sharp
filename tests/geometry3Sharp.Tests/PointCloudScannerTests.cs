@@ -329,6 +329,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Surface_WithScannerPositionsAndSmallGap_UsesEnclosingWrap()
+        {
+            // Small cap hole (~1.1 radius, below wrap Alpha ~1.35): the un-escalated wrap bridges it and encloses the solid,
+            // so the wrap fallback MUST stay active (WrapAreaFraction > 0). Also covers A->B reuse: enclosing wrap -> hollow wrap.
+            var (pts, scanners, truthVol) = SphereWithHole(1.1);
+            var surface = new PointCloudSurface(pts) { ScannerPositions = scanners };
+            Assert.True(surface.Compute(), surface.Status + " " + surface.Error);
+            Assert.Equal(PointCloudSurface.SurfaceStatus.Success, surface.Status);
+            ResultChecks.AssertClosed(surface.Result);
+            Assert.True(surface.WrapAreaFraction > 0.0, $"expected enclosing wrap to bridge gap, got WrapAreaFraction={surface.WrapAreaFraction}");
+            double vol = MeshMeasurements.VolumeArea(surface.Result, surface.Result.TriangleIndices(), surface.Result.GetVertex).x;
+            Assert.True(Math.Abs(vol - truthVol) / truthVol < 0.10, $"volRelErr={(vol - truthVol) / truthVol:+0.000;-0.000}");
+
+            // Reuse the same instance on a hollow-wrap cloud: WrapAreaFraction must reset to 0 (no stale state).
+            var (hPts, hScanners, hVol) = SphereWithHole(2.5);
+            surface.Points = hPts;
+            surface.ScannerPositions = hScanners;
+            Assert.True(surface.Compute(), surface.Status + " " + surface.Error);
+            Assert.Equal(PointCloudSurface.SurfaceStatus.Success, surface.Status);
+            ResultChecks.AssertClosed(surface.Result);
+            Assert.Equal(0.0, surface.WrapAreaFraction);
+            double vol2 = MeshMeasurements.VolumeArea(surface.Result, surface.Result.TriangleIndices(), surface.Result.GetVertex).x;
+            Assert.True(Math.Abs(vol2 - hVol) / hVol < 0.10, $"reuse hollow volRelErr={(vol2 - hVol) / hVol:+0.000;-0.000}");
+        }
+
+        // Slow: runs 10 full PointCloudSurface.Compute() calls (parallel, reuse, serial, band-only, and 6 similarities; ~10 s on 2 cores)
+        [Trait("Category", "Slow")]
+        [Fact]
         public void Surface_WithScannerPositionsAndHole_InvarianceReuseAndDeterminism()
         {
             var (pts, scanners, truthVol) = SphereWithHole(2.5);
