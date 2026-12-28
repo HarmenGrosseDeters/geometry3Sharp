@@ -442,7 +442,7 @@ namespace g3
                     foreach (int t in mesh.TriangleIndices()) all[n++] = t;
                 }
                 int[] owner;
-                List<Index2i> parts = PatchCuts.Cut(mesh, all, nearBorders ? PatchTriangles / 4 : PatchTriangles, CutAt[round % CutAt.Length], quadricOrigin, quadricScale, out owner);
+                List<Index2i> parts = PatchCuts.Cut(mesh, all, nearBorders ? PatchTriangles / 4 : PatchTriangles, CutAt[round % CutAt.Length], out owner);
                 int K = parts.Count;
                 if (round == 0 && K < 2)
                     break;
@@ -463,7 +463,7 @@ namespace g3
                     int total = all.Length, others = mesh.TriangleCount - total;
                     int goal = TargetCount - others;
                     if (nearBorders)
-                        goal = Math.Max(goal, (int)(1.02 * TargetCount) - others);              // (the rest: finish_in_patches)
+                        goal += total / 200;                                                // (the rest: finish_in_patches)
                     else if (wholeWay)
                         goal = (int)Math.Min(total, goal + 2 * BorderShare * PatchBorder.Count * (1 - goal / (double)total));     // (what the last round will take at the borders)
                     else                                                                    // a share of the way, in the logarithm of the count, and no more than the borders allow
@@ -502,7 +502,7 @@ namespace g3
                             break;
                     }
                     if (nearBorders)
-                        finish_in_patches(patches, total, TargetCount - others, 16 * error);
+                        finish_in_patches(patches, total, TargetCount - others, 2 * error);
                 } else
                     for_each_patch(K, k => { patches[k].Continue(maxError, 0); });
                 if (Cancelled())
@@ -588,15 +588,15 @@ namespace g3
         /// <summary>
         /// Cuts groups of more than size triangles across the longest axis of their centers, at the given share of them, until none is larger. tid: the triangles,
         /// sorted into the patches (ranges [a, b) in the result). owner: the patch of each triangle, -1 for a triangle that is not in tid. The same for every number
-        /// of threads and at every 2^k scale (origin and scale: a frame of the mesh)
+        /// of threads and at every 2^k scale
         /// </summary>
-        public static List<Index2i> Cut(DMesh3 m, int[] tid, int size, double share, Vector3d origin, double scale, out int[] owner)
+        public static List<Index2i> Cut(DMesh3 m, int[] tid, int size, double share, out int[] owner)
         {
             var center = new Vector3d[m.MaxTriangleID];
             int n = tid.Length, blocks = 1 + n / 4096;
             gParallel.ForRange(blocks, k => {
                 for (int i = (int)((long)n * k / blocks), end = (int)((long)n * (k + 1) / blocks); i < end; ++i)
-                    center[tid[i]] = (m.GetTriCentroid(tid[i]) - origin) * scale;
+                    center[tid[i]] = m.GetTriCentroid(tid[i]);
             });
             var level = new List<Index2i>(); var done = new List<Index2i>();
             (n > size ? level : done).Add(new Index2i(0, n));

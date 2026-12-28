@@ -212,7 +212,24 @@ reducer.ReduceToTriangleCount(1000);
 - **`FastCollapseEndpointFallback` (opt-in, `FastCollapsePass` only):** When a midpoint collapse fails a guard (flip, fold-over, `MaxDeviation`, `PreventSelfIntersections`), retries collapsing onto the sharper endpoint while enforcing all bounds and constraints.
 - **`ReduceToMaxQuadricError(maxError)`:** Checks the final constrained collapse position's double-precision quadric error against `maxError` (note: quadric error is not a Hausdorff bound and does not cover `AfterRefinement` projection).
 - **`PreventSelfIntersections`:** Uses `TriangleTriangleFilter` in front of exact triangle-triangle tests, including axis-flat and touching boxes.
-- **`PartitionedReducer` (opt-in):** Runs `ReduceToMaxQuadricError` across 8 fixed slabs in parallel. Deterministic for any thread count (differs from serial `Reducer`), best suited for `PreventSelfIntersections` on meshes above ~20k triangles; does not preserve attributes or boundary shapes.
+- **`PartitionedReducer` (opt-in):** Runs `ReduceToMaxQuadricError` across 8 fixed slabs in parallel. Deterministic for any thread count (differs from serial `Reducer`), best suited for `PreventSelfIntersections` on meshes above ~20k triangles; does not preserve attributes or boundary shapes. Where attributes, ids or open borders matter, use `Reducer.PatchMode`.
+
+### Reducing on All Cores (`Reducer.PatchMode`)
+
+- **When to use it:** large meshes on a machine with several cores, for `ReduceToTriangleCount` and `ReduceToMaxQuadricError`. `Off` (default) works on one core. `On` cuts every mesh of more than 32,000 triangles into patches. `Automatic` does so from `Reducer.AutoPatchTriangles` triangles on; only the size of the mesh decides, never the number of cores.
+- **Result:** another one than with `Off`, because the collapses come in another order, but of the same quality in the mean. It is the same, bit for bit, with any number of cores. The triangle count is met, and ids, attributes, groups, constraints, open borders and flat parts are kept as with `Off`.
+- **`PatchStatus` says what happened:** `Used`, `TooSmall`, `NotSupported` (with the setting in `PatchesNotUsedBecause`), `PatchesCrossed` or `NotUsed`. In all cases but the first the result is that of one core.
+- **On one core as before:** subclasses, `ReduceToVertexCount`, `ReduceToEdgeLength`, `MaxDeviation`, `KeepClearOf`, `PairCoincidentVertices`, a mesh with a vertex of more than 16,000 triangles or a coordinate that is not finite, and `PreventSelfIntersections` on a mesh of several parts.
+- **Self-intersections:** a patch does not see the others. With `PreventSelfIntersections` the result is therefore checked as a whole, and if two patches crossed each other, the input is reduced again on one core (`PatchesCrossed`). `CheckSelfIntersections` works as with `Off`.
+- **Projection targets and `Progress`** are asked from several threads at the same time.
+- **Further reading:** [PARALLEL_REDUCER.md](../internal/design/PARALLEL_REDUCER.md)
+
+```csharp
+using g3;
+
+var reducer = new Reducer(mesh) { PatchMode = ReducerPatchMode.Automatic };
+reducer.ReduceToTriangleCount(mesh.TriangleCount / 4);
+```
 
 ### Exact Envelope Containment (`MeshEnvelope`)
 

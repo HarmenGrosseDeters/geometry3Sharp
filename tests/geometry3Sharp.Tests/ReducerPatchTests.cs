@@ -225,6 +225,130 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void IrregularMeshesInManySmallPatches()
+        {
+            // borders of patches with every kind of neighbourhood: a collapse that only fits its patch would throw when it is applied to the mesh
+            var random = new Random(5);
+            for (int k = 0; k < 6; ++k) {
+                DMesh3 m = Bumpy(20);
+                for (int i = 0; i < 2 * m.TriangleCount; ++i) {
+                    int e = random.Next(m.MaxEdgeID);
+                    Index2i ov = m.GetEdgeOpposingV(e);
+                    if (m.GetVtxEdgeCount(m.GetEdgeV(e).a) > 4 && m.GetVtxEdgeCount(m.GetEdgeV(e).b) > 4 && m.GetVertex(ov.a).Distance(m.GetVertex(ov.b)) < 3)
+                        m.FlipEdge(e, out DMesh3.EdgeFlipInfo info);
+                }
+                DMesh3 r = Reduced(m, m.TriangleCount / 3, x => { x.PatchTriangles = 60 + 40 * k; x.CheckSelfIntersections = false; });
+                Assert.InRange(r.TriangleCount, m.TriangleCount / 3 - 1, m.TriangleCount / 3);
+                Assert.True(r.IsClosed());
+                Assert.True(r.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            }
+        }
+
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(0.1)]
+        public void TheVerticesKeepWhatTheyAbsorbed(double share)
+        {
+            // the reference normals of PreventFoldOver: their sums over all vertices never change
+            DMesh3 m = Bumpy();
+            Reducer.ComputeReferenceNormals(m, out Vector3d[] normals, out double[] lengths);
+            var c = new DMesh3(m);
+            Reducer r = Make(c);
+            r.ReduceToTriangleCount((int)(m.TriangleCount * share));
+            double sum = lengths.Sum(), left = c.VertexIndices().Sum(v => r.ReferenceLengths[v]);
+            Assert.InRange(left / sum, 1 - 1e-9, 1 + 1e-9);
+            Assert.True(c.VertexIndices().Aggregate(Vector3d.Zero, (s, v) => s + r.ReferenceNormals[v]).Length < 1e-9 * sum);
+        }
+
+        [Fact]
+        public void FlatPartsStayAsTheyAre()
+        {
+            // a closed part without volume (MinComponentVolumeRelative) inside a large mesh
+            DMesh3 m = Bumpy();
+            var flat = new HashSet<int>();
+            const int n = 14;
+            int[] top = new int[(n + 1) * (n + 1)], bottom = new int[(n + 1) * (n + 1)];
+            for (int i = 0; i < top.Length; ++i) {
+                int x = i % (n + 1), y = i / (n + 1);
+                top[i] = bottom[i] = m.AppendVertex(new Vector3d(0.3 * x - 2, 0.3 * y - 2, 0));
+                if (x > 0 && y > 0 && x < n && y < n) bottom[i] = m.AppendVertex(m.GetVertex(top[i]));
+            }
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x) {
+                    int a = y * (n + 1) + x, b = a + 1, c = a + n + 2, d = a + n + 1;
+                    bool other = (x < n / 2) == (y < n / 2);        // (no triangle with three vertices on the rim)
+                    foreach (int[] t in other ? new[] { new[] { a, b, c }, new[] { a, c, d } } : new[] { new[] { a, b, d }, new[] { b, c, d } }) {
+                        flat.Add(m.AppendTriangle(top[t[0]], top[t[1]], top[t[2]]));
+                        flat.Add(m.AppendTriangle(bottom[t[0]], bottom[t[2]], bottom[t[1]]));
+                    }
+                }
+            Assert.DoesNotContain(DMesh3.NonManifoldID, flat);
+            Assert.True(m.IsClosed());
+            DMesh3 r = Reduced(m, m.TriangleCount / 4, x => x.CheckSelfIntersections = false);
+            foreach (int t in flat) { Assert.True(r.IsTriangle(t)); Assert.Equal(m.GetTriangle(t), r.GetTriangle(t)); }
+        }
+
+        [Fact]
+        public void TheAreaLimitIsThatOfTheWholeMesh()
+        {
+            DMesh3 m = Bumpy();
+            int count = m.TriangleCount / 3;
+            double area = MeshMeasurements.AreaT(m, m.TriangleIndices()) / count, diagonal = m.GetBounds().DiagonalLength;
+            int small(DMesh3 x) => x.TriangleIndices().Count(t => x.GetTriArea(t) < 0.3 * area && m.GetTriangle(t) != x.GetTriangle(t));
+            Action<Reducer> set = r => { r.MinCollapseTriangleAreaRelative = 0.3 * area / (diagonal * diagonal); r.CheckSelfIntersections = false; };
+            int without = small(Reduced(m, count)), with = small(Reduced(m, count, set)), one = small(OnOneCore(m, count, set));
+            Assert.True(without > one + 10 && with <= one + 5, $"{without} without the limit, {with} with it, {one} on one core");
+        }
+
+        [Fact]
+        public void EdgesNextToPinnedVerticesAreTriedAgain()
+        {
+            DMesh3 m = Bumpy();
+            int count = m.TriangleCount / 4, after = 0;
+            var constraints = new MeshConstraints();
+            foreach (int v in m.VertexIndices())
+                if (v % 5 == 0) constraints.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
+            Reduced(m, count, x => { x.SetExternalConstraints(constraints); x.AfterPatches = c => after = c.TriangleCount; });
+            Assert.InRange(after, count - 1, count + count / 100);
+        }
+
+        [Fact]
+        public void AVertexWithVeryManyTrianglesNeedsOneCore()
+        {
+            const int n = 16001;
+            DMesh3 m = DMesh3.WithoutNormals();
+            int top = m.AppendVertex(new Vector3d(0, 0, 100)), bottom = m.AppendVertex(new Vector3d(0, 0, -100));
+            for (int i = 0; i < n; ++i) m.AppendVertex(new Vector3d(1000 * PortableMath.Cos(2 * Math.PI * i / n), 1000 * PortableMath.Sin(2 * Math.PI * i / n), 0));
+            for (int i = 0; i < n; ++i) { int a = 2 + i, b = 2 + (i + 1) % n; m.AppendTriangle(a, b, top); m.AppendTriangle(b, a, bottom); }
+            Reducer r = Make(m);
+            r.CheckSelfIntersections = false;
+            r.ReduceToTriangleCount(m.TriangleCount - 2);
+            Assert.Equal(ReducerPatchStatus.NotSupported, r.PatchStatus);
+            Assert.Equal("a vertex with more than 16,000 triangles", r.PatchesNotUsedBecause);
+        }
+
+        [Fact]
+        public void PatchesThatCrossGiveTheirConstraintsBack()
+        {
+            DMesh3 m = Bumpy();
+            int count = m.TriangleCount / 4;
+            MeshConstraints make() {
+                var c = new MeshConstraints();
+                foreach (int e in m.EdgeIndices()) if (e % 9 == 0) c.SetOrUpdateEdgeConstraint(e, new EdgeConstraint(EdgeRefineFlags.NoCollapse));
+                // (vertices of one set may be joined: the constraint of the one that goes is taken away)
+                foreach (int v in m.VertexIndices()) if (Math.Abs(m.GetVertex(v).x) < 3) c.SetOrUpdateVertexConstraint(v, new VertexConstraint(true, 7));
+                return c;
+            }
+            DMesh3 one = OnOneCore(m, count, r => { r.PreventSelfIntersections = true; r.SetExternalConstraints(make()); });
+            DMesh3 again = Reduced(m, count, r => {
+                r.PreventSelfIntersections = true;
+                r.SetExternalConstraints(make());
+                r.AfterPatches = x => { int v = x.VertexIndices().First(); x.SetVertex(v, -2 * x.GetVertex(v)); };
+            }, ReducerPatchStatus.PatchesCrossed);
+            AssertSame(one, again);
+        }
+
+        [Fact]
         public void PatchesThatCrossAreReducedAgainOnOneCore()
         {
             DMesh3 m = Bumpy();
