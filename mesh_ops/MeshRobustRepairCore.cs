@@ -262,8 +262,10 @@ namespace gs
                 bool fromResult = exact != null;
                 // (the cleanups of the repair stage can narrow a thin gap or plate, by far less than the volume check sees: then rather the input itself, where that can be resolved)
                 if (exact != null && MinVolumeIoU > 0 && CancelF() == false && thin_part_changed(reference, result)) {
+                    System.Threading.Interlocked.Increment(ref ThinSeen);
                     DMesh3 ofInput = resolved_input(reference);
                     if (ofInput != null) {
+                        System.Threading.Interlocked.Increment(ref ThinTaken);
                         exact = ofInput;
                         solidifyFrom = reference;
                         fromResult = false;

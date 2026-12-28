@@ -1,0 +1,953 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    /// <summary> outcome of UVAtlasGenerator </summary>
+    public enum UVAtlasStatus
+    {
+        /// <summary> every chart is within the distortion limits, no overlaps </summary>
+        Success = 0,
+        /// <summary> no triangles or non-finite vertices </summary>
+        InvalidMesh = 1,
+        /// <summary> no overlaps, but some charts exceed the distortion limits (MaxCharts reached, or single charts that cannot be split) </summary>
+        DistortionLimitExceeded = 2,
+        /// <summary> no overlap-free layout was found (should not happen), or the packer refused (eg Padding 0 and every chart of zero size); the unpacked UVs are still returned, see Error </summary>
+        Failed = 3,
+        /// <summary> an invalid parameter (with Pack, Padding outside [0, UVPacker.MaxPadding)); nothing computed, see Error </summary>
+        InvalidInput = 4
+    }
+
+
+    /// <summary>
+    /// Builds a UV atlas for an arbitrary mesh (closed or open, any genus, several components): seams or
+    /// charts, a parameterization of each chart, packing into the unit square, all checked for overlaps with
+    /// exact predicates.
+    ///
+    /// Per connected component, by Method:
+    /// - Cones: BFF with cone singularities (ConeFlattening): one chart cut through automatically placed
+    ///   cones. Falls back to Charts if the result overlaps itself.
+    /// - Charts: chart segmentation by normals (MeshChartSegmentation), each chart cut into a disc if
+    ///   needed (MeshDiscCut) and flattened with BFF (minimal area distortion).
+    /// - SingleChart: the component cut into one disc (MeshDiscCut) and flattened with BFF.
+    /// - Auto: Cones if that is overlap-free and within the distortion limits, otherwise Charts.
+    /// A chart that overlaps itself, has inverted triangles or exceeds MaxAreaDistortion or
+    /// MaxConformalDistortion is split in two (MeshChartSegmentation.SplitInTwo) and both parts are flattened
+    /// again, while there are fewer than MaxCharts charts. A chart that still overlaps then gets the
+    /// flip-free SLIM map (from the Tutte embedding), or the Tutte embedding itself, so the atlas is overlap-free.
+    /// If the limit stops the splits with charts still over the distortion limits, on at most a quarter of a component's
+    /// surface, a second pass is made for the component: the segmentation takes only half of its charts, and the rest
+    /// goes to splitting the worst charts first (surface area times the excess over the limits). Its result replaces
+    /// the first only if it has less surface over the limits. That is the only measure compared: the replacing atlas
+    /// has no more surface over the limits, but can have more charts over them, higher mean distortion, less
+    /// coverage, longer seams and triangles further from their chart's normal.
+    ///
+    /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
+    /// (AtlasToInputVertex / AtlasToInputTriangle map back) and vertex UVs in [0,1]^2. The final checks
+    /// (overlaps, inverted triangles, UV triangles of zero area on non-degenerate surface triangles) are exact on
+    /// the double UVs. The UVs stored in AtlasMesh are rounded to float, which moves each by at most half an
+    /// ulp; defects that only this rounding causes (tiny or sliver triangles) are counted in
+    /// FloatRoundingDefects, not failed.
+    /// Status says whether the limits are met; the input is not changed.
+    /// </summary>
+    public class UVAtlasGenerator
+    {
+        public enum Methods { Auto = 0, Charts = 1, Cones = 2, SingleChart = 3 }
+
+        public DMesh3 Mesh;
+        public Methods Method = Methods.Auto;
+        /// <summary> limit per chart: area weighted mean of |log(area ratio)| up to the chart's scale </summary>
+        public double MaxAreaDistortion = 0.25;
+        /// <summary> limit per chart: area weighted mean of the conformal distortion s1/s2 (1 = conformal) </summary>
+        public double MaxConformalDistortion = 1.2;
+        /// <summary> charts: largest angle in degrees between a triangle normal and its chart normal </summary>
+        public double MaxNormalAngle = 50;
+        /// <summary>
+        /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
+        /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
+        /// charts mean longer seams and less coverage
+        /// </summary>
+        public int MaxCharts = 1024;
+        /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
+        public double FeatureWeight = 1;
+        /// <summary> cones: see ConeFlattening.MaxScaleFactor and MaxCones </summary>
+        public double MaxConeScaleFactor = 0.2;
+        public int MaxCones = 64;
+        /// <summary>
+        /// Auto only: abandon the cone attempt of a component once 12 cones are placed and the largest log scale factor is still
+        /// above 6 * MaxConeScaleFactor (about 1.2): the cones would not reach the limits within MaxCones, and the attempt
+        /// (up to MaxCones sparse factorizations) is discarded anyway. Measured on the 250-mesh Thingi10K selection: no
+        /// accepted attempt is cut (the closest has a factor of 3.5 at 12 cones), 87 of 525 discarded attempts are, saving
+        /// about 40 % of the discarded cone time. false: the attempt runs to its end (the result of Auto can differ only for a
+        /// component whose cone result would have passed)
+        /// </summary>
+        public bool ConeEarlyStop = true;
+        /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with too many charts for the gap the packer lowers it (UVPacker.Padding); unused without Pack </summary>
+        public double Padding = 0.005;
+        /// <summary> false: no packing, each chart keeps its own UVs (charts overlap each other; Overlap only tests within charts) </summary>
+        public bool Pack = true;
+
+        public UVAtlasStatus Status = UVAtlasStatus.Success;
+        /// <summary> why Status is not Success; null on Success </summary>
+        public string Error;
+        /// <summary> the input triangles, split along the seams, with vertex UVs </summary>
+        public DMesh3 AtlasMesh;
+        /// <summary> UV per vertex id of AtlasMesh </summary>
+        public Vector2d[] UV;
+        public int[] AtlasToInputVertex;
+        public int[] AtlasToInputTriangle;
+        /// <summary> chart index per triangle id of AtlasMesh </summary>
+        public int[] TriangleChart;
+        public int ChartCount;
+        /// <summary> charts that exceed the distortion limits </summary>
+        public int ChartsOverLimit;
+        /// <summary> cone singularities used (Cones and Auto) </summary>
+        public int ConeCount;
+        /// <summary> connected components (through edges, after splitting bowtie vertices) </summary>
+        public int ComponentCount;
+        /// <summary> components flattened with cones </summary>
+        public int ConeComponents;
+        /// <summary> total length of the seams (input edges that became boundary edges); infinity if out of the double range </summary>
+        public double SeamLength;
+        /// <summary> UV triangles of zero area whose surface triangle is not degenerate (0 unless Status is Failed) </summary>
+        public int CollapsedTriangleCount;
+        /// <summary>
+        /// the same test of the UVs as stored in AtlasMesh (rounded to float). Rounding moves each UV by at most
+        /// half a float ulp (6e-8 in the packed [0,1]^2; relative to the chart size with Pack = false), so its
+        /// overlaps are at most that deep; they are reported, not failed.
+        /// </summary>
+        public UVOverlap StoredOverlap;
+        /// <summary>
+        /// overlapping pairs, inverted and collapsed triangles of the float UVs (StoredOverlap). With Status not
+        /// Failed the double UVs have none, so these come from rounding tiny or sliver triangles (eg vertices
+        /// 1e-7 apart); reported only
+        /// </summary>
+        public int FloatRoundingDefects;
+        /// <summary> exact overlap test of the final UVs (double, as in UV) </summary>
+        public UVOverlap Overlap;
+        /// <summary> distortion of the final UVs (charts scaled to their surface area), measured on the input times a power of two with
+        /// edges of unit size: AreaScale is converted to the input's scale (0 or infinity if out of the double range); the
+        /// scale-free measures are as at any scale; SymmetricDirichlet and ARAPEnergy, which depend on the scale, are those at unit scale </summary>
+        public ParameterizationDistortion Distortion;
+        /// <summary> fraction of the unit square covered (after packing) </summary>
+        public double Coverage;
+        /// <summary>
+        /// the gap kept between the charts' bounding rectangles and to the border of the unit square after packing
+        /// (UVPacker.AchievedPadding): at least Padding, within 1e-9 relative and the rounding of placing the charts, unless
+        /// PaddingLowered; 0 without Pack or when packing failed
+        /// </summary>
+        public double AchievedPadding;
+        /// <summary>
+        /// the packer found no layout with Padding and lowered the gap to AchievedPadding. With rotation (UVPacker.AllowRotation, the
+        /// default, which the generator uses) none exists: for N positive-area charts the gaps alone need at least
+        /// (ceil(sqrt(N)) + 1) * Padding >= 1; without rotation, mixed chart sizes can be lowered although a layout exists. The
+        /// layout is valid, but a caller that needs the gap (eg bleed for texture filtering) must check this
+        /// </summary>
+        public bool PaddingLowered;
+        /// <summary> per chart: how it was flattened and its distortion </summary>
+        public List<ChartInfo> Charts = new List<ChartInfo>();
+        /// <summary> diagnostics: one entry per component for which the cone flattening was tried (Cones and Auto) </summary>
+        public List<ConeAttempt> ConeAttempts = new List<ConeAttempt>();
+
+        public class ConeAttempt
+        {
+            public int Triangles;
+            /// <summary> cones placed; -1 if the flattening failed </summary>
+            public int Cones;
+            /// <summary> the cone chart was used </summary>
+            public bool Accepted;
+            public bool Injective, WithinLimits;
+            /// <summary> ConeFlattening.EarlyStopped </summary>
+            public bool StoppedEarly;
+            public double Milliseconds;
+            /// <summary> ConeFlattening.PlacementTrace </summary>
+            public List<KeyValuePair<int, double>> Trace;
+        }
+
+        public class ChartInfo
+        {
+            public int Triangles;
+            /// <summary> "cones", "bff", "lscm", "slim", "tutte" or "point" (a chart of degenerate triangles only, all its UVs at one point) </summary>
+            public string Method;
+            public int Cones;
+            public ParameterizationDistortion Distortion;
+            public bool WithinLimits;
+        }
+
+        public UVAtlasGenerator(DMesh3 mesh)
+        {
+            Mesh = mesh;
+        }
+
+        public bool Succeeded { get { return Status == UVAtlasStatus.Success; } }
+
+        class Chart
+        {
+            public DMesh3 Disc;
+            public Vector2d[] UV;           // by vertex id of Disc
+            public int[] ToWorkV;           // vertex id of Disc -> vertex id of the work mesh
+            public int[] ToWorkT;
+            public ChartInfo Info = new ChartInfo();
+            public bool Injective;
+            public int SlimFailedAt;        // triangles of the last chart on its line of splits that SLIM could not help; 0: none
+            public int SlimFailures;        // how many charts on that line it could not help
+        }
+
+        DMesh3 work;
+        int scaleExp;               // the unit scale: the atlas is computed on the input times 2^-scaleExp (see Compute)
+        List<int[]> discToAtlasT;
+        int[] workToV, workToT;
+        List<Chart> charts;
+
+        bool fail(UVAtlasStatus status, string error)
+        {
+            Status = status; Error = error;
+            return false;
+        }
+
+        public bool Compute()
+        {
+            // Large components are segmented by local growing (#3452), which is faster but can need more charts for the
+            // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
+            // every chart: only successful atlases differ from that way.
+            int localPasses = MeshChartSegmentation.LocalPasses;
+            if (compute(LocalFrom))
+                return true;
+            return MeshChartSegmentation.LocalPasses != localPasses && compute(int.MaxValue);
+        }
+
+        /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
+        internal int LocalFrom = MeshChartSegmentation.LocalFrom;
+
+        bool compute(int localFrom)
+        {
+            Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
+            Overlap = null; Distortion = null; StoredOverlap = null;
+            AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
+            if (Pack && !(Padding >= 0 && Padding < UVPacker.MaxPadding))
+                return fail(UVAtlasStatus.InvalidInput, "Padding must be in [0, " + UVPacker.MaxPadding.ToString(System.Globalization.CultureInfo.InvariantCulture) + "), is " + Padding.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            if (Mesh.TriangleCount == 0)
+                return fail(UVAtlasStatus.InvalidMesh, "mesh has no triangles");
+            foreach (int vid in Mesh.VertexIndices()) {
+                Vector3d p = Mesh.GetVertex(vid);
+                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(p.z))
+                    return fail(UVAtlasStatus.InvalidMesh, "vertex " + vid + " is not finite");
+            }
+            // Unit scale (#2084, as MeshGeodesicDistance and QuadRemesher): the atlas is computed on the input times 2^-scaleExp, the
+            // exponent of its longest edge, so that the absolute thresholds of the flatteners and the packer act on edges of unit size
+            // (at 1e300 or 1e-150 they collapsed the layout) and every power-of-two scale of an input gives the same UVs; assemble
+            // puts the input positions back into AtlasMesh and scales SeamLength and the AreaScale of the distortions back.
+            scaleExp = gs.IntrinsicTriangulation.EdgeExponent(Mesh);
+            // a coordinate far beyond the edges (eg a triangle collapsed to a point, whose edges EdgeExponent does not see) must stay
+            // below 2^500 at unit scale, so that its square is finite
+            double maxCoord = 0;
+            foreach (int vid in Mesh.VertexIndices()) {
+                Vector3d p = Mesh.GetVertex(vid);
+                maxCoord = Math.Max(maxCoord, Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))));
+            }
+            if (maxCoord > 0)
+                scaleExp = Math.Max(scaleExp, MathUtil.FloorLog2(maxCoord) - 500);
+            work = MeshDiscCut.SplitAlongEdges(Mesh, null, out workToV, out workToT);
+            if (work == null)
+                return fail(UVAtlasStatus.InvalidMesh, "could not split the bowtie vertices");
+            if (scaleExp != 0)
+                foreach (int vid in work.VertexIndices()) {
+                    Vector3d p = work.GetVertex(vid);
+                    work.SetVertex(vid, new Vector3d(ExactPoint3.ScaleB(p.x, -scaleExp), ExactPoint3.ScaleB(p.y, -scaleExp), ExactPoint3.ScaleB(p.z, -scaleExp)));
+                }
+            charts = new List<Chart>();
+
+            List<List<int>> components = triangleComponents(work);
+            ComponentCount = components.Count;
+            // the charts of the first pass of the components so far: the budget of a component does not depend on
+            // whether an earlier one kept its second pass
+            int firstPassCharts = 0;
+            for (int ci = 0; ci < components.Count; ++ci) {
+                List<int> comp = components[ci];
+                int budget = Math.Max(1, MaxCharts - firstPassCharts - (components.Count - ci - 1));
+                if (Method == Methods.SingleChart) {
+                    string cutError;
+                    Chart c = flattenDisc(comp, out cutError);
+                    if (cutError != null) Error = cutError;
+                    if (c == null)
+                        return fail(UVAtlasStatus.Failed, Error);
+                    if (!c.Injective) c = makeInjective(comp, c);
+                    if (c == null)
+                        return fail(UVAtlasStatus.Failed, Error);
+                    charts.Add(c);
+                    firstPassCharts++;
+                    continue;
+                }
+                // the cone attempt of a large closed or open surface takes long, also where it is rejected: the segmentation
+                // that the charts then start with is computed beside it, and abandoned where the cones are taken (#3452)
+                using (SegmentAhead ahead = Method == Methods.Auto && comp.Count >= AheadFrom && Environment.ProcessorCount > 1
+                    && !gParallel.SerialOnThisThread ? new SegmentAhead(this, comp, budget, localFrom) : null) {
+                    if (Method == Methods.Cones || Method == Methods.Auto) {
+                        var attempt = new ConeAttempt { Triangles = comp.Count };
+                        var coneWatch = System.Diagnostics.Stopwatch.StartNew();
+                        Chart c = flattenCones(comp, attempt);
+                        attempt.Milliseconds = coneWatch.Elapsed.TotalMilliseconds;
+                        ConeAttempts.Add(attempt);
+                        if (c != null) { attempt.Injective = c.Injective; attempt.WithinLimits = c.Info.WithinLimits; }
+                        if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
+                            attempt.Accepted = true;
+                            charts.Add(c);
+                            ConeComponents++;
+                            ConeCount += c.Info.Cones;
+                            firstPassCharts++;
+                            continue;
+                        }
+                    }
+                    int used;
+                    if (!flattenCharts(comp, budget, localFrom, ahead, out used))
+                        return fail(UVAtlasStatus.Failed, Error);
+                    firstPassCharts += used;
+                }
+            }
+            assemble();
+            return Status == UVAtlasStatus.Success;
+        }
+
+
+        /// <summary> components of this many triangles or more are segmented beside their cone attempt (tests lower it) </summary>
+        internal int AheadFrom = MeshChartSegmentation.LocalFrom;
+        /// <summary> for tests: the segmentations computed beside a cone attempt that the charts then used </summary>
+        internal int AheadUsed;
+        /// <summary> for tests: how many SLIM retries of charts that overlap without a fold were skipped </summary>
+        internal int SlimSkipped;
+        /// <summary> charts of up to this many triangles are always retried (tests lower it) </summary>
+        internal int SlimRetryFloor = 20000;
+        /// <summary> larger ones too, until SLIM has failed this many times on their line of splits </summary>
+        internal int SlimRetryTries = 3;
+        /// <summary> for tests: splits of overlapping charts by distance instead of by normals </summary>
+        internal int DistanceSplits;
+        /// <summary> only charts of more triangles than this are split by distance (tests lower it) </summary>
+        internal int DistanceSplitFloor = 5000;
+        /// <summary> and whose split by normals would leave under one triangle in this many on one side (tests lower it) </summary>
+        internal int DistanceSplitShare = 500;
+        /// <summary> for tests: runs on the second thread before its segmentation </summary>
+        internal Action AheadStarted;
+
+        // the first segmentation of a component's charts, on another thread: a function of the mesh (only read) and its
+        // arguments, so the result is that of the call it replaces, whatever the threads do
+        sealed class SegmentAhead : IDisposable
+        {
+            readonly UVAtlasGenerator gen;
+            readonly System.Threading.Tasks.Task task;
+            volatile bool abandoned;
+            int[] labels;
+            MeshChartSegmentation.State saved;
+            int count, localPasses;
+
+            internal SegmentAhead(UVAtlasGenerator gen, List<int> comp, int budget, int localFrom)
+            {
+                this.gen = gen;
+                task = System.Threading.Tasks.Task.Factory.StartNew(() => {
+                    gen.AheadStarted?.Invoke();
+                    int before = MeshChartSegmentation.LocalPasses;
+                    count = gen.firstSegmentation(comp, budget, localFrom, () => abandoned, out labels, out saved);
+                    localPasses = MeshChartSegmentation.LocalPasses - before;
+                }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning,
+                    System.Threading.Tasks.TaskScheduler.Default);
+            }
+
+            internal int Take(out int[] labels, out MeshChartSegmentation.State saved)
+            {
+                task.GetAwaiter().GetResult();      // (an exception as the call itself would throw it)
+                // Compute asks the calling thread's count whether local growing was used
+                MeshChartSegmentation.LocalPasses += localPasses;
+                gen.AheadUsed++;
+                labels = this.labels;
+                saved = this.saved;
+                return count;
+            }
+
+            // where the charts were not asked for, their segmentation ends after its current pass; its errors do not matter
+            public void Dispose()
+            {
+                abandoned = true;
+                try { task.Wait(); }
+                catch (AggregateException) { }
+                task.Dispose();
+            }
+        }
+
+        // a second pass is run only if at most this share of the component's surface is over the limits after the first
+        const double SecondPassShare = 0.25;
+
+        // the charts of a component; used: the number of charts of the first pass
+        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, out int used)
+        {
+            // the segmentation of the second pass is the first one stopped at half: it is resumed from there
+            MeshChartSegmentation.State half0 = null;
+            int[] labels;
+            int n = ahead != null ? ahead.Take(out labels, out half0) : firstSegmentation(comp, budget, localFrom, null, out labels, out half0);
+            List<Chart> result = splitCharts(comp, budget, false, n, labels);
+            used = 0;
+            if (result == null)
+                return false;
+            used = result.Count;
+            double over = areaOverLimits(result);
+            // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
+            // surface is over the limits it cannot close the gap, at several times the work of the first
+            if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
+                string error = Error;
+                MeshChartSegmentation.State unused;
+                double maxAngle;
+                int m = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget - budget / 2, 0.1, 4, 1, out labels, out maxAngle,
+                    half0, 0, out unused, localFrom);
+                List<Chart> half = splitCharts(comp, budget, true, m, labels);
+                if (half != null && areaOverLimits(half) < over)
+                    result = half;
+                Error = error;
+            }
+            charts.AddRange(result);
+            return true;
+        }
+
+        // the segmentation that a component's charts start with (the second pass is resumed from the state saved at half)
+        int firstSegmentation(List<int> comp, int budget, int localFrom, Func<bool> abandon, out int[] labels,
+            out MeshChartSegmentation.State half)
+        {
+            double maxAngle;
+            return MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget, 0.1, 4, 1, out labels, out maxAngle,
+                null, budget - budget / 2, out half, localFrom, abandon);
+        }
+
+        // the n charts of a segmentation, each flattened; then charts over the limits split while there are fewer than
+        // budget, the worst first or breadth first. null if a chart has no injective flattening
+        List<Chart> splitCharts(List<int> comp, int budget, bool worstFirst, int n, int[] labels)
+        {
+            var regions = new List<int>[n];
+            for (int k = 0; k < n; ++k) regions[k] = new List<int>();
+            for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
+
+            // a chart, its region, and its place in the tree of splits: the initial chart it came from, then one step
+            // per split
+            var leaves = new List<(List<int> Region, Chart Chart, string Path)>();
+            // (-priority, place in the tree, index into leaves) of the charts over the limits
+            var open = new SortedSet<(double Key, string Path, int Index)>(Comparer<(double Key, string Path, int Index)>.Create(
+                (x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : compareInTree(x.Path, y.Path)));
+            Action<List<int>, Chart, string, int> add = (region, c, path, at) => {
+                if (at == leaves.Count) leaves.Add((region, c, path)); else leaves[at] = (region, c, path);
+                if (c == null || !c.Info.WithinLimits)
+                    open.Add((worstFirst ? -splitPriority(region, c) : 0, path, at));
+            };
+            var initial = new List<List<int>>(n);
+            foreach (var r in regions)
+                if (r.Count > 0)
+                    initial.Add(r);
+            Chart[] flat = flattenAll(initial);
+            for (int k = 0; k < flat.Length; ++k)
+                add(initial[k], flat[k], k.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), k);
+
+            while (open.Count > 0 && leaves.Count < budget) {
+                var next = open.Min;
+                open.Remove(next);
+                List<int> region = leaves[next.Index].Region;
+                if (region.Count <= 1)
+                    continue;
+                int[] split;
+                if (MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split) != 2)
+                    continue;
+                var a = new List<int>(); var b = new List<int>();
+                for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
+                Chart parent = leaves[next.Index].Chart;
+                Chart[] halves = flattenAll(new List<List<int>> { a, b }, parent);
+                // The normals of a chart that only overlaps itself can differ on a few triangles only. Where taking
+                // those off does not cure the large rest, split after split takes a few more off it: cut the chart
+                // into two parts far apart instead (#4205)
+                Chart rest = halves[a.Count > b.Count ? 0 : 1];
+                if (parent != null && !parent.Injective && overlapsOnly(parent) && (rest == null || !rest.Injective)
+                    && splitByDistanceInstead(region.Count, Math.Min(a.Count, b.Count), leaves.Count, budget)) {
+                    splitByDistance(region, out a, out b);
+                    ++DistanceSplits;
+                    halves = flattenAll(new List<List<int>> { a, b }, parent);
+                }
+                add(a, halves[0], next.Path + "0", next.Index);
+                add(b, halves[1], next.Path + "1", leaves.Count);
+            }
+
+            // by number of splits, then by place in the tree: the order does not depend on which chart was split first
+            leaves.Sort((x, y) => compareInTree(x.Path, y.Path));
+            var result = new List<Chart>(leaves.Count);
+            foreach (var leaf in leaves) {
+                Chart c = leaf.Chart;
+                if (c == null || !c.Injective)
+                    c = makeInjective(leaf.Region, c);
+                if (c == null)
+                    return null;
+                result.Add(c);
+            }
+            return result;
+        }
+
+        /// <summary> whether a large overlapping chart, whose split by normals left only `smaller` triangles (under one in
+        /// 500) on one side, is split by distance: only while most of the chart budget is free, else halves that still
+        /// overlap use up the limit </summary>
+        internal bool splitByDistanceInstead(int triangles, int smaller, int charts, int budget)
+        {
+            return triangles > DistanceSplitFloor && (long)DistanceSplitShare * smaller < triangles && budget >= 256 && 4L * charts < budget;
+        }
+
+        // two connected parts of a connected region: every triangle goes to the nearer (in steps over edges) of two
+        // triangles far apart
+        void splitByDistance(List<int> region, out List<int> a, out List<int> b)
+        {
+            var side = new Dictionary<int, int>(region.Count);
+            var queue = new Queue<int>();
+            Func<int, int, int> grow = (first, second) => {
+                foreach (int t in region) side[t] = -1;
+                queue.Clear();
+                side[first] = 0; queue.Enqueue(first);
+                if (second >= 0) { side[second] = 1; queue.Enqueue(second); }
+                int last = first;
+                while (queue.Count > 0) {
+                    last = queue.Dequeue();
+                    Index3i neighbours = work.GetTriNeighbourTris(last);
+                    for (int j = 0; j < 3; ++j) {
+                        int s;
+                        if (side.TryGetValue(neighbours[j], out s) && s < 0) {
+                            side[neighbours[j]] = side[last];
+                            queue.Enqueue(neighbours[j]);
+                        }
+                    }
+                }
+                return last;
+            };
+            int from = grow(region[0], -1);
+            grow(from, grow(from, -1));
+            a = new List<int>(); b = new List<int>();
+            foreach (int t in region) (side[t] == 0 ? a : b).Add(t);
+        }
+
+        static int compareInTree(string x, string y)
+        {
+            return x.Length != y.Length ? x.Length.CompareTo(y.Length) : string.CompareOrdinal(x, y);
+        }
+
+        double areaOverLimits(List<Chart> atlasCharts)
+        {
+            double sum = 0;
+            foreach (Chart c in atlasCharts)
+                if (!c.Info.WithinLimits)
+                    foreach (int t in c.ToWorkT) sum += work.GetTriArea(t);
+            return sum;
+        }
+
+        double areaOf(List<int> tris)
+        {
+            double sum = 0;
+            foreach (int t in tris) sum += work.GetTriArea(t);
+            return sum;
+        }
+
+        // surface area times the excess over the limits, the excess capped at 10 (a chart that folds counts as 10)
+        double splitPriority(List<int> region, Chart c)
+        {
+            const double cap = 10;
+            double excess = cap;
+            if (c != null && c.Injective) {
+                double area = (c.Info.Distortion.MeanAreaDistortion - MaxAreaDistortion) / Math.Max(MaxAreaDistortion, 1e-3);
+                double conformal = (c.Info.Distortion.MeanConformal - MaxConformalDistortion) / Math.Max(MaxConformalDistortion - 1, 1e-3);
+                double e = Math.Max(area, conformal);
+                if (e < cap) excess = Math.Max(e, 1e-3);     // NaN and infinity stay at the cap
+            }
+            return areaOf(region) * excess;
+        }
+
+        // the triangles (of the work mesh) as a new mesh
+        DMesh3 extract(IList<int> tris, out int[] toWorkV, out int[] toWorkT)
+        {
+            var sub = new DMesh3();
+            var map = new Dictionary<int, int>();
+            var tv = new List<int>();
+            toWorkT = new int[tris.Count];
+            for (int k = 0; k < tris.Count; ++k) {
+                Index3i t = work.GetTriangle(tris[k]);
+                Index3i nt = Index3i.Zero;
+                for (int j = 0; j < 3; ++j) {
+                    int v;
+                    if (!map.TryGetValue(t[j], out v)) {
+                        v = sub.AppendVertex(work.GetVertex(t[j]));
+                        map[t[j]] = v; tv.Add(t[j]);
+                    }
+                    nt[j] = v;
+                }
+                sub.AppendTriangle(nt);
+                toWorkT[k] = tris[k];
+            }
+            toWorkV = tv.ToArray();
+            return sub;
+        }
+
+        // the regions flattened side by side (each on its own copy of the triangles; the mesh is only read). The charts,
+        // and Error where a cut fails, are those of one region after the other
+        Chart[] flattenAll(List<List<int>> regions, Chart split = null)
+        {
+            var result = new Chart[regions.Count];
+            var errors = new string[regions.Count];
+            gParallel.ForRange(regions.Count, k => {
+                Chart c = flattenDisc(regions[k], out errors[k]);
+                // BFF is conformal; where it folds (eg at sliver triangles) the flip-free SLIM may be good enough
+                // SLIM keeps triangles from folding, not parts apart. Where it has failed several times on a chart that
+                // overlaps itself without a folded triangle, a large rest is tried again only once the splits have
+                // halved the last chart it failed on: a split often takes only a few triangles off, and there the retry
+                // costs seconds each time (#4205)
+                int failedAt = split == null ? 0 : split.SlimFailedAt, failures = split == null ? 0 : split.SlimFailures;
+                if (c != null && !c.Injective) {
+                    bool noFold = overlapsOnly(c);
+                    int n = regions[k].Count;
+                    if (skipSlimRetry(noFold, n, failedAt, failures))
+                        System.Threading.Interlocked.Increment(ref SlimSkipped);
+                    else {
+                        Chart s = slim(c);
+                        if (s != null && s.Info.WithinLimits) c = s;
+                        else if (noFold) { failedAt = n; ++failures; }
+                    }
+                }
+                if (c != null) { c.SlimFailedAt = failedAt; c.SlimFailures = failures; }
+                result[k] = c;
+            });
+            foreach (string error in errors)
+                if (error != null)
+                    Error = error;
+            return result;
+        }
+
+        // a result with a UV map for every triangle: flipped triangles are left to evaluate()
+        static bool hasMap(ParameterizationResult r)
+        {
+            return r.Succeeded || r.Status == ParameterizationStatus.FlippedTriangles;
+        }
+
+        /// <summary> whether a chart of so many triangles that is not injective goes without the SLIM retry; failedAt
+        /// and failures: the last chart on its line of splits that SLIM could not help, and how many there were </summary>
+        internal bool skipSlimRetry(bool noFold, int triangles, int failedAt, int failures)
+        {
+            return noFold && failures >= SlimRetryTries && triangles > SlimRetryFloor && 2 * triangles > failedAt;
+        }
+
+        // no UV triangle of the chart's map is flipped, of zero area or nearly collapsed
+        static bool overlapsOnly(Chart c)
+        {
+            ParameterizationDistortion d = c.Info.Distortion;
+            return d != null && d.FlippedTriangles + d.DegenerateUVTriangles == 0;
+        }
+
+        // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
+        Chart flattenDisc(IList<int> tris, out string error)
+        {
+            error = null;
+            int[] subToWorkV, subToWorkT;
+            DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
+            var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
+            if (!cut.Compute()) {
+                error = "cutting a chart into a disc failed: " + cut.Error;
+                return null;
+            }
+            DMesh3 disc = cut.CutMesh;
+            if (allDegenerate(disc)) {
+                // nothing to flatten (eg a stray collinear triangle): the vertices at one point, which the final
+                // checks accept because the surface triangles are degenerate too
+                Chart lc = makeChart(disc, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
+                evaluate(lc, pointLayout(disc), "point");
+                return lc;
+            }
+            ParameterizationResult r = new BoundaryFirstFlattening(disc) { ScaleToSurfaceArea = true }.Compute();
+            string method = "bff";
+            bool mapped = hasMap(r);        // a folded BFF map is kept: the overlap test judges it
+            if (!mapped) {
+                r = new LSCMParameterization(disc).Compute();
+                method = "lscm";
+                mapped = r.Succeeded;
+            }
+            var c = makeChart(disc, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
+            if (!mapped) {
+                c.Info.Method = method;
+                return c;   // UV null: not injective, gets the fallback
+            }
+            evaluate(c, r, method);
+            return c;
+        }
+
+        static bool allDegenerate(DMesh3 mesh)
+        {
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                if (!new TriangleFrame(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)).Degenerate)
+                    return false;
+            }
+            return true;
+        }
+
+        // UVs of a chart of degenerate triangles: all at one point. It has no area to texture, and a line of
+        // its 3D length would not be scaled by the packer (zero UV area) and could dominate the atlas.
+        static ParameterizationResult pointLayout(DMesh3 mesh)
+        {
+            Vector2d[] uv = new Vector2d[mesh.MaxVertexID];
+            return new ParameterizationResult() { UV = uv, Distortion = ParameterizationDistortion.Compute(mesh, uv) };
+        }
+
+        Chart flattenCones(IList<int> tris, ConeAttempt attempt)
+        {
+            int[] subToWorkV, subToWorkT;
+            DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
+            var cf = new ConeFlattening(sub) { FeatureWeight = FeatureWeight, MaxScaleFactor = MaxConeScaleFactor, MaxCones = MaxCones };
+            if (ConeEarlyStop && Method == Methods.Auto) { cf.EarlyStopCones = 12; cf.EarlyStopFactor = 6; }
+            ParameterizationResult r = cf.Compute();
+            attempt.Trace = cf.PlacementTrace;
+            attempt.StoppedEarly = cf.EarlyStopped;
+            attempt.Cones = hasMap(r) ? cf.ConeVertices.Count : -1;
+            if (!hasMap(r))
+                return null;
+            var c = makeChart(cf.CutMesh, cf.Cut.CutToInputVertex, cf.Cut.CutToInputTriangle, subToWorkV, subToWorkT);
+            evaluate(c, r, "cones");
+            c.Info.Cones = cf.ConeVertices.Count;
+            return c;
+        }
+
+        // the chart's disc flattened with SLIM (from the Tutte embedding), null if SLIM fails
+        Chart slim(Chart c)
+        {
+            ParameterizationResult r = new SLIMParameterization(c.Disc) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
+            if (!r.Succeeded) return null;
+            var s = new Chart() { Disc = c.Disc, ToWorkV = c.ToWorkV, ToWorkT = c.ToWorkT };
+            s.Info.Triangles = c.Info.Triangles;
+            evaluate(s, r, "slim");
+            return s;
+        }
+
+        // flip-free fallback: SLIM from the Tutte embedding, or the Tutte embedding (convex boundary: injective)
+        Chart makeInjective(IList<int> tris, Chart c)
+        {
+            if (c == null) {
+                int[] subToWorkV, subToWorkT;
+                DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
+                var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
+                if (!cut.Compute()) {
+                    Error = "cutting a chart into a disc failed: " + cut.Error;
+                    return null;
+                }
+                c = makeChart(cut.CutMesh, cut.CutToInputVertex, cut.CutToInputTriangle, subToWorkV, subToWorkT);
+            }
+            ParameterizationResult r = new SLIMParameterization(c.Disc) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
+            if (r.Succeeded) {
+                evaluate(c, r, "slim");
+                if (c.Injective) return c;
+            }
+            r = new TutteEmbedding(c.Disc).Compute();
+            if (!r.Succeeded) {
+                Error = "no injective parameterization of a chart: " + r.Error;
+                return null;
+            }
+            evaluate(c, r, "tutte");
+            if (!c.Injective) {
+                Error = "no injective parameterization of a chart (Tutte embedding not injective, eg degenerate surface triangles)";
+                return null;
+            }
+            return c;
+        }
+
+        Chart makeChart(DMesh3 disc, int[] discToSubV, int[] discToSubT, int[] subToWorkV, int[] subToWorkT)
+        {
+            var c = new Chart() { Disc = disc };
+            c.ToWorkV = new int[disc.MaxVertexID];
+            for (int v = 0; v < c.ToWorkV.Length; ++v) c.ToWorkV[v] = subToWorkV[discToSubV[v]];
+            c.ToWorkT = new int[disc.MaxTriangleID];
+            for (int t = 0; t < c.ToWorkT.Length; ++t) c.ToWorkT[t] = subToWorkT[discToSubT[t]];
+            c.Info.Triangles = disc.TriangleCount;
+            return c;
+        }
+
+        void evaluate(Chart c, ParameterizationResult r, string method)
+        {
+            c.UV = r.UV;
+            c.Info.Method = method;
+            c.Info.Distortion = r.Distortion;
+            UVOverlap ov = UVOverlap.Compute(c.Disc, r.UV);
+            // UV triangles may be degenerate only where the surface triangle is
+            c.Injective = ov.OverlappingPairs == 0 && ov.InvertedTriangles == 0 && CollapsedTriangles(c.Disc, ov) == 0;
+            c.Info.WithinLimits = c.Injective && r.Distortion.Triangles > 0
+                ? r.Distortion.MeanAreaDistortion <= MaxAreaDistortion && r.Distortion.MeanConformal <= MaxConformalDistortion
+                : c.Injective;
+        }
+
+        /// <summary>
+        /// UV-degenerate triangles of the overlap test whose surface triangle is not degenerate (a chart, or
+        /// part of it, flattened to a line)
+        /// </summary>
+        public static int CollapsedTriangles(DMesh3 mesh, UVOverlap overlap)
+        {
+            int n = 0;
+            foreach (int tid in overlap.DegenerateTriangleIds) {
+                Index3i t = mesh.GetTriangle(tid);
+                if (!new TriangleFrame(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)).Degenerate)
+                    n++;
+            }
+            return n;
+        }
+
+        void assemble()
+        {
+            var atlas = new DMesh3(Mesh.HasVertexNormals, Mesh.HasVertexColors, true, Mesh.HasTriangleGroups);
+            var uv = new List<Vector2d>();
+            var toV = new List<int>();
+            var toT = new List<int>();
+            var chartOf = new List<int>();
+            discToAtlasT = new List<int[]>();
+            for (int ci = 0; ci < charts.Count; ++ci) {
+                Chart c = charts[ci];
+                int[] map = new int[c.Disc.MaxVertexID];
+                int[] tmap = new int[c.Disc.MaxTriangleID];
+                discToAtlasT.Add(tmap);
+                foreach (int v in c.Disc.VertexIndices()) {
+                    map[v] = atlas.AppendVertex(work, c.ToWorkV[v]);
+                    uv.Add(c.UV[v]);
+                    toV.Add(workToV[c.ToWorkV[v]]);
+                }
+                foreach (int t in c.Disc.TriangleIndices()) {
+                    Index3i tri = c.Disc.GetTriangle(t);
+                    int wt = c.ToWorkT[t];
+                    tmap[t] = atlas.AppendTriangle(new Index3i(map[tri.a], map[tri.b], map[tri.c]), Mesh.HasTriangleGroups ? work.GetTriangleGroup(wt) : -1);
+                    toT.Add(workToT[wt]);
+                    chartOf.Add(ci);
+                }
+                Charts.Add(c.Info);
+                if (!c.Info.WithinLimits) ChartsOverLimit++;
+            }
+            AtlasMesh = atlas;
+            AtlasToInputVertex = toV.ToArray();
+            AtlasToInputTriangle = toT.ToArray();
+            TriangleChart = chartOf.ToArray();
+            ChartCount = charts.Count;
+            UV = uv.ToArray();
+
+            string packError = null;
+            Vector2d[] unitUV = null;           // unpacked UVs at unit scale, for Distortion (both sides of it at unit scale)
+            if (Pack) {
+                var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
+                ParameterizationResult pr = packer.Compute();
+                if (pr.Succeeded) {
+                    UV = pr.UV;
+                    Coverage = packer.Coverage;
+                    AchievedPadding = packer.AchievedPadding;
+                    PaddingLowered = !pr.Converged;
+                } else
+                    packError = "packing failed (" + pr.Status + "): " + pr.Error;   // fails closed below: the UVs are unpacked
+            }
+            if (!Pack && scaleExp != 0) {
+                // unpacked UVs are in surface lengths: back to the input's scale (the per-chart tests below use the unit-scale
+                // chart UVs; the float range is checked on the stored UVs). The packer refuses only charts of zero size, whose
+                // UVs are at one point: the same at every scale.
+                unitUV = UV;
+                UV = new Vector2d[unitUV.Length];
+                for (int v = 0; v < UV.Length; ++v)
+                    UV[v] = new Vector2d(ExactPoint3.ScaleB(unitUV[v].x, scaleExp), ExactPoint3.ScaleB(unitUV[v].y, scaleExp));
+            }
+            foreach (int v in atlas.VertexIndices())
+                atlas.SetVertexUV(v, (Vector2f)UV[v]);
+
+            // seams: atlas boundary edges on interior input edges (each seam edge has two sides)
+            foreach (int eid in atlas.BoundaryEdgeIndices()) {
+                Index2i ev = atlas.GetEdgeV(eid);
+                int ie = Mesh.FindEdge(AtlasToInputVertex[ev.a], AtlasToInputVertex[ev.b]);
+                if (ie != DMesh3.InvalidID && !Mesh.IsBoundaryEdge(ie))
+                    SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
+            }
+
+            Distortion = ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
+            if (Pack) {
+                Overlap = UVOverlap.Compute(atlas, UV);
+                StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
+            } else {
+                // charts are not placed: test each chart by itself, with the triangle ids of AtlasMesh
+                Overlap = new UVOverlap();
+                StoredOverlap = new UVOverlap();
+                for (int ci = 0; ci < charts.Count; ++ci) {
+                    Chart c = charts[ci];
+                    merge(Overlap, UVOverlap.Compute(c.Disc, c.UV), discToAtlasT[ci]);
+                    merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV)), discToAtlasT[ci]);
+                }
+            }
+            CollapsedTriangleCount = CollapsedTriangles(atlas, Overlap);
+            FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);
+            bool overflow = false;
+            foreach (int v in atlas.VertexIndices()) {
+                Vector2f f = atlas.GetVertexUV(v);
+                if (!MathUtil.IsFinite(f.x) || !MathUtil.IsFinite(f.y)) overflow = true;
+            }
+            if (packError != null) {
+                Status = UVAtlasStatus.Failed;
+                Error = packError;
+            } else if (Overlap.OverlappingPairs > 0 || Overlap.InvertedTriangles > 0 || CollapsedTriangleCount > 0 || overflow) {
+                Status = UVAtlasStatus.Failed;
+                Error = Overlap.OverlappingPairs + " overlapping UV triangle pairs, " + Overlap.InvertedTriangles + " inverted UV triangles, "
+                    + CollapsedTriangleCount + " UV triangles of zero area on non-degenerate surface triangles"
+                    + (overflow ? ", UVs out of the float range" : "");
+            } else if (ChartsOverLimit > 0) {
+                Status = UVAtlasStatus.DistortionLimitExceeded;
+                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits";
+            } else
+                Error = null;   // a chart attempt that failed and was replaced (eg a disc cut, then a split) is not an error of the result
+            if (scaleExp != 0) {
+                // back to the input's scale: its positions, the seam length and, for packed UVs (in the unit square), UV area /
+                // surface area (the unpacked UVs, in surface lengths, were scaled back before they were stored). The charts' distortions compare a chart's UVs with
+                // its surface, both at unit scale: they hold at the input's scale as they are.
+                foreach (int v in atlas.VertexIndices())
+                    atlas.SetVertex(v, Mesh.GetVertex(AtlasToInputVertex[v]));
+                SeamLength = ExactPoint3.ScaleB(SeamLength, scaleExp);
+                if (Pack)
+                    Distortion.AreaScale = ExactPoint3.ScaleB(Distortion.AreaScale, -2 * scaleExp);
+            }
+        }
+
+        static Vector2d[] storedUV(Vector2d[] uv)
+        {
+            Vector2d[] f = new Vector2d[uv.Length];
+            for (int v = 0; v < uv.Length; ++v) f[v] = (Vector2d)(Vector2f)uv[v];
+            return f;
+        }
+
+        // add the results of a chart's test, with its triangle ids mapped to AtlasMesh
+        static void merge(UVOverlap into, UVOverlap from, int[] toAtlasT)
+        {
+            into.OverlappingPairs += from.OverlappingPairs;
+            into.InvertedTriangles += from.InvertedTriangles;
+            into.DegenerateTriangles += from.DegenerateTriangles;
+            foreach (Index2i p in from.Pairs)
+                if (into.Pairs.Count < into.MaxReportedPairs) {
+                    int a = toAtlasT[p.a], b = toAtlasT[p.b];
+                    into.Pairs.Add(new Index2i(Math.Min(a, b), Math.Max(a, b)));
+                }
+            foreach (int t in from.InvertedTriangleIds) into.InvertedTriangleIds.Add(toAtlasT[t]);
+            foreach (int t in from.DegenerateTriangleIds) into.DegenerateTriangleIds.Add(toAtlasT[t]);
+        }
+
+        static List<List<int>> triangleComponents(DMesh3 mesh)
+        {
+            var comps = new List<List<int>>();
+            int[] label = new int[mesh.MaxTriangleID];
+            for (int i = 0; i < label.Length; ++i) label[i] = -1;
+            foreach (int seed in mesh.TriangleIndices()) {
+                if (label[seed] >= 0) continue;
+                var list = new List<int>();
+                var stack = new Stack<int>();
+                stack.Push(seed); label[seed] = comps.Count;
+                while (stack.Count > 0) {
+                    int t = stack.Pop();
+                    list.Add(t);
+                    Index3i nb = mesh.GetTriNeighbourTris(t);
+                    for (int j = 0; j < 3; ++j)
+                        if (nb[j] != DMesh3.InvalidID && label[nb[j]] < 0) { label[nb[j]] = comps.Count; stack.Push(nb[j]); }
+                }
+                list.Sort();
+                comps.Add(list);
+            }
+            return comps;
+        }
+    }
+}

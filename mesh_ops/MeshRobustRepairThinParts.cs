@@ -13,6 +13,7 @@ namespace gs
         internal const double ThinPart = 0.01;
 
         // whether a thin closed component of the input has not kept its volume in the repaired mesh, to CleanedVolumeChange. Asked of all components in its box, on both sides (one can lie in another)
+        internal static int ThinSeen, ThinTaken;    // (measuring branch only)
         internal static bool thin_part_changed(DMesh3 input, DMesh3 repaired)
         {
             Solids given = Solids.Of(input), there = null;

@@ -46,5 +46,7 @@ static partial class Program
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+        row["thin_seen"] = MeshRobustRepair.ThinSeen; row["thin_taken"] = MeshRobustRepair.ThinTaken; row["losses"] = repair.ResultLosses.ToString();
+        CompareWithOld(mesh, result);
     }
 }
