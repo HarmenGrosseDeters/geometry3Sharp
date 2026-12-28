@@ -61,7 +61,7 @@ namespace gs
             AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
             double cellSize = bounds.MaxDim / hashN;
             if (VertexTolerance > cellSize) cellSize = VertexTolerance;
-            hash.Build(cellSize, bounds.Min);
+            hash.BuildForBalls(cellSize, bounds.Min, Math.Abs(VertexTolerance));
 
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
