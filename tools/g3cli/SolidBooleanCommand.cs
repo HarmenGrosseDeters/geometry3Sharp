@@ -305,8 +305,9 @@ namespace g3cli
                 pipe.MaxDeviationTwoSided = args.Bool("max_deviation_two_sided");
                 pipe.PreventSelfIntersections = args.Bool("prevent_self_intersections");
                 pipe.MinTriangleQuality = minTriQuality;
-                pipe.PairContacts = args.Bool("pair_contacts");
                 pipe.PairContactsMode = ParseEnumSnake<SolidBooleanPipeline.PairContactsModes>(args.String("pair_contacts_mode"), "pair_contacts_mode");
+                if (args.Bool("pair_contacts"))
+                    pipe.PairContactsMode = SolidBooleanPipeline.PairContactsModes.On;
                 pipe.SeparateSelfContacts = separateSelfContacts;
                 pipe.PreserveTriangleGroups = args.Bool("preserve_triangle_groups");
                 if (maxPieces > 0)
@@ -837,11 +838,10 @@ namespace g3cli
                     case "MinTriangleQuality":
                         delta["min_triangle_quality"] = ParseDoubleNode(val);
                         break;
-                    case "PairContacts":
-                        delta["pair_contacts"] = ParseBoolNode(val);
-                        break;
                     case "PairContactsMode":
                         delta["pair_contacts_mode"] = SafeSnake(val);
+                        if (SafeSnake(val) == "off")
+                            delta["pair_contacts"] = false;   // the boolean switch would turn it on again
                         break;
                     case "InputRoles": {
                         string roleSnake = SafeSnake(val);

@@ -2,11 +2,13 @@
 using System;
 using g3.CoreMathPort;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using g3;
 
 namespace gs
 {
     /// <summary> Result of IntegrableFrames.Compute(). </summary>
+    [Experimental("G3EXP004")]
     public enum IntegrableFramesStatus
     {
         Success = 0,
@@ -42,6 +44,7 @@ namespace gs
     /// the same input gives the same output bit for bit; power of two scalings of the mesh with the same scaling of TargetEdgeLength
     /// (and of SizeFunction) give the same output bit for bit. Compute() can be called again.
     /// </summary>
+    [Experimental("G3EXP004")]
     public class IntegrableFrames
     {
         public DMesh3 Mesh;

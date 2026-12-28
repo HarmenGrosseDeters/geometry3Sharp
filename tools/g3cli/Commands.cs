@@ -278,7 +278,7 @@ namespace g3cli
                         .ToList();
                     if (ignoredRobust.Count > 0)
                         warnings.Add($"method 'auto' ignores robust-only options: {string.Join(", ", ignoredRobust)}");
-                    var repair = new MeshAutoRepair(new DMesh3(mesh));
+                    var repair = new MeshAutoRepair(new DMesh3(mesh)) { CheckSelfIntersections = false };   // (the result is checked below)
                     configure(repair);
                     // (false also where nothing is left, which the check below says)
                     if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
@@ -427,7 +427,8 @@ namespace g3cli
                 // (a result that is not clean is said so even where the metrics skip the self-intersection count)
                 string notClean = selfInt ? ((JsonObject)o["mesh"])["not_clean_reason"]?.GetValue<string>() ?? "" : MeshRobustRepair.NotCleanReason(result, true);
                 if (notClean != "")
-                    warnings.Add("the repair result is not clean: " + notClean);
+                    warnings.Add("the repair result is not clean: " + notClean
+                        + (args.String("method") == "auto" && notClean.Contains("self-intersections") ? " (method 'auto' removes no crossings, use method 'robust')" : ""));
                 o["warnings"] = Warnings(warnings);
                 return o;
             };
@@ -1217,6 +1218,7 @@ namespace g3cli
                 if (targets[0] == "triangles" && mesh.TriangleCount > args.Integer("triangles"))
                     warnings.Add($"the triangle target {args.Integer("triangles")} was not reached: {mesh.TriangleCount} triangles remain");
                 if (partitioned) o["used_partition"] = usedPartition;
+                else o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);
                 o["warnings"] = Warnings(warnings);

@@ -68,12 +68,14 @@ Status of the bullets below: they were last rewritten on 2026-12-08, and later m
 
 ## Open decisions (owner)
 
-Checked on **2026-12-08**. The decisions below are the ones the coordinator has put to the owner, with the question; the week plan ([plans/week-2026-12-08.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/week-2026-12-08.md) section 3) lists when each becomes ready.
+Checked on **2026-12-28**. None of the decisions listed here on 2026-12-08 is still open: the merged branches were deleted on 2026-12-25 (the experiment branches were not approved for deletion and stay), `#1774`, `#2153`, `#2226`, `#2409` and `#2426` are closed, R65 is merged (`#2455`, `#2463`), and `#1047` stays a documented tail (owner 2026-11-19; the issue is open). Decided on 2026-12-28: the mesh repair bar of the beta is holes up to 0.1 % of the surface; PR 4372 (experimental marks) may merge; tetrahedra without a wrap are "Usable with stated limits, closed inputs only"; `#3379` is cured before the beta and blocks it; `Remesher` and `Reducer` count as robust, with the time on large models as a named limit (`#4171`); mesh data moves to one array per `DVector` (`#4351`), left are its review and merge. The week plan is [plans/week-2026-12-28.md](plans/week-2026-12-28.md).
 
-- **Branch deletion (decided, owner action pending; [plan #1252](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/platform-delete-merged-branches.md)):** the coordinator lists merged/superseded remote branches and the owner deletes them (owner 2026-11-17; sessions cannot delete branches; `runs/*` data branches stay).
-- **Exact pipeline review ideas (`#2153`):** items 8-11 (rigid patch translation (`#2148` is merged), exact-coordinate chaining, small-cell agglomeration, Steiner-free tet export) are parked pending owner go / caller demand.
-- **Pilot-to-production inventory (`#1774`):** optional follow-ups (e.g., running-error-bound / parallel reduction for `BooleanVolumeGradient` moments, `SymbolicTaylor` Stage-1.5 filter) wait on owner prioritization.
-- **Output-changing levers, each ready after its lane's measurement:** `#2226` (adaptive window, heap arity, a raw-triangle budget or a size exception; S1/S2/C3/C1 merged and S3/C4/C5 dropped, ready after combined `runtime-watch` re-measurement); `#2409` for 55928 (a size exception or a pieces budget, after levers 1-4); `#2426` only if its lemma can be neither proved nor guarded (an output difference inside the undecided band); R65 (3D distances above 1e-4 rad: the behaviour of the upstream class); rounding at the budget (`#1047`, `#1630`): which lever to build after B2's lever note, region-at-once retriangulation being an owner topic.
+- **Repair of thin plates (PRs 4357, 4419):** approved at 06:30 on 12-28, will be asked again with pictures: some right results on made files get a thin gap partly filled (27 of 1,500).
+- **Booleans (PR 4203):** take the narrower hollow mark? Asked after its run on web pairs.
+- **`MeshAutoRepair`:** what success rate or behaviour does "robust" ask of it?
+- **Alpha wrap (`#3494`):** is the mark on wraps that may have lost solid enough for "robust"?
+- **Do `#4386` (repair) and `#4397` (partition) block the beta?**
+- **Multi-material partition:** end its experimental status? Not needed for the beta.
 
 Standing rules (not pending): a Phase 5 item that is not small goes to the owner first (owner 2026-11-03); each port from Geogram (BSD-3, may be read and ported, owner 2026-11-03) or another permissive library is a decision with an A/B ([sources-surveys.md](roadmap/sources-surveys.md#open)). Earlier recorded decision logs (2026-11-17, 2026-11-22) live in the topic subpages and [history.md](roadmap/history.md).
 

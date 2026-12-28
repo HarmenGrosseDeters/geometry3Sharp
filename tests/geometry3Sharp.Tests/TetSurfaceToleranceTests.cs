@@ -606,7 +606,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CancelWhileFinishing()
         {
-            DMesh3 m = Cylinder();
+            DMesh3 m = Cylinder(16);     // (one run per check: 32 slices took 18 s, 16 have 22 checks and take 5 s)
             // as the finishing run starts
             bool starting = false;
             MeshTetrahedralization tm = Finish(m, set: t => { t.FinishStartingForTest = () => starting = true; t.CancelF = () => starting; });

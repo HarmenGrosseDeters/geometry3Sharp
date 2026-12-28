@@ -129,6 +129,7 @@ Implemented from the papers, no code taken over. CGAL's implementation (`Alpha_w
 | Centred input of the wrap (`MeshAlphaWrap.CenterInput`, default on, `#2897`, `#2751`): the input is moved by the multiple of a power-of-two lattice (at least the diagonal) nearest to the bounding box centre, so the translation is exact in floating point, and `Result` is moved back | own design (an exact power-of-two translation; the PR names no source); recorded by the sources audit of 2026-12-19 |
 | Two-pass raw-size budget (`MeshAlphaWrap.TwoPassBudget`, opt-in, `#3015`, `#3020`, design `#3014`, `#2430`): a coarsened pilot wrap gives the real raw count `N1` at coarsening `k1`; the second pass uses `k2 = max(1, k1 sqrt(N1/B))`, a retry the geometric mean `sqrt(k1 k2)` | own design from the measured scaling of the raw count with the coarsening; no paper; recorded by the sources audit of 2026-12-19 |
 | Incremental Delaunay triangulation by cavities | A. Bowyer, *Computing Dirichlet tessellations*, The Computer Journal 1981; D. F. Watson, *Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes*, The Computer Journal 1981 |
+| Fitting the wrap to its input (`MeshAlphaWrap.FitToInput`): snap, then split, insert and flip where the surface is farther than a tolerance from the input, each step checked | own design. Related: L. P. Kobbelt, J. Vorsatz, U. Labsik, H.-P. Seidel, *A Shrink Wrapping Approach to Remeshing Polygonal Surfaces*, Computer Graphics Forum 18(3), 1999 (only the abstract read: a surface shrunk onto the target); M. Beeren, MSc thesis, TU Delft 2026 (refining alpha wrap facets whose centroid is too far from the input; keeps the enclosure and the constant distance) | papers only, no code read |
 | Narrow-passage guard (`MeshAlphaWrap.GuardNarrowPassages`): a facet whose dual edge passes within alpha of the input and ends with alpha of clearance again is carved if a polyline that keeps alpha leads there; else it waits until no other is left, then the offset-surface point at the first closer place is inserted | own design, no source; the separation and termination argument reuses Lemma 2 of Portaneri et al. 2022 ([ALPHA_WRAP_PAPER_NOTES.md](../internal/design/ALPHA_WRAP_PAPER_NOTES.md) section 9) |
 | Round-based parallel carving (Alpha Wrap 3.0 lever (B)): gates taken in priority order, evaluated in parallel against the round's state, committed in priority order where their read set misses the writes kept before them (the others deferred), insertions planned read only, ids assigned serially, writes applied in parallel; the result independent of the thread count | G. E. Blelloch, J. T. Fineman, P. B. Gibbons, J. Shun, *Internally deterministic parallel algorithms can be fast*, PPoPP 2012 (deterministic reservations: reserve in priority order, commit the winners; Delaunay refinement among the examples); independent cavities in parallel Delaunay refinement: A. N. Chernikov, N. P. Chrisochoides, *Three-dimensional Delaunay refinement for multi-core processors*, ICS 2008; the guarantee and determinism argument: [ALPHA_WRAP_ROUNDS.md](../internal/design/ALPHA_WRAP_ROUNDS.md) |
 | Point location by a stochastic walk | O. Devillers, S. Pion, M. Teillaud, *Walking in a triangulation*, IJFCS 2002 |
@@ -707,6 +708,32 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Centre lines from level curves of the surface distance from each end | F. Lazarus, A. Verroust, *Level set diagrams of polyhedral objects*, Solid Modeling 1999 (idea; no code) |
 | Body segment lengths as shares of the height | R. Drillis, R. Contini, *Body segment parameters*, 1966 |
+
+---
+
+## Multi-plane slicing, overhang analysis, and 2D nesting (`MeshSlicer`, `OverhangAnalysis`, `Nesting2d`)
+
+Own clean-room implementations using existing library building blocks (`ExactPredicates.Orient2d`, `CoreMath.Cos`, `gParallel`, and `Clipper2Polygons`); no external slicer or nesting code was read or ported.
+
+| Part | Source |
+|---|---|
+| Simulation of Simplicity / consistent symbolic plane perturbation (`h >= h_k` vs `h < h_k`) for tie-free triangle-plane slicing | H. Edelsbrunner, E. P. Mücke, *Simulation of Simplicity*, ACM TOG 9(1), 1990 (concept only; own plane-height rule) |
+| Bottom-left-fill 2D irregular bin-packing with discrete rotations and vertex-alignment candidates (discrete no-fit-polygon subset) | E. K. Burke, G. Kendall, G. Whitwell, *A New Placement Heuristic for the Orthogonal Stock-Cutting Problem*, Operations Research 52(4), 2004; J. A. Bennell, J. F. Oliveira, *The geometry of nesting problems: A tutorial*, EJOR 184(2), 2008 (concepts only; own implementation on `Clipper2Polygons`) |
+| Additive-manufacturing overhang angle criterion (`dot(n, -buildDir) > cos(90° - maxOverhang)`) and unsupported local-minimum plateau detection | Standard AM geometry definitions; own implementation using `CoreMath.Cos` and flat-plateau BFS |
+
+---
+
+## Subdivision surfaces (`CatmullClarkSubdivision`, `LoopSubdivision`)
+
+Implemented strictly from published academic papers; no third-party or GPL code was read or ported.
+
+| Part | Source |
+|---|---|
+| Catmull-Clark face, edge, and vertex subdivision stencils on arbitrary polygon meshes | E. Catmull, J. Clark, *Recursively generated B-spline surfaces on arbitrary topological meshes*, Computer-Aided Design 10(6):350–355, 1978 |
+| Loop triangle subdivision stencils and smooth vertex weight $\beta(n)$ | C. Loop, *Smooth Subdivision Surfaces Based on Triangles*, M.S. thesis, University of Utah, 1987 |
+| Exact Catmull-Clark limit-surface positions and subdominant Fourier tangent masks | M. Halstead, M. Kass, T. DeRose, *Efficient, fair interpolation using Catmull-Clark surfaces*, SIGGRAPH 1993, pp. 35–44 |
+| Semi-sharp creases (per-level sharpness decay, linear blending between smooth and sharp rules, dart and corner classification) | T. DeRose, M. Kass, T. Truong, *Subdivision surfaces in character animation*, SIGGRAPH 1998, pp. 85–94 |
+| Boundary and crease limit-tangent masks for smooth normals at extraordinary boundary vertices | H. Biermann, A. Levin, D. Zorin, *Piecewise smooth subdivision surfaces with normal control*, SIGGRAPH 2000, pp. 113–120 |
 
 ## 3D parametric splines and twist-free rail sweeps (`NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator`)
 

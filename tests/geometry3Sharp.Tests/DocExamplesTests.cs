@@ -1143,6 +1143,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AlphaWrapExample_WrapAndFit_FollowsTheInnerCorner()
+        {
+            MeshAlphaWrap.FitToInputReport report = AlphaWrapExample.WrapAndFit(out DMesh3 input, out DMesh3 result);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.False(report.KeptPlainWrap);
+            Assert.True(report.FittedMeanDistance < 0.1 * report.WrapMeanDistance);
+            double v = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).x;
+            Assert.Equal(12, v, 9);
+            Assert.InRange(MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x, 0.995 * v, 1.005 * v);
+        }
+
+        [Fact]
         public void SolidBooleanPipelineExample_CutsWithAnOpenSheet()
         {
             SolidBooleanPipeline pipeline = SolidBooleanPipelineExample.CutWithAnOpenSheet();
@@ -2627,6 +2639,82 @@ namespace geometry3Sharp.Tests
                 System.Math.Abs(s.FrameTransformedByMatrix4x4.Z - s.FrameTransformedByG3.z) < 1e-5);
             Assert.Equal(new Vector3f(14f, 25f, 36f), s.SpanMutatedVertex);
 #endif
+        }
+
+        [Fact]
+        public void MeshSlicerAndOverhangExample_SlicesHollowBoxAndDetectsOverhangMinimum()
+        {
+            var (slicer, overhangs) = MeshSlicerAndOverhangExample.Run();
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Status);
+            Assert.Equal(8, slicer.Layers.Count);
+            Assert.Equal(0, slicer.OpenSliceCount);
+            Assert.Equal(16.0, slicer.Layers[0].Area, 12);
+            Assert.Equal(12.0, slicer.Layers[3].Area, 12);
+            Assert.Single(slicer.Layers[3].Polygons[0].Holes);
+
+            Assert.Equal(OverhangAnalysisStatus.Success, overhangs.Status);
+            Assert.Equal(4, overhangs.OverhangTriangleIds.Count);
+            Assert.Single(overhangs.OverhangIslands);
+            Assert.Single(overhangs.UnsupportedMinima);
+            Assert.Equal(1.0, overhangs.UnsupportedMinima[0].Height, 12);
+        }
+
+        [Fact]
+        public void SubdivisionExample_CatmullClarkAndLoop()
+        {
+            DPolyMesh cube = SubdivisionExample.CatmullClarkCubeWithCrease(out Vector3d[] normals);
+            Assert.NotNull(cube);
+            Assert.True(cube.IsAllQuads());
+            Assert.Equal(96, cube.FaceCount);
+            Assert.Equal(cube.VertexCount, normals.Length);
+            Assert.All(normals, n => Assert.InRange(n.Length, 0.999999, 1.000001));
+            for (int v = 0; v < 4; ++v)
+                Assert.Equal(0.0, cube.GetVertex(v).z, 14);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cube.ToDMesh3(out _)));
+
+            DMesh3 oct = SubdivisionExample.LoopOctahedron();
+            Assert.NotNull(oct);
+            Assert.Equal(8 * 16, oct.TriangleCount);
+            Assert.True(oct.IsClosed());
+            Assert.True(oct.HasTriangleGroups && oct.HasVertexNormals);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(oct));
+        }
+
+        [Fact]
+        public void MeshPbrHelpersExample_TangentsLayoutAndBake()
+        {
+            var mesh = new DMesh3();
+            mesh.EnableVertexNormals(Vector3f.AxisZ);
+            mesh.EnableVertexUVs(Vector2f.Zero);
+            int v0 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.1f)));
+            int v1 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.1f)));
+            int v2 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.9f)));
+            int v3 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.9f)));
+            mesh.AppendTriangle(v0, v1, v2);
+            mesh.AppendTriangle(v0, v2, v3);
+
+            MeshRenderLayout layout = MeshPbrHelpersExample.BuildTangentsAndLayout(mesh, out MeshTangents tangents);
+            Assert.Equal(MeshTangentsStatus.Success, tangents.Status);
+            Assert.Equal(layout.VertexCount * 4, layout.Tangents.Length);
+            Assert.Equal(2, layout.TriangleCount);
+            Assert.InRange(Math.Abs(layout.Tangents[0] - 1.0f), 0.0f, 1e-5f);
+            Assert.Equal(1.0f, layout.Tangents[3]);
+
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 25 }.Generate().MakeDMesh();
+            DMesh3 opt = MeshPbrHelpersExample.OptimizeLayout(sphere, out MeshLayoutOptimizerStatus lStatus, out VertexCacheStats before, out VertexCacheStats after);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, lStatus);
+            Assert.Equal(sphere.TriangleCount, opt.TriangleCount);
+            Assert.True(opt.IsClosed());
+            Assert.True(after.AcmrLru < before.AcmrLru);
+            Assert.True(after.AcmrLru < 0.75);
+
+            MeshAttributeBaker baker = MeshPbrHelpersExample.BakeMaps(mesh, mesh, resolution: 32);
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+            Assert.True(baker.CoveredTexelCount > 100);
+            Assert.Equal(32 * 32 * 3, baker.TangentSpaceNormals.Length);
+            Assert.Equal(32 * 32, baker.AmbientOcclusion.Length);
+            Assert.Equal(32 * 32, baker.SignedHeight.Length);
+            Assert.Equal(32 * 32, baker.Curvature.Length);
         }
 
         [Fact]

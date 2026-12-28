@@ -39,8 +39,9 @@ namespace g3
     ///   * .3mf : 3D Manufacturing Format (core spec), converted to millimeters
     ///   * .gltf / .glb : glTF 2.0
     /// 
-    /// Easiest use is the static <see cref="ReadMergedMesh(string)"/>, which returns everything in the file as one mesh, or
-    /// <see cref="ReadMeshes(string)"/>, which returns one mesh per part. <see cref="ReadMesh(string)"/> returns the first part only.
+    /// Easiest use is the static <see cref="ReadMeshes(string)"/>, which returns one mesh per object of the file, or
+    /// <see cref="ReadMergedMesh(string)"/>, which returns everything as one mesh. <see cref="ReadMesh(string)"/> is for files
+    /// that hold one mesh and refuses the others.
     /// To get all meshes and error details, use <see cref="ReadFile(string, ReadOptions, IMeshBuilder)"/> with a
     /// <see cref="DMesh3Builder"/> and read builder.Meshes afterwards.
     /// Read errors are returned as an <see cref="IOReadResult"/> code, exceptions thrown by format readers are
@@ -445,31 +446,70 @@ namespace g3
 
 
         /// <summary>
-        /// This is basically a utility function, returns first mesh in file, with default options.
+        /// The mesh of a file that holds one mesh, with default options. It refuses with a <see cref="NotSupportedException"/>:
+        /// .3mf, .gltf and .glb files, which are made to hold several objects (also a file that holds one), and any other file
+        /// that holds several meshes with vertices (eg ASCII STL with several solids, or a .g3mesh written with several meshes).
+        /// Use <see cref="ReadMeshes(string)"/> (one mesh per object) or <see cref="ReadMergedMesh(string)"/> (all as one) for these.
         /// Returns null if the read failed (the error code is discarded; use <see cref="ReadFile(string, ReadOptions, IMeshBuilder)"/>
         /// to get it). Throws ArgumentOutOfRangeException if the file was read successfully but contains no mesh.
-        /// Other meshes in the file (eg further 3MF build items, glTF nodes, STL solids) are discarded without any message:
-        /// use <see cref="ReadMergedMesh(string)"/> for the whole file or <see cref="ReadMeshes(string)"/> to see how many there are.
-        /// Warnings are not returned either, eg that vertices were doubled at the 32,766-triangles-per-vertex limit.
+        /// Content that is not read gives a warning, which this overload discards: see <see cref="ReadMesh(string, ParsingMessagesHandler)"/>.
+        /// Up to 1.0.324 this returned the first mesh of any file and dropped the others without a message.
         /// </summary>
         static public DMesh3 ReadMesh(string sFilename)
         {
-            DMesh3Builder builder = new DMesh3Builder();
-            IOReadResult result = ReadFile(sFilename, ReadOptions.Defaults, builder);
-            return (result.code == IOCode.Ok) ? builder.Meshes[0] : null;
+            return ReadMesh(sFilename, (ParsingMessagesHandler)null);
         }
 
+        /// <summary>
+        /// As <see cref="ReadMesh(string)"/>. warnings (may be null) is called with each reader warning, eg that bytes after the declared triangles
+        /// of a binary STL are ignored; see <see cref="warningEvent"/>.
+        /// </summary>
+        static public DMesh3 ReadMesh(string sFilename, ParsingMessagesHandler warnings)
+        {
+            refuse_object_formats(Path.GetExtension(sFilename).TrimStart('.'));
+            return the_one_mesh(ReadMeshes(sFilename, warnings));
+        }
 
         /// <summary>
-        /// This is basically a utility function, returns first mesh in the stream, with default options.
-        /// sExtension selects the format (without the dot, eg "ply"). Returns null if the read failed,
-        /// throws ArgumentOutOfRangeException if the read succeeded but produced no mesh.
+        /// As <see cref="ReadMesh(string)"/>, from a stream in the format sExtension (without the dot, eg "ply").
         /// </summary>
         static public DMesh3 ReadMesh(Stream stream, string sExtension)
         {
-            DMesh3Builder builder = new DMesh3Builder();
-            IOReadResult result = ReadFile(stream, sExtension, ReadOptions.Defaults, builder);
-            return (result.code == IOCode.Ok) ? builder.Meshes[0] : null;
+            return ReadMesh(stream, sExtension, null);
+        }
+
+        /// <summary> As <see cref="ReadMesh(string, ParsingMessagesHandler)"/>, from a stream in the format sExtension. </summary>
+        static public DMesh3 ReadMesh(Stream stream, string sExtension, ParsingMessagesHandler warnings)
+        {
+            refuse_object_formats(sExtension);
+            return the_one_mesh(ReadMeshes(stream, sExtension, warnings));
+        }
+
+        const string UseInstead = " Use StandardMeshReader.ReadMeshes (one mesh per object) or ReadMergedMesh (all objects as one mesh).";
+
+        static void refuse_object_formats(string sExtension)
+        {
+            foreach (string format in new[] { "3mf", "gltf", "glb" })
+                if (format.Equals(sExtension, StringComparison.OrdinalIgnoreCase))
+                    throw new NotSupportedException("StandardMeshReader.ReadMesh does not read ." + format + " files, which can hold several objects." + UseInstead);
+        }
+
+        // ReadMesh: a file without a mesh throws ArgumentOutOfRangeException, as in 1.0.324
+        static DMesh3 the_one_mesh(List<DMesh3> meshes)
+        {
+            if (meshes == null)
+                return null;
+            DMesh3 found = null;
+            int n = 0;
+            foreach (DMesh3 mesh in meshes) {
+                if (mesh.VertexCount > 0) {
+                    found = mesh;
+                    ++n;
+                }
+            }
+            if (n > 1)
+                throw new NotSupportedException("StandardMeshReader.ReadMesh: the file holds " + n + " meshes." + UseInstead);
+            return found ?? meshes[0];
         }
 
 
@@ -479,36 +519,63 @@ namespace g3
         /// </summary>
         static public List<DMesh3> ReadMeshes(string sFilename)
         {
-            DMesh3Builder builder = new DMesh3Builder();
-            IOReadResult result = ReadFile(sFilename, ReadOptions.Defaults, builder);
-            return (result.code == IOCode.Ok) ? builder.Meshes : null;
+            return ReadMeshes(sFilename, (ParsingMessagesHandler)null);
+        }
+
+        /// <summary> As <see cref="ReadMeshes(string)"/>; warnings (may be null) is called with each reader warning. </summary>
+        static public List<DMesh3> ReadMeshes(string sFilename, ParsingMessagesHandler warnings)
+        {
+            var builder = new DMesh3Builder();
+            var reader = new StandardMeshReader() { MeshBuilder = builder };
+            reader.warningEvent += warnings;
+            return (reader.Read(sFilename, ReadOptions.Defaults).code == IOCode.Ok) ? builder.Meshes : null;
         }
 
         /// <summary> As <see cref="ReadMeshes(string)"/>, from a stream in the format sExtension (without the dot). </summary>
         static public List<DMesh3> ReadMeshes(Stream stream, string sExtension)
         {
-            DMesh3Builder builder = new DMesh3Builder();
-            IOReadResult result = ReadFile(stream, sExtension, ReadOptions.Defaults, builder);
-            return (result.code == IOCode.Ok) ? builder.Meshes : null;
+            return ReadMeshes(stream, sExtension, null);
+        }
+
+        /// <summary> As <see cref="ReadMeshes(string, ParsingMessagesHandler)"/>, from a stream in the format sExtension. </summary>
+        static public List<DMesh3> ReadMeshes(Stream stream, string sExtension, ParsingMessagesHandler warnings)
+        {
+            var builder = new DMesh3Builder();
+            var reader = new StandardMeshReader() { MeshBuilder = builder };
+            reader.warningEvent += warnings;
+            return (reader.Read(stream, sExtension, ReadOptions.Defaults).code == IOCode.Ok) ? builder.Meshes : null;
         }
 
         /// <summary>
-        /// Everything in the file as one mesh, with default options. A file with one mesh gives the same mesh as
-        /// <see cref="ReadMesh(string)"/>. Several meshes are appended in file order without welding; the triangle groups are
-        /// renumbered from 0 so that no two parts share one (a part without groups becomes one group, a triangle without a group
-        /// stays without). Vertex normals, colors and UVs are kept where any part has them (the vertices of the other parts get
-        /// the normal (0,1,0), white and UV (0,0)); materials and metadata of the parts are not kept.
+        /// Everything in the file as one mesh, with default options. A file with one mesh gives that mesh, unchanged. Several
+        /// meshes are appended in file order without welding; the triangle groups are renumbered from 0 so that no two parts
+        /// share one (a part without groups becomes one group, a triangle without a group stays without). Vertex normals, colors
+        /// and UVs are kept where any part has them: the vertices of a part without normals get normals computed from its
+        /// triangles (zero for a vertex without one), those of a part without colors or UVs get white or UV (0,0); materials and
+        /// metadata of the parts are not kept.
         /// Returns null if the read failed or the file holds no mesh.
         /// </summary>
         static public DMesh3 ReadMergedMesh(string sFilename)
         {
-            return merge(ReadMeshes(sFilename));
+            return ReadMergedMesh(sFilename, (ParsingMessagesHandler)null);
+        }
+
+        /// <summary> As <see cref="ReadMergedMesh(string)"/>; warnings (may be null) is called with each reader warning. </summary>
+        static public DMesh3 ReadMergedMesh(string sFilename, ParsingMessagesHandler warnings)
+        {
+            return merge(ReadMeshes(sFilename, warnings));
         }
 
         /// <summary> As <see cref="ReadMergedMesh(string)"/>, from a stream in the format sExtension (without the dot). </summary>
         static public DMesh3 ReadMergedMesh(Stream stream, string sExtension)
         {
-            return merge(ReadMeshes(stream, sExtension));
+            return ReadMergedMesh(stream, sExtension, null);
+        }
+
+        /// <summary> As <see cref="ReadMergedMesh(string, ParsingMessagesHandler)"/>, from a stream in the format sExtension. </summary>
+        static public DMesh3 ReadMergedMesh(Stream stream, string sExtension, ParsingMessagesHandler warnings)
+        {
+            return merge(ReadMeshes(stream, sExtension, warnings));
         }
 
         static DMesh3 merge(List<DMesh3> parts)
@@ -525,7 +592,13 @@ namespace g3
             }
             DMesh3 merged = new DMesh3(normals, colors, uvs, true);
             int nextGroup = 0;
-            foreach (DMesh3 part in parts) {
+            for (int pi = 0; pi < parts.Count; ++pi) {
+                DMesh3 part = parts[pi];
+                // else its vertices would get the (0,1,0) of a new vertex as their normal (#4438)
+                if (normals && !part.HasVertexNormals) {
+                    part = new DMesh3(part);
+                    MeshNormals.QuickCompute(part);
+                }
                 var groups = new Dictionary<int, int>();
                 int[] map = new int[part.MaxVertexID];
                 foreach (int vid in part.VertexIndices())

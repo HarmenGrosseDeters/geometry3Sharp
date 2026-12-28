@@ -7,7 +7,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // #3266: ReadMesh returns the first mesh of a file and drops the others without a message
+    // #3266, #4432: ReadMeshes and ReadMergedMesh read a file with several meshes whole; ReadMesh refuses it
     public class ReadAllMeshesTests
     {
         static string Stl(params (string name, double x)[] solids)
@@ -26,10 +26,10 @@ namespace geometry3Sharp.Tests
         static Stream Bytes(string s) => new MemoryStream(Encoding.ASCII.GetBytes(s));
 
         [Fact]
-        public void TwoSolids_ReadMeshDropsOne_TheNewCallsDoNot()
+        public void TwoSolids_ReadMeshRefuses_TheOthersReadBoth()
         {
             string text = Stl(("a", 0), ("b", 5));
-            Assert.Equal(1, StandardMeshReader.ReadMesh(Bytes(text), "stl").TriangleCount);
+            Assert.Throws<NotSupportedException>(() => StandardMeshReader.ReadMesh(Bytes(text), "stl"));
             var parts = StandardMeshReader.ReadMeshes(Bytes(text), "stl");
             Assert.Equal(2, parts.Count);
             DMesh3 all = StandardMeshReader.ReadMergedMesh(Bytes(text), "stl");

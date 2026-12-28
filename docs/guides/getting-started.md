@@ -22,6 +22,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 |---|---|---|
 | Core library | `geometry3Sharp_netstandard.csproj` | 2D/3D geometry, exact booleans, repair, meshing, geodesics, UV, spatial queries, terrain |
 | Clipper2 add-on | [addons/geometry3Sharp.Clipper2](../../addons/geometry3Sharp.Clipper2/README.md) | Robust 2D polygon booleans, polyline clipping, offsets, and Minkowski sums |
+| Godot adapter | [addons/geometry3Sharp.Godot](../../addons/geometry3Sharp.Godot/README.md) | Godot 4 C# interop (`net10.0`): math, compact `DMesh3`/`DPolyMesh`, collision, and 2D polygon/path helpers |
 | Headless CLI & MCP | [tools/g3cli](../../tools/g3cli/README.md) | Run operations on mesh/GeoJSON/DGM files with JSON output or as an MCP server (`g3cli mcp`) |
 
 ---
@@ -108,6 +109,7 @@ For everyday workflows where you want non-mutating calls with upfront validation
 - **Explicit results:** methods return `GeometryResult<T>` (`IsSuccess`, `Status`, `Value`, `Error`, `Warnings`) instead of throwing on geometric failures.
 - **Booleans follow `SolidBooleanPipeline`:** `SolidOps` booleans do not pre-reject repairable inputs; the pipeline's own defaults govern (override via nullable `SolidBooleanFacadeOptions.RepairOnRefusal`). `RepairedInputs`, `TurnedInputs`, and `RepairVolumeNotConfirmed` surface as `Warnings` (`SuccessWithWarnings`), and refused runs with `Report.UnconfirmedResult` name it in `Error`.
 - **Nullable options & strict non-boolean solids:** forwarded facade options default to `null` so each wrapped class's own defaults apply (`SolidOps.Simplify` defaults `PreventSelfIntersections` to `true`). `Offset`, `PlaneCut`, `Simplify`, and `Remesh` refuse defective solid inputs (open, inconsistent, inside-out, self-intersecting) and point to `SolidOps.Repair`.
+- **Few options on purpose:** the facade carries the settings most callers set. For any other setting use the class behind the call (eg `MeshRobustRepair`, `MeshOffset`, `SolidBooleanPipeline`).
 - **General meshes:** `MeshOps` provides `Repair` (delegating to `MeshRobustRepair`, which closes open meshes into watertight solids), `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
 
 Compiled example: [SolidOpsFacadeExample.cs](../examples/SolidOpsFacadeExample.cs).

@@ -198,7 +198,7 @@ namespace gs
             var solid = new bool[from.Count];
             if (from.Count > 0) {
                 var tree = new DMeshAABBTree3(mesh, true);
-                tree.WindingNumber(Vector3d.Zero);
+                SolidBooleanPipeline.ResultCheck.WindingNumber winding = winding_of(tree);
                 if (each(from.Count, cancel, (i) => {
                     if (!(normal[i].LengthSquared > 0.5))      // (a needle can have an area and no normal)
                         return;
@@ -215,7 +215,7 @@ namespace gs
                         if (cross.Find() == false)
                             continue;
                         middle[i] = from[i] + (step + 0.5 * cross.RayParameter) * d;
-                        solid[i] = Math.Abs(tree.WindingNumber(middle[i])) > 0.5;
+                        solid[i] = is_solid(winding, middle[i]);
                     }
                 }) == false)
                     return null;
@@ -266,9 +266,9 @@ namespace gs
             if (points.Length == 0 || result.TriangleCount == 0)
                 return kept;
             var tree = new DMeshAABBTree3(result, true);
-            tree.WindingNumber(Vector3d.Zero);
+            SolidBooleanPipeline.ResultCheck.WindingNumber winding = winding_of(tree);
             var solid = new bool[points.Length];
-            if (each(points.Length, cancel, (i) => { solid[i] = Math.Abs(tree.WindingNumber(points[i])) > 0.5; }) == false)
+            if (each(points.Length, cancel, (i) => { solid[i] = is_solid(winding, points[i]); }) == false)
                 return null;
             for (int i = 0; i < points.Length; ++i)
                 if (solid[i])
@@ -284,6 +284,13 @@ namespace gs
                     return i;
             return -1;
         }
+
+        // The winding number at p is above 1/2 in magnitude. The exact one is a sum over all triangles, and there are up to Budget points: at asks the fast one first, and the exact one only where its bound does not decide
+        internal static bool is_solid(SolidBooleanPipeline.ResultCheck.WindingNumber at, Vector3d p) { return Math.Abs(at.At(p)) > 0.5; }
+        // (its caches are built here, before the parallel queries)
+        internal static SolidBooleanPipeline.ResultCheck.WindingNumber winding_of(DMeshAABBTree3 tree) { return new SolidBooleanPipeline.ResultCheck.WindingNumber(tree, FastFrom); }
+        // (below that many triangles the sum over all is as fast)
+        const int FastFrom = 200;
 
         // body for 0 to n - 1 in parallel, in batches with a cancel check between them; false if cancelled
         static bool each(int n, Func<bool> cancel, Action<int> body)

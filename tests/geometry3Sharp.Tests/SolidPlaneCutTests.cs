@@ -228,7 +228,13 @@ namespace geometry3Sharp.Tests
                 }
             }
             // the rounding of the exact result moves its surface by more than 1 % of the thickness
-            AssertRefused(CutStatus.Failed, Box(0, 0, 0, 1, 1, 1e-7), new Vector3d(0, 1, 0), new Vector3d(0.01, 0.02, 1).Normalized);
+            Vector3d slope = new Vector3d(0.01, 0.02, 1).Normalized;
+            AssertRefused(CutStatus.Failed, Box(0, 0, 0, 1, 1, 1e-7), new Vector3d(0, 1, 0), -slope);
+            // (from the other side the rounding of the smaller half is smaller: right, 3/4 and 1/4 of the plate up to 1e-11)
+            SolidPlaneCut turned = Cut(Box(0, 0, 0, 1, 1, 1e-7), new Vector3d(0, 1, 0), slope);
+            Assert.True(turned.IsExact);
+            Assert.InRange(Volume(turned.Kept), 0.749e-7, 0.751e-7);
+            Assert.InRange(Volume(turned.Removed), 0.249e-7, 0.251e-7);
             // (the exact way gave halves several times as thick as the plate at 1e-12)
             foreach (double t in new[] { 1e-9, 1e-12 })
                 AssertRefused(CutStatus.Failed, Box(0, 0, 0, 1, 1, t), new Vector3d(0.5, 0.5, t / 2), Vector3d.AxisZ);

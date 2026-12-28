@@ -73,6 +73,11 @@ namespace gs
         /// edge between interior vertices the one that is a corner or a crease is kept (#1363)
         /// </summary>
         public double CreaseAngleDeg = 20;
+        // the largest change of the volume of a closed component by collapses and flips, as a share of it, in all over an Apply() (#3423). Set by
+        // MeshAutoRepair for its cleanup step; no limit otherwise
+        internal double MaxVolumeChange = double.PositiveInfinity;
+        // six times the volume of a closed part up to this share of its area times its diagonal is rounding: the part has no volume
+        internal const double NoVolume = 1e-12;
         /// <summary> maximum number of degenerate-triangle / fold passes (stops earlier when a pass changes nothing) </summary>
         public int MaxPasses = 10;
 
@@ -166,7 +171,7 @@ namespace gs
         // by every Apply). Within an Apply no triangle is created (collapses remove triangles, flips keep their ids, the duplicate removal runs
         // before), so the ids of the start stay valid, and a collapse never joins two components
         int[] componentOfTriangle;
-        double[] componentArea, componentSpent;
+        double[] componentArea, componentSpent, componentVolume;
         // the needles (triangles) whose collapse the guard refused in this Apply: not tried again, not flipped, not counted as fixed
         HashSet<int> refusedNeedles = new HashSet<int>();
         // those of them that are no needles: triangles with little or no area that a flip may remove
@@ -462,14 +467,17 @@ namespace gs
             Vector3d sumN = n0 * a0 + n1 * a1;
             if (n0.Dot(n1) < foldCos || n0.Dot(n1) < 0)
                 return false;
-            if (!bOldDegenerate && Math.Abs(sumN.Dot(oldN.Normalized)) < 0.5 * sumN.Length)
+            Vector3d oldDir = oldN;
+            oldDir.Normalize(0);        // (an area: not Normalized, which gives zero below 2.2e-16)
+            if (!bOldDegenerate && Math.Abs(sumN.Dot(oldDir)) < 0.5 * sumN.Length)
                 return false;
 
             double sixFlipDeltaV = 0;
             int flipComp = -1;
-            if (bOldDegenerate) {
+            // (a flip against a fold changes the volume by the same tetrahedron: it counts against the share of the component, #3423)
+            if (bOldDegenerate || MaxVolumeChange < double.PositiveInfinity) {
                 Vector3d ab = b - a, ac = c - a, ad = d - a;
-                if (MaxCollapseDisplacement > 0) {
+                if (bOldDegenerate && MaxCollapseDisplacement > 0) {
                     Vector3d mid = 0.5 * (ac + ad);
                     var t0 = new Triangle3d(Vector3d.Zero, ab, ac);
                     var t1 = new Triangle3d(Vector3d.Zero, ab, ad);
@@ -485,7 +493,8 @@ namespace gs
                     if (componentArea == null)
                         component_areas();
                     flipComp = componentOfTriangle[et.a];
-                    if (VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp]))
+                    if ((bOldDegenerate && VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp]))
+                        || volume_share_refuses(componentSpent[flipComp] + sixFlipDeltaV, flipComp))
                         return false;
                 }
             }
@@ -679,8 +688,11 @@ namespace gs
             component = componentOfTriangle[removedT.a];
             double area = componentArea[component];
             VolumeGuardRatios?.Add((componentSpent[component] + sixDeltaV) / (3 * Math.Sqrt(areaEps) * area));
-            return VolumeGuardRefuses(componentSpent[component] + sixDeltaV, areaEps, area);
+            return VolumeGuardRefuses(componentSpent[component] + sixDeltaV, areaEps, area) || volume_share_refuses(componentSpent[component] + sixDeltaV, component);
         }
+
+        // six times the volume the closed component may change (MaxVolumeChange of it, #3423)
+        bool volume_share_refuses(double spent, int component) => spent > MaxVolumeChange * componentVolume[component];
 
         // the comparison of the volume guard: 6 |dV| > 3 L A with L = sqrt(areaEps) (2 |dV| > L A). A product, so a term that is NaN or infinite
         // (a reference diagonal that is not finite) refuses nothing, as before the guard
@@ -694,6 +706,7 @@ namespace gs
         {
             componentOfTriangle = new int[Mesh.MaxTriangleID];
             var areas = new List<double>();
+            var volumes = new List<double>();    // (six times the volume, about a corner of the component; infinite with a boundary)
             var stack = new Stack<int>();
             for (int t = 0; t < componentOfTriangle.Length; ++t)
                 componentOfTriangle[t] = -1;
@@ -701,22 +714,34 @@ namespace gs
                 if (componentOfTriangle[seed] != -1)
                     continue;
                 int c = areas.Count;
-                double sum = 0;
+                double sum = 0, six = 0;
+                bool open = false;
+                AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+                Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(seed).a);
                 componentOfTriangle[seed] = c;
                 stack.Push(seed);
                 while (stack.Count > 0) {
                     int t = stack.Pop();
                     sum += Mesh.GetTriArea(t);
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, v = Vector3d.Zero;
+                    Mesh.GetTriVertices(t, ref a, ref b, ref v);
+                    six += (a - o).Dot((b - o).Cross(v - o));
+                    bounds.Contain(a); bounds.Contain(b); bounds.Contain(v);
                     Index3i nb = Mesh.GetTriNeighbourTris(t);
-                    for (int j = 0; j < 3; ++j)
+                    for (int j = 0; j < 3; ++j) {
+                        open |= nb[j] == DMesh3.InvalidID;
                         if (nb[j] != DMesh3.InvalidID && componentOfTriangle[nb[j]] == -1) {
                             componentOfTriangle[nb[j]] = c;
                             stack.Push(nb[j]);
                         }
+                    }
                 }
                 areas.Add(sum);
+                // (a flat sheet stored with both sides is closed, its volume is rounding noise: no volume to hold, as for an open part)
+                volumes.Add(open || Math.Abs(six) <= NoVolume * sum * bounds.DiagonalLength ? double.PositiveInfinity : Math.Abs(six));
             }
             componentArea = areas.ToArray();
+            componentVolume = volumes.ToArray();
             componentSpent = new double[componentArea.Length];
         }
 
@@ -1706,6 +1731,31 @@ namespace gs
             return pts;
         }
 
+        // as share_points, but at least SpreadPoints of them: each triangle of a coarse mesh is divided into equal parts (the same ones in every order of its corners), with a point beside the centre of each
+        internal const int SpreadPoints = 256;
+        internal static List<(double area, Vector3d p)> spread_points(DMesh3 mesh, int[] tris, bool inverted, double depth)
+        {
+            if (tris.Length >= SpreadPoints)
+                return share_points(mesh, tris, inverted, depth);
+            int n = (int)Math.Ceiling(Math.Sqrt(SpreadPoints / (double)tris.Length));
+            var pts = new List<(double, Vector3d)>(tris.Length * n * n);
+            foreach (int t in tris) {
+                mesh.GetTriInfo(t, out Vector3d nrm, out double area, out _);
+                if (!(area > 0) || nrm.IsNormalized == false)
+                    continue;
+                Index3i tv = mesh.GetTriangle(t);
+                Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c), beside = (inverted ? depth : -depth) * nrm;
+                // (in thirds of a part's side: the parts that stand like the triangle, then those between them)
+                for (int turned = 0; turned < 2; ++turned)
+                    for (int i = 0; i + turned < n; ++i)
+                        for (int j = 0; i + j + turned < n; ++j) {
+                            int u = 3 * i + 1 + turned, v = 3 * j + 1 + turned;
+                            pts.Add((area, (u * a + v * b + (3 * n - u - v) * c) / (3 * n) + beside));
+                        }
+            }
+            return pts;
+        }
+
         // the share (by area) of the points that lie inside the closed component of tree (0 where there are no points)
         static double inside_share(List<(double area, Vector3d p)> pts, DMeshAABBTree3 tree)
         {
@@ -1773,6 +1823,39 @@ namespace gs
             return false;
         }
 
+        // the closed ones of the given components (triangle ids) that the open components of the mesh enclose together and none of them alone, eg the wall of a hollow
+        // in a shell of two halves with a crack between them. The open ones must run outward around it. A tree is built only where the box of a closed one lies in that of all open ones
+        internal static List<int> enclosed_by_open_together(DMesh3 mesh, IList<int[]> comps, AxisAlignedBox3d[] boxes)
+        {
+            var found = new List<int>();
+            var isOpen = new bool[comps.Count];
+            gParallel.ForRange(comps.Count, (k) => {
+                isOpen[k] = Array.Exists(comps[k], t => {
+                    Index3i te = mesh.GetTriEdges(t);
+                    return mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c);
+                });
+            });
+            var open = new List<int[]>();
+            var all = AxisAlignedBox3d.Empty;
+            for (int k = 0; k < comps.Count; ++k)
+                if (isOpen[k]) {
+                    open.Add(comps[k]);
+                    all.Contain(boxes[k]);
+                }
+            if (open.Count < 2)
+                return found;
+            var bodies = new OpenBodies(mesh, open);
+            Vector3d center = mesh.GetBounds().Center;
+            for (int k = 0; k < comps.Count; ++k) {
+                if (isOpen[k] || all.Contains(boxes[k]) == false)
+                    continue;
+                Vector2d volArea = MeshMeasurements.VolumeArea(mesh, comps[k], (vid) => mesh.GetVertex(vid) - center);
+                if (volArea.y > 0 && bodies.Enclosing(comps[k], volArea.x, volArea.y, volArea.x < 0).Contains(open.Count))
+                    found.Add(k);
+            }
+            return found;
+        }
+
         // The open components of a mesh as possible enclosing bodies of inside-out closed components (boxes and
         // winding number trees built when first needed, once)
         class OpenBodies
@@ -1781,6 +1864,7 @@ namespace gs
             readonly List<int[]> open;
             AxisAlignedBox3d[] boxes;
             DMeshAABBTree3[] trees;
+            DMeshAABBTree3 together;        // (of all open components)
 
             public OpenBodies(DMesh3 mesh, List<int[]> open) { this.mesh = mesh; this.open = open; }
 
@@ -1792,7 +1876,8 @@ namespace gs
                 return (Enclosing(comp, vol, area, inverted, minWinding).Count % 2) == 1;
             }
 
-            // those that enclose it, by the same test
+            // those that enclose it, by the same test. Where none does alone, all open ones together count as one more (its index is the number of them): a shell that
+            // is cut into pieces, eg two halves with a crack between them, encloses a hollow that no piece of it encloses. Such a hollow must lie in them at every sample, and they must run outward around it (in pieces that run inward a wall that runs inward too is no hollow): loose parts of a file that a small inside-out body reaches out of are no shell around it
             public List<int> Enclosing(int[] comp, double vol, double area, bool inverted = true, double minWinding = 0.75)
             {
                 var enclosing = new List<int>();
@@ -1820,6 +1905,18 @@ namespace gs
                     if (2 * votes > samples.Count)
                         enclosing.Add(j);
                 }
+                if (enclosing.Count > 0 || open.Count == 1)
+                    return enclosing;
+                var all = AxisAlignedBox3d.Empty;
+                foreach (AxisAlignedBox3d b in boxes) all.Contain(b);
+                if (all.Contains(box) == false)
+                    return enclosing;
+                // (more of them than for a majority: a part that reaches out by one of its sides only is to be seen)
+                samples = interior_samples(mesh, comp, inverted, Math.Min(1e-4 * box.DiagonalLength, 0.25 * Math.Abs(vol) / area), 32);
+                if (together == null)
+                    together = new DMeshAABBTree3(new DSubmesh3(mesh, open.SelectMany(c => c).ToArray()).SubMesh, true);
+                if (samples.Count > 0 && samples.All(p => together.FastWindingNumber(p) > minWinding))
+                    enclosing.Add(open.Count);
                 return enclosing;
             }
         }
@@ -1833,9 +1930,9 @@ namespace gs
         /// do not depend on the unit. inverted: the component has negative volume, its normals point inwards.
         /// If no candidate is a proper triangle, the plain centroids are returned.
         /// </summary>
-        internal static List<Vector3d> interior_samples(DMesh3 mesh, int[] tris, bool inverted, double maxOffset)
+        internal static List<Vector3d> interior_samples(DMesh3 mesh, int[] tris, bool inverted, double maxOffset, int nSamples = 9)
         {
-            const int nSamples = 9, nCandidates = 4 * nSamples;
+            int nCandidates = 4 * nSamples;
             int n = Math.Min(nCandidates, tris.Length);
             var cands = new List<(double r, Vector3d c, Vector3d nrm)>(n);
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
