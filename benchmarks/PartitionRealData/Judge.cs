@@ -426,9 +426,10 @@ sealed class Judge
                 P3 d = new P3(2 * mine.NextDouble() - 1, 2 * mine.NextDouble() - 1, 2 * mine.NextDouble() - 1);
                 if (d.Length > 1 || Math.Min(Math.Abs(d.X), Math.Min(Math.Abs(d.Y), Math.Abs(d.Z))) < 1e-3) continue;
                 d = (1 / d.Length) * d;
-                if (!tree.Line(aims[a], d, hits)) continue;
+                P3 aim = tries < 30 ? aims[a] : aims[a] + Beside(tries, mine);      // (as in CheckLines)
+                if (!tree.Line(aim, d, hits)) continue;
                 hits.Sort();
-                made[a] = (aims[a], d, hits);
+                made[a] = (aim, d, hits);
                 int lo = 0, hi = 0;
                 var negative = new double[w.Length];
                 for (int i = 0; i < hits.Count; ++i) {
@@ -447,6 +448,8 @@ sealed class Judge
         lines = made.Where(l => l.hits != null).ToArray();
         LinesLost = made.Length - lines.Length;
     }
+
+    P3 Beside(int tries, Random random) => 1e-9 * tries * Diagonal * new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
 
     double Extent(int t) => (all.At(t, 1) - all.At(t, 0)).Length + (all.At(t, 2) - all.At(t, 0)).Length;
 
@@ -628,6 +631,8 @@ sealed class Judge
                 int near = 0;
                 do {      // (through an edge of a wall: another line near it)
                     if (++near == 50) { lock (gate) none = "no line through the walls"; return; }
+                    // (the place itself can be on an edge, eg of a triangle without area: then no direction helps, and a place beside it does)
+                    if (tries > 10 || near > 10) o = line.o + Beside(near + tries, random);
                     d = line.d + 0.1 * new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
                     d = (1 / d.Length) * d;
                     input = new();
