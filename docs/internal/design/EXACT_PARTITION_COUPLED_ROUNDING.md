@@ -102,6 +102,8 @@ $$\|p(v) - p_0(u)\|_2 \le D_2(u) := \max\bigl(\texttt{RoundingMaxDisplacement} \
 1. *Termination:* Every loop has hard deterministic caps (`maxPasses <= 4` in Phase A, single Phase C residual pass with `maxPasses <= 3`, `<= 3` 2V rounds per phase, `<= 512` collapse edits per drain, `MaxTotalCollapseAttempts = 4096`, `MaxDiscreteCandidatesPerVertex = 512`, `MaxTotalSingleEvals = 32768`, `MaxJointProbesPerPair = 8192`, `MaxTotalJointProbes = 131072`, `MaxJointEvalsPerPair = 128`, `MaxTotalJointEvals = 2048`), every accepted 1V/2V move strictly decreases the non-negative lexicographic tuple `(InvShells, Shared3, Crossings, Degen)`, and every accepted collapse removes at least one triangle.
 2. *Determinism & $2^k$ Scaling:* `ExactMeshPartitionCoupledRounding.cs` is enrolled in `G3D0001–G3D0009` with `DeterministicApis.txt` coverage, zero `float`, zero FMA, and zero parallel loops. All thresholds and step ladders are exact degree-1 homogeneous under `ldexp_exact(..., k)` and all exact predicates are sign-invariant under positive scaling. $\square$
 
+*Order of the checks (the results do not depend on it).* A place is taken only if its defects are strictly fewer and no sweep of Theorem 3 is rejected. At one corner it is mostly the same incident triangle whose sweep is rejected at place after place, so its sweep comes first, before the defects of the place are counted (`swept_order`, `LastSweptReject`). At a corner with 307 triangles and about 10,000 nearby ones a rejected place costs one sweep in place of the count and up to 307 sweeps.
+
 ---
 
 ## 5. Measured In-Process Escalation Benchmark & Blind Verification
