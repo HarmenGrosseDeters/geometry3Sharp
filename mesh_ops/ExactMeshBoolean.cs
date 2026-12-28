@@ -695,8 +695,9 @@ namespace g3
         /// coordinate system; Result's coordinates are these rounded to the nearest double, except the vertices that split
         /// edges where solids touch: their entries are the exact midpoints of the edges, their coordinates the midpoints
         /// of the rounded ends (which can differ from the rounded exact midpoint by an ulp). With SafeRounding (the default)
-        /// the entries are those before the repair, for the vertex ids that remain: the repair moves some vertices (by at most
-        /// RoundingMaxDisplacement of the diagonal, see Rounding.VolumeChange for the volume), so that their entries no longer round to Result's coordinates. Set SafeRounding = false where the
+        /// the entries are those before the repair, for the vertex ids that remain: the repair moves some vertices (the surface by at most
+        /// RoundingMaxDisplacement of the diagonal, see Rounding.VolumeChange for the volume), so that their entries no longer round to Result's coordinates. A vertex
+        /// that RoundingLeftoverCure adds is a copy of another one and has its entry. Set SafeRounding = false where the
         /// rounded exact coordinates are needed.
         /// </summary>
         public ExactPoint3[] ResultExactVertices;
@@ -1293,6 +1294,8 @@ namespace g3
             r.OpenEdgeMaxPairTests = RoundingLeftoverCureMaxPairTests;
             r.CureCrossedContacts = RoundingConflictSearch != false;
             r.Apply();
+            // (also where it is not taken: Rounding, which stays then, knows nothing of this work)
+            Counts["rounding_leftover_pair_tests"] = r.OpenEdgePairTests;
             if (leftover_cure_is_better(r, failed) == false)
                 return;
             Rounding = r;
@@ -1868,6 +1871,10 @@ namespace g3
                     crossed_orders(beforeRepair);
                 if (cureLast && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
                     leftover_cure(beforeRepair);
+                else if (leftovers)
+                    Counts["rounding_leftover_pair_tests"] = Rounding.OpenEdgePairTests;
+                if (ResultExactVertices != null)
+                    ResultExactVertices = Rounding.with_points_of_copies(ResultExactVertices, pointId);
                 clock.Lap("rounding");
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();
