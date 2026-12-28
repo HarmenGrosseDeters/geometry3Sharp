@@ -11,9 +11,15 @@ namespace g3
         // more vertices than this in the ball: no tiny place, and the checks would take long
         const int MaxSpotVertices = 256;
 
-        // the pairs of triangles that all rounds together may compare: a constant, and more for each triangle. Scenes that came out clean needed up to 224,000
-        // pairs (321 triangles); where hundreds of defects lie in one place without a cure, the search ends here
-        const long MaxSpotPairs = 4000000, MaxSpotPairsPerTriangle = 1000;
+        // the pairs of triangles that all rounds together may compare: a constant, and more for each triangle up to a middle size. Most scenes that came out clean
+        // needed up to 224,000 pairs (321 triangles), a file of nearly coinciding parts 40 million (10,000 triangles). Where hundreds of defects lie in one place without a cure,
+        // the search ends here: the part for the triangles takes a few seconds at a middle size, and large complexes get as much as that or 1,000 for each triangle
+        const long MaxSpotPairs = 4000000, MaxSpotPairsPerTriangle = 5000, MaxSpotPairsOfTriangles = 50000000, MinSpotPairsPerTriangle = 1000;
+
+        internal static long max_spot_pairs(int triangles)
+        {
+            return MaxSpotPairs + Math.Max(Math.Min(MaxSpotPairsPerTriangle * triangles, MaxSpotPairsOfTriangles), MinSpotPairsPerTriangle * triangles);
+        }
 
         // how many contacts (pinches) a step may make for each other defect that it removes, less one: a contact has a step of its own (TryCut)
         const int SpotDefectWeight = 4;
@@ -92,7 +98,7 @@ namespace g3
                 Prov = Prov != null ? (TriangleProvenance[])Prov.Clone() : null;
                 Shift = new double[Pos.Length];
                 Fans.CopyOf = null;
-                if (MaxPairs == 0) MaxPairs = MaxSpotPairs + MaxSpotPairsPerTriangle * Tris.Length;
+                if (MaxPairs == 0) MaxPairs = max_spot_pairs(Tris.Length);
                 if (more && Audit()) return keeps_all();
                 for (int round = 0; round < MaxSpotRounds; ++round) {
                     int filled = fill_flat_pieces();

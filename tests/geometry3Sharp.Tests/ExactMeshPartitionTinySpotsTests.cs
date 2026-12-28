@@ -498,7 +498,12 @@ namespace geometry3Sharp.Tests
             ExactMeshPartition.TinySpots a = few.Spots(), b = more.Spots();
             Assert.False(a.TryClean());
             Assert.False(b.TryClean());
-            Assert.Equal((4008000, 4012000), (a.MaxPairs, b.MaxPairs));
+            Assert.Equal((4040000, 4060000), (a.MaxPairs, b.MaxPairs));
+            // (up to a middle size; a large one as many for each triangle as it needs to look at each place once)
+            Assert.Equal(54000000, ExactMeshPartition.max_spot_pairs(10000));
+            Assert.Equal(54000000, ExactMeshPartition.max_spot_pairs(50000));
+            Assert.Equal(104000000, ExactMeshPartition.max_spot_pairs(100000));
+            Assert.Equal(2004000000L, ExactMeshPartition.max_spot_pairs(2000000));
             // the triangles around the place count too
             Assert.True(b.Pairs > a.Pairs);
 
