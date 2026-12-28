@@ -107,6 +107,16 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // a body in a hollow space, and a tiny box beside it that is inside out: a few triangles of the other sign near a wall make no hollow space of the body (web pairs 752, 777, 835 and 838)
+        [Fact]
+        public void ABodyBesideATinyInsideOutBox_IsNotMarked()
+        {
+            DMesh3 file = Together(new[] { Cube(0, 6), Inverted(Cube(1, 5)), Cube(2, 4), Inverted(Cube(1.9, 1.99)), Moved(Cube(0, 6), 20), Moved(Cube(2, 4), 20) });
+            SolidBooleanPipeline p = Run(file, Cube(8, 9));
+            Assert.True(p.Report.RepairedInputs.Single().UnclearShellsFilled > 0);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
         // with the default such a result is refused: the refusal says why
         [Fact]
         public void AFilledHollow_IsRefusedByDefault_AndNamed()

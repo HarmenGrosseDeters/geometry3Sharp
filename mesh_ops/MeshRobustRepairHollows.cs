@@ -18,7 +18,7 @@ namespace gs
     internal static class MeshRobustRepairHollows
     {
         internal const int MaxShells = 1000;
-        const int Points = 32, MinPoints = 8, Tries = 2048;
+        internal const int Points = 32, MinPoints = 8, Tries = 2048;
 
         /// <summary> false if no component of mesh lies in the box of another: Count is then 0 and 0. Cheap (components and boxes) </summary>
         public static bool HasInnerShell(DMesh3 mesh)
@@ -83,11 +83,14 @@ namespace gs
         public sealed class ShellPoints
         {
             public AxisAlignedBox3d Box;
+            /// <summary> the area of the shell, for one that is not counted as unclear, else 0 </summary>
+            public double Area;
             public List<Vector3d> Inside = new List<Vector3d>();
 
             public void Scale(double s)
             {
                 Box = new AxisAlignedBox3d(s * Box.Min, s * Box.Max);
+                Area *= s * s;
                 for (int i = 0; i < Inside.Count; ++i)
                     Inside[i] *= s;
             }
@@ -246,8 +249,10 @@ namespace gs
                 if (shells[k].Kind != Kinds.SameFilled) {
                     var filled = new ShellPoints { Box = box };
                     filled.Inside.AddRange(enclosed.FindAll(p => solid(p)));
-                    if (filled.Inside.Count > 0)
+                    if (filled.Inside.Count >= MinPoints) {
+                        filled.Area = MeshMeasurements.VolumeArea(own.Mesh, own.Mesh.TriangleIndices(), own.Mesh.GetVertex).y;
                         shells[k].Probe = filled;
+                    }
                 }
                 // (a solid that stands free in the result is a body)
                 shells[k].UnderHole = underHole >= MinPoints && shells[k].Kind != Kinds.HollowFilled && (2 * underHoleSolid <= underHole || in_solid(own.Mesh, solid));

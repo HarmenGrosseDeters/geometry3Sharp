@@ -503,6 +503,8 @@ namespace gs
         // solid the winding number has the other sign behind it. So a shell is settled as solid where the number of the file as given has one sign at the points in it, and no triangle at its box has the
         // other sign on a side, whatever else in the file is inside-out. (The number falls along a normal: only the front can be the negative side, only the back the positive one.) A file that is inside
         // out as a whole has one sign too: it is turned as a whole, with its hollow spaces (copies of the solid that fill one: FilledHollows)
+        // (0.1 and 0.5 give the same marks on 4,200 made files with hollow spaces)
+        const double OtherSideShare = 0.5;
         static bool mayBeHollow(DMesh3 given, List<MeshRobustRepairHollows.ShellPoints> shells, List<MeshRobustRepairHollows.ShellPoints> others)
         {
             var winding = new ResultCheck.WindingNumber(given);
@@ -518,10 +520,10 @@ namespace gs
             if (!Array.Exists(negative, x => x) || !Array.Exists(positive, x => x))
                 return false;
             // the other shells inside of which the result is solid: walls of a hollow space that lie a little apart are not counted as unclear, each is outside of the solid by itself. (Points that the file
-            // as given has empty say nothing about them. New lists: the ones given may belong to a kept repair)
+            // as given has empty say nothing about them, and few points do not either. New lists: the ones given may belong to a kept repair)
             if (others != null)
-                shells = shells.Concat(others.Select(shell => new MeshRobustRepairHollows.ShellPoints { Box = shell.Box, Inside = shell.Inside.FindAll(p => Math.Abs(winding.At(p)) > 0.75) })
-                    .Where(shell => shell.Inside.Count > 0)).ToList();
+                shells = shells.Concat(others.Select(shell => new MeshRobustRepairHollows.ShellPoints { Box = shell.Box, Area = shell.Area, Inside = shell.Inside.FindAll(p => Math.Abs(winding.At(p)) > 0.75) })
+                    .Where(shell => shell.Inside.Count >= MeshRobustRepairHollows.MinPoints)).ToList();
             // (all points and not one, and a box 1 % wider than the shell: margins on the careful side, no input is known that needs them)
             foreach (MeshRobustRepairHollows.ShellPoints shell in shells) {
                 double first = winding.At(shell.Inside[0]);
@@ -530,9 +532,14 @@ namespace gs
                 AxisAlignedBox3d box = shell.Box;
                 box.Expand(step + 0.01 * box.DiagonalLength);
                 bool[] other = first > 0 ? negative : positive;
+                // (the wall of a hollow space has the other sign on its outer side nearly everywhere. One of the other shells is asked for half of its area: real files have single stray triangles beside bodies, up to a fifth of it)
+                double area = 0;
                 for (int k = 0; k < triangles.Length; ++k)
-                    if (other[k] && box.Intersects(given.GetTriBounds(triangles[k])))
-                        return true;
+                    if (other[k] && box.Intersects(given.GetTriBounds(triangles[k]))) {
+                        area += given.GetTriArea(triangles[k]);
+                        if (area >= OtherSideShare * shell.Area)
+                            return true;
+                    }
             }
             return false;
         }
