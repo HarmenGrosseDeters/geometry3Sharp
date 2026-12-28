@@ -184,6 +184,31 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the hole is a slit around the opening, and its fill touches something small: in the exact pipelines, which resolve that, it still replaces the sheets over the opening. On its own MeshAutoRepair
+        // keeps the fill that meets nothing, and so do the pipelines where the hole is no slit
+        [Theory]
+        [InlineData(0.02, true, 1)]
+        [InlineData(0.02, false, 0)]
+        [InlineData(0.5, true, 0)]
+        public void TheFillOfASlitThatTouchesTheMesh_StaysInTheExactPipelines(double w, bool exact, int replaced)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                if (s.IsExact == false)
+                    continue;
+                DMesh3 m = Frame(w, 2, 0);
+                var c = new Vector3d(6.4246, 0.57 * w, -0.015);
+                double d = 0.04 * w;
+                int a = m.AppendVertex(c), b = m.AppendVertex(c + d * Vector3d.AxisX), e = m.AppendVertex(c + d * Vector3d.AxisY), f = m.AppendVertex(c + 0.03 * Vector3d.AxisZ);
+                m.AppendTriangle(a, e, b);
+                m.AppendTriangle(a, b, f);
+                m.AppendTriangle(b, e, f);
+                m.AppendTriangle(e, a, f);
+                var repair = new MeshAutoRepair(Invariance.Transformed(m, s)) { RemoveMode = MeshAutoRepair.RemoveModes.None, KeepIntersectingFills = exact };
+                Assert.True(repair.Apply());
+                Assert.Equal(replaced, repair.FoldedFillsForTests);
+            }
+        }
+
         // the smallest triangulation of a dented square runs from the dent to the opposite corner; where the mesh has that edge already it takes another way
         [Fact]
         public void AnEdgeThatTheMeshHas_IsNoChordOfTheFill()

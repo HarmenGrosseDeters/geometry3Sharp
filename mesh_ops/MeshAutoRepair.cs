@@ -474,6 +474,7 @@ namespace gs
             if (split_cracks_alike() > 0) {
                 repair_cracks(true, 2 * EffectiveRepairTolerance);
                 repair_cracks(false, 2 * EffectiveRepairTolerance);
+                undo_useless_splits();
                 stage("split_cracks_alike");
             }
 
