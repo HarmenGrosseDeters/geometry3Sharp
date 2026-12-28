@@ -34,7 +34,8 @@ The method says `Success` within 900 s, and two checks agree.
 It passes if they agree everywhere except within 0.5 % of the diagonal from a surface. The default has the judge only: the second check would take minutes on its hundreds of thousands of tets.
 
 `judge-faults` runs both checks on right and wrong results with known answers: added spikes, filled pockets, slits and holes, lost or joined parts, also where bodies cross. Reviews planted most of
-them, after earlier versions of the judge had accepted them. Accepted by intent: what changes the shape by less than 2 % of the diagonal without changing a count.
+them, after earlier versions of the judge had accepted them. The second check alone reads two of them otherwise: a right
+result with one cell between two places that touch in the input, and a filled hole in a thin flange, which is no deeper than 0.38 % of the diagonal. Accepted by intent: what changes the shape by less than 2 % of the diagonal without changing a count.
 
 ## The samples
 
