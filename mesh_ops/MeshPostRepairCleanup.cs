@@ -462,7 +462,9 @@ namespace gs
             Vector3d sumN = n0 * a0 + n1 * a1;
             if (n0.Dot(n1) < foldCos || n0.Dot(n1) < 0)
                 return false;
-            if (!bOldDegenerate && Math.Abs(sumN.Dot(oldN.Normalized)) < 0.5 * sumN.Length)
+            Vector3d oldDir = oldN;
+            oldDir.Normalize(0);        // (an area: not Normalized, which gives zero below 2.2e-16)
+            if (!bOldDegenerate && Math.Abs(sumN.Dot(oldDir)) < 0.5 * sumN.Length)
                 return false;
 
             double sixFlipDeltaV = 0;
