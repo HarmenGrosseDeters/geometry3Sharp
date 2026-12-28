@@ -3,6 +3,8 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 // DMeshAABBTree3: this file holds Build(), the traversal, the top-down midpoint build and the box tests. Further parts:
 //   DMeshAABBTree.Nearest.cs: nearest triangle and nearest vertex queries
@@ -737,10 +739,16 @@ namespace g3
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         double box_ray_intersect_t(int iBox, Ray3d ray)
         {
+#if NET5_0_OR_GREATER
+            Vector3d c = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_centers.RawBuffer), (nint)iBox);
+            Vector3d e = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_extents.RawBuffer), (nint)iBox);
+#else
             Vector3d c = box_centers[iBox];
             Vector3d e = box_extents[iBox];
+#endif
             AxisAlignedBox3d box = new AxisAlignedBox3d(ref c, e.x + box_eps, e.y + box_eps, e.z + box_eps);
 
             double ray_t;
@@ -752,31 +760,46 @@ namespace g3
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool box_box_intersect(int iBox, ref AxisAlignedBox3d testBox)
         {
-            // [TODO] could compute this w/o constructing box
+#if NET5_0_OR_GREATER
+            Vector3d c = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_centers.RawBuffer), (nint)iBox);
+            Vector3d e = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_extents.RawBuffer), (nint)iBox);
+#else
             Vector3d c = box_centers[iBox];
             Vector3d e = box_extents[iBox];
+#endif
             AxisAlignedBox3d box = new AxisAlignedBox3d(ref c, e.x + box_eps, e.y + box_eps, e.z + box_eps);
 
             return box.Intersects(testBox);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         double box_box_distsqr(int iBox, ref AxisAlignedBox3d testBox)
         {
-            // [TODO] could compute this w/o constructing box
+#if NET5_0_OR_GREATER
+            Vector3d c = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_centers.RawBuffer), (nint)iBox);
+            Vector3d e = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_extents.RawBuffer), (nint)iBox);
+#else
             Vector3d c = box_centers[iBox];
             Vector3d e = box_extents[iBox];
+#endif
             AxisAlignedBox3d box = new AxisAlignedBox3d(ref c, e.x + box_eps, e.y + box_eps, e.z + box_eps);
             return box.DistanceSquared(ref testBox);
         }
 
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         double box_distance_sqr(int iBox, Vector3d p)
         {
-            // [TODO] could compute this w/o constructing box
+#if NET5_0_OR_GREATER
+            Vector3d c = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_centers.RawBuffer), (nint)iBox);
+            Vector3d e = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_extents.RawBuffer), (nint)iBox);
+#else
             Vector3d c = box_centers[iBox];
             Vector3d e = box_extents[iBox];
+#endif
             AxisAlignedBox3d box = new AxisAlignedBox3d(ref c, e.x + box_eps, e.y + box_eps, e.z + box_eps);
 
             return box.DistanceSquared(p);
@@ -792,19 +815,30 @@ namespace g3
         // For a smaller FWNBeta the test still matters, and the padded box is used as before. Padded, the boxes of a small
         // part far from the origin (a part of size 1 at 1e12: a padding of 1.8) contained the queries near them, and
         // the expansion was not used (#693).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         bool box_contains_unpadded(int iBox, Vector3d p)
         {
+#if NET5_0_OR_GREATER
+            Vector3d c = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_centers.RawBuffer), (nint)iBox);
+            Vector3d e = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_extents.RawBuffer), (nint)iBox);
+#else
             Vector3d c = box_centers[iBox];
             Vector3d e = box_extents[iBox];
+#endif
             AxisAlignedBox3d box = new AxisAlignedBox3d(ref c, e.x, e.y, e.z);
             return box.Contains(p);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         protected bool box_contains(int iBox, Vector3d p)
         {
-            // [TODO] this could be way faster...
+#if NET5_0_OR_GREATER
+            Vector3d c = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_centers.RawBuffer), (nint)iBox);
+            Vector3d e = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_extents.RawBuffer), (nint)iBox);
+#else
             Vector3d c = box_centers[iBox];
             Vector3d e = box_extents[iBox];
+#endif
             AxisAlignedBox3d box = new AxisAlignedBox3d(ref c, e.x + box_eps, e.y + box_eps, e.z + box_eps);
             return box.Contains(p);
         }

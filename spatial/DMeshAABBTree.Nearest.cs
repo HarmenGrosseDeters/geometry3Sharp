@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Linq;
 using System.Diagnostics;
 
@@ -167,11 +169,20 @@ namespace g3
 
         protected void find_nearest_tri(int iBox, Vector3d p, ref double fNearestSqr, ref int tID)
         {
+#if NET5_0_OR_GREATER
+            int idx = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_to_index.RawBuffer), (nint)iBox);
+            ref int il = ref MemoryMarshal.GetArrayDataReference(index_list.RawBuffer);
+            if ( idx < triangles_end ) {            // triange-list case, array is [N t1 t2 ... tN]
+                int num_tris = Unsafe.Add(ref il, (nint)idx);
+                for (int i = 1; i <= num_tris; ++i) {
+                    int ti = Unsafe.Add(ref il, (nint)(idx + i));
+#else
             int idx = box_to_index[iBox];
             if ( idx < triangles_end ) {            // triange-list case, array is [N t1 t2 ... tN]
                 int num_tris = index_list[idx];
                 for (int i = 1; i <= num_tris; ++i) {
                     int ti = index_list[idx + i];
+#endif
                     if (TriangleFilterF != null && TriangleFilterF(ti) == false)
                         continue;
                     double fTriDistSqr = MeshQueries.TriDistanceSqr(mesh, ti, p);
@@ -182,7 +193,11 @@ namespace g3
                 }
 
             } else {                                // internal node, either 1 or 2 child boxes
+#if NET5_0_OR_GREATER
+                int iChild1 = Unsafe.Add(ref il, (nint)idx);
+#else
                 int iChild1 = index_list[idx];
+#endif
                 if ( iChild1 < 0 ) {                 // 1 child, descend if nearer than cur min-dist
                     iChild1 = (-iChild1) - 1;
                     double fChild1DistSqr = box_distance_sqr(iChild1, p);
@@ -191,7 +206,11 @@ namespace g3
 
                 } else {                            // 2 children, descend closest first
                     iChild1 = iChild1 - 1;
+#if NET5_0_OR_GREATER
+                    int iChild2 = Unsafe.Add(ref il, (nint)(idx + 1)) - 1;
+#else
                     int iChild2 = index_list[idx + 1] - 1;
+#endif
 
                     double fChild1DistSqr = box_distance_sqr(iChild1, p);
                     double fChild2DistSqr = box_distance_sqr(iChild2, p);
@@ -303,11 +322,20 @@ namespace g3
         }
         protected void find_nearest_vtx(int iBox, Vector3d p, ref double fNearestSqr, ref int vid)
         {
+#if NET5_0_OR_GREATER
+            int idx = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(box_to_index.RawBuffer), (nint)iBox);
+            ref int il = ref MemoryMarshal.GetArrayDataReference(index_list.RawBuffer);
+            if (idx < triangles_end) {            // triange-list case, array is [N t1 t2 ... tN]
+                int num_tris = Unsafe.Add(ref il, (nint)idx);
+                for (int i = 1; i <= num_tris; ++i) {
+                    int ti = Unsafe.Add(ref il, (nint)(idx + i));
+#else
             int idx = box_to_index[iBox];
             if (idx < triangles_end) {            // triange-list case, array is [N t1 t2 ... tN]
                 int num_tris = index_list[idx];
                 for (int i = 1; i <= num_tris; ++i) {
                     int ti = index_list[idx + i];
+#endif
                     if (TriangleFilterF != null && TriangleFilterF(ti) == false)
                         continue;
                     Vector3i tv = mesh.GetTriangle(ti);
@@ -321,7 +349,11 @@ namespace g3
                 }
 
             } else {                                // internal node, either 1 or 2 child boxes
+#if NET5_0_OR_GREATER
+                int iChild1 = Unsafe.Add(ref il, (nint)idx);
+#else
                 int iChild1 = index_list[idx];
+#endif
                 if (iChild1 < 0) {                 // 1 child, descend if nearer than cur min-dist
                     iChild1 = (-iChild1) - 1;
                     double fChild1DistSqr = box_distance_sqr(iChild1, p);
@@ -330,7 +362,11 @@ namespace g3
 
                 } else {                            // 2 children, descend closest first
                     iChild1 = iChild1 - 1;
+#if NET5_0_OR_GREATER
+                    int iChild2 = Unsafe.Add(ref il, (nint)(idx + 1)) - 1;
+#else
                     int iChild2 = index_list[idx + 1] - 1;
+#endif
 
                     double fChild1DistSqr = box_distance_sqr(iChild1, p);
                     double fChild2DistSqr = box_distance_sqr(iChild2, p);

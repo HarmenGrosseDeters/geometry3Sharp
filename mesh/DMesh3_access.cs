@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 // DMesh3: reading and writing vertices, triangles and edges, and the geometry of a triangle
 namespace g3
@@ -27,25 +28,42 @@ namespace g3
         // getters
 
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector3d GetVertex(int vID) {
             debug_check_is_vertex(vID);
+#if NET5_0_OR_GREATER
+            ref double v = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer), (nint)(3 * vID));
+            return new Vector3d(v, Unsafe.Add(ref v, 1), Unsafe.Add(ref v, 2));
+#else
             int i = 3 * vID;
             return new Vector3d(vertices[i], vertices[i + 1], vertices[i + 2]);
+#endif
         }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector3f GetVertexf(int vID) {
             debug_check_is_vertex(vID);
+#if NET5_0_OR_GREATER
+            ref double v = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer), (nint)(3 * vID));
+            return new Vector3f((float)v, (float)Unsafe.Add(ref v, 1), (float)Unsafe.Add(ref v, 2));
+#else
             int i = 3 * vID;
             return new Vector3f((float)vertices[i], (float)vertices[i + 1], (float)vertices[i + 2]);
+#endif
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void SetVertex(int vID, Vector3d vNewPos) {
             Debug.Assert(vNewPos.IsFinite);     // this will really catch a lot of bugs...
             debug_check_is_vertex(vID);
-
-			int i = 3*vID;
-			vertices[i] = vNewPos.x; vertices[i+1] = vNewPos.y; vertices[i+2] = vNewPos.z;
+#if NET5_0_OR_GREATER
+            ref double v = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer), (nint)(3 * vID));
+            v = vNewPos.x; Unsafe.Add(ref v, 1) = vNewPos.y; Unsafe.Add(ref v, 2) = vNewPos.z;
+#else
+            int i = 3 * vID;
+            vertices[i] = vNewPos.x; vertices[i + 1] = vNewPos.y; vertices[i + 2] = vNewPos.z;
+#endif
             updateTimeStamp(true);
-		}
+        }
 
 		public Vector3f GetVertexNormal(int vID) {
             if (normals == null) {
@@ -208,26 +226,54 @@ namespace g3
 
 
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Index3i GetTriangle(int tID) {
             debug_check_is_triangle(tID);
+#if NET5_0_OR_GREATER
+            ref int t = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangles.RawBuffer), (nint)(3 * tID));
+            return new Index3i(t, Unsafe.Add(ref t, 1), Unsafe.Add(ref t, 2));
+#else
             int i = 3 * tID;
             return new Index3i(triangles[i], triangles[i + 1], triangles[i + 2]);
+#endif
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Index3i GetTriEdges(int tID) {
             debug_check_is_triangle(tID);
+#if NET5_0_OR_GREATER
+            ref int t = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangle_edges.RawBuffer), (nint)(3 * tID));
+            return new Index3i(t, Unsafe.Add(ref t, 1), Unsafe.Add(ref t, 2));
+#else
             int i = 3 * tID;
             return new Index3i(triangle_edges[i], triangle_edges[i + 1], triangle_edges[i + 2]);
+#endif
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public int GetTriEdge(int tid, int j) {
             debug_check_is_triangle(tid);
-            return triangle_edges[3*tid+j];
+#if NET5_0_OR_GREATER
+            return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangle_edges.RawBuffer), (nint)(3 * tid + j));
+#else
+            return triangle_edges[3 * tid + j];
+#endif
         }
 
 
         public Index3i GetTriNeighbourTris(int tID) {
             if (triangles_refcount.isValid(tID)) {
+#if NET5_0_OR_GREATER
+                ref int te = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangle_edges.RawBuffer), (nint)(3 * tID));
+                ref int er = ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer);
+                Index3i nbr_t = Index3i.Zero;
+                for (int j = 0; j < 3; ++j) {
+                    int ei = 4 * Unsafe.Add(ref te, j);
+                    int t0 = Unsafe.Add(ref er, ei + 2);
+                    nbr_t[j] = (t0 == tID) ? Unsafe.Add(ref er, ei + 3) : t0;
+                }
+                return nbr_t;
+#else
                 int tei = 3 * tID;
                 Index3i nbr_t = Index3i.Zero;
                 for (int j = 0; j < 3; ++j) {
@@ -235,6 +281,7 @@ namespace g3
                     nbr_t[j] = (edges[ei + 2] == tID) ? edges[ei + 3] : edges[ei + 2];
                 }
                 return nbr_t;
+#endif
             } else
                 return InvalidTriangle;
         }
@@ -242,6 +289,18 @@ namespace g3
         internal int[] neighbour_tris_of(byte[] which, byte value)
         {
             int[] nbrs = triangle_edges.ToArray();
+#if NET5_0_OR_GREATER
+            ref int nr = ref MemoryMarshal.GetArrayDataReference(nbrs);
+            ref int er = ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer);
+            ref byte wr = ref MemoryMarshal.GetArrayDataReference(which);
+            for (int t = 0; t < which.Length; ++t) {
+                if (Unsafe.Add(ref wr, t) != value) continue;
+                for (int i = 3 * t; i < 3 * t + 3; ++i) {
+                    int ei = 4 * Unsafe.Add(ref nr, i), first = Unsafe.Add(ref er, ei + 2);
+                    Unsafe.Add(ref nr, i) = first == t ? Unsafe.Add(ref er, ei + 3) : first;
+                }
+            }
+#else
             for (int t = 0; t < which.Length; ++t) {
                 if (which[t] != value) continue;
                 for (int i = 3 * t; i < 3 * t + 3; ++i) {
@@ -249,6 +308,7 @@ namespace g3
                     nbrs[i] = first == t ? edges[ei + 3] : first;
                 }
             }
+#endif
             return nbrs;
         }
         public IEnumerable<int> TriTrianglesItr(int tID) {
@@ -285,28 +345,60 @@ namespace g3
         }
 
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void GetTriVertices(int tID, ref Vector3d v0, ref Vector3d v1, ref Vector3d v2) {
+#if NET5_0_OR_GREATER
+            ref int t = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangles.RawBuffer), (nint)(3 * tID));
+            ref double vr = ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer);
+            ref double a = ref Unsafe.Add(ref vr, (nint)(3 * t));
+            v0.x = a; v0.y = Unsafe.Add(ref a, 1); v0.z = Unsafe.Add(ref a, 2);
+            ref double b = ref Unsafe.Add(ref vr, (nint)(3 * Unsafe.Add(ref t, 1)));
+            v1.x = b; v1.y = Unsafe.Add(ref b, 1); v1.z = Unsafe.Add(ref b, 2);
+            ref double c = ref Unsafe.Add(ref vr, (nint)(3 * Unsafe.Add(ref t, 2)));
+            v2.x = c; v2.y = Unsafe.Add(ref c, 1); v2.z = Unsafe.Add(ref c, 2);
+#else
             int ai = 3 * triangles[3 * tID];
             v0.x = vertices[ai]; v0.y = vertices[ai + 1]; v0.z = vertices[ai + 2];
             int bi = 3 * triangles[3 * tID + 1];
             v1.x = vertices[bi]; v1.y = vertices[bi + 1]; v1.z = vertices[bi + 2];
             int ci = 3 * triangles[3 * tID + 2];
             v2.x = vertices[ci]; v2.y = vertices[ci + 1]; v2.z = vertices[ci + 2];
+#endif
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Vector3d GetTriVertex(int tid, int j) {
+#if NET5_0_OR_GREATER
+            int a = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangles.RawBuffer), (nint)(3 * tid + j));
+            ref double v = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer), (nint)(3 * a));
+            return new Vector3d(v, Unsafe.Add(ref v, 1), Unsafe.Add(ref v, 2));
+#else
             int a = triangles[3 * tid + j];
             return new Vector3d(vertices[3 * a], vertices[3 * a + 1], vertices[3 * a + 2]);
+#endif
         }
 
-        public Vector3d GetTriBaryPoint(int tID, double bary0, double bary1, double bary2) { 
-            int ai = 3 * triangles[3 * tID], 
-                bi = 3 * triangles[3 * tID + 1], 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector3d GetTriBaryPoint(int tID, double bary0, double bary1, double bary2) {
+#if NET5_0_OR_GREATER
+            ref int t = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(triangles.RawBuffer), (nint)(3 * tID));
+            ref double vr = ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer);
+            ref double a = ref Unsafe.Add(ref vr, (nint)(3 * t));
+            ref double b = ref Unsafe.Add(ref vr, (nint)(3 * Unsafe.Add(ref t, 1)));
+            ref double c = ref Unsafe.Add(ref vr, (nint)(3 * Unsafe.Add(ref t, 2)));
+            return new Vector3d(
+                (bary0*a + bary1*b + bary2*c),
+                (bary0*Unsafe.Add(ref a, 1) + bary1*Unsafe.Add(ref b, 1) + bary2*Unsafe.Add(ref c, 1)),
+                (bary0*Unsafe.Add(ref a, 2) + bary1*Unsafe.Add(ref b, 2) + bary2*Unsafe.Add(ref c, 2)));
+#else
+            int ai = 3 * triangles[3 * tID],
+                bi = 3 * triangles[3 * tID + 1],
                 ci = 3 * triangles[3 * tID + 2];
             return new Vector3d(
                 (bary0*vertices[ai] + bary1*vertices[bi] + bary2*vertices[ci]),
                 (bary0*vertices[ai + 1] + bary1*vertices[bi + 1] + bary2*vertices[ci + 1]),
                 (bary0*vertices[ai + 2] + bary1*vertices[bi + 2] + bary2*vertices[ci + 2]));
+#endif
         }
 
         public Vector3d GetTriNormal(int tID)
@@ -544,41 +636,75 @@ namespace g3
 
 
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Index2i GetEdgeV(int eID) {
             debug_check_is_edge(eID);
+#if NET5_0_OR_GREATER
+            ref int e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer), (nint)(4 * eID));
+            return new Index2i(e, Unsafe.Add(ref e, 1));
+#else
             int i = 4 * eID;
             return new Index2i(edges[i], edges[i + 1]);
+#endif
         }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool GetEdgeV(int eID, ref Vector3d a, ref Vector3d b) {
             debug_check_is_edge(eID);
+#if NET5_0_OR_GREATER
+            ref int e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer), (nint)(4 * eID));
+            ref double vr = ref MemoryMarshal.GetArrayDataReference(vertices.RawBuffer);
+            ref double v0 = ref Unsafe.Add(ref vr, (nint)(3 * e));
+            a.x = v0; a.y = Unsafe.Add(ref v0, 1); a.z = Unsafe.Add(ref v0, 2);
+            ref double v1 = ref Unsafe.Add(ref vr, (nint)(3 * Unsafe.Add(ref e, 1)));
+            b.x = v1; b.y = Unsafe.Add(ref v1, 1); b.z = Unsafe.Add(ref v1, 2);
+#else
             int iv0 = 3 * edges[4 * eID];
             a.x = vertices[iv0]; a.y = vertices[iv0 + 1]; a.z = vertices[iv0 + 2];
             int iv1 = 3 * edges[4 * eID + 1];
             b.x = vertices[iv1]; b.y = vertices[iv1 + 1]; b.z = vertices[iv1 + 2];
+#endif
             return true;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Index2i GetEdgeT(int eID) {
             debug_check_is_edge(eID);
+#if NET5_0_OR_GREATER
+            ref int e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer), (nint)(4 * eID + 2));
+            return new Index2i(e, Unsafe.Add(ref e, 1));
+#else
             int i = 4 * eID;
             return new Index2i(edges[i + 2], edges[i + 3]);
+#endif
         }
 
         /// <summary>
         /// return [v0,v1,t0,t1], or Index4i.Max if eid is invalid
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public Index4i GetEdge(int eID)
         {
             if (IsEdge(eID) == false)
                 return Index4i.Max;
+#if NET5_0_OR_GREATER
+            ref int e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer), (nint)(4 * eID));
+            return new Index4i(e, Unsafe.Add(ref e, 1), Unsafe.Add(ref e, 2), Unsafe.Add(ref e, 3));
+#else
             int i = 4 * eID;
             return new Index4i(edges[i], edges[i + 1], edges[i + 2], edges[i + 3]);
+#endif
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
 		public bool GetEdge(int eID, ref int a, ref int b, ref int t0, ref int t1) {
             debug_check_is_edge(eID);
+#if NET5_0_OR_GREATER
+            ref int e = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(edges.RawBuffer), (nint)(4 * eID));
+            a = e; b = Unsafe.Add(ref e, 1); t0 = Unsafe.Add(ref e, 2); t1 = Unsafe.Add(ref e, 3);
+#else
 			int i = eID*4;
 			a = edges[i]; b = edges[i+1]; t0 = edges[i+2]; t1 = edges[i+3];
+#endif
 			return true;
 		}
 

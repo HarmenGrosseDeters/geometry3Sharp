@@ -598,23 +598,59 @@ namespace g3
         public T this[int i]
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get { return Data[i]; }
+            get {
+#if NET5_0_OR_GREATER
+                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Data), (nint)i);
+#else
+                return Data[i];
+#endif
+            }
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set { Data[i] = value; }
+            set {
+#if NET5_0_OR_GREATER
+                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Data), (nint)i) = value;
+#else
+                Data[i] = value;
+#endif
+            }
         }
 
         public T back {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get { return Data[nCount - 1]; }
+            get {
+#if NET5_0_OR_GREATER
+                return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Data), (nint)(nCount - 1));
+#else
+                return Data[nCount - 1];
+#endif
+            }
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set { Data[nCount - 1] = value; }
+            set {
+#if NET5_0_OR_GREATER
+                Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Data), (nint)(nCount - 1)) = value;
+#else
+                Data[nCount - 1] = value;
+#endif
+            }
         }
 
         public T front {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get { return Data[0]; }
+            get {
+#if NET5_0_OR_GREATER
+                return MemoryMarshal.GetArrayDataReference(Data);
+#else
+                return Data[0];
+#endif
+            }
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set { Data[0] = value; }
+            set {
+#if NET5_0_OR_GREATER
+                MemoryMarshal.GetArrayDataReference(Data) = value;
+#else
+                Data[0] = value;
+#endif
+            }
         }
 
         public void GetBuffer(T[] data)
