@@ -130,7 +130,7 @@ namespace gs
             lossesOfAll = ResultLosses;
             if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
-            if (ok && markLostSurface && CancelF() == false)
+            if (ok && markLostSurface && gridPlaces != null && UsedSolidify && CancelF() == false)
                 mark_grid_places(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false

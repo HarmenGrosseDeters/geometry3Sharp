@@ -35,6 +35,8 @@ namespace gs
                 c.wrapWorkBudget = MaxClusterCountedWorkForTests - ClusterCountedWork;
                 c.plainReadingOnly = FullReading == false;
                 bool ok = c.apply_reported();
+                // (clean, it can still have triangles that are too small for the scene: apply_one_reading asks)
+                secondGridTaken |= c.secondGridTaken;
                 ClusterInstanceTestHook?.Invoke(c);
                 reports.Add(new ClusterReport() { Repaired = ok, ResultPath = c.ResultPath, ResultReason = c.ResultReason, SolidifyReason = c.SolidifyReason,
                     WrapReason = c.WrapReason, InputTriangles = tris, ResultTriangles = c.Mesh.TriangleCount });

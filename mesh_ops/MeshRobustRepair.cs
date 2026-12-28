@@ -1332,7 +1332,7 @@ namespace gs
                 return apply_one_reading();
             DMesh3 given = copy_to_read(), worked = Mesh;
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
-            var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread };
+            var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread, Repeats = repeats, Given = given };
             bool ok = apply_one_reading();
             readings = null;
             if ((repeats || inputTouching) == false)
@@ -1354,7 +1354,7 @@ namespace gs
                 && (ok == false || inputTouching == false || lacks_inside_out(worked) == false)) {
                 RetryCountedWork += counted_work();
                 SecondReadingSkipped = true;
-                return ok;
+                return ok && secondGridWaits ? apply_with_second_grid(given) : ok;
             }
             resultTree = null;          // (the second repair needs the memory)
             DMesh3 outward = new DMesh3(given);
@@ -1397,7 +1397,7 @@ namespace gs
             secondRefused = again ? null : c;
             if (take == false) {
                 RetryCountedWork += c.counted_work();
-                return ok;
+                return ok && secondGridWaits ? apply_with_second_grid(given) : ok;
             }
             // (refused because of what the second reading shows. In Mesh stays the better result of the two: the caller of a refused repair may use it, and it should not be worse than before)
             if (again == false && left_worse(c, given)) {
@@ -1431,7 +1431,8 @@ namespace gs
         /// <summary> (tests, benchmarks) refused results that accept_as_given() did not judge again, as it had judged the same mesh before </summary>
         internal int AsGivenRepeats { get; private set; }
         // would the full reading give another mesh anywhere in the running plain one? (one object for all the instances of an Apply(); null: not asked)
-        sealed class Readings { public bool Differ; }
+        // (Differ is also set for the tests that keep nothing between steps; Unlike is not. Repeats: triangles stored twice, which the full one drops)
+        sealed class Readings { public bool Differ, Unlike, Repeats; public DMesh3 Given; }
         Readings readings;
         /// <summary> (tests, benchmarks) the second reading was needed, but it is the same mesh as the first one, so its repair would have been too </summary>
         internal bool SecondReadingSkipped { get; private set; }
@@ -1440,9 +1441,10 @@ namespace gs
         DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
             DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching);
-            if (touching && readings != null && readings.Differ == false) {
+            if (touching && readings != null && readings.Unlike == false) {
                 DMesh3 full = WeldedOriented(input, cancelF, true, repeats, out _);
-                readings.Differ = m == null || full == null ? m != full : same_mesh(m, full) == false;
+                readings.Unlike = m == null || full == null ? m != full : same_mesh(m, full) == false;
+                readings.Differ |= readings.Unlike;
             }
             return m;
         }
@@ -1504,7 +1506,7 @@ namespace gs
         /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
         internal bool KeepRepeatsForTests;
 
-        bool apply_one_reading()
+        bool apply_one_reading_as_set()
         {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
             inputTouching = lacksInsideOut = false;

@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
             DMesh3 bowl = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 12 }.Generate().MakeDMesh();
             foreach (int t in bowl.TriangleIndices().Where(t => bowl.GetTriCentroid(t).z > 0).ToList())
                 bowl.RemoveTriangle(t, true, false);
-            var r = With(bowl, new DMesh3(), c => { c.SolidifyResolution = 8; c.MaxLostSurfaceShare = 0.02; });
+            var r = With(bowl, new DMesh3(), c => { c.SolidifyResolution = 8; c.MaxLostSurfaceShare = 0.02; c.RefineLostPlaces = false; });
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.UsedSolidify);
             Assert.True(r.LostSurfaceShare > 0.02, "lost " + r.LostSurfaceShare);

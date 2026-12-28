@@ -10,7 +10,7 @@ namespace gs
     {
         /// <summary>
         /// Where the grid step lost or filled a piece that is about as thick as one of its cells (a bar, a tip, a gap), it runs once more, with cells four times as fine around those places only. The second result stands if it is clean and
-        /// loses less. false: one run of the grid, as before; what it lost is not looked for, and GridLostLength and GridFilledLength are not measured
+        /// loses at most half as much. false: one run of the grid, as before; what it lost is not looked for, and GridLostLength and GridFilledLength are not measured
         /// </summary>
         public bool RefineLostPlaces = true;
         /// <summary>
@@ -27,31 +27,99 @@ namespace gs
         internal string GridSecondReason = "";
         // what the grid step of the result in Mesh lost; one entry for each cluster. null: not looked for
         List<MeshRobustRepairGridPlaces> gridPlaces;
+        // the result of the second run was taken; it is not to be made again, as the repair refused it
+        bool secondGridTaken, noSecondGrid;
+        // left out, as another reading of the input came next
+        bool secondGridWaits;
+
+        // would apply_two_readings repair another mesh after a loss in this reading?
+        bool other_reading_differs()
+        {
+            return readings != null && (readings.Repeats || inputTouching)
+                && (readings.Unlike || MeshRobustRepairLoss.RunsInward(readings.Given) || (readings.Repeats && MeshRobustRepairRepeats.Drop(new DMesh3(readings.Given)) > 0));
+        }
+
+        // the first reading stands after all: once more, with the second run of the grid. false for a cancel only
+        bool apply_with_second_grid(DMesh3 given)
+        {
+            var before = (MeshRobustRepair)MemberwiseClone();
+            Mesh = new DMesh3(given);
+            reset_outputs_keeping_attempt();
+            if (apply_one_reading_as_set() == false) {
+                string reason = ResultReason;
+                copy_fields(before);
+                GridSecondReason = reason;
+            }
+            if (CancelF() == false)
+                return true;
+            Mesh = new DMesh3(given);
+            return false;
+        }
+
+        // loss_before of the grid's result, as if it stood as it is
+        double loss_of_grid(DMesh3 given)
+        {
+            return MeshRobustRepairLoss.Share(given, Solidify.Result, lost_area_tolerance(given, stage_term(ResultPaths.Solidify)), CancelF, true, null, near_layer(given));
+        }
+
+        // One reading of the input. Where the repair refuses the second result of the grid (eg a hollow space came back in crumbs, and its own wall cannot be put back then), it runs again with the first one:
+        // nothing is refused for the refinement alone
+        bool apply_one_reading()
+        {
+            DMesh3 given = RefineLostPlaces && noSecondGrid == false && completing == null ? copy_to_read() : null;
+            secondGridTaken = secondGridWaits = false;
+            bool ok = apply_one_reading_as_set();
+            if (ok || given == null || secondGridTaken == false || CancelF())
+                return ok;
+            string reason = ResultReason;
+            Mesh = new DMesh3(given);
+            reset_outputs_keeping_attempt();
+            secondGridTaken = false;
+            noSecondGrid = true;
+            try {
+                ok = apply_one_reading_as_set();
+            } finally {
+                noSecondGrid = false;
+            }
+            GridSecondReason = reason;
+            return ok;
+        }
 
         // false if cancelled. from: what the grid step read; the result in Solidify is clean
-        bool refine_lost_places(DMesh3 from, bool stopIfSelfIntersecting)
+        bool refine_lost_places(DMesh3 from, bool stopIfSelfIntersecting, MeshRobustRepairSolidifyGuard.Input parts)
         {
-            double cell = Solidify.UsedCellSize * Solidify.RefineFactor;
+            // (the coarse cell, also where the grid step refined its whole grid: UsedCellSize is a fine one then)
+            double cell = MeshRepairMetrics.TriangleBounds(from).DiagonalLength / SolidifyResolution;
             var places = new MeshRobustRepairGridPlaces(from, cell);
             gridPlaces = new List<MeshRobustRepairGridPlaces>() { places };
             GridPlacesAfter = -1;
             GridSecondReason = "";
-            bool looked = refine_lost_places(from, stopIfSelfIntersecting, places);
+            bool looked = refine_lost_places(from, stopIfSelfIntersecting, parts, places);
             // (the samples are all that the mark needs)
             gridPlaces[0].Release();
             return looked;
         }
-        bool refine_lost_places(DMesh3 from, bool stopIfSelfIntersecting, MeshRobustRepairGridPlaces places)
+        bool refine_lost_places(DMesh3 from, bool stopIfSelfIntersecting, MeshRobustRepairSolidifyGuard.Input parts, MeshRobustRepairGridPlaces places)
         {
             if (places.Look(Solidify.Result, CancelF) == false)
                 return false;
-            GridPlacesBefore = places.Points.Count;
-            // (where so much is lost, the other reading of the input runs next, and its result is refined)
-            if (places.Points.Count == 0 || (readings != null && readings.Differ && places.Share > MeshRobustRepairLoss.MaxShare))
+            GridPlacesBefore = places.Sought.Count;
+            // (a result that the guard refuses: the wrap or the clusters, each with cells of its own size, do better than a quarter of a cell that is far too large)
+            if (parts != null && MeshRobustRepairSolidifyGuard.TooCoarse(parts, Solidify.Result, guard_cell(Solidify)))
                 return true;
+            if (noSecondGrid || places.Sought.Count == 0)
+                return true;
+            // (KeepExactOnLoss chooses between an exact result and that of the grid by what the latter lost: decided on the first one)
+            if (KeepExactOnLoss && asGivenCandidates.Count > 0)
+                return true;
+            // (where so much is lost, the other reading of the input runs next. A better result of this one must not keep it from that: apply_two_readings goes on)
+            if (other_reading_differs() && loss_of_grid(readings.Given) > MeshRobustRepairLoss.MaxShare) {
+                secondGridWaits = true;
+                return CancelF() == false;
+            }
             var second = new MeshWindingNumberSolidify(from) {
                 GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = stopIfSelfIntersecting, NestingCheck = false, RetryOnSelfIntersections = false, SkipFinalGapCheck = true,
-                RefineAround = places.Points
+                RefineAround = places.Sought
             };
             bool made = second.Compute() && second.Result != null && second.Result.TriangleCount > 0;
             if (CancelF())
@@ -62,12 +130,16 @@ namespace gs
             var left = new MeshRobustRepairGridPlaces(places);
             if (left.Look(second.Result, CancelF) == false)
                 return false;
-            GridPlacesAfter = left.Points.Count;
-            if (left.Points.Count >= places.Points.Count)
-                GridSecondReason = "loses no less";
+            GridPlacesAfter = left.Sought.Count;
+            // (a piece that is too thin for the fine cells too comes back in crumbs)
+            if (2 * left.Sought.Count > places.Sought.Count)
+                GridSecondReason = "loses too much too";
             else if (places.AddsSurface(Solidify.Result, second.Result))
                 GridSecondReason = "new surface";
+            else if (parts != null && MeshRobustRepairSolidifyGuard.TooCoarse(parts, second.Result, guard_cell(second)))
+                GridSecondReason = SolidifyTooCoarse;
             else {
+                secondGridTaken = true;
                 Solidify = second;
                 gridPlaces[0] = left;
             }
@@ -77,7 +149,7 @@ namespace gs
         // the mark for what is still lost, asked of the result as it is now: later steps can have put a part back
         void mark_grid_places(DMesh3 given)
         {
-            if (gridPlaces == null || UsedSolidify == false || Mesh.TriangleCount == 0)
+            if (Mesh.TriangleCount == 0)
                 return;
             phase_timer.Restart();
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
@@ -112,6 +184,8 @@ namespace gs
         /// <summary> the samples that count, and which of them lie inside the result </summary>
         public readonly List<Vector3d> Points = new List<Vector3d>();
         readonly List<bool> filled = new List<bool>();
+        /// <summary> Points without those of a closed shell that is gone as a whole: a small body, or the wall of a small hollow space. Later steps put it back as the file has it, which is better than what cells make of it </summary>
+        public readonly List<Vector3d> Sought = new List<Vector3d>();
         /// <summary> the share of the file's surface that they stand for </summary>
         public double Share { get; private set; }
 
@@ -120,6 +194,8 @@ namespace gs
         readonly double cell;
         // of each triangle with a sample far from a result, what the file is beside each of its samples (0: not asked): the second result asks much the same ones, and a file of loose triangles answers slowly
         sbyte[][] beside;
+        // the triangles of such shells, found for the first result
+        HashSet<int> goneShells;
         const sbyte noBound = 1, solidBehind = 2, solidBefore = 3;
 
         public MeshRobustRepairGridPlaces(DMesh3 file, double cell)
@@ -138,6 +214,7 @@ namespace gs
             cell = of.cell;
             tree = of.tree;
             beside = of.beside;
+            goneShells = of.goneShells;
         }
 
         /// <summary> keep the samples only: no Look or AddsSurface after this </summary>
@@ -146,6 +223,7 @@ namespace gs
             file = null;
             tree = null;
             beside = null;
+            goneShells = null;
         }
 
         sealed class Found
@@ -160,9 +238,10 @@ namespace gs
         {
             var ids = new List<int>(file.TriangleIndices());
             var found = new Found[ids.Count];
+            var gone = new bool[file.MaxTriangleID];
             var made = new DMeshAABBTree3(result, true);
             made.FastWindingNumber(Vector3d.Zero);
-            Action<int> look = i => { found[i] = look_at(ids[i], made); };
+            Action<int> look = i => { found[i] = look_at(ids[i], made, out gone[ids[i]]); };
             for (int first = 0; first < ids.Count; first += batch) {
                 if (cancelF())
                     return false;
@@ -173,6 +252,7 @@ namespace gs
                     for (int i = first; i < end; ++i)
                         look(i);
             }
+            goneShells = goneShells ?? gone_shells(ids, found, gone);
             double lost = 0, all = 0;
             for (int i = 0; i < ids.Count; ++i) {
                 all += file.GetTriArea(ids[i]);
@@ -181,13 +261,47 @@ namespace gs
                 lost += found[i].Area;
                 Points.AddRange(found[i].Points);
                 filled.AddRange(found[i].Filled);
+                if (goneShells.Contains(ids[i]) == false)
+                    Sought.AddRange(found[i].Points);
             }
             Share = all > 0 ? lost / all : 0;
             return cancelF() == false;
         }
 
-        Found look_at(int t, DMeshAABBTree3 made)
+        HashSet<int> gone_shells(List<int> ids, Found[] found, bool[] gone)
         {
+            var shells = new HashSet<int>();
+            var seen = new HashSet<int>();
+            var next = new Stack<int>();
+            var shell = new List<int>();
+            for (int i = 0; i < ids.Count; ++i) {
+                if (found[i] == null || seen.Add(ids[i]) == false)
+                    continue;
+                shell.Clear();
+                bool whole = true;
+                next.Push(ids[i]);
+                while (next.Count > 0) {
+                    int t = next.Pop();
+                    shell.Add(t);
+                    whole &= gone[t];
+                    Index3i around = file.GetTriNeighbourTris(t);
+                    for (int k = 0; k < 3; ++k) {
+                        if (around[k] == DMesh3.InvalidID)
+                            whole = false;
+                        else if (seen.Add(around[k]))
+                            next.Push(around[k]);
+                    }
+                }
+                if (whole)
+                    shells.UnionWith(shell);
+            }
+            return shells;
+        }
+
+        // gone: every sample bounds a solid and is far from the result
+        Found look_at(int t, DMeshAABBTree3 made, out bool gone)
+        {
+            gone = true;
             Vector3d a = file.GetTriVertex(t, 0), b = file.GetTriVertex(t, 1), c = file.GetTriVertex(t, 2), normal = file.GetTriNormal(t);
             double ab = a.Distance(b), bc = b.Distance(c), ca = c.Distance(a), area = file.GetTriArea(t);
             if (!(area > 0) || !(normal.LengthSquared > 0.5))
@@ -219,18 +333,22 @@ namespace gs
                 for (int k = 0; k < n; ++k) {
                     ++at;
                     Vector3d x = p + (k + 0.5) / n * along;
-                    if (made.FindNearestTriangle(x, far) != DMesh3.InvalidID)
+                    if (made.FindNearestTriangle(x, far) != DMesh3.InvalidID) {
+                        gone = false;
                         continue;
+                    }
                     sbyte[] known = beside[t] ?? (beside[t] = new sbyte[count]);
                     if (known[at] == 0) {
                         bool behind = solid(tree, x - step * normal);
                         known[at] = behind == solid(tree, x + step * normal) ? noBound : behind ? solidBehind : solidBefore;
                     }
-                    if (known[at] == noBound)
+                    if (known[at] == noBound) {
+                        gone = false;
                         continue;
+                    }
                     bool inside = solid(made, x);
-                    // (a crack or slit that is narrower than this is closed on purpose)
-                    if (inside && solid(tree, x + (known[at] == solidBehind ? far : -far) * normal))
+                    // (a crack or slit where no ball of that width fits is closed on purpose. The ball touches the sample, so a little less is asked)
+                    if (inside && tree.FindNearestTriangle(x + (known[at] == solidBehind ? 0.5 * far : -0.5 * far) * normal, 0.45 * far) != DMesh3.InvalidID)
                         continue;
                     found = found ?? new Found();
                     found.Points.Add(x);

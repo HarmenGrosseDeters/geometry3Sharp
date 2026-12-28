@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
             Func<bool, (bool, MeshRobustRepair)> run = anew => {
                 MeshRobustRepair.DisableApplyCacheOnThisThread = anew;
                 try {
-                    var r = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 14 };
+                    var r = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 14, RefineLostPlaces = false };
                     return (r.Apply(), r);
                 } finally {
                     MeshRobustRepair.DisableApplyCacheOnThisThread = false;
