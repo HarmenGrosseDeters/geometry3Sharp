@@ -18,6 +18,21 @@ namespace TetRealData
         static Solid Less(Solid a, Solid b) => (x, y, z) => a(x, y, z) && !b(x, y, z);
         static readonly Solid Cube = Box(0, 0, 0, N, N, N), Other = Box(12, 12, 12, 36, 36, 36), Nothing = (x, y, z) => false;
 
+        /// <summary> the way of another program's tets (Outside: text file, orientation, border) with a right result, one with a spike and one with a missing piece; number of wrong answers </summary>
+        public static int RunOutside(string file)
+        {
+            int bad = 0; string R(double x) => x.ToString("R", System.Globalization.CultureInfo.InvariantCulture); DMesh3 input = Surface(Cube);
+            foreach (var (right, name, solid) in new[] { (true, "cube", Cube), (false, "spike added", Or(Cube, Box(11, 11, N, 13, 13, N + 20))), (false, "a piece missing", Less(Cube, Box(16, 16, 16, N, N, N))) })
+                foreach (bool turned in new[] { false, true }) {
+                    TetMesh3 t = Tets(solid); var l = new System.Collections.Generic.List<string> { t.Vertices.Count + " " + t.Tets.Count };
+                    foreach (Vector3d p in t.Vertices) l.Add(R(p.x) + " " + R(p.y) + " " + R(p.z)); foreach (Index4i q in t.Tets) l.Add(turned ? $"{q.b} {q.a} {q.c} {q.d}" : $"{q.a} {q.b} {q.c} {q.d}");
+                    System.IO.File.WriteAllLines(file, l); TetMesh3 back = Outside.Read(file); System.IO.File.Delete(file);
+                    string line = Judge.Line(back, input, out bool solved); bool side = SideCheck.Run(back, input, 1000).Passes; if (solved != right || side != right) bad++;
+                    Console.WriteLine($"{(solved == right && side == right ? "ok   " : "WRONG")} outside {(right ? "right" : "fault")} {name}{(turned ? ", turned" : "")}: second check {(side ? "passes" : "refuses")}, {line}");
+                }
+            return bad;
+        }
+
         /// <summary> number of cases judged wrongly </summary>
         public static int Run()
         {
