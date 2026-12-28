@@ -23,6 +23,17 @@ Dispatch order: pilot (5 models, canary) with `question`; read the result; only 
 
 A new real-data check needs no workflow of its own if it fits `real-data-run.yml`: one benchmark project or test class from a chosen commit, on a seeded sample of elevation windows and Thingi10K meshes, with a canary. What the code has to print is in the header of the workflow.
 
+## Limits written before a run
+
+A limit registered before a run ("at least 2 % of files", "at least 20 % faster") is the **prediction**. It is not changed afterwards, and a miss is always reported first.
+
+- **Never traded.** A silent wrong result is not traded against any gain.
+- **Always the owner's decision.** A lost right result goes to the owner with the numbers, for example 12 results clearly better and 1 worse.
+- **Everything else is weighed as gain against cost:** how large the gain is and on how many real inputs, what gets worse (time, memory, quality, more refusals, more code and options) and by how much.
+- **A narrow miss with a clear gain goes to a decision, not to the end of the work.** The report gives the gain, the cost, the sample size and the smallest next run that would settle it. Then the work goes on or stops for a stated reason.
+- A large gain can be worth a cost above a limit (20 % more time for 60 % better results), and a gain too small to matter can be rejected although it meets one.
+- A sample that cannot tell the value from the limit (one model more or less flips it) settles nothing: say so.
+
 ## How fast should it be? (time against expected time)
 
 20 s is the alarm: a library operation above it gets checked. It is not the target and not a verdict. The verdict is the **factor** = measured time / expected time, and it works in both directions: 5 s is bad if 50 ms is possible, and 60 s is fine if the data is large, the machine small and the method near its limit.

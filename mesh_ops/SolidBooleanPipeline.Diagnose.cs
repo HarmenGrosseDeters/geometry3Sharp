@@ -586,11 +586,11 @@ namespace gs
                                 }));
                         } else if (invalidOptionTag == "pair_contacts_two_sided") {
                             list.Add(makeRemediation("disable_two_sided_deviation_for_pair_contacts", RemediationRiskClass.GeometryPreserving, false, -1,
-                                "Use one-sided MaxDeviation so PairContacts can collapse contact lines together.",
+                                "Use one-sided MaxDeviation so PairContactsMode can collapse contact lines together.",
                                 delta: new Dictionary<string, string> { { "MaxDeviationTwoSided", "false" } }));
                             list.Add(makeRemediation("disable_pair_contacts", RemediationRiskClass.GeometryPreserving, false, -1,
-                                "Keep MaxDeviationTwoSided by switching PairContacts and PairContactsMode off.",
-                                delta: new Dictionary<string, string> { { "PairContacts", "false" }, { "PairContactsMode", "Off" } }));
+                                "Keep MaxDeviationTwoSided by switching PairContactsMode off.",
+                                delta: new Dictionary<string, string> { { "PairContactsMode", "Off" } }));
                         } else if (invalidOptionTag == "no_inputs" || invalidOptionTag == "null_input") {
                             list.Add(makeRemediation("provide_valid_inputs", RemediationRiskClass.InspectOnly, false, invalidInputSlot,
                                 "Provide a non-empty list of non-null DMesh3 inputs."));
@@ -958,7 +958,7 @@ namespace gs
                         metrics: m));
                 }
                 if (Report.StopReason != SolidBooleanStopReason.NotReduced && Report.StopReason != SolidBooleanStopReason.Contacts
-                    && PairContactsMode == PairContactsModes.Off && !PairContacts && !(MaxDeviation > 0 && MaxDeviationTwoSided)) {
+                    && PairContactsMode == PairContactsModes.Off && !(MaxDeviation > 0 && MaxDeviationTwoSided)) {
                     list.Add(makeRemediation("enable_pair_contacts_auto", RemediationRiskClass.BoundedGeometryChange, false, -1,
                         "Enable PairContactsMode = Auto so reduction collapses touching contact edges together.",
                         delta: new Dictionary<string, string> { { "PairContactsMode", "Auto" } },
@@ -1000,7 +1000,7 @@ namespace gs
                     { "blocked_by_topology", Report.BlockedByTopology },
                     { "blocked_at_contacts", Report.BlockedAtContacts }
                 };
-                if (Report.StopReason == SolidBooleanStopReason.Contacts && PairContactsMode == PairContactsModes.Off && !PairContacts && !(MaxDeviation > 0 && MaxDeviationTwoSided)) {
+                if (Report.StopReason == SolidBooleanStopReason.Contacts && PairContactsMode == PairContactsModes.Off && !(MaxDeviation > 0 && MaxDeviationTwoSided)) {
                     list.Add(makeRemediation("enable_pair_contacts_auto", RemediationRiskClass.BoundedGeometryChange, false, -1,
                         "Reduction stopped at touching contacts; enable PairContactsMode = Auto to collapse paired contact edges.",
                         delta: new Dictionary<string, string> { { "PairContactsMode", "Auto" } },

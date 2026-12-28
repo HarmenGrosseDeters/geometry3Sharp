@@ -225,6 +225,7 @@ namespace geometry3Sharp.Tests
             MeshEnvelopeTetrahedralization a = Tets(input), b = Tets(scaled); AssertGood(a, input); Assert.True(b.Status == TetStatus.Success, b.Status + ": " + b.Error);
             Assert.Equal(a.Result.Vertices.Select(p => s * p), b.Result.Vertices); Assert.Equal(a.Result.Tets, b.Result.Tets); Assert.Equal(a.Counts, b.Counts);
             foreach (string k in new[] { "small_parts_input", "small_parts", "small_hollows_input", "small_hollows" }) Assert.Equal(1, a.Counts[k]);
+            Assert.True(a.SmallPartsKept); Assert.True(b.SmallPartsKept);
             Assert.Equal(TetMeshFidelity.TopologyResult.Same, b.Fidelity.SolidTopology); Assert.Equal(a.Fidelity.InputShape.ToString(), b.Fidelity.InputShape.ToString());
             Assert.Equal(a.Quality.MinDihedral.Worst, b.Quality.MinDihedral.Worst); Assert.Equal(a.Quality.MaxDihedral.Worst, b.Quality.MaxDihedral.Worst); Assert.Equal(a.Quality.RadiusEdge.Worst, b.Quality.RadiusEdge.Worst); Assert.Equal(0, b.Quality.Degenerate);
         }
@@ -245,9 +246,44 @@ namespace geometry3Sharp.Tests
             DMesh3 bubble(double x, double y, double z) => Turned(Box(x, y, z, x + 0.003, y + 0.003, z + 0.003)); long[] counts(MeshEnvelopeTetrahedralization t) => new[] { "small_parts_input", "small_parts", "small_hollows_input", "small_hollows" }.Select(k => t.Counts[k]).ToArray();
             DMesh3 box = Box(0, 0, 0, 10, 10, 10); MeshEnvelopeTetrahedralization one = Tets(And(box, bubble(9.98, 2.3, 5.3))), two = Tets(And(box, bubble(9.98, 2.3, 5.3), Turned(Box(5, 5, 5, 5.09, 5.09, 5.09)))), none = Tets(box);
             Assert.Equal((TetStatus.Success, null), (one.Status, one.Error)); Assert.Equal(new long[] { 0, 0, 1, 0 }, counts(one)); Assert.Equal((TetStatus.Success, null), (two.Status, two.Error)); Assert.Equal(new long[] { 0, 0, 2, 1 }, counts(two)); Assert.Equal(new long[4], counts(none));
+            Assert.Equal((false, false, true), (one.SmallPartsKept, two.SmallPartsKept, none.SmallPartsKept));
             Assert.Equal(TetMeshFidelity.TopologyResult.Different, two.Fidelity.Topology); Assert.Equal(TetMeshFidelity.TopologyResult.Same, two.Fidelity.SolidTopology);
             // without the comparison that knows the limit, the other one decides
             two.RequireSameSolid = false; two.RetryFiner = false; Assert.False(two.Compute()); Assert.Equal(TetStatus.InputNotFollowed, two.Status); Assert.Contains("RequireSameTopology", two.Error); Assert.DoesNotContain("small_parts", two.Counts.Keys);
+            Assert.Null(two.SmallPartsKept); Assert.NotNull(two.Result);       // (not compared; and nothing stays of the run before)
+        }
+
+        // (a cube far smaller than the tolerance; one farther away than MaxWholeDistance is refused)
+        [Fact]
+        public void ALostSmallPart_IsReported_AndNothingStaysOfItInTheNextRun()
+        {
+            DMesh3 box = Box(0, 0, 0, 10, 10, 10); MeshEnvelopeTetrahedralization t = Tets(And(box, Box(10.1, 5, 5, 10.1001, 5.0001, 5.0001)));
+            Assert.Equal((TetStatus.Success, null), (t.Status, t.Error)); Assert.Equal((1, 0), (t.Counts["small_parts_input"], t.Counts["small_parts"])); Assert.False(t.SmallPartsKept);
+            t.Mesh = box; Assert.True(t.Compute()); Assert.True(t.SmallPartsKept);
+            t.CancelF = () => true; Assert.False(t.Compute()); Assert.Null(t.SmallPartsKept);
+        }
+
+        // (nothing is lost there: the small part is one with the large one in the tets)
+        [Fact]
+        public void ASmallPartThatIsJoinedToTheOneItTouches_CountsAsNotKept()
+        {
+            MeshEnvelopeTetrahedralization t = Tets(And(Box(0, 0, 0, 10, 10, 10), Box(10, 10, 5, 10.1, 10.1, 5.1)));
+            Assert.Equal((TetStatus.Success, null), (t.Status, t.Error)); Assert.Equal((1, 0), (t.Counts["small_parts_input"], t.Counts["small_parts"])); Assert.False(t.SmallPartsKept);
+            var parts = new MeshConnectedComponents(t.Result.ToSurfaceMesh()); parts.FindConnectedT(); Assert.Equal(1, parts.Count); Assert.InRange(t.Result.ToSurfaceMesh().GetBounds().Max.x, 10.05, 10.15);
+            t.Mesh = Box(0, 0, 0, 10, 10, 10); t.RequireSameSolid = false; Assert.True(t.Compute()); Assert.Null(t.SmallPartsKept);
+        }
+
+        // (a ball right at 1 % of the diagonal: the result's is a little smaller for some of the sizes, so it counts as small there only. Another mesher may need other sizes)
+        [Theory, InlineData(false, 8, new[] { 0.0515, 0.0521, 0.0525 }), InlineData(true, 6, new[] { 0.0532, 0.054, 0.0548 })]
+        public void AnAddedSmallPart_IsReported(bool hollow, int edge, double[] radii)
+        {
+            int added = 0;
+            foreach (double r in radii) {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = edge }.Generate().MakeDMesh(); MeshTransforms.Translate(ball, hollow ? new Vector3d(5, 5, 5) : new Vector3d(10.5, 5, 5));
+                MeshEnvelopeTetrahedralization t = Tets(And(Box(0, 0, 0, 10, 10, 10), hollow ? Turned(ball) : ball)); Assert.Equal((TetStatus.Success, null), (t.Status, t.Error));
+                long more = hollow ? t.Counts["small_hollows"] - t.Counts["small_hollows_input"] : t.Counts["small_parts"] - t.Counts["small_parts_input"]; Assert.Equal(more == 0, t.SmallPartsKept); if (more > 0) added++;
+            }
+            Assert.NotEqual(0, added);
         }
 
         // two boxes nearer than 0.01 % of the diagonal may become one part, so one part fewer is right there: that must not hide a plate above the limit that is gone

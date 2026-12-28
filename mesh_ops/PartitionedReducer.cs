@@ -132,6 +132,7 @@ namespace gs
             Action<Reducer> configure = (r) => {
                 Configure?.Invoke(r);
                 r.PreserveBoundaryShape = false;
+                r.CheckSelfIntersections = false;     // (a slab is not the mesh: the result of the parts is not checked)
                 if (CancelF != null) r.Progress = new ProgressCancel(CancelF);
             };
             // (a copy without the vertices no triangle uses: they would steer the axis and the cuts of the slabs)
