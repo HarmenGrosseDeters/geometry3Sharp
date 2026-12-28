@@ -182,10 +182,17 @@ namespace g3
             }
             if (folded == false)
                 return false;
+            Vector3d now = mesh.GetVertex(v);
+            return moved_fan_crosses(v, other, ref p) && ((Off & 8) != 0 || moved_fan_crosses(v, v, ref now) == false);
+        }
+
+        // the triangles of v without those of vertex to, with v moved to p and called to, cross each other or a triangle that shares a vertex with them
+        bool moved_fan_crosses(int v, int other, ref Vector3d p)
+        {
             movedCorners.Clear();
             foreach (int tid in mesh.VtxTrianglesFast(v)) {
                 Index3i t = mesh.GetTriangle(tid);
-                if (t.a == other || t.b == other || t.c == other)
+                if (other != v && (t.a == other || t.b == other || t.c == other))
                     continue;
                 int x = t.a == v ? t.b : t.b == v ? t.c : t.a, y = t.a == v ? t.c : t.b == v ? t.a : t.b;
                 Vector3d vX = mesh.GetVertex(x), vY = mesh.GetVertex(y);
@@ -206,7 +213,13 @@ namespace g3
             Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
             add_moved_triangle(c, d, a, ref vC, ref vD, ref vA);
             add_moved_triangle(c, d, b, ref vC, ref vD, ref vB);
-            return moved_triangles_cross(-1, t0, t1);
+            if (moved_triangles_cross(-1, t0, t1) == false)
+                return false;
+            if ((Off & 8) != 0) return true;
+            movedCorners.Clear();
+            add_moved_triangle(a, b, c, ref vA, ref vB, ref vC);
+            add_moved_triangle(a, b, d, ref vA, ref vB, ref vD);
+            return moved_triangles_cross(-1, t0, t1) == false;
         }
 
         // a triangle as an operation would leave it crosses another one of its corners, without the triangles of vertex gone, t0 and t1 (the operation removes or
