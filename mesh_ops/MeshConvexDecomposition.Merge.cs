@@ -570,11 +570,28 @@ namespace gs
             double contactTol = 1e-9 * rootDiameterWork;
             double lbTol = tauWork + 1e-9 * rootDiameterWork;
 
+            StageProgressReporter rep = activeProgress;
+            string mergeStage = rep != null ? ProgressStageName("merge") : null;
+            if (rep != null) {
+                rep.BeginStage(mergeStage, 0);
+                if (IsCancelled()) {
+                    cancelled = true;
+                    return merges;
+                }
+            }
+
             bool improved = true;
             while (improved && !unionCapHit) {
                 if (IsCancelled()) {
                     cancelled = true;
                     return merges;
+                }
+                if (rep != null && merges > 0) {
+                    rep.ReportIndeterminate(mergeStage, merges);
+                    if (IsCancelled()) {
+                        cancelled = true;
+                        return merges;
+                    }
                 }
                 improved = false;
                 double bestCost = double.PositiveInfinity;

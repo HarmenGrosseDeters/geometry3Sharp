@@ -352,7 +352,7 @@ namespace geometry3Sharp.Tests
         public void ACandidateTurnedTheWrongWayAndRefused_LeavesTheRoundingOfTheAttemptBefore()
         {
             // no result has RepairVolumeIoU above MinVolumeIoU here
-            DMesh3 input = LooseBoxAroundACavity(out _);
+            DMesh3 input = OpenBoxWithASmallCavity(true);
             MeshRobustRepair Run(bool on)
             {
                 var r = new MeshRobustRepair(new DMesh3(input)) { AcceptInputAsGiven = on, MinVolumeIoU = 0.99999, SolidifyResolution = 32 };

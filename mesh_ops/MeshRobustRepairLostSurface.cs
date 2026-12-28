@@ -290,6 +290,7 @@ namespace gs
             ResultLosses = c.ResultLosses;
             BodiesPutBack = c.BodiesPutBack;
             BodiesLost = c.BodiesLost;
+            WallsUnderAHole = c.WallsUnderAHole;
         }
 
         // false if cancelled

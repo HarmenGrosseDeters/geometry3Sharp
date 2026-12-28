@@ -1,6 +1,6 @@
 # Certified Empty-Rest Solid-Angle Cover for Volume IoU Checks (`#2142` Lever 2a)
 
-*Proof note and measurements for `VolumeEmptyRestCertificate` (`mesh_ops/VolumeSampleStrata.cs`) and its integration into `MeshRepairMetrics.sample_region` (`mesh_ops/MeshRepairMetrics.cs`).*
+*Proof note and measurements for `VolumeEmptyRestCertificate` (`mesh_ops/VolumeSampleStrata.cs`) and its integration into `MeshRepairMetrics.sample_region` (`mesh_ops/MeshRepairMetrics.Components.cs`).*
 
 ---
 

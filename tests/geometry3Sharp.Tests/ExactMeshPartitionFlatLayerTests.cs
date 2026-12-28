@@ -36,7 +36,22 @@ namespace geometry3Sharp.Tests
             // a cell that the rounding turned over
             ["two boxes, turned cell"] = new[] { 0, -3, 1, 1,  -4, -4, -1, -2, -2, 7,  -4, -4, -1, 0, 2, 7 },
             // a cut that makes more contacts than the defects it removes, then a second round for them
-            ["three boxes, two rounds"] = new[] { -3, 0, 2, 2,  0, -2, -3, 2, 4, 3,  0, -3, -2, 6, -1, 6,  0, -5, -4, 4, 3, -2 }
+            ["three boxes, two rounds"] = new[] { -3, 0, 2, 2,  0, -2, -3, 2, 4, 3,  0, -3, -2, 6, -1, 6,  0, -5, -4, 4, 3, -2 },
+            // the steps that lose no vertex, tried only if those above do not make the result clean
+            ["far boxes"] = new[] { 2, 4, 4, 4,  -1, -2, -1, 2, 3, 0,  2, -3, -1, 4, 4, 3,  -3, 1, -2, 2, 2, 0,  0, -1, 2, 3, 1, 3 },
+            ["two boxes, the same corners"] = new[] { -3, -1, 1, 4,  0, 1, -6, 6, 3, 0,  0, -1, -6, 2, 5, 0 },
+            ["six boxes 1"] = new[] { -3, 1, 0, -3,  -4, 0, 3, 1, 3, 5,  -1, 1, 2, 2, 5, 5,  2, -1, -2, 5, 0, 2,  3, 4, 4, 4, 5, 5,  -3, 3, -5, 2, 4, 1,  4, -5, -2, 5, 5, 1 },
+            ["four boxes 1"] = new[] { 0, 1, -4, 1,  -3, 0, -5, -1, 4, -2,  -4, 0, -2, 3, 5, 0,  -4, 4, -5, 2, 5, 3,  1, 1, 3, 4, 5, 4 },
+            ["five boxes 1"] = new[] { -4, -2, -3, -3,  -5, -3, -3, 4, 3, 4,  -2, -2, 0, -1, 2, 3,  -5, 1, -1, 3, 4, 0,  -5, -3, -4, 3, 3, 0,  -1, 3, 3, 1, 4, 5 },
+            ["six boxes 2"] = new[] { 1, 0, 4, -1,  -1, 1, -1, 4, 2, 1,  -5, -5, -3, 3, 5, -2,  -1, 2, 1, 2, 3, 3,  -4, -2, -5, -3, 1, -4,  2, -4, -3, 3, 3, 3,  1, -1, 3, 2, 5, 5 },
+            ["six boxes 3"] = new[] { 2, 0, -1, -1,  -2, -3, 1, 1, 4, 5,  -2, 1, 2, 1, 2, 5,  -5, 2, 0, 4, 3, 5,  3, 1, 0, 4, 4, 3,  -1, 3, -2, 2, 4, 3,  3, 0, 2, 4, 1, 3 },
+            ["four boxes 2"] = new[] { -2, -1, -1, -4,  1, 1, -5, 5, 3, 5,  0, 1, 3, 4, 4, 5,  -3, 3, 4, 3, 4, 5,  -2, 4, -4, 1, 5, 0 },
+            ["six boxes 4"] = new[] { -3, -1, -2, 1,  -2, -3, -4, 4, 4, -1,  -5, -2, 2, 5, 1, 4,  -1, -3, -3, 1, 4, 3,  -3, 1, 2, 0, 3, 5,  4, -3, -1, 5, 3, 0,  3, -4, -4, 4, 3, 1 },
+            ["four boxes 3"] = new[] { 0, -2, 2, -1,  3, 3, 1, 5, 4, 2,  -2, 4, -2, 4, 5, -1,  -1, 2, 3, 5, 5, 4,  -1, 4, -2, 2, 5, 1 },
+            ["four boxes 4"] = new[] { 2, -2, -4, 0,  1, -1, 3, 3, 5, 5,  1, 0, 3, 3, 2, 5,  -5, 2, 3, -1, 5, 5,  -4, -3, 3, 2, 4, 5 },
+            // a side led through a corner gives a triangle that lies on another one
+            ["six boxes 5"] = new[] { -1, 0, 0, -1,  1, -5, -4, 2, 1, 2,  3, 0, 2, 4, 5, 3,  4, 1, 1, 5, 5, 2,  -1, 4, 0, 5, 5, 3,  4, 0, -5, 5, 5, 4,  -1, -2, -5, 5, 4, 5 },
+            ["six boxes 6"] = new[] { 2, 4, -1, 1,  -3, 1, -3, 3, 2, 0,  3, -3, -3, 4, 5, 0,  -1, -2, -2, 1, -1, 5,  -1, -3, -2, 4, 3, 3,  3, 0, -2, 5, 5, 0,  -3, 2, -2, 2, 5, 0 }
         };
 
         public static IEnumerable<object[]> SceneNames() =>
@@ -110,7 +125,7 @@ namespace geometry3Sharp.Tests
             Dictionary<int, int> cells = CellsOfSets(name);
             Dictionary<int, int> expected = cells;
             if (p.Rule == PartitionMaterialRule.LowestIndexWins)
-                expected = cells.GroupBy(c => (c.Key & 1) != 0 ? 1 : (c.Key & 2) != 0 ? 2 : 3).ToDictionary(g => g.Key, g => g.Sum(c => c.Value));
+                expected = cells.GroupBy(c => 1 + Enumerable.Range(0, 31).First(i => (c.Key & 1 << i) != 0)).ToDictionary(g => g.Key, g => g.Sum(c => c.Value));
             var found = new HashSet<int>();
             foreach (int id in p.MaterialIds) {
                 int key = id;
@@ -148,7 +163,131 @@ namespace geometry3Sharp.Tests
         public void BoxesWithFacesInOnePlane_AreClean(string name, PartitionMaterialRule rule)
         {
             DMesh3[] inputs = Inputs(name);
-            Check(Clean(inputs, rule), inputs, name, 1);
+            ExactMeshPartition p = Clean(inputs, rule);
+            Check(p, inputs, name, 1);
+            // no material touches itself along a side where the exact one does not
+            if (name == "three boxes, places 2") return;     // the steps that draw places together leave one there, in one frame (#4397)
+            var exact = new ExactMeshPartition(inputs) { Rule = rule, SafeRounding = false, AbsorbThinCells = false };
+            Assert.True(exact.Compute());
+            Dictionary<int, HashSet<(Vector3d, Vector3d)>> there = Contacts(exact);
+            foreach (var of in Contacts(p))
+                foreach (var (a, b) in of.Value)
+                    Assert.Contains(there.TryGetValue(of.Key, out var sides) ? sides : new HashSet<(Vector3d, Vector3d)>(),
+                        s => Math.Min(s.Item1.Distance(a) + s.Item2.Distance(b), s.Item1.Distance(b) + s.Item2.Distance(a)) < 1e-3);
+        }
+
+        [Theory]
+        [InlineData(PartitionMaterialRule.LowestIndexWins)]
+        // (the same bodies with the numbers the other way round: here the absorbed piece has a turned triangle)
+        [InlineData(PartitionMaterialRule.HighestIndexWins)]
+        public void AThinCellThatTheStepsWouldLose_IsAbsorbed(PartitionMaterialRule rule)
+        {
+            // far from the origin, where the layers are thicker. The last step refuses to lose a cell of a few ulp: the certified absorption takes it
+            const string name = "far boxes";
+            DMesh3[] inputs = Inputs(name);
+            foreach (DMesh3 m in inputs) MeshTransforms.Translate(m, new Vector3d(1e5, -1e5, 1e5 / 3));
+            if (rule == PartitionMaterialRule.HighestIndexWins) Array.Reverse(inputs);
+            ExactMeshPartition p = Clean(inputs, rule);
+            // (the absorption takes one before the last step)
+            Assert.Equal(2, p.AbsorbedCells.Count);
+            if (rule == PartitionMaterialRule.LowestIndexWins) Check(p, inputs, name, 1);
+            // (the exact volumes are those after the absorption)
+            Assert.Equal(p.MaterialIds.OrderBy(m => m), p.ExactMaterialVolumes.Keys.OrderBy(m => m));
+            foreach (int m in p.MaterialIds) {
+                DMesh3 cell = p.ExtractMaterial(m);
+                Assert.Equal((p.ExactMaterialVolumes[m].Lo + p.ExactMaterialVolumes[m].Hi) / 2, MeshMeasurements.VolumeArea(cell, cell.TriangleIndices(), cell.GetVertex).x, 1);
+            }
+
+            // if the round after it is not clean, the result is the one without the last step, in all it says
+            ExactMeshPartition Marked(DMesh3[] of, bool without)
+            {
+                var q = new ExactMeshPartition(of) {
+                    Rule = rule, TrackFaceProvenance = true, WithoutTinySpotsForTest = without, ForceNotCleanAfterLostAbsorptionForTest = !without
+                };
+                Assert.True(q.Compute(), q.Error);
+                Assert.False(q.RoundingClean);
+                return q;
+            }
+            ExactMeshPartition before = Marked(inputs, true), after = Marked(inputs, false);
+            AssertSame(before, after);
+            Assert.Single(after.AbsorbedCells);
+            Assert.NotEqual(p.UnroundedPieceBackMat, after.UnroundedPieceBackMat);
+            Assert.Contains(p.MaterialIds, m => p.ExactMaterialVolumes[m].Lo != before.ExactMaterialVolumes[m].Lo);
+            if (rule == PartitionMaterialRule.HighestIndexWins) Assert.NotEqual(p.UnroundedPieceFlipped, after.UnroundedPieceFlipped);
+
+            // and beside other bodies with two shells turned over
+            DMesh3[] turned = Boxes(new[] { -4, -3, 2, -1,  2, 0, -1, 3, 4, 2,  -2, 4, -3, 2, 6, 2,  -1, 1, 3, 3, 2, 5,  4, 0, 3, 6, 3, 4,  1, 1, 2, 5, 5, 5,  0, -2, -2, 3, 4, 6,  -1, 3, -4, 0, 6, -1 });
+            foreach (DMesh3 m in turned) MeshTransforms.Translate(m, new Vector3d(1e5, -1e5, 1e5 / 3));
+            foreach (DMesh3 m in inputs) MeshTransforms.Translate(m, new Vector3d(32, 0, 0));
+            if (rule == PartitionMaterialRule.HighestIndexWins) Array.Reverse(turned);
+            inputs = inputs.Concat(turned).ToArray();
+            before = Marked(inputs, true);
+            Assert.True(before.Counts["partition_inverted_shells"] > 0);
+            AssertSame(before, Marked(inputs, false));
+        }
+
+        static void AssertSame(ExactMeshPartition before, ExactMeshPartition after)
+        {
+            Assert.Equal(Triangles(before), Triangles(after));
+            Assert.Equal(before.AbsorbedCells, after.AbsorbedCells);
+            Assert.Equal(before.UnroundedPieceBackMat, after.UnroundedPieceBackMat);
+            Assert.Equal(before.UnroundedPieceFrontMat, after.UnroundedPieceFrontMat);
+            Assert.Equal(before.UnroundedPieceFlipped, after.UnroundedPieceFlipped);
+            Assert.Equal(before.MaxRoundingBound, after.MaxRoundingBound);
+            Assert.Equal(before.Error, after.Error);
+            Assert.Equal(before.SharedThreeWitnesses.Count, after.SharedThreeWitnesses.Count);
+            foreach (int m in before.MaterialIds)
+                Assert.Equal((before.ExactMaterialVolumes[m].Lo, before.ExactMaterialVolumes[m].Hi), (after.ExactMaterialVolumes[m].Lo, after.ExactMaterialVolumes[m].Hi));
+            foreach (string count in new[] { "partition_inverted_shells", "partition_rounding_pinches", "partition_shared3_witnesses", "partition_absorbed_cells" })
+                Assert.Equal(before.Counts.TryGetValue(count, out long one) ? one : 0, after.Counts.TryGetValue(count, out long other) ? other : 0);
+        }
+
+        static (Vector3d, Vector3d, Vector3d, Index2i, int, int, bool)[] Triangles(ExactMeshPartition p) =>
+            p.Complex.TriangleIndices().Select(t => {
+                Index3i c = p.Complex.GetTriangle(t);
+                TriangleProvenance from = p.ResultProvenance[t];
+                return (p.Complex.GetVertex(c.a), p.Complex.GetVertex(c.b), p.Complex.GetVertex(c.c), p.InterfaceMaterials[t], from.MeshIndex, from.SourceTriangle, from.Reversed);
+            }).ToArray();
+
+        // the sides that a material has more than twice
+        static Dictionary<int, HashSet<(Vector3d, Vector3d)>> Contacts(ExactMeshPartition p)
+        {
+            var number = new Dictionary<(int, int, int), int>();
+            foreach (int t in p.Complex.TriangleIndices()) {
+                Index3i c = p.Complex.GetTriangle(t);
+                foreach (int m in new[] { p.InterfaceMaterials[t].a, p.InterfaceMaterials[t].b })
+                    for (int k = 0; k < 3; ++k) {
+                        var side = (m, Math.Min(c[k], c[(k + 1) % 3]), Math.Max(c[k], c[(k + 1) % 3]));
+                        number[side] = number.TryGetValue(side, out int n) ? n + 1 : 1;
+                    }
+            }
+            return number.Where(s => s.Value > 2 && s.Key.Item1 > 0).GroupBy(s => s.Key.Item1)
+                .ToDictionary(g => g.Key, g => new HashSet<(Vector3d, Vector3d)>(g.Select(s => (p.Complex.GetVertex(s.Key.Item2), p.Complex.GetVertex(s.Key.Item3)))));
+        }
+
+        // Two tetrahedra: material 2 closes a hole thinner than the rounding, through which material 1 and the outside meet. The rounding draws the hole into one place, and
+        // a side led through it is one that material 2 has four times: a contact that the exact partition does not have, though no vertex shows it
+        [Fact]
+        public void AContactAlongASideThatTheRoundingMade_IsNotCalledClean()
+        {
+            DMesh3 Tetrahedron(params double[] at)
+            {
+                var m = new DMesh3();
+                for (int i = 0; i < 12; i += 3) m.AppendVertex(new Vector3d(at[i], at[i + 1], at[i + 2]));
+                foreach (var (a, b, c) in new[] { (0, 1, 2), (1, 0, 3), (2, 1, 3), (0, 2, 3) }) m.AppendTriangle(a, b, c);
+                if (MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x < 0) m.ReverseOrientation();
+                return m;
+            }
+            DMesh3[] inputs = {
+                Tetrahedron(0.05882352941176461, 0.05882352941176461, -1.4117647058823528, 1.2941176470588234, 0.2941176470588234, -2.0588235294117645,
+                    -0.9411764705882352, -1.941176470588235, 0.588235294117647, 0.9999999999999998, 1.9999999999999996, -1.9999999999999996),
+                Tetrahedron(2.235294117647059, -0.7647058823529411, -0.6470588235294117, 1.529411764705882, 1.529411764705882, -2.705882352941176,
+                    0.47058823529411753, 2.4705882352941173, -1.2941176470588234, -2.4705882352941173, -0.47058823529411753, 1.2941176470588234)
+            };
+            ExactMeshPartition p = Clean(inputs, PartitionMaterialRule.LowestIndexWins);
+            Assert.True(p.Counts["partition_spot_steps"] > 0);
+            Assert.Empty(Contacts(p));
+            foreach (int m in p.MaterialIds) Assert.Equal("", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(m)));
         }
 
         // scenes of other tests that the escalation leaves marked
@@ -207,10 +346,27 @@ namespace geometry3Sharp.Tests
         public void CleanInEveryFrame(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
-            foreach (string name in new[] { "two boxes, cut and pieces", "three boxes, all steps" }) {
+            foreach (string name in new[] { "two boxes, cut and pieces", "three boxes, all steps", "far boxes" }) {
                 DMesh3[] inputs = Inputs(name, sim);
                 ExactMeshPartition p = Clean(inputs, PartitionMaterialRule.ExactOccupancyMask);
                 Check(p, inputs, name, sim.Scale);
+                if (sim.IsExact)
+                    ExactMeshPartitionCavityGateTests.AssertBitIdentical(Clean(Inputs(name), PartitionMaterialRule.ExactOccupancyMask), p, name, sim.Scale);
+            }
+        }
+
+        // in a frame with other rounded corners a scene has other layers and is a new one: the steps may leave it marked, but a clean result must be right
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void MoreSteps_InEveryFrame(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            foreach (string name in new[] { "two boxes, the same corners", "four boxes 3", "five boxes 1" }) {
+                DMesh3[] inputs = Inputs(name, sim);
+                var p = new ExactMeshPartition(inputs) { Rule = PartitionMaterialRule.ExactOccupancyMask, TrackFaceProvenance = true };
+                Assert.True(p.Compute(), p.Error);
+                Assert.True(p.RoundingClean || !sim.IsExact);
+                if (p.RoundingClean) Check(p, inputs, name, sim.Scale);
                 if (sim.IsExact)
                     ExactMeshPartitionCavityGateTests.AssertBitIdentical(Clean(Inputs(name), PartitionMaterialRule.ExactOccupancyMask), p, name, sim.Scale);
             }

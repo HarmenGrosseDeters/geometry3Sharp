@@ -23,9 +23,11 @@ namespace gs
             public MeshRobustRepair.ResultPaths Path;
             public double VolumeIoU;
             public int UnclearShellsFilled;
+            public int WallsAcrossBodies, WallsUnderAHole;
             public bool HollowSpacesPutBack;
             public int OpenPartsLost;
             public double OpenPartsLostAreaShare;
+            public SolidBooleanInputRepair.LossesOfRepair Losses;
             public string Refused;
             public SolidBooleanPipeline.CopyDifference Difference;
 

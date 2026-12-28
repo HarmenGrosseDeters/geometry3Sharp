@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -94,6 +94,11 @@ namespace g3
             int eid = RemainingE[RemainingE.Count - 1];
             RemainingE.RemoveAt(RemainingE.Count - 1);
             return eid;
+        }
+
+        internal override int progress_edge_count()
+        {
+            return RemainingE != null ? RemainingE.Count + 1 : 0;
         }
 
 

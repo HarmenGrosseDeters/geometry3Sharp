@@ -58,7 +58,7 @@ Most non-trivial operations follow the same pattern:
 3. Call `Compute()`, `Apply()`, or `Cut()`.
 4. Check the `bool` return value and inspect `Status`, `Error`, or diagnostic fields before using the result.
 
-Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases. Operations that accept `ProgressCancel` support `CancellationToken` cancellation (`ProgressCancel.FromToken`). `ProgressCancel` also carries an optional `IProgress<OperationProgress>` reporting channel (`ProgressCancel.FromProgress`, `OperationProgress`); no library operation reports progress to it yet.
+Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases. Operations that accept `ProgressCancel` support `CancellationToken` cancellation (`ProgressCancel.FromToken`). Per-stage progress (`OperationProgress`) is reported by `Remesher`/`RemesherPro` and `Reducer` via `ProgressCancel.Progress` (`ProgressCancel.FromProgress`), and by `QuadRemesher`, `MeshConvexDecomposition`, `ExactMeshSweptVolume`, and `ExactMeshMinkowskiSum` via their optional `IProgress<OperationProgress> Progress` member.
 
 ### 3. In-Place vs. New Output Mesh
 

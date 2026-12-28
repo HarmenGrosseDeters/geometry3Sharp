@@ -114,6 +114,8 @@ bool ok = TryCutAndDisplay(block, cutter, targetMesh, collisionShape);
 // Refusal path: with RepairOnRefusal = false, an open cutter (e.g. a box missing one face whose
 // rim stops inside the block) is refused cleanly: Compute() returns false, Status is OpenInput,
 // Result is null, and targetMesh still shows the previous valid solid.
+// Without RepairOnRefusal = false (the default), the same open cutter is repaired and the cut
+// succeeds (Status = Success, ResultKind = Solid, 24 triangles).
 DMesh3 openCutter = new TrivialBox3Generator
 {
     Box = new Box3d(Vector3d.Zero, new Vector3d(0.4, 0.4, 0.4))
