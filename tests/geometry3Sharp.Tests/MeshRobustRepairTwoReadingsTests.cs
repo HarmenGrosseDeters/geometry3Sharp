@@ -209,6 +209,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
         }
 
+        // the second reading asks for no finer cells around a thin bar (RefineLostPlaces) where it is refused for the box
+        [Fact]
+        public void WhenTheFullReadingRefuses_ItMakesNoSecondGrid()
+        {
+            var q = Quaterniond.AxisAngleD(new Vector3d(0.2, 1, 0.4).Normalized, 60);
+            DMesh3 bar = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(-2, 1.8, 2), q * Vector3d.AxisX, q * Vector3d.AxisY, q * Vector3d.AxisZ, new Vector3d(2.4, 0.06, 0.06)) }.Generate().MakeDMesh();
+            DMesh3 input = Joined(Soup(Joined(Box(Vector3d.Zero, 2), Reversed(Box(new Vector3d(4, 0, 0), 2))), 1), bar);
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, MaxLostSurfaceShare = 1, ExactResolve = false };
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.InsideOutPartLost, r.ResultReason);
+            Assert.True(r.UsedFullReading);
+            Assert.True(r.GridPlacesBefore > 30, r.GridPlacesBefore.ToString());
+            Assert.Equal("refused anyway", r.GridSecondReason);
+        }
+
         // the same beside two boxes that only the full reading gets right: refused too, and in Mesh is its result, the better one of the two
         [Fact]
         public void WhenTheFullReadingRefuses_WithTheBetterResult_ThatOneIsLeft()
