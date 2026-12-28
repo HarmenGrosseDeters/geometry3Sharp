@@ -408,6 +408,7 @@ static class Program
         bool applyOk = false;
         string exceptionStr = null;
         string path = null, marks = null, reason = null;   // (robust only)
+        string phases = "";                                // (run branch: the steps above half a second)
         var shares = new List<(string, string)>();
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
@@ -426,6 +427,7 @@ static class Program
                 foreach (string name in Shares)
                     shares.Add((name, get(name) is double d ? FmtDouble(d) : "null"));
                 reason = Sanitize(robust.ResultReason);
+                phases = string.Join(", ", robust.PhaseMilliseconds.Where(p => p.Value >= 500).OrderByDescending(p => p.Value).Select(p => p.Key + " " + (p.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)));
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
             } else {
@@ -471,6 +473,7 @@ static class Program
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
             ("reason", JsonStr(reason)),
+            ("phases", JsonStr(phases)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }).ToArray()));
         return exceptionStr == null ? 0 : 1;

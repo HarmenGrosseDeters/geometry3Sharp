@@ -47,7 +47,8 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded", "aca943b2846e42a7a64a182f1df8b4cb", "c57f52ed54f942e2a693a8749baa516c", "d4cfe553f7d24427bf9d97c9f20d7acf"]
+PILOT = ["04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded", "aca943b2846e42a7a64a182f1df8b4cb", "c57f52ed54f942e2a693a8749baa516c", "d4cfe553f7d24427bf9d97c9f20d7acf",
+         "e87e4439d16c4ce2ba91970037ef3a98", "1f03128bb10e4bb49d4ca6f0200db935"]     # (the last two: slow ones, for the time of each step)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
@@ -192,7 +193,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
     if isinstance(drv, dict):
         row["library"] = str(drv.get("library"))[-40:]
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason", *SHARES) if drv.get(k) is not None})
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", "phases", *SHARES) if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
     if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
