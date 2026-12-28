@@ -561,5 +561,47 @@ namespace geometry3Sharp.Tests
                     AssertBothBoxes(repair, 100, 0.05);
             }
         }
+
+        // a repaired part that is larger than the part could meet what lies beside it: not taken
+        [Theory]
+        [InlineData(1.0, 1)]
+        [InlineData(1.02, 0)]
+        public void ARepairedPartOutsideOfItsBox_IsNotTaken(double scale, int replaced)
+        {
+            int made = 0;
+            var repair = new MeshRobustRepair(Scene(3, 100, 0.05, 2e-6));
+            repair.CompletionTestHook = (name, part) => {
+                if (name != "flat")
+                    return;
+                ++made;
+                foreach (int v in part.VertexIndices())
+                    part.SetVertex(v, new Vector3d(100, 0, 0) + scale * (part.GetVertex(v) - new Vector3d(100, 0, 0)));
+            };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.True(made > 0);
+            Assert.Equal(replaced, repair.LostPartsPutBack);
+        }
+
+        // (review of PR 4393) a box stored twice beside a hollow one, both flat: that the hollow one can be cured must not turn a refusal into a result with the other one flat
+        [Fact]
+        public void ARefusalStays_WhereAnotherPartIsFlat()
+        {
+            int refused = 0;
+            for (int seed = 0; seed < 12; ++seed) {
+                var rnd = new Random(seed);
+                var m = new DMesh3();
+                MeshEditor.Append(m, Box(2));
+                DMesh3 inner = Box(2);
+                inner.ReverseOrientation();
+                for (int copy = 0; copy < 2; ++copy)
+                    AppendCracked(m, Box(4), 0.071, new Vector3d(100, 0, 0), 0.071 * 4.4e-5, rnd);
+                AppendCracked(m, Box(3), 0.064, new Vector3d(0, 100, 0), 0.064 * 4.4e-5, rnd);
+                AppendCracked(m, inner, 0.064 * 0.13, new Vector3d(0, 100, 0), 0.064 * 4.4e-5, rnd);
+                bool without = new MeshRobustRepair(new DMesh3(m)) { NoFlatPartsReplaced = true }.Apply();
+                Assert.Equal(without, new MeshRobustRepair(m).Apply());
+                refused += without ? 0 : 1;
+            }
+            Assert.True(refused > 0);
+        }
     }
 }
