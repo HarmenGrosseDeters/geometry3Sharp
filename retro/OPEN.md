@@ -34,5 +34,5 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1227-1 | master CI: 3MF tests on .NET 11, and net11 finishes within its limit | 3MF / CI thread; Harmen (OK for CI change) | 2026-12-27 | done 2026-12-27 (#4314, #4327) |
 | R1227-2 | batch thirteen: name the test that runs past the Windows and net48 limits before merging; no higher timeouts | merge / boolean thread | 2026-12-27 | done 2026-12-28 (#4348, #4416; #4413) |
 | R1227-3 | browser demos: issue and fix for the failing Pages check (no deploy since 12-23) | coordinator | 2026-12-27 | done 2026-12-27 (#4318) |
-| R1228-1 | release gate: update repair rating (146 of 300, by damage) and ask the owner which damage range must be robust | coordinator; Harmen | 2026-12-28 | open |
+| R1228-1 | release gate: update repair rating (146 of 300, by damage) and ask the owner which damage range must be robust | coordinator; Harmen | 2026-12-28 | done 2026-12-28 (owner: closed or holes up to 0.1 %) |
 | R1228-2 | release gate: list #4386, #4397, #4412 with blocks-beta yes or no | coordinator | 2026-12-28 | open |

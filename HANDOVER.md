@@ -1011,3 +1011,9 @@ Written by the retro thread on the coordinator's request. Sources: the merge thr
 
 ### Retro actions (`retro/OPEN.md`)
 R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boolean judge and one number), R1226-4 (#3494), R1224-2 (`wrong-success` label).
+
+## 2026-12-28 08:25 (Berlin): the repair bar for the beta
+
+- Harmen, card in the project chat, 28 Dec 07:24 (reported by the coordinator): "Closed or holes up to 0.1 %" of the diagonal. Repair counts as robust once no such file is wrong without a refusal or mark; larger damage is named as a limit.
+- Numbers (paired run, #4098 comment 8122300761): 104 of 118 web files and 190 of 191 Thingi10K right in that range; 2 web files wrong without a mark, 2 need a look. Owner of the files still not right: thread "Fix repair bugs G5 found".
+- #4412 is cured (PR 4417 merged). #4386 and #4397 stay open. Release list: `reports/release-gate-beta1.md` (project files).
