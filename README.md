@@ -73,7 +73,7 @@ DMesh3 a = Sphere(0), b = Sphere(1);
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
 
-// 2. Unite, and simplify the result to 2000 triangles. An open or inside-out input is refused, and Error says why
+// 2. Unite, and simplify the result to 2000 triangles. A defective input is repaired on a copy or refused, and Error says why
 var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 2000 };
 if (!pipeline.Compute()) {
     Console.WriteLine($"refused: {pipeline.Status}: {pipeline.Error}");
@@ -100,9 +100,9 @@ problem: ''
 ```
 
 Operations report failure through their return value and status fields, so check them before you use a result.
-`SolidBooleanPipeline` refuses open (except cutting sheets of a Difference), inconsistently oriented and inside-out input instead of guessing; closed input that
-crosses itself is united. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
-repaired shape, because a repair can lose thin walls. More on
+`SolidBooleanPipeline` takes such input too: by default it repairs an open, inconsistently oriented or inside-out solid exactly, on a copy, and
+refuses what it cannot confirm (`RepairOnRefusal`); closed input that crosses itself is united. It does not guess a part that is missing, and a repair
+of your own with `MeshRobustRepair` can lose thin walls, so check the repaired shape. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
 ---
@@ -119,19 +119,19 @@ Three groups. **Supported:** a wrong result is fixed first, and the API stays co
 |---|---|---|
 | Reading and writing files (OBJ, STL, OFF, PLY, 3MF, glTF/GLB) | 467 print files read without lost area; 366 web `glb` and 6 `3mf` files match a second reader triangle for triangle | Reading drops a repeated triangle; STL also loses triangles whose corners weld together. glTF is not axis- or unit-converted |
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean Thingi10K pairs clean or consistently empty | Input must be closed and outward: an inside-out input gives a wrong solid with `Success`. Exact contact and nearly coplanar sheets can end not clean (reported as such) |
-| `SolidBooleanPipeline`, then `MeshRobustRepair` where it refuses | All operations right on 238 of 240 print-file pairs and 60 of 60 scanned pairs | Web models: 73 of 105 pairs (from 1 of the collection's 160 parts), mostly because repair loses thin walls. On web models the pipeline's defaults alone refuse most defective files |
-| `MeshRobustRepair` | 4,449 of 4,476 self-intersecting print files clean, 24 refused | Can lose thin walls on web models without saying so. Some files take more than 20 s |
-| `MeshAlphaWrap` | 800 of 800 wraps enclose the input and are clean | Can leak through gaps narrower than the ball. Size and time depend on tiny changes of the input |
+| `SolidBooleanPipeline` with its defaults | Web models: 576 of 2,100 operations on 700 new pairs right, none wrong without a mark; 915 cannot be judged (891 of them refused), 606 other refusals, 3 without an answer in 120 s | Refuses most defective web pairs. Print files (238 of 240 pairs) and scans (60 of 60) are older, from before the pipeline repaired inputs, with `MeshRobustRepair` where it refused |
+| `MeshRobustRepair` | Right shape on 197 of 200 new print files and 146 of 300 new web files. Web files closed or with holes up to 0.1 % of the surface: 104 of 118; with a hole above 1 %: 14 of 90 | 17 of the 300 web results are wrong without a mark. Can lose thin walls. Some files take more than 20 s |
+| `MeshAlphaWrap` | 200 of 200 wraps of 100 print files clean, around the input and at most offset + alpha from it | Can leak through gaps narrower than the ball. On a made triangle soup the distance reached 1.45 times offset + alpha. Size and time depend on tiny changes of the input |
 | 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models at most 0.02 % of points differ away from the surface; within 1e-5 of the diagonal 0.49 % (clearly wrong in 8 of 300 models) |
 
 Sources:
 
-- end-to-end boolean [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7947384768), pipeline defaults on web models [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7933620778)
+- booleans on web models [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-8142838376) (28 December), on print files and scans [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7947384768) (22 December)
 - reading [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7934546162) and [#3326](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3326)
 - exact boolean [BooleanComparison](benchmarks/BooleanComparison/README.md) (November)
-- repair [#2430](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2430#issuecomment-7789021753)
-- alpha wrap [upstream changes](docs/UPSTREAM_CHANGES.md)
+- repair [#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8122300761) (27 December)
+- alpha wrap [#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494#issuecomment-8147206059) (28 December)
 - 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
