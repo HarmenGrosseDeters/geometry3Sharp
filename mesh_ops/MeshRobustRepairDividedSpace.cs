@@ -132,8 +132,9 @@ namespace gs
             Vector3d mean = Vector3d.Zero;
             foreach (int t in piece)
                 mean += result.GetTriArea(t) * result.GetTriNormal(t);
-            // (a piece that is closed itself has no mean: any direction does)
-            Vector3d along = mean.Length > 1e-3 * total ? mean.Normalized : WayOf(0);
+            // (a piece that is closed itself has no mean: any direction does. Not Normalized, which gives zero below 2e-16: an area of a face 1e-8 long is less)
+            double length = mean.Length;
+            Vector3d along = length > 1e-3 * total ? mean * (1 / length) : WayOf(0);
             // points at equal steps of the area
             var at = new List<(Vector3d p, Vector3d n)>();
             double passed = 0;

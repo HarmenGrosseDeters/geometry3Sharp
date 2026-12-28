@@ -160,7 +160,9 @@ namespace g3
                             if (idx >= 0 && !checkedMat[idx]) {
                                 checkedMat[idx] = true;
                                 if (!hasUVs && mats[idx] is PbrMaterial pm && has_any_texture(pm)) {
-                                    error = new IOWriteResult(IOCode.WriterError, "PbrMaterial references a texture, but mesh " + mi + " has no TEXCOORD_0 UVs (material " + idx + ")");
+                                    error = new IOWriteResult(IOCode.WriterError, !options.bPerVertexUVs
+                                        ? "PbrMaterial references a texture, but WriteOptions.bPerVertexUVs is false so mesh " + mi + " has no TEXCOORD_0 UVs (material " + idx + ")"
+                                        : "PbrMaterial references a texture, but mesh " + mi + " has no TEXCOORD_0 UVs (material " + idx + ")");
                                     return false;
                                 }
                             }
@@ -169,7 +171,9 @@ namespace g3
                         for (int i = 0; i < mats.Count; ++i) {
                             if (mats[i] is PbrMaterial pm) {
                                 if (has_any_texture(pm)) {
-                                    error = new IOWriteResult(IOCode.WriterError, "PbrMaterial references a texture, but mesh " + mi + " has no TEXCOORD_0 UVs (material " + i + ")");
+                                    error = new IOWriteResult(IOCode.WriterError, !options.bPerVertexUVs
+                                        ? "PbrMaterial references a texture, but WriteOptions.bPerVertexUVs is false so mesh " + mi + " has no TEXCOORD_0 UVs (material " + i + ")"
+                                        : "PbrMaterial references a texture, but mesh " + mi + " has no TEXCOORD_0 UVs (material " + i + ")");
                                     return false;
                                 }
                                 break;

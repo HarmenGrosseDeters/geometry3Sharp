@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -271,11 +271,14 @@ namespace gs
                     }, 32);
                 }
             } else {
-                gParallel.ForEach(gIndices.Grid3IndicesYZ(nj, nk), (jk) => {
+                int totalRows = nj * nk;
+                gParallel.ForIndex(totalRows, (rowIdx) => {
                     if (CancelF())
                         return;
+                    int j = rowIdx % nj;
+                    int k = rowIdx / nj;
                     for (int i = 0; i < ni; ++i) {
-                        Vector3i ijk = new Vector3i(i, jk.y, jk.z);
+                        Vector3i ijk = new Vector3i(i, j, k);
                         float dist = distances[ijk];
                         // this could be tighter? but I don't think it matters...
                         if (dist < CellSize) {
@@ -561,16 +564,21 @@ namespace gs
             }
 
             winding_number(Vector3d.Zero);
-            bool abort = false; int count = 0;
-            gParallel.ForEach(winding.Indices(), (ijk) => {
-                Interlocked.Increment(ref count);
-                if (count % 100 == 0)
-                    abort = CancelF();
-                if (abort)
+            int abort = 0; int count = 0;
+            int nij = ni * nj;
+            int total = nij * nk;
+            gParallel.ForIndex(total, (idx) => {
+                if ((Interlocked.Increment(ref count) % 100) == 0 && CancelF())
+                    Volatile.Write(ref abort, 1);
+                if (Volatile.Read(ref abort) != 0)
                     return;
 
-                Vector3d gx = new Vector3d((double)ijk.x * dx + origin[0], (double)ijk.y * dx + origin[1], (double)ijk.z * dx + origin[2]);
-                winding[ijk] = (float)winding_number(gx);
+                int k = idx / nij;
+                int rem = idx - k * nij;
+                int j = rem / ni;
+                int i = rem - j * ni;
+                Vector3d gx = new Vector3d((double)i * dx + origin[0], (double)j * dx + origin[1], (double)k * dx + origin[2]);
+                winding[i, j, k] = (float)winding_number(gx);
             });
 
         }   // end make_level_set_3
@@ -585,10 +593,12 @@ namespace gs
         void fill_spans(Vector3d origin, float dx, int ni, int nj, int nk, DenseGrid3f winding)
         {
             bool closed = Mesh.IsClosed() && ExactMeshBoolean.IsWindingClosed(Mesh);
-            gParallel.ForEach(gIndices.Grid3IndicesYZ(nj, nk), (idx) => {
+            int totalRows = nj * nk;
+            gParallel.ForIndex(totalRows, (rowIdx) => {
                 if (CancelF())
                     return;
-                int j = idx.y, k = idx.z;
+                int j = rowIdx % nj;
+                int k = rowIdx / nj;
                 if (!closed && winding[0, j, k] == float.MaxValue) {
                     Vector3d gx = new Vector3d(origin[0], (double)j * dx + origin[1], (double)k * dx + origin[2]);
                     float start = (float)winding_number(gx);

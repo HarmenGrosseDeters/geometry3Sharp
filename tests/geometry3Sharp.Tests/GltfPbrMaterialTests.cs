@@ -404,6 +404,7 @@ namespace geometry3Sharp.Tests
                 new WriteMesh(uvMesh) { Materials = new List<GenericMaterial> { texMat } }
             }, noUvOpt);
             Assert.Equal(IOCode.WriterError, resGltf.code);
+            Assert.Contains("bPerVertexUVs", resGltf.message);
             Assert.Equal(0, sw.ToString().Length);
 
             // Untextured material without UVs is valid
@@ -468,6 +469,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(IOCode.Ok, res.code);
             Assert.Equal(0, builder.MaterialAssignment[0]);
             Assert.Contains(warnings, w => w.Contains("multiple distinct materials"));
+            Assert.DoesNotContain(warnings, w => w.Contains("SharpGLTF"));
         }
 
         [Fact]

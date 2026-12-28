@@ -306,7 +306,7 @@ namespace g3
             // (seems to be no benefit to doing this...is holdover from tree-decomposition FWN code)
             int WINDING_CACHE_THRESH = 1;
 
-            // (scale-free areas: with the absolute epsilon of GetTriInfo every triangle of a part with edges below about
+            // (scale-free areas: with the absolute epsilon that GetTriInfo had every triangle of a part with edges below about
             // 1e-8 had area 0, so the centre of every box of it was 0/0 and its expansion never used: a part of size 1e-7
             // in a unit frame, eg two spheres next to a part 1e8 away, made every query an exact sum over all their
             // triangles, #693)

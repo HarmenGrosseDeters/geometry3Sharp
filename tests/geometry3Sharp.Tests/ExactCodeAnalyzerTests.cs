@@ -294,7 +294,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(Severity(set, root, f, ExactCodeApiAnalyzer.LibmId) == ReportDiagnostic.Error, f);
             }
             // (TerrainSafety is not part of the slope design: its Math.Cos of a user angle stays)
-            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "mesh_ops/MeshCurvature.cs", "math/ExactPredicates.cs", "mesh_ops/TerrainSafety.cs", "mesh_ops/MeshTopology.cs" })
+            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "mesh_ops/MeshCurvature.cs", "math/ExactPredicates.cs", "mesh_ops/TerrainSafety.cs", "mesh_ops/TerrainBreakLines.cs", "mesh_ops/MeshTopology.cs" })
                 Assert.True(Severity(set, root, f, ExactCodeApiAnalyzer.LibmId) == ReportDiagnostic.Suppress, f);
         }
 

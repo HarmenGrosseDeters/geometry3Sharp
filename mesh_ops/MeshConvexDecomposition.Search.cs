@@ -194,6 +194,8 @@ namespace gs
             var valid = new bool[n];
             int sampleN = Math.Min(SamplePointCount, 512);
             int cancelHit = 0;
+            StageProgressReporter rep = activeProgress;
+            string splitStage = rep != null ? ProgressStageName("split") : null;
 
             void EvalOne(int i)
             {
@@ -209,6 +211,10 @@ namespace gs
                 double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
                 scores[i] = ConcavityWeight * Math.Max(cNeg, cPos) + CutTerm(new[] { neg, pos }) + 1e-4 * tauWork * balance;
                 valid[i] = true;
+                if (rep != null) {
+                    rep.ReportIndeterminate(splitStage, Volatile.Read(ref splitProgressCount));
+                    if (IsCancelled()) Interlocked.Exchange(ref cancelHit, 1);
+                }
             }
 
             if (ShouldRunParallel(n))
@@ -274,6 +280,8 @@ namespace gs
             var rootConcs = new double[nRoot][];
             var rootImmediate = new double[nRoot];
             int cancelHit = 0;
+            StageProgressReporter rep = activeProgress;
+            string splitStage = rep != null ? ProgressStageName("split") : null;
 
             void EvalRoot(int i)
             {
@@ -292,6 +300,10 @@ namespace gs
                 rootConcs[i] = cs;
                 rootImmediate[i] = ConcavityWeight * mx + CutTerm(parts);
                 rootValid[i] = true;
+                if (rep != null) {
+                    rep.ReportIndeterminate(splitStage, Volatile.Read(ref splitProgressCount));
+                    if (IsCancelled()) Interlocked.Exchange(ref cancelHit, 1);
+                }
             }
 
             if (ShouldRunParallel(nRoot))

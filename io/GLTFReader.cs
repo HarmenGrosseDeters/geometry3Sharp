@@ -1183,7 +1183,7 @@ namespace g3
                 if (firstMat >= 0 && firstMat < builderMaterialIds.Length && builderMaterialIds[firstMat] >= 0)
                     builder.AssignMaterial(builderMaterialIds[firstMat], meshID);
                 if (multiDistinct || (firstMat >= 0 && hasUnassigned))
-                    emit_warning("glTF mesh has primitives with multiple distinct materials; IMeshBuilder stores one material per mesh (use geometry3Sharp.SharpGLTF for per-group materials)");
+                    emit_warning("glTF mesh has primitives with multiple distinct materials; IMeshBuilder stores one material per mesh");
             }
 
             Matrix3d linear = xform.Linear;
