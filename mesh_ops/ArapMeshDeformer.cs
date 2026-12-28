@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace g3
 {
@@ -145,6 +146,7 @@ namespace g3
         internal CcdOptions ContinuousPathCcdOptions;
         public DMesh3 Mesh;
         public Settings Options = new Settings();
+        DeformerCrossingChecker crossingChecker;
         public ArapMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
 
         internal struct Edge
@@ -268,6 +270,7 @@ namespace g3
             internal bool AllHandles;
             internal int[][] ComponentVertices;
             internal int[][] ComponentHandles;
+            internal DeformerCrossingChecker CrossingChecker;
         }
 
         /// <summary>Do the handle-position independent setup for the vertices <paramref name="handleIds"/> (see <see cref="Preparation"/>).</summary>
@@ -586,22 +589,38 @@ namespace g3
             return pos;
         }
 
+        DeformerCrossingChecker.Verdict CheckDiscreteCrossings(Preparation prep, DMesh3 deformed, out Func<bool> restIntersects)
+        {
+            DeformerCrossingChecker checker = Interlocked.Exchange(ref prep.CrossingChecker, null);
+            if (checker == null)
+                checker = Interlocked.Exchange(ref crossingChecker, null);
+            if (checker == null || !checker.Matches(Mesh))
+                checker = new DeformerCrossingChecker(Mesh);
+            restIntersects = checker.RestIntersects;
+            try {
+                return checker.Check(deformed);
+            } finally {
+                if (Interlocked.CompareExchange(ref prep.CrossingChecker, checker, null) != null)
+                    Interlocked.CompareExchange(ref crossingChecker, checker, null);
+            }
+        }
+
         ResultInfo SolveCore(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
         {
             ResultInfo result = SolveUnchecked(prep, handles, initialPositions);
             if (result.Mesh == null || !(Options.CheckSelfIntersections || Options.BacktrackToClean || Options.VerifyContinuousPath)) return result;
-            bool discreteOk = !gs.MeshRepairMetrics.HasSelfIntersections(result.Mesh);
-            if (discreteOk) {
+            DeformerCrossingChecker.Verdict discrete = CheckDiscreteCrossings(prep, result.Mesh, out Func<bool> restIntersects);
+            if (discrete == DeformerCrossingChecker.Verdict.Clean) {
                 if (!Options.VerifyContinuousPath) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 double toi;
                 MeshSweepStatus st = CheckContinuousPath(Mesh, result.Mesh, out toi);
                 if (st == MeshSweepStatus.NoCollision) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 if (st == MeshSweepStatus.InvalidInput || st == MeshSweepStatus.NotComputed) return SweepFailureResult(Mesh, result.Mesh, 0.0);
-                if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
+                if (restIntersects()) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
                 if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.PathIntersects; result.FirstContactTime = toi; return result; }
                 return Backtrack(prep, handles, result);
             }
-            if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; return result; }
+            if (discrete == DeformerCrossingChecker.Verdict.InputIntersects) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; return result; }
             if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.Intersects; return result; }
             return Backtrack(prep, handles, result);
         }
