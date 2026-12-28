@@ -16,6 +16,7 @@ namespace g3
         {
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            reset_patch_status();
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
             if (check_applies())
@@ -261,6 +262,7 @@ namespace g3
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            reset_patch_status();
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
 

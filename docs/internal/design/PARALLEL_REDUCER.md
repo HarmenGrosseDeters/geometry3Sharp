@@ -13,7 +13,8 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 2. The triangles are halved along the longest axis of their centers until a patch has at most 16,000. Only the mesh decides, so the cut is the same with any
    number of threads.
 3. Each patch reduces a copy of its triangles. A border vertex stays where it is. A collapse between two of them, or one that would join two of them, is refused,
-   because the whole mesh may have that edge in another patch.
+   because the whole mesh may have that edge in another patch. The patches around a border vertex all add to its error, and none sees the others. So each may use
+   an equal part of what the vertex has left below the limit. The vertex does not move, so the parts add up and the sum keeps to the limit.
 4. All patches share one limit on the quadric error, raised step by step until the count is reached. In each step a patch may take a part of what is left that
    goes by its number of edges below the limit. Equal parts made flat regions too dense and cost 4 % of mean distance on one model.
 5. The collapses of the patches are applied to the caller's mesh one patch after the other. So ids, attributes, constraints and the sums of the quadrics are as
@@ -30,10 +31,13 @@ With `PreventSelfIntersections` each patch checks itself, and the whole result i
 - One round with fixed borders left them dense: mean distance 1.35 times that of one core at a tenth of the triangles.
 - The last 2 % taken from the strips alone gave the largest distances there. Now the shared limit decides there too.
 - A constraint target is compared by reference. A wrapper that passed on the vertex id made two vertices on one target strangers; the patch now keeps the ids.
+- Each patch checked only its own sum at a border vertex, so `ReduceToMaxQuadricError` went up to 1.29 times over its limit at the default patch size.
 - A border vertex next to an open border counted as two boundary vertices, and the wrong one could go.
 
 ## Limits
 
 - A result differs from that of one core, so switching the mode on changes output.
 - A reduction that gets stuck on one core, because a large area limit refuses most collapses, can go further in patches, as each round tries again.
-- The largest distance of one run is noisy: another order of the triangles changes it by up to 1.6 times on one core. Compare averages over several orders.
+- The largest distance of one run is noisy. One place decides it, and random points miss it, so measure it with `MeshHausdorffDistance`. On one core, moving each
+  vertex by up to a thousandth of an edge changed it by up to 1.13 times on two web models, and a count 1 % smaller by up to 1.6 times. Another order of the
+  triangles changes nothing on one core and so hides this. Averaged over eight moved copies the patches were at 1.00 to 1.05 times that of one core.

@@ -71,6 +71,9 @@ namespace g3
         /// <summary> (tests) if set: where the borders of all rounds were </summary>
         internal List<Vector3d> BorderPositions;
 
+        /// <summary> (tests) after a reduction: the error of a vertex at its place, as ReduceToMaxQuadricError limits it </summary>
+        internal double VertexErrorForTests(int v) { return evaluate(ref vertQuadrics[v], mesh.GetVertex(v)) / frame_error_limit(1); }
+
         // a patch: the first seamVertices vertices are its border. No collapse moves or removes them, and none makes an edge between two of them, as the
         // whole mesh may have that edge in another patch
         int seamVertices = 0;
@@ -88,6 +91,16 @@ namespace g3
                 if (v < seamVertices && v != keep && mesh.FindEdge(v, keep) == DMesh3.InvalidID)
                     return true;
             return false;
+        }
+
+        // a patch: the most error that a border vertex may take here. All patches around it add to the same vertex, which stays in place, and none sees what the
+        // others add. So each may use an equal part of what the vertex has left below the limit: the errors at one place add up, and the sum keeps to the limit
+        int[] seamParts;
+        double[] seamError;
+        double seam_error_limit(int v, double limit)
+        {
+            double left = limit - seamError[v];
+            return left > 0 ? seamError[v] + left / seamParts[v] : limit;
         }
 
         // a patch: the ids of its vertices in the whole mesh (a constraint target is asked with them); else null
@@ -114,13 +127,19 @@ namespace g3
             return null;
         }
 
-        // (called once per reduction, after the check that anything is to be done)
-        bool use_patches()
+        // nothing of an earlier reduction is left standing
+        void reset_patch_status()
         {
             PatchStatus = ReducerPatchStatus.NotUsed;
             PatchesNotUsedBecause = "";
             PatchCount = 0;
             PatchBorder = null;
+        }
+
+        // (called once per reduction, after the check that anything is to be done)
+        bool use_patches()
+        {
+            reset_patch_status();
             if (PatchMode == ReducerPatchMode.Off || (ReduceMode == TargetModes.TriangleCount && mesh.TriangleCount <= TargetCount))
                 return false;
             if (mesh.TriangleCount <= 2 * PatchTriangles || (PatchMode == ReducerPatchMode.Automatic && mesh.TriangleCount < AutoPatchTriangles)) {
@@ -163,7 +182,7 @@ namespace g3
         {
             HashSet<int> refused;           // edges whose collapse went over the limit of a step: tried again at the next
 
-            public PatchReducer(Reducer whole, int[] all, Index2i range, bool[] seam, int[] localOf) : base(DMesh3.WithoutNormals())
+            public PatchReducer(Reducer whole, int[] all, Index2i range, int[] seam, int[] localOf) : base(DMesh3.WithoutNormals())
             {
                 whole.CopySettingsTo(this);
                 target = whole.target;
@@ -175,7 +194,7 @@ namespace g3
                 for (int i = range.a; i < range.b; ++i) {
                     Index3i tv = m.GetTriangle(all[i]);
                     for (int j = 0; j < 3; ++j)
-                        if (seam[tv[j]] && !ofSeam.ContainsKey(tv[j])) {
+                        if (seam[tv[j]] > 0 && !ofSeam.ContainsKey(tv[j])) {
                             ofSeam[tv[j]] = mesh.AppendVertex(m.GetVertex(tv[j]));
                             back.Add(tv[j]);
                         }
@@ -183,7 +202,7 @@ namespace g3
                 seamVertices = back.Count;
                 int local(int v)
                 {
-                    if (seam[v])
+                    if (seam[v] > 0)
                         return ofSeam[v];
                     int s = localOf[v];
                     if (s < back.Count && back[s] == v)
@@ -220,6 +239,12 @@ namespace g3
                 }
                 HaveBoundary = true;
                 PreserveBoundaryShape = true;
+                seamParts = new int[seamVertices];
+                seamError = new double[seamVertices];
+                for (int v = 0; v < seamVertices; ++v) {
+                    seamParts[v] = seam[vertexOf[v]];
+                    seamError[v] = evaluate(ref vertQuadrics[v], mesh.GetVertex(v));
+                }
 
                 ReduceMode = TargetModes.MaxQuadricError;
                 limitInFrame = true;
@@ -446,10 +471,10 @@ namespace g3
                 int K = parts.Count;
                 if (round == 0 && K < 2)
                     break;
-                bool[] seam = PatchCuts.Seam(mesh, owner);
+                int[] seam = PatchCuts.Seam(mesh, owner);
                 PatchCount = K;
                 PatchBorder = new List<int>();
-                for (int v = 0; v < seam.Length; ++v) if (seam[v]) { PatchBorder.Add(v); BorderPositions?.Add(mesh.GetVertex(v)); }
+                for (int v = 0; v < seam.Length; ++v) if (seam[v] > 0) { PatchBorder.Add(v); BorderPositions?.Add(mesh.GetVertex(v)); }
                 if (localOf == null) localOf = new int[mesh.MaxVertexID];
                 var patches = new PatchReducer[K];
                 for_each_patch(K, k => { patches[k] = new PatchReducer(this, all, parts[k], seam, localOf); });
@@ -635,18 +660,23 @@ namespace g3
                     if (p[d] > hi[d]) hi[d] = p[d];
                 }
             }
+            // (more than the share of the centers may lie at its lower end, eg a flat end with many triangles: then these are one side, and the next cut takes another axis)
             int axis = 0;
             for (int d = 1; d < 3; ++d)
                 if (hi[d] - lo[d] > hi[axis] - lo[axis]) axis = d;
+            if (!(hi[axis] > lo[axis]))
+                return a;
             int step = Math.Max(1, (b - a) / 512);
             var sample = new List<double>();
             for (int i = a; i < b; i += step) sample.Add(center[tid[i]][axis]);
             sample.Sort();
             double at = sample[(int)(share * (sample.Count - 1))];
+            bool with = !(at > lo[axis]);
             int l = a, h = b - 1;
             while (l <= h) {
-                if (center[tid[l]][axis] < at) { ++l; continue; }
-                int x = tid[l]; tid[l] = tid[h]; tid[h] = x;
+                double x = center[tid[l]][axis];
+                if (x < at || (with && x == at)) { ++l; continue; }
+                int t = tid[l]; tid[l] = tid[h]; tid[h] = t;
                 --h;
             }
             return l;
@@ -675,20 +705,21 @@ namespace g3
             return found.ToArray();
         }
 
-        /// <summary> the vertices with triangles of more than one patch, or of a patch and of none </summary>
-        public static bool[] Seam(DMesh3 m, int[] owner)
+        /// <summary> for each vertex with triangles of more than one patch, or of a patch and of none: the number of patches there; else 0 </summary>
+        public static int[] Seam(DMesh3 m, int[] owner)
         {
-            var seam = new bool[m.MaxVertexID];
+            var seam = new int[m.MaxVertexID];
             int blocks = 1 + m.MaxVertexID / 4096;
             gParallel.ForRange(blocks, k => {
+                var there = new List<int>();
                 for (int v = (int)((long)m.MaxVertexID * k / blocks), end = (int)((long)m.MaxVertexID * (k + 1) / blocks); v < end; ++v) {
                     if (!m.IsVertex(v))
                         continue;
-                    int first = -2;
-                    foreach (int t in m.VtxTrianglesFast(v)) {
-                        if (first == -2) first = owner[t];
-                        else if (owner[t] != first) { seam[v] = true; break; }
-                    }
+                    there.Clear();
+                    foreach (int t in m.VtxTrianglesFast(v))
+                        if (!there.Contains(owner[t])) there.Add(owner[t]);
+                    if (there.Count > 1)
+                        seam[v] = there.Contains(-1) ? there.Count - 1 : there.Count;
                 }
             });
             return seam;

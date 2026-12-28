@@ -124,7 +124,33 @@ namespace geometry3Sharp.Tests
             Assert.True(patches.CheckValidity(eFailMode: FailMode.ReturnOnly));
             MeshFidelityMetrics a = Fidelity(m, one), b = Fidelity(m, patches);
             Assert.True(Mean(b) <= 1.05 * Mean(a), $"mean {Mean(b)} against {Mean(a)}");
-            Assert.True(Largest(b) <= 1.5 * Largest(a), $"largest {Largest(b)} against {Largest(a)}");
+        }
+
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(0.2)]
+        [InlineData(0.07)]
+        public void TheLargestDistanceIsThatOfOneCoreOnAverage(double share)
+        {
+            // one place decides it, and which collapses come first there is chance on one core too: so the average over inputs that differ by a tiny part of an edge
+            double log = 0;
+            const int Inputs = 5;
+            for (int k = 0; k < Inputs; ++k) {
+                DMesh3 m = Bumpy(28);
+                var random = new Random(k);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, m.GetVertex(v) + 4e-4 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
+                int count = (int)(m.TriangleCount * share);
+                Action<Reducer> set = r => { r.CheckSelfIntersections = false; r.PatchTriangles = 1000; };
+                log += Math.Log(Hausdorff(m, Reduced(m, count, set)) / Hausdorff(m, OnOneCore(m, count, set)));
+            }
+            Assert.InRange(Math.Exp(log / Inputs), 0.8, 1.25);
+        }
+        static double Hausdorff(DMesh3 a, DMesh3 b)
+        {
+            var h = new MeshHausdorffDistance(a, b) { RelativeTolerance = 1e-4 };
+            Assert.True(h.Compute() && h.Converged);
+            return h.UpperBound;
         }
 
         static MeshFidelityMetrics Fidelity(DMesh3 m, DMesh3 r)
@@ -134,7 +160,6 @@ namespace geometry3Sharp.Tests
             return f;
         }
         static double Mean(MeshFidelityMetrics f) { return Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh); }
-        static double Largest(MeshFidelityMetrics f) { return Math.Max(f.MaxDistanceMeshToReference, f.MaxDistanceReferenceToMesh); }
 
         [Theory]
         [InlineData(0.4)]
@@ -222,6 +247,74 @@ namespace geometry3Sharp.Tests
             Assert.InRange(a.TriangleCount, m.TriangleCount / 20, m.TriangleCount * 3 / 4);
             Assert.InRange(b.TriangleCount / (double)a.TriangleCount, 0.97, 1.03);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
+        }
+
+        [Theory]
+        [InlineData(100, 1e-3)]
+        [InlineData(200, 1e-2)]
+        [InlineData(700, 1e-2)]
+        public void TheErrorLimitHoldsWherePatchesMeet(int patch, double limit)
+        {
+            // a border vertex takes collapses from all patches around it: the sum of their errors has to keep to the limit, not each on its own
+            DMesh3 m = Bumpy(30);
+            Reducer r = Make(m);
+            r.PatchTriangles = patch;
+            r.CheckSelfIntersections = false;
+            r.ReduceToMaxQuadricError(limit);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+            double worst = m.VertexIndices().Max(v => r.VertexErrorForTests(v));
+            Assert.InRange(worst / limit, 0.9, 1 + 1e-9);
+        }
+
+        [Fact]
+        public void ABorderVertexKnowsHowManyPatchesMeetThere()
+        {
+            // (that many share what the vertex has left of the error limit) six triangles around vertex 0
+            DMesh3 m = DMesh3.WithoutNormals();
+            m.AppendVertex(Vector3d.Zero);
+            for (int k = 0; k < 6; ++k) m.AppendVertex(new Vector3d(PortableMath.Cos(k * Math.PI / 3), PortableMath.Sin(k * Math.PI / 3), 0));
+            for (int k = 0; k < 6; ++k) m.AppendTriangle(0, 1 + k, 1 + (k + 1) % 6);
+            Assert.Equal(new[] { 0, 0, 0, 0, 0, 0, 0 }, PatchCuts.Seam(m, new[] { 4, 4, 4, 4, 4, 4 }));
+            Assert.Equal(new[] { 2, 2, 0, 0, 2, 0, 0 }, PatchCuts.Seam(m, new[] { 0, 0, 0, 1, 1, 1 }));
+            Assert.Equal(new[] { 3, 2, 0, 2, 0, 2, 0 }, PatchCuts.Seam(m, new[] { 0, 0, 1, 1, 2, 2 }));
+            Assert.Equal(new[] { 2, 1, 0, 2, 0, 1, 0 }, PatchCuts.Seam(m, new[] { 0, 0, 1, 1, -1, -1 }));      // (-1: in no patch, stays as it is)
+        }
+
+        [Fact]
+        public void TheStatusIsThatOfTheLastReduction()
+        {
+            Reducer r = Make(Bumpy());
+            r.ReduceToTriangleCount(4000);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+            r.FastCollapsePass(0.5);
+            Assert.Equal(ReducerPatchStatus.NotUsed, r.PatchStatus);
+            r = Make(Bumpy());
+            r.MaxDeviation = 1;
+            r.ReduceToTriangleCount(4000);
+            Assert.Equal("MaxDeviation", r.PatchesNotUsedBecause);
+            r.FastCollapsePass(0.5);
+            Assert.Equal("", r.PatchesNotUsedBecause);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(-1)]
+        public void AMeshWithMostTrianglesInAFlatEndIsCut(int side)
+        {
+            // a long bar: more than half of the centers lie at one end of the longest axis
+            DMesh3 m = new GridBox3Generator { EdgeVertices = 60, Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                bool end = p.z * side > 0.999;
+                m.SetVertex(v, new Vector3d(p.x, p.y, side * (end ? 0 : 5 + 5 * (1 - p.z * side))));
+            }
+            foreach (int e in m.EdgeIndices().ToArray()) {       // (fewer triangles away from that end)
+                if (!m.IsEdge(e)) continue;
+                Index2i ev = m.GetEdgeV(e);
+                if (m.GetVertex(ev.a).z != 0 && m.GetVertex(ev.b).z != 0) m.CollapseEdge(ev.a, ev.b, out DMesh3.EdgeCollapseInfo info);
+            }
+            Assert.True(m.TriangleIndices().Count(t => m.GetTriCentroid(t).z == 0) > 0.6 * m.TriangleCount);
+            Reduced(m, m.TriangleCount / 2, r => { r.PatchTriangles = 1000; r.CheckSelfIntersections = false; });
         }
 
         [Fact]
@@ -501,6 +594,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(c.IsClosed());
                 Assert.InRange(c.TriangleCount, m.TriangleCount / 10, m.TriangleCount);
                 if (guard) Assert.False(MeshRepairMetrics.HasSelfIntersections(c));
+                if (c.TriangleCount == m.TriangleCount) Assert.Equal(ReducerPatchStatus.NotUsed, r.PatchStatus);
             }
         }
 

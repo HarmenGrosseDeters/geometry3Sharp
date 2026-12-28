@@ -319,9 +319,14 @@ namespace g3
                 vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
             // Constraints can change the queued optimum, so certify the point that will actually be kept.
-            if (enforceQuadricBudget && !(evaluate(ref EdgeQuadrics[edgeID].q, vNewPos) <= frame_error_limit(MaxQuadricError))) {
-                retVal = ProcessResult.Ignored_ExceedsQuadricError;
-                goto skip_to_end;
+            if (enforceQuadricBudget) {
+                double limit = frame_error_limit(MaxQuadricError);
+                if (iKeep < seamVertices)
+                    limit = seam_error_limit(iKeep, limit);
+                if (!(evaluate(ref EdgeQuadrics[edgeID].q, vNewPos) <= limit)) {
+                    retVal = ProcessResult.Ignored_ExceedsQuadricError;
+                    goto skip_to_end;
+                }
             }
 
             // check if this collapse will create a normal flip. Also checks
