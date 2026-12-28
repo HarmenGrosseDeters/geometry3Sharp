@@ -10,7 +10,7 @@ namespace gs
     {
         /// <summary>
         /// Where the grid step lost or filled a piece that is about as thick as one of its cells (a bar, a tip, a gap), it runs once more, with cells four times as fine around those places only. The second result stands if it is clean and
-        /// loses less. false: one run of the grid, as before; what it lost is not looked for, and GridLostLength and GridFilledLength are not measured
+        /// loses at most half as much. false: one run of the grid, as before; what it lost is not looked for, and GridLostLength and GridFilledLength are not measured
         /// </summary>
         public bool RefineLostPlaces = true;
         /// <summary>
@@ -31,7 +31,8 @@ namespace gs
         // false if cancelled. from: what the grid step read; the result in Solidify is clean
         bool refine_lost_places(DMesh3 from, bool stopIfSelfIntersecting)
         {
-            double cell = Solidify.UsedCellSize * Solidify.RefineFactor;
+            // (the coarse cell, also where the grid step refined its whole grid: UsedCellSize is a fine one then)
+            double cell = MeshRepairMetrics.TriangleBounds(from).DiagonalLength / SolidifyResolution;
             var places = new MeshRobustRepairGridPlaces(from, cell);
             gridPlaces = new List<MeshRobustRepairGridPlaces>() { places };
             GridPlacesAfter = -1;
@@ -63,8 +64,9 @@ namespace gs
             if (left.Look(second.Result, CancelF) == false)
                 return false;
             GridPlacesAfter = left.Points.Count;
-            if (left.Points.Count >= places.Points.Count)
-                GridSecondReason = "loses no less";
+            // (a piece that is too thin for the fine cells too comes back in crumbs)
+            if (2 * left.Points.Count > places.Points.Count)
+                GridSecondReason = "loses too much too";
             else if (places.AddsSurface(Solidify.Result, second.Result))
                 GridSecondReason = "new surface";
             else {
@@ -229,8 +231,8 @@ namespace gs
                     if (known[at] == noBound)
                         continue;
                     bool inside = solid(made, x);
-                    // (a crack or slit that is narrower than this is closed on purpose)
-                    if (inside && solid(tree, x + (known[at] == solidBehind ? far : -far) * normal))
+                    // (a crack or slit where no ball of that width fits is closed on purpose. The ball touches the sample, so a little less is asked)
+                    if (inside && tree.FindNearestTriangle(x + (known[at] == solidBehind ? 0.5 * far : -0.5 * far) * normal, 0.45 * far) != DMesh3.InvalidID)
                         continue;
                     found = found ?? new Found();
                     found.Points.Add(x);
