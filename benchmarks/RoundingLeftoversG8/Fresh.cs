@@ -38,11 +38,14 @@ namespace RoundingLeftoversG8
             return 0;
         }
 
+        // (the work of the cure, also where its result was not taken)
+        static long Tests(RunOutcome o) { long n = 0; o.BoolOp?.Counts.TryGetValue("rounding_leftover_pair_tests", out n); return n; }
+
         static string D(RunOutcome o) { return o.Repair == null ? "-" : $"{o.Intersections},{o.Degenerate},{o.FalseContacts},{o.CrossedContacts},{o.RemovedResolvable},{o.ScaleDisparity}"; }
 
         static void Say(CaseSpec spec, string state, RunOutcome off, RunOutcome low, RunOutcome high, string note, string status)
         {
-            Func<RunOutcome, string> one = o => $"{(o.IsClean ? 1 : 0)}\t{D(o)}\t{o.BooleanWithRepairMs:F0}\t{(o.Repair == null ? 0 : o.Repair.OpenEdgePairTests)}";
+            Func<RunOutcome, string> one = o => $"{(o.IsClean ? 1 : 0)}\t{D(o)}\t{o.BooleanWithRepairMs:F0}\t{Tests(o)}";
             Console.WriteLine($"FRESH\t{spec.Id}\t{state}\t{off.FullTriangles}\t{(off.Repair != null && off.Repair.Mesh.IsClosed() ? 1 : 0)}\t{one(off)}\t{one(low)}\t{one(high)}\t{note}\t{status}"); Console.Out.Flush();
         }
 
