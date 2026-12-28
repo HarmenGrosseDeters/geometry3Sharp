@@ -212,13 +212,20 @@ namespace geometry3Sharp.Tests
         [InlineData(1e9, 1e-3, 12000)]
         [InlineData(1e11, 1e-3, 1500)]
         [InlineData(1e11, 1e-2, 1500)]
-        public void TheBoundHolds_ForAStackFarFromTheOrigin(double far, double radius, int triangles)
+        // (copies of a few triangles: the errors of all of them add up, which shows a term that is too small)
+        [InlineData(1e10, 1e-3, 1500, 1, 88)]
+        public void TheBoundHolds_ForAStackFarFromTheOrigin(double far, double radius, int triangles, int different = int.MaxValue, int seed = 3)
         {
-            var random = new Random(3);
+            var random = new Random(seed);
             Func<double, Vector3d> any = r => r * new Vector3d(2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1);
             Vector3d center = far * new Vector3d(0.7, -0.9, 0.4);
             var m = new DMesh3();
             for (int k = 0; k < triangles; ++k) {
+                if (k >= different) {
+                    Index3i of = m.GetTriangle(k - different);
+                    m.AppendTriangle(m.AppendVertex(m.GetVertex(of.a)), m.AppendVertex(m.GetVertex(of.b)), m.AppendVertex(m.GetVertex(of.c)));
+                    continue;
+                }
                 Vector3d a = center + any(radius), b = center + any(radius), c = center + any(radius);
                 // (all of them turned the same way, so that their errors add up)
                 if ((b - a).Cross(c - a).z < 0)
