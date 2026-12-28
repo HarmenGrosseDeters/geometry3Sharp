@@ -766,13 +766,21 @@ namespace g3
 
                 // Rounding made a face invalid. Join the nodes that rounding can no longer tell apart and verify again;
                 // if that does not give a valid result either, report the first failure.
-                if (TryJoinRoundedNodes(outNodes, outArcs, truncLoops, out var joinedNodes, out var joinedArcs, out var joinedLoops)) {
-                    double joinedMaxTime = 0.0;     // the highest node may have been joined to a slightly lower one
+                bool anyJoined = TryJoinRoundedNodes(outNodes, outArcs, truncLoops, out var joinedNodes, out var joinedArcs, out var joinedLoops);
+                double joinedMaxTime = 0.0;         // the highest node may have been joined to a slightly lower one
+                if (anyJoined) {
                     foreach (StraightSkeleton2dNode nd in joinedNodes) joinedMaxTime = Math.Max(joinedMaxTime, nd.Time);
                     StraightSkeleton2dResult joined = VerifyRoundedResult(joinedNodes, joinedArcs, joinedLoops, joinedMaxTime);
                     if (joined.Ok) return joined;
                 }
                 if (verified.Ok) return verified;
+
+                // A node can also lie on, or next to, an edge of its face that it does not end, and round to the wrong side. Move
+                // such nodes by a few ulps, within the same height bound, and verify again.
+                StraightSkeleton2dResult moved = VerifyWithMovedNodes(outNodes, outArcs, truncLoops, maxTimeFound);
+                if (moved == null && anyJoined)
+                    moved = VerifyWithMovedNodes(joinedNodes, joinedArcs, joinedLoops, joinedMaxTime);
+                if (moved != null) return moved;
                 return StraightSkeleton2dResult.Failed(verified.Status,
                     verified.FailureReason + " Part of the face is thinner than doubles resolve at these coordinates; " +
                     "snapping the outline to a coarser grid (eg whole millimetres) usually avoids this.", workSteps);
@@ -896,6 +904,152 @@ namespace g3
                     truncLoops.AsReadOnly(),
                     maxTimeFound,
                     workSteps);
+            }
+
+            /// <summary>
+            /// Moves nodes of invalid faces by up to 8 ulps of the largest input coordinate. A move is kept only if every face of
+            /// the node keeps its height within the bound of <see cref="TryJoinRoundedNodes"/> and those faces have fewer faults,
+            /// so this ends. Returns the verified result, or null if a face stays invalid.
+            /// </summary>
+            StraightSkeleton2dResult VerifyWithMovedNodes(
+                List<StraightSkeleton2dNode> inNodes, List<StraightSkeleton2dArc> inArcs, List<int[]> loops, double maxTime)
+            {
+                var nodes2 = new List<StraightSkeleton2dNode>(inNodes);
+                double maxAbs = 0.0;
+                for (int e = 0; e < totalInputEdges; ++e) {
+                    Vector2d p = nodes2[inputEdges[e].StartNodeId].Position;
+                    maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+                }
+                double ulp = PolygonRoofGenerator.DoubleUlp(maxAbs);
+
+                var next = new Dictionary<int, int>[totalInputEdges];
+                for (int e = 0; e < totalInputEdges; ++e)
+                    next[e] = new Dictionary<int, int> { { inputEdges[e].StartNodeId, inputEdges[e].EndNodeId } };
+                foreach (StraightSkeleton2dArc a in inArcs) {
+                    if (a.LeftFace >= 0) next[a.LeftFace][a.StartNode] = a.EndNode;
+                    next[a.RightFace][a.EndNode] = a.StartNode;
+                }
+                var cycles = new int[totalInputEdges][];
+                var facesOf = new List<int>[nodes2.Count];
+                for (int e = 0; e < totalInputEdges; ++e) {
+                    var cycle = new int[next[e].Count];
+                    int cur = inputEdges[e].StartNodeId;
+                    for (int k = 0; k < cycle.Length; ++k) {
+                        cycle[k] = cur;
+                        (facesOf[cur] ?? (facesOf[cur] = new List<int>())).Add(e);
+                        if (!next[e].TryGetValue(cur, out cur))
+                            return null;
+                    }
+                    cycles[e] = cycle;
+                }
+
+                int Faults(int e)
+                {
+                    int[] c = cycles[e];
+                    int faults = 0;
+                    ExactDyadic area = ExactDyadic.Zero;
+                    for (int k = 0; k < c.Length; ++k) {
+                        Vector2d a = nodes2[c[k]].Position, b = nodes2[c[(k + 1) % c.Length]].Position;
+                        if (a.x == b.x && a.y == b.y)
+                            ++faults;
+                        area = area + (ExactDyadic.Of(a.x) * ExactDyadic.Of(b.y) - ExactDyadic.Of(a.y) * ExactDyadic.Of(b.x));
+                    }
+                    if (area.Sign <= 0)
+                        ++faults;
+                    if (CycleSelfCrossesExact(nodes2, c))
+                        ++faults;
+                    return faults;
+                }
+
+                bool KeepsHeights(int node, Vector2d p)
+                {
+                    foreach (int e in facesOf[node]) {
+                        if (!PolygonRoofGenerator.CheckExactHeightWithinTightBound(p.x, p.y, nodes2[node].Time, 1.0,
+                                nodes2[inputEdges[e].StartNodeId].Position, nodes2[inputEdges[e].EndNodeId].Position))
+                            return false;
+                    }
+                    return true;
+                }
+
+                // Faces and nodes are taken in an order by geometry, so that the result does not depend on the ids
+                int ComparePoints(Vector2d a, Vector2d b)
+                {
+                    int c = a.x.CompareTo(b.x);
+                    return c != 0 ? c : a.y.CompareTo(b.y);
+                }
+                var order = new int[totalInputEdges];
+                var faults2 = new int[totalInputEdges];
+                for (int e = 0; e < totalInputEdges; ++e) {
+                    order[e] = e;
+                    faults2[e] = Faults(e);
+                }
+                Array.Sort(order, (i, j) => ComparePoints(inNodes[inputEdges[i].StartNodeId].Position, inNodes[inputEdges[j].StartNodeId].Position));
+
+                bool TryMove(int node)
+                {
+                    StraightSkeleton2dNode nd = nodes2[node];
+                    if (nd.IsInputVertex)
+                        return false;
+                    int before = 0;
+                    foreach (int e in facesOf[node]) before += faults2[e];
+                    for (int k = 1; k <= 8; k *= 2) {
+                        for (int d = 0; d < 9; ++d) {
+                            if (d == 4) continue;
+                            var p = new Vector2d(nd.Position.x + (d % 3 - 1) * k * ulp, nd.Position.y + (d / 3 - 1) * k * ulp);
+                            if (!KeepsHeights(node, p))
+                                continue;
+                            nodes2[node] = new StraightSkeleton2dNode(nd.Id, p, nd.Time, false, nd.SourceRingIndex, nd.SourceVertexIndex);
+                            int after = 0;
+                            foreach (int e in facesOf[node]) after += Faults(e);
+                            if (after < before) {
+                                foreach (int e in facesOf[node]) faults2[e] = Faults(e);
+                                return true;
+                            }
+                            nodes2[node] = nd;
+                        }
+                    }
+                    return false;
+                }
+
+                while (true) {
+                    int bad = -1;
+                    foreach (int e in order) {
+                        if (faults2[e] > 0) {
+                            bad = e;
+                            break;
+                        }
+                    }
+                    if (bad < 0)
+                        break;
+                    // only the nodes of zero-length and crossing edges; all of them if the face just has no area
+                    var hits = new HashSet<int>();
+                    int[] face = cycles[bad];
+                    for (int k = 0; k < face.Length; ++k) {
+                        Vector2d a = nodes2[face[k]].Position, b = nodes2[face[(k + 1) % face.Length]].Position;
+                        if (a.x == b.x && a.y == b.y) {
+                            hits.Add(face[k]);
+                            hits.Add(face[(k + 1) % face.Length]);
+                        }
+                    }
+                    CycleSelfCrossesExact(nodes2, face, hits);
+                    var candidates = hits.Count > 0 ? new List<int>(hits).ToArray() : (int[])face.Clone();
+                    Array.Sort(candidates, (i, j) => {
+                        int c = nodes2[i].Time.CompareTo(nodes2[j].Time);
+                        return c != 0 ? c : ComparePoints(nodes2[i].Position, nodes2[j].Position);
+                    });
+                    bool any = false;
+                    foreach (int node in candidates) {
+                        if (TryMove(node)) {
+                            any = true;
+                            break;
+                        }
+                    }
+                    if (!any)
+                        return null;
+                }
+
+                StraightSkeleton2dResult result = VerifyRoundedResult(nodes2, inArcs, loops, maxTime);
+                return result.Ok ? result : null;
             }
 
             /// <summary>
@@ -1101,10 +1255,12 @@ namespace g3
                 return true;
             }
 
-            static bool CycleSelfCrossesExact(List<StraightSkeleton2dNode> outNodes, int[] cycle)
+            /// <summary>With <paramref name="hits"/>, all crossing pairs are looked for and their end nodes are added to it.</summary>
+            static bool CycleSelfCrossesExact(List<StraightSkeleton2dNode> outNodes, int[] cycle, HashSet<int> hits = null)
             {
                 int m = cycle.Length;
                 if (m <= 3) return false;
+                bool crosses = false;
                 var segs = new (double MinX, double MaxX, double MinY, double MaxY, Vector2d A, Vector2d B, int Idx)[m];
                 for (int i = 0; i < m; ++i) {
                     Vector2d a = outNodes[cycle[i]].Position;
@@ -1131,15 +1287,29 @@ namespace g3
                             if ((si.Idx + 1) % m == sj.Idx) { shared = si.B; otherA = si.A; otherB = sj.B; }
                             else { shared = sj.B; otherA = sj.A; otherB = si.B; }
                             if (ExactPredicates.Orient2d(otherA, shared, otherB) == 0 &&
-                                (OnSegmentClosed(otherA, shared, otherB) || OnSegmentClosed(otherB, shared, otherA)))
-                                return true;
+                                (OnSegmentClosed(otherA, shared, otherB) || OnSegmentClosed(otherB, shared, otherA))) {
+                                if (hits == null) return true;
+                                crosses = true;
+                                AddEnds(si.Idx);
+                                AddEnds(sj.Idx);
+                            }
                             continue;
                         }
-                        if (ExactSegmentsIntersect(si.A, si.B, sj.A, sj.B))
-                            return true;
+                        if (ExactSegmentsIntersect(si.A, si.B, sj.A, sj.B)) {
+                            if (hits == null) return true;
+                            crosses = true;
+                            AddEnds(si.Idx);
+                            AddEnds(sj.Idx);
+                        }
                     }
                 }
-                return false;
+                return crosses;
+
+                void AddEnds(int edge)
+                {
+                    hits.Add(cycle[edge]);
+                    hits.Add(cycle[(edge + 1) % m]);
+                }
             }
         }
     }
