@@ -225,6 +225,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal("filled", marks(Join(Cube, hollow), Cube));
             Assert.Equal("filled", marks(Join(Cube, slit), Cube));
             Assert.Equal("", marks(Join(Cube, crack), Cube));
+            // (two halves that nearly touch, much closer than such a ball is wide: it would lie inside the other one)
+            DMesh3 halves = Join(Box(new Vector3d(0, 0, -0.50025), new Vector3d(1, 1, 0.5)), Box(new Vector3d(0, 0, 0.50025), new Vector3d(1, 1, 0.5)));
+            Assert.Equal("", marks(halves, Cube));
             // (an open sheet bounds no solid)
             var sheet = new DMesh3(Cube);
             int a = sheet.AppendVertex(new Vector3d(1.5, 0, 0)), b = sheet.AppendVertex(new Vector3d(2, 0, 0)), c = sheet.AppendVertex(new Vector3d(2, 0.5, 0));
