@@ -185,7 +185,9 @@ For meshes that are already topological discs (or cut with `MeshDiscCut`), all p
 | `g3.TutteEmbedding` | Convex-combination fixed-boundary embedding |
 | `g3.FoldoverFreeParameterization` | Untangles inverted/degenerate triangles in supplied UVs while keeping every boundary vertex fixed bit-for-bit |
 
-A successful `SLIMParameterization`, `TutteEmbedding` (on a disc) or `FoldoverFreeParameterization` has no flipped triangle. Tutte's map is a bijection only in exact arithmetic: where rounding flips or collapses triangles (long boundaries), its status is `FlippedTriangles`. The others, `ConeFlattening` included, can fold: with flipped, zero-area or nearly collapsed UV triangles the status is `FlippedTriangles` instead of `Success`, and `UV` and `Distortion` still hold the map, so a caller that accepts a few flipped triangles can use it. `UVAtlasGenerator` tests each chart itself and replaces a folded one.
+A successful `SLIMParameterization`, `TutteEmbedding` (on a disc) or `FoldoverFreeParameterization` has no flipped triangle. Tutte's map is a bijection only in exact arithmetic: triangles that rounding flips or collapses (long boundaries) are untangled, boundary kept, and where that fails its status is `FlippedTriangles`. The others, `ConeFlattening` included, can fold: with flipped, zero-area or nearly collapsed UV triangles the status is `FlippedTriangles` instead of `Success`, and `UV` and `Distortion` still hold the map, so a caller that accepts a few flipped triangles can use it. `UVAtlasGenerator` tests each chart itself and replaces a folded one.
+
+`Success` says the map has no fold, not that it is good: check `StronglyDistorted` (with its message in `Warning`), true where a typical triangle is stretched about 50 to 1 or more, as a `TutteEmbedding` or a hard `SLIMParameterization` can be.
 
 ### `FoldoverFreeParameterization` Contract
 
