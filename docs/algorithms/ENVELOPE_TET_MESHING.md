@@ -33,6 +33,8 @@ check        the same limits on volume, parts, holes and distance as the default
 
 The steps are those of one thread, whatever the number of threads. Nearly all collapses are refused, so several threads ask about those of a block ahead. They are then taken in order, and an answer is asked again if a step before it changed something at its two points. A vertex moves as soon as its neighbours with smaller numbers have moved.
 
+What depends on the input alone (its exact solid, its thin places) and the exact volumes of step 6 are found beside the rest on other threads. With `MaxThreads = 1` everything runs on the calling thread.
+
 **5. Thin walls.** The envelope is asked from the border to the input. In a wall thinner than about 2 `eps` every point is close to the input, so its rim could move inwards without leaving the envelope. Points on the creases of thin places are therefore attached to border faces, and a step that takes the border away from one is refused.
 
 **6. Check.** Every triangle of the finished border is certified within `eps` once more, also those that no step of the improvement made. The tets are then judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.

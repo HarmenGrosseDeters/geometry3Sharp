@@ -91,14 +91,15 @@ namespace gs
         }
         // the triangles of from (or those of to next to them) where from is more than 0.2 envelopes from to, at its corners, the middles of its edges and its own middle. Nearly all are near everywhere, and whether a
         // point is that near is a small question that neighbours share; only for the others is the distance asked, and the farthest point
-        void FarTriangles(DMesh3 from, DMeshAABBTree3 to, HashSet<int> far, bool ofTo)
+        void FarTriangles(DMesh3 from, DMeshAABBTree3 to, HashSet<int> far, bool ofTo) => far_triangles(from, to, eps, Threads, far, ofTo);
+        internal static void far_triangles(DMesh3 from, DMeshAABBTree3 to, double eps, ParallelOptions threads, HashSet<int> far, bool ofTo)
         {
             // (a little less than 0.2, so that rounding makes no near point of a far one)
             double close = 0.2 * eps * (1 - 1e-12); bool near(Vector3d p) => to.FindNearestTriangle(p, out _, close) != DMesh3.InvalidID;
-            var nearV = new bool[from.MaxVertexID]; Parallel.For(0, nearV.Length, Threads, v => { if (from.IsVertex(v)) nearV[v] = near(from.GetVertex(v)); });
-            var nearE = new bool[from.MaxEdgeID]; Parallel.For(0, nearE.Length, Threads, e => { if (!from.IsEdge(e)) return; Index2i v = from.GetEdgeV(e); nearE[e] = nearV[v.a] && nearV[v.b] && near((from.GetVertex(v.a) + from.GetVertex(v.b)) / 2); });
+            var nearV = new bool[from.MaxVertexID]; Parallel.For(0, nearV.Length, threads, v => { if (from.IsVertex(v)) nearV[v] = near(from.GetVertex(v)); });
+            var nearE = new bool[from.MaxEdgeID]; Parallel.For(0, nearE.Length, threads, e => { if (!from.IsEdge(e)) return; Index2i v = from.GetEdgeV(e); nearE[e] = nearV[v.a] && nearV[v.b] && near((from.GetVertex(v.a) + from.GetVertex(v.b)) / 2); });
             int[] all = from.TriangleIndices().ToArray(); var most = new double[all.Length]; var at = new int[all.Length];
-            Parallel.For(0, all.Length, Threads, x => {
+            Parallel.For(0, all.Length, threads, x => {
                 Vector3d a = Vector3d.Zero, b = a, c = a; from.GetTriVertices(all[x], ref a, ref b, ref c); Index3i e = from.GetTriEdges(all[x]);
                 if (nearE[e.a] && nearE[e.b] && nearE[e.c] && near((a + b + c) / 3)) return;
                 foreach (Vector3d p in new[] { a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3 }) { int t = to.FindNearestTriangle(p, out double d2); if (d2 > most[x]) { most[x] = d2; at[x] = t; } }

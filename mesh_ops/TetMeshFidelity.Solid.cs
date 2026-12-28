@@ -221,22 +221,31 @@ namespace gs
         // the least and the most parts, hollow spaces and through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
         internal static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
         {
-            DMesh3 closed = welded(input);
-            foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {
+            DMesh3 closed = welded(input); double[] ways = { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }; Shells? of(double by, Func<bool> stop, out bool stopped)
+            {
                 var moved = new DMesh3(closed, true); Vector3d a = Vector3d.Zero, b = a, c = a;
                 foreach (int v in closed.VertexIndices()) {
                     Vector3d n = Vector3d.Zero;
                     foreach (int t in closed.VtxTrianglesItr(v)) { closed.GetTriVertices(t, ref a, ref b, ref c); n += (b - a).Cross(c - a); }
                     double l = n.Length; if (l > 0) moved.SetVertex(v, closed.GetVertex(v) + by * size / l * n);
                 }
-                if (!SolidOf(moved, cancel, out DMesh3 solid, out _)) return false;
-                if (solid == null) continue;
-                Shells its = count_shells(solid, size);
-                least.Parts = Math.Min(least.Parts, its.Parts); least.Hollows = Math.Min(least.Hollows, its.Hollows); least.Holes = Math.Min(least.Holes, its.Holes);
-                most.Parts = Math.Max(most.Parts, its.Parts); most.Hollows = Math.Max(most.Hollows, its.Hollows); most.Holes = Math.Max(most.Holes, its.Holes);
-                most.ThinParts = Math.Max(most.ThinParts, its.ThinParts); most.ThinHollows = Math.Max(most.ThinHollows, its.ThinHollows);
+                stopped = !SolidOf(moved, stop, out DMesh3 solid, out _); if (stopped || solid == null) return null;
+                return count_shells(solid, size);
             }
-            return true;
+            // the four solids have nothing to do with each other: on several cores side by side
+            var beside = new List<SideWork<Shells?>>(); bool several = !gParallel.SerialOnThisThread && Environment.ProcessorCount > 1;
+            try {
+                if (several) foreach (double by in ways) beside.Add(new SideWork<Shells?>(stop => of(by, stop, out _)));
+                for (int i = 0; i < ways.Length; ++i) {
+                    Shells? one; if (several) { if (!beside[i].Wait(cancel, out one)) return false; } else { one = of(ways[i], cancel, out bool stopped); if (stopped) return false; }
+                    if (one == null) continue; Shells its = one.Value;
+                    least.Parts = Math.Min(least.Parts, its.Parts); least.Hollows = Math.Min(least.Hollows, its.Hollows); least.Holes = Math.Min(least.Holes, its.Holes);
+                    most.Parts = Math.Max(most.Parts, its.Parts); most.Hollows = Math.Max(most.Hollows, its.Hollows); most.Holes = Math.Max(most.Holes, its.Holes);
+                    most.ThinParts = Math.Max(most.ThinParts, its.ThinParts); most.ThinHollows = Math.Max(most.ThinHollows, its.ThinHollows);
+                }
+                return true;
+            }
+            finally { foreach (var w in beside) w.Stop(); }
         }
         static DMesh3 welded(DMesh3 input)
         {
