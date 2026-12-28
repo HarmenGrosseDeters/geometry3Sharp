@@ -139,7 +139,7 @@ namespace gs
 				AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
 				double cellSize = bounds.MaxDim / hashN;
 				if (absDist > cellSize) cellSize = absDist;
-				hash.Build(cellSize, bounds.Min);
+				hash.BuildForBalls(cellSize, bounds.Min, absDist);
 
 				int[] buffer = new int[1024];
 				foreach ( int eid in Mesh.BoundaryEdgeIndices() ) {

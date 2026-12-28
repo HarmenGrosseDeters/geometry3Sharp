@@ -56,6 +56,33 @@ namespace gs
 
 
 
+		// Cells of the size asked for, or finer ones when many points share few cells (one detailed part in a large scene):
+		// a query visits every point of its cell. Cells stay several times wider than the ball, so that a query rarely needs
+		// neighbours. Only crowded sets are refined: elsewhere the cells, and with them the order of the points found, stay
+		// as asked. The steps are powers of two, so that a scaled copy gets the same cells.
+		internal void BuildForBalls(double cellSize, Vector3d origin, double radius) {
+			Build(cellSize, origin);
+			for (int level = 0; level < MaxRefinements && cellSize > 0 && cellSize / RefineStep >= MinCellsPerRadius * radius && is_crowded(); ++level) {
+				cellSize /= RefineStep;
+				Build(cellSize, origin);
+			}
+		}
+		const double RefineStep = 8;
+		const double MinCellsPerRadius = 4;
+		const int MaxRefinements = 6;		// 256 * 8^6 cells along an axis still fit an int
+		const double CrowdedMeanVisits = 256;
+
+		bool is_crowded() {
+			double visits = 0, points = 0;
+			foreach (var entry in Grid.Allocated()) {
+				double n = entry.Value.Count;
+				points += n;
+				visits += n * n;
+			}
+			return visits > CrowdedMeanVisits * points;
+		}
+
+
 		public bool FindInBall(Vector3d pt, double r, int[] buffer, out int buffer_count ) {
 			buffer_count = 0;
 
