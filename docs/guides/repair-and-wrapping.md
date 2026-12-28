@@ -261,7 +261,7 @@ A result that lacks more than 10 % of the input's surface is no repair of it: `A
 
 ### How much was closed with a guess (`LargestHoleFillShare`)
 
-`HoleFillCount` and `LargestHoleFillShare` say how many hole fills are behind a result and how large the largest one is, as a share of the surface. A wide hole has many possible fills, so a large share is worth a look. Both are set where `ResultPath` is `Repair` or `ExactResolve`; the solidify and the wrap fill no holes. `MeshAutoRepair` has the same as `HoleFillCount` and `LargestHoleFillArea`.
+`HoleFillCount` and `LargestHoleFillShare` say how many hole fills are behind a result and how large the largest one is, as a share of the surface. A wide hole has many possible fills, so a large share is worth a look. They cover the fills of the repair step, also in a solidify made from its mesh, and the lids put on curved open sheets. What the solidify or the wrap close by themselves is not counted; where the result is made that way from the input, the share is NaN and a count of 0 means "not known". `MeshAutoRepair` has the same as `HoleFillCount` and `LargestHoleFillArea`.
 
 ### Was a large open space filled (`MeasureFilledSpace`)
 
