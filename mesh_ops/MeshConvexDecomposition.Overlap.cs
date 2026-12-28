@@ -86,11 +86,27 @@ namespace gs
 
             double contactTol = 1e-9 * rootDiamWork;
             int maxSplits = Math.Max(pieceLimit, 1);
+            StageProgressReporter rep = activeProgress;
+            string ovStage = rep != null ? ProgressStageName("resolve_overlaps") : null;
+            if (rep != null) {
+                rep.BeginStage(ovStage, 0);
+                if (IsCancelled()) {
+                    cancelled = true;
+                    return;
+                }
+            }
 
             for (int iter = 0; iter < maxSplits; ++iter) {
                 if (IsCancelled()) {
                     cancelled = true;
                     return;
+                }
+                if (rep != null && iter > 0) {
+                    rep.ReportIndeterminate(ovStage, (int)splitsPerformed);
+                    if (IsCancelled()) {
+                        cancelled = true;
+                        return;
+                    }
                 }
 
                 int liveCount = 0;

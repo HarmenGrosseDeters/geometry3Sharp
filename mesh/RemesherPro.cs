@@ -342,12 +342,15 @@ namespace gs
             begin_ops();
 
             IEnumerable<int> edgesItr = EdgesIterator();
+            int totalEdges;
             if (modified_edges == null) {
                 modified_edges = new HashSet<int>();
+                totalEdges = mesh.MaxEdgeID;
             } else {
                 order_queued_edges();
                 edgesItr = edges_buffer;
                 modified_edges.Clear();
+                totalEdges = edges_buffer.Count;
             }
 
             int startEdges = Mesh.EdgeCount;
@@ -370,8 +373,21 @@ namespace gs
             };
 
 
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
+            if (activeProgress != null) {
+                activeProgress.BeginStage("fast_split", totalEdges);
+                if (Cancelled()) {
+                    ResetQueue();
+                    end_ops();
+                    goto abort_compute;
+                }
+            }
+
             ModifiedEdgesLastPass = 0;
             int processedLastPass = 0;
+            int visitedEdges = 0;
             foreach (int cur_eid in edgesItr) {
                 if (Cancelled()) {
                     ResetQueue();
@@ -391,7 +407,18 @@ namespace gs
                         splitEdges++;
                     } 
                 }
+
+                if (activeProgress != null) {
+                    activeProgress.ReportUnits("fast_split", ++visitedEdges, totalEdges);
+                    if (Cancelled()) {
+                        ResetQueue();
+                        end_ops();
+                        goto abort_compute;
+                    }
+                }
             }
+            if (activeProgress != null)
+                activeProgress.CompleteStage("fast_split", totalEdges);
             end_ops();
 
             //System.Console.WriteLine("FastSplitIteration: start {0}  end {1}  processed: {2}   modified: {3}  queue: {4}",
@@ -404,6 +431,9 @@ namespace gs
             end_pass();
 
             return splitEdges;
+            } finally {
+                activeProgress = prevProgress;
+            }
         }
 
 
@@ -430,6 +460,9 @@ namespace gs
         // one attempt of RemeshIteration; true: it was undone and has to be repeated
         bool remesh_iteration()
         {
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
             begin_pass();
             object inversionGuard = begin_inversion_guard();
 
@@ -441,20 +474,35 @@ namespace gs
             begin_ops();
 
             IEnumerable<int> edgesItr = EdgesIterator();
+            int totalEdges;
             if (modified_edges == null) {
                 detect_closed_mesh();       // the full pass after construction or ResetQueue() (required after an external edit): detect the boundary again
                 modified_edges = new HashSet<int>();
+                totalEdges = mesh.MaxEdgeID;
             } else {
                 order_queued_edges();
                 edgesItr = edges_buffer;
                 modified_edges.Clear();
+                totalEdges = edges_buffer.Count;
             }
 
             int startEdges = Mesh.EdgeCount;
             int flips = 0, splits = 0, collapes = 0;
 
+            if (activeProgress != null) {
+                activeProgress.BeginStage("edges", totalEdges);
+                if (Cancelled()) {
+                    ResetQueue();
+                    cancel_inversion_guard();
+                    end_ops();
+                    end_pass();
+                    return false;
+                }
+            }
+
             ModifiedEdgesLastPass = 0;
             int processedLastPass = 0;
+            int visitedEdges = 0;
             foreach (int cur_eid in edgesItr) {
                 if (Cancelled()) {
                     ResetQueue();
@@ -490,7 +538,20 @@ namespace gs
                         flips++;
                     }
                 }
+
+                if (activeProgress != null) {
+                    activeProgress.ReportUnits("edges", ++visitedEdges, totalEdges);
+                    if (Cancelled()) {
+                        ResetQueue();
+                        cancel_inversion_guard();
+                        end_ops();
+                        end_pass();
+                        return false;
+                    }
+                }
             }
+            if (activeProgress != null)
+                activeProgress.CompleteStage("edges", totalEdges);
             end_ops();
 
             //System.Console.WriteLine("RemeshIteration: start {0}  end {1}  processed: {2}   modified: {3}  queue: {4}",
@@ -537,6 +598,9 @@ namespace gs
             end_inversion_guard(inversionGuard);
             end_pass();
             return repeatPass;
+            } finally {
+                activeProgress = prevProgress;
+            }
         }
 
 
@@ -570,16 +634,14 @@ namespace gs
                 }
             };
 
-
-            if (bParallel) {
-                smooth_vertices_parallel(smooth);
-            } else {
-                foreach (int vID in smooth_vertices())
-                    smooth(vID);
-            }
+            StageProgressReporter rep = activeProgress;
+            if (!run_smooth_stage(rep, bParallel, smooth, out int total))
+                return;
 
             remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
+            if (rep != null)
+                rep.CompleteStage("smooth", total);
             //System.Console.WriteLine("Smooth Pass: queue: {0}", modified_edges.Count);
         }
 
@@ -624,15 +686,13 @@ namespace gs
                 }
             };
 
-
-            if (bParallel) {
-                project_vertices_parallel(project);
-            } else {
-                foreach (int vID in project_vertices())
-                    project(vID);
-            }
+            StageProgressReporter rep = activeProgress;
+            if (!run_project_stage(rep, bParallel, project, out int total))
+                return;
 
             apply_projection_buffer(bParallel);
+            if (rep != null)
+                rep.CompleteStage("project", total);
             //System.Console.WriteLine("Projection Pass: queue: {0}", modified_edges.Count);
         }
 
