@@ -12,6 +12,7 @@ This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), cert
 | Certified remeshing (homeomorphic, two-sided distance bound) | `g3.CertifiedRemesher` | New mesh | [CertifiedRemeshExample.cs](../examples/CertifiedRemeshExample.cs) |
 | QEM simplification & certified deviation | `g3.Reducer`, `gs.PartitionedReducer`, `gs.MeshEnvelope` | In-place (`PartitionedReducer`: new mesh) | [SimplificationExample.cs](../examples/SimplificationExample.cs) |
 | Quad-dominant & pure-quad remeshing | `gs.QuadRemesher`, `g3.DPolyMesh`, `g3.PolyMeshIO` | New `DPolyMesh` | [QuadRemeshExample.cs](../examples/QuadRemeshExample.cs) |
+| Subdivision surfaces (Catmull-Clark, Loop) | `gs.CatmullClarkSubdivision`, `gs.LoopSubdivision`, `gs.SubdivisionBoundaryMode` | New mesh | [SubdivisionExample.cs](../examples/SubdivisionExample.cs) |
 | Surface smoothing | `g3.MeshIterativeSmooth`, `g3.LaplacianMeshSmoother` | In-place | [SmoothingExample.cs](../examples/SmoothingExample.cs) |
 | Handle-based deformation | `g3.ArapMeshDeformer`, `g3.BiharmonicMeshDeformer`, `g3.LaplacianMeshDeformer` | New (`ArapMeshDeformer`, `BiharmonicMeshDeformer`: `Compute(...).Mesh`) / in-place (`LaplacianMeshDeformer.SolveAndUpdateMesh`) | [DeformationExample.cs](../examples/DeformationExample.cs) |
 | Skin weights for given bones, bending by them | `g3.MeshSkinWeights` | New (`BoneIndex`, `Weight`; `Deform`: new mesh) | [SkinWeightsExample.cs](../examples/SkinWeightsExample.cs) |
@@ -66,6 +67,7 @@ if (report.Loss.SurfaceLost)
 - **What it sets:** borders and edges sharper than 30 degrees are held (`PreserveBoundaryAndFeatures`), `KeepNarrowGaps` is on, new vertices are projected on the input, 7 passes, smoothing 0.5, and `GuardedRemesh.Run` removes new crossings. `passes` and `creaseAngle` are parameters; use `Run` with your own `Remesher` for anything else.
 - **A plain `Remesher` says how much is left:** `ClosedVolumeRatio` is the volume of the closed parts after the passes so far divided by that before, and `LostVolume` is true if it is off by more than 25 %. Both come from sums that `RejectInvertingPasses` makes anyway, so they cost no time and change no result.
   - Limits: one number for the whole mesh, so a small part that is eaten beside a large one hardly shows; open meshes give NaN. `RemeshLoss` and the report of `GuardedRemesh` compare each part.
+- **Time on large models:** `GuardedRemesh.Remesh` can take over 20 s on a large model whose unguarded passes leave crossings, because the passes run again with the guard: 43.6 s on an open web model of 79,000 triangles (7 passes, GitHub runner, [#4171](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4171)). The result was right.
 - **Measured (#3454):** on ten thin-walled Thingi10K models that were not used to choose the recipe, all ten results are clean and keep 91 to 101 % of the volume, with no input point more than 0.43 edge lengths away. The plain `Remesher` with `KeepNarrowGaps = false` keeps 2 to 88 % of them. It needs about 12 % more triangles than the same recipe without `KeepNarrowGaps`.
 - **Limit:** round struts and pins thinner than an edge have no sharp edge to hold. Rods of 0.04 to 0.4 edge lengths radius kept 60 to 90 % of their volume, and one of 30 real models, built of such struts, kept 88 %. `SurfaceLost` is set only above 25 % loss, so look at `VolumeRatio` too (`WorstPartAreaRatio` for open parts: a disc smaller than an edge can end as one triangle), or use a shorter edge length there.
 - **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each part, closed ones by volume and open ones by area (`PartsLost`, `WorstPartVolumeRatio`, `WorstPartAreaRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
@@ -201,6 +203,7 @@ reducer.ReduceToTriangleCount(1000);
 - **`MaxDeviation` (one-sided certified bound):** Guarantees every point of the reduced mesh lies within `MaxDeviation` of the input using certified bounds (`TriangleDeviationBounds`). Thin input spikes or open rims can still be clipped.
 - **Strong reductions of thin walls:** without a bound a wall can lose a large piece, because the order of the collapses does not see how much of the old surface stays behind. On 180 models, 60 of them picked for thin walls, the largest distance was over 5 % of the diagonal on none at half of the triangles, on 7 at a quarter and on 34 at a tenth. Where that matters set `MaxDeviation` and `MaxDeviationTwoSided = true`: the reduction then stops above the target instead.
 - **`MaxDeviationTwoSided` (opt-in):** Also keeps every point of the input within `MaxDeviation` of the result, certifying the two-sided Hausdorff distance. Applies to `FastCollapsePass` as well (cannot be combined with post-reduction projection, custom `SetDeviationReference`, or external mesh edits between passes).
+- **Time with a two-sided bound:** a reduction to 10 % with `MaxDeviation` 0.5 %, `MaxDeviationTwoSided` and `PreventSelfIntersections` takes 60 to 100 µs per input triangle, so over 20 s from about 200,000 triangles on some models: 24 to 25 s on web models of 248,000 to 403,000 triangles, against 5 to 6 s without these two options (GitHub runners, [#4171](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4171)).
 - **`FastCollapseEndpointFallback` (opt-in, `FastCollapsePass` only):** When a midpoint collapse fails a guard (flip, fold-over, `MaxDeviation`, `PreventSelfIntersections`), retries collapsing onto the sharper endpoint while enforcing all bounds and constraints.
 - **`ReduceToMaxQuadricError(maxError)`:** Checks the final constrained collapse position's double-precision quadric error against `maxError` (note: quadric error is not a Hausdorff bound and does not cover `AfterRefinement` projection).
 - **`PreventSelfIntersections`:** Uses `TriangleTriangleFilter` in front of exact triangle-triangle tests, including axis-flat and touching boxes.
@@ -221,6 +224,7 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 
 ## Quad Remeshing (`QuadRemesher`, `DPolyMesh`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP004` (see the README).
 - **Namespace & classes:** `gs.QuadRemesher`, `gs.CrossField`, `gs.PositionField`, `gs.IntegrableFrames`, `g3.DPolyMesh`, `g3.PolyMeshIO`, `gs.PolyMeshMetrics`
 - **Input / mutability:** Read-only manifold triangle mesh (`DMesh3`); outputs a new `DPolyMesh` (with whole quad/polygon faces).
 - **Guarantees & limits:** Computes a smooth cross field (or principal-curvature-aligned / crease-aligned via `CurvatureAlignment`, `AlignCreases`, `CreaseAngleDegrees` when `Field == null`), integrates an integer-lattice position field (boundary corners pinned above `CornerAngleDegrees`), and extracts a quad-dominant polygon mesh (mostly quads with a few triangles/pentagons/hexagons near singularities). Requires an explicit `TargetEdgeLength`. Status `Success` on a closed input means a closed result: a closed input whose run gives no face or a result with a boundary (input edges about the target or longer, eg the cap fans and slivers of a raw Boolean result) is run again on a copy refined by midpoint splits to edges of at most `TargetEdgeLength / 2`; if the result still has a boundary, the status is `NoFaces` with the open mesh in `Result` (#1797). `Success` on an open input means faces over at least `MinOpenCoverage` (one half) of its total area: the same retry runs when the first run gives no face or covers less than 0.9 of any of its components, the run that covers more is kept, and if the faces cover less than one half of the total area the status is `NoFaces` with them in `Result` (#2063). See the coarse-input subsection.
@@ -271,6 +275,21 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 
 ---
 
+## Subdivision Surfaces (`CatmullClarkSubdivision`, `LoopSubdivision`)
+
+- **Namespace & classes:** `gs.CatmullClarkSubdivision` (`DPolyMesh`), `gs.LoopSubdivision` (`DMesh3`), `gs.SubdivisionStatus`, `gs.SubdivisionBoundaryMode`.
+- **Input / mutability:** The input mesh is never modified. `Result` is a new mesh (`DPolyMesh` for Catmull-Clark, compact `DMesh3` for Loop). Calling `Compute()` repeatedly on one instance resets outputs and reproduces identical results.
+- **Boundary modes:** `Smooth` (default) uses cubic B-spline edge/vertex rules along boundaries. `PinCorners` keeps valence-2 boundary corners fixed. `PinAll` fixes all boundary vertices across levels and limit projection.
+- **Semi-sharp creases:** Call `SetCrease(v0, v1, sharpness)` (or `SetCreaseEdge(eid, sharpness)` on Loop; when both target one edge, `Math.Max` wins). Pairs that do not form an edge fail with `InvalidInput`. Sharpness `0` removes a crease, finite values decay by `1` per level, `double.PositiveInfinity` marks a hard crease, and fractional values blend continuously when at most one edge at the vertex is fractional; the shape can jump when a sharpness passes 0 or 1 at a vertex with further fractional creases. Creases persist across `Input` changes until `ClearCreases()`.
+- **Limit surface & normals:** Set `ProjectToLimitSurface = true` for Halstead (1993) / Loop limit positions (n-gons included at `Levels = 0`). Positions and normals are exact except at vertices where a single crease ends, and only if every finite sharpness is at most `Levels`. `CatmullClarkSubdivision.ComputeLimitNormals = true` fills `LimitNormals` via eigenbasis tangents for smooth interior/boundary vertices; pinned boundary, crease, and corner vertices receive a single area-weighted average corner normal (`Vector3d.Zero` if degenerate or isolated).
+- **Attributes & topology:** Catmull-Clark preserves `FaceGroups` and outputs pure quads for `Levels >= 1`. Loop with `PreserveAttributes = true` (default) validates finite input UVs and colors, interpolates them, propagates `TriangleGroups`, and writes analytic limit normals when the input has vertex normals.
+- **Determinism & limits:** Both classes use `CoreMath.Cos` and `CoreMath.Sin` (no platform `libm`), deterministic canonical rings, local-origin/power-of-two framing for extreme coordinates, and parallel loops matching serial runs bit for bit. Non-manifold edges, inconsistent winding, or bowtie vertices return `NonManifoldEdge`.
+- **Self-intersections on thin parts:** Subdivision applies pure topological refinement and vertex smoothing without a geometric intersection guard. On thin walls, sharp concave pockets, or narrow gaps, even one Loop or Catmull-Clark step can return `Success` with a self-intersecting surface; check the result with `MeshRobustRepair.NotCleanReason(mesh, true)` if downstream operations require a crossing-free solid.
+- **Guards:** Positive `MaxOutputFaces` (`2,000,000`) and `MaxOutputTriangles` (`4,000,000`) plus 32-bit array bounds are checked before allocating each level (`FaceLimitExceeded`). Non-finite outputs fail with `InvalidInput`. `Cancellation` stops cleanly with `Cancelled`.
+- **Example:** [SubdivisionExample.cs](../examples/SubdivisionExample.cs)
+
+---
+
 ## Surface Smoothing
 
 - **Namespace & classes:** `g3.MeshIterativeSmooth`, `g3.LaplacianMeshSmoother`
@@ -316,6 +335,7 @@ Large bends and twists often do not finish within the default 200 iterations and
 
 ## Skin Weights for Bones (`MeshSkinWeights`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP003` (see the README).
 - **Namespace & class:** `g3.MeshSkinWeights`
 - **Input / mutability:** A mesh and its bones as segments (`Segment3d`) with the joints inside the body. The mesh is not modified; it can be open, in many pieces and self-intersecting. Bones are not searched for or moved.
 - **Result:** Four bones per vertex id in `BoneIndex` (strongest first, -1 for unused) and their shares in `Weight` (sum 1), as game engines take them. `Compute()` returns false with a `ResultStatus` otherwise.
