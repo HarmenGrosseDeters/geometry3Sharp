@@ -290,8 +290,8 @@ over the whole net10.0 suite on Windows: about 30-40 min wall time, 60-80 billed
 ### The whole suite on Windows by hand (owner 2026-12-21: manual test workflows)
 
 The Windows leg of a PR runs a selection. `windows-full.yml` runs every net10.0 test class (without Nightly) on Windows in the
-three shards of `linux`. It starts by hand only and sets
-no status. Its job `complete` fails when a class of the full test list is in none of the three trx files (`tools/ran_classes.py`).
+seven shards of `linux` (three at a time). It starts by hand only and sets
+no status. Its job `complete` fails when a class of the full test list is in none of the trx files (`tools/ran_classes.py`).
 
 ## 2.16 Cost audit: net48 on pull requests, weekly coverage (owner 2026-12-03)
 

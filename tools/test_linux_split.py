@@ -127,6 +127,27 @@ class Workflow(unittest.TestCase):
         upload = self.job("linux").split("- uses: actions/upload-artifact@v4")[1]
         self.assertNotIn("pull_request", upload)
 
+    def test_the_manual_windows_run_takes_every_leg_of_the_split(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "windows-full.yml"), encoding="utf-8") as f:
+            text = f.read()
+        letters = "abcdefghij"[:ls.JOBS]
+        self.assertEqual([(x, f"{i + 1}/{ls.JOBS}") for i, x in enumerate(letters)], re.findall(r"- shard: (\w)\n\s+leg: (\d+/\d+)", text))
+        self.assertIn('python tools/linux_split.py settings --leg "${{ matrix.leg }}" | tr -d \'\\r\' > shard.runsettings', text)
+        self.assertIn('[ "${#trx[@]}" -eq %d ]' % ls.JOBS, text)
+
+    def test_no_workflow_calls_an_option_that_ci_scope_does_not_have(self):
+        # (review of PR 4468: windows-full.yml still called --linux)
+        with open(os.path.join(ROOT, "tools", "ci_scope.py"), encoding="utf-8") as f:
+            known = set(re.findall(r'"(--[a-z0-9-]+)"', f.read()))
+        directory = os.path.join(ROOT, ".github", "workflows")
+        for name in os.listdir(directory):
+            with open(os.path.join(directory, name), encoding="utf-8") as f:
+                for line in f:
+                    called = re.search(r"tools/ci_scope\.py(.*?)(?:[|<>;#]|$)", line)
+                    if called and not line.lstrip().startswith("#"):
+                        for option in re.findall(r"(?<![\w-])--[a-z0-9-]+", called.group(1)):
+                            self.assertIn(option, known, f"{name}: {line.strip()}")
+
     def test_determinism_checks_are_a_job_beside_the_traces(self):
         with open(os.path.join(ROOT, ".github", "workflows", "determinism.yml"), encoding="utf-8") as f:
             text = f.read()
