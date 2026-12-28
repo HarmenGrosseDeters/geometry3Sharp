@@ -323,6 +323,96 @@ namespace gs
             return false;
         }
 
+        // The hull without its flat triangles (area as in MeshRobustRepair.NotCleanReason, relative to the hull's diagonal). The exact hull
+        // keeps a vertex that lies on an edge between two others up to rounding, and the triangle there has no usable normal. For such a
+        // middle vertex (at most 1e-8 diagonals from the edge) the other hull vertices are moved out from their centre by twice that
+        // distance, at least 1e-9 diagonals, so that it comes inside, and the hull is computed again. The given vertices stay in the point
+        // set, so the new hull contains the given one exactly. The new hull is used only if it has fewer flat triangles and no more
+        // vertices (far from the origin the rounding of the moved vertices can make it worse). moved: how far the new hull can reach out
+        // of the given one (0: the given hull is returned). unitExp: the exponent of the work frame, so that lengths are about 1.
+        internal static ConvexHull3 LeaveOutFlatVertices(ConvexHull3 hull, int unitExp, out double moved)
+        {
+            moved = 0.0;
+            var given = hull.HullVertices;
+            Vector3d origin = given[0];
+            Func<Vector3d, Vector3d> unit = v => {
+                Vector3d d = v - origin;
+                return new Vector3d(ExactPoint3.ScaleB(d.x, -unitExp), ExactPoint3.ScaleB(d.y, -unitExp), ExactPoint3.ScaleB(d.z, -unitExp));
+            };
+            var middles = new HashSet<Vector3d>();
+            ConvexHull3 current = hull;
+            double reach = 0.0;                     // in unit lengths
+            int flatBefore = 0;
+            for (int round = 0; round <= 4; ++round) {
+                DMesh3 m = current.Result;
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (Vector3d v in current.HullVertices)
+                    box.Contain(unit(v));
+                double diag = box.DiagonalLength;
+                var drop = new HashSet<Vector3d>();
+                double highest = 0.0;
+                int flat = 0;
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                    Vector3d ua = unit(a), ub = unit(b), uc = unit(c);
+                    double twice = (ub - ua).Cross(uc - ua).Length;
+                    if (!(0.5 * twice < 1e-12 * diag * diag))
+                        continue;
+                    flat++;
+                    // the middle vertex is opposite to the longest edge
+                    double ab = ua.Distance(ub), bc = ub.Distance(uc), ca = uc.Distance(ua);
+                    Vector3d middle = c;
+                    double longest = ab;
+                    if (bc > longest) { middle = a; longest = bc; }
+                    if (ca > longest) { middle = b; longest = ca; }
+                    if (!(twice / longest <= 1e-8 * diag))
+                        continue;
+                    drop.Add(middle);
+                    highest = Math.Max(highest, twice / longest);
+                }
+                if (round == 0)
+                    flatBefore = flat;
+                if (round == 4 || drop.Count == 0) {
+                    if (current == hull || flat >= flatBefore || current.HullVertices.Length > given.Length)
+                        return hull;
+                    break;
+                }
+                middles.UnionWith(drop);
+
+                var kept = new List<Vector3d>();
+                Vector3d sum = Vector3d.Zero;
+                foreach (Vector3d v in current.HullVertices) {
+                    if (middles.Contains(v))
+                        continue;
+                    kept.Add(v);
+                    sum += unit(v);
+                }
+                if (kept.Count == 0)
+                    return hull;
+                Vector3d centre = sum / kept.Count;
+                double step = Math.Max(1e-9 * diag, 2.0 * highest);
+                var points = new List<Vector3d>(given);
+                double farthest = 0.0;
+                foreach (Vector3d v in kept) {
+                    Vector3d away = unit(v) - centre;
+                    Vector3d d = away * (step / away.Length);
+                    Vector3d w = v + new Vector3d(ExactPoint3.ScaleB(d.x, unitExp), ExactPoint3.ScaleB(d.y, unitExp), ExactPoint3.ScaleB(d.z, unitExp));
+                    // how far the vertex went as it is stored: far from the origin the rounding is not small against the step
+                    farthest = Math.Max(farthest, unit(w).Distance(unit(v)));
+                    points.Add(w);
+                }
+                var next = new ConvexHull3(points) { BuildMesh = true, MergeCoplanarFaces = true };
+                if (!next.Compute() || next.Result == null)
+                    return hull;
+                current = next;
+                reach += farthest;
+            }
+            // (the factor covers the rounding of the distances)
+            moved = ExactPoint3.ScaleB(reach, unitExp) * (1.0 + 1e-12);
+            return current;
+        }
+
         internal static bool IsHullConvexAndClean(DMesh3 hull)
         {
             if (hull == null || hull.TriangleCount < 4)
