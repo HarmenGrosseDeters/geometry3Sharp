@@ -1,33 +1,109 @@
 # Mesh Repair, Hole Filling & Wrapping
 
-This guide helps you choose between topology-preserving repair (`MeshAutoRepair`), guaranteed-clean fallback repair (`MeshRobustRepair`), hole fillers, winding-number solidification (`MeshWindingNumberSolidify`), alpha wrapping (`MeshAlphaWrap`), and clearance-certified passage wrapping (`PassageWrap`).
+Make a broken mesh usable. Find your task, copy the sample, then read the section behind it if you need more.
+
+The samples assume `using g3; using gs;` and a `DMesh3 mesh` of your own.
+
+| I want to | Go to |
+|---|---|
+| Turn a broken file into a clean solid | [Repair a broken file](#repair-a-broken-file) |
+| Keep the good triangles and fix small faults | [Small faults](#fix-small-faults-keep-the-triangles) |
+| Close holes only | [Fill holes](#fill-holes) |
+| Know whether a mesh is clean | [Check a mesh](#check-a-mesh) |
+| Rebuild overlapping shells or loose triangles | [Rebuild](#rebuild-a-triangle-soup) |
+| Put a closed skin around a mesh or point cloud | [Wrap](#wrap-a-mesh-or-point-cloud) |
+| Wrap but keep a bore or channel open | [Keep a bore open](#wrap-but-keep-a-bore-open) |
 
 ---
 
-## Decision Tree: Which Repair or Wrap Class?
+## Repair a broken file
 
-**A broken file? Start with `MeshRobustRepair`.** On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3; `MeshAutoRepair` with default settings got 27 right.
-Take `MeshAutoRepair` for a mesh that is mostly good and whose triangles should stay, and check its result.
+Start here. `MeshRobustRepair` returns `true` only for a closed mesh without self-intersections.
 
-```text
-Need to preserve original triangles?
-├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair (PostRepairCleanup = true)
-│   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / LiepaHoleFill / BiharmonicHoleFill / AutoHoleFill
-└─ Need a guaranteed closed, manifold, self-intersection-free solid?
-    ├─ From any mesh (prefer exact/minimal change, fall back only if needed) ──► MeshRobustRepair
-    ├─ From a triangle soup / overlapping shells (voxelized rebuild OK) ──────► MeshWindingNumberSolidify
-    ├─ Enclosing outer shell around any mesh or point cloud ──────────────────► MeshAlphaWrap
-    └─ Outer wrap that must keep specified bores / channels open ─────────────► PassageWrap
+```csharp
+var repair = new MeshRobustRepair(mesh);
+if (repair.Apply()) {
+    DMesh3 clean = repair.Mesh;
+} else {
+    Console.WriteLine(repair.ResultReason);
+}
 ```
 
-| Scenario | Recommended class | Output characteristics |
-|---|---|---|
-| Small holes, cracks, duplicate vertices, degenerate triangles | `gs.MeshAutoRepair` + `gs.MeshPostRepairCleanup` | Preserves input triangles where possible; not guaranteed closed |
-| Guaranteed clean solid from arbitrary mesh input | `gs.MeshRobustRepair` | Clean closed manifold solid via progressive fallback ladder |
-| Fill specific boundary holes | `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.BiharmonicHoleFill`, `gs.AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller` | In-place hole caps; choose flat/sharp vs. smooth vs. topological |
-| Rebuild soup / overlapping shells as closed solid | `gs.MeshWindingNumberSolidify` | Remeshed closed surface; features below grid cell size are lost |
-| Closed watertight shell enclosing any mesh or point cloud | `gs.MeshAlphaWrap` | Closed 2-manifold self-intersection-free wrap at `Alpha`/`Offset` |
-| Watertight wrap with certified open passages (bores, channels) | `gs.PassageWrap` | Chooses coarsest certified `Alpha` preserving every `PassagePin` |
+Clean does not always mean the right shape: look at `repair.ResultLosses` and at the result. On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3. `MeshAutoRepair` with default settings got 27 right.
+
+More: [`MeshRobustRepair`](#meshrobustrepair).
+
+## Fix small faults, keep the triangles
+
+For a mesh that is mostly good. The result can still be open or cross itself, so check it.
+
+```csharp
+var repair = new MeshAutoRepair(new DMesh3(mesh)) { PostRepairCleanup = true };
+repair.Apply();
+DMesh3 repaired = repair.Mesh;
+```
+
+More: [`MeshAutoRepair`](#meshautorepair--meshpostrepaircleanup).
+
+## Fill holes
+
+```csharp
+foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToArray()) {
+    var fill = new AutoHoleFill(mesh, loop);
+    if (!fill.Apply())
+        Console.WriteLine("hole left open");
+}
+```
+
+This changes `mesh`. More: [which filler for which hole](#hole-filling).
+
+## Check a mesh
+
+```csharp
+string problem = MeshRobustRepair.NotCleanReason(mesh);   // "" means closed, manifold, no crossing
+```
+
+More: [validating cleanliness](#validating--checking-mesh-cleanliness).
+
+## Rebuild a triangle soup
+
+Makes a new closed surface from overlapping or loose parts. Details smaller than a grid cell are lost.
+
+```csharp
+var solidify = new MeshWindingNumberSolidify(mesh) { GridResolution = 96 };
+if (solidify.Compute()) {
+    DMesh3 solid = solidify.Result;
+}
+```
+
+More: [`MeshWindingNumberSolidify`](#meshwindingnumbersolidify).
+
+## Wrap a mesh or point cloud
+
+A closed surface that encloses the input. A larger `RelativeAlpha` follows narrower gaps.
+
+```csharp
+var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 50, RelativeOffset = 1000 };
+if (wrap.Compute()) {
+    DMesh3 shell = wrap.Result;
+}
+```
+
+More: [`MeshAlphaWrap`](#meshalphawrap).
+
+## Wrap but keep a bore open
+
+State the bore by its axis and radius.
+
+```csharp
+var pin = new PassagePin(new[] { new Vector3d(0, 0, -2.5), new Vector3d(0, 0, 2.5) }, radius: 0.35);
+var passage = new PassageWrap(mesh) { Pins = { pin } };
+if (passage.Compute()) {
+    DMesh3 shell = passage.Result;
+}
+```
+
+More: [`PassageWrap`](#passagewrap-clearance-certified-wrapping).
 
 ---
 
@@ -42,10 +118,14 @@ Need to preserve original triangles?
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. A `ReferenceDiagonal` that is not finite and positive is ignored: the diagonal of the mesh's bounds is used.
 - **`true` means that the repair ran, not that the result is right:** the result can still be open (`Mesh.IsClosed()`), cross itself, or lack parts of the input.
-- **Reports:** two say so, without effect on the result. `ResultSelfIntersects` (`CheckSelfIntersections`, on by default, mostly 5 to 20 % of the repair's time) is true for a result that crosses itself, also where the input already did. With many layers closer together than their triangles are long it takes several times the repair, and a cancel has no effect while it runs. `ResultVolumeSamples = 100000` (off by default) sets `ResultVolumeMissing`, `ResultVolumeExtra` and `MeasuredVolumeIoU`, usually more time than the repair itself; for a file that joins triangles of different bodies a good result can show a difference there. Use `MeshRobustRepair` where the result has to be clean.
+- **Reports:** two say so, without effect on the result. `ResultSelfIntersects` (`CheckSelfIntersections`, on by default, mostly 5 to 20 % of the repair's time) is true for a result that crosses itself, also where the input already did. With many layers closer together than their triangles are long it takes several times the repair, and a cancel has no effect while it runs.
+
+  `ResultVolumeSamples = 100000` (off by default) sets `ResultVolumeMissing`, `ResultVolumeExtra` and `MeasuredVolumeIoU`, usually more time than the repair itself; for a file that joins triangles of different bodies a good result can show a difference there. Use `MeshRobustRepair` where the result has to be clean.
 - **How far to rely on it (usable with stated limits):** on 100 broken Thingi10K models of up to 30,000 triangles, picked towards hard defects, 27 results were right and 73 wrong: 54 keep zero-area triangles, 15 gain self-intersections, 4 have the wrong topology. `ResultSelfIntersects` was true on 72 of the 73 wrong results and on 5 of the 27 right ones. With `PostRepairCleanup = true` 61 were right. `MeshRobustRepair` got 94 of the same files right and refused 3.
 - **Hollow spaces:** the wall of a hollow space stays a wall (`KeepHollowSpaces`, on by default): a part that runs against the solid around it in the mesh as given runs against it in the result too. `KeptHollowSpaces` counts them. `false` turns every part outward, so that a boolean counts the space as filled.
-- **Doubtful and unclear hollow spaces:** a small solid inside another one that is only turned wrong in the file has the same triangles as the wall of a hollow space. Where parts that lie in no other part run both ways, the directions of the file are not reliable, and `DoubtfulHollowSpaces` counts all kept walls. Else it counts those that reach out of the solid around them: a hole modelled as a part of its own, or a solid turned wrong that sticks out. If such a solid lies wholly inside, nothing in the file tells it from a hollow space: check a file with `KeptHollowSpaces > 0` if its directions are in doubt.
+- **Doubtful and unclear hollow spaces:** a small solid inside another one that is only turned wrong in the file has the same triangles as the wall of a hollow space. Where parts that lie in no other part run both ways, the directions of the file are not reliable, and `DoubtfulHollowSpaces` counts all kept walls.
+
+  Else it counts those that reach out of the solid around them: a hole modelled as a part of its own, or a solid turned wrong that sticks out. If such a solid lies wholly inside, nothing in the file tells it from a hollow space: check a file with `KeptHollowSpaces > 0` if its directions are in doubt.
 - **Hollow spaces that are filled:** where the repair kept half of a wall or less, it stays outward: the space is filled, and `UnclearHollowSpaces` counts it.
 - **Limit, a hollow space across two bodies:** a hollow space that lies across the joint of two bodies that touch is often still filled, without a mark, since neither body has all of it inside.
 - **Failed steps:** `Errors` holds the exceptions of single steps that the repair went on from. `UnsmoothedFillCount` counts the fills of `HoleFillModes.Smoothed` whose smoothing failed. Both are empty or 0 as a rule.
@@ -82,14 +162,25 @@ if (robust.Apply()) {
 }
 ```
 
+### Known limits where `Apply()` is `true`
+
+Both can give a wrong shape; look at results that matter.
+
+- **A narrow gap filled, or a lid on an open shell, without any mark.** The grid of the solidify step closes what is narrower than a cell, eg slots of 0.14 % of the diagonal, and a bowl of one sheet comes back as a solid with a flat top. `AddedSurfaceShare` (with `MeasureAddedSurface = true`) shows a lid as new surface. A filled gap has no sure sign ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
+- **Only a thin skin, with most of the solid missing** (up to 98 % on a built case, 73 to 89 % on two web files). The alpha wrap got in through openings wider than alpha. The result is marked `EnclosedSpace` in `ResultLosses`; the mark also appears on usable results around enclosed air, eg a lampshade (5 of 16 marked ones). Check marked results, or set `RefuseWrapMissingVolume = true` to refuse them ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
+
 ### Progressive Fallback Ladder
 
-1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, `RepairVolumeIoU` NaN) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`): then every part is repaired. Clean parts beside a broken one pass through either way. Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
+1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, `RepairVolumeIoU` NaN) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`): then every part is repaired.
+
+   Clean parts beside a broken one pass through either way. Where all that is left beside the clean parts is loose triangles that enclose nothing, the clean parts are the result, and `LooseTrianglesLeftOut` counts the triangles.
    - With such a tolerance set, look at `ResultPath`: only `Repair` has applied it.
 2. **Topology-preserving repair:** Runs `MeshAutoRepair` + `MeshPostRepairCleanup`. Accepted if clean and within `MinVolumeIoU`.
 3. **Exact self-intersection resolve (`UsedExactResolve`):** Runs `ExactMeshBoolean.Resolve` with `SafeRounding` (`RoundingMaxDisplacement`, `RoundingUlpFactor`, `RoundingAbsoluteTolerance`, `RoundingMaxPairTests`, `StrictRounding`). Separates touching vertices if needed (`SeparateFraction`).
 4. **Winding-number solidification (`UsedSolidify`):** Rebuilds the solid via `MeshWindingNumberSolidify` when exact resolve cannot produce a clean result or loses volume (`UsedInput` reverts to the input, using its oriented welded copy for soups/flipped meshes). Post-processing reduces the contour via localized self-intersection replay (unchecked Pass 1, then replaying from the contour with `PreventSelfIntersections` only around Pass-1 SI neighborhoods, falling back to a full checked pass if needed).
-5. **Alpha wrap (`UsedAlphaWrap`):** Wraps the input via `MeshAlphaWrap` and simplifies within half the offset while keeping triangle quality `>= 0.3` (optional `AlphaWrapQualityPass`, off by default). Simplification partitions the wrap into 8 slabs, uses localized self-intersection replay per slab (`KeepClearOf` active on Pass 1, localized SI replay only if Pass 1 leaves SI pairs), and certifies the result globally via one-sided `MeshHausdorffDistance`; when pass 1 exceeds the bound on a subset of slabs, the deviation-bounded retry re-reduces only the failing slabs and their seam neighborhoods (falling back to full-mesh retry if needed) before re-certifying globally.
+5. **Alpha wrap (`UsedAlphaWrap`):** Wraps the input via `MeshAlphaWrap` and simplifies within half the offset while keeping triangle quality `>= 0.3` (optional `AlphaWrapQualityPass`, off by default).
+
+   Simplification partitions the wrap into 8 slabs, uses localized self-intersection replay per slab (`KeepClearOf` active on Pass 1, localized SI replay only if Pass 1 leaves SI pairs), and certifies the result globally via one-sided `MeshHausdorffDistance`; when pass 1 exceeds the bound on a subset of slabs, the deviation-bounded retry re-reduces only the failing slabs and their seam neighborhoods (falling back to full-mesh retry if needed) before re-certifying globally.
 
 #### Hole Fill & Thin-Shell Guard on the Alpha Wrap Stage
 
@@ -122,7 +213,9 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - Where three or more triangles meet at an edge, eg solids that touch, no triangle is left out, and patches are turned only where that closes the surface better than the directions in the file do. If both sides of a seam fit equally well, the smaller one is turned, which can be the wrong one. If a part stays inside out and the result does not have it, `Apply()` returns `false` with `ResultReason = InsideOutPartLost`.
 - **Whole-mesh orientation (`WindingContouring.OrientedCopy`):** Reverses the whole mesh when its boundary-capped signed volume (each boundary loop capped from its centroid, power-of-two frame) is negative, making orientation frame- and offset-independent even with far-apart open parts. Flat sheets (volume zero within rounding) keep their given orientation. `MeshFidelityMetrics` uses the same rule.
 - **Nested closed shells (`NestingAmbiguous`, nonzero rule):** The orientation follows the nonzero winding number of the shells as given (`MeshPostRepairCleanup.OrientationFlips`, #2609): an outward shell inside another outward shell, and an inward shell inside an inward one, merge into the union; an inward shell inside an outward one is a cavity. `ComponentsFlippedByNesting` counts the shells that the old parity reading (`MeshPostRepairCleanup.FindInvertedComponents`: a shell inside an odd number of others is a cavity) treats differently (`0` for genuine inward cavities).
-  - `Apply()` returns `false` with `ResultReason = NestingAmbiguous` only for an outward shell inside an outward one, if the parity reading and the union differ in volume by more than half of the union (`MeshRepairMetrics.NestingMinIoU` 0.5; a `MinVolumeIoU` below it stands, 0 or less: no check): an inner shell of more than half of the volume around it, a hollow body whose inner wall has the wrong orientation. The result reads as the union and stays in `Mesh`, with the inner shell still in it. The reason reads `"nesting ambiguous: an outward inner shell fills more than half of the shell around it"`.
+  - `Apply()` returns `false` with `ResultReason = NestingAmbiguous` only for an outward shell inside an outward one, if the parity reading and the union differ in volume by more than half of the union (`MeshRepairMetrics.NestingMinIoU` 0.5; a `MinVolumeIoU` below it stands, 0 or less: no check): an inner shell of more than half of the volume around it, a hollow body whose inner wall has the wrong orientation.
+
+    The result reads as the union and stays in `Mesh`, with the inner shell still in it. The reason reads `"nesting ambiguous: an outward inner shell fills more than half of the shell around it"`.
   - Shells whose surfaces meet or overlap: a shell of the same orientation that crosses another's wall stands alone (two overlapping parts). A shell of the other orientation encloses it, as a cavity (an inward shell in an outward body, an outward shell in an inside-out body), if more than half of its surface by area lies inside, unless that holds both ways (then neither encloses the other and each stands alone). The box of the frame does not matter.
   - A shell that is cut into open pieces, eg two halves with a crack between them or the six loose faces of a box, encloses what lies in it as a whole one does: where no open piece encloses a closed part by itself, all of them together are asked. They must run outward around it, and it must lie wholly inside. The wall of a hollow in such a shell does not count for the orientation of the whole mesh either.
   - Limits of that rule: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation, so an outward cavity that touches the wall of an inside-out body is reversed with the body and its scene is not the mirror of the inward one. Identical outward and inward shells with a small shell inside (the same part modelled twice) are refused, as before. Points on a wall can be decided differently in a rotated frame.
@@ -150,7 +243,9 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - An input with triangles stored twice, or with three or more at an edge, is read in two ways. If both results are refused, both are completed and the better one is returned. It is refused when it lacks or adds more than 5 % of the input's solid.
   - A missing part that is a solid is repaired by itself and put back; `LostPartsPutBack` counts these. Its triangles that are too small for the check of the whole model are collapsed, within `MinVolumeIoU` of its own volume. A part with a hole of more than a quarter of its area, a sheet or the wall of a hollow space is not put back.
   - The completed mesh passes every final check again. If one refuses it, the first refusal stands. The exception is a result that still lacks only open parts: `Apply()` is `false` (`LostFarOpenPart`), but the more complete mesh stays in `Mesh`.
-- **Inside-out inputs (`CheckInsideOut`, default `false`):** The nonzero rule reads the shells as given, so an outward cavity that dents the wall of an inside-out body is reversed with the body and lost, where the mirror keeps it (one that lies in the body and only touches its wall is cut out again, see above). With `CheckInsideOut = true`, `Apply()` first reverses an input that is inside out as a whole (the signed volume with open loops capped is negative, as `OrientedCopy` decides; a tie does not count), so the repair is that of the mirror and the result is outward. `InputReversedAsAWhole` reports it. A failed `Apply()` that leaves the input in `Mesh` leaves it as given.
+- **Inside-out inputs (`CheckInsideOut`, default `false`):** The nonzero rule reads the shells as given, so an outward cavity that dents the wall of an inside-out body is reversed with the body and lost, where the mirror keeps it (one that lies in the body and only touches its wall is cut out again, see above).
+
+  With `CheckInsideOut = true`, `Apply()` first reverses an input that is inside out as a whole (the signed volume with open loops capped is negative, as `OrientedCopy` decides; a tie does not count), so the repair is that of the mirror and the result is outward. `InputReversedAsAWhole` reports it. A failed `Apply()` that leaves the input in `Mesh` leaves it as given.
 - **Zero-volume pseudo-solids before exact resolve (`ThinComponentsRemoved`, `ThinComponentsArea`):** Closed resolve-input components with mean thickness `2|V|/A < 1 ulp` of their largest coordinate are removed unless they retain an exclusive vertex from a qualifying input component (closed, or open with non-zero capped volume / unwalkable boundary). Nothing is removed if all triangles would vanish. Set only when exact resolve produces the result.
 - **Flat crossing sheets in the volume reference:** Flat open sheets (numerically zero capped volume) with vertices both inside (`winding > 0.75`) and outside (`winding < 0.25`) another component's solid—and fewer than half their boundary vertices on another component—are excluded from the volume reference so crossing flat sheets do not reject a clean exact resolve. *Limit:* a flat face of a gapped soup crossing another solid is excluded too; two crossing flat sheets crossing no solid keep their wedge.
 - **Curved open sheets on a solid:** Qualifying open components crossing a closed solid (`winding > 0.75` and `< 0.25`) are deterministically capped from each loop's centroid before repair when the cap passes exact degeneracy and intersection checks (skipped for standalone open parts, 3-vertex loops, detached solid patches / unwelded seams, or when `RepairF` / `ConfigureRepair` is set). Volume checks read the capped input; `LostArea` reads the original input; caps remain in `Mesh` on refusal/cancel.
@@ -414,9 +509,15 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 
 - **Namespace & class:** `gs.MeshWindingNumberSolidify`
 - **Input / mutability:** Read-only input; writes a new closed `DMesh3` to `Result`.
-- **Guarantees & limits:** Reconstructs a closed solid from soups, overlapping parts, or large holes by contouring the generalized winding number. Features smaller than the grid cell size are lost. Contour post-processing simplifies with localized self-intersection replay (falling back to a full checked pass if needed) so outputs remain closed, manifold, and self-intersection-free. A contour that still self-intersects after that (walls thinner than about a cell) is computed once more at half the cell; if that one self-intersects too, `Compute()` returns `false` with `ResultReason = SelfIntersectingResult` (`RetryOnSelfIntersections = false` skips the check).
-- **Local-refinement grow-round retention (default on; owner 2026-12-11, `#2546`):** In `WindingContouring.ContourRefined`, when the initial local region fits within `MaxLocalFraction` and a neighbor-grow round pushes it past the cap, the local refinement (and following non-manifold rounds) is kept instead of rebuilding globally; a later new refinement level above `MaxLocalFraction` still falls back globally. Survey across 23 grow-triggering models (4 Thingi10K + 19 procedural): median time `0.614×` (`22/23` faster, `0` regressions, `23/23` clean), median Hausdorff `0.565%` of diagonal (max `4.1%` on Thingi10K `147736`).
-- **Nested closed shells (`NestingAmbiguous`):** Reads the input via `WindingContouring.OrientedCopy` by the nonzero rule: nested shells of equal orientation merge. `ComponentsFlippedByNesting` counts the shells that the parity reading would treat differently (`WindingContouring.OrientedCopy(mesh, out int)`, `MeshRepairMetrics.ComponentsFlippedByNesting` / `NestingReadingsIoU`). If an outward shell lies inside an outward one, `MinVolumeIoU > 0` and the readings differ by more than half, `Compute()` returns `false` with `ResultReason = NestingAmbiguous` and `Result = null`. An inward shell inside an inward one is never refused.
+- **Guarantees & limits:** Reconstructs a closed solid from soups, overlapping parts, or large holes by contouring the generalized winding number. Features smaller than the grid cell size are lost. Contour post-processing simplifies with localized self-intersection replay (falling back to a full checked pass if needed) so outputs remain closed, manifold, and self-intersection-free.
+
+  A contour that still self-intersects after that (walls thinner than about a cell) is computed once more at half the cell; if that one self-intersects too, `Compute()` returns `false` with `ResultReason = SelfIntersectingResult` (`RetryOnSelfIntersections = false` skips the check).
+- **Local-refinement grow-round retention (default on, `#2546`):** In `WindingContouring.ContourRefined`, when the initial local region fits within `MaxLocalFraction` and a neighbor-grow round pushes it past the cap, the local refinement (and following non-manifold rounds) is kept instead of rebuilding globally; a later new refinement level above `MaxLocalFraction` still falls back globally.
+
+  Survey across 23 grow-triggering models (4 Thingi10K + 19 procedural): median time `0.614×` (`22/23` faster, `0` regressions, `23/23` clean), median Hausdorff `0.565%` of diagonal (max `4.1%` on Thingi10K `147736`).
+- **Nested closed shells (`NestingAmbiguous`):** Reads the input via `WindingContouring.OrientedCopy` by the nonzero rule: nested shells of equal orientation merge. `ComponentsFlippedByNesting` counts the shells that the parity reading would treat differently (`WindingContouring.OrientedCopy(mesh, out int)`, `MeshRepairMetrics.ComponentsFlippedByNesting` / `NestingReadingsIoU`).
+
+  If an outward shell lies inside an outward one, `MinVolumeIoU > 0` and the readings differ by more than half, `Compute()` returns `false` with `ResultReason = NestingAmbiguous` and `Result = null`. An inward shell inside an inward one is never refused.
 - **Example:** [WindingNumberSolidifyExample.cs](../examples/WindingNumberSolidifyExample.cs)
 
 ---
@@ -456,7 +557,11 @@ The wrap enters an opening only if a ball of radius `Alpha` fits through it. Wit
 
 ### Position independence (`CenterInput`, default `true`)
 
-The Steiner points of the wrap are computed in doubles, so a model at map coordinates (UTM, 350000 m) gave another wrap than the same model near the origin. With `CenterInput = true` the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the centre of its bounding box, wraps, and moves `Result` back; a translate by a lattice multiple gives the same wrap in the centred frame. In the world frames the two results are identical up to one ulp at a few vertices: the move back rounds in each frame (on 93 Thingi10K models at an offset of 350000 m: 76 bit-identical, 17 with 1 to 3 vertices one ulp apart, run 49926621328).
+The Steiner points of the wrap are computed in doubles, so a model at map coordinates (UTM, 350000 m) gave another wrap than the same model near the origin.
+
+With `CenterInput = true` the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the centre of its bounding box, wraps, and moves `Result` back; a translate by a lattice multiple gives the same wrap in the centred frame.
+
+In the world frames the two results are identical up to one ulp at a few vertices: the move back rounds in each frame (on 93 Thingi10K models at an offset of 350000 m: 76 bit-identical, 17 with 1 to 3 vertices one ulp apart).
 
 - **Other translations are not promised to give the same wrap:** after any other move the centred coordinates differ, and so can the refinement's choices. The volume then differs by up to about 1e-4 of itself and the triangle count by about 1 % (#3684); each wrap still has the guarantees above.
 - **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
@@ -471,7 +576,9 @@ The Steiner points of the wrap are computed in doubles, so a model at map coordi
 - **Estimate accuracy & limits:** Typically `0.5–1.3×` actual triangles on closed solids and `0.79–0.96×` on calibrated sheets/plates; thin rods/wires count as plates (conservative overestimate). Narrow holes between `~2 * Alpha` and `~2.7 * Alpha` are not doubled in the estimate, so set `MaxEstimatedTriangles` to ~half your acceptable raw count when such holes are expected.
   - `MaxEstimatedTriangles` caps the estimate (`3 * area / Alpha^2`), not the result: a budget of twice the closed shape's wrap coarsens `Alpha` by only about 1.0-1.1, and the result can stay up to about twice the budget (about the budget with holes alone, about twice it with other soup defects).
 - **Budget & safety caps:** `MaxEstimatedTriangles` (`MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default) coarsens `Alpha` and `Offset` together up to `MaxAlphaCoarsening` (`WrapMaxAlphaCoarsening`) until `EstimatedTriangles` fits (`AlphaCoarsening` may be `+Infinity` on tiny requests; inspect `UsedAlpha`/`UsedOffset`). Note that coarser `Alpha` closes holes/cavities narrower than `~2 * UsedAlpha`. Bound runtime with `MaxSteinerPoints` (`Status = PointLimitReached`). `PassageWrap.MaxTriangles` uses its own bulk+open estimate without the offset band.
-  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit). A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note [ALPHA_WRAP_BUDGET_CORRECTION.md][o3].
+  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit).
+
+    A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note [ALPHA_WRAP_BUDGET_CORRECTION.md][o3].
 
 ---
 
@@ -518,7 +625,9 @@ If verification fails, `PassageWrap` tightens `Alpha` (`×0.8`, up to 3 retries)
 - **Namespace & classes:** `gs.MeshRepairMetrics`, `gs.MeshRobustRepair.NotCleanReason` / `NotCleanReasons` / `FindDefects`, `DMesh3.CheckValidity`, `g3.MeshValidation`
 - **Example:** [RepairMetricsExample.cs](../examples/RepairMetricsExample.cs)
 
-`MeshRobustRepair.NotCleanReason(mesh)` returns `""` when the mesh is closed, manifold (no bowties), has no degenerate triangles, is consistently oriented with no inside-out components (by the nonzero rule: an outward shell inside an outward one is no defect, and a result may keep it as a redundant nested shell), and passes the exact self-intersection check. Call `NotCleanReasons(mesh)` or `FindDefects(mesh)` to inspect all failed checks at once. For a boolean result, what the check says and does not say (the point set, removed components, contacts) is in [Booleans & Imprint](booleans-and-imprint.md#what-notcleanreasonresult-covers).
+`MeshRobustRepair.NotCleanReason(mesh)` returns `""` when the mesh is closed, manifold (no bowties), has no degenerate triangles, is consistently oriented with no inside-out components (by the nonzero rule: an outward shell inside an outward one is no defect, and a result may keep it as a redundant nested shell), and passes the exact self-intersection check.
+
+Call `NotCleanReasons(mesh)` or `FindDefects(mesh)` to inspect all failed checks at once. For a boolean result, what the check says and does not say (the point set, removed components, contacts) is in [Booleans & Imprint](booleans-and-imprint.md#what-notcleanreasonresult-covers).
 
 <!-- Removed documents, at an earlier commit -->
 [o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md
