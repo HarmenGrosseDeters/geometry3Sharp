@@ -906,10 +906,14 @@ namespace g3
                     workSteps);
             }
 
+            /// <summary>Cycle nodes <see cref="VerifyWithMovedNodes"/> may look at before it gives up (outlines it solves need far less).</summary>
+            const int MaxMoveWork = 200000;
+
             /// <summary>
-            /// Moves nodes of invalid faces by up to 8 ulps of the largest input coordinate. A move is kept only if every face of
+            /// Moves nodes of invalid faces by up to 4 ulps of the largest input coordinate. A move is kept only if every face of
             /// the node keeps its height within the bound of <see cref="TryJoinRoundedNodes"/> and those faces have fewer faults,
-            /// so this ends. Returns the verified result, or null if a face stays invalid.
+            /// so this ends. Returns the verified result, or null if a face stays invalid or the work limit is reached (long faces with
+            /// many faults, which would take minutes).
             /// </summary>
             StraightSkeleton2dResult VerifyWithMovedNodes(
                 List<StraightSkeleton2dNode> inNodes, List<StraightSkeleton2dArc> inArcs, List<int[]> loops, double maxTime)
@@ -943,19 +947,17 @@ namespace g3
                     cycles[e] = cycle;
                 }
 
+                long work = 0;
                 int Faults(int e)
                 {
                     int[] c = cycles[e];
+                    work += c.Length;
                     int faults = 0;
-                    ExactDyadic area = ExactDyadic.Zero;
                     for (int k = 0; k < c.Length; ++k) {
                         Vector2d a = nodes2[c[k]].Position, b = nodes2[c[(k + 1) % c.Length]].Position;
                         if (a.x == b.x && a.y == b.y)
                             ++faults;
-                        area = area + (ExactDyadic.Of(a.x) * ExactDyadic.Of(b.y) - ExactDyadic.Of(a.y) * ExactDyadic.Of(b.x));
                     }
-                    if (area.Sign <= 0)
-                        ++faults;
                     if (CycleSelfCrossesExact(nodes2, c))
                         ++faults;
                     return faults;
@@ -983,6 +985,7 @@ namespace g3
                     order[e] = e;
                     faults2[e] = Faults(e);
                 }
+                work = 0;       // the first look at every face is not part of the search
                 Array.Sort(order, (i, j) => ComparePoints(inNodes[inputEdges[i].StartNodeId].Position, inNodes[inputEdges[j].StartNodeId].Position));
 
                 bool TryMove(int node)
@@ -992,8 +995,8 @@ namespace g3
                         return false;
                     int before = 0;
                     foreach (int e in facesOf[node]) before += faults2[e];
-                    for (int k = 1; k <= 8; k *= 2) {
-                        for (int d = 0; d < 9; ++d) {
+                    for (int k = 1; k <= 4; k *= 2) {
+                        for (int d = 0; d < 9 && work <= MaxMoveWork; ++d) {
                             if (d == 4) continue;
                             var p = new Vector2d(nd.Position.x + (d % 3 - 1) * k * ulp, nd.Position.y + (d / 3 - 1) * k * ulp);
                             if (!KeepsHeights(node, p))
@@ -1021,7 +1024,7 @@ namespace g3
                     }
                     if (bad < 0)
                         break;
-                    // only the nodes of zero-length and crossing edges; all of them if the face just has no area
+                    // only the nodes of zero-length and crossing edges
                     var hits = new HashSet<int>();
                     int[] face = cycles[bad];
                     for (int k = 0; k < face.Length; ++k) {
@@ -1032,7 +1035,8 @@ namespace g3
                         }
                     }
                     CycleSelfCrossesExact(nodes2, face, hits);
-                    var candidates = hits.Count > 0 ? new List<int>(hits).ToArray() : (int[])face.Clone();
+                    work += face.Length;
+                    var candidates = new List<int>(hits).ToArray();
                     Array.Sort(candidates, (i, j) => {
                         int c = nodes2[i].Time.CompareTo(nodes2[j].Time);
                         return c != 0 ? c : ComparePoints(nodes2[i].Position, nodes2[j].Position);
@@ -1044,7 +1048,7 @@ namespace g3
                             break;
                         }
                     }
-                    if (!any)
+                    if (!any || work > MaxMoveWork)
                         return null;
                 }
 

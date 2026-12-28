@@ -2463,6 +2463,9 @@ namespace geometry3Sharp.Tests
             ["turnedMapJoin"] = (1.0, new double[] { 500001.4067297253, 5599999.854702099, 500001.7947366318, 5600000.170060055, 500001.86738558207, 5600000.873424918, 500001.55202762585, 5600001.261431824, 500000.7760138129, 5600000.630715912, 499999.5145819881, 5600002.182743538, 499997.96255436225, 5600000.921311714, 499998.2779123185, 5600000.533304807, 499998.2052633682, 5599999.829939945, 499997.81725646177, 5599999.514581989, 499999.07868828654, 5599997.962554363, 499999.85470209946, 5599998.593270275, 500001.74684983667, 5599996.265228836, 500003.2988774625, 5599997.52666066 }),
             // one ulp is not enough to move the node to the right side (#4453)
             ["turnedTwoUlps"] = (1.0, new double[] { 500000, 5600000, 500000.50275553355, 5599998.064221894, 500001.47064458625, 5599998.315599661, 500000.9678890527, 5600000.251377767, 500001.93577810546, 5600000.502755534, 500001.18164480507, 5600003.406422691, 500000.21375575237, 5600003.1550449245, 500000.7165112859, 5600001.21926682, 499997.81284412777, 5600000.465133519, 499998.06422189454, 5599999.497244466 }),
+            // turned grid outlines: one solved also when cut off below the ridge, one whose highest node is moved
+            ["turnedCut"] = (1.0, new double[] { 0.2651895001209281, 0.1502583409518828, 0.5303790002418562, 0.3005166819037656, 0.07960397738620785, 1.09608518226655, -0.4507750228556484, 0.7955685003627845, -0.6010333638075313, 1.0607580004837125, -0.8662228639284594, 0.9104996595318298, -0.7159645229765766, 0.6453101594109018, -0.9811540230975047, 0.49505181845901886, -1.1314123640493874, 0.7602413185799469, -1.3966018641703155, 0.6099829776280641, -0.9458268413146672, -0.1855855227347203, -0.6806373411937391, -0.035327181782837475, -0.22986231833809065, -0.8308956821456219, 0.035327181782837475, -0.6806373411937391, 0.1855855227347203, -0.9458268413146672, 0.4507750228556484, -0.7955685003627845, 0.3005166819037656, -0.5303790002418562, 0.5657061820246937, -0.38012065928997346 }),
+            ["turnedTop"] = (1.35, new double[] { 0, 0, -3.402314743495946, 1.4540475873196568, -1.9482671561762892, 4.856362330815603, -5.350581899672236, 6.31040991813526, -8.752896643168182, 7.764457505454916, -10.206944230487839, 4.362142761958971, -11.660991817807497, 0.9598280184630245, -13.115039405127153, -2.442486725032922, -9.712724661631206, -3.8965343123525784, -11.166772248950863, -7.298849055848526, -7.764457505454916, -8.752896643168182, -6.31040991813526, -5.350581899672236, -4.856362330815603, -1.9482671561762892, -1.4540475873196568, -3.402314743495946, -2.9080951746393136, -6.804629486991892, -4.362142761958971, -10.206944230487839, -5.816190349278627, -13.609258973983785, -2.413875605782681, -15.063306561303442, -0.9598280184630245, -11.660991817807497, 0.4942195688566326, -8.25867707431155, 3.8965343123525784, -9.712724661631206, 5.350581899672236, -6.31040991813526, 1.9482671561762892, -4.856362330815603, 3.402314743495946, -1.4540475873196568 }),
             // nodes several ulps apart
             ["wideStar"] = (1.0, new double[] { 1, 0, 0.3511331933602857, 0.16909683374314985, 0.6234898018587336, 0.7818314824680298, 0.08672273694817212, 0.37995713647406126, -0.22252093395631434, 0.9749279121818236, -0.2429917092073599, 0.3047019657268986, -0.900968867902419, 0.43388373911755823, -0.38972844220219577, 4.772796892796033E-17, -0.9009688679024191, -0.433883739117558, -0.24299170920736, -0.30470196572689856, -0.2225209339563146, -0.9749279121818236, 0.08672273694817169, -0.3799571364740613, 0.6234898018587334, -0.7818314824680299, 0.3511331933602858, -0.1690968337431496 }),
         };
@@ -2497,24 +2500,45 @@ namespace geometry3Sharp.Tests
         [InlineData("turnedHeight")]
         [InlineData("turnedMapJoin")]
         [InlineData("turnedTwoUlps")]
+        [InlineData("turnedCut")]
+        [InlineData("turnedTop")]
         public void Issue3594_NodesCloserThanDoubles_EveryStartCornerAndMirrored(string name)
         {
             double slope = RoundingCases[name].Slope;
             int n = RoundingCases[name].Xy.Length / 2;
             foreach (bool mirror in new[] { false, true }) {
+                (double, double, double)[] firstNodes = null;
                 for (int start = 0; start < n; ++start) {
                     GeneralPolygon2d poly = RoundingCase(name, start, mirror);
                     PolygonRoofResult r = PolygonRoofGenerator.GenerateFullRoof(poly, slope);
                     Assert.True(r.Ok, $"start {start} mirror {mirror}: {r.FailureReason}");
                     StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.FullRoof, 0.0, slope);
                     Assert.True(v.Passed, $"start {start} mirror {mirror}: {v.Summary()}");
-                    if (name.StartsWith("turned"))
+                    if (name.StartsWith("turned")) {
                         AssertNodesKeepTheirHeights(poly, r.Skeleton);
+                        Assert.Equal(r.Skeleton.Nodes.Max(v => v.Time), r.Skeleton.MaxSkeletonTime);
+                        // the moved nodes do not depend on the ids: the same points, bit for bit, from every start corner
+                        var nodes = r.Skeleton.Nodes.Select(v => (v.Position.x, v.Position.y, v.Time)).OrderBy(v => v).ToArray();
+                        Assert.Equal(firstNodes ?? (firstNodes = nodes), nodes);
+                    }
                 }
             }
             StraightSkeletonJudge.Verdict pow2 = StraightSkeletonJudge.JudgeScalePow2BitIdentical(
                 RoundingCase(name, 0, false), PolygonRoofMode.FullRoof, 0.0, slope, new[] { -40, 40 });
             Assert.True(pow2.Passed, pow2.Summary());
+        }
+
+        // cut off below the ridge: the faces are closed along the cut (arcs without a left face)
+        [Fact]
+        public void Issue4453_TurnedOutline_CutOffBelowTheRidge()
+        {
+            const double Width = 0.42520476282631625;
+            GeneralPolygon2d poly = RoundingCase("turnedCut", 0, false);
+            PolygonRoofResult r = PolygonRoofGenerator.GenerateBevel(poly, Width);
+            Assert.True(r.Ok, r.FailureReason);
+            StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(poly, r, PolygonRoofMode.Bevel, Width);
+            Assert.True(v.Passed, v.Summary());
+            AssertNodesKeepTheirHeights(poly, r.Skeleton);
         }
 
         [Theory]
