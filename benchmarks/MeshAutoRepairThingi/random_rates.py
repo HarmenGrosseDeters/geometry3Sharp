@@ -28,10 +28,10 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare")     # (of the driver's answer)
+SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "GridLostLength", "GridFilledLength", "GridLostDepth", "GridFilledDepth", "GridPlacesBefore", "GridPlacesAfter", "GridSecondReason")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
-OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
+OLD_SHA = "1d7e1727a2d2d176f798af416109b5c56119f6a8"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
@@ -86,6 +86,10 @@ def to_look(r):
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
     if source == "web" and first == 1997 and count == len(PILOT):
         ids = PILOT
+    # (run branch: the files of earlier runs that ended in the grid step; the first 8 are the pilot)
+    if source == "web" and first == 1995:
+        with open(os.path.join(ra.BENCH_DIR, "grid_files.txt")) as f:
+            ids = f.read().split()[:8] if count == 8 else f.read().split()[8:]
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
@@ -196,7 +200,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         row.update({k: drv.get(k) for k in ("path", "marks", "reason", "phases", *SHARES) if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
-    if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
+    if os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
         d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
         row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
@@ -300,7 +304,7 @@ def run(cases, out, data, modes):
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
             kind = group(damage)
             damage["group"] = kind
-            if kind in ("large_hole", "turned") and c["id"] not in PILOT:      # (run branch: only light damage is repaired)
+            if False:      # (run branch: only light damage is repaired)
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
                 continue
             # (the first of two repairs may find the machine colder)

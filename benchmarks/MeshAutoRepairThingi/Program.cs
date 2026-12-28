@@ -28,7 +28,7 @@ static class Program
         "none", "utm", "tiny"
     };
 
-    static readonly string[] Shares = { "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare" };
+    static readonly string[] Shares = { "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "GridLostLength", "GridFilledLength", "GridLostDepth", "GridFilledDepth", "GridPlacesBefore", "GridPlacesAfter" };
 
     static int Main(string[] args)
     {
@@ -421,13 +421,13 @@ static class Program
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
                 // (this driver is also built against older versions of the library, which lack some of these)
-                Func<string, object> get = name => typeof(MeshRobustRepair).GetProperty(name)?.GetValue(robust) ?? typeof(MeshRobustRepair).GetField(name)?.GetValue(robust);
+                Func<string, object> get = name => typeof(MeshRobustRepair).GetProperty(name)?.GetValue(robust) ?? typeof(MeshRobustRepair).GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(robust);
                 path = get("ResultPath")?.ToString();
                 marks = get("ResultLosses")?.ToString();
                 foreach (string name in Shares)
-                    shares.Add((name, get(name) is double d ? FmtDouble(d) : "null"));
+                    shares.Add((name, get(name) is double d ? FmtDouble(d) : get(name) is int n ? n.ToString(CultureInfo.InvariantCulture) : "null"));
                 reason = Sanitize(robust.ResultReason);
-                phases = string.Join(", ", robust.PhaseMilliseconds.Where(p => p.Value >= 500).OrderByDescending(p => p.Value).Select(p => p.Key + " " + (p.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)));
+                phases = string.Join(", ", robust.PhaseMilliseconds.Where(p => p.Value >= 500).OrderByDescending(p => p.Value).Select(p => p.Key + " " + (p.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture))) + (get("GridSecondReason") is string why && why != "" ? " | second grid: " + Sanitize(why) : "");
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
             } else {
