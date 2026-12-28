@@ -295,8 +295,9 @@ static class PartitionRealData
         var runs = new List<Dictionary<string, object>>();
         row["runs"] = runs;
         Result regions = null; Dictionary<int, bool[]> masks = null;
-        foreach (PartitionMaterialRule rule in new[] { PartitionMaterialRule.ExactOccupancyMask, other }) {
-            var run = new Dictionary<string, object> { ["rule"] = rule.ToString() };
+        foreach (var (rule, old) in new[] { (PartitionMaterialRule.ExactOccupancyMask, true), (PartitionMaterialRule.ExactOccupancyMask, false), (other, true), (other, false) }) {
+            ExactMeshPartition.OldSpotLimit = old;
+            var run = new Dictionary<string, object> { ["rule"] = rule.ToString(), ["limit"] = old ? "old" : "new" };
             runs.Add(run);
             Stage("partition " + rule);
             var clock = Stopwatch.StartNew();
@@ -307,6 +308,7 @@ static class PartitionRealData
                 try { ok = p.Compute(); } catch (Exception e) { run["verdict"] = "exception"; run["why"] = e.GetType().Name; continue; }
             }
             run["s"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
+            foreach (string k in new[] { "spot_pairs_1", "spot_pairs_2", "spot_limit" }) if (p.Counts.TryGetValue(k, out long pairs)) run[k] = pairs;
             run["phases"] = p.PhaseMilliseconds.Where(x => x.Value >= 200 && !x.Key.EndsWith("_us")).ToDictionary(x => x.Key, x => x.Value);
             if (!ok) { run["verdict"] = p.Status == PartitionStatus.Cancelled ? "timeout" : "refused"; run["why"] = p.Status.ToString(); continue; }
             Stage("judge of " + rule);

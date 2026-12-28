@@ -16,6 +16,9 @@ namespace g3
         // the search ends here: the part for the triangles takes a few seconds at a middle size, and large complexes get as much as that or 1,000 for each triangle
         const long MaxSpotPairs = 4000000, MaxSpotPairsPerTriangle = 5000, MaxSpotPairsOfTriangles = 50000000, MinSpotPairsPerTriangle = 1000;
 
+        // (for the paired run only)
+        internal static bool OldSpotLimit;
+
         internal static long max_spot_pairs(int triangles)
         {
             return MaxSpotPairs + Math.Max(Math.Min(MaxSpotPairsPerTriangle * triangles, MaxSpotPairsOfTriangles), MinSpotPairsPerTriangle * triangles);
@@ -73,7 +76,9 @@ namespace g3
                     Degenerate = Degenerate, Crossing = Crossing, Double = Double, Places = Places
                 };
                 List<int>[] merged = Fans.Merged;
-                if (try_steps()) return true;
+                bool first = try_steps();
+                Owner.Counts["spot_pairs_1"] = Pairs; Owner.Counts["spot_limit"] = MaxPairs;
+                if (first) return true;
                 if (is_cancelled() || WithoutMoreStepsForTest) return false;
                 Pos = start.Pos; OrigPos = start.OrigPos; VComp = start.VComp;
                 SheetKeys = start.SheetKeys; Tris = start.Tris; Sheets = start.Sheets; Prov = start.Prov;
@@ -84,6 +89,7 @@ namespace g3
                 more = true;
                 Fans.AllSteps = true;
                 bool clean = try_steps();
+                Owner.Counts["spot_pairs_2"] = Pairs;
                 Fans.AllSteps = false;
                 return clean;
             }
@@ -98,7 +104,7 @@ namespace g3
                 Prov = Prov != null ? (TriangleProvenance[])Prov.Clone() : null;
                 Shift = new double[Pos.Length];
                 Fans.CopyOf = null;
-                if (MaxPairs == 0) MaxPairs = max_spot_pairs(Tris.Length);
+                if (MaxPairs == 0) MaxPairs = OldSpotLimit ? MaxSpotPairs + 1000L * Tris.Length : max_spot_pairs(Tris.Length);
                 if (more && Audit()) return keeps_all();
                 for (int round = 0; round < MaxSpotRounds; ++round) {
                     int filled = fill_flat_pieces();

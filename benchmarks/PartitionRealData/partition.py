@@ -214,7 +214,8 @@ def plan(d, out, first, count, max_tris, shard, shards, source="thingi"):
         order = cad_scenes(cad_list(cad_clone(d)), max_tris)
     else:
         order = thingi_scenes(d, max_tris)
-    cases = [c for i, c in zip(range(first + count), order) if i >= first]
+    only = set(json.load(open(os.path.join(HERE, "only.json"))))      # (the paired run: these scenes only)
+    cases = [c for _, c in zip(range({"web": 300, "cad": 95}.get(source, 1045)), order) if c["case"] in only][:count]
     if len(cases) < count:
         sys.exit(f"the files are enough for {first + len(cases)} scenes only")
     with open(out, "w") as w:
@@ -276,7 +277,7 @@ def last_stage(out):
 def measure(c, d, timeout, tool, plant):
     t = time.time()
     try:
-        p = subprocess.run(["dotnet", tool, "scene", c["kind"], str(c["seed"]), str(timeout // 2)] + (["plant"] if plant else []) + [tw.mesh_path(d, k) for k in c["ids"]],
+        p = subprocess.run(["dotnet", tool, "scene", c["kind"], str(c["seed"]), str(timeout // 4)] + (["plant"] if plant else []) + [tw.mesh_path(d, k) for k in c["ids"]],
                            capture_output=True, text=True, errors="replace", timeout=timeout)
         got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
         r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout), "files_used": files_taken(p.stdout), **facts(p.stdout)}
