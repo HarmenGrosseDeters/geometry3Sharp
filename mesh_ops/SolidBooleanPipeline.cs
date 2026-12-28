@@ -109,7 +109,7 @@ namespace gs
         /// and the other sign close around it, it may be a hollow space, and Report.RepairVolumeNotConfirmed is set
         /// </summary>
         public int UnclearShellsFilled;
-        internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints;
+        internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints, OtherFilledShellPoints;
         /// <summary>
         /// with MeshRobustRepair: walls that lie in several bodies of the input together (MeshRobustRepair.WallsAcrossBodies): hollow spaces, or bodies inside out. The input does not say which, and the
         /// repaired copy has the one or the other. Not a fault by itself, sets no mark

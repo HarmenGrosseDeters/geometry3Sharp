@@ -68,6 +68,9 @@ namespace gs
             /// <summary> the shells that Unclear counts, with points to look up in the file as given; null if there are none </summary>
             public List<ShellPoints> UnclearPoints;
 
+            /// <summary> the other shells inside of which the result is solid, with the points where it is, eg one of several walls of a hollow space that lie a little apart (each is outside of the solid by itself); null if there are none </summary>
+            public List<ShellPoints> OtherFilledPoints;
+
             /// <summary> does Thin count a shell with this box? </summary>
             public bool HasThin(AxisAlignedBox3d bounds)
             {
@@ -80,7 +83,7 @@ namespace gs
         public sealed class ShellPoints
         {
             public AxisAlignedBox3d Box;
-            public readonly List<Vector3d> Inside = new List<Vector3d>();
+            public List<Vector3d> Inside = new List<Vector3d>();
 
             public void Scale(double s)
             {
@@ -123,6 +126,8 @@ namespace gs
                     ++counts.Unclear;
                     (counts.UnclearPoints ?? (counts.UnclearPoints = new List<ShellPoints>())).Add(shell.Probe);
                 }
+                else if (shell.Probe != null)
+                    (counts.OtherFilledPoints ?? (counts.OtherFilledPoints = new List<ShellPoints>())).Add(shell.Probe);
                 if (shell.UnderHole) ++counts.UnderHole;
             }
             return counts;
@@ -139,7 +144,7 @@ namespace gs
             public AxisAlignedBox3d Box;
             public Kinds Kind;
             public bool Outward;        // at the points of a hollow space: does the shell by itself run outward?
-            public ShellPoints Probe;   // SameFilled: where to ask what the file as given has there
+            public ShellPoints Probe;   // where to ask what the file as given has there: SameFilled: points inside, else those inside that the result has solid (null: none)
             public bool Thin;           // a filled hollow space: nowhere thicker than MaxThin of the body of the result around it
             public bool UnderHole;      // see Counts
         }
@@ -167,6 +172,7 @@ namespace gs
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
                 var probe = new ShellPoints { Box = box };
+                var enclosed = new List<Vector3d>();
                 int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, underHole = 0, underHoleSolid = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
@@ -185,6 +191,7 @@ namespace gs
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
                         return;
+                    enclosed.Add(p);
                     // (each number once: on a large input they are nearly all of the time)
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
@@ -235,6 +242,13 @@ namespace gs
                 }
                 else if (outside >= MinPoints && hollow + same < outside)
                     shells[k].Kind = Kinds.Apart;
+                // (of every other shell too, whatever kind it is or gets below: several walls of a hollow space that lie a little apart are none of these kinds)
+                if (shells[k].Kind != Kinds.SameFilled) {
+                    var filled = new ShellPoints { Box = box };
+                    filled.Inside.AddRange(enclosed.FindAll(p => solid(p)));
+                    if (filled.Inside.Count > 0)
+                        shells[k].Probe = filled;
+                }
                 // (a solid that stands free in the result is a body)
                 shells[k].UnderHole = underHole >= MinPoints && shells[k].Kind != Kinds.HollowFilled && (2 * underHoleSolid <= underHole || in_solid(own.Mesh, solid));
             };

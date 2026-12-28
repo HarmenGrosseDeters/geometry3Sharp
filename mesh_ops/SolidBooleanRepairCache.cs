@@ -23,7 +23,7 @@ namespace gs
             public MeshRobustRepair.ResultPaths Path;
             public double VolumeIoU;
             public int UnclearShellsFilled;
-            public List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints;
+            public List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints, OtherFilledShellPoints;
             public int WallsAcrossBodies, WallsUnderAHole;
             public bool HollowSpacesPutBack;
             public int OpenPartsLost;
