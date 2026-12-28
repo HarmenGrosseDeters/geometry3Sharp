@@ -982,6 +982,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the triangle of the input found last answers many of the searches: the cover is the same, bit for bit, as with a search for every patch
+        [Theory]
+        [InlineData(-1.0, false)] [InlineData(-1.0, true)] [InlineData(1.0, false)] [InlineData(0.99951, true)]
+        public void TheTriangleFoundLast_DoesNotChangeTheCover(double d, bool parallel)
+        {
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 8, 8, 8), Box(7, 3, 3, 13, 5.001, 5.001), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+            Assert.True(u.Compute());
+            var tree = new DMeshAABBTree3(u.Result, true);
+            DMesh3 result = d < 0 ? Box(1, 1, 1, 7, 7, 7) : Box(-1, -1, -1, 9, 9, 9);
+            MeshOffset.Cover with = MeshOffset.cover_offset(u.Result, tree, result, d, 0.3, 0.15, parallel, () => false);
+            MeshOffset.Cover without;
+            MeshOffset.NoNearestHintForTests = true;
+            try { without = MeshOffset.cover_offset(u.Result, tree, result, d, 0.3, 0.15, parallel, () => false); }
+            finally { MeshOffset.NoNearestHintForTests = false; }
+
+            Assert.True(with.HintHits > 100, $"{with.HintHits} searches answered");
+            Assert.Equal(0, without.HintHits);
+            Assert.True(without.Missing.Count > 0);
+            Assert.Equal(without.Missing, with.Missing);
+            Assert.Equal(without.Open, with.Open);
+            Assert.Equal(without.Thin.Select(t => (t.At, t.Radius)), with.Thin.Select(t => (t.At, t.Radius)));
+            Assert.Equal(without.Bound, with.Bound);
+            Assert.Equal(without.Largest, with.Largest);
+            Assert.Equal((without.Patches, without.ThinPatches, without.CappedBlocks), (with.Patches, with.ThinPatches, with.CappedBlocks));
+        }
+
         // a patch (flat, an arc swept along an edge, a cap at a vertex) is near a triangle only if all of its points are
         [Theory]
         [InlineData(0)] [InlineData(1)] [InlineData(2)]
