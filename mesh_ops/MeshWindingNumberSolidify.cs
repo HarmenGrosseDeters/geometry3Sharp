@@ -539,13 +539,17 @@ namespace gs
         }
 
         /// <summary>
-        /// Two sheets of the contour can touch or nearly touch. Far from the origin, rounding then makes them cross. Moves the
-        /// corners of the crossing triangles a little (at most 1/1000 of the cell, three times at most) towards their
-        /// neighbours, which lie on their own sheet. Returns true, with the mesh changed, if that leaves no self-intersection.
+        /// Two sheets of the contour can touch or nearly touch. Far from the origin, rounding then makes them cross, and a shape
+        /// was refused only for where it stands. Only there (coordinates beyond a million cells): moves the corners of the crossing
+        /// triangles a little (at most 1/1000 of the cell, three times at most) towards their neighbours, which lie on their own
+        /// sheet. Returns true, with the mesh changed, if that leaves no self-intersection.
         /// </summary>
         internal static bool part_touching_sheets(DMesh3 mesh, double cellSize)
         {
             const int MaxPairs = 1000;          // more than this is not a matter of rounding
+            AxisAlignedBox3d box = mesh.CachedBounds;
+            if (Math.Max(box.Min.Abs.MaxAbs, box.Max.Abs.MaxAbs) <= 1e6 * cellSize)
+                return false;                   // near the origin a crossing is in the shape, not in the rounding
             for (int round = 0; round <= 3; ++round) {
                 List<Index2i> crossing = MeshRepairMetrics.self_intersection_pairs(mesh, MaxPairs);
                 if (crossing.Count == 0)

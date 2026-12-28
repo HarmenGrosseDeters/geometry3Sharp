@@ -117,12 +117,12 @@ namespace geometry3Sharp.Tests
         }
 
         // two tetrahedra of height 1, the tip of the upper one dipping the given depth into the top face of the lower one
-        static DMesh3 TipInFace(double depth)
+        static DMesh3 TipInFace(double depth, Vector3d at)
         {
             DMesh3 mesh = new DMesh3();
             void Tetrahedron(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
             {
-                int i = mesh.AppendVertex(a), j = mesh.AppendVertex(b), k = mesh.AppendVertex(c), l = mesh.AppendVertex(d);
+                int i = mesh.AppendVertex(at + a), j = mesh.AppendVertex(at + b), k = mesh.AppendVertex(at + c), l = mesh.AppendVertex(at + d);
                 mesh.AppendTriangle(i, j, k);
                 mesh.AppendTriangle(i, l, j);
                 mesh.AppendTriangle(j, l, k);
@@ -134,18 +134,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void PartTouchingSheets_OnlyCuresHairlineCrossings()
+        public void PartTouchingSheets_OnlyCuresShallowCrossingsFarFromTheOrigin()
         {
-            DMesh3 hairline = TipInFace(1e-9), original = TipInFace(1e-9);
+            var map = new Vector3d(5e5, 5.6e6, 100);
+            DMesh3 hairline = TipInFace(2e-9, map), original = TipInFace(2e-9, map);
             Assert.True(MeshRepairMetrics.HasSelfIntersections(hairline));
             Assert.True(MeshWindingNumberSolidify.part_touching_sheets(hairline, 1.0));
             Assert.False(MeshRepairMetrics.HasSelfIntersections(hairline));
             foreach (int v in hairline.VertexIndices())
                 Assert.InRange(hairline.GetVertex(v).Distance(original.GetVertex(v)), 0, 3.01e-3);
-            // a real overlap is not cured
-            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(0.1), 1.0));
+            // a deep crossing stays
+            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(0.1, map), 1.0));
             // nothing crosses: nothing to cure
-            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(-0.1), 1.0));
+            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(-0.1, map), 1.0));
+            // near the origin the crossing is left alone
+            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(2e-9, Vector3d.Zero), 1.0));
         }
     }
 }
