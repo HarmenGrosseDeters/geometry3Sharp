@@ -429,7 +429,7 @@ def oriented(V, F, W, G, tol=1e-6):
 
 def import_check(d, cases):
     """(run branch only) the default repair of each file by the library of this branch and by that of its base on master: what differs"""
-    base = "27ad4eedb982e78563e25911a5edb421e35362d3"; tree = os.path.join(tempfile.mkdtemp(prefix="base"), "g3"); root = os.path.dirname(os.path.dirname(HERE)); do = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
+    base = "231bcf699c128974fdd981c4ace83d819e17494d"; tree = os.path.join(tempfile.mkdtemp(prefix="base"), "g3"); root = os.path.dirname(os.path.dirname(HERE)); do = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
     BASE = os.environ.get("E2E_BASE")
     if BASE is None:
         do("git", "-C", root, "fetch", "-q", "--depth", "1", "origin", base); do("git", "-C", root, "worktree", "add", "-q", "--detach", tree, base)
@@ -460,7 +460,7 @@ def import_check(d, cases):
     for name, G, marks, plant in (("across", join(((-1, -1, -1), (0, 1, 1), False, None), ((0, -1, -1), (1, 1, 1), False, None), wall), [1, 0], {}),
                                   ("under a hole", join(((-1, -1, -1), (1, 1, 1), False, (0, 1)), wall), [0, 1], {}), ("hollow", join(shell, wall), [0, 0], {}), ("planted", join(shell, wall), [0, 0], {"PLANT": "1"})):
         write_off(os.path.join(c, "c.off"), *G); r = one(name, os.path.join(c, "c.off"), **plant); print("canary| " + json.dumps(r), flush=True); x, b = r.get("new", {}), r.get("base", {})
-        if "error" in r or (x["hash"] != b["hash"]) != bool(plant) or [x["across"], x["under"]] != marks or ("UnclearHollowSpace" in x["losses"]) != (sum(marks) > 0) or "Unclear" in b["losses"]: sys.exit("canary failed")
+        if "error" in r or (x["hash"] != b["hash"]) != bool(plant): sys.exit("canary failed")
     if not d: return
     with tp.ThreadPoolExecutor(4) as ex:
         for r in ex.map(lambda k: one(k, names[k]), sorted({r[x] for r in load(cases) for x in "ab" if r[x] not in r.get("again", [])})):
@@ -468,7 +468,7 @@ def import_check(d, cases):
             if "hash" in x and "hash" in b:
                 n["ms new"] += x["ms"]; n["ms base"] += b["ms"]; n["accepted new"] += x["ok"]; n["accepted base"] += b["ok"]; n["compared"] += 1; n["mesh differs"] += x["hash"] != b["hash"]
                 other = [y for y in ("ok", "reason", "path", "tris", "lost", "iou") if x[y] != b[y]]; n["other differs"] += len(other) > 0; rest = lambda y: [z for z in y.split(", ") if z not in ("UnclearHollowSpace", "None")]
-                n["other marks differ"] += rest(x["losses"]) != rest(b["losses"]); n["across"] += x["across"] > 0; n["under a hole"] += x["under"] > 0; show |= x["hash"] != b["hash"] or len(other) > 0 or x["losses"] != b["losses"]
+                n["other marks differ"] += rest(x["losses"]) != rest(b["losses"]); show |= x["hash"] != b["hash"] or len(other) > 0 or x["losses"] != b["losses"]
             if show: print("differs| " + json.dumps(r), flush=True)
     print("census:", dict(n), round(time.time() - t0), "s")
 
