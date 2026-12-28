@@ -57,6 +57,7 @@ static class PartitionRealData
             inputs = Build(kind, solids, random);
             if (inputs == null) { solids.RemoveAt(solids.Count - 1); used.RemoveAt(used.Count - 1); }
         }
+        if (stages) Console.WriteLine("files " + JsonSerializer.Serialize(used));      // (before the partitions: a scene without an answer names them too)
         row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_closed"] = noSolidClosed; row["no_solid_accepted"] = noSolidAccepted; row["no_solid_named"] = noSolidNamed; row["no_solid_failed"] = noSolidFailed;
         if (inputs == null) { row["verdict"] = "no scene"; return row; }
         // (the first partition of a process also compiles the code)
@@ -72,7 +73,8 @@ static class PartitionRealData
     static DMesh3 Load(string path)
     {
         DMesh3 m;
-        try { m = StandardMeshReader.ReadMesh(path); } catch (Exception) { return null; }
+        // (a glb holds a mesh for each material and part; ReadMesh gives the first one only)
+        try { m = path.EndsWith(".glb") ? StandardMeshReader.ReadMergedMesh(path) : StandardMeshReader.ReadMesh(path); } catch (Exception) { return null; }
         if (m == null || m.TriangleCount == 0) return null;
         if (!m.IsClosed()) new MergeCoincidentEdges(m).Apply();      // (STL: a triangle soup)
         return new DMesh3(m, true);
@@ -307,6 +309,7 @@ static class PartitionRealData
             Result r;
             try { r = Copy(p); } catch (Exception e) { run["verdict"] = "exception"; run["why"] = "reading the result: " + e.GetType().Name; continue; }
             run["materials"] = r.Materials.Count; run["walls"] = r.Walls.Count; run["absorbed"] = p.AbsorbedCells.Count;
+            run["sides_of_4"] = SidesOfFour(r);
             string bad = Join(judge.Check(r), insideOut.All(p.InsideOutVolumes.ContainsKey) ? "" : "an input that is partly inside out is not named");
             if (p.InsideOutVolumes.Count > 0) run["inside_out"] = p.InsideOutVolumes.OrderBy(x => x.Key).Select(x => new[] { x.Key, x.Value.Hi / Math.Pow(judge.Diagonal, 3) }).ToArray();
             if (rule == PartitionMaterialRule.ExactOccupancyMask) {
@@ -336,6 +339,22 @@ static class PartitionRealData
             if (refused > 0) row["booleans_refused"] = refused;
         }
         static string Join(string a, string b) => a == "" ? b : b == "" ? a : a + "; " + b;
+    }
+
+    // the sides at which one material has more than two walls: there it touches itself. Whether the exact result does so too is not known here
+    static int SidesOfFour(Result r)
+    {
+        var walls = new Dictionary<(int, int, int), int>();
+        for (int t = 0; t < r.Back.Length; ++t)
+            for (int k = 0; k < 3; ++k) {
+                int a = r.Walls.T[3 * t + k], b = r.Walls.T[3 * t + (k + 1) % 3];
+                foreach (int m in new[] { r.Back[t], r.Front[t] }) {
+                    if (m == 0) continue;
+                    var key = (m, Math.Min(a, b), Math.Max(a, b));
+                    walls[key] = walls.GetValueOrDefault(key) + 1;
+                }
+            }
+        return walls.Count(x => x.Value > 2);
     }
 
     // ---- planted faults ----
@@ -468,6 +487,7 @@ static class PartitionRealData
             && Has(first, 1, 8) && Has(first, 2, 7) && Has(first, 3, 8));
         var last = Partition(known, PartitionMaterialRule.HighestIndexWins);
         Check("volumes 6.875, 8, 8 and 0.125", last.Compute() && last.RoundingClean && Has(last, 1, 6.875) && Has(last, 2, 8) && Has(last, 3, 8) && Has(last, 4, 0.125));
+        Check("no side with four walls of one material", SidesOfFour(Copy(first)) == 0 && SidesOfFour(Copy(last)) == 0);
         static bool Has(ExactMeshPartition p, int m, double v) => p.ExactMaterialVolumes.TryGetValue(m, out MaterialVolumeInterval i) && i.Lo <= v && v <= i.Hi && i.Hi - i.Lo < 1e-12;
 
         var ball = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8 }.Generate().MakeDMesh();
@@ -498,6 +518,7 @@ static class PartitionRealData
                 Result r = Copy(p);
                 int more = r.Materials[1].Count - r.Walls.Count;
                 Check("a contact along an edge, size " + h + ", " + k + ": right, and split " + pinch.Check(r), ok && more > 0 && pinch.Check(r) == "");
+                Check("  the side of the contact is counted", SidesOfFour(r) > 0);
                 if (k > 0) continue;
                 Result turnedBack = r.Copy();
                 Check("another diagonal beside it is found", Flip(turnedBack.Materials[1]) && pinch.Check(turnedBack) != "");

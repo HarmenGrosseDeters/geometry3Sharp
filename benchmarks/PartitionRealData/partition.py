@@ -1,12 +1,14 @@
-# Multi-material partitions of random Thingi10K solids (driver of Program.cs, #3982). Nothing of the data is part of the repository: the models are fetched
+# Multi-material partitions of random solids from Thingi10K, web models or a library of CAD parts (driver of Program.cs, #3982). Nothing of the data is part of the repository: the models are fetched
 # at run time into a directory outside it, and the rows hold ids, sizes, counts, verdicts and times only.
 #
-#   python3 partition.py plan <dir> <cases.jsonl> [--count N] [--first F] [--max-tris T] [--shard I --shards K]
+#   python3 partition.py plan <dir> <cases.jsonl> [--source thingi|web|cad] [--count N] [--first F] [--max-tris T] [--shard I --shards K]
 #           the scenes F to F + N - 1 of a SplitMix64 order (scene i does not depend on N), five kinds in turn, the shard I of K; no file is in two scenes
+#           web: the committed random list of Objaverse files (CC BY, CC0) in its order, without its last WEB_KEPT_OUT files, which are there to try the reader
+#           cad: one STL file of each family of parts in the FreeCAD parts library (CC BY 3.0) at a fixed commit
 #   python3 partition.py fetch <dir> <cases.jsonl>
 #   python3 partition.py run <cases.jsonl> <dir> <rows.jsonl> [--timeout S] [--plant]     one process per scene; rows also as "row| {json}"; resumes
 #   python3 partition.py summary <rows.jsonl | job.log>...
-import argparse, csv, json, os, re, subprocess, sys, time
+import argparse, collections, csv, hashlib, json, os, re, struct, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "WindingAgreementThingi"))      # (also under python3 -I)
 import thingi_winding as tw
@@ -16,6 +18,9 @@ SEED = 20261225
 KINDS = ("overlap", "touch", "nested", "parts", "pieces")
 FILES = {"overlap": 5, "touch": 4, "nested": 3, "parts": 4, "pieces": 3}      # more than a scene needs: some files are no solids
 PARTS = (2, 50)
+WEB_FILES = {"overlap": 20, "touch": 14, "nested": 7, "parts": 14, "pieces": 7}      # most web files are no solids
+WEB_KEPT_OUT = 60
+WEB_SEED = 100000      # (of the first web scene: another place and another rule than the Thingi10K scene of the same number)
 TOOL = os.path.join(HERE, "bin", "Release", "net10.0", "PartitionRealData.dll")
 
 def scenes(files, tris, parts, max_tris):
@@ -33,30 +38,143 @@ def scenes(files, tris, parts, max_tris):
         yield {"case": f"{i:04d}-{kind}", "kind": kind, "seed": i, "ids": ids}
         i += 1
 
-def plan(d, out, first, count, max_tris, shard, shards):
+CAD_URL, CAD_COMMIT = "https://github.com/FreeCAD/FreeCAD-library.git", "398e28462638aa1ce4d234d187b169a271d557bf"
+CAD_FILES = {"overlap": 4, "touch": 3, "nested": 2, "pieces": 2}      # (no "parts": an exported part is one solid)
+CAD_SEED = 200000
+# folders whose own note names another licence than CC BY, or none that is clear
+CAD_OTHER_LICENCE = ("Mechanical Parts/Fasteners/Bolt Clearance Hole Cylinders/", "Mechanical Parts/Mountings/Gantry_plate/", "Medical Parts/Surgical mask strap/", "Medical Parts/01 Biomedical/")
+
+def git(clone, *args):
+    return subprocess.run(["git", "-C", clone, *args], capture_output=True, check=True).stdout
+
+def cad_clone(d, url=CAD_URL, commit=CAD_COMMIT):
+    """the names of all files of the library; the content of a file is fetched when it is asked for"""
+    clone = os.path.join(d, "cad")
+    if not os.path.isdir(clone):
+        os.makedirs(clone)
+        git(clone, "init", "-q")
+        git(clone, "remote", "add", "origin", url)
+        git(clone, "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", commit)
+        git(clone, "update-ref", "HEAD", "FETCH_HEAD")
+    return clone
+
+def cad_id(path):
+    return hashlib.sha256(path.encode()).hexdigest()[:16]
+
+def cad_list(clone):
+    """one STL file of each family, in an order that only the names give. A family is a folder and a file name without their numbers: the sizes of one screw are one family"""
+    names = git(clone, "ls-tree", "-r", "-z", "--name-only", "HEAD").decode("utf-8", "replace").split("\0")
+    fam = collections.defaultdict(list)
+    for p in names:
+        if p.lower().endswith(".stl") and not p.startswith(CAD_OTHER_LICENCE):
+            folder, name = os.path.split(p)
+            fam[re.sub(r"[\d.,xX_ -]+", " ", folder.lower()).strip() + "|" + re.sub(r"[^a-z]+", " ", name[:-4].lower()).strip()].append(p)
+    order = lambda s: hashlib.sha256(f"{SEED}|{s}".encode()).hexdigest()
+    return [min(fam[k], key=order) for k in sorted(fam, key=order)]
+
+def cad_scenes(paths, max_tris):
+    kinds, pool, i = list(CAD_FILES), iter(paths), 0
+    while True:
+        kind = kinds[i % len(kinds)]
+        files = [cad_id(p) for _, p in zip(range(CAD_FILES[kind]), pool)]
+        if len(files) < CAD_FILES[kind]:
+            return
+        yield {"case": f"cad{i:04d}-{kind}", "kind": kind, "seed": CAD_SEED + i, "ids": files, "source": "cad", "max_tris": max_tris}
+        i += 1
+
+def stl_triangles(data):
+    if len(data) >= 84 and len(data) == 84 + 50 * struct.unpack_from("<I", data, 80)[0]:
+        return struct.unpack_from("<I", data, 80)[0]
+    return len(re.findall(rb"endfacet", data, re.I))
+
+def cad_fetch(d, cases, out):
+    """the size of a file is known only now: one that is too large (or empty) is taken out of its scene"""
+    clone = cad_clone(d)
+    path = {cad_id(p): p for p in cad_list(clone)}
+    os.makedirs(os.path.join(d, "meshes"), exist_ok=True)
+    left_out = 0
+    for c in cases:
+        for k in list(c["ids"]):
+            data = git(clone, "show", "HEAD:" + path[k])
+            if 0 < stl_triangles(data) <= c["max_tris"]:
+                with open(os.path.join(d, "meshes", k + ".stl"), "wb") as f:
+                    f.write(data)
+            else:
+                c["ids"].remove(k)
+                left_out += 1
+    with open(out, "w") as w:
+        w.writelines(json.dumps(c) + "\n" for c in cases)
+    print(sum(len(c["ids"]) for c in cases), "models fetched,", left_out, "left out for their size")
+
+def web():
+    """scanned_sets.py: the list, the paths and the download with a limit"""
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "RealDataModulesThingi"))
+    import scanned_sets
+    return scanned_sets
+
+def web_scenes(ids, tris, max_tris):
+    """as scenes(), from a list that is in random order already; all kinds take the next files of it, as the number of parts is not known before"""
+    pool, i = (k for k in ids[:len(ids) - WEB_KEPT_OUT] if 0 < tris[k] <= max_tris), 0
+    while True:
+        kind = KINDS[i % len(KINDS)]
+        files = [k for _, k in zip(range(WEB_FILES[kind]), pool)]
+        if len(files) < WEB_FILES[kind]:
+            return
+        yield {"case": f"web{i:04d}-{kind}", "kind": kind, "seed": WEB_SEED + i, "ids": files, "source": "web"}
+        i += 1
+
+def plan(d, out, first, count, max_tris, shard, shards, source="thingi"):
+    if source == "web":
+        meta, _ = web().web_list()
+        order = web_scenes(list(meta), {k: m["faceCount"] for k, m in meta.items()}, max_tris)
+    elif source == "cad":
+        order = cad_scenes(cad_list(cad_clone(d)), max_tris)
+    else:
+        order = thingi_scenes(d, max_tris)
+    cases = [c for i, c in zip(range(first + count), order) if i >= first]
+    if len(cases) < count:
+        sys.exit(f"the files are enough for {first + len(cases)} scenes only")
+    with open(out, "w") as w:
+        for c in cases[shard::shards]:
+            w.write(json.dumps(c) + "\n")
+    print(len(cases), "scenes,", len(cases[shard::shards]), "in this shard")
+
+def thingi_scenes(d, max_tris):
     files, meta = tp.file_list(d), os.path.join(d, "geometry_data.csv")
     tp.fetch_file(f"{tp.BASE}/resolve/main/metadata/geometry_data.csv", meta)
     with open(meta) as f:
         rows = list(csv.DictReader(f))
     tris = {r["file_id"]: int(r["num_faces"] or 0) for r in rows}
     parts = {r["file_id"]: int(r["num_connected_components"] or 1) for r in rows}
-    cases = [c for i, c in zip(range(first + count), scenes(files, tris, parts, max_tris)) if i >= first]
-    with open(out, "w") as w:
-        for c in cases[shard::shards]:
-            w.write(json.dumps(c) + "\n")
-    print(len(cases), "scenes,", len(cases[shard::shards]), "in this shard")
+    return scenes(files, tris, parts, max_tris)
 
 def fetch(d, cases):
-    files = tp.file_list(d)
-    ids = sorted({k for c in tw.load_cases(cases) for k in c["ids"]}, key=int)
+    cs = tw.load_cases(cases)
+    if any(c.get("source") == "cad" for c in cs):
+        return cad_fetch(d, cs, cases)
+    ids = sorted({k for c in cs for k in c["ids"]})
+    if any(c.get("source") == "web" for c in cs):
+        ss = web()
+        paths = ss.web_list()[1]
+        one = lambda k: ss.download(f"{ss.HF}/{paths[k]}", os.path.join(d, "meshes", k + ".glb"))
+    else:
+        files = tp.file_list(d)
+        one = lambda k: tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", os.path.join(d, "meshes", os.path.basename(files[k])))
     with tp.ThreadPoolExecutor(4) as ex:
-        list(ex.map(lambda k: tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", os.path.join(d, "meshes", os.path.basename(files[k]))), ids))
+        list(ex.map(one, ids))
     print(len(ids), "models fetched")
 
 def what_failed(p):
     """the kind of the exception and the exit code: the text can hold local paths"""
     m = re.search(r"\b[A-Za-z.]*(?:Exception|Error)\b|[Ss]tack overflow|[Oo]ut of memory", p.stderr or "")
     return f"{m.group(0) if m else 'no exception text'}, exit code {p.returncode}"
+
+def files_taken(out):
+    """the files of the scene, known before its partitions run; also of a scene without an answer"""
+    if isinstance(out, bytes):
+        out = out.decode(errors="replace")
+    s = [json.loads(l[6:]) for l in (out or "").splitlines() if re.fullmatch(r"files \[[0-9,]*\]", l)]
+    return s[-1] if s else []
 
 def last_stage(out):
     """where a scene stopped; the judge itself can be what is slow"""
@@ -71,9 +189,9 @@ def measure(c, d, timeout, tool, plant):
         p = subprocess.run(["dotnet", tool, "scene", c["kind"], str(c["seed"]), str(timeout // 2)] + (["plant"] if plant else []) + [tw.mesh_path(d, k) for k in c["ids"]],
                            capture_output=True, text=True, errors="replace", timeout=timeout)
         got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
-        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout)}
+        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout), "files_used": files_taken(p.stdout)}
     except subprocess.TimeoutExpired as e:
-        r = {"verdict": "timeout", "error": last_stage(e.stdout)}
+        r = {"verdict": "timeout", "error": last_stage(e.stdout), "files_used": files_taken(e.stdout)}
     r["ids"] = [c["ids"][i] for i in r.pop("files_used", [])] or c["ids"]
     r.update({"case": c["case"], "kind": c["kind"], "wall_s": round(time.time() - t, 1)})
     return r
@@ -101,7 +219,9 @@ def summary(paths):
     rows = list({r["case"]: r for r in tw.load_rows(paths) if "case" in r}.values())
     ok = [r for r in rows if r["verdict"] == "ok"]
     usable, words = [r for r in ok if r["usable"]], ("right", "wrong", "marked", "refused", "timeout", "exception", "accepted")
-    print(f"## Partitions of {len(rows)} scenes from random Thingi10K files\n")
+    names = {"web": "web models (Objaverse)", "cad": "CAD parts (FreeCAD parts library)"}
+    sets = " and ".join(sorted({names.get(r["case"][:3], "Thingi10K files") for r in rows}))
+    print(f"## Partitions of {len(rows)} scenes from random {sets or 'files'}\n")
     print(f"Without a scene (no usable files): {sum(r['verdict'] == 'no scene' for r in rows)}. No answer at all: {sum(r['verdict'] in ('timeout', 'process failed') for r in rows)}. "
           f"Files that are no solid: {sum(r.get('no_solid', 0) for r in rows)}, accepted all the same: {sum(r.get('no_solid_accepted', 0) for r in rows)}, exception or no answer in 30 s: {sum(r.get('no_solid_failed', 0) for r in rows)}.\n")
     print("A scene counts as the worse of its two rules. Accepted: a result for inputs that are no solids.\n\n| scenes | number | " + " | ".join(words) + " |\n|---|---|" + "---|" * len(words))
@@ -134,6 +254,8 @@ def summary(paths):
         look = [(r, x) for r, x in runs if x["verdict"] == "right" and x.get("volume_off", 0) > 1e-9]
         print(f"Right, but a mesh volume is more than 1e-9 diagonals times its area off the exact one (to be looked at): " + (", ".join(f"{r['case']} {x['rule']} {x['volume_off']:.0e}" for r, x in look) or "none"))
         print(f"Lines without a usable direction: {sum(r.get('lines_lost', 0) for r in usable)} of {sum(r.get('lines', 0) + r.get('lines_lost', 0) for r in usable)}. Scenes where no two inputs meet: {sum(r.get('pairs_first_two' if r['kind'] == 'touch' else 'pairs_between') == 0 for r in usable)}.")
+    touch = [(r, x) for r, x in runs if x.get("sides_of_4")]
+    print(f"Results with a side at which one material has four walls or more (a contact with itself; #4397: the exact result must have it too): {len(touch)}" + "".join(f", {r['case']} {x['rule']} {x['sides_of_4']}" for r, x in touch[:40]))
     missed = [(r["case"], x["planted_missed"]) for r in ok for x in r["runs"] if x.get("planted_missed")]
     planted = sum("planted_missed" in x for r in ok for x in r["runs"])
     if planted:
@@ -149,7 +271,7 @@ def summary(paths):
 
 def main():
     ap = argparse.ArgumentParser(); sp = ap.add_subparsers(dest="cmd", required=True)
-    p = sp.add_parser("plan"); p.add_argument("dir"); p.add_argument("out")
+    p = sp.add_parser("plan"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--source", choices=("thingi", "web", "cad"), default="thingi")
     for name, default in (("count", 5), ("first", 0), ("max-tris", 100000), ("shard", 0), ("shards", 1)):
         p.add_argument("--" + name, type=int, default=default)
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
@@ -163,7 +285,7 @@ def main():
         if not 0 <= a.shard < a.shards or a.first < 0 or a.count < 1:
             sys.exit("shard must be in [0, shards), first at least 0, count at least 1")
         os.makedirs(a.dir, exist_ok=True)
-        plan(a.dir, a.out, a.first, a.count, a.max_tris, a.shard, a.shards)
+        plan(a.dir, a.out, a.first, a.count, a.max_tris, a.shard, a.shards, a.source)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool, a.plant)
     else: summary(a.paths)
