@@ -135,6 +135,8 @@ namespace geometry3Sharp.Tests
             yield return ("A turned, stored as loose triangles", Loose(Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
             // (the two boxes of the first input have an edge in common, so that edge has four triangles)
             yield return ("A and a smaller turned box at its edge, stored as loose triangles", Join(Loose(A), Loose(Turned(Box(4, 4, 0, 6, 6, 4)))), B, new[] { 128.0, 16, 64 }, "UID");
+            // (a whole face in common: two parts by their own vertices)
+            yield return ("A and a turned box on its top", Join(A, Turned(Box(0, 0, 4, 4, 4, 6))), B, new[] { 144.0, 16, 80 }, "UID");
             yield return ("A turned, stored twice as loose triangles", Join(Loose(Turned(A)), Loose(Turned(A))), B, new[] { 120.0, 8, 56 }, "UID");
             yield return ("wall of a hollow", Join(A, hollow), B, new[] { 119.0, 8, 55 }, "");
             yield return ("body in a hollow", Join(A, hollow, inHollow), B, new[] { 119 + body, 8, 55 + body }, "");
@@ -347,21 +349,52 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Status.InsideOutInput, within.Status);
         }
 
-        // A turned crumb that hangs on the surface by an edge (two real models have one of 4 or 6 triangles) is not worth a refusal; one that stands alone is, and a larger one too
+        // A turned crumb that hangs on the surface by an edge (two real models have one of 4 or 6 triangles) is not worth a refusal. One that stands alone is, and so is one that hangs on such a
+        // crumb only, and one that is larger or longer, though it is less than a millionth of the volume
         [Fact]
         public void ATurnedCrumbThatHangsOnTheSurface_IsNotRefused()
         {
-            DMesh3 A = Box(0, 0, 0, 4, 4, 4), B = Box(2, 2, 2, 3, 3, 6);
-            foreach (var (size, away, refused) in new[] { (5e-3, 0.0, false), (5e-3, 1.0, true), (5e-2, 0.0, true) }) {
-                // (on the edge from (4, 4, 0) to (4, 4, 4))
-                double x = 4 + away;
-                DMesh3 crumb = Turned(Tetrahedron(new Vector3d(x, 4, 0), new Vector3d(x + size, 4, 2), new Vector3d(x, 4, 4), new Vector3d(x, 4 + size, 2)));
-                foreach (DMesh3 a in new[] { Join(A, crumb), Loose(Join(A, crumb)) }) {
+            // (A: a cube and a smaller box whose edges are short enough for a crumb; all coordinates in 1/8, so that common edges are equal by position)
+            DMesh3 cube = Box(0, 0, 0, 100, 100, 100), small = Box(101, 0, 0, 101.25, 0.25, 0.25), unit = Box(101, 0, 0, 102, 1, 1), B = Box(98, 98, 98, 120, 120, 120);
+            Func<double, DMesh3> crumb = x => Turned(Tetrahedron(new Vector3d(x, 0.25, 0), new Vector3d(x + 0.125, 0.25, 0.125), new Vector3d(x, 0.25, 0.25), new Vector3d(x, 0.375, 0.125)));
+            // (its first edge is the one of the crumb at 101.25 that is farthest from the box)
+            DMesh3 besideIt = Turned(Tetrahedron(new Vector3d(101.375, 0.25, 0.125), new Vector3d(101.25, 0.375, 0.125), new Vector3d(101.375, 0.375, 0.25), new Vector3d(101.375, 0.375, 0)));
+            foreach (var (name, parts, refused) in new[] {
+                ("on an edge", new[] { cube, small, crumb(101.25) }, false),
+                ("alone", new[] { cube, small, crumb(103) }, true),
+                ("on an edge, and another on this one", new[] { cube, small, crumb(101.25), besideIt }, false),
+                ("the same in the other order", new[] { cube, small, besideIt, crumb(101.25) }, false),
+                ("two on each other", new[] { cube, crumb(101.25), besideIt }, true),
+                ("a hundredth of the length", new[] { cube, unit, Turned(Box(102, 0, 1, 103, 1, 1.875)) }, true),
+                ("long, but thin", new[] { cube, Turned(Tetrahedron(new Vector3d(100, 100, 0), new Vector3d(100.1, 100, 50), new Vector3d(100, 100, 100), new Vector3d(100, 100.1, 50))) }, true),
+                ("short, but a fiftieth of the volume", new[] { Box(0, 0, 0, 0.25, 0.25, 0.25), small, crumb(101.25) }, true),
+                ("short, but a ten-thousandth of the volume", new[] { Box(0, 0, 0, 2, 2, 2), small, crumb(101.25) }, true),
+                ("a crumb beside a box as small", new[] { small, crumb(101.25) }, true) })
+                foreach (DMesh3 a in new[] { Join(parts), Loose(Join(parts)) }) {
                     var op = new ExactMeshBoolean(a, B, Ops.Union);
-                    Assert.True(op.Compute() != refused, "size " + size + ", away " + away + ": " + op.Error);
+                    Assert.True(op.Compute() != refused, name + ": " + op.Error);
                     Assert.Equal(refused ? Status.InsideOutInput : Status.Success, op.Status);
                 }
+            // (and standing on the whole top of the other)
+            var onTop = new ExactMeshBoolean(Join(cube, unit, Turned(Box(101, 0, 1, 102, 1, 1.875))), B, Ops.Union);
+            Assert.False(onTop.Compute());
+            Assert.Equal(Status.InsideOutInput, onTop.Status);
+        }
+
+        // The crumbs are found in one pass over the mesh
+        [Fact]
+        public void ManyTurnedCrumbs_AreFoundInOnePass()
+        {
+            DMesh3 A = Box(0, 0, 0, 100, 100, 100);
+            const int n = 400;
+            for (int i = 0; i < n; ++i) {
+                double y = 0.25 * i;
+                MeshEditor.Append(A, Box(101, y, 0, 101.125, y + 0.125, 0.125));
+                MeshEditor.Append(A, Turned(Box(101, y, 0.125, 101.125, y + 0.125, 0.25)));
             }
+            var op = new ExactMeshBoolean(A, Box(98, 98, 98, 120, 120, 120), Ops.Union);
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(3 * A.TriangleCount, op.CrumbEdgesAsked);
         }
 
         [Fact]
@@ -372,6 +405,11 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Compute());
             for (int m = 0; m < 3; ++m)
                 Assert.Contains("input mesh " + m + " is stored inside out (a closed part of it encloses", op.Error);
+            // (on the faces of a right box in the same place: there the other two are negative behind the face only)
+            DMesh3 box = Box(0, 0, 0, 4, 4, 4);
+            op = new ExactMeshBoolean(new[] { box, Turned(box), Turned(box) }, Ops.Intersection);
+            Assert.False(op.Compute());
+            Assert.StartsWith("input mesh 1 is stored inside out (a closed part of it encloses a negative volume); input mesh 2 is stored inside out (", op.Error);
         }
 
         [Fact]

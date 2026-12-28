@@ -195,20 +195,19 @@ namespace g3
             solid = 0;
             e.ThinParts = 0;
             e.ThinVolume = 0;
-            foreach (List<int> part in closed)
-                solid += scaled_volume_and_area(mesh, part).x;
-            int[] welded = null;
+            var size = new Vector2d[closed.Count];
+            for (int i = 0; i < closed.Count; ++i) {
+                size[i] = scaled_volume_and_area(mesh, closed[i]);
+                solid += size[i].x;
+            }
+            leave_out_crumbs(mesh, m, closed, turned, size, solid);
             for (int i = 0; i < closed.Count; ++i) {
                 if (turned[i] == false || changes_by_part(mesh, m, closed[i], triangleOf) == false)
                     continue;
-                Vector2d size = scaled_volume_and_area(mesh, closed[i]);
-                // (a crumb of a few triangles that hangs on the surface by an edge, as files from scanners and modellers have them, is no solid that anyone would miss)
-                if (size.x <= 1e-6 * solid && hangs_on_another(mesh, closed[i], welded ?? (welded = weld_vertices(mesh))))
-                    continue;
                 ++count;
-                if (is_thin(size.x, size.y)) {
+                if (is_thin(size[i].x, size[i].y)) {
                     e.ThinParts++;
-                    e.ThinVolume += size.x;
+                    e.ThinVolume += size[i].x;
                 }
             }
             // (thin parts, as thin as the rounding may move the surface: together small beside the solids of the input, they are no loss to speak of)
@@ -239,26 +238,72 @@ namespace g3
             return (places == null || places.Count > 0) && is_inside_out(mesh, m, part, triangleOf) && (places == null || encloses_one(mesh, part, places));
         }
 
-        // has the part an edge, by position, in common with a triangle that is not of it
-        static bool hangs_on_another(DMesh3 mesh, List<int> part, int[] welded)
+        // the edges looked up for the crumbs, for tests: one pass over the mesh, however many crumbs there are
+        internal long CrumbEdgesAsked;
+
+        // A crumb of a few triangles that hangs on the surface by an edge, as files from scanners and modellers have them, is no solid that anyone would miss: turned is reset for the parts
+        // below a millionth of the volume and a 256th of the length of the input that have an edge, by position, in common with a triangle that is of none of these parts, or with such a crumb
+        [MethodImpl(JitHints.Optimize)]
+        void leave_out_crumbs(DMesh3 mesh, int m, List<List<int>> closed, bool[] turned, Vector2d[] size, double solid)
         {
-            var own = new bool[mesh.MaxTriangleID];
-            var edges = new HashSet<long>(EdgeKeyComparer.Instance);
-            foreach (int t in part) {
-                own[t] = true;
-                Index3i f = mesh.GetTriangle(t);
-                for (int j = 0; j < 3; ++j)
-                    edges.Add(ExactMeshArrangement.EdgeKey(welded[f[j]], welded[f[(j + 1) % 3]]));
+            double scale = insideOutEffect.Scale, length = input_bounds(m).Diagonal.Length * scale / 256;
+            CrumbEdgesAsked = 0;
+            List<int> small = null;
+            for (int i = 0; i < closed.Count; ++i) {
+                if (turned[i] == false || size[i].x > 1e-6 * solid)
+                    continue;
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in closed[i]) {
+                    Index3i f = mesh.GetTriangle(t);
+                    for (int j = 0; j < 3; ++j)
+                        box.Contain(mesh.GetVertex(f[j]) * scale);
+                }
+                if (box.Diagonal.Length <= length)
+                    (small ?? (small = new List<int>())).Add(i);
             }
+            if (small == null)
+                return;
+            int[] welded = weld_vertices(mesh);
+            var own = new bool[mesh.MaxTriangleID];
+            // (the crumbs that share an edge are one group, by the first crumb with that edge)
+            int[] group = ExactMeshEdgeGroups.NewForest(small.Count);
+            var hangs = new bool[small.Count];
+            var at = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            for (int k = 0; k < small.Count; ++k)
+                foreach (int t in closed[small[k]]) {
+                    own[t] = true;
+                    Index3i f = mesh.GetTriangle(t);
+                    for (int j = 0; j < 3; ++j) {
+                        int a = welded[f[j]], b = welded[f[(j + 1) % 3]], other;
+                        if (a == b)
+                            continue;
+                        ++CrumbEdgesAsked;
+                        long key = ExactMeshArrangement.EdgeKey(a, b);
+                        if (at.TryGetValue(key, out other))
+                            group[find_root(group, k)] = find_root(group, other);
+                        else
+                            at[key] = k;
+                    }
+                }
             for (int t = 0; t < own.Length; ++t) {
                 if (own[t] || mesh.IsTriangle(t) == false)
                     continue;
                 Index3i f = mesh.GetTriangle(t);
-                for (int j = 0; j < 3; ++j)
-                    if (welded[f[j]] != welded[f[(j + 1) % 3]] && edges.Contains(ExactMeshArrangement.EdgeKey(welded[f[j]], welded[f[(j + 1) % 3]])))
-                        return true;
+                for (int j = 0; j < 3; ++j) {
+                    int a = welded[f[j]], b = welded[f[(j + 1) % 3]], crumb;
+                    if (a == b)
+                        continue;
+                    ++CrumbEdgesAsked;
+                    if (at.TryGetValue(ExactMeshArrangement.EdgeKey(a, b), out crumb))
+                        hangs[crumb] = true;
+                }
             }
-            return false;
+            for (int k = 0; k < small.Count; ++k)
+                if (hangs[k])
+                    hangs[find_root(group, k)] = true;
+            for (int k = 0; k < small.Count; ++k)
+                if (hangs[find_root(group, k)])
+                    turned[small[k]] = false;
         }
 
         bool is_thin(double volume, double area)
