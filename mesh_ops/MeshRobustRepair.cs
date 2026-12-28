@@ -791,7 +791,7 @@ namespace gs
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
-        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "flat_parts" (parts of which only a flat remnant was left, repaired by themselves), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
@@ -1645,10 +1645,28 @@ namespace gs
                 ok = CancelF() == false;
                 end_phase("hollows");
             }
+            DMesh3 beforeParts = Mesh;
             if (ok && completing != null) {
-                if (parts != null)
-                    put_back_lost_parts(parts, partsInput, partKind);
+                if (parts != null && put_back_lost_parts(parts, partsInput, partKind) && NoFlatPartsReplaced == false)
+                    replace_flat_parts(parts, partsInput, true);
                 ok = CancelF() == false && (farPartInput == null || final_lost_part(farPartInput, Mesh) == false);
+            }
+            // (#4386) a small part of which the stages left only a flat remnant is there for the check below, which asks only for a triangle near it
+            if (ok && completing == null && parts != null && NoFlatPartsReplaced == false) {
+                replace_flat_parts(parts, partsInput, false);
+                ok = CancelF() == false;
+                end_phase("flat_parts");
+            }
+            // (the counts above are those of the mesh without these parts. A body that is back with its part must not stay marked as lost: with RepairLostSurface such a mark starts attempts whose result can be worse)
+            if (ok && Mesh != beforeParts) {
+                hollowCounts = null;
+                if (BodiesLost > 0) {
+                    Mesh = MeshRobustRepairLostBodies.PutBack(oriented_copy(givenWelded ?? partsInput), Mesh, CancelF, out int back, out int missing) ?? Mesh;
+                    BodiesPutBack += back;
+                    BodiesLost = missing;
+                    ok = CancelF() == false;
+                    end_phase("bodies");
+                }
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             // (the wall of a gap at rounding level is no lost part: such a gap is counted, not refused. The reading does not have it where the weld has joined its two sides)
