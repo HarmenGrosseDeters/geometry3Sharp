@@ -147,6 +147,40 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Without Removed the exact way computes the half on the other side as a check where nothing is kept. The thin rest on the kept side, which the rounding
+        // can spoil, says nothing about the input: this cut would be refused with it.
+        [Fact]
+        public void ExactWay_NothingKept_AndRemovedNotAsked()
+        {
+            var at = new Vector3d(350000, 5650000, 100);
+            DMesh3 solid = new Sphere3Generator_NormalizedCube { Radius = 40, EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh();
+            var box = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-8, -8, -60), new Vector3d(12, 12, 60))), NoSharedVertices = false };
+            MeshEditor.Append(solid, box.Generate().MakeDMesh());
+            MeshTransforms.Translate(solid, at);
+            var normal = new Vector3d(-0.5410596926528644, -0.83798017594963, -0.07101854477398918);
+            Vector3d lowest = solid.Vertices().OrderBy(v => (v - at).Dot(normal)).First();
+            foreach (bool removed in new[] { false, true }) {
+                var cut = new SolidPlaneCut(solid, lowest + 1e-12 * solid.CachedBounds.DiagonalLength * normal, normal) { SkipFastPath = true, ComputeRemoved = removed };
+                Assert.True(cut.Compute(), cut.Error);
+                Assert.True(cut.IsExact);
+                Assert.Equal(0, cut.Kept.TriangleCount);
+            }
+        }
+
+        // the box of the half-space reaches 4 diagonals below its top: for a plane further away the top stays near the solid
+        [Fact]
+        public void ExactWay_APlaneFarOutside_CutsNothingOff()
+        {
+            DMesh3 solid = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4))), NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshEditor.Append(solid, new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(1, 1, 2), new Vector3d(3, 3, 6))), NoSharedVertices = false }.Generate().MakeDMesh());
+            double d = solid.CachedBounds.DiagonalLength;
+            var cut = new SolidPlaneCut(solid, new Vector3d(2, 2, 3 + 3.9 * d), Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.True(cut.IsExact);
+            Assert.Equal(0, cut.Removed.TriangleCount);
+            Assert.Equal(64 + 2 * 2 * 2, MeshMeasurements.VolumeArea(cut.Kept, cut.Kept.TriangleIndices(), cut.Kept.GetVertex).x, 9);
+        }
+
         [Fact]
         public void CutFacesHaveTheirGroupOnBothSides()
         {
