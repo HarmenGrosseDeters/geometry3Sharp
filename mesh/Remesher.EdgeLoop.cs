@@ -135,8 +135,6 @@ namespace g3 {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
                 } else if (KeepNarrowGaps) {
-                    // either end may go. Where both collapses are allowed, the end stays whose edges come out shorter. (With one fixed end to stay, a short edge
-                    // would be left wherever that collapse is refused, although the other one is allowed)
                     if (FixedEnd) {     // RUN BRANCH ONLY: as before
                         vNewPos = vB;
                         nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
@@ -148,12 +146,19 @@ namespace g3 {
                         }
                         goto end_chosen;
                     }
+                    // either end may go. Where both collapses are allowed, the end stays whose edges come out shorter. (With one fixed end to stay, a short edge
+                    // would be left wherever that collapse is refused, although the other one is allowed.) By a clear margin: in an even mesh both are often equal,
+                    // and the last digits would choose
                     bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
                     if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
-                    bool keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < longest_edge_after(a, b, ref vB));
+                    bool keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
                     if (GapRulesAtBends) {
-                        // a vertex on a knife edge stays: the one beside it goes instead
+                        // a corner stays before a crease, a crease before the faces beside it, and a vertex on a knife edge before the one beside it. (The turn of
+                        // the triangles does not see it all: a tall triangle turns little when its short side moves off the crease)
+                        int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
+                        if (creasesA != creasesB)
+                            keepA = creasesA > creasesB;
                         bool knifeA = on_knife_edge(mesh, a);
                         if (knifeA != on_knife_edge(mesh, b))
                             keepA = knifeA;
