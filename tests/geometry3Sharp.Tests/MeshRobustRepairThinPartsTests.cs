@@ -212,5 +212,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(iou, repair.RepairVolumeIoU);
             Assert.Same(rounding, repair.ExactResolveRounding);
         }
+
+        // nothing thin was changed: the result comes from the repaired mesh, as before
+        [Fact]
+        public void WithoutAThinPart_TheInputIsNotResolved()
+        {
+            DMesh3 m = Box(Vector3d.Zero, new Vector3d(0.9, 0.8, 0.5), 3);
+            MeshEditor.Append(m, Box(new Vector3d(-0.2, 0.1, 0.02), new Vector3d(0.15, 0.18, 0.1), 2));
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply());
+            Assert.True(repair.UsedExactResolve);
+            Assert.False(repair.UsedInput);
+        }
     }
 }
