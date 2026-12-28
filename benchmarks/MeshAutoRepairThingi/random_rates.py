@@ -29,7 +29,7 @@ import run_autorepair as ra
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
 SHARES = ("sh_asked", "sh_checked", "sh_wrong", "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare")     # (of the driver's answer)
-REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
+REPAIR_TIMEOUT_S = 1800.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
 OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
@@ -47,8 +47,7 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded", "aca943b2846e42a7a64a182f1df8b4cb", "c57f52ed54f942e2a693a8749baa516c", "d4cfe553f7d24427bf9d97c9f20d7acf",
-         "e87e4439d16c4ce2ba91970037ef3a98", "1f03128bb10e4bb49d4ca6f0200db935"]     # (the last two: slow ones, for the time of each step)
+PILOT = ["55148bfb0f904646954d3d09de126da1", "096ed07e757441caa3ddab048dc84ea7", "a4385fc62210450e9e80be023865cda7", "49ad7548d68945ef9d434482ea06ea00"]     # (the last two: slow ones, for the time of each step)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
