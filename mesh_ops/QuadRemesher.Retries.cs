@@ -201,11 +201,15 @@ namespace gs
         /// </summary>
         bool TryRemeshedRun(DMesh3 caller)
         {
+            if (Cancellation.IsCancellationRequested) return false;
+            progressReporter?.BeginStage("retry_remesh", 0);
+            if (Cancellation.IsCancellationRequested) return false;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             RemeshedCopyAngleProbe?.Invoke(RemeshedCopyFeatureAngle);
             bool shares = SharesCopyRuns, withPlain = RemeshedCopyKeepsWalls;
             // (the copy that keeps thin walls first; if its run is not taken, the plain copy, so that no input loses the result it has without the option)
             for (int walls = RemeshedCopyKeepsWalls ? 1 : 0; walls >= 0; --walls) {
+                if (Cancellation.IsCancellationRequested) return false;
                 double secondsBefore = sw.Elapsed.TotalSeconds;     // (a run that was not taken)
                 Task<QuadRemesher> made = null;
                 bool found = shares && shared.CopyRuns[walls].TryGetValue(sharedScale, out made);
@@ -213,6 +217,7 @@ namespace gs
                 QuadRemesher second = found ? made.GetAwaiter().GetResult() : CopyRun(caller, walls == 1);
                 if (shares && walls == 0 && withPlain) shared.CopyRuns[0][sharedScale] = found ? made : Task.FromResult(second);     // (the run without RemeshedCopyKeepsWalls needs it again)
                 else if (found) shared.CopyRuns[walls].Remove(sharedScale);
+                if (Cancellation.IsCancellationRequested) return false;
                 if (second == null) continue;
                 Adopt(second, caller, secondsBefore + second.copySeconds);
                 second.ClearSeconds();
@@ -229,13 +234,16 @@ namespace gs
         // the run of TryRemeshedRun on one of the two copies; null if it is not taken. Changes nothing of this instance
         QuadRemesher CopyRun(DMesh3 caller, bool keepWalls)
         {
+            if (Cancellation.IsCancellationRequested) return null;
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, RemeshedCopyFeatureAngle, keepWalls, Parallel, ahead);
+            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength, RemeshedCopyFeatureAngle, keepWalls, Parallel, ahead, Cancellation);
             double seconds = sw.Elapsed.TotalSeconds;
             if (RemeshedCopyProbe != null) copy = RemeshedCopyProbe(copy, keepWalls);
             if (copy == null) return null;
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
+            second.Progress = null;
+            second.progressReporter = null;
             second.RemeshRetry = false;
             second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
             second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
@@ -254,6 +262,7 @@ namespace gs
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
             bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, align = AlignCreases, ladder = RetryAlignCreases; double angleDeg = CreaseAngleDegrees; bool walls = RemeshedCopyKeepsWalls; double factor = sharedScale; CancellationToken own = ahead;
+            IProgress<OperationProgress> ownProgress = Progress; CancellationToken ownCancel = Cancellation; StageProgressReporter ownReporter = progressReporter;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
@@ -263,6 +272,7 @@ namespace gs
             RetryAdaptedEdge = adapted;
             AlignCreases = align; RetryAlignCreases = ladder; CreaseAngleDegrees = angleDeg;
             RemeshedCopyKeepsWalls = walls; sharedScale = factor; ahead = own;
+            Progress = ownProgress; Cancellation = ownCancel; progressReporter = ownReporter;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
         }
@@ -274,9 +284,15 @@ namespace gs
         /// </summary>
         bool TryAdaptedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
+            if (Cancellation.IsCancellationRequested) return false;
+            progressReporter?.BeginStage("retry_adapted", 0);
+            if (Cancellation.IsCancellationRequested) return false;
             double edge = AdaptedEdge(caller);
+            if (Cancellation.IsCancellationRequested) return false;
             if (!(edge > 0) || !(edge <= 0.97 * TargetEdgeLength)) return false;
             var second = (QuadRemesher)MemberwiseClone();
+            second.Progress = null;
+            second.progressReporter = null;
             second.TargetEdgeLength = edge;
             second.sharedScale = double.NaN;
             second.RetryAdaptedEdge = false;     // (no further level)
@@ -292,10 +308,15 @@ namespace gs
         /// <summary> The runs of RetryAlignCreases (see there); false (nothing of this instance changes) if no rung closes </summary>
         bool TryAlignCreasesLadder(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
-            if (AlignCreasesLadder == null) return false;
+            if (AlignCreasesLadder == null || Cancellation.IsCancellationRequested) return false;
+            progressReporter?.BeginStage("retry_creases", 0);
+            if (Cancellation.IsCancellationRequested) return false;
             foreach (double angle in AlignCreasesLadder) {
+                if (Cancellation.IsCancellationRequested) return false;
                 if (!(angle > 0) || double.IsInfinity(angle)) continue;
                 var second = (QuadRemesher)MemberwiseClone();
+                second.Progress = null;
+                second.progressReporter = null;
                 second.AlignCreases = true;
                 second.sharedScale = double.NaN;
                 second.CreaseAngleDegrees = angle;
@@ -362,8 +383,14 @@ namespace gs
         /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic and component count is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
         bool TryFinerRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
+            if (Cancellation.IsCancellationRequested) return false;
+            progressReporter?.BeginStage("retry_finer", 0);
+            if (Cancellation.IsCancellationRequested) return false;
             foreach (double scale in new[] { 0.85, 0.7 }) {
+                if (Cancellation.IsCancellationRequested) return false;
                 var second = (QuadRemesher)MemberwiseClone();
+                second.Progress = null;
+                second.progressReporter = null;
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
                 second.sharedScale = double.NaN;
@@ -514,7 +541,7 @@ namespace gs
         /// remeshed copy is not closed. Deterministic (parallel: smoothing and projection on several threads, which gives the same bits); the same at every 2^k scale up to the scaling, as Compute() runs on the
         /// normalized copy of the mesh. keepWalls: with Remesher.SeparateSweeps and KeepNarrowGaps, which keep walls thinner than maxEdge better.
         /// </summary>
-        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false, bool parallel = false, CancellationToken cancel = default(CancellationToken))
+        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1, bool keepWalls = false, bool parallel = false, CancellationToken cancel = default(CancellationToken), CancellationToken userCancel = default(CancellationToken))
         {
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
@@ -522,11 +549,14 @@ namespace gs
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
             var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, GapRulesAtBends = false /* (as measured, #2229) */, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+            if (cancel.CanBeCanceled || userCancel.CanBeCanceled)
+                rem.Progress = new ProgressCancel(() => cancel.IsCancellationRequested || userCancel.IsCancellationRequested);
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);
             for (int k = 0; k < 20; ++k) {
                 cancel.ThrowIfCancellationRequested();
+                userCancel.ThrowIfCancellationRequested();
                 rem.BasicRemeshPass();
             }
             var result = new DMesh3(work, true);
