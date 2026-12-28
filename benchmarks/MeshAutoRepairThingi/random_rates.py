@@ -28,7 +28,7 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare")     # (of the driver's answer)
+SHARES = ("sh_asked", "sh_checked", "sh_wrong", "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
 OLD_SHA = "17862d490ead5e94a75c58d562a0041444b33b94"
@@ -300,7 +300,7 @@ def run(cases, out, data, modes):
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
             kind = group(damage)
             damage["group"] = kind
-            if kind in ("large_hole", "turned") and c["id"] not in PILOT:      # (run branch: only light damage is repaired)
+            if False:      # (run branch: only light damage is repaired)
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
                 continue
             # (the first of two repairs may find the machine colder)

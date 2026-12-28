@@ -427,6 +427,11 @@ static class Program
                 foreach (string name in Shares)
                     shares.Add((name, get(name) is double d ? FmtDouble(d) : "null"));
                 reason = Sanitize(robust.ResultReason);
+                var shadowOf = typeof(MeshRobustRepair).Assembly.GetType("gs.SolidBooleanPipeline+ResultCheck+WindingNumber");
+                Func<string, object> count = name => shadowOf.GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+                shares.Add(("sh_asked", count("ShadowAsked").ToString()));
+                shares.Add(("sh_checked", count("ShadowChecked").ToString()));
+                shares.Add(("sh_wrong", count("ShadowWrong").ToString()));
                 phases = string.Join(", ", robust.PhaseMilliseconds.Where(p => p.Value >= 500).OrderByDescending(p => p.Value).Select(p => p.Key + " " + (p.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)));
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();

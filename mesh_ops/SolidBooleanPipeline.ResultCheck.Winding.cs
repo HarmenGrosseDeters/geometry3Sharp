@@ -106,7 +106,7 @@ namespace gs
                     if (tree == null)
                         return SideOf(0, low, high);
                     // (the rounding of a sum of up to millions of terms is far below 1e-9)
-                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _, true))
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _, true) && shadow(true, p, x => SideOf(x, low, high) == SideOf(w, low, high)))
                         return SideOf(w, low, high);
                     // (once, as At: the certified boundary sum of ExactWindingCache.EvaluateAbove would need two questions, and saved nothing where many edges are open)
                     if (tree.GetExactWindingCache().UseDirectSum)
@@ -119,11 +119,23 @@ namespace gs
                 {
                     if (tree == null)
                         return false;
-                    if (Fast && TryFast(p, (v, b) => Math.Abs(Math.Abs(v) - t) > b + 1e-9, out double w, out _, true))
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(Math.Abs(v) - t) > b + 1e-9, out double w, out _, true) && shadow(true, p, x => (Math.Abs(x) >= t) == (Math.Abs(w) >= t)))
                         return Math.Abs(w) >= t;
                     if (tree.GetExactWindingCache().UseDirectSum)
                         ++FullSumsOfSide;
                     return Math.Abs(Exact(p)) >= t;
+                }
+
+                // (run branch: every 8th answer of the fast sum against the full one)
+                internal static long ShadowAsked, ShadowChecked, ShadowWrong;
+                bool shadow(bool ofFast, Vector3d p, Func<double, bool> same)
+                {
+                    if (ofFast && (System.Threading.Interlocked.Increment(ref ShadowAsked) & 7) == 0) {
+                        System.Threading.Interlocked.Increment(ref ShadowChecked);
+                        if (same(Exact(p)) == false)
+                            System.Threading.Interlocked.Increment(ref ShadowWrong);
+                    }
+                    return ofFast;
                 }
 
                 // test hook: how often Side() took a term for every triangle on this thread
