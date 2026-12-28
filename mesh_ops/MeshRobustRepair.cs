@@ -1645,6 +1645,7 @@ namespace gs
                 ok = CancelF() == false;
                 end_phase("hollows");
             }
+            DMesh3 beforeParts = Mesh;
             if (ok && completing != null) {
                 if (parts != null && put_back_lost_parts(parts, partsInput, partKind) && NoFlatPartsReplaced == false)
                     replace_flat_parts(parts, partsInput, true);
@@ -1655,6 +1656,17 @@ namespace gs
                 replace_flat_parts(parts, partsInput, false);
                 ok = CancelF() == false;
                 end_phase("flat_parts");
+            }
+            // (the counts above are those of the mesh without these parts. A body that is back with its part must not stay marked as lost: with RepairLostSurface such a mark starts attempts whose result can be worse)
+            if (ok && Mesh != beforeParts) {
+                hollowCounts = null;
+                if (BodiesLost > 0) {
+                    Mesh = MeshRobustRepairLostBodies.PutBack(oriented_copy(givenWelded ?? partsInput), Mesh, CancelF, out int back, out int missing) ?? Mesh;
+                    BodiesPutBack += back;
+                    BodiesLost = missing;
+                    ok = CancelF() == false;
+                    end_phase("bodies");
+                }
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             // (the wall of a gap at rounding level is no lost part: such a gap is counted, not refused. The reading does not have it where the weld has joined its two sides)

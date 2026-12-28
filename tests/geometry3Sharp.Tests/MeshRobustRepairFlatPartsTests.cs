@@ -93,6 +93,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(200, Solid(repair.Mesh, new Vector3d(0, 0, 100), 0.1));
         }
 
+        // from the review: a small part that is back was still counted as a lost body, and with RepairLostSurface that mark started a wrap whose result was wrong, without a mark
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ABodyThatIsBack_IsNotCountedAsLost(bool repairLostSurface)
+        {
+            var pairAt = new Vector3d(100, 0, 0);
+            var second = pairAt + 0.05 * new Vector3d(1.1, 0.2, 0.1);
+            for (int seed = 0; seed < 4; ++seed) {
+                var rnd = new Random(seed);
+                var m = new DMesh3();
+                AppendCracked(m, Box(2), 1, Vector3d.Zero, 1e-3, rnd);
+                AppendCracked(m, Box(2), 0.05, pairAt, 5e-7, rnd);
+                AppendCracked(m, Box(2), 0.045, second, 5e-7, rnd);
+                var repair = new MeshRobustRepair(m) { RepairLostSurface = repairLostSurface };
+                Assert.True(repair.Apply(), seed + ": " + repair.ResultReason);
+                Assert.Equal(1, repair.LostPartsPutBack);
+                Assert.Equal(0, repair.BodiesLost);
+                Assert.Equal((MeshRobustRepair.Losses)0, repair.ResultLosses & MeshRobustRepair.Losses.Body);
+                AssertBothBoxes(repair, 100, 0.05);
+                Assert.Equal(200, Solid(repair.Mesh, second, 0.045));
+                Assert.True(repair.Mesh.IsCompact);
+            }
+        }
+
+        // the box around two parts that touch can hold a third that touches neither
+        [Fact]
+        public void PartsInTheBoxOfOthers_AreJoinedWithThem()
+        {
+            Func<double, double, double, double, int, MeshRobustRepairLostParts.Part> part = (x, y, w, h, t) => new MeshRobustRepairLostParts.Part() {
+                Bounds = new AxisAlignedBox3d(x, y, 0, x + w, y + h, 1), Triangles = new List<int>() { t } };
+            var parts = new List<MeshRobustRepairLostParts.Part>() { part(0, 0, 3, 1, 0), part(2, 2, 0.5, 0.5, 1), part(0, 0.5, 1, 2.5, 2), part(9, 0, 1, 1, 3) };
+            List<KeyValuePair<AxisAlignedBox3d, List<int>>> joined = MeshRobustRepair.nested_parts(parts);
+            Assert.Equal(2, joined.Count);
+            Assert.Equal(new[] { 0, 1, 2 }, joined[0].Value.OrderBy(t => t));
+            Assert.Equal(new[] { 3 }, joined[1].Value);
+        }
+
         // a small part with a hollow space keeps it
         [Theory]
         [InlineData(2e-6)]

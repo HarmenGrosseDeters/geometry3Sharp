@@ -74,7 +74,7 @@ namespace gs
 
         // The parts whose boxes meet as one: the box and the triangles. The walls of a hollow space in a box of loose triangles are a part of their own, as they meet none of its sides, but
         // without them it would come back filled
-        static List<KeyValuePair<AxisAlignedBox3d, List<int>>> nested_parts(List<MeshRobustRepairLostParts.Part> parts)
+        internal static List<KeyValuePair<AxisAlignedBox3d, List<int>>> nested_parts(List<MeshRobustRepairLostParts.Part> parts)
         {
             var bounds = parts.ConvertAll(p => p.Bounds);
             var triangles = parts.ConvertAll(p => p.Triangles);
