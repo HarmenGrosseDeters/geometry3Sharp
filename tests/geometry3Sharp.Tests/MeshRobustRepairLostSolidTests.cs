@@ -81,6 +81,23 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Run(Open(Cube()), WithoutCorner(0.05)).LostSolidLength, r.LostSolidLength);
         }
 
+        // the repair turns a part that is inside out, and can lose a corner of it as of any other
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ACornerOfAPartThatIsInsideOut_IsMarked(bool hole)
+        {
+            DMesh3 beside = Cube(), part = hole ? Open(Cube()) : Cube(), given = new DMesh3(beside), result = new DMesh3(beside), cut = WithoutCorner(0.08);
+            part.ReverseOrientation();
+            MeshTransforms.Translate(part, 2 * Vector3d.AxisX);
+            MeshTransforms.Translate(cut, 2 * Vector3d.AxisX);
+            MeshEditor.Append(given, part);
+            MeshEditor.Append(result, cut);
+            MeshRobustRepair r = Run(given, result);
+            Assert.Equal(Outer, r.ResultLosses);
+            Assert.InRange(r.LostSolidLength, 1.0 / r.SolidifyResolution, 0.08 * Math.Sqrt(3) / Math.Sqrt(11));
+        }
+
         [Fact]
         public void KeptSurface_AndASmallerPiece_AreNotMarked()
         {
