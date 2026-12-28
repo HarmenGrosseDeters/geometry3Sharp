@@ -135,6 +135,8 @@ namespace geometry3Sharp.Tests
             yield return ("A turned, stored as loose triangles", Loose(Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
             // (the two boxes of the first input have an edge in common, so that edge has four triangles)
             yield return ("A and a smaller turned box at its edge, stored as loose triangles", Join(Loose(A), Loose(Turned(Box(4, 4, 0, 6, 6, 4)))), B, new[] { 128.0, 16, 64 }, "UID");
+            // (a whole face in common: two parts by their own vertices)
+            yield return ("A and a turned box on its top", Join(A, Turned(Box(0, 0, 4, 4, 4, 6))), B, new[] { 144.0, 16, 80 }, "UID");
             yield return ("A turned, stored twice as loose triangles", Join(Loose(Turned(A)), Loose(Turned(A))), B, new[] { 120.0, 8, 56 }, "UID");
             yield return ("wall of a hollow", Join(A, hollow), B, new[] { 119.0, 8, 55 }, "");
             yield return ("body in a hollow", Join(A, hollow, inHollow), B, new[] { 119 + body, 8, 55 + body }, "");
@@ -372,6 +374,11 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Compute());
             for (int m = 0; m < 3; ++m)
                 Assert.Contains("input mesh " + m + " is stored inside out (a closed part of it encloses", op.Error);
+            // (on the faces of a right box in the same place: there the other two are negative behind the face only)
+            DMesh3 box = Box(0, 0, 0, 4, 4, 4);
+            op = new ExactMeshBoolean(new[] { box, Turned(box), Turned(box) }, Ops.Intersection);
+            Assert.False(op.Compute());
+            Assert.StartsWith("input mesh 1 is stored inside out (a closed part of it encloses a negative volume); input mesh 2 is stored inside out (", op.Error);
         }
 
         [Fact]
