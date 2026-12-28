@@ -35,7 +35,12 @@ namespace gs
         /// off by more than twice MaxVolumeError, as half the tolerance about halves that error
         /// </summary>
         public bool RetryFiner = true;
-        /// <summary> the run ends with WorkLimitReached at more tets than this while the surface is cut in, or a fifth of it while they are improved. 230 real models had at most 4.4 million </summary>
+        /// <summary>
+        /// true (default): an input that crosses itself and is still refused for its shape, its border, its angles or MaxTets is tried once more, last, from the boundary of its exact solid. That has no surface inside and no layers
+        /// that cross each other, whose planes cut each other's tets again and again. Not if that boundary touches itself in edges or points: then it hardly helps
+        /// </summary>
+        public bool RetryFromSolid = true;
+        /// <summary> a try ends with WorkLimitReached at more tets than this while the surface is cut in, or a fifth of it while they are improved. 230 real models had at most 4.4 million </summary>
         public int MaxTets = 5000000;
         /// <summary>
         /// the run ends with WorkLimitReached after so much work in one try, counted in tets looked at and not in seconds, so the answer is the same on every machine: this, and MaxWorkPerTriangle for every triangle of the
@@ -74,7 +79,7 @@ namespace gs
         /// <summary>
         /// of the try that gave Result: surface_triangles (inserted), never_inserted, tets_inserted (after the insertion), improve_rounds, thin_places_lost, triangles_turned (of a closed shell with two orientations),
         /// small_parts_input, small_parts, small_hollows_input, small_hollows (of the input and of Result: smaller than 1 % of the diagonal or thinner than 0.01 %, hollow spaces 0.2 %; missing if the shapes were not compared);
-        /// tries, and work (of all tries, see MaxWork)
+        /// from_solid (1: the try with RetryFromSolid); tries, and work (of all tries, see MaxWork)
         /// </summary>
         public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
 
@@ -82,7 +87,7 @@ namespace gs
 
         // of one try
         EnvelopeTetComplex M; DMesh3 input, S, Plain; double diagonal, eps, tolerance; int exponent; EnvelopeWork work; Dictionary<string, long> counts;
-        TetInputStructures shared; DMesh3 solid;        // (of the input, for one Compute; solid: the input, with its edges joined if they were not)
+        TetInputStructures shared; DMesh3 solid; bool crosses, fromSolid;        // (of the input, for one Compute; solid: the input, with its edges joined if they were not; crosses: it crosses itself; fromSolid: this try is that of RetryFromSolid)
 
         /// <summary> (tests) the surface after every run of the first stage; the input and its simplified copy with the tolerance, in their common frame; the improver after the repair of the border and at the end; the tets of the whole box after the insertion and after the improvement; and other tets in place of the result, before they are judged </summary>
         internal Action<DMesh3, double> QuadricsForTest; internal Action<DMesh3, DMesh3, double> SimplifiedForTest; internal Action<EnvelopeTetImprover> RepairedForTest, ImproverForTest;
@@ -92,7 +97,7 @@ namespace gs
         sealed class Try
         {
             public MeshTetrahedralization.TetStatus Status; public string Error; public TetMesh3 Result; public TetMeshFidelity Fidelity; public TetQualityStatistics Quality; public double Tolerance; public Dictionary<string, long> Counts;
-            public bool FinerMayHelp;
+            public bool FinerMayHelp, SolidMayHelp;
         }
 
         /// <summary> true with Status Success </summary>
@@ -103,14 +108,17 @@ namespace gs
                 string unfit = NotSupported(); if (unfit != null) { Status = MeshTetrahedralization.TetStatus.InputNotSupported; Error = unfit; return false; }
                 solid = Mesh; if (!Mesh.IsClosed()) { var m = new DMesh3(Mesh, true); new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply(); solid = new DMesh3(m, true); }
                 Try t = Run(Tolerance); long done = work.Done; int tries = 1;
-                if (RetryFiner && t.FinerMayHelp) {
-                    Try finer = Run(Tolerance / 2); done += work.Done; tries = 2;
-                    if (finer.Status == MeshTetrahedralization.TetStatus.Success || finer.Status == MeshTetrahedralization.TetStatus.Cancelled) t = finer;       // (else the first one, with the reason why it was refused)
+                void again(double tol)
+                {
+                    Try next = Run(tol); done += work.Done; if (next.Status != MeshTetrahedralization.TetStatus.InputNotSupported) tries++;       // (that: the solid is of no use)
+                    if (next.Status == MeshTetrahedralization.TetStatus.Success || next.Status == MeshTetrahedralization.TetStatus.Cancelled) t = next;       // (else the first one, with the reason why it was refused)
                 }
+                if (RetryFiner && t.FinerMayHelp) again(Tolerance / 2);
+                if (RetryFromSolid && crosses && t.SolidMayHelp) { fromSolid = true; again(Tolerance); }
                 Status = t.Status; Error = t.Error; Result = t.Result; Fidelity = t.Fidelity; Quality = t.Quality; UsedTolerance = t.Result == null ? 0 : t.Tolerance; Counts = t.Counts; Counts["tries"] = tries; Counts["work"] = done;
                 return Status == MeshTetrahedralization.TetStatus.Success;
             }
-            finally { M = null; input = S = Plain = null; work = null; counts = null; shared = null; solid = null; }
+            finally { M = null; input = S = Plain = null; work = null; counts = null; shared = null; solid = null; crosses = fromSolid = false; }
         }
 
         string NotSupported()
@@ -128,7 +136,7 @@ namespace gs
             tolerance = tol; counts = new Dictionary<string, long>(); long most = MaxWork > 0 ? MaxWork + Math.Max(0, MaxWorkPerTriangle) * Mesh.TriangleCount : long.MaxValue;
             work = new EnvelopeWork(CancelF == NeverCancel ? null : CancelF, most);
             try { return Build(); }
-            catch (EnvelopeStop e) { return new Try { Status = e.Cancelled ? MeshTetrahedralization.TetStatus.Cancelled : MeshTetrahedralization.TetStatus.WorkLimitReached, Error = e.Message, Counts = counts }; }
+            catch (EnvelopeStop e) { return new Try { Status = e.Cancelled ? MeshTetrahedralization.TetStatus.Cancelled : MeshTetrahedralization.TetStatus.WorkLimitReached, Error = e.Message, Counts = counts, SolidMayHelp = e.TooManyTets }; }
         }
         Try Build()
         {
@@ -154,7 +162,7 @@ namespace gs
         Try Judged(TetMesh3 r, int lostThin, int notCertified)
         {
             if (r.Tets.Count == 0) return new Try { Status = MeshTetrahedralization.TetStatus.InputNotSupported, Error = "the input encloses no volume", Counts = counts };
-            string invalid = TetMeshQuality.NotValidReason(r); if (invalid != null) return new Try { Status = MeshTetrahedralization.TetStatus.SurfaceNotKept, Error = "the tets are not valid: " + invalid, Counts = counts };
+            string invalid = TetMeshQuality.NotValidReason(r); if (invalid != null) return new Try { Status = MeshTetrahedralization.TetStatus.SurfaceNotKept, Error = "the tets are not valid: " + invalid, Counts = counts, SolidMayHelp = true };
             var t = new Try { Status = MeshTetrahedralization.TetStatus.Success, Result = r, Tolerance = tolerance, Counts = counts, Quality = TetMeshQuality.Measure(r) };
             // one meaning of "follows the input" for both classes
             var judge = new MeshTetrahedralization(solid) { MaxVolumeError = MaxVolumeError, RequireSameTopology = RequireSameTopology, RequireSameSolid = RequireSameSolid, MaxWholeDistance = MaxWholeDistance, CancelF = CancelF };
@@ -168,6 +176,8 @@ namespace gs
             t.FinerMayHelp = misses.Count > (distance ? 1 : 0) + (notCertified > 0 ? 1 : 0) && volumeInReach;
             if (misses.Count > 0) { t.Status = MeshTetrahedralization.TetStatus.InputNotFollowed; t.Error = "the tets do not follow the input: " + string.Join("; ", misses) + (flat != null ? "; " + flat : ""); }
             else if (flat != null) { t.Status = MeshTetrahedralization.TetStatus.TetsTooFlat; t.Error = flat; }
+            // (a volume that is off with nothing else amiss comes from the tolerance)
+            t.SolidMayHelp = misses.Count > (t.Fidelity.VolumeError > MaxVolumeError && MaxVolumeError > 0 ? 1 : 0) || flat != null;
             return t;
         }
         // what no limit on the shape asks for: parts and hollow spaces that the comparison leaves out as too small or too thin

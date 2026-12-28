@@ -230,7 +230,7 @@ namespace gs
         {
             var again = new List<int>();
             foreach (int t in order) {
-                if (M.Count > MaxTets) throw new EnvelopeStop(false, "more tets than MaxTets allows while the surface was inserted");
+                if (M.Count > MaxTets) throw new EnvelopeStop(false, "more tets than MaxTets allows while the surface was inserted", true);
                 if (Insert(t)) Inserted++; else { Refused++; again.Add(t); continue; }
             }
             MinVol6 = 0;        // (the bound only keeps later insertions easy; the exact test decides what is valid)

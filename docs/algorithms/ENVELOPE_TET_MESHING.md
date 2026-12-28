@@ -37,6 +37,8 @@ check        the same limits on volume, parts, holes and distance as the default
 
 The comparison of parts and hollow spaces leaves out what is smaller than 1 % of the diagonal, parts thinner than 0.01 % and hollow spaces thinner than 0.2 %. A body or a bubble of about the tolerance can therefore disappear, and a slot narrower than the tolerance can close except for a bubble a few tolerances long. Neither is a failure; `Counts` has the numbers for the input and the result (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`). `RequireSameTopology` of the default mesher counts shells without a smallest size; here it goes by this comparison wherever that finds the same numbers of parts, holes and hollow spaces.
 
+**7. Try again.** If a limit on the shape is missed, the steps run once more with half the tolerance (`RetryFiner`). An input that crosses itself and is still refused, also for too many tets, gets a last try from the boundary of its exact solid, where the winding number is not 0 (`RetryFromSolid`). The planes of surfaces inside the solid, and of layers closer than the tolerance that cross each other, cut each other's tets again and again: two such spheres need 279,000 tets from their own faces and 29,000 from the boundary. If the boundary touches itself in edges or points, the try is left out: it solved none of 5 such models, and all 5 of the others looked at.
+
 ## What is guaranteed and what is not
 
 **Guaranteed with `Success`:** a valid tet mesh with a closed border without crossings, the border nowhere farther than `UsedTolerance` times the diagonal from the input, the angles of step 6, and the limits that are set. The same tets on every run, with any number of threads, and scaled bit for bit with an input scaled by 2^k. No limit depends on the clock.
@@ -74,9 +76,11 @@ The 212 closed inputs among 240 random Thingi10K models that no tet run had used
 - **More solved models:** 25 are right with the class only, 1 with `SurfaceTolerance` only. Eight of the 25 miss nothing but the angle rule (a tet below 1 degree), which `SurfaceTolerance` does not promise. By the methods' own word it is 13 against 2.
 - **The six refusals:** three with tets that are too flat, one volume, one hole or gap, one rim of a thin wall. They take 40 s to 9 minutes, longer than most successes.
 - **Small inputs** gain least: in the smallest third the two solve about the same share.
-- **What this does not say:** the models are mostly made for 3D printing. Nothing is measured for CAD exports, scans or web models yet.
+- **What this does not say:** the models are mostly made for 3D printing. Web models are harder, see below. Nothing is measured for CAD exports or scans yet.
 
 On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 and the default 215. Sources: #2964 (registration 8119734611, run 52130321715).
+
+**Web models** (102 closed ones among 425 random Objaverse files, same method, registration 8127436137, run 52159696252): 79 right (77 %, 68 to 84), `SurfaceTolerance` 70 (69 %), default 57 (56 %); time 1.9 times that of `SurfaceTolerance`. Two thirds of them cross themselves: there 47 of 68 are right, of the others 32 of 34. That was before `RetryFromSolid`, which was built on these models; its rate on new ones is not measured yet.
 
 ## Prior art
 

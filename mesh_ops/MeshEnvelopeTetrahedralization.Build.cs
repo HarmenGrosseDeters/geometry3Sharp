@@ -21,10 +21,17 @@ namespace gs
             if (open > 0) return "the surface is open (" + open + " edges with one triangle): what is inside is a guess there. Close it first, eg with MeshRobustRepair";
             input = new DMesh3(Oriented(m), true); work.Ask();
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
+            bool crossing = crosses = MeshRepairMetrics.HasSelfIntersections(input);
+            // with the input's own faces the planes of two layers closer than the tolerance cut each other's tets again and again (4b6878: more than 5 million tets, 41,048 from the solid)
+            if (fromSolid) {
+                if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 bare, out _)) throw new EnvelopeStop(true, "cancelled");
+                if (bare == null || MeshRepairMetrics.HasSelfIntersections(bare)) return "the boundary of its exact solid cannot be computed, or touches itself in edges or points";      // (touches: 0 of 5 real models were solved, the largest in 330 s more; 5 of 5 of the others)
+                input = new DMesh3(bare, true); crossing = false; counts["from_solid"] = 1; work.Ask();
+            }
             // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
             // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
             DMesh3 s = null;
-            if (MeshRepairMetrics.HasSelfIntersections(input)) {
+            if (crossing) {
                 if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 solid, out _)) throw new EnvelopeStop(true, "cancelled");
                 if (solid != null) { s = Simplified(false); if (!SameSolid(solid, s)) s = null; }
             }
@@ -114,7 +121,6 @@ namespace gs
             var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
             return (cc.Count, m.VertexCount - m.EdgeCount + m.TriangleCount);
         }
-
 
         int[] Background()
         {
