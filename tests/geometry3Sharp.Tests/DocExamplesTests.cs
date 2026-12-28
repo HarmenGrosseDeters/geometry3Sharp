@@ -2648,6 +2648,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SubdivisionExample_CatmullClarkAndLoop()
+        {
+            DPolyMesh cube = SubdivisionExample.CatmullClarkCubeWithCrease(out Vector3d[] normals);
+            Assert.NotNull(cube);
+            Assert.True(cube.IsAllQuads());
+            Assert.Equal(96, cube.FaceCount);
+            Assert.Equal(cube.VertexCount, normals.Length);
+            Assert.All(normals, n => Assert.InRange(n.Length, 0.999999, 1.000001));
+            for (int v = 0; v < 4; ++v)
+                Assert.Equal(0.0, cube.GetVertex(v).z, 14);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cube.ToDMesh3(out _)));
+
+            DMesh3 oct = SubdivisionExample.LoopOctahedron();
+            Assert.NotNull(oct);
+            Assert.Equal(8 * 16, oct.TriangleCount);
+            Assert.True(oct.IsClosed());
+            Assert.True(oct.HasTriangleGroups && oct.HasVertexNormals);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(oct));
+        }
+
+        [Fact]
         public void BoundedMeshIOExample_LeavesStreamOpenAndEnforcesLimits()
         {
             MeshReadDiagnostics diag = BoundedMeshIOExample.RoundTripAndGuard(
