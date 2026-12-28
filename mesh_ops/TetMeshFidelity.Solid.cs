@@ -221,7 +221,8 @@ namespace gs
         // the least and the most parts, hollow spaces and through holes of the solid if every vertex of the input moves along its normal, outward or inward, by 0.001 or 0.01 % of the diagonal. false: cancelled
         internal static bool counts_if_moved(DMesh3 input, double size, Func<bool> cancel, ref Shells least, ref Shells most)
         {
-            DMesh3 closed = welded(input);
+            // (without gaps in the numbers: the moved copies have none, and their vertices are set by these numbers, #4549)
+            DMesh3 closed = welded(input); if (!closed.IsCompact) closed = new DMesh3(closed, true);
             foreach (double by in new[] { 0.1 * ThinPart, -0.1 * ThinPart, ThinPart, -ThinPart }) {
                 var moved = new DMesh3(closed, true); Vector3d a = Vector3d.Zero, b = a, c = a;
                 foreach (int v in closed.VertexIndices()) {
