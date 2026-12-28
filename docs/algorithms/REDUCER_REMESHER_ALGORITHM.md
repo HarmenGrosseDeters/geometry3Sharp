@@ -120,7 +120,7 @@ Three defaults keep the output usable:
 
 **Names**: `Reducer.CollapseEdge`, `can_collapse_constraints`, `collapse_creates_flip_invalid_or_fold`, `collapse_inverts_closed_shell_to_tet`, `collapse_within_deviation`, `collapse_blocked_by_valence`, `collapse_creates_intersection`, `MinCollapseTriangleAreaRelative`, `MinComponentVolumeRelative`, `MinCollapseTriangleQuality`, `PreventFoldOver`.
 
-**Deviation limit.** `MaxDeviation` guarantees that the result lies within this distance of the input; the reverse direction needs `MaxDeviationTwoSided`, else a thin spike can be cut off. Large flat faces of the input are recognised (`FlatRegions`), so a new triangle on one is decided by the face's border without visiting every input triangle below it. Details are in [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md).
+**Deviation limit.** `MaxDeviation` guarantees that the result lies within this distance of the input; the reverse direction is kept by `MaxDeviationTwoSided` (on by default), without which a thin spike can be cut off. Large flat faces of the input are recognised (`FlatRegions`), so a new triangle on one is decided by the face's border without visiting every input triangle below it. Details are in [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md).
 
 ## 6. The SI guard of the Reducer
 
@@ -235,7 +235,7 @@ An overload of `GuardedRemesh.Run` with `redoCollapsedParts` remeshes again, wit
 1. **Speed.** The reference tool meshoptimizer (MIT, used only as an outside program in a benchmark) reduces several times faster. Tuning the Reducer's loop can save perhaps a third; more needs another algorithm, which would change the output.
 2. **Remesher slivers** at crease junctions (section 9, [REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)).
 3. **Passages without a crossing** that the checks above do not see, including a closed part that ends on another side of another in an `Unguarded` or `GuardedRegionRerun` result (section 11).
-4. **Surface left behind.** The quadric measures how far the new point is from the planes of the old triangles, not how far the old surface is from the new one, so cutting off the end of a thin wall looks almost free. A cost that adds the lost surface cures single models, but on random thin-walled ones it made at least half as many results worse as better, at a quarter of the triangles even more, so it was not taken ([issue 4153](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4153)). `MaxDeviationTwoSided` bounds the loss.
+4. **Surface left behind.** The quadric measures how far the new point is from the planes of the old triangles, not how far the old surface is from the new one, so cutting off the end of a thin wall looks almost free. A cost that adds the lost surface cures single models, but on random thin-walled ones it made at least half as many results worse as better, at a quarter of the triangles even more, so it was not taken ([issue 4153](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4153)). `MaxDeviation` with `MaxDeviationTwoSided` (the default) bounds the loss.
 
 ## 13. Tests
 
