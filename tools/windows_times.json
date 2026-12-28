@@ -556,7 +556,6 @@
 "FindEdgeHubTests": 0.1,
 "FindInvertedComponentsExactTests": 0.5,
 "FitFrameMeshLimitTests": 0.3,
-"FlatNearestTriangleTests": 0.4,
 "FlipTestHugeScaleTests": 0.0,
 "FloatPositionUtmTests": 0.1,
 "FoldoverFreeTests": 0.5,

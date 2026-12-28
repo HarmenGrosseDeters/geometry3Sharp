@@ -152,7 +152,6 @@ namespace g3
             winding_cache_timestamp = -1;               // (a rebuild renumbers the boxes: the caches per box are stale)
             fast_winding_cache_timestamp = -1;
             fast_winding_bound_cache_timestamp = -1;
-            drop_flat_nearest();
             box_eps = ComputeBoxPadding(mesh.TriangleCount == 0 ? Vector3d.Zero : box_centers[root_index],
                                         mesh.TriangleCount == 0 ? Vector3d.Zero : box_extents[root_index]);
         }

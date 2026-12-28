@@ -27,7 +27,6 @@ namespace g3
 
             double fNearestSqr = squared_limit(fMaxDist);
             if (boxBounds != null) return find_nearest_bounded(p, ref fNearestSqr);
-            if (UseFlatNearest) return find_nearest_tri_flat_entry(p, ref fNearestSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestSqr, ref tNearID);
             return tNearID;
@@ -44,7 +43,6 @@ namespace g3
 
             fNearestDistSqr = squared_limit(fMaxDist);
             if (boxBounds != null) return find_nearest_bounded(p, ref fNearestDistSqr);
-            if (UseFlatNearest) return find_nearest_tri_flat_entry(p, ref fNearestDistSqr);
             int tNearID = DMesh3.InvalidID;
             find_nearest_tri(root_index, p, ref fNearestDistSqr, ref tNearID);
             return tNearID;
