@@ -443,13 +443,39 @@ namespace geometry3Sharp.Tests
         }
 
         // two boxes with a common edge as loose triangles, and a small one that the grid does not see: both readings are refused for it. Completed, the first one lacks a box where the file is
-        // inside out (its volume is 1), so the second one is the result. (The step for lost bodies has the small box back before the completion is asked, so it is off here)
-        static MeshRobustRepair TwoReadings(bool insideOut, bool completion = true, bool bodies = false)
+        // inside out (its volume is 1), so the second one is the result. (The step for lost bodies has the small box back before the completion is asked, and the one for flat parts puts the lacking box back in
+        // the first reading, so they are off here: TheStepForFlatParts_GivesTheSameSolid)
+        static MeshRobustRepair TwoReadings(bool insideOut, bool completion = true, bool bodies = false, bool flatParts = false)
         {
             DMesh3 a = Box(Vector3d.Zero, 0.5 * Vector3d.One), b = Box(new Vector3d(1, 1, 0), 0.5 * Vector3d.One), input = Soup(Join(a, b, Box(6, 0.05)));
             if (insideOut)
                 input.ReverseOrientation();
-            return new MeshRobustRepair(input) { ExactResolve = false, AlphaWrapFallback = false, SolidifyResolution = 32, NoCompletion = completion == false, NoBodiesPutBack = bodies == false };
+            return new MeshRobustRepair(input) { ExactResolve = false, AlphaWrapFallback = false, SolidifyResolution = 32, NoCompletion = completion == false, NoBodiesPutBack = bodies == false, NoFlatPartsReplaced = flatParts == false };
+        }
+
+        // (#4386) the box that the first reading lacks comes back by itself: the same solid as by the second reading
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void TheStepForFlatParts_GivesTheSameSolid(bool insideOut)
+        {
+            MeshRobustRepair without = TwoReadings(insideOut), r = TwoReadings(insideOut, flatParts: true);
+            DMesh3 given = new DMesh3(r.Mesh);
+            Assert.True(without.Apply(), without.ResultReason);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.Equal(without.ResultLosses, r.ResultLosses);
+            Assert.InRange(Invariance.Volume(r.Mesh), 1.97, 2.01);
+            var tree = new DMeshAABBTree3(r.Mesh, true);
+            var rnd = new Random(1);
+            for (int i = 0; i < 300; ++i) {
+                Vector3d p = 0.45 * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
+                Assert.True(tree.WindingNumber(p) > 0.5);
+                Assert.True(tree.WindingNumber(p + new Vector3d(1, 1, 0)) > 0.5);
+                Assert.True(tree.WindingNumber(p + new Vector3d(1, 0, 0)) < 0.5);
+            }
+            // (the small box, which the grid does not see)
+            AxisAlignedBox3d bounds = r.Mesh.CachedBounds;
+            Assert.True((bounds.Max - given.CachedBounds.Max).Length < 1e-3 && (bounds.Min - given.CachedBounds.Min).Length < 0.1, bounds + " " + given.CachedBounds);
         }
 
         [Theory]
