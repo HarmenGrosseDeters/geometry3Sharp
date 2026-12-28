@@ -95,7 +95,7 @@ namespace gs
         public double EffectiveMinEdgeLength { get; private set; }
         /// <summary> per-Apply FindInvertedComponents cache handed down by MeshRobustRepair (null: none) </summary>
         internal MeshPostRepairCleanup.InvertedComponentsCache InvertedCache;
-        // (for tests: the cleanup step as it was before MeshPostRepairCleanup.KeepShape)
+        // (MeshRobustRepair switches it off: its cleanup is as before MeshPostRepairCleanup.KeepShape, its own checks judge the result)
         internal bool CleanupKeepShape = true;
 
         /// <summary>

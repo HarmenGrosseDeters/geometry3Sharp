@@ -74,11 +74,11 @@ namespace gs
         /// </summary>
         public double CreaseAngleDeg = 20;
         /// <summary>
-        /// if true (default), a collapse or flip is refused where it would add a crossing, take the surface farther than
+        /// if true (default false; MeshAutoRepair sets it for its cleanup step), a collapse or flip is refused where it would add a crossing, take the surface farther than
         /// MaxCollapseDisplacement from where it was before Apply() (steps in a row add up), or change the volume of a closed
         /// component by more than MaxVolumeChange (#3423)
         /// </summary>
-        public bool KeepShape = true;
+        public bool KeepShape = false;
         /// <summary> KeepShape: the largest change of the volume of a closed component, as a share of it, in all over an Apply() </summary>
         public double MaxVolumeChange = 1e-4;
         /// <summary> maximum number of degenerate-triangle / fold passes (stops earlier when a pass changes nothing) </summary>
@@ -371,15 +371,24 @@ namespace gs
         {
             shape = shape ?? new Shape(Mesh);
             var old = new List<int>();
+            var seen = new HashSet<int>();
             var next = new List<(Index3i, Triangle3d)>();
-            foreach (int vid in new[] { keep, discard })
+            // (where keep stays, its other triangles are not edited: they only take over points. A vertex with thousands of triangles is kept so,
+            // one collapse after the other, without a look at each of them)
+            bool keepStays = newPos == Mesh.GetVertex(keep);
+            var stay = new List<Triangle3d>();
+            foreach (int vid in new[] { discard, keep })
                 foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
-                    if (old.Contains(tid))
+                    if (seen.Add(tid) == false)
                         continue;
+                    Index3i t = Mesh.GetTriangle(tid);
+                    if (vid == keep && keepStays && tid != removedT.a && tid != removedT.b) {
+                        stay.Add(new Triangle3d(Mesh.GetVertex(t.a), Mesh.GetVertex(t.b), Mesh.GetVertex(t.c)));
+                        continue;
+                    }
                     old.Add(tid);
                     if (tid == removedT.a || tid == removedT.b)
                         continue;
-                    Index3i t = Mesh.GetTriangle(tid);
                     var T = new Triangle3d();
                     for (int j = 0; j < 3; ++j) {
                         if (t[j] == discard)
@@ -389,12 +398,12 @@ namespace gs
                     next.Add((t, T));
                 }
             shape.Hold(old);
-            if (MaxCollapseDisplacement > 0 && shape.Leaves(next, MaxCollapseDisplacement * refDiag))
+            if (MaxCollapseDisplacement > 0 && shape.Leaves(next, stay, MaxCollapseDisplacement * refDiag))
                 return true;
             return shape.AddsCrossing(old, next);
         }
 
-        bool flip_changes_shape(Index2i ev, Index2i ov, Index2i et, bool bKeepPlace)
+        bool flip_changes_shape(Index2i ev, Index2i ov, Index2i et)
         {
             shape = shape ?? new Shape(Mesh);
             var next = new List<(Index3i, Triangle3d)>();
@@ -403,7 +412,7 @@ namespace gs
                 next.Add((t, new Triangle3d(Mesh.GetVertex(t.a), Mesh.GetVertex(t.b), Mesh.GetVertex(t.c))));
             }
             shape.Hold(new List<int> { et.a, et.b });
-            if (bKeepPlace && MaxCollapseDisplacement > 0 && shape.Leaves(next, MaxCollapseDisplacement * refDiag))
+            if (MaxCollapseDisplacement > 0 && shape.Leaves(next, null, MaxCollapseDisplacement * refDiag))
                 return true;
             return shape.AddsCrossing(new List<int> { et.a, et.b }, next);
         }
@@ -456,8 +465,9 @@ namespace gs
             List<int> holders;
             List<Vector3d> held;
 
-            // whether a point of the new triangles is farther than limit from the surface before, or one of the held points farther than that from them
-            public bool Leaves(List<(Index3i, Triangle3d)> next, double limit)
+            // whether a point of the new triangles is farther than limit from the surface before, or one of the held points farther than that from
+            // them and from the triangles that stay
+            public bool Leaves(List<(Index3i, Triangle3d)> next, List<Triangle3d> stay, double limit)
             {
                 double limitSqr = limit * limit;
                 var sample = new List<Vector3d>();
@@ -470,16 +480,20 @@ namespace gs
                     if (near == DMesh3.InvalidID || MeshQueries.TriangleDistance(before.Mesh, near, p).DistanceSquared > limitSqr)
                         return true;
                 }
+                int count = next.Count + (stay?.Count ?? 0), last = 0;
                 foreach (Vector3d p in held) {
-                    double best = double.MaxValue;
-                    foreach (var (_, T) in next) {
+                    bool found = false;
+                    // (from the triangle that was near the point before: the held points come one patch after the other)
+                    for (int k = 0; k < count && !found; ++k) {
+                        int i = last + k < count ? last + k : last + k - count;
                         Vector3d q = p;
-                        Triangle3d t = T;
-                        best = Math.Min(best, DistPoint3Triangle3.DistanceSqr(ref q, ref t, out _, out _));
-                        if (best <= limitSqr)
-                            break;
+                        Triangle3d t = i < next.Count ? next[i].Item2 : stay[i - next.Count];
+                        if (DistPoint3Triangle3.DistanceSqr(ref q, ref t, out _, out _) <= limitSqr) {
+                            found = true;
+                            last = i;
+                        }
                     }
-                    if (best > limitSqr)
+                    if (!found)
                         return true;
                 }
                 return false;
@@ -490,6 +504,7 @@ namespace gs
             {
                 if (held == null)
                     return;
+                var held_before = new HashSet<int>(holders);
                 foreach (int tid in holders)
                     points.Remove(tid);
                 var lists = new List<Vector3d>[tris.Count];
@@ -498,7 +513,7 @@ namespace gs
                     // (one that was not held keeps its own)
                     if (points.TryGetValue(tris[i], out lists[i]) == false) {
                         lists[i] = new List<Vector3d>();
-                        if (holders.Contains(tris[i]) == false) {
+                        if (held_before.Contains(tris[i]) == false) {
                             mesh.GetTriVertices(tris[i], ref T[i].V0, ref T[i].V1, ref T[i].V2);
                             lattice(T[i], lists[i]);
                         }
@@ -737,8 +752,8 @@ namespace gs
                 }
             }
 
-            // (a fold flip is there to move the surface: it only must not add a crossing)
-            if (KeepShape && flip_changes_shape(ev, ov, et, bOldDegenerate))
+            // (a flip against a fold moves the surface too: it is held to the same distance)
+            if (KeepShape && flip_changes_shape(ev, ov, et))
                 return false;
 
             int foldsBefore = local_folds(et.a, et.b);
@@ -762,7 +777,7 @@ namespace gs
                 || (crossings != null && crossings.Of(info.t0, info.t1) > crossingsBefore)) {
                 Mesh.FlipEdge(info.eID, out info);
                 // (a flip and its undo exchange the ids of the two triangles; twice more gives each its own again, by which flatOnes and the tree of crossings know them)
-                if (crossings != null && Mesh.FlipEdge(info.eID, out info) == MeshResult.Ok)
+                if ((crossings != null || shape != null) && Mesh.FlipEdge(info.eID, out info) == MeshResult.Ok)
                     Mesh.FlipEdge(info.eID, out info);
                 return false;
             }

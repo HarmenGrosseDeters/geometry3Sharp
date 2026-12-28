@@ -36,11 +36,11 @@ Need to preserve original triangles?
 - **What it repairs:** Welds coincident cracks, removes duplicate triangles, resolves bowties, fills holes, and removes remaining degenerate triangles, folds, and inside-out components (`PostRepairCleanup`, on by default).
 - **Needle collapse & degenerate-flip rules:** Collapses interior needles (`MaxAspectRatio > 1000`) onto a corner/crease vertex (`CreaseAngleDeg`) or the endpoint that preserves volume best, skipping moves exceeding `MaxCollapseDisplacement * diagonal` (default `1e-4`). An edge with one boundary vertex keeps that vertex; a boundary edge collapses to its midpoint. Degenerate-triangle flips (`#2889`) also require the new diagonal's midpoint to stay within `MaxCollapseDisplacement * diagonal` of the old triangle pair (coplanar flips have distance 0 and stay allowed).
 - **Two-sided pieces:** the cleanup removes a pair of the same triangle facing both ways that is joined to nothing else (it encloses nothing), also where it is a corner of a sheet stored with both sides. `PostRepairCleanup = false` keeps it.
-- **Keeping the shape (`KeepShape`, on by default):** a collapse or flip is refused where it would:
+- **Keeping the shape:** in the cleanup step of `MeshAutoRepair` a collapse or flip is refused where it would:
   - add a crossing;
   - take the surface farther than `MaxCollapseDisplacement * diagonal` from where it was before the cleanup;
   - change the volume of a closed component by more than `MaxVolumeChange` (`1e-4` of it).
-A flip that unfolds a turned triangle is only checked for crossings. More degenerate triangles can stay than without these rules.
+More degenerate triangles can stay than without these rules. `MeshPostRepairCleanup` used on its own has them off (`KeepShape = true` sets them), and `MeshRobustRepair` runs without them: it judges its result itself.
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. A `ReferenceDiagonal` that is not finite and positive is ignored: the diagonal of the mesh's bounds is used.
 - **`true` means that the repair ran, not that the result is right:** the result can still be open (`Mesh.IsClosed()`), cross itself, or lack parts of the input.
