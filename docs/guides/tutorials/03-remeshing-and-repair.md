@@ -34,9 +34,9 @@ for (int k = 0; k < 10; ++k)
 
 ### Now (Safe preset + `RemeshQualityPass` + `RemeshCertificate`)
 
-The fork defaults already tighten `Remesher.MinTriangleQuality` to `0.2` (matching the quality threshold of `ApplySafePreset()`, while `PreventSelfIntersections` remains opt-in). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` keeps the vertical web sharp with `0` self-intersections across `778` triangles.
+The fork defaults already tighten `Remesher.MinTriangleQuality` to `0.2` (matching the quality threshold of `ApplySafePreset()`, while `PreventSelfIntersections` remains opt-in). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` keeps the vertical web sharp with `0` self-intersections across `742` triangles.
 
-Running `RemeshQualityPass` (`TwoSided = true`) then applies `74` local operations (`714` triangles, `Status = Improved`), lifts the minimum angle from `8.39` to `29.98` degrees and the worst-1% angle from `15.48` to `30.84` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
+Running `RemeshQualityPass` (`TwoSided = true`) then applies `67` local operations (`716` triangles, `Status = Improved`), lifts the minimum angle from `16.31` to `22.41` degrees and the worst-1% angle from `18.87` to `30.41` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-safe-remesh-quality -->
 ```csharp
@@ -68,8 +68,8 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 |---|---|---|---|---|---|---|
 | Input creased stepped plate | `340` | — | — | `0` | `0` | — |
 | Classic `1.0.324` (`MinQuality=0`, no constraints) | `142` | `1.45°` | `1.76°` | `6` | `3.383` | `false` |
-| Safe preset + constraints (`6` passes) | `778` | `8.39°` | `15.48°` | `0` | — | — |
-| Safe + `RemeshQualityPass` (`TwoSided`) | `714` | `29.98°` | `30.84°` | `0` | `1.60e-5` | `true` (`WithinBand = true`) |
+| Safe preset + constraints (`6` passes) | `742` | `16.31°` | `18.87°` | `0` | — | — |
+| Safe + `RemeshQualityPass` (`TwoSided`) | `716` | `22.41°` | `30.41°` | `0` | `1.60e-5` | `true` (`WithinBand = true`) |
 
 ---
 

@@ -37,6 +37,8 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        static DMesh3 Box() => new GridBox3Generator { Box = Box3d.UnitZeroCentered, EdgeVertices = 12, NoSharedVertices = false }.Generate().MakeDMesh();
+
         static double Length(DMesh3 m, int eid) { Index2i ev = m.GetEdgeV(eid); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
 
         static DMesh3 Remeshed(DMesh3 input, double edge)
@@ -62,13 +64,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
-        // without the check of the neighbours, 4 pairs of triangles cross here
+        // a corner stays before a point of an edge, and that before a point of a face: else the box loses 2 % of its volume at its edges
         [Fact]
-        public void SmallFoldsDoNotCross()
+        public void ABoxKeepsItsEdges()
         {
-            DMesh3 input = Leaning(48, 1, 40, 0.09, 2);
+            DMesh3 input = Box(), m = Remeshed(input, 3 * 2.0 / 11);
+            double volume = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+            Assert.InRange(volume / MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).x, 0.999, 1.001);
+        }
+
+        public static IEnumerable<object[]> Frames => Similarity.Names();
+
+        // on a regular mesh both ends of an edge are often equally good: the last digits, which are others at another size, must not choose. (Turned or moved far away, the other
+        // rules of the Remesher meet such ties too: there the result is only much the same)
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void EqualEndsAreChosenAlikeInEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (DMesh3 input in new[] { Box(), Leaning(24, 0, 0, 1, 0) }) {
+                double edge = 2.05 * input.EdgeIndices().Average(e => Length(input, e));
+                DMesh3 plain = Remeshed(input, edge), moved = Remeshed(Invariance.Transformed(input, s), edge * s.Scale);
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
+                    Assert.Equal("", Invariance.Difference(plain, Invariance.MappedBack(moved, s)));
+                else if (s == Similarity.Millimetre || s == Similarity.Kilometre)
+                    Assert.Equal(plain.TriangleIndices().Select(t => plain.GetTriangle(t)), moved.TriangleIndices().Select(t => moved.GetTriangle(t)));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(moved, true));
+                Assert.InRange(moved.TriangleCount / (double)plain.TriangleCount, 0.94, 1.06);
+                Assert.InRange(Invariance.Volume(moved) / (Invariance.Volume(plain) * s.Scale * s.Scale * s.Scale), 0.995, 1.005);
+            }
+        }
+
+        // without the check of the neighbours 4 to 13 pairs of triangles cross here; in the last three also if only the collapses, or only the flips, are not checked
+        [Theory]
+        [InlineData(1, 0.09, 2, 3)]
+        [InlineData(6, 0.14, 2, 2)]
+        [InlineData(6, 0.14, 2, 3)]
+        [InlineData(2, 0.14, 2.6, 3)]
+        public void SmallFoldsDoNotCross(int seed, double size, double push, double coarser)
+        {
+            DMesh3 input = Leaning(48, seed, 40, size, push);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(input));
-            DMesh3 m = Remeshed(input, 3 * input.EdgeIndices().Average(e => Length(input, e)));
+            DMesh3 m = Remeshed(input, coarser * input.EdgeIndices().Average(e => Length(input, e)));
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
