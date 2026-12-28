@@ -45,6 +45,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ball.MakeDMesh().TriangleCount, builder.Meshes.Sum(m => m.TriangleCount));
         }
 
+        // a stream written and not rewound
+        [Theory]
+        [InlineData("stl", true)]
+        [InlineData("stl", false)]
+        [InlineData("3mf", true)]
+        public void StreamAtItsEnd_IsReadAsAWhole(string ext, bool binary)
+        {
+            var box = new TrivialBox3Generator();
+            box.Generate();
+            byte[] file = Bytes(ext, binary, box.MakeDMesh());
+            using var stream = new MemoryStream();
+            stream.Write(file, 0, file.Length);
+
+            var builder = new DMesh3Builder();
+            IOReadResult result = StandardMeshReader.ReadFile(stream, ext, ReadOptions.Defaults, builder);
+
+            Assert.True(result.code == IOCode.Ok, result.message);
+            Assert.Equal(12, builder.Meshes.Sum(m => m.TriangleCount));
+        }
+
+        // a binary STL whose first 500 bytes read like text is told by its length, counted from its own start. A count whose four
+        // bytes hold no two zeros in a row and no control character needs more than half a million triangles
+        [Fact]
+        public void BinaryStlWithASolidHeader_BehindAnotherFile()
+        {
+            var box = new TrivialBox3Generator();
+            box.Generate();
+            byte[] first = Bytes("stl", true, box.MakeDMesh());
+            const int triangles = 0x00090009;
+            byte[] second = new byte[84 + 50 * triangles];
+            for (int i = 0; i < second.Length; ++i)
+                second[i] = (byte)' ';
+            System.Text.Encoding.ASCII.GetBytes("solid made by hand").CopyTo(second, 0);
+            second[80] = 9; second[81] = 0; second[82] = 9; second[83] = 0;
+            var random = new System.Random(1);
+            for (int t = 0; t < triangles; ++t) {
+                for (int f = 0; f < 9; ++f) {      // (floats between 2 and 4 made of printable bytes)
+                    int at = 84 + 50 * t + 12 + 4 * f;
+                    second[at] = (byte)random.Next(33, 127);
+                    second[at + 1] = (byte)random.Next(33, 127);
+                    second[at + 2] = (byte)random.Next(33, 127);
+                    second[at + 3] = (byte)'@';
+                }
+            }
+            using var stream = new MemoryStream();
+            stream.Write(first, 0, first.Length);
+            stream.Write(second, 0, second.Length);
+            stream.Position = first.Length;
+
+            var builder = new DMesh3Builder();
+            IOReadResult result = StandardMeshReader.ReadFile(stream, "stl", ReadOptions.Defaults, builder);
+
+            Assert.True(result.code == IOCode.Ok, result.message);
+            Assert.True(builder.Meshes.Sum(m => m.TriangleCount) > triangles / 2);
+        }
+
         [Fact]
         public void IsBinaryStream_LeavesThePosition()
         {

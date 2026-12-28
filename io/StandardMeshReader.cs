@@ -727,7 +727,10 @@ namespace g3
                 // detect binary STL
                 //BinaryReader binReader = new BinaryReader(stream);
                 //byte[] header = binReader.ReadBytes(80);
-                long start = stream.Position;       // (the file need not begin where the stream does)
+                // (the file need not begin where the stream does. A stream at its end, eg written and not rewound, is read as a whole)
+                if (stream.CanSeek && stream.Position >= stream.Length)
+                    stream.Position = 0;
+                long start = stream.Position;
                 bool bIsBinary = Util.IsBinaryStream(stream, 500);
 
                 // [RMS] Thingi10k includes some files w/ unicode string in ascii header...
