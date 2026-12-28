@@ -83,7 +83,7 @@ namespace gs
             InputWraps wrapInput = WrapInput;
             bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
-            inputWrapFailed = false;
+            inputWrapFailed = wrapOfFileFailed = false;
             bool wrapsFilled = wrapInput != InputWraps.None && AlphaWrapFallback, wrapsSurfaces = wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? copy_to_read() : null;
             if (given == null && markLostSurface)
@@ -148,6 +148,7 @@ namespace gs
                 WallsAcrossBodies = 0;
             if (WallsAcrossBodies > 0 || WallsUnderAHole > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
+            NextStep = next_step(given, ok, lossesOfAll);
             resultTree = null;
             check_read_copy();
             return ok;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 #if G3_USING_UNITY
 using UnityEngine;
@@ -80,12 +80,22 @@ namespace g3
         public virtual void MakeMesh(DMesh3 m)
         {
             int nV = vertices.Count;
+            int nT = triangles.Count;
             bool bWantNormals = WantNormals && normals != null && normals.Count == vertices.Count;
             if (bWantNormals)
                 m.EnableVertexNormals(Vector3f.AxisY);
             bool bWantUVs = WantUVs && uv != null && uv.Count == vertices.Count;
             if (bWantUVs)
                 m.EnableVertexUVs(Vector2f.Zero);
+            bool bWantGroups = WantGroups && groups != null && groups.Length == nT;
+            if (bWantGroups)
+                m.EnableTriangleGroups();
+            long totalV = (long)m.VertexCount + nV;
+            long totalT = (long)m.TriangleCount + nT;
+            if (totalV <= int.MaxValue && totalT <= int.MaxValue) {
+                bool exact = m.VertexCount == 0 && m.TriangleCount == 0;
+                m.ReserveCapacity((int)totalV, (int)totalT, exact: exact);
+            }
             for (int i = 0; i < nV; ++i) {
 				NewVertexInfo ni = new NewVertexInfo() { v = vertices[i] };
 				if (bWantNormals) {
@@ -99,9 +109,7 @@ namespace g3
                 int vID = m.AppendVertex(ni);
                 Util.gDevAssert(vID == i);
             }
-            int nT = triangles.Count;
-            if (WantGroups && groups != null && groups.Length == nT) {
-                m.EnableTriangleGroups();
+            if (bWantGroups) {
                 for (int i = 0; i < nT; ++i)
                     append_checked(m, triangles[i], groups[i]);
             } else {
