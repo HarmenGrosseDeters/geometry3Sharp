@@ -8,8 +8,8 @@ namespace g3
     /// Tutte embedding (Tutte 1963; Floater 1997, 2003): the boundary is mapped to a circle by arc length and
     /// every interior vertex to the average of its neighbours. For a disc, the map is guaranteed to be
     /// a bijection without flipped triangles in exact arithmetic (the boundary is strictly convex and the weights positive;
-    /// a rounded map with flipped or collapsed triangles has the status FlippedTriangles), but it
-    /// distorts a lot; it is the initialization of SLIM.
+    /// where rounding flips or collapses triangles they are untangled
+    /// with the boundary kept, and the status is FlippedTriangles where that fails), but it distorts a lot; it is the initialization of SLIM.
     /// </summary>
     public class TutteEmbedding
     {
