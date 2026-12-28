@@ -234,8 +234,8 @@ namespace gs
                         ++same;
                         probe.Inside.Add(p);
                         if (4 * outside <= Points && solid(p)) ++sameFilled;
-                    } else if (asGiven > 0.75 && twoSides()) {
-                        // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only)
+                    } else if (asGiven > 0.75 && Math.Abs(asGiven - all) > 0.5 && twoSides()) {
+                        // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only. Where it changed nothing, another part covers the wall, #4576)
                         ++solidAsGiven;
                     }
                 };

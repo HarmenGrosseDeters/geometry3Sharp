@@ -17,7 +17,8 @@ namespace gs
         /// > 0.5), sampled just off both sides of its triangles: reversed if the reference has its solid on
         /// the outer side and none on the inner (OrientedCopy guesses a cavity or an inverted part from the
         /// nesting alone, eg makes a part nested in another one a cavity), and turned outwards if the
-        /// reference is solid on both sides (an inner shell of a solid, not a cavity). Where neither side is solid 1 % of the
+        /// reference is solid on both sides (an inner shell of a solid, not a cavity). Where both are solid because another part covers the wall of a cavity there, the side with the higher winding number
+        /// counts as the solid one, if the uncovered rest says the same (#4576). Where neither side is solid 1 % of the
         /// triangle size away, or the component is not much thicker than that, the sides nearer to the surface count (down to 0.01 %), if the surface is that of the reference there.
         /// </summary>
         public static DMesh3 OrientedByReference(DMesh3 mesh, DMesh3 reference)
@@ -75,6 +76,8 @@ namespace gs
                 // area of the sampled triangles with the reference solid only on the inner side, only on the
                 // outer side, on both
                 double inner = 0, outer = 0, both = 0, total = 0;
+                // of both: where the winding number of the reference is higher on the outer side of its surface
+                double outerOfBoth = 0;
                 // (a sample further inside than the body is thick is beyond it, eg in the solid that a thin plate lies on or in the empty space behind the plate. Of a slab this is the thickness)
                 Vector2d volumeArea = MeshMeasurements.VolumeArea(m, tris, m.GetVertex);
                 double thickness = 2 * Math.Abs(volumeArea.x) / volumeArea.y;
@@ -112,11 +115,16 @@ namespace gs
                         sIn = tree.FastWindingFor(c - far * n, 0.5) > 0.5; sOut = tree.FastWindingFor(c + far * n, 0.5) > 0.5;
                     }
                     total += area;
-                    if (sIn && sOut) both += area;
+                    if (sIn && sOut) {
+                        both += area;
+                        if (winding_is_higher_outside(tree, c, n, 1e-4 * Math.Sqrt(area)))
+                            outerOfBoth += area;
+                    }
                     else if (sIn) inner += area;
                     else if (sOut) outer += area;
                 }
-                if (outer > inner && outer > 0.5 * total)
+                // (covered all over, it makes no difference: the space is solid by the other part)
+                if (outer > inner && outer + outerOfBoth > 0.5 * total)
                     flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
                     flip[ci] = volumeArea.x < 0;
@@ -134,6 +142,12 @@ namespace gs
                 flipped++;
             }
             return m;
+        }
+
+        // is the winding number of tree higher on the side of n of c, by about a whole turn? near: how far beside c to ask (away from the surface of tree there is no difference)
+        static bool winding_is_higher_outside(DMeshAABBTree3 tree, Vector3d c, Vector3d n, double near)
+        {
+            return tree.FastWindingNumber(c + near * n) - tree.FastWindingNumber(c - near * n) > 0.5;
         }
 
         /// <summary>
