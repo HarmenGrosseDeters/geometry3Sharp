@@ -21,8 +21,30 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            try { return ComputeWithFallback(); }
+            try { return ComputeWithFallback() && ReportOnResult(); }
             finally { InputStructuresBuilt = shared.Built; shared = null; }
+        }
+
+        // what is only reported, once for the result: the parts and holes of an input whose faces cross (RequireSameSolid has compared every try) and the distance of the whole surfaces.
+        // false: cancelled (the Result of the wrap stays as in a finer try, that of KeepInputSurface or SurfaceTolerance does not)
+        bool ReportOnResult()
+        {
+            if (!LimitsOnTheInput || Fidelity == null || Result == null) return true;
+            if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || LimitOn(MaxWholeDistance) || MeasureWholeDistance())) return true;
+            if (KeepInputSurface || Counts.ContainsKey("surface_tolerance")) { Result = null; Targets = null; }
+            Status = TetStatus.Cancelled; return false;
+        }
+        bool CompareSolid()
+        {
+            DMesh3 solid = SolidToFollow(); if (!ReferenceEquals(solid, Mesh)) Fidelity.InputCrosses = null;
+            return Fidelity.CompareSolid(Result, solid, FillEnclosedCavities && !KeepInputSurface, ReferenceEquals(solid, Mesh) ? shared : new TetInputStructures(), cancel_or_null());
+        }
+
+        const double DistanceInQuestion = 0.02;        // (of the diagonal: from here on the surfaces are too far apart, by the judge of #2964 and in g3cli)
+        bool MeasureWholeDistance()
+        {
+            DMesh3 solid = SolidToFollow(); bool given = ReferenceEquals(solid, Mesh); if (!given) Fidelity.InputCrosses = null;
+            return Fidelity.MeasureWholeDistance(Result, solid, FillEnclosedCavities && !KeepInputSurface, given ? shared : new TetInputStructures(), cancel_or_null(), LimitOn(MaxWholeDistance) ? MaxWholeDistance : DistanceInQuestion);
         }
 
         bool ComputeWithFallback()
@@ -58,7 +80,8 @@ namespace gs
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
             if (Fidelity == null || Mesh.TriangleCount == 0) return ok;
             if (!LimitsOnTheInput) return ok && ImproveFinalAngle();
-            if (!Judge()) { Status = TetStatus.Cancelled; return false; }       // (Result stays, as in a finer try)
+            // (Result stays, as in a finer try; that of KeepInputSurface does not, as in its other stages)
+            if (!Judge()) { if (KeepInputSurface) { Result = null; Targets = null; } Status = TetStatus.Cancelled; return false; }
             return ok && FollowInput() && ImproveFinalAngle();        // (PointLimitReached keeps its status; Fidelity has the numbers)
         }
         // ComputeCanonical for the given try (0 = the first); a try that is certainly too far off (FarTries) gives false and no Result
@@ -123,6 +146,7 @@ namespace gs
         {
             DMesh3 solid = SolidToFollow();
             if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
+            if (RequireSameSolid && !CompareSolid() || LimitOn(MaxWholeDistance) && !MeasureWholeDistance()) return false;
             // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
             // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
             bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
@@ -142,18 +166,37 @@ namespace gs
             }
             return true;
         }
-        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology; } }
+        // the same checks for tets of another method (MeshEnvelopeTetrahedralization): Fidelity, and what they miss of the limits, distance among them. false: cancelled
+        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, out List<string> misses, out bool distance)
+        {
+            misses = null; distance = false; shared = structures;
+            try {
+                Result = tets; Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared);
+                // (tets that can lie inside the input as well as outside of it: the drift would let one cancel the other)
+                var volumes = new TetMeshFidelity(); if (LimitOn(MaxVolumeError) && !volumes.MeasureVolumesExactly(tets, Mesh, cancel_or_null()) || !Judge()) return false;
+                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes);
+                misses = Misses(Fidelity, smallOnesCount: false); distance = LimitOn(MaxWholeDistance) && !(Fidelity.WholeSurfaceDistance <= MaxWholeDistance * Mesh.GetBounds().DiagonalLength);
+                return true;
+            }
+            finally { Result = null; shared = null; }
+        }
+        bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
         static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
-        // what the result misses of the limits, in words
-        List<string> Misses(TetMeshFidelity f)
+        static bool same_counts(TetMeshFidelity f) { return f.SolidTopology == TetMeshFidelity.TopologyResult.Same && f.InputShape.HasValue && f.InputShape.Value.ToString() == f.ResultShape.ToString(); }
+        // what the result misses of the limits, in words (whole: false: without RequireSameSolid and MaxWholeDistance; smallOnesCount: false: RequireSameTopology goes by the parts, holes and hollow spaces of SolidTopology
+        // where those are the same, one by one (SolidTopology is Same too with one part fewer for each two that nearly touch, whichever part is gone): Topology knows no smallest size, so it refused two bubbles of which one was lost, and accepted it if both were)
+        List<string> Misses(TetMeshFidelity f, bool whole = true, bool smallOnesCount = true)
         {
             string percent(double x) { return (100 * x).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
             var misses = new List<string>(); double diagonal = Mesh.GetBounds().DiagonalLength;
             if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add((double.IsNaN(f.VolumeError) ? "the volume error cannot be measured" : "the volume is off by " + percent(f.VolumeError)) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
             if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
-            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
+            if (whole && LimitOn(MaxWholeDistance) && !(f.WholeSurfaceDistance <= MaxWholeDistance * diagonal))
+                misses.Add((double.IsNaN(f.WholeSurfaceDistance) ? "the distance of the surfaces cannot be measured" : "the surfaces are up to " + percent(f.WholeSurfaceDistance / diagonal) + " of the diagonal apart") + " (MaxWholeDistance = " + percent(MaxWholeDistance) + ")");
+            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different && (smallOnesCount || !same_counts(f))) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
+            else if (whole && RequireSameSolid && f.SolidTopology == TetMeshFidelity.TopologyResult.Different) misses.Add("the tets have " + f.ShapeNote + " (RequireSameSolid)");
             return misses;
         }
 
@@ -175,11 +218,13 @@ namespace gs
             // (null: the tries so far were skipped, FarTries)
             Attempt best = Fidelity == null ? null : new Attempt(this); List<string> misses = Fidelity == null ? null : Misses(Fidelity);
             double solid = Fidelity == null ? double.NaN : Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
+            // the third try is there for the volume: whether and from where it is made is asked without RequireSameSolid and MaxWholeDistance, so whatever passes without these is tried with them too
+            Attempt volume = best; int volumeMisses = Fidelity == null ? 0 : Misses(Fidelity, whole: false).Count;
             finerTryStopped = null; firstAlpha = UsedAlpha;
             try {
                 while ((best == null || misses.Count > 0) && ran < tries) {
                     if (ran == 2 && best == null) break;
-                    double finer = ran == 2 ? FinerOffset(best, misses.Count) : 1;
+                    double finer = ran == 2 ? FinerOffset(volume, volumeMisses) : 1;
                     if (!(finer >= 1)) break;                           // (a finer offset does not help)
                     ++ran;
                     RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3) * finer;
@@ -200,7 +245,9 @@ namespace gs
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
                     // (the third try is there for the volume alone: one that misses another limit instead, eg by a false handle, does not take the place of the second)
-                    if (best == null || !MissesAnother(ran, now.Count, Fidelity.VolumeError, MaxVolumeError) && Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
+                    if (best == null || !(now.Count >= misses.Count && MissesAnother(ran, now.Count, Fidelity.VolumeError, MaxVolumeError)) && Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this) { Ran = ran }; misses = now; }
+                    int left = Misses(Fidelity, whole: false).Count;
+                    if (volume == null || Better(left, Fidelity.VolumeError, volumeMisses, volume.Fidelity.VolumeError)) { volume = new Attempt(this) { Ran = ran }; volumeMisses = left; }
                 }
             }
             finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; firstAlpha = 0; }

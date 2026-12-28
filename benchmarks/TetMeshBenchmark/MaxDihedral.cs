@@ -25,7 +25,7 @@ static class MaxDihedralSample
         string src = args[1];
         double alpha = double.Parse(args[2], Inv), floor = double.Parse(args[3], Inv), G = double.Parse(args[4], Inv);
         var inputs = src == "proc" ? procedural.ToList()
-            : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(System.IO.Path.GetFileName(src), StandardMeshReader.ReadMesh(src)) };
+            : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(System.IO.Path.GetFileName(src), StandardMeshReader.ReadMergedMesh(src)) };
         if (args.Length <= 5 || args[5] != "nohdr") Console.WriteLine(Header);
         foreach (var kv in inputs) foreach (string line in Rows(kv.Key, kv.Value, alpha, floor, G)) Console.WriteLine(line);
         return 0;

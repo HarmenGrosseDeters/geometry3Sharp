@@ -144,6 +144,89 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void IsAtLeast_AsTheFullSum_InBothDirections(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 reversed = Nested();
+            reversed.ReverseOrientation();
+            foreach (DMesh3 scene in new[] { Nested(), Cup(Vector3d.Zero), reversed }) {
+                DMesh3 m = Invariance.Transformed(scene, s);
+                var w = new Number(m);
+                Assert.True(w.Fast);
+                int all = 0, yes = 0, turned = 0;
+                Number.FullSumsOfSide = 0;
+                foreach (Vector3d p in PointsOnAndAround(m, m.CachedBounds.MaxDim)) {
+                    double full = w.Exact(p);
+                    bool at = w.IsAtLeast(p, 0.75);
+                    Assert.Equal(Math.Abs(full) >= 0.75, at);
+                    ++all;
+                    yes += at ? 1 : 0;
+                    turned += at && full < 0 ? 1 : 0;
+                }
+                Assert.True(yes > 50 && yes < all - 50, $"{yes} of {all}");
+                Assert.Equal(scene == reversed ? yes : 0, turned);
+                // (else it is as slow as the full sum)
+                Assert.True(Number.FullSumsOfSide < 0.35 * all, $"{Number.FullSumsOfSide} of {all}");
+            }
+        }
+
+        [Fact]
+        public void IsAtLeast_NextToTheLimitAndAtIt()
+        {
+            DMesh3 cup = Cup(Vector3d.Zero), other = new DMesh3(cup);
+            other.ReverseOrientation();
+            foreach (DMesh3 m in new[] { cup, other }) {
+                var w = new Number(m);
+                int found = 0;
+                foreach ((Vector3d a, Vector3d b) in Across(40))
+                    if (Border(a, b, x => Math.Abs(w.Exact(x)) > 0.75, out Vector3d p, out Vector3d q)) {
+                        ++found;
+                        foreach (Vector3d x in new[] { p, q, p + 1e-6 * (a - b), q - 1e-6 * (a - b), p + 1e-3 * (a - b), q - 1e-3 * (a - b) }) {
+                            double full = Math.Abs(w.Exact(x));
+                            Assert.Equal(full >= 0.75, w.IsAtLeast(x, 0.75));
+                            Assert.True(w.IsAtLeast(x, full));
+                            Assert.False(w.IsAtLeast(x, full * (1 + 1e-15)));
+                        }
+                    }
+                Assert.True(found > 20, $"{found}");
+            }
+            Assert.False(new Number(new DMesh3()).IsAtLeast(Vector3d.Zero, 0.75));
+        }
+
+        // in the plane of a large triangle, close beside its edge: the two sums round its term differently, by up to ten times the bound of the fast one
+        [Fact]
+        public void IsAtLeast_InThePlaneOfATriangle()
+        {
+            var random = new Random(5);
+            const int size = 1 << 22;
+            Func<double, Vector3d> any = r => new Vector3d(Math.Round(r * (2 * random.NextDouble() - 1)), Math.Round(r * (2 * random.NextDouble() - 1)), Math.Round(r * (2 * random.NextDouble() - 1)));
+            int asked = 0;
+            for (int k = 0; k < 40; ++k) {
+                Vector3d a = any(1 << 26), u = any(1000), v = any(1000), far = (1 << 30) * u.Cross(v).Normalized;
+                var m = new DMesh3();
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(a + size * u), m.AppendVertex(a + size * v));
+                // (the fast sum is asked from 65 triangles on: small ones, far away)
+                for (int t = 0; t < 70; ++t) {
+                    Vector3d at = a + random.Next(1, size) * u + random.Next(1, size) * v + far;
+                    m.AppendTriangle(m.AppendVertex(at), m.AppendVertex(at + 8 * u), m.AppendVertex(at + 8 * v));
+                }
+                var w = new Number(m, 1);
+                Assert.True(w.Fast);
+                for (int q = 0; q < 250; ++q) {
+                    Vector3d p = a + random.Next(1, size) * u - random.Next(1, 20) * v;
+                    double full = Math.Abs(w.Exact(p));
+                    if (full == 0)
+                        continue;
+                    ++asked;
+                    Assert.True(w.IsAtLeast(p, full), $"{k} {q} {full:R}");
+                    Assert.False(w.IsAtLeast(p, full * (1 + 1e-15)), $"{k} {q} {full:R}");
+                }
+            }
+            Assert.True(asked > 5000, asked.ToString());
+        }
+
         [Fact]
         public void SideNextToALimit_IsTheOneOfTheFullSum()
         {

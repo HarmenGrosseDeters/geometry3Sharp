@@ -222,10 +222,12 @@ namespace geometry3Sharp.Tests
                 Assert.True(s != null, "no member for " + e.Groups[3].Value);
                 // (TriangleBoxTree and OutlierBoxPartition: the box tree and outlier partition of ExactMeshArrangement.cs, an
                 // exact file; ContouringTopologyCertificate: the exact tests of the contouring's topology certificate, an exact
-                // file; ExactPlanarSimplify: exact planar triangulation simplification of mesh_ops/ExactPlanarSimplify.cs, an exact file)
+                // file; ExactPlanarSimplify: exact planar triangulation simplification of mesh_ops/ExactPlanarSimplify.cs, an exact file;
+                // CloseLayerPairs: a self-join with the error bound of TriangleSeparatingAxes, an exact file)
                 Assert.True(s.ContainingType.Name.StartsWith("ExactMesh") || s.ContainingType.Name == "TriangleBoxTree"
                     || s.ContainingType.Name == "OutlierBoxPartition"
                     || s.ContainingType.Name == "ContouringTopologyCertificate"
+                    || s.ContainingType.Name == "CloseLayerPairs"
                     || s.ContainingType.Name == "ExactPlanarSimplify", s.ContainingType.Name);
             }
         }
@@ -254,13 +256,13 @@ namespace geometry3Sharp.Tests
                 .Concat(Directory.GetFiles(Path.Combine(root, "math", "Generated"), "*.cs"))
                 .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/')).ToList();
             exact.AddRange(new[] { "math/AdaptivePredicates.cs", "math/FixedPoint3.cs", "mesh_ops/ExactTriangulation2.cs",
-                "mesh_ops/ExactPlanarSimplify.cs", "intersection/ExactTriangleIntersection.cs", "mesh_ops/PolyhedralEnvelope.cs",
+                "mesh_ops/ExactPlanarSimplify.cs", "mesh_ops/ExactPlanarSimplify.Ears.cs", "mesh_ops/ExactPlanarSimplify.Parallel.cs", "intersection/ExactTriangleIntersection.cs", "mesh_ops/PolyhedralEnvelope.cs",
                 "mesh_ops/PolyhedralCutCellMesher.cs", "mesh_ops/PolyhedralCutCellMesher.Finalize.cs", "mesh_ops/PolyhedralCutCellMesher.Loops.cs", "mesh_ops/PolyhedralCutCellMesher.Setup.cs", "mesh_ops/PolyhedralCutCellMesher.Slicing.cs", "mesh_ops/PolyhedralMesh3.cs", "mesh_ops/ToleranceBandBoolean.cs",
                 "mesh_ops/ExactRestrictedVoronoi.cs", "mesh_ops/RestrictedDelaunayRefinement.cs",
                 "comp_geom/ConvexHull3.cs", "comp_geom/ConvexHull3.ExactGrid.cs", "comp_geom/ConvexHull3.Input.cs", "comp_geom/ConvexHull3.Kernel.cs",
                 "comp_geom/ConvexHull3.Measures.cs", "comp_geom/ConvexHull3.Quickhull.cs",
                 "comp_geom/StraightSkeleton2d.cs", "comp_geom/StraightSkeleton2d.Input.cs", "comp_geom/StraightSkeleton2d.Output.cs", "comp_geom/StraightSkeleton2d.SplitEvents.cs", "comp_geom/StraightSkeleton2d.Wavefront.cs", "comp_geom/StraightSkeleton2dKernel.cs", "comp_geom/StraightSkeleton2dKernel.CutHits.cs", "comp_geom/StraightSkeleton2dKernel.Events.cs", "comp_geom/StraightSkeleton2dKernel.Radicals.cs",
-                "mesh_ops/HexMeshQuality.cs",
+                "mesh_ops/HexMeshQuality.cs", "mesh_ops/CloseLayerPairs.cs",
                 "mesh_ops/MeshConvexDecomposition.Cut.cs" });
             Assert.True(exact.Count >= 9);
             Assert.Contains("math/Generated/IndirectPredicates.cs", exact);
@@ -286,7 +288,7 @@ namespace geometry3Sharp.Tests
             foreach (string f in new[] { "mesh_ops/IntrinsicTriangulation.cs", "mesh_ops/IntrinsicTriangulationRefinement.cs", "mesh_ops/IntrinsicCommonSubdivision.cs",
                                          "mesh_ops/VectorHeatMethod.cs", "mesh_ops/MeshGeodesicDistance.cs", "mesh_ops/MeshGeodesicPath.cs", "mesh_ops/MeshGeodesicBezier.cs",
                                          "solvers/SparseCholesky.cs", "math/CoreMath/CoreMathSin.cs", "math/CoreMath/CoreMathExp.cs", "math/CoreMath/CoreMathComposed.cs",
-                                         "mesh_ops/TerrainSlope.cs", "mesh_ops/TerrainSlopeDesign.cs", "mesh_ops/TerrainSlopeMap.cs", "mesh_ops/TerrainSlopeComposite.cs",
+                                         "mesh_ops/TerrainSlope.cs", "mesh_ops/TerrainSlopeDesign.cs", "mesh_ops/TerrainSlopeDesign.Attempts.cs", "mesh_ops/TerrainSlopeDesign.Build.cs", "mesh_ops/TerrainSlopeDesign.Compute.cs", "mesh_ops/TerrainSlopeMap.cs", "mesh_ops/TerrainSlopeMap.Domain.cs", "mesh_ops/TerrainSlopeMap.Realize.cs", "mesh_ops/TerrainSlopeMap.Repair.cs", "mesh_ops/TerrainSlopeMap.Simplify.cs", "mesh_ops/TerrainSlopeComposite.cs", "mesh_ops/TerrainSlopeComposite.Bounds.cs", "mesh_ops/TerrainSlopeComposite.Triangulate.cs",
                                          "mesh_ops/TerrainSlopeOverlay.cs", "mesh_ops/TerrainSlopeLocalFrame.cs", "mesh_ops/TerrainSlopeCatchLineBound.cs",
                                          // the quad pipeline (#1713)
                                          "mesh_ops/CrossField.cs", "mesh_ops/PositionField.cs", "mesh_ops/QuadRemesher.cs", "mesh_ops/QuadRemesher.Extraction.cs", "mesh_ops/QuadRemesher.Retries.cs", "mesh_ops/QuadRemesher.SurfaceRepair.cs", "mesh_ops/IntegrableFrames.cs", "mesh_ops/MeshPrincipalCurvature.cs" }) {
@@ -294,7 +296,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(Severity(set, root, f, ExactCodeApiAnalyzer.LibmId) == ReportDiagnostic.Error, f);
             }
             // (TerrainSafety is not part of the slope design: its Math.Cos of a user angle stays)
-            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "mesh_ops/MeshCurvature.cs", "math/ExactPredicates.cs", "mesh_ops/TerrainSafety.cs", "mesh_ops/MeshTopology.cs" })
+            foreach (string f in new[] { "math/MathUtil.cs", "mesh/DMesh3.cs", "mesh_ops/MeshCurvature.cs", "math/ExactPredicates.cs", "mesh_ops/TerrainSafety.cs", "mesh_ops/TerrainBreakLines.cs", "mesh_ops/MeshTopology.cs" })
                 Assert.True(Severity(set, root, f, ExactCodeApiAnalyzer.LibmId) == ReportDiagnostic.Suppress, f);
         }
 

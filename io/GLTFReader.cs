@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 namespace g3
 {
@@ -16,7 +18,9 @@ namespace g3
     /// the primitive index is stored as face group. The glTF mesh name is stored as "name" metadata if the
     /// builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and TEXCOORD_0, including sparse and
     /// normalized-integer accessors. Triangle lists, strips and fans are read; point and line primitives are skipped.
-    /// Materials, textures and animations are ignored. A mesh with a skin is read as its joints place it in the file (its rest
+    /// Materials are ignored unless <see cref="ReadMaterials"/> or <see cref="ReadOptions.ReadMaterials"/> is true (when
+    /// enabled, PBR metallic-roughness parameters and image URIs are built as <see cref="PbrMaterial"/>); embedded image
+    /// bytes and animations are ignored. A mesh with a skin is read as its joints place it in the file (its rest
     /// pose: each vertex by the weighted joint transforms times their inverse bind matrices; the mesh node's own transform does
     /// not count), unless ApplyNodeTransforms is false. A morph target with a weight, GPU instancing and a mesh that only another
     /// scene shows would change what is read: <see cref="warningEvent"/> says so, as for a skin that cannot be applied. Coordinates are not converted
@@ -41,6 +45,20 @@ namespace g3
         /// </summary>
         public bool ApplyNodeTransforms = true;
 
+        /// <summary>
+        /// If true (or if <see cref="ReadOptions.ReadMaterials"/> is true), glTF PBR metallic-roughness materials
+        /// are built as <see cref="PbrMaterial"/> entries via <see cref="IMeshBuilder.BuildMaterial"/> and assigned
+        /// via <see cref="IMeshBuilder.AssignMaterial"/>. Default false, preserving previous reader behavior.
+        /// Damaged material entries or fields emit warnings and are skipped so the mesh is still read.
+        /// </summary>
+        public bool ReadMaterials = false;
+
+        internal bool ResolveUriChargesLimits = false;
+
+        sealed class GLTFLimitException : Exception
+        {
+            public GLTFLimitException(string message) : base(message) { }
+        }
 
         const uint GLBMagic = 0x46546C67;     // "glTF"
         const uint ChunkJSON = 0x4E4F534A;
@@ -48,6 +66,27 @@ namespace g3
 
         Dictionary<string, object> root;
         List<byte[]> buffers;
+        bool readMaterialsActive;
+        List<PbrMaterial> parsedMaterials;
+        MeshReadLimits limits;
+
+        void check_cancel()
+        {
+            if (limits != null && limits.Cancel.IsCancellationRequested) {
+                limits.Cancelled = true;
+                throw new OperationCanceledException(limits.Cancel);
+            }
+        }
+
+        void throw_limit(string format, params object[] args)
+        {
+            string msg = string.Format(CultureInfo.InvariantCulture, format, args);
+            if (limits != null) {
+                limits.LimitExceeded = true;
+                limits.LimitMessage = msg;
+            }
+            throw new GLTFLimitException(msg);
+        }
 
         // affine transform x' = Linear*x + T
         struct Affine3d
@@ -86,23 +125,45 @@ namespace g3
             public Vector2f[] UVs;
             public List<Index3i> Triangles;
             public Dictionary<string, object> Attributes;     // for JOINTS_n and WEIGHTS_n
+            public int MaterialIndex = -1;
         }
 
 
         /// <summary>
         /// Read a .gltf or .glb file from stream (read to the end) and append one mesh per mesh instance to builder.
-        /// Of options only AllowNonFiniteCoordinates is used. Does not throw. On an error nothing is appended: every instance is read and
+        /// Of options, AllowNonFiniteCoordinates and Limits are used. Does not throw. On an error nothing is appended: every instance is read and
         /// checked (mesh index, accessors, unsigned integer index types, finite positions) before the first mesh.
         /// </summary>
         public IOReadResult Read(Stream stream, ReadOptions options, IMeshBuilder builder)
         {
             readOptions = options;
+            limits = options != null ? options.Limits : null;
             if (stream == null) return new IOReadResult(IOCode.FileAccessError, "error reading glTF: the stream is null");
             if (builder == null) return new IOReadResult(IOCode.GenericReaderError, "error reading glTF: the builder is null");
+            if (limits != null)
+                limits.BeginRead();
             try {
+                if (limits != null && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 return read(stream, builder);
+            } catch (GLTFLimitException e) {
+                return new IOReadResult(IOCode.FileParsingError, e.Message);
+            } catch (BoundedMeshIO.IOByteLimitException e) {
+                return new IOReadResult(IOCode.FileParsingError, e.Message);
+            } catch (OperationCanceledException) when (limits != null && (limits.Cancelled || limits.Cancel.IsCancellationRequested)) {
+                return limits.CancelRead();
             } catch (Exception e) {
+                if (limits != null) {
+                    if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                        return limits.CancelRead();
+                    if (limits.LimitExceeded)
+                        return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                }
                 return new IOReadResult(IOCode.FileParsingError, "error reading glTF: " + e.Message);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+                limits = null;
             }
         }
 
@@ -111,19 +172,25 @@ namespace g3
         {
             viewlessValues = 0;
             viewlessAccessors.Clear();
+            readMaterialsActive = ReadMaterials || (readOptions != null && readOptions.ReadMaterials);
+            parsedMaterials = null;
             byte[] data = read_all(stream);
+            check_cancel();
             byte[] glbBin = null;
             string json;
             if (data.Length >= 12 && BitConverter.ToUInt32(data, 0) == GLBMagic) {
                 IOReadResult r = parse_glb(data, out json, out glbBin);
                 if (r.code != IOCode.Ok)
                     return r;
+                if (BitConverter.ToUInt32(data, 8) > data.Length)
+                    emit_warning("GLB file is shorter than its header says: it may be truncated");
             } else {
                 json = Encoding.UTF8.GetString(data);
                 if (json.Length > 0 && json[0] == '﻿')
                     json = json.Substring(1);
             }
 
+            check_cancel();
             try {
                 root = MiniJson.Parse(json) as Dictionary<string, object>;
             } catch (FormatException e) {
@@ -147,6 +214,19 @@ namespace g3
             IOReadResult result = load_buffers(glbBin);
             if (result.code != IOCode.Ok)
                 return result;
+
+            if (readMaterialsActive) {
+                try {
+                    parsedMaterials = read_materials();
+                } catch (GLTFLimitException) {
+                    throw;
+                } catch (OperationCanceledException) {
+                    throw;
+                } catch (Exception e) {
+                    emit_warning("error reading glTF materials (skipping all materials): " + e.Message);
+                    parsedMaterials = null;
+                }
+            }
 
             List<object> meshes = get_list(root, "meshes");
             List<object> nodes = get_list(root, "nodes");
@@ -174,8 +254,14 @@ namespace g3
                     if (isChild[i] == false)
                         collect_instances(nodes, i, Affine3d.Identity, instances, instanceNodes, visited, 0);
             } else {
-                for (int i = 0; i < meshes.Count; ++i)
+                for (int i = 0; i < meshes.Count; ++i) {
+                    if (limits != null) {
+                        if ((i & 255) == 0) check_cancel();
+                        if (limits.MaxElements > 0 && instances.Count >= limits.MaxElements)
+                            throw_limit("glTF instance count exceeds MaxElements ({0})", limits.MaxElements);
+                    }
                     instances.Add(new KeyValuePair<int, Affine3d>(i, Affine3d.Identity));
+                }
             }
 
             // every instance is read and checked before the first mesh is appended: a failure leaves nothing in the builder (it kept
@@ -184,7 +270,9 @@ namespace g3
             var placed = new List<KeyValuePair<List<Primitive>, Affine3d>>(instances.Count);
             var skins = new SkinPose(this, nodes);
             int nUnposed = 0;
+            long totalVerts = 0, totalTris = 0, totalElems = 0;
             for (int ii = 0; ii < instances.Count; ++ii) {
+                check_cancel();
                 var instance = instances[ii];
                 int mi = instance.Key;
                 if (mi < 0 || mi >= meshes.Count)
@@ -193,7 +281,17 @@ namespace g3
                 if (cache.TryGetValue(mi, out prims) == false) {
                     try {
                         prims = read_mesh(meshes[mi] as Dictionary<string, object>);
+                    } catch (GLTFLimitException) {
+                        throw;
+                    } catch (OperationCanceledException) when (limits != null && (limits.Cancelled || limits.Cancel.IsCancellationRequested)) {
+                        throw;
                     } catch (Exception e) {
+                        if (limits != null) {
+                            if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                                return limits.CancelRead();
+                            if (limits.LimitExceeded)
+                                return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                        }
                         return new IOReadResult(IOCode.FileParsingError, "error reading glTF mesh " + mi + ": " + e.Message);
                     }
                     cache[mi] = prims;
@@ -203,6 +301,12 @@ namespace g3
                     Dictionary<string, object> node = nodes[instanceNodes[ii]] as Dictionary<string, object>;
                     if (node.ContainsKey("skin")) {
                         List<Primitive> posed = skins.Apply(prims, node["skin"]);
+                        if (limits != null) {
+                            if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                                return limits.CancelRead();
+                            if (limits.LimitExceeded)
+                                return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? "glTF limit exceeded");
+                        }
                         if (posed != null) {
                             prims = posed;
                             xform = Affine3d.Identity;
@@ -210,13 +314,32 @@ namespace g3
                             nUnposed++;
                     }
                 }
+                if (limits != null) {
+                    long instVerts = 0, instTris = 0;
+                    foreach (Primitive p in prims) {
+                        if (limits.HasVerticesLimit && p.Positions.Length > limits.EffectiveVerticesCap - totalVerts - instVerts)
+                            throw_limit("glTF vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                        instVerts += p.Positions.Length;
+                        if (limits.HasTrianglesLimit && p.Triangles.Count > limits.EffectiveTrianglesCap - totalTris - instTris)
+                            throw_limit("glTF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                        instTris += p.Triangles.Count;
+                    }
+                    if (limits.MaxElements > 0 && (instVerts > limits.MaxElements - totalElems || instTris > limits.MaxElements - totalElems - instVerts))
+                        throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
+                    totalVerts += instVerts;
+                    totalTris += instTris;
+                    totalElems += instVerts + instTris;
+                }
                 placed.Add(new KeyValuePair<List<Primitive>, Affine3d>(prims, xform));
-                foreach (Primitive p in prims)
-                    foreach (Vector3d q in p.Positions) {
-                        Vector3d pos = xform.TransformPoint(q);
+                foreach (Primitive p in prims) {
+                    Vector3d[] positions = p.Positions;
+                    for (int pi = 0; pi < positions.Length; ++pi) {
+                        if (limits != null && (pi & 1023) == 0) check_cancel();
+                        Vector3d pos = xform.TransformPoint(positions[pi]);
                         if (ReadOptions.RejectsPosition(readOptions, pos.x, pos.y, pos.z))
                             return new IOReadResult(IOCode.FileParsingError, "error reading glTF: " + ReadOptions.NonFinitePosition(pos.x, pos.y, pos.z).message);
                     }
+                }
             }
             if (instances.Count == 0 && meshes.Count > 0)
                 emit_warning(string.Format("the glTF scene shows none of the {0} meshes of the file", meshes.Count));
@@ -232,9 +355,18 @@ namespace g3
                 emit_warning(string.Format("{0} glTF mesh(es) have a skin that cannot be applied: size and place may be wrong", nUnposed));
             warn_unread_content(nodes, meshes, visited, instances);
 
-            for (int ii = 0; ii < instances.Count; ++ii)
+            int[] builderMaterialIds = null;
+            if (readMaterialsActive && parsedMaterials != null && parsedMaterials.Count > 0) {
+                builderMaterialIds = new int[parsedMaterials.Count];
+                for (int i = 0; i < parsedMaterials.Count; ++i)
+                    builderMaterialIds[i] = parsedMaterials[i] != null ? builder.BuildMaterial(parsedMaterials[i]) : -1;
+            }
+
+            for (int ii = 0; ii < instances.Count; ++ii) {
+                check_cancel();
                 append_mesh(placed[ii].Key, placed[ii].Value,
-                    get_string(meshes[instances[ii].Key] as Dictionary<string, object>, "name", null), builder);
+                    get_string(meshes[instances[ii].Key] as Dictionary<string, object>, "name", null), builder, builderMaterialIds);
+            }
             return IOReadResult.Ok;
         }
 
@@ -293,10 +425,37 @@ namespace g3
         }
 
 
-        static byte[] read_all(Stream stream)
+        byte[] read_all(Stream stream)
         {
+            if (limits == null) {
+                using (MemoryStream ms = new MemoryStream()) {
+                    stream.CopyTo(ms);
+                    return ms.ToArray();
+                }
+            }
+
+            bool alreadyBounded = stream is BoundedMeshIO.NonClosingBoundedStream;
             using (MemoryStream ms = new MemoryStream()) {
-                stream.CopyTo(ms);
+                byte[] buf = new byte[65536];
+                while (true) {
+                    check_cancel();
+                    int toRead = buf.Length;
+                    if (!alreadyBounded && limits.HasFileBytesLimit) {
+                        long remaining = limits.EffectiveFileBytesCap - limits.BytesRead;
+                        if (remaining < 0)
+                            throw_limit("glTF input stream exceeded MaxFileBytes ({0} bytes)", limits.EffectiveFileBytesCap);
+                        toRead = remaining >= buf.Length ? buf.Length : (int)(remaining + 1L);
+                    }
+                    int n = stream.Read(buf, 0, toRead);
+                    if (n <= 0)
+                        break;
+                    if (!alreadyBounded) {
+                        limits.AddBytes(n);
+                        if (limits.HasFileBytesLimit && limits.BytesRead > limits.EffectiveFileBytesCap)
+                            throw_limit("glTF input stream exceeded MaxFileBytes ({0} bytes > {1} bytes)", limits.BytesRead, limits.EffectiveFileBytesCap);
+                    }
+                    ms.Write(buf, 0, n);
+                }
                 return ms.ToArray();
             }
         }
@@ -308,7 +467,7 @@ namespace g3
             uint version = BitConverter.ToUInt32(data, 4);
             if (version != 2)
                 return new IOReadResult(IOCode.FormatNotSupportedError, "only GLB version 2 is supported");
-            long length = Math.Min(BitConverter.ToUInt32(data, 8), data.Length);
+            long length = Math.Min(BitConverter.ToUInt32(data, 8), data.Length);     // (Read() warns where the header declares more)
             long pos = 12;
             while (pos + 8 <= length) {
                 uint chunkLength = BitConverter.ToUInt32(data, (int)pos);
@@ -335,6 +494,7 @@ namespace g3
             buffers = new List<byte[]>();
             List<object> list = get_list(root, "buffers");
             for (int i = 0; i < list.Count; ++i) {
+                check_cancel();
                 Dictionary<string, object> b = list[i] as Dictionary<string, object>;
                 int byteLength = get_int(b, "byteLength", 0);
                 string uri = get_string(b, "uri", null);
@@ -347,17 +507,40 @@ namespace g3
                     int comma = uri.IndexOf(',');
                     if (comma < 0 || uri.Substring(0, comma).EndsWith(";base64") == false)
                         return new IOReadResult(IOCode.FormatNotSupportedError, "glTF buffer " + i + " has a data uri that is not base64");
+                    check_cancel();
+                    if (limits != null && limits.HasFileBytesLimit) {
+                        long b64Len = uri.Length - (comma + 1);
+                        long estBytes = (b64Len / 4L) * 3L;
+                        if (estBytes > limits.EffectiveFileBytesCap)
+                            throw_limit("glTF base64 buffer {0} exceeds MaxFileBytes ({1} bytes > {2} bytes)", i, estBytes, limits.EffectiveFileBytesCap);
+                    }
                     bytes = Convert.FromBase64String(uri.Substring(comma + 1));
+                    check_cancel();
                 } else {
                     if (ResolveUri == null)
                         return new IOReadResult(IOCode.FileAccessError, "glTF buffer " + i + " references external file " + uri + ", but no ResolveUri function is set");
                     try {
                         bytes = ResolveUri(Uri.UnescapeDataString(uri));
+                    } catch (BoundedMeshIO.IOByteLimitException) {
+                        throw;
+                    } catch (OperationCanceledException) when (limits != null && (limits.Cancelled || limits.Cancel.IsCancellationRequested)) {
+                        throw;
                     } catch (Exception e) {
+                        if (limits != null) {
+                            if (limits.Cancelled || limits.Cancel.IsCancellationRequested)
+                                return limits.CancelRead();
+                            if (limits.LimitExceeded)
+                                return new IOReadResult(IOCode.FileParsingError, limits.LimitMessage ?? e.Message);
+                        }
                         return new IOReadResult(IOCode.FileAccessError, "could not read glTF buffer " + uri + ": " + e.Message);
                     }
                     if (bytes == null)
                         return new IOReadResult(IOCode.FileAccessError, "could not read glTF buffer " + uri);
+                    if (limits != null && !ResolveUriChargesLimits) {
+                        limits.AddBytes(bytes.Length);
+                        if (limits.HasFileBytesLimit && limits.BytesRead > limits.EffectiveFileBytesCap)
+                            throw_limit("External glTF buffer '{0}' exceeded MaxFileBytes ({1} bytes > {2} bytes)", uri, limits.BytesRead, limits.EffectiveFileBytesCap);
+                    }
                 }
                 if (bytes.Length < byteLength)
                     return new IOReadResult(IOCode.FileParsingError, "glTF buffer " + i + " is shorter than its byteLength");
@@ -373,6 +556,8 @@ namespace g3
         void collect_instances(List<object> nodes, int ni, Affine3d parent, List<KeyValuePair<int, Affine3d>> instances,
             List<int> instanceNodes, bool[] visited, int depth)
         {
+            if (limits != null && (instances.Count & 255) == 0)
+                check_cancel();
             if (ni < 0 || ni >= nodes.Count || depth > 256)
                 throw new FormatException("glTF node hierarchy is invalid");
             if (visited[ni])
@@ -382,6 +567,8 @@ namespace g3
             Affine3d xform = parent * node_matrix(node);
             int mesh = get_int(node, "mesh", -1);
             if (mesh >= 0) {
+                if (limits != null && limits.MaxElements > 0 && instances.Count >= limits.MaxElements)
+                    throw_limit("glTF instance count exceeds MaxElements ({0})", limits.MaxElements);
                 instances.Add(new KeyValuePair<int, Affine3d>(mesh, xform));
                 instanceNodes.Add(ni);
             }
@@ -418,14 +605,53 @@ namespace g3
         }
 
 
+        void check_viewless_accessor_limit(int ai, string name)
+        {
+            if (limits == null || !limits.HasVerticesLimit)
+                return;
+            List<object> accessors = get_list(root, "accessors");
+            if (ai < 0 || ai >= accessors.Count)
+                return;
+            Dictionary<string, object> acc = accessors[ai] as Dictionary<string, object>;
+            if (acc != null && !acc.ContainsKey("bufferView")) {
+                int count = get_int(acc, "count", 0);
+                if (count > limits.EffectiveVerticesCap)
+                    throw_limit("glTF viewless {0} accessor count ({1}) exceeds MaxVertices ({2})", name, count, limits.EffectiveVerticesCap);
+            }
+        }
+
+        void check_attr_limit(Dictionary<string, object> attribs, string name)
+        {
+            if (limits == null || !attribs.ContainsKey(name))
+                return;
+            List<object> accessors = get_list(root, "accessors");
+            int ai = to_int(attribs[name]);
+            if (ai < 0 || ai >= accessors.Count)
+                return;
+            Dictionary<string, object> acc = accessors[ai] as Dictionary<string, object>;
+            if (acc == null)
+                return;
+            int count = get_int(acc, "count", 0);
+            if (!acc.ContainsKey("bufferView")) {
+                if (limits.HasVerticesLimit && count > limits.EffectiveVerticesCap)
+                    throw_limit("glTF viewless {0} accessor count ({1}) exceeds MaxVertices ({2})", name, count, limits.EffectiveVerticesCap);
+                return;
+            }
+            if (limits.HasVerticesLimit && count > limits.EffectiveVerticesCap)
+                throw_limit("glTF {0} accessor count ({1}) exceeds MaxVertices ({2})", name, count, limits.EffectiveVerticesCap);
+            if (limits.MaxElements > 0 && count > limits.MaxElements)
+                throw_limit("glTF {0} accessor count ({1}) exceeds MaxElements ({2})", name, count, limits.MaxElements);
+        }
 
         List<Primitive> read_mesh(Dictionary<string, object> mesh)
         {
             List<Primitive> result = new List<Primitive>();
             int nSkipped = 0;
+            long meshVerts = 0, meshTris = 0;
             if (get_list(mesh, "primitives").Count == 0)
                 emit_warning("a glTF mesh has no primitives, so no triangles");
             foreach (object po in get_list(mesh, "primitives")) {
+                check_cancel();
                 Dictionary<string, object> p = po as Dictionary<string, object>;
                 int mode = get_int(p, "mode", 4);
                 if (mode < 4 || mode > 6) {
@@ -436,9 +662,38 @@ namespace g3
                 if (attribs == null || attribs.ContainsKey("POSITION") == false)
                     throw new FormatException("primitive has no POSITION attribute");
 
+                int posAccIdx = to_int(attribs["POSITION"]);
+                if (limits != null) {
+                    List<object> accsPre = get_list(root, "accessors");
+                    if (posAccIdx >= 0 && posAccIdx < accsPre.Count) {
+                        Dictionary<string, object> posAcc = accsPre[posAccIdx] as Dictionary<string, object>;
+                        int posCount = get_int(posAcc, "count", 0);
+                        if (posCount >= 0) {
+                            if (limits.HasVerticesLimit && posCount > limits.EffectiveVerticesCap - meshVerts)
+                                throw_limit("glTF vertex count exceeds MaxVertices ({0})", limits.EffectiveVerticesCap);
+                            if (limits.MaxElements > 0 && posCount > limits.MaxElements - meshVerts - meshTris)
+                                throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
+                        }
+                    }
+                    check_attr_limit(attribs, "NORMAL");
+                    check_attr_limit(attribs, "COLOR_0");
+                    check_attr_limit(attribs, "TEXCOORD_0");
+                    check_attr_limit(attribs, "JOINTS_0");
+                    check_attr_limit(attribs, "WEIGHTS_0");
+                }
+
                 Primitive prim = new Primitive();
                 prim.Attributes = attribs;
-                double[] pos = read_accessor(to_int(attribs["POSITION"]), 3);
+                if (readMaterialsActive && p.ContainsKey("material")) {
+                    if (try_to_int(p["material"], out int matIdx) &&
+                        parsedMaterials != null && matIdx >= 0 && matIdx < parsedMaterials.Count &&
+                        parsedMaterials[matIdx] != null) {
+                        prim.MaterialIndex = matIdx;
+                    } else {
+                        emit_warning("glTF primitive references invalid or skipped material index; keeping mesh without material");
+                    }
+                }
+                double[] pos = read_accessor(posAccIdx, 3);
                 prim.Positions = new Vector3d[pos.Length / 3];
                 for (int i = 0; i < prim.Positions.Length; ++i)
                     prim.Positions[i] = new Vector3d(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]);
@@ -477,11 +732,29 @@ namespace g3
                     int ia = to_int(p["indices"]);
                     if (ia >= 0 && ia < accs.Count && !is_index_type(get_int(accs[ia] as Dictionary<string, object>, "componentType", 5126)))
                         throw new FormatException("index accessor " + ia + " has componentType " + get_int(accs[ia] as Dictionary<string, object>, "componentType", 5126) + ", not an unsigned integer type");
+                    if (limits != null && ia >= 0 && ia < accs.Count) {
+                        Dictionary<string, object> idxAcc = accs[ia] as Dictionary<string, object>;
+                        int idxCount = get_int(idxAcc, "count", 0);
+                        if (idxCount >= 0) {
+                            long estTris = mode == 4 ? idxCount / 3L : (idxCount >= 3 ? idxCount - 2L : 0L);
+                            if (limits.HasTrianglesLimit && estTris > limits.EffectiveTrianglesCap - meshTris)
+                                throw_limit("glTF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                            if (limits.MaxElements > 0 && estTris > limits.MaxElements - meshVerts - meshTris - nv)
+                                throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
+                        }
+                    }
                     double[] idx = read_accessor(ia, 1);
                     indices = new int[idx.Length];
                     for (int i = 0; i < idx.Length; ++i)
                         indices[i] = MathUtil.ToIntSaturating(idx[i]);
                 } else {
+                    if (limits != null) {
+                        long estTris = mode == 4 ? nv / 3L : (nv >= 3 ? nv - 2L : 0L);
+                        if (limits.HasTrianglesLimit && estTris > limits.EffectiveTrianglesCap - meshTris)
+                            throw_limit("glTF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                        if (limits.MaxElements > 0 && estTris > limits.MaxElements - meshVerts - meshTris - nv)
+                            throw_limit("glTF element count exceeds MaxElements ({0})", limits.MaxElements);
+                    }
                     indices = new int[nv];
                     for (int i = 0; i < nv; ++i)
                         indices[i] = i;
@@ -504,6 +777,8 @@ namespace g3
                     for (int i = 1; i + 1 < indices.Length; ++i)
                         prim.Triangles.Add(new Index3i(indices[0], indices[i], indices[i + 1]));
                 }
+                meshVerts += nv;
+                meshTris += prim.Triangles.Count;
                 result.Add(prim);
             }
             if (nSkipped > 0)
@@ -546,8 +821,11 @@ namespace g3
                 // (all accessors of one read together: a file of many accessors without data must not add up to gigabytes; an
                 // accessor that is read again, eg by two primitives, counts once)
                 viewlessValues += nValues;
-                if (viewlessValues > MaxValuesWithoutView)
+                if (viewlessValues > MaxValuesWithoutView) {
+                    if (limits != null)
+                        throw_limit("glTF accessors without a bufferView exceed MaxValuesWithoutView ({0} > {1} values, accessor {2})", viewlessValues, MaxValuesWithoutView, index);
                     throw new FormatException("accessors without a bufferView have more than " + MaxValuesWithoutView + " values together (accessor " + index + ")");
+                }
             }
 
             Dictionary<string, object> sparse = get_obj(acc, "sparse");
@@ -578,6 +856,7 @@ namespace g3
                 double[] val = new double[(long)sparseCount * nComponents];
                 read_view(get_int(sVal, "bufferView", -1), get_int(sVal, "byteOffset", 0), sparseCount, nComponents, componentType, normalized, compSize, val, -1);
                 for (int i = 0; i < sparseCount; ++i) {
+                    if (limits != null && (i & 1023) == 0) check_cancel();
                     int k = MathUtil.ToIntSaturating(idx[i]);
                     if (k < 0 || k >= count)
                         throw new FormatException("sparse accessor index out of range");
@@ -637,6 +916,7 @@ namespace g3
             if (count == 0)
                 return;
             for (int i = 0; i < count; ++i) {
+                if (limits != null && (i & 1023) == 0) check_cancel();
                 long elemStart = start + (long)i * stride;
                 for (int j = 0; j < nComponents; ++j)
                     values[(long)i * nComponents + j] = read_component(buffer, (int)(elemStart + j * compSize), componentType, normalized);
@@ -687,6 +967,13 @@ namespace g3
 
         static bool is_index_type(int componentType) { return componentType == 5121 || componentType == 5123 || componentType == 5125; }
 
+        // a normal that lies in the plane of a flattened node has no direction there: it stays as in the file
+        static Vector3f turned_normal(Matrix3d normalXform, Vector3f normal)
+        {
+            Vector3d n = (normalXform * (Vector3d)normal).Normalized;
+            return (n == Vector3d.Zero) ? (Vector3f)((Vector3d)normal).Normalized : (Vector3f)n;
+        }
+
         // inverse transpose of the linear part without an absolute determinant limit (scale^3 fell below it for a
         // node scale of about 2e-3, #1827): the cofactor matrix is the inverse transpose times the determinant
         static Matrix3d normal_matrix(Matrix3d linear)
@@ -694,10 +981,14 @@ namespace g3
             double lmax = Math.Max(Math.Max(Math.Abs(linear.Row0.MaxAbs), Math.Abs(linear.Row1.MaxAbs)), Math.Abs(linear.Row2.MaxAbs));
             if (lmax > 0 && !double.IsInfinity(lmax) && !double.IsNaN(lmax)) {
                 Vector3d r0 = linear.Row0 / lmax, r1 = linear.Row1 / lmax, r2 = linear.Row2 / lmax;
-                double det = r0.Dot(r1.Cross(r2));      // dimensionless: the limit is relative to the size of the matrix
-                if (Math.Abs(det) > MathUtil.ZeroTolerance) {
-                    double sign = det < 0 ? -1 : 1;
-                    return new Matrix3d(sign * r1.Cross(r2), sign * r2.Cross(r0), sign * r0.Cross(r1), true);
+                // no limit on the determinant: a node scale of 100 x 0.01 x 0.01 is regular, and its normals must still be turned (#3930).
+                // The cofactors are scaled to 1 again, else their small entries are cut off when a normal is normalized
+                Vector3d c0 = r1.Cross(r2), c1 = r2.Cross(r0), c2 = r0.Cross(r1);
+                double cmax = Math.Max(Math.Max(c0.MaxAbs, c1.MaxAbs), c2.MaxAbs);
+                if (cmax > 0) {
+                    // the sign by which the triangles are turned round, also where the determinant is only rounding (a flattened node)
+                    double s = (linear.Determinant < 0 ? -1 : 1) / cmax;
+                    return new Matrix3d(s * c0, s * c1, s * c2, true);
                 }
             }
             return Matrix3d.Identity;
@@ -724,11 +1015,18 @@ namespace g3
             public List<Primitive> Apply(List<Primitive> prims, object skin)
             {
                 try {
+                    reader.check_cancel();
                     Affine3d[] joints = joint_matrices(to_int(skin));      // (a bad number is a skin that cannot be applied)
                     var result = new List<Primitive>(prims.Count);
-                    foreach (Primitive p in prims)
+                    foreach (Primitive p in prims) {
+                        reader.check_cancel();
                         result.Add(pose(p, joints));
+                    }
                     return result;
+                } catch (GLTFLimitException) {
+                    throw;
+                } catch (OperationCanceledException) when (reader.limits != null && (reader.limits.Cancelled || reader.limits.Cancel.IsCancellationRequested)) {
+                    throw;
                 } catch (Exception) {
                     return null;
                 }
@@ -743,11 +1041,14 @@ namespace g3
                 var linear2 = new Vector3d[nv];
                 var shift = new Vector3d[nv];
                 for (int set = 0; set == 0 || p.Attributes.ContainsKey("JOINTS_" + set); ++set) {
+                    reader.check_cancel();
                     double[] j = reader.read_accessor(to_int(p.Attributes["JOINTS_" + set]), 4);
                     double[] w = reader.read_accessor(to_int(p.Attributes["WEIGHTS_" + set]), 4);
                     if (j.Length != 4 * nv || w.Length != 4 * nv)
                         throw new FormatException("joints or weights do not match the vertices");
                     for (int i = 0; i < 4 * nv; ++i) {
+                        if ((i & 1023) == 0)
+                            reader.check_cancel();
                         double weight = w[i];
                         if (weight == 0)
                             continue;
@@ -763,10 +1064,13 @@ namespace g3
 
                 var posed = new Primitive() {
                     Positions = new Vector3d[nv], Normals = p.Normals != null ? new Vector3f[nv] : null,
-                    Colors = p.Colors, UVs = p.UVs, Triangles = new List<Index3i>(p.Triangles.Count)
+                    Colors = p.Colors, UVs = p.UVs, Triangles = new List<Index3i>(p.Triangles.Count),
+                    MaterialIndex = p.MaterialIndex
                 };
                 var mirrored = new bool[nv];
                 for (int v = 0; v < nv; ++v) {
+                    if ((v & 1023) == 0)
+                        reader.check_cancel();
                     if (!(sum[v] > 0))
                         throw new FormatException("a vertex has no joint weight");
                     var linear = new Matrix3d(linear0[v] / sum[v], linear1[v] / sum[v], linear2[v] / sum[v], true);
@@ -776,10 +1080,14 @@ namespace g3
                     posed.Positions[v] = pos;
                     mirrored[v] = linear.Determinant < 0;
                     if (p.Normals != null)
-                        posed.Normals[v] = (Vector3f)(normal_matrix(linear) * (Vector3d)p.Normals[v]).Normalized;
+                        posed.Normals[v] = turned_normal(normal_matrix(linear), p.Normals[v]);
                 }
-                foreach (Index3i t in p.Triangles)      // (a mirroring joint turns its triangles round, as a mirroring node does)
+                int ti = 0;
+                foreach (Index3i t in p.Triangles) {    // (a mirroring joint turns its triangles round, as a mirroring node does)
+                    if ((ti++ & 1023) == 0)
+                        reader.check_cancel();
                     posed.Triangles.Add(t.a >= 0 && t.a < nv && mirrored[t.a] ? new Index3i(t.a, t.c, t.b) : t);
+                }
                 return posed;
             }
 
@@ -793,13 +1101,17 @@ namespace g3
                 List<object> joints = get_list(s, "joints");
                 double[] bind = null;
                 if (s.ContainsKey("inverseBindMatrices")) {
-                    bind = reader.read_accessor(to_int(s["inverseBindMatrices"]), 16);
+                    int ibmIdx = to_int(s["inverseBindMatrices"]);
+                    reader.check_viewless_accessor_limit(ibmIdx, "inverseBindMatrices");
+                    bind = reader.read_accessor(ibmIdx, 16);
                     if (bind.Length < 16 * joints.Count)
                         throw new FormatException("fewer inverse bind matrices than joints");
                 }
                 result = new Affine3d[joints.Count];
                 var m = new double[16];
                 for (int k = 0; k < result.Length; ++k) {
+                    if ((k & 255) == 0)
+                        reader.check_cancel();
                     result[k] = node_global(to_int(joints[k]), 0);
                     if (bind != null) {
                         Array.Copy(bind, 16 * k, m, 0, 16);
@@ -835,7 +1147,7 @@ namespace g3
         }
 
 
-        void append_mesh(List<Primitive> prims, Affine3d xform, string name, IMeshBuilder builder)
+        void append_mesh(List<Primitive> prims, Affine3d xform, string name, IMeshBuilder builder, int[] builderMaterialIds)
         {
             bool bNormals = false, bColors = false, bUVs = false;
             foreach (Primitive p in prims) {
@@ -843,10 +1155,36 @@ namespace g3
                 bColors |= p.Colors != null;
                 bUVs |= p.UVs != null;
             }
+            if (bNormals && prims.Exists(p => p.Normals == null))
+                emit_warning("some primitives of a glTF mesh have no normals: their vertices get a default normal");
+            if (bColors && prims.Exists(p => p.Colors == null))
+                emit_warning("some primitives of a glTF mesh have no colors: their vertices are white");
+            if (bUVs && prims.Exists(p => p.UVs == null))
+                emit_warning("some primitives of a glTF mesh have no UVs: their vertices get the UV (0, 0)");
             bool bGroups = prims.Count > 1;
-            builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
+            int meshID = builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
             if (name != null && builder.SupportsMetaData)
                 builder.AppendMetaData("name", name);
+            if (builderMaterialIds != null) {
+                int firstMat = -1;
+                bool hasUnassigned = false;
+                bool multiDistinct = false;
+                for (int pi = 0; pi < prims.Count; ++pi) {
+                    int m = prims[pi].MaterialIndex;
+                    if (m < 0) {
+                        hasUnassigned = true;
+                        continue;
+                    }
+                    if (firstMat < 0)
+                        firstMat = m;
+                    else if (m != firstMat)
+                        multiDistinct = true;
+                }
+                if (firstMat >= 0 && firstMat < builderMaterialIds.Length && builderMaterialIds[firstMat] >= 0)
+                    builder.AssignMaterial(builderMaterialIds[firstMat], meshID);
+                if (multiDistinct || (firstMat >= 0 && hasUnassigned))
+                    emit_warning("glTF mesh has primitives with multiple distinct materials; IMeshBuilder stores one material per mesh");
+            }
 
             Matrix3d linear = xform.Linear;
             bool bFlip = linear.Determinant < 0;
@@ -857,13 +1195,14 @@ namespace g3
                 Primitive p = prims[pi];
                 int[] map = new int[p.Positions.Length];
                 for (int i = 0; i < p.Positions.Length; ++i) {
+                    if (limits != null && (i & 1023) == 0) check_cancel();
                     Vector3d pos = xform.TransformPoint(p.Positions[i]);
                     if (ReadOptions.RejectsPosition(readOptions, pos.x, pos.y, pos.z))
                         throw new FormatException(ReadOptions.NonFinitePosition(pos.x, pos.y, pos.z).message);
                     NewVertexInfo info = new NewVertexInfo(pos);
                     if (bNormals) {
                         info.bHaveN = true;
-                        info.n = (p.Normals != null) ? (Vector3f)(normalXform * (Vector3d)p.Normals[i]).Normalized : Vector3f.AxisY;
+                        info.n = (p.Normals != null) ? turned_normal(normalXform, p.Normals[i]) : Vector3f.AxisY;
                     }
                     if (bColors) {
                         info.bHaveC = true;
@@ -875,7 +1214,9 @@ namespace g3
                     }
                     map[i] = builder.AppendVertex(info);
                 }
-                foreach (Index3i t in p.Triangles) {
+                for (int ti = 0; ti < p.Triangles.Count; ++ti) {
+                    if (limits != null && (ti & 1023) == 0) check_cancel();
+                    Index3i t = p.Triangles[ti];
                     if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= map.Length || t.b >= map.Length || t.c >= map.Length
                         || t.a == t.b || t.b == t.c || t.a == t.c) {
                         nInvalid++;
@@ -890,6 +1231,209 @@ namespace g3
             }
             if (nInvalid > 0)
                 emit_warning(string.Format("skipped {0} degenerate or invalid glTF triangles", nInvalid));
+        }
+
+
+        List<object> get_optional_array_with_warning(Dictionary<string, object> d, string key)
+        {
+            if (d == null || !d.TryGetValue(key, out object raw))
+                return EmptyList;
+            if (raw is List<object> list)
+                return list;
+            emit_warning("glTF '" + key + "' is not an array; ignoring");
+            return EmptyList;
+        }
+
+        List<PbrMaterial> read_materials()
+        {
+            List<object> mats = get_optional_array_with_warning(root, "materials");
+            List<PbrMaterial> result = new List<PbrMaterial>(mats.Count);
+            if (mats.Count == 0)
+                return result;
+            List<object> textures = get_optional_array_with_warning(root, "textures");
+            List<object> images = get_optional_array_with_warning(root, "images");
+            for (int mi = 0; mi < mats.Count; ++mi) {
+                Dictionary<string, object> mObj = mats[mi] as Dictionary<string, object>;
+                if (mObj == null) {
+                    emit_warning("glTF material " + mi + " is not an object; skipping material");
+                    result.Add(null);
+                    continue;
+                }
+                PbrMaterial mat = new PbrMaterial();
+                mat.id = mi;
+                mat.name = get_string(mObj, "name", string.Empty);
+                if (mObj.TryGetValue("doubleSided", out object dsRaw)) {
+                    if (dsRaw is bool ds)
+                        mat.DoubleSided = ds;
+                    else
+                        emit_warning("glTF material " + mi + " doubleSided is not a boolean; ignoring");
+                }
+                if (mObj.TryGetValue("alphaMode", out object amRaw)) {
+                    string am = amRaw as string;
+                    if (am == null) {
+                        emit_warning("glTF material " + mi + " alphaMode is not a string; defaulting to OPAQUE");
+                    } else if (am == "OPAQUE") mat.AlphaMode = PbrAlphaMode.Opaque;
+                    else if (am == "MASK") mat.AlphaMode = PbrAlphaMode.Mask;
+                    else if (am == "BLEND") mat.AlphaMode = PbrAlphaMode.Blend;
+                    else {
+                        emit_warning("glTF material " + mi + " has unknown alphaMode '" + am + "', defaulting to OPAQUE");
+                        mat.AlphaMode = PbrAlphaMode.Opaque;
+                    }
+                }
+                if (mObj.TryGetValue("alphaCutoff", out object cutoffRaw)) {
+                    if (try_read_finite_float(cutoffRaw, "material " + mi + " alphaCutoff", out float cutoff)) {
+                        if (cutoff < 0.0f)
+                            emit_warning("glTF material " + mi + " alphaCutoff is negative; ignoring");
+                        else
+                            mat.AlphaCutoff = cutoff;
+                    }
+                }
+                if (mObj.TryGetValue("emissiveFactor", out object emRaw)) {
+                    if (try_read_unit_vec3(emRaw, "material " + mi + " emissiveFactor", out Vector3f em))
+                        mat.EmissiveFactor = em;
+                }
+
+                if (mObj.TryGetValue("pbrMetallicRoughness", out object pbrRaw)) {
+                    Dictionary<string, object> pbr = pbrRaw as Dictionary<string, object>;
+                    if (pbr == null) {
+                        emit_warning("glTF material " + mi + " pbrMetallicRoughness is not an object; skipping PBR properties");
+                    } else {
+                        if (pbr.TryGetValue("baseColorFactor", out object bcRaw)) {
+                            if (try_read_unit_vec4(bcRaw, "material " + mi + " baseColorFactor", out Vector4f bc))
+                                mat.BaseColorFactor = bc;
+                        }
+                        if (pbr.TryGetValue("metallicFactor", out object mfRaw)) {
+                            if (try_read_unit_float(mfRaw, "material " + mi + " metallicFactor", out float mf))
+                                mat.MetallicFactor = mf;
+                        }
+                        if (pbr.TryGetValue("roughnessFactor", out object rfRaw)) {
+                            if (try_read_unit_float(rfRaw, "material " + mi + " roughnessFactor", out float rf))
+                                mat.RoughnessFactor = rf;
+                        }
+                        mat.BaseColorTextureUri = read_texture_uri(pbr, "baseColorTexture", textures, images, mi);
+                        mat.MetallicRoughnessTextureUri = read_texture_uri(pbr, "metallicRoughnessTexture", textures, images, mi);
+                    }
+                }
+                mat.NormalTextureUri = read_texture_uri(mObj, "normalTexture", textures, images, mi);
+                mat.OcclusionTextureUri = read_texture_uri(mObj, "occlusionTexture", textures, images, mi);
+                mat.EmissiveTextureUri = read_texture_uri(mObj, "emissiveTexture", textures, images, mi);
+                result.Add(mat);
+            }
+            return result;
+        }
+
+        bool try_read_finite_float(object o, string label, out float f)
+        {
+            f = 0.0f;
+            if (!try_to_double(o, out double d)) {
+                emit_warning("glTF " + label + " is not a number; ignoring");
+                return false;
+            }
+            f = (float)d;
+            if (!MathUtil.IsFinite(d) || !MathUtil.IsFinite(f)) {
+                emit_warning("glTF " + label + " is not finite; ignoring");
+                return false;
+            }
+            return true;
+        }
+
+        bool try_read_unit_float(object o, string label, out float result)
+        {
+            if (!try_read_finite_float(o, label, out float f)) {
+                result = 0.0f;
+                return false;
+            }
+            if (f < 0.0f || f > 1.0f) {
+                emit_warning("glTF " + label + " (" + MeshIOUtil.FormatFloat(f) + ") is outside [0, 1]; clamping");
+                result = MathUtil.Clamp(f, 0.0f, 1.0f);
+                return true;
+            }
+            result = f;
+            return true;
+        }
+
+        bool try_read_unit_vec3(object o, string label, out Vector3f v)
+        {
+            v = Vector3f.Zero;
+            List<object> list = o as List<object>;
+            if (list == null || list.Count != 3) {
+                emit_warning("glTF " + label + " must be an array of 3 numbers; ignoring");
+                return false;
+            }
+            if (!try_read_unit_float(list[0], label + "[0]", out float x) ||
+                !try_read_unit_float(list[1], label + "[1]", out float y) ||
+                !try_read_unit_float(list[2], label + "[2]", out float z))
+                return false;
+            v = new Vector3f(x, y, z);
+            return true;
+        }
+
+        bool try_read_unit_vec4(object o, string label, out Vector4f v)
+        {
+            v = Vector4f.One;
+            List<object> list = o as List<object>;
+            if (list == null || list.Count != 4) {
+                emit_warning("glTF " + label + " must be an array of 4 numbers; ignoring");
+                return false;
+            }
+            if (!try_read_unit_float(list[0], label + "[0]", out float x) ||
+                !try_read_unit_float(list[1], label + "[1]", out float y) ||
+                !try_read_unit_float(list[2], label + "[2]", out float z) ||
+                !try_read_unit_float(list[3], label + "[3]", out float w))
+                return false;
+            v = new Vector4f(x, y, z, w);
+            return true;
+        }
+
+        string read_texture_uri(Dictionary<string, object> parent, string key, List<object> textures, List<object> images, int matIndex)
+        {
+            if (!parent.TryGetValue(key, out object rawInfo))
+                return null;
+            Dictionary<string, object> info = rawInfo as Dictionary<string, object>;
+            if (info == null) {
+                emit_warning("glTF material " + matIndex + " " + key + " is not an object; skipping texture");
+                return null;
+            }
+            if (!info.TryGetValue("index", out object idxRaw) || !try_to_int(idxRaw, out int texIdx)) {
+                emit_warning("glTF material " + matIndex + " " + key + " has missing or invalid texture index; skipping texture");
+                return null;
+            }
+            if (texIdx < 0 || texIdx >= textures.Count) {
+                emit_warning("glTF material " + matIndex + " " + key + " references invalid texture index " + texIdx + "; skipping texture");
+                return null;
+            }
+            Dictionary<string, object> texObj = textures[texIdx] as Dictionary<string, object>;
+            if (texObj == null) {
+                emit_warning("glTF texture " + texIdx + " is not an object; skipping texture");
+                return null;
+            }
+            if (info.TryGetValue("texCoord", out object tcRaw) && try_to_int(tcRaw, out int tc) && tc != 0)
+                emit_warning("glTF material " + matIndex + " " + key + " uses texCoord " + tc + ", which is not read (only TEXCOORD_0 is supported)");
+            Dictionary<string, object> exts = get_obj(info, "extensions");
+            if (exts != null && exts.ContainsKey("KHR_texture_transform"))
+                emit_warning("glTF material " + matIndex + " " + key + " uses KHR_texture_transform, which is ignored");
+            if (!texObj.TryGetValue("source", out object srcRaw)) {
+                emit_warning("glTF material " + matIndex + " " + key + " (texture " + texIdx + ") has no image source; texture ignored");
+                return null;
+            }
+            if (!try_to_int(srcRaw, out int imgIdx) || imgIdx < 0 || imgIdx >= images.Count) {
+                emit_warning("glTF texture " + texIdx + " references invalid image index; skipping texture");
+                return null;
+            }
+            Dictionary<string, object> imgObj = images[imgIdx] as Dictionary<string, object>;
+            if (imgObj == null) {
+                emit_warning("glTF image " + imgIdx + " is not an object; skipping texture");
+                return null;
+            }
+            string uri = get_string(imgObj, "uri", null);
+            if (uri == null) {
+                if (imgObj.ContainsKey("bufferView"))
+                    emit_warning("glTF material " + matIndex + " " + key + " references embedded image " + imgIdx + " (bufferView); embedded images are not read");
+                else
+                    emit_warning("glTF material " + matIndex + " " + key + " references image " + imgIdx + " without a URI; texture ignored");
+                return null;
+            }
+            return uri;
         }
 
 
@@ -919,6 +1463,24 @@ namespace g3
         {
             object o;
             return (d != null && d.TryGetValue(key, out o) && o is string) ? (string)o : def;
+        }
+        static bool try_to_int(object o, out int value)
+        {
+            value = 0;
+            if (o is double d && d >= int.MinValue && d <= int.MaxValue && MathUtil.IsFinite(d)) {
+                value = MathUtil.ToIntSaturating(d);
+                return true;
+            }
+            return false;
+        }
+        static bool try_to_double(object o, out double value)
+        {
+            if (o is double d) {
+                value = d;
+                return true;
+            }
+            value = 0.0;
+            return false;
         }
         static int to_int(object o)
         {

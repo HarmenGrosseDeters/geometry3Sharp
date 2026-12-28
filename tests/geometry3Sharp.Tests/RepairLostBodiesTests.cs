@@ -196,6 +196,7 @@ namespace geometry3Sharp.Tests
             open.RemoveTriangle(open.TriangleIndices().First(t => open.GetTriCentroid(t).x < c.x - 0.29));
             MeshEditor.Append(m, open);
             var r = Repair(m);
+            r.MaxLostSurfaceShare = 1;      // (the box is lost)
             Assert.True(r.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             Assert.InRange(Winding(r.Mesh, c + 0.01 * Vector3d.One), 0.99, 1.01);

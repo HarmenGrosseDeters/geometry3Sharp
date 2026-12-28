@@ -589,11 +589,21 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Unit normal of the triangle. Zero if the sine of the angle at v2 is at most 2.2e-16, or one of the two edges there is at most 2.2e-16 long and, in a triangle smaller than 1,
+        /// at most 2.2e-16 times the longer one: scaling a small triangle down does not take its normal.
+        /// </summary>
         public static Vector3d Normal(ref Vector3d v1, ref Vector3d v2, ref Vector3d v3) {
             Vector3d edge1 = v2 - v1;
             Vector3d edge2 = v3 - v2;
-            edge1.Normalize();
-            edge2.Normalize();
+            if (edge1.Normalize() == 0 || edge2.Normalize() == 0) {
+                // an edge of at most 2.2e-16: short for the size of the triangle, or is all of it that small?
+                edge1 = v2 - v1;
+                edge2 = v3 - v2;
+                double epsilon = Epsilon * Math.Min(1.0, Math.Max(edge1.Length, edge2.Length));
+                edge1.Normalize(epsilon);
+                edge2.Normalize(epsilon);
+            }
             Vector3d vCross = edge1.Cross(edge2);
             vCross.Normalize();
             return vCross;
@@ -618,13 +628,15 @@ namespace g3
 		/// <summary>
 		/// simultaneously compute triangle normal and area, and only normalize after
 		/// cross-product, not before (so, fewer normalizes then Normal())
+		/// Both are zero if the length of the cross product is at most 2.2e-16 or at most 4.4e-16 times the product of the two edges at v1, whichever is smaller.
 		/// </summary>
 		public static Vector3d FastNormalArea(ref Vector3d v1, ref Vector3d v2, ref Vector3d v3, out double area)
 		{
 			Vector3d edge1 = v2 - v1;
 			Vector3d edge2 = v3 - v1;
 			Vector3d vCross = edge1.Cross(edge2);
-			area = 0.5 * vCross.Normalize();
+			// (relative for a small triangle, as in Vector3d.UnitCross: with the fixed limit every triangle with edges below 1e-8 had no area and no normal)
+			area = 0.5 * vCross.Normalize(vCross.LengthSquared > 1e-30 ? 0 : Epsilon * Math.Min(1.0, 2 * edge1.Length * edge2.Length));
 			return vCross;
 		}
 

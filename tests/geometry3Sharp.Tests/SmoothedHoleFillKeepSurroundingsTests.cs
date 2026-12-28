@@ -134,8 +134,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NeitherWay_TheInnerFillIsTriedOnce()
         {
-            DMesh3 a = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop la), b = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop lb);
-            DMesh3 c = SmoothedHoleFillUnevenHoleTests.UnevenBox(235, out EdgeLoop lc);
+            DMesh3 a = SmoothedHoleFillUnevenHoleTests.UnevenBox(367, out EdgeLoop la), b = SmoothedHoleFillUnevenHoleTests.UnevenBox(367, out EdgeLoop lb);
+            DMesh3 c = SmoothedHoleFillUnevenHoleTests.UnevenBox(367, out EdgeLoop lc);
             var before = new DMesh3(a);
             SmoothedHoleFill f = Fill(a, la), inside = Fill(b, lb), old = Fill(c, lc);
             inside.ConstrainToHoleInterior = true; inside.declineSlivers = true;
@@ -161,6 +161,70 @@ namespace geometry3Sharp.Tests
             Assert.Empty(f.FillTriangles);
             Assert.Equal((before.TriangleCount, before.VertexCount), (m.TriangleCount, m.VertexCount));
             KeepsAll(before, m);
+        }
+
+        // a flat sheet of two triangles beside a box; its rim is all it has
+        static DMesh3 Sheet(out EdgeLoop loop, double bend = 0)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(Vector3d.Zero); m.AppendVertex(new Vector3d(1, 0, 0)); m.AppendVertex(new Vector3d(1, 1, bend)); m.AppendVertex(new Vector3d(0, 1, 0));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3);
+            new MeshEditor(m).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(5, 5, 5), 0.5 * Vector3d.One) }.Generate().MakeDMesh());
+            loop = Assert.Single(new MeshBoundaryLoops(m));
+            return m;
+        }
+
+        // the remeshing had no vertex to hold on to and drew the sheet into one point, with true (#4081)
+        [Theory]
+        [InlineData(true, true)] [InlineData(true, false)] [InlineData(false, true)] [InlineData(false, false)]
+        public void AFlatSheetOfTwoTriangles_IsNotShrunkToAPoint(bool keep, bool guard)
+        {
+            DMesh3 m = Sheet(out EdgeLoop loop);
+            var before = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, loop);
+            f.KeepSurroundings = keep;
+            if (!guard) f.VolumeGuard = 0;
+            for (int again = 0; again < 2; ++again) {
+                Assert.False(f.Apply());
+                Assert.False(f.SurroundingsRemeshed || f.RestoreIncomplete);
+                Assert.Empty(f.FillTriangles);
+                Assert.Equal((before.TriangleCount, before.VertexCount), (m.TriangleCount, m.VertexCount));
+                KeepsAll(before, m);
+            }
+        }
+
+        // (turned freely, some come together up to rounding only, or on a short line)
+        [Fact]
+        public void AFlatSheetOfTwoTriangles_TurnedFreely_IsRefused()
+        {
+            var r = new Random(4081);
+            for (int k = 0; k < 60; ++k) {
+                DMesh3 m = Sheet(out EdgeLoop loop);
+                var q = new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 360 * r.NextDouble());
+                double stretch = 0.5 + r.NextDouble(), shear = r.NextDouble() - 0.5;
+                foreach (int v in m.VertexIndices().ToList()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, q * new Vector3d(p.x + shear * p.y, stretch * p.y, p.z)); }
+                var before = new DMesh3(m);
+                SmoothedHoleFill f = Fill(m, loop);
+                bool filled = f.Apply();
+                double area = f.FillTriangles.Sum(t => m.GetTriArea(t));
+                Assert.True(!filled || area > 0.1, $"{k}: {area}");
+                if (!filled) KeepsAll(before, m);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void AFlatSheetOfTwoTriangles_IsRefusedInEveryFrame_ABentOneIsFilled(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            foreach (double bend in new[] { 0, 0.2 }) {
+                DMesh3 m = Sheet(out EdgeLoop loop, bend);
+                foreach (int v in m.VertexIndices().ToList()) m.SetVertex(v, s.Apply(m.GetVertex(v)));
+                SmoothedHoleFill f = Fill(m, loop);
+                Assert.Equal(bend > 0, f.Apply());
+                double k = s.ApplyLength(1);
+                Assert.InRange(m.TriangleIndices().Sum(t => m.GetTriArea(t)) / (k * k), bend > 0 ? 7.9 : 6.99, bend > 0 ? 8.3 : 7.01);
+            }
         }
 
         // the fill with an offset is meant to change the surface: as with the switch off

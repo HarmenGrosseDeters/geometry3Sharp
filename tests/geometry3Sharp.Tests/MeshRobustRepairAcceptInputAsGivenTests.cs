@@ -352,7 +352,7 @@ namespace geometry3Sharp.Tests
         public void ACandidateTurnedTheWrongWayAndRefused_LeavesTheRoundingOfTheAttemptBefore()
         {
             // no result has RepairVolumeIoU above MinVolumeIoU here
-            DMesh3 input = LooseBoxAroundACavity(out _);
+            DMesh3 input = OpenBoxWithASmallCavity(true);
             MeshRobustRepair Run(bool on)
             {
                 var r = new MeshRobustRepair(new DMesh3(input)) { AcceptInputAsGiven = on, MinVolumeIoU = 0.99999, SolidifyResolution = 32 };
@@ -544,7 +544,8 @@ namespace geometry3Sharp.Tests
                 input.AppendTriangle(a, b, c);
                 input.AppendTriangle(a, c, d);
             }
-            var on = new MeshRobustRepair(input) { RepairF = (m) => Box(0, 1) };
+            // (the sheets are a quarter of the surface: MaxLostSurfaceShare would refuse the box without them)
+            var on = new MeshRobustRepair(input) { RepairF = (m) => Box(0, 1), MaxLostSurfaceShare = 1 };
             Assert.True(on.Apply());
             Assert.True(on.AcceptedAsGiven);
             AssertSolid(on, 8);

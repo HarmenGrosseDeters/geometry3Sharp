@@ -10,11 +10,13 @@ namespace geometry3Sharp.Tests
     /// #3134 K4 Step 1:
     ///   - Item A: extra certificate split levels (ExtraCertifyDepth = 3) on a bounded set of failing triangles in band_deviation
     ///     (zero mesh change, same proven ExactInterval bound, acute-tip AUROC = 0.789 on Wave C1).
-    ///   - Item B: opt-in early certified refusal from centered volumetric thickness 2*|V|/A (default 0 = disabled,
-    ///     returns Status.NotResolved, never Empty, AUROC = 0.931 on Wave C1 Inward 0.015 NotResolved).
     /// </summary>
-    public class MeshOffsetK4Step1Tests
+    public class MeshOffsetK4Step1Tests : IDisposable
     {
+        // (the extra levels are for right triangles that the bound from the centre does not certify; the bound of a piece as a whole certifies nearly all of these cases at once)
+        readonly CentreBoundsOnly loose = new CentreBoundsOnly();
+        public void Dispose() { loose.Dispose(); }
+
         static DMesh3 UnitBox() => DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One);
 
         static DMesh3 ThinSlab(double t = 0.05) => DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(1.0, 1.0, t));
@@ -449,230 +451,6 @@ namespace geometry3Sharp.Tests
             Assert.True(dev3 <= tol, $"Expected depth 12 to certify: dev3={dev3:R}");
         }
 
-        // ------------------------------------------------------------------ Item B: EarlyRefusalVolThicknessFactor
-
-        [Fact]
-        public void EarlyRefusal_DefaultOff_MatchesPlainEmpty()
-        {
-            DMesh3 slab = ThinSlab(0.05);
-            var o = new MeshOffset(slab, -0.04) { UseParallel = false };
-            Assert.Equal(0.0, o.EarlyRefusalVolThicknessFactor);
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
-            Assert.False(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.VolumetricThickness);
-        }
-
-        [Fact]
-        public void EarlyRefusal_ThinSlab_RefusesEarly_NeverClaimsEmpty()
-        {
-            DMesh3 slab = ThinSlab(0.05);
-            double expected = SlabVolThick(0.05);
-            var o = new MeshOffset(slab, -0.04) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
-            Assert.Null(o.Result);
-            Assert.True(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.SuggestedCellSize);
-            Assert.False(o.BandCertified);
-            Assert.False(o.SelfIntersectionFree);
-            Assert.True(o.UsedCellSize > 0);
-            Assert.Equal(expected, o.VolumetricThickness, 12);
-        }
-
-        [Fact]
-        public void EarlyRefusal_ThresholdBoundary_MatchesVolumetricThickness()
-        {
-            // Unit box has exact volumetric thickness 2*V/A = 2*1/6 = 1/3.
-            // With d = -0.2, |d| / volThick = 0.6.
-            DMesh3 box = UnitBox();
-            var below = new MeshOffset(box, -0.2) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 0.61, UseParallel = false };
-            Assert.True(below.Compute());
-            Assert.Equal(MeshOffset.Status.Success, below.ResultStatus);
-            Assert.False(below.EarlyRefusedVolThickness);
-            Assert.Equal(1.0 / 3.0, below.VolumetricThickness, 12);
-
-            var above = new MeshOffset(box, -0.2) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 0.59, UseParallel = false };
-            Assert.False(above.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, above.ResultStatus);
-            Assert.True(above.EarlyRefusedVolThickness);
-            Assert.Equal(1.0 / 3.0, above.VolumetricThickness, 12);
-
-            // Exact binary boundary: 1x1x0.5 box has V = 0.5, A = 4.0, so 2*V/A = 0.25 exactly in IEEE-754.
-            // With d = -0.125 and factor = 0.5: |d| == 0.5 * 0.25 exactly => must refuse (>=).
-            DMesh3 halfBox = ThinSlab(0.5);
-            var exact = new MeshOffset(halfBox, -0.125) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 0.5, UseParallel = false };
-            Assert.False(exact.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, exact.ResultStatus);
-            Assert.True(exact.EarlyRefusedVolThickness);
-            Assert.Equal(0.25, exact.VolumetricThickness);
-        }
-
-        [Fact]
-        public void EarlyRefusal_ThickSolidAndOutward_RunUnchanged()
-        {
-            DMesh3 box = UnitBox();
-            var plainIn = new MeshOffset(box, -0.1) { RelativeCellSize = 0.5, UseParallel = false };
-            var optIn = new MeshOffset(box, -0.1) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-            Assert.True(plainIn.Compute());
-            Assert.True(optIn.Compute());
-            Assert.False(optIn.EarlyRefusedVolThickness);
-            Assert.True(optIn.Result.IsClosed());
-            Assert.True(optIn.BandCertified);
-            Assert.Equal("", Invariance.Difference(plainIn.Result, optIn.Result));
-
-            DMesh3 slab = ThinSlab(0.05);
-            var plainOut = new MeshOffset(slab, +0.04) { RelativeCellSize = 0.5, UseParallel = false };
-            var optOut = new MeshOffset(slab, +0.04) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 0.5, UseParallel = false };
-            Assert.True(plainOut.Compute());
-            Assert.True(optOut.Compute());
-            Assert.False(optOut.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, optOut.VolumetricThickness);
-            Assert.True(optOut.Result.IsClosed());
-            Assert.Equal("", Invariance.Difference(plainOut.Result, optOut.Result));
-        }
-
-        [Theory]
-        [InlineData(-1.0)]
-        [InlineData(double.NaN)]
-        [InlineData(double.PositiveInfinity)]
-        [InlineData(double.NegativeInfinity)]
-        public void EarlyRefusal_InvalidFactor_ReturnsInvalidParameters(double badFactor)
-        {
-            var o = new MeshOffset(ThinSlab(0.05), -0.04) { EarlyRefusalVolThicknessFactor = badFactor };
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.InvalidParameters, o.ResultStatus);
-            Assert.False(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.VolumetricThickness);
-        }
-
-        [Fact]
-        public void EarlyRefusal_RunsAfterInsideOutAndOverlapChecks()
-        {
-            DMesh3 flipped = ThinSlab(0.05);
-            flipped.ReverseOrientation();
-            var oFlip = new MeshOffset(flipped, -0.04) { EarlyRefusalVolThicknessFactor = 0.5, UseParallel = false };
-            Assert.False(oFlip.Compute());
-            Assert.Equal(MeshOffset.Status.InsideOut, oFlip.ResultStatus);
-            Assert.False(oFlip.EarlyRefusedVolThickness);
-
-            DMesh3 overlap = OverlappingBoxes();
-            var oOverlap = new MeshOffset(overlap, -0.04) { EarlyRefusalVolThicknessFactor = 0.5, UseParallel = false };
-            Assert.False(oOverlap.Compute());
-            Assert.Equal(MeshOffset.Status.InvalidInput, oOverlap.ResultStatus);
-            Assert.False(oOverlap.EarlyRefusedVolThickness);
-        }
-
-        [Fact]
-        public void EarlyRefusal_Reuse_ResetsState()
-        {
-            DMesh3 slab = ThinSlab(0.05);
-            var o = new MeshOffset(slab, -0.04) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
-            Assert.True(o.EarlyRefusedVolThickness);
-            Assert.True(o.VolumetricThickness > 0);
-
-            o.EarlyRefusalVolThicknessFactor = 0.0;
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
-            Assert.False(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.VolumetricThickness);
-
-            o.EarlyRefusalVolThicknessFactor = 0.8;
-            o.Distance = +0.04;
-            Assert.True(o.Compute());
-            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
-            Assert.False(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.VolumetricThickness);
-        }
-
-        [Fact]
-        public void EarlyRefusal_FrameScaleAndRecentreInvariance()
-        {
-            DMesh3 slab = ThinSlab(0.05);
-            double expected = SlabVolThick(0.05);
-            foreach (Similarity sim in Similarity.All()) {
-                DMesh3 m = Invariance.Transformed(slab, sim);
-                var o = new MeshOffset(m, sim.ApplyLength(-0.04)) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-                Assert.False(o.Compute(), sim.Name);
-                Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
-                Assert.True(o.EarlyRefusedVolThickness, sim.Name);
-                double want = expected * sim.Scale;
-                double rel = Math.Abs(o.VolumetricThickness - want) / want;
-                double tolRel = sim.IsExact ? 1e-12 : 1e-6;
-                Assert.True(rel <= tolRel, $"{sim.Name}: got={o.VolumetricThickness:R}, want={want:R}, rel={rel:R}");
-            }
-
-            // Force recentering OFF so vc = 0.5*(Min+Max) is genuinely exercised at 1e6 coordinates (kills vc = Vector3d.Zero).
-            DMesh3 shifted = TranslatedCopy(slab, new Vector3d(1e6, -1e6, 1e6));
-            double prev = MeshOffset.RecentreExtentsForTests;
-            MeshOffset.RecentreExtentsForTests = double.PositiveInfinity;
-            try {
-                var oShift = new MeshOffset(shifted, -0.04) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-                Assert.False(oShift.Compute());
-                Assert.Equal(MeshOffset.Status.NotResolved, oShift.ResultStatus);
-                Assert.True(oShift.EarlyRefusedVolThickness);
-                Assert.True(Math.Abs(oShift.VolumetricThickness - expected) / expected <= 1e-9,
-                    $"got={oShift.VolumetricThickness:R}, want={expected:R}");
-            } finally {
-                MeshOffset.RecentreExtentsForTests = prev;
-            }
-        }
-
-        [Fact]
-        public void EarlyRefusal_TinyMeshLargeDistance_DoesNotUnderflow()
-        {
-            // Box [0, 1e-110]^3 with Distance = -1.0: without power-of-two scaling in EarlyRefusal, vol6 underflows to 0.0.
-            const double side = 1e-110;
-            DMesh3 tiny = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(side, side, side));
-            double expected = side / 3.0;
-            var o = new MeshOffset(tiny, -1.0) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
-            Assert.True(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.SuggestedCellSize);
-            double rel = Math.Abs(o.VolumetricThickness - expected) / expected;
-            Assert.True(rel <= 1e-12, $"got={o.VolumetricThickness:R}, want={expected:R}, rel={rel:R}");
-
-            // Subnormal side (< 2^-1022): vk clamps to 1022 so Pow2 stays within |k| <= 1022 and early refusal still fires.
-            const double sub = 1e-315;
-            DMesh3 subBox = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(sub, sub, sub));
-            var oSub = new MeshOffset(subBox, -1.0) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-            Assert.False(oSub.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, oSub.ResultStatus);
-            Assert.True(oSub.EarlyRefusedVolThickness);
-            Assert.True(oSub.VolumetricThickness > 0, $"Subnormal box produced zero VolumetricThickness: {oSub.VolumetricThickness:R}");
-        }
-
-        [Fact]
-        public void EarlyRefusal_MidpointOrigin_MatchesExactNonDyadicBoundary()
-        {
-            // Kills G11 (vc = midpoint -> vc = mb.Min): off-origin box with non-dyadic coordinates (BooleanFuzzShapes.Box preserves
-            // exact vertices, unlike TrivialBox3Generator which rounds via Center/Extent).
-            // Here vtMid = 0.05357142857142859 and vtMin = 0.05357142857142856, so at factor = nextafter(0.04/vtMid, +inf),
-            // 0.04 >= factor * vtMid is false (Empty) while 0.04 >= factor * vtMin is true (NotResolved).
-            Vector3d mn = new Vector3d(0.1, 0.1, 0.1);
-            Vector3d mx = new Vector3d(1.1, 1.1, 0.16);
-            DMesh3 box = BooleanFuzzShapes.Box(mn, mx);
-            Vector3d mid = 0.5 * mn + 0.5 * mx;
-            double v6 = 0, area = 0;
-            foreach (int t in box.TriangleIndices()) {
-                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                box.GetTriVertices(t, ref a, ref b, ref c);
-                Vector3d ac = a - mid, bc = b - mid, cc = c - mid;
-                v6 += ac.Dot(bc.Cross(cc));
-                area += 0.5 * (bc - ac).Cross(cc - ac).Length;
-            }
-            double vtMid = (2.0 * Math.Abs(v6) / 6.0) / area;
-            const double d = -0.04;
-            double factorAboveMid = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(0.04 / vtMid) + 1);
-            var o = new MeshOffset(box, d) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = factorAboveMid, UseParallel = false };
-            Assert.False(o.Compute());
-            Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
-            Assert.False(o.EarlyRefusedVolThickness);
-            Assert.Equal(BitConverter.DoubleToInt64Bits(vtMid), BitConverter.DoubleToInt64Bits(o.VolumetricThickness));
-        }
 
         [Fact]
         public void BandDeviation_ExtraCertDepth_CapsAtDepth12_Not13()
@@ -730,21 +508,6 @@ namespace geometry3Sharp.Tests
             // Collector replay alone evaluates at most ~5461 nodes (1 + 4 + ... + 4^6 = 5461);
             // without the per-leaf cancel check, continuation would run thousands more leaf evaluations (up to 524288).
             Assert.True(evalsExtra <= 6000, $"Expected per-leaf cancelF to stop before continuing leaves, evalsExtra={evalsExtra}");
-        }
-
-        [Fact]
-        public void EarlyRefusal_ZeroRoundedVolThick_DoesNotRefuseEarly()
-        {
-            // Kills H6 (dropping volThick > 0 &&): a closed, single-component, self-intersection-free box of height 5e-324
-            // has exact positive volume, passes InsideOut and OverlapsItself without SkipOverlapCheckForTests,
-            // and rounds volThick to 0.0 in IEEE-754 double (0.1 * 5e-324 == 0.0). With factor = 1.0, ad >= factor * 0.0
-            // would refuse early if volThick > 0 were dropped.
-            DMesh3 ultraThin = BooleanFuzzShapes.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.1, 5e-324));
-            Assert.True(ultraThin.IsClosed());
-            var o = new MeshOffset(ultraThin, -0.04) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 1.0, UseParallel = false };
-            o.Compute();
-            Assert.False(o.EarlyRefusedVolThickness);
-            Assert.Equal(0.0, o.VolumetricThickness);
         }
 
         static DMesh3 TiltedCube()

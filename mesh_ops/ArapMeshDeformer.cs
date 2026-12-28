@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace g3
 {
@@ -145,6 +146,7 @@ namespace g3
         internal CcdOptions ContinuousPathCcdOptions;
         public DMesh3 Mesh;
         public Settings Options = new Settings();
+        DeformerCrossingChecker crossingChecker;
         public ArapMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
 
         internal struct Edge
@@ -268,6 +270,7 @@ namespace g3
             internal bool AllHandles;
             internal int[][] ComponentVertices;
             internal int[][] ComponentHandles;
+            internal DeformerCrossingChecker CrossingChecker;
         }
 
         /// <summary>Do the handle-position independent setup for the vertices <paramref name="handleIds"/> (see <see cref="Preparation"/>).</summary>
@@ -586,22 +589,41 @@ namespace g3
             return pos;
         }
 
+        DeformerCrossingChecker.Verdict CheckDiscreteCrossings(Preparation prep, DMesh3 deformed, bool readRestIntersects, out bool restIntersects)
+        {
+            DeformerCrossingChecker checker = Interlocked.Exchange(ref prep.CrossingChecker, null);
+            if (checker == null)
+                checker = Interlocked.Exchange(ref crossingChecker, null);
+            if (checker == null || !checker.Matches(Mesh))
+                checker = new DeformerCrossingChecker(Mesh);
+            try {
+                DeformerCrossingChecker.Verdict verdict = checker.Check(deformed);
+                restIntersects = (readRestIntersects && verdict == DeformerCrossingChecker.Verdict.Clean)
+                    ? checker.RestIntersects()
+                    : (verdict == DeformerCrossingChecker.Verdict.InputIntersects);
+                return verdict;
+            } finally {
+                if (Interlocked.CompareExchange(ref prep.CrossingChecker, checker, null) != null)
+                    Interlocked.CompareExchange(ref crossingChecker, checker, null);
+            }
+        }
+
         ResultInfo SolveCore(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
         {
             ResultInfo result = SolveUnchecked(prep, handles, initialPositions);
             if (result.Mesh == null || !(Options.CheckSelfIntersections || Options.BacktrackToClean || Options.VerifyContinuousPath)) return result;
-            bool discreteOk = !gs.MeshRepairMetrics.HasSelfIntersections(result.Mesh);
-            if (discreteOk) {
+            DeformerCrossingChecker.Verdict discrete = CheckDiscreteCrossings(prep, result.Mesh, Options.VerifyContinuousPath, out bool restIntersects);
+            if (discrete == DeformerCrossingChecker.Verdict.Clean) {
                 if (!Options.VerifyContinuousPath) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 double toi;
                 MeshSweepStatus st = CheckContinuousPath(Mesh, result.Mesh, out toi);
                 if (st == MeshSweepStatus.NoCollision) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 if (st == MeshSweepStatus.InvalidInput || st == MeshSweepStatus.NotComputed) return SweepFailureResult(Mesh, result.Mesh, 0.0);
-                if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
+                if (restIntersects) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
                 if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.PathIntersects; result.FirstContactTime = toi; return result; }
                 return Backtrack(prep, handles, result);
             }
-            if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; return result; }
+            if (discrete == DeformerCrossingChecker.Verdict.InputIntersects) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; return result; }
             if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.Intersects; return result; }
             return Backtrack(prep, handles, result);
         }
@@ -768,6 +790,47 @@ namespace g3
             return lastOk;
         }
 
+        // The rotation of one vertex that best maps its rest edges onto its current edges (the local step). The rotation is
+        // left as it is where the covariance is zero.
+        static Status VertexRotation(int i, Vector3d[] pos, Vector3d[] rest, List<Edge> edges, List<int>[] neighbors,
+                                     FastQuaternionSVD svd, ref Matrix3d rotation)
+        {
+            double pScale = 0, qScale = 0;
+            foreach (int e in neighbors[i]) {
+                var edge = edges[e]; int j = edge.A == i ? edge.B : edge.A;
+                pScale = Math.Max(pScale, MaxAbs(pos[i] - pos[j]));
+                qScale = Math.Max(qScale, MaxAbs(rest[i] - rest[j]));
+            }
+            if (!MathUtil.IsFinite(pScale) || !MathUtil.IsFinite(qScale)) return Status.NonFiniteResult;
+            if (!(pScale > 0 && qScale > 0)) return Status.Success;
+            // (nine locals, not Matrix3d[r,c]: the indexers are a switch each and this is the hot loop of a solve)
+            double xx = 0, xy = 0, xz = 0, yx = 0, yy = 0, yz = 0, zx = 0, zy = 0, zz = 0;
+            foreach (int e in neighbors[i]) {
+                var edge = edges[e]; int j = edge.A == i ? edge.B : edge.A;
+                Vector3d p = (pos[i] - pos[j]) / pScale, q = (rest[i] - rest[j]) / qScale;
+                // A component flushed by the normalization is below 1e-300 of the vertex's largest edge, so it cannot
+                // change the covariance, which is normalized by its largest entry before the SVD.
+                double w = edge.Weight;
+                double txx = w * (p.x * q.x), txy = w * (p.x * q.y), txz = w * (p.x * q.z);
+                double tyx = w * (p.y * q.x), tyy = w * (p.y * q.y), tyz = w * (p.y * q.z);
+                double tzx = w * (p.z * q.x), tzy = w * (p.z * q.y), tzz = w * (p.z * q.z);
+                if (!(MathUtil.IsFinite(txx) && MathUtil.IsFinite(txy) && MathUtil.IsFinite(txz) &&
+                      MathUtil.IsFinite(tyx) && MathUtil.IsFinite(tyy) && MathUtil.IsFinite(tyz) &&
+                      MathUtil.IsFinite(tzx) && MathUtil.IsFinite(tzy) && MathUtil.IsFinite(tzz))) return Status.NumericalRange;
+                xx += txx; xy += txy; xz += txz; yx += tyx; yy += tyy; yz += tyz; zx += tzx; zy += tzy; zz += tzz;
+            }
+            double max = Math.Max(Math.Max(Math.Max(Math.Abs(xx), Math.Abs(xy)), Math.Max(Math.Abs(xz), Math.Abs(yx))),
+                                  Math.Max(Math.Max(Math.Abs(yy), Math.Abs(yz)), Math.Max(Math.Abs(zx), Math.Abs(zy))));
+            max = Math.Max(max, Math.Abs(zz));
+            if (!MathUtil.IsFinite(max)) return Status.NonFiniteResult;
+            if (max > 0) {
+                var cov = new Matrix3d(xx / max, xy / max, xz / max, yx / max, yy / max, yz / max, zx / max, zy / max, zz / max);
+                svd.Solve(cov, jacobiIters: 20);
+                rotation = svd.U.ToRotationMatrix() * svd.V.Conjugate().ToRotationMatrix();
+            }
+            return Status.Success;
+        }
+
         ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions, int iterationLimit = 0)
         {
             int maxIterations = iterationLimit > 0 ? iterationLimit : Options.MaxIterations;
@@ -783,7 +846,7 @@ namespace g3
             if (prep.AllHandles) {
                 var fullyConstrained = new DMesh3(Mesh);
                 foreach (var h in handles) fullyConstrained.SetVertex(h.Key, h.Value);
-                if (fullyConstrained.HasVertexNormals) MeshNormals.QuickCompute(fullyConstrained);
+                if (fullyConstrained.HasVertexNormals || fullyConstrained.NormalsLeftOut) MeshNormals.QuickCompute(fullyConstrained);
                 result.Mesh = fullyConstrained; result.Status = Status.Success;
                 return result;
             }
@@ -852,37 +915,16 @@ namespace g3
             bool LocalStep(Vector3d[] pos, Matrix3d[] rotations, out double energy)
             {
                 energy = double.NaN;
-                for (int i = 0; i < n; ++i) {
-                    if (!activeComponent[i]) continue;
-                    Matrix3d cov = Matrix3d.Zero;
-                    double pScale = 0, qScale = 0;
-                    foreach (int e in neighbors[i]) {
-                        var edge = edges[e]; int j = edge.A == i ? edge.B : edge.A;
-                        pScale = Math.Max(pScale, MaxAbs(pos[i] - pos[j]));
-                        qScale = Math.Max(qScale, MaxAbs(rest[i] - rest[j]));
-                    }
-                    if (!MathUtil.IsFinite(pScale) || !MathUtil.IsFinite(qScale)) { failure = Status.NonFiniteResult; return false; }
-                    if (pScale > 0 && qScale > 0) foreach (int e in neighbors[i]) {
-                        var edge = edges[e]; int j = edge.A == i ? edge.B : edge.A;
-                        Vector3d dp = pos[i] - pos[j], dq = rest[i] - rest[j];
-                        Vector3d p = dp / pScale, q = dq / qScale;
-                        // A component flushed by the normalization is below 1e-300 of the vertex's largest edge, so it cannot
-                        // change the covariance, which is normalized by its largest entry before the SVD.
-                        for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) {
-                            double term = edge.Weight * (p[r] * q[c]);
-                            if (!MathUtil.IsFinite(term)) { failure = Status.NumericalRange; return false; }
-                            cov[r, c] += term;
-                        }
-                    }
-                    double max = 0;
-                    for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) max = Math.Max(max, Math.Abs(cov[r, c]));
-                    if (!MathUtil.IsFinite(max)) { failure = Status.NonFiniteResult; return false; }
-                    if (max > 0) {
-                        for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) cov[r, c] /= max;
-                        svd.Solve(cov, jacobiIters: 20);
-                        rotations[i] = svd.U.ToRotationMatrix() * svd.V.Conjugate().ToRotationMatrix();
-                    }
-                }
+                // Each vertex reads the positions and writes only its own rotation, so the vertices run in parallel with the
+                // bits of a serial loop. Of several failures the one of the lowest vertex counts, as in a serial loop.
+                int failedVertex = int.MaxValue; Status failedStatus = Status.Success; object failureLock = new object();
+                gParallel.ForRange(n, () => new FastQuaternionSVD(), (i, solver) => {
+                    if (!activeComponent[i]) return;
+                    Status status = VertexRotation(i, pos, rest, edges, neighbors, solver, ref rotations[i]);
+                    if (status == Status.Success) return;
+                    lock (failureLock) { if (i < failedVertex) { failedVertex = i; failedStatus = status; } }
+                });
+                if (failedStatus != Status.Success) { failure = failedStatus; return false; }
                 double sum = 0;
                 foreach (var edge in edges) {
                     Vector3d pab = pos[edge.A] - pos[edge.B], qab = rest[edge.A] - rest[edge.B];
@@ -1284,7 +1326,7 @@ namespace g3
             }
             var copy = new DMesh3(Mesh);
             for (int i = 0; i < ids.Count; ++i) copy.SetVertex(ids[i], output[i]);
-            if (copy.HasVertexNormals) MeshNormals.QuickCompute(copy);
+            if (copy.HasVertexNormals || copy.NormalsLeftOut) MeshNormals.QuickCompute(copy);
             return copy;
         }
     }

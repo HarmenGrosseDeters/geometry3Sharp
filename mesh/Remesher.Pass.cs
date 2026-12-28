@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -72,15 +72,14 @@ namespace g3 {
         public bool EnableParallelProjection = true;
 
         /// <summary>
-        /// Enable parallel smoothing (default true). With EnableSmoothInPlace this produces slightly different
-        /// results across runs (order side-effects); with the default buffered smoothing the positions are
-        /// computed from the previous pass.
+        /// Enable parallel smoothing (default true): the positions are computed from the previous pass, so the result is
+        /// that of one thread. Not used with EnableSmoothInPlace, which always runs on one thread.
         /// </summary>
         public bool EnableParallelSmooth = true;
 
         /// <summary>
-        /// if smoothing is done in-place, we don't need an extra buffer, but also 
-        /// there will some randomness introduced in results. Probably worse. Default false
+        /// Smooth in place: no extra buffer, but every vertex already sees the moved neighbours with lower ids, and it runs on
+        /// one thread (also with EnableParallelSmooth), so that every run gives the same result. Default false
         /// </summary>
         public bool EnableSmoothInPlace = false;
 
@@ -186,12 +185,18 @@ namespace g3 {
             if (checked_pass())
                 return;
 
+            holdAttempts = 0;       // (a cancelled repeat leaves it above 0)
             while (basic_pass()) { }        // (RejectInvertingPasses: again without the parts that it turned inside out)
         }
+
+        internal StageProgressReporter activeProgress;
 
         // one attempt of BasicRemeshPass; true: it was undone and has to be repeated (hold_inverting_parts)
         bool basic_pass()
         {
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
             begin_pass();
             if (MaxDeviation > 0)
                 ensure_deviation_reference();       // the default reference: the mesh before the pass changes it
@@ -253,6 +258,9 @@ namespace g3 {
             end_inversion_guard(inversionGuard);
             end_pass();
             return repeatPass;
+            } finally {
+                activeProgress = prevProgress;
+            }
 		}
 
         [Flags]
@@ -260,21 +268,58 @@ namespace g3 {
         // the operations ProcessEdge may do (SeparateSweeps: one kind at a time)
         Operations sweepOperations = Operations.All;
 
+        string current_edges_stage()
+        {
+            switch (sweepOperations) {
+                case Operations.Split: return "edges:split";
+                case Operations.Collapse: return "edges:collapse";
+                case Operations.Flip: return "edges:flip";
+                default: return "edges";
+            }
+        }
+
         // ProcessEdge for every edge of the mesh; false: cancelled
         bool process_edges()
         {
+            StageProgressReporter rep = activeProgress;
             int cur_eid = start_edges();
-            bool done = false;
+            if (rep == null) {
+                bool done = false;
+                do {
+                    if (mesh.IsEdge(cur_eid)) {
+                        ProcessResult result = ProcessEdge(cur_eid);
+                        if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
+                            ModifiedEdgesLastPass++;
+                    }
+                    if (Cancelled())        // expensive to check every iter?
+                        return false;
+                    cur_eid = next_edge(cur_eid, out done);
+                } while (done == false);
+                return true;
+            }
+
+            string stage = current_edges_stage();
+            int total = progress_edge_count();
+            rep.BeginStage(stage, total);
+            if (Cancelled())
+                return false;
+
+            int visited = 0;
+            bool doneRep = false;
             do {
                 if (mesh.IsEdge(cur_eid)) {
                     ProcessResult result = ProcessEdge(cur_eid);
                     if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
                         ModifiedEdgesLastPass++;
                 }
+                visited++;
+                rep.ReportUnits(stage, visited, total);
                 if (Cancelled())        // expensive to check every iter?
                     return false;
-                cur_eid = next_edge(cur_eid, out done);
-            } while (done == false);
+                cur_eid = next_edge(cur_eid, out doneRep);
+            } while (doneRep == false);
+
+            rep.CompleteStage(stage, total);
             return true;
         }
     }

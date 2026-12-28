@@ -69,6 +69,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | Benchmark | Focus |
 |---|---|
 | [MeshRepairBenchmark](MeshRepairBenchmark/README.md) | `MeshAutoRepair` and `MeshRobustRepair` evaluation on Thingi10K and procedural failure cases |
+| [RepairDamageStudy](RepairDamageStudy/README.md) | `MeshRobustRepair` on 40 clean Thingi10K solids with 46 kinds of known damage each: how often the right solid comes back (manual workflow `repair-damage-study.yml`) |
 | [MeshAutoRepairThingi](MeshAutoRepairThingi/README.md) | Independent exact C++17 judge for `MeshAutoRepair` (`default`, `cleanup`, `cleanup_liepa`) on 100 unseen broken Thingi10K models + UTM/tiny stress (#3423) |
 | [TargetedMeshRegression](TargetedMeshRegression/README.md) | Procedural cases (and runtime-only ABC inputs on a hosted runner) for Alpha Wrap, robust repair, exact Boolean, and export fidelity |
 | [NotCleanBenchmark](NotCleanBenchmark/README.md) | Runtime of the checks behind `MeshRobustRepair.NotCleanReason` on large procedural meshes |
@@ -108,6 +109,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [Meshing2HardProblems](Meshing2HardProblems/README.md) | Research spike prototypes: reference small-angle refinement rules (HP 6) and a certifying checker against the 2D meshing oracle (HP 7) |
 | [OracleSourcePilot](OracleSourcePilot/README.md) | Constrained-edge source coverage diagnostics for the 2D meshing oracle |
 | [TetMeshBenchmark](TetMeshBenchmark/README.md) | `MeshTetrahedralization` insertion rates, dihedral quality, size control, and crease recovery |
+| [TetRealData](TetRealData/README.md) | Success rates of `MeshEnvelopeTetrahedralization`, `SurfaceTolerance` and the default tets on real models (Thingi10K, CAD parts, web models): two judges with planted faults, the lists of models, the evaluation |
 | [VolumetricUntanglerBenchmark](VolumetricUntanglerBenchmark/README.md) | `VolumetricMeshUntangler` and `HexMeshQuality` / `TetMeshQuality` canaries, structured `4³`–`16³` scaling, and real-CAD HexMe / Thingi10K untangling (external corpora, no mesh files committed) |
 | [TetCdtCensus](TetCdtCensus/README.md) | P4(c) step 0 census: PLC validity, input dihedral, cap faces, thin ratio and the segments / facets the Delaunay tetrahedralization of the vertices lacks (runner workflow `tet-cdt-census.yml`) |
 | [TetCdtReference](TetCdtReference/README.md) | P4(c) step 1 reference (milestones 1 to 3): exact rational segment recovery, facet recovery by the classical route and by the cavity route with its own predicates and a brute-force Delaunay tetrahedralization; selftest with property checks, known results and hand mutants |
@@ -137,6 +139,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [ContouringTopology](ContouringTopology/README.md) | Upper-bound study for contouring topology guarantees |
 | [BranchingTubeProbe](BranchingTubeProbe/README.md) | Research probe: genus of a tapered branching-tube fixture with a `1/8` or `1/128` tip gap under aligned and shifted `MarchingCubes`, strict `ExactMeshBoolean` and `MeshAlphaWrap`, with `NotCleanReason` per result |
 | [MeshOffsetBenchmark](MeshOffsetBenchmark/README.md) | `MeshOffset` certified band accuracy and timing vs. SDF Marching Cubes |
+| [MeshOffsetLargerCells](MeshOffsetLargerCells/README.md) | `MeshOffset` with and without larger cells where the surface is flat (`LargerCells`): time, memory, triangles, certificate |
 | [ContourLoftBenchmark](ContourLoftBenchmark/README.md) | Scaling and quality of `ContourLoft` and `ContourLoftStack` |
 | [TpmsLattice](TpmsLattice/README.md) | Stage timings for `TpmsLattice` (gyroid, Schwarz P/D, Neovius, I-WP, Lidinoid) |
 
@@ -149,10 +152,12 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [ExactToDoubleBenchmark](ExactToDoubleBenchmark/README.md) | `ExactPoint3.ToDouble` (num / den * 2^e, correctly rounded since #1410) in isolation and `ExactPoint3.ToVector3d`, ns per call, before and after |
 | [IntrinsicIntegerCoordinates](IntrinsicIntegerCoordinates/README.md) | Research spike: integer (normal) coordinates against the traced common subdivision of `IntrinsicTriangulation` |
 | [GeodesicOracleBenchmark](GeodesicOracleBenchmark/README.md) | Window counts, interval width, and timing of `ExactMeshGeodesicDistance` and `PolyhedralGeodesicDistance` |
+| [GeodesicJudgeThingi](GeodesicJudgeThingi/README.md) | `PolyhedralGeodesicDistance` on random Thingi10K models against an independent judge in 113-bit numbers: distances, nearest sources, paths, refusals (#3930) |
 | [ParameterizationBenchmark](ParameterizationBenchmark/README.md) | Timings and distortion metrics for LSCM, BFF, ARAP, SLIM, and Tutte parameterizations |
 | [PointCloudSurfaceBenchmark](PointCloudSurfaceBenchmark/README.md) | `PointCloudSurface` on a Fibonacci sphere: time, grid nodes, winding-number evaluations and a mesh hash; #1842 before/after (every grid node remembered) |
 | [Remesh2Reference](Remesh2Reference/README.md) | Remesh 2.0 step 0 (#2229): `Reducer` / `Remesher` against meshoptimizer and the PMP library (black boxes, built on a runner), judged by one oracle (clean, self-intersections, angles, certified Hausdorff, time) |
 | [UVAtlasBenchmark](UVAtlasBenchmark/README.md) | `UVAtlasGenerator` quality, packing efficiency, and comparison with `xatlas` |
+| [MeshLayoutBenchmark](MeshLayoutBenchmark/README.md) | `MeshLayoutOptimizer` (Forsyth 2006) before/after ACMR, ATVR, and runtime on 50k and 200k procedural spheres |
 | [SortedSetReplacementBenchmark](SortedSetReplacementBenchmark/README.md) | end-to-end timing of the sizing field, disc cut, geodesic path and remesher band passes after their `SortedSet`s became heaps and bit arrays |
 | [ArapClearanceGuardProbe](ArapClearanceGuardProbe/README.md) | Spike: per-vertex clearance bound as intersection guard for ARAP drags vs a sweep per frame (research track 4) |
 | [ArapDeformationBenchmark](ArapDeformationBenchmark/README.md) | `ArapMeshDeformer` convergence and runtime on procedural grids |
@@ -170,6 +175,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [ExactWindingBenchmark](ExactWindingBenchmark/README.md) | Before/after build, query, and grid timings of `ExactWindingCache` (`DMeshAABBTree3.WindingNumber` & `MeshWindingNumberGrid`) |
 | [FastWindingCacheBenchmark](FastWindingCacheBenchmark/README.md) | Cache build and query timing for `DMeshAABBTree3.FastWindingNumber` |
 | [SpatialQueryBruteForce](SpatialQueryBruteForce/README.md) | Trees, quadtrees, hash grids and hull against brute force on Thingi10K, with times |
+| [FlatNearestBenchmark](FlatNearestBenchmark/README.md) | Flat box/corner array experiment for `DMeshAABBTree3.FindNearestTriangle`, `MeshOffset`, and `Remesher` projection (#3369) |
 | [PlaneCutThingi](PlaneCutThingi/README.md) | `MeshPlaneCut` and `SolidPlaneCut` on random Thingi10K files, each half judged by defects, volume and inside/outside points (manual workflow `plane-cut-thingi.yml`) |
 | [WindingAgreementThingi](WindingAgreementThingi/README.md) | `FastWindingNumber` (beta 1.5 and 2.0) against the exact `WindingNumber` on seeded Thingi10K samples (clean and self-intersecting): inside/outside mismatch rates by point class and distance to the surface (manual workflow `winding-agreement-thingi.yml`) |
 | [HausdorffBenchmark](HausdorffBenchmark/README.md) | `MeshHausdorffDistance` default vs. certified upper bounds |
@@ -197,6 +203,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |
+| [BulkBufferBenchmark](BulkBufferBenchmark/README.md) | Interleaved wall time and allocations for `DMesh3Buffers` bulk import, compact export, span copy, and triangle soup export vs. per-element loops |
 | [FileWritersAnd3mfImport](FileWritersAnd3mfImport/README.md) | Real-data success rates (Group A, #3423): all 9 `StandardMeshWriter` formats on 100 unseen Thingi10K models + 20×4 far/small stress group, and `ThreeMFReader` on 100 unseen permissive `.3mf` files, judged independently via `trimesh` (MIT) and `lib3mf` (BSD-2-Clause) |
 
 ## Cross-Runtime, Verification & Shared Helpers

@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// SolidBooleanPipeline.PairContacts: the contact lines of touching solids are reduced with their twin edges (Reducer.PairCoincidentVertices).
+    /// SolidBooleanPipeline.PairContactsMode: the contact lines of touching solids are reduced with their twin edges (Reducer.PairCoincidentVertices).
     /// Off (default) the pipeline is the one before the option.
     /// </summary>
     public class SolidBooleanPairContactsTests
@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Run(List<DMesh3> inputs, bool pair, Action<SolidBooleanPipeline> set = null)
         {
-            var p = new SolidBooleanPipeline(inputs, U) { PairContacts = pair };
+            var p = new SolidBooleanPipeline(inputs, U) { PairContactsMode = pair ? SolidBooleanPipeline.PairContactsModes.On : SolidBooleanPipeline.PairContactsModes.Off };
             if (set != null) set(p);
             Assert.True(p.Compute(), p.Error);
             return p;
@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsOff_AndOffIsTheOldPipeline_ByHash()
         {
-            Assert.False(new SolidBooleanPipeline(new List<DMesh3>(), U).PairContacts);
+            Assert.Equal(SolidBooleanPipeline.PairContactsModes.Off, new SolidBooleanPipeline(new List<DMesh3>(), U).PairContactsMode);
             var p = Run(EdgeTouch(8), false, x => x.TargetFraction = 0.1);
             Assert.Equal("316A3AD13E296CA857BE00D8", ReducerPairedContactsTests.Hash(p.Result));      // (taken on the code before the option; taken again, with the option off, when #1464 changed the ids of the boolean's result)
             Assert.Equal(0, p.Report.PairedCollapses);
@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Result.IsClosed());
             Assert.True(p.Report.PairedCollapses > 0);
             Assert.Null(ReducerPairedContactsTests.FirstCrossing(p.Result));
-            var bad = new SolidBooleanPipeline(EdgeTouch(4), U) { PairContacts = true, TargetTriangleCount = 4, MaxDeviation = 0.05, MaxDeviationTwoSided = true };
+            var bad = new SolidBooleanPipeline(EdgeTouch(4), U) { PairContactsMode = SolidBooleanPipeline.PairContactsModes.On, TargetTriangleCount = 4, MaxDeviation = 0.05, MaxDeviationTwoSided = true };
             Assert.False(bad.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, bad.Status);
         }
@@ -265,15 +265,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Modes_OnIsPairContacts_Auto_IgnoresTwoSided_UndefinedIsRefused()
+        public void Modes_On_Auto_IgnoresTwoSided_UndefinedIsRefused()
         {
             var viaMode = RunMode(EdgeTouch(6), SolidBooleanPipeline.PairContactsModes.On, x => x.TargetTriangleCount = 4);
             Assert.Equal(H(Run(EdgeTouch(6), true, x => x.TargetTriangleCount = 4)), H(viaMode));
             Assert.False(viaMode.Report.PairPassRan);
-            var boolAndAuto = new SolidBooleanPipeline(EdgeTouch(6), U) { PairContacts = true, PairContactsMode = Auto, TargetTriangleCount = 4 };
-            Assert.True(boolAndAuto.Compute());
-            Assert.Equal(H(viaMode), H(boolAndAuto));                        // (the bool wins: pairing from the start, no second pass)
-            Assert.False(boolAndAuto.Report.PairPassRan);
 
             var twoSided = RunMode(EdgeTouch(6), Auto, x => { x.TargetTriangleCount = 4; x.MaxDeviation = 0.05; x.MaxDeviationTwoSided = true; });
             Assert.False(twoSided.Report.PairPassRan);

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -77,6 +78,7 @@ namespace gs
     /// scale). With Orient false the sign is arbitrary (the largest component is positive), which depends on the rotation.
     /// Parallel and serial runs give the same result. Compute() can be called again.
     /// </summary>
+    [Experimental("G3EXP001")]
     public class PointCloudNormals
     {
         public enum NormalsStatus

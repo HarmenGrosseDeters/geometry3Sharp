@@ -23,7 +23,7 @@ namespace g3
         public DMesh3 Mesh;
         /// <summary> UV per vertex id; null: the vertex UVs of the mesh </summary>
         public IList<Vector2d> UV;
-        /// <summary> gap between charts and to the border, in units of the unit square; in [0, MaxPadding). With many charts it may not fit: then it is lowered until they do (AchievedPadding, Result.Converged false) </summary>
+        /// <summary> gap between charts and to the border, in units of the unit square; in [0, MaxPadding). With N charts it can fit only below 1 / (ceil(sqrt(N)) + 1): otherwise it is lowered to half that value, so that the charts keep room (AchievedPadding, Result.Converged false) </summary>
         public double Padding = 0.005;
         /// <summary> the exclusive upper bound of the accepted Padding range [0, MaxPadding) (a chosen bound, not a derived limit: a Padding too large for the charts is lowered to fit) </summary>
         public const double MaxPadding = 0.25;
@@ -158,13 +158,14 @@ namespace g3
 
         // pack, then solve for the smallest padding (in chart units) that is at least Padding in the unit square.
         // For N positive-area charts, a grid of C = ceil(sqrt(N)) columns needs at least C + 1 gaps along the longer axis,
-        // so Padding < 1 / (C + 1) is the exact feasibility ceiling. Where feasible, secant extrapolation on the piecewise-linear
-        // side(pad) jumps directly to the fixed point (and bisects if a layout switch overshoots); where infeasible, the bounded
-        // fallback lowers the gap cleanly without collapsing chart precision.
+        // so Padding < 1 / (C + 1) is the exact feasibility ceiling. Secant extrapolation on the piecewise-linear side(pad) jumps
+        // directly to the fixed point (and bisects if a layout switch overshoots). Where Padding is not feasible, the gap solved
+        // for is half the ceiling, 0.5 / (C + 1), so the gaps along an axis take at most half the square and the charts the
+        // rest (lowering only to the ceiling would leave them next to nothing).
         bool pack(List<Chart> charts, out double pad, out double side, out bool padded, out int iterations)
         {
             double area = charts.Sum(c => c.W * c.H);
-            pad = Padding * Math.Sqrt(Math.Max(area, 1e-300)) * 1.2;
+            pad = 0;
             side = 0;
             padded = false;
             iterations = 0;
@@ -177,8 +178,10 @@ namespace g3
             int grid = (int)Math.Ceiling(Math.Sqrt(charts.Count));
             while (grid > 1 && (long)(grid - 1) * (grid - 1) >= charts.Count) grid--;
             while ((long)grid * grid < charts.Count) grid++;
-            double headroom = 1.0 - Padding * (grid + 1);
-            bool feasible = headroom > 1e-12;
+            bool feasible = 1.0 - Padding * (grid + 1) > 1e-12;
+            double gap = feasible ? Padding : 0.5 / (grid + 1);
+            double headroom = 1.0 - gap * (grid + 1);
+            pad = gap * Math.Sqrt(Math.Max(area, 1e-300)) * 1.2;
 
             double loPad = 0, hiPad = double.PositiveInfinity, hiSide = 0;
             double fallbackPad = 0, fallbackSide = 0;
@@ -200,10 +203,10 @@ namespace g3
                 }
                 side = s;
                 fallbackPad = pad; fallbackSide = s;
-                if (pad >= Padding * side * PadTol) {
+                if (pad >= gap * side * PadTol) {
                     hiPad = pad; hiSide = side;
-                    if (loPad == 0 || pad <= Padding * side * TightRatio) {
-                        padded = true;
+                    if (loPad == 0 || pad <= gap * side * TightRatio) {
+                        padded = feasible;
                         return true;
                     }
                     break;
@@ -211,12 +214,12 @@ namespace g3
                 loPad = Math.Max(loPad, pad);
                 if (step == 19)
                     break;
-                double nextPad = Padding * side * 1.0001;
+                double nextPad = gap * side * 1.0001;
                 if (feasible && prevPad > 0 && pad > prevPad) {
                     double m = (side - prevSide) / (pad - prevPad);
-                    double denom = 1.0 - Padding * m;
+                    double denom = 1.0 - gap * m;
                     if (m >= 0 && denom > 1e-12) {
-                        double secant = (pad + (Padding * side - pad) / denom) * 1.0001;
+                        double secant = (pad + (gap * side - pad) / denom) * 1.0001;
                         if (secant > nextPad && MathUtil.IsFinite(secant))
                             nextPad = Math.Min(secant, pad * 1e6);
                     }
@@ -225,22 +228,12 @@ namespace g3
                 pad = nextPad;
             }
 
-            if (!feasible) {
-                if (placedPad != fallbackPad) {
-                    iterations++;
-                    side = packBest(charts, fallbackPad, grid);
-                }
-                pad = fallbackPad;
-                padded = false;
-                return side > 0 && MathUtil.IsFinite(side);
-            }
-
             // If layout transitions prevented secant convergence, jump to the theoretical C x R grid upper bound and bracket.
             if (double.IsPositiveInfinity(hiPad)) {
                 double maxDim = 0;
                 foreach (Chart c in charts)
                     maxDim = Math.Max(maxDim, Math.Max(c.W, c.H));
-                double bound = Padding * grid * maxDim / headroom * 1.01;
+                double bound = gap * grid * maxDim / headroom * 1.01;
                 double guess = Math.Max(loPad * 2.0, bound);
                 double limit = 1e150 / Math.Max(1.0, grid);
                 for (int k = 0; k < 16 && guess > 0 && guess <= limit; ++k) {
@@ -249,7 +242,7 @@ namespace g3
                     placedPad = guess;
                     if (!(gs > 0) || !MathUtil.IsFinite(gs))
                         break;
-                    if (guess >= Padding * gs * PadTol) {
+                    if (guess >= gap * gs * PadTol) {
                         hiPad = guess; hiSide = gs;
                         break;
                     }
@@ -269,13 +262,13 @@ namespace g3
                 return side > 0 && MathUtil.IsFinite(side);
             }
 
-            // Bisect [loPad, hiPad] until the achieved padding is tight (within 0.1% of Padding or 1e-4 relative width).
-            for (int k = 0; k < 20 && hiPad > Padding * hiSide * TightRatio && (hiPad - loPad) > hiPad * 1e-4; ++k) {
+            // Bisect [loPad, hiPad] until the achieved padding is tight (within 0.1% of the gap or 1e-4 relative width).
+            for (int k = 0; k < 20 && hiPad > gap * hiSide * TightRatio && (hiPad - loPad) > hiPad * 1e-4; ++k) {
                 double mid = 0.5 * (loPad + hiPad);
                 iterations++;
                 double ms = packBest(charts, mid, grid);
                 placedPad = mid;
-                if (ms > 0 && MathUtil.IsFinite(ms) && mid >= Padding * ms * PadTol) {
+                if (ms > 0 && MathUtil.IsFinite(ms) && mid >= gap * ms * PadTol) {
                     hiPad = mid; hiSide = ms;
                 } else {
                     loPad = mid;
@@ -288,7 +281,7 @@ namespace g3
                 iterations++;
                 side = packBest(charts, pad, grid);
             }
-            padded = pad >= Padding * side * PadTol;
+            padded = feasible && pad >= gap * side * PadTol;
             return side > 0 && MathUtil.IsFinite(side);
         }
 

@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Retry_CleansARefusal_AndKeepsTheVertexNormals()
+        public void Retry_CleansARefusal_AndClaimsNoVertexNormals()
         {
             var off = Union(1, 0);
             Assert.False(off.Compute());
@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, checkSelfIntersections: true));
             Assert.True(on.Counts.ContainsKey("rounding_retries"));
             Assert.True(on.Counts["rounding_retries"] >= 1);
-            Assert.True(on.Result.HasVertexNormals);
+            Assert.False(on.Result.HasVertexNormals);      // (#4360: a boolean result claims none)
         }
 
         [Fact]

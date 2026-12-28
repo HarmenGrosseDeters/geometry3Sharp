@@ -560,7 +560,7 @@ namespace geometry3Sharp.Tests
             Assert.True(forced.Compute(), forced.Error);
             AssertSolid(forced);
             Assert.True(forced.Result.HasTriangleGroups);
-            Assert.Contains(forced.Report.Route, r => r.Name == "BatchUnion" && r.Change.Contains("Morton-ordered batches"));
+            Assert.Contains(forced.Report.Route, r => r.Name == "BatchUnion" && r.Change.Contains("Batches in input order"));
 
             Dictionary<int, double> areasOff = GroupAreaMap(off.Result);
             Dictionary<int, double> areasForced = GroupAreaMap(forced.Result);

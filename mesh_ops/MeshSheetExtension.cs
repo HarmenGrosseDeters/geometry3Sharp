@@ -116,7 +116,9 @@ namespace gs
 
     /// <summary>
     /// Continues the free rim of a sheet that ends just short of a closed workpiece's surface up to that surface, so that the sheet role of
-    /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it. Design and the spike
+    /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it.
+    /// Experimental: the class may change. On real sheets it often refuses with GrazingExit, and an accepted extension can run elsewhere than a curved surface
+    /// would, mostly without <see cref="SheetExtensionRun.CurvedExitMayGraze"/> (numbers in docs/guides/booleans-and-imprint.md). Design and the spike
     /// it follows: docs/internal/design/SHEET_EXTENSION.md, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md.
     ///
     /// What it builds. For each free edge of the sheet that meets the interior of the workpiece (chosen per edge, not per end: a long rim edge can pass through
@@ -184,7 +186,7 @@ namespace gs
             SheetNotSurface = 4,
             /// <summary> a continued rim vertex is shared by more than two rim edges (a bowtie): refused, no per-wedge points </summary>
             BowtieVertex = 5,
-            /// <summary> the two outward normals of a rim vertex cancel, or a rim triangle is degenerate </summary>
+            /// <summary> the two outward normals of a rim vertex cancel, or a rim triangle is degenerate and none behind it has a normal </summary>
             NoDirection = 6,
             /// <summary> the ray of a rim point leaves the workpiece nowhere (defensive: a point inside a closed workpiece always has an exit; only a rounding failure of the ray query could give none, and no input is known that does) </summary>
             NoExit = 7,
@@ -584,16 +586,99 @@ namespace gs
                     if (!S.IsBoundaryEdge(e))
                         continue;
                     int t = S.GetEdgeT(e).a;
-                    Vector3d n = TriNormal(S, t), c = S.GetTriCentroid(t);
-                    Index3i nb = S.GetTriNeighbourTris(t);
-                    for (int i = 0; i < 3; ++i) {
-                        if (nb[i] < 0) continue;
-                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, nb[i])))));
-                        double dist = (S.GetTriCentroid(nb[i]) - c).Length;
+                    Vector3d n = RimNormal(t), c = S.GetTriCentroid(t);
+                    foreach (int o in NeighboursWithNormal(t)) {
+                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, o)))));
+                        double dist = (S.GetTriCentroid(o) - c).Length;
                         if (dist > 0) k = Math.Max(k, ang / dist);
                     }
                 }
                 return k;
+            }
+
+            // the neighbours of t; in place of one without a usable normal (it closes a T-junction, say) the nearest ones behind it that have one
+            List<int> NeighboursWithNormal(int t)
+            {
+                var res = new List<int>();
+                Index3i near = S.GetTriNeighbourTris(t);
+                for (int i = 0; i < 3; ++i) {
+                    if (near[i] < 0) continue;
+                    if (NoNormal(near[i]) == false) {
+                        if (res.Contains(near[i]) == false) res.Add(near[i]);
+                        continue;
+                    }
+                    // ring by ring, up to the first ring with a normal
+                    var seen = new HashSet<int> { t, near[i] };
+                    var front = new List<int> { near[i] };
+                    for (int ring = 0; ring < MaxRings && front.Count > 0; ++ring) {
+                        bool found = false;
+                        var next = new List<int>();
+                        foreach (int f in front) {
+                            Index3i nb = S.GetTriNeighbourTris(f);
+                            for (int j = 0; j < 3; ++j) {
+                                if (nb[j] < 0 || seen.Add(nb[j]) == false) continue;
+                                if (NoNormal(nb[j])) { next.Add(nb[j]); continue; }
+                                found = true;
+                                if (res.Contains(nb[j]) == false) res.Add(nb[j]);
+                            }
+                        }
+                        if (found)
+                            break;
+                        front = next;
+                    }
+                }
+                return res;
+            }
+
+            // (a sheet all of whose triangles are that low would be searched as a whole for each rim edge)
+            const int MaxRings = 16;
+
+            // the normal of the sheet at a rim triangle: its own, or if rounding can account for all that it differs by the one behind the middle of the triangle's longest edge
+            // (the mean, where several triangles meet there). Where it differs by more, the sheet bends there
+            Vector3d RimNormal(int t)
+            {
+                if (rim_normals.TryGetValue(t, out Vector3d known) == false)
+                    rim_normals[t] = known = ComputeRimNormal(t);
+                return known;
+            }
+
+            readonly Dictionary<int, Vector3d> rim_normals = new Dictionary<int, Vector3d>();
+
+            Vector3d ComputeRimNormal(int t)
+            {
+                Vector3d own = TriNormal(S, t);
+                double error = NormalError(t);
+                if (error < NoNormalError)
+                    return own;
+                Triangle3d tri = Tri(S, t);
+                double a = (tri.V1 - tri.V0).LengthSquared, b = (tri.V2 - tri.V1).LengthSquared, c = (tri.V0 - tri.V2).LengthSquared;
+                Vector3d mid = a >= b && a >= c ? (tri.V0 + tri.V1) / 2 : b >= c ? (tri.V1 + tri.V2) / 2 : (tri.V2 + tri.V0) / 2;
+                List<int> behind = NeighboursWithNormal(t);
+                var dist = behind.ConvertAll(o => {
+                    Triangle3d to = Tri(S, o);
+                    return new DistPoint3Triangle3(mid, to).Get();
+                });
+                Vector3d n = Vector3d.Zero;
+                for (int i = 0; i < behind.Count; ++i)
+                    if (dist.TrueForAll(d => dist[i] <= 2 * d))
+                        n += TriNormal(S, behind[i]);
+                double l = n.Length;
+                return l > 0 && (own.Dot(n) > 0 || error > 1) && own.Cross(n).Length <= error * l ? n / l : own;
+            }
+
+            // the triangle is so low that the rounding of its corners can turn its normal by some 1e-3
+            bool NoNormal(int t) { return NormalError(t) >= NoNormalError; }
+
+            const double NoNormalError = 8e-4;
+
+            // by how much the rounding of its corners can turn the normal of a triangle (radians, for small angles)
+            double NormalError(int t)
+            {
+                Triangle3d tri = Tri(S, t);
+                Vector3d e1 = tri.V1 - tri.V0, e2 = tri.V2 - tri.V0, e3 = tri.V2 - tri.V1;
+                double longest = Math.Max(e1.Length, Math.Max(e2.Length, e3.Length)), at = Math.Max(tri.V0.MaxAbs, Math.Max(tri.V1.MaxAbs, tri.V2.MaxAbs));
+                double height = longest > 0 ? (e1 / longest).Cross(e2).Length : 0;
+                return height > 0 ? 8 * MathUtil.Epsilon * at / height : double.MaxValue;
             }
 
             // the sheet's curvature behind the rim vertex, towards the rim, and the largest turning seen there (#4136). A quadratic in (x into the sheet, y along the rim)
@@ -610,7 +695,7 @@ namespace gs
                 foreach (int e in S.VtxEdgesItr(vd.V)) {
                     if (!S.IsBoundaryEdge(e))
                         continue;
-                    n += TriNormal(S, S.GetEdgeT(e).a);
+                    n += RimNormal(S.GetEdgeT(e).a);
                     Index2i ev = S.GetEdgeV(e);
                     side = Math.Max(side, 2 * S.GetVertex(ev.a).Distance(S.GetVertex(ev.b)));      // (long triangles along the rim are not cut off)
                 }
@@ -730,7 +815,7 @@ namespace gs
             {
                 Index2i ab = S.GetOrientedBoundaryEdgeV(e);
                 Vector3d A = S.GetVertex(ab.a), B = S.GetVertex(ab.b);
-                Vector3d N = TriNormal(S, S.GetEdgeT(e).a);
+                Vector3d N = RimNormal(S.GetEdgeT(e).a);
                 Vector3d n = (B - A).Cross(N);
                 double l = n.Length;
                 ok = l > 0 && N.LengthSquared > 0.5;
@@ -971,7 +1056,8 @@ namespace gs
 
             // the outer segment p-q touches the workpiece (exact). An end that lies on the surface (a rim vertex exactly on it, g = 0) is not a contact by itself: for a triangle that contains
             // that end the segment is a contact only if it also lies in that triangle's plane (a line meets a plane once; the segment is conservatively a contact then, also where it
-            // leaves the triangle at once). No window around the end is excluded
+            // leaves the triangle at once). No window around the end is excluded. If both ends lie on it, in different triangles, and it meets no other triangle, it runs inside or
+            // outside as a whole: inside it is a contact too
             bool OuterTouches(OPoint p, OPoint q)
             {
                 Vector3d a = p.P, b = q.P;
@@ -993,7 +1079,7 @@ namespace gs
                         if (ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, other) == 0) hit = true;    // in the plane of the triangle that contains the end
                     }
                 });
-                return hit;
+                return hit || (p.OnSurface && q.OnSurface && IsInside((a + b) / 2));
             }
 
             static Vector3d InterpDir(VData va, VData vb, double s)
@@ -1224,6 +1310,7 @@ namespace gs
                 if (diagnose)
                     return Diagnosis(edges);
                 if (edges.Count == 0) {
+                    FinishRuns(Rep.Runs, new double[Rep.Runs.Count]);
                     Rep.ConstructMs = Lap();
                     return RunCutOnly();
                 }
@@ -1262,7 +1349,7 @@ namespace gs
                 if ((O.Verify & Rules.InvertedQuad) != 0) {
                     // no strip triangle is turned against the sheet triangle it continues (a quad whose outer edge runs backwards folds over)
                     foreach (REdge e in edges) {
-                        Vector3d nSheet = TriNormal(S, e.Tri);
+                        Vector3d nSheet = RimNormal(e.Tri);
                         foreach (Index3i lt in StripLocal(e.Outer.Count - 1)) {
                             Vector3d a = LocalPos(e, lt.a), b = LocalPos(e, lt.b), c = LocalPos(e, lt.c);
                             if (a == b || b == c || a == c) continue;
@@ -1332,7 +1419,7 @@ namespace gs
                 int totalCurves = 0;
                 for (int r = 0; r < runs.Count; ++r) {
                     ctxRun = r;
-                    var strip = new DMesh3();
+                    var strip = DMesh3.WithoutNormals();
                     var map = new Dictionary<int, int>();
                     foreach (Index3i t in stripTris[r]) {
                         var l = new int[3];
@@ -1479,6 +1566,8 @@ namespace gs
                         NextTriangleF = tid => {
                             if (found) return;
                             Triangle3d b = Tri(W, tid);
+                            if (ExactTriangleIntersection.IsDegenerate(ref b))
+                                return;         // (no face, and every point is in a plane with it)
                             if (ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V0) != 0 || ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V1) != 0 || ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V2) != 0)
                                 return;
                             if (ExactTriangleIntersection.Intersects(ref a, ref b)) { found = true; where = (a.V0 + a.V1 + a.V2) / 3; }
@@ -1539,18 +1628,19 @@ namespace gs
 
             void FinishRuns(List<SheetExtensionRun> runs, double[] gInt)
             {
-                double vw = WorkpieceVolume();
+                // (the volume takes a union where parts overlap: not asked for where nothing is compared with it)
+                Func<double, double> share = u => u == 0 ? 0 : WorkpieceVolume() > 0 ? u / WorkpieceVolume() : double.NaN;
                 for (int i = 0; i < runs.Count; ++i) {
                     SheetExtensionRun r = runs[i];
                     r.MeanDepth = r.InsideLength > 0 ? gInt[i] / r.InsideLength : 0;
                     r.MaxDepthRelative = D > 0 ? r.MaxDepth / D : 0;
                     r.MeanDepthRelative = D > 0 ? r.MeanDepth / D : 0;
-                    r.URelativeToWorkpiece = vw > 0 ? r.U / vw : double.NaN;
+                    r.URelativeToWorkpiece = share(r.U);
                     Rep.U += r.U;
                     Rep.MaxDepth = Math.Max(Rep.MaxDepth, r.MaxDepth);
                 }
                 Rep.MaxDepthRelative = D > 0 ? Rep.MaxDepth / D : 0;
-                Rep.URelativeToWorkpiece = vw > 0 ? Rep.U / vw : double.NaN;
+                Rep.URelativeToWorkpiece = share(Rep.U);
             }
 
             // the volume of the workpiece as the solid the boolean reads. The signed sum over its triangles counts a region inside two shells twice, so where two shells

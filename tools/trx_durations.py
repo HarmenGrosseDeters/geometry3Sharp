@@ -86,7 +86,7 @@ def class_of(full_name):
 
 def by_class(rows, top):
     """-> (the per-trx-free summary lines) the summed duration per test class, the `top` largest first, for rebalancing the shards of
-    the job linux (tools/ci_scope.py LINUX_SHARD_A / LINUX_SHARD_B) from the job log"""
+    the job linux (tools/linux_split.py) from the job log"""
     sums = {}
     for name, sec, _, _ in rows:
         c = class_of(name).split(".")[-1]

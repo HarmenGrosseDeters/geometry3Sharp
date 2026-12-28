@@ -66,7 +66,8 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Run(DMesh3 mesh, Action<MeshRobustRepair> configure = null, bool mark = true)
         {
-            var r = new MeshRobustRepair(mesh) { MarkLostSurface = mark };
+            // (the marks of large losses are looked at here: what MaxLostSurfaceShare refuses is in MeshRobustRepairMaxLostSurfaceTests)
+            var r = new MeshRobustRepair(mesh) { MarkLostSurface = mark, MaxLostSurfaceShare = 1 };
             configure?.Invoke(r);
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
@@ -156,7 +157,9 @@ namespace geometry3Sharp.Tests
             DMesh3 result = Box(new Vector3d(0.5, 0.5, 0.495), new Vector3d(.5, .5, .495));
             var r = Run(m, c => { GridOnly(c); c.RepairF = x => result; });
             Assert.InRange(r.LostSurfaceShare, 0.004, 0.006);
-            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            // (the rod has the mark by its length alone)
+            Assert.InRange(r.LostPieceLength, 0.9, 1);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
         }
 
         [Fact]
@@ -232,16 +235,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OnByDefault_ALostWallAndALostSheetAreMarked_TheRepairStaysASuccess()
+        public void OnByDefault_ALostWallAndALostSheetAreMarked()
         {
-            var wall = new MeshRobustRepair(BoxWithThinPlate());
+            var wall = new MeshRobustRepair(BoxWithThinPlate()) { MaxLostSurfaceShare = 1 };
             GridOnly(wall);
             wall.SolidifyResolution = 48;
             Assert.True(wall.Apply(), wall.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(wall.Mesh));
             Assert.Equal(MeshRobustRepair.Losses.OuterSurface, wall.ResultLosses);
             Assert.InRange(wall.LostSurfaceShare, 0.24, 0.27);
-            var sheet = new MeshRobustRepair(BoxWithFin(1));
+            var sheet = new MeshRobustRepair(BoxWithFin(1)) { MaxLostSurfaceShare = 1 };
             Assert.True(sheet.Apply(), sheet.ResultReason);
             Assert.Equal(MeshRobustRepair.Losses.OpenSurface, sheet.ResultLosses);
             // a clean input is passed through: measured, nothing lost
@@ -302,7 +305,7 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(empty.LostSurfaceShare));
 
             // (ResultPath is set just before the mark; every stage before it runs to its end)
-            var r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true };
+            var r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true, MaxLostSurfaceShare = 1 };
             r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", r.ResultReason);
@@ -564,6 +567,40 @@ namespace geometry3Sharp.Tests
             Assert.True(calls >= plain + 16, calls + " and " + plain);
             int left = calls;
             Assert.Null(MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => --left == 0, true, 1e-3));
+        }
+
+        [Fact]
+        public void LooseTriangles_AreSortedWithoutTheFullSum()
+        {
+            // two balls and an open square, every triangle by itself: the full winding number has a term for each of them (#4425, 83 of 177 s of a repair). One ball stays, and one is gone
+            // (each a little smaller: edges in the same place would cancel, and leave only those of the square to sum over)
+            Func<DMesh3, DMesh3> loose = m => {
+                var r = new DMesh3();
+                foreach (int t in m.TriangleIndices()) {
+                    Vector3d c = m.GetTriCentroid(t);
+                    Func<int, int> add = k => r.AppendVertex(c + (1 - 1e-13) * (m.GetTriVertex(t, k) - c));
+                    r.AppendTriangle(add(0), add(1), add(2));
+                }
+                return r;
+            };
+            DMesh3 kept = Sphere(1, 14), gone = Sphere(1, 14), input = loose(kept);
+            MeshTransforms.Translate(gone, new Vector3d(4, 0, 0));
+            MeshEditor.Append(input, loose(gone));
+            DMesh3 square = new GriddedRectGenerator() { Width = 3, Height = 3, EdgeVertices = 9 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(square, new Vector3d(-4, 0, 0.3));
+            MeshEditor.Append(input, loose(square));
+            ExactWindingCache.DirectSums = 0;
+            MeshRobustRepairLostArea.Report r1 = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, null, true, 1e-3);
+            long full = ExactWindingCache.DirectSums;
+            o.WriteLine($"triangles {input.TriangleCount} samples {r1.Samples} lost {r1.LostOutsideArea} open {r1.LostOpenArea} moved {r1.MovedArea} full sums {full}");
+            Assert.True(input.TriangleCount >= SolidBooleanPipeline.ResultCheck.WindingNumber.FastTerms);
+            // (the square; and a little of the ball, where a ray through its centre leaves exactly between two triangles)
+            Assert.InRange(r1.LostOpenArea, 9.0 - 1e-6, 9.2);
+            Assert.InRange(r1.LostOutsideArea, 9 + 12, 9 + 4 * Math.PI);
+            Assert.Equal(0.0, r1.MovedArea);
+            Assert.True(full < 0.05 * r1.Samples, full + " full sums");
+            MeshRobustRepairLostArea.Report parallel = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, true, null, true, 1e-3);
+            Assert.Equal(new[] { r1.LostOutsideArea, r1.LostOpenArea, r1.MovedArea, r1.LayerArea }, new[] { parallel.LostOutsideArea, parallel.LostOpenArea, parallel.MovedArea, parallel.LayerArea });
         }
 
         [Fact]

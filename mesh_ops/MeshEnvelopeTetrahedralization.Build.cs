@@ -1,0 +1,226 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using g3;
+
+// the steps before the improvement: the simplified surface, the background mesh, inside and outside, and the tets that come out
+namespace gs
+{
+    public sealed partial class MeshEnvelopeTetrahedralization
+    {
+        // in the frame where the diagonal is in [1, 2): the same steps at every scale by a power of 2. Not null: why the input is refused
+        string Prepare()
+        {
+            diagonal = Mesh.GetBounds().DiagonalLength; exponent = MeshTetrahedralization.Pow2Exp(diagonal);
+            var m = new DMesh3(Mesh, true);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, scaled(m.GetVertex(v), -exponent));
+            new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
+            int open = 0; foreach (int e in m.EdgeIndices()) if (m.IsBoundaryEdge(e)) open++;
+            if (open > 0) return "the surface is open (" + open + " edges with one triangle): what is inside is a guess there. Close it first, eg with MeshRobustRepair";
+            input = new DMesh3(Oriented(m), true); work.Ask();
+            diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
+            // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
+            // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
+            DMesh3 s = null;
+            if (MeshRepairMetrics.HasSelfIntersections(input)) {
+                if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 solid, out _)) throw new EnvelopeStop(true, "cancelled");
+                if (solid != null) { s = Simplified(false); if (!SameSolid(solid, s)) s = null; }
+            }
+            s = s ?? Simplified(true);
+            S = ShellsAndEuler(s) == ShellsAndEuler(input) ? s : input;
+            SimplifiedForTest?.Invoke(input, S, eps); Plain = new DMesh3(S, true); HalveLongEdges(EdgeLength * diagonal); work.Ask();
+            return null;
+        }
+        Func<bool> Cancel { get { return CancelF == NeverCancel ? null : CancelF; } }
+        ParallelOptions Threads { get { return new ParallelOptions { MaxDegreeOfParallelism = MaxThreads > 0 ? MaxThreads : -1 }; } }
+        static Vector3d scaled(Vector3d p, int e) => new Vector3d(ExactPoint3.ScaleB(p.x, e), ExactPoint3.ScaleB(p.y, e), ExactPoint3.ScaleB(p.z, e));
+
+        // a closed shell with some triangles turned the other way has no inside: the winding number is a fraction all around them, and the labels leak (81262: 2.7 times the volume, 75275: 1.4 times). Every
+        // component gets one orientation, that of the larger part of its area, as the exact boolean reads it (OrientationModes.AreaMajority)
+        DMesh3 Oriented(DMesh3 given)
+        {
+            int before = MeshRepairMetrics.InconsistentlyOrientedEdges(given); if (before == 0) return given;
+            var m = new DMesh3(given, true); m.CompactInPlace(); var was = new DMesh3(m, true); new MeshRepairOrientation(m).OrientComponents();
+            bool same(int t) => m.GetTriNormal(t).Dot(was.GetTriNormal(t)) >= 0;
+            var parts = new MeshConnectedComponents(m); parts.FindConnectedT();
+            foreach (var part in parts.Components) {
+                double kept = 0, other = 0; foreach (int t in part.Indices) if (same(t)) kept += was.GetTriArea(t); else other += was.GetTriArea(t);
+                if (other > kept) foreach (int t in part.Indices) m.ReverseTriOrientation(t);
+            }
+            int after = MeshRepairMetrics.InconsistentlyOrientedEdges(m), turned = m.TriangleIndices().Count(t => !same(t));
+            counts["triangles_turned"] = after > 0 ? 0 : turned;
+            return after > 0 ? given : m;
+        }
+        DMesh3 Simplified(bool noNewCrossings)
+        {
+            var s = new DMesh3(input, true); double rest = 0.8;
+            // a large input in two stages: first by quadrics, which cost little, then the rest with the certificate
+            if (input.TriangleCount > 20000) { DMesh3 first = FirstStage(noNewCrossings); if (first != null) { s = first; rest = 0.6; } }
+            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4); work.Ask();
+            return new DMesh3(s, true);
+        }
+        // s has the parts, through holes and hollow spaces of a, the input's solid
+        bool SameSolid(DMesh3 a, DMesh3 s)
+        {
+            if (!TetMeshFidelity.SolidOf(s, Cancel, out DMesh3 b, out _)) throw new EnvelopeStop(true, "cancelled"); if (b == null) return false;
+            TetMeshFidelity.Shells x = TetMeshFidelity.count_shells(a, diagonal), y = TetMeshFidelity.count_shells(b, diagonal); if (x.Parts != y.Parts || x.Hollows != y.Hollows) return false;
+            if (x.Holes == y.Holes) return true;
+            TetMeshFidelity.Shells least = x, most = x; if (!TetMeshFidelity.counts_if_moved(input, diagonal, Cancel, ref least, ref most)) throw new EnvelopeStop(true, "cancelled"); return y.Holes >= least.Holes && y.Holes <= most.Holes;
+        }
+        // quadrics have no certificate: at the rims of thin walls the surface moved by 8.7 envelopes (331745). Where the two surfaces are more than 0.2 envelopes apart the input's vertices are fixed and the
+        // stage runs again. null: places are left after three more runs
+        DMesh3 FirstStage(bool noNewCrossings)
+        {
+            var fixedAt = new HashSet<int>();
+            for (int run = 0; run < 4; ++run) {
+                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) };
+                if (fixedAt.Count > 0) { var c = new MeshConstraints(); foreach (int v in fixedAt) c.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned); r.SetExternalConstraints(c); }
+                r.ReduceToMaxQuadricError(0.04 * eps * eps); work.Ask(); s = new DMesh3(s, true); QuadricsForTest?.Invoke(s, eps);
+                var far = new HashSet<int>(); FarTriangles(input, s, far, false); FarTriangles(s, input, far, true); if (far.Count == 0) return s;
+                foreach (int t in far) { Index3i i = input.GetTriangle(t); for (int k = 0; k < 3; ++k) { fixedAt.Add(i[k]); foreach (int v in input.VtxVerticesItr(i[k])) fixedAt.Add(v); } }
+            }
+            return null;
+        }
+        // the triangles of from (or those of to next to them) where from is more than 0.2 envelopes from to, at its corners, the middles of its edges and its own middle
+        void FarTriangles(DMesh3 from, DMesh3 to, HashSet<int> far, bool ofTo)
+        {
+            var tree = new DMeshAABBTree3(to, true); int[] all = from.TriangleIndices().ToArray(); var most = new double[all.Length]; var at = new int[all.Length];
+            Parallel.For(0, all.Length, Threads, x => {
+                Vector3d a = Vector3d.Zero, b = a, c = a; from.GetTriVertices(all[x], ref a, ref b, ref c);
+                foreach (Vector3d p in new[] { a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3 }) { int t = tree.FindNearestTriangle(p, out double d2); if (d2 > most[x]) { most[x] = d2; at[x] = t; } }
+            });
+            for (int x = 0; x < all.Length; ++x) if (most[x] > 0.04 * eps * eps) far.Add(ofTo ? at[x] : all[x]);
+        }
+        // the planes of long triangles side by side cut each other's tets again and again (91340: 5,806 triangles gave 6.8 million tets). With points on their edges the Delaunay mesh
+        // already nearly holds them and every triangle cuts only what is next to it. The longest edge first; new edges are never longer than the longest
+        void HalveLongEdges(double limit)
+        {
+            if (ReferenceEquals(S, input)) S = new DMesh3(input, true);
+            var queue = new EnvelopeQueue();
+            double len(int e) { Index2i v = S.GetEdgeV(e); return S.GetVertex(v.a).Distance(S.GetVertex(v.b)); }
+            void push(int e) { double l = len(e); if (l > limit) queue.Enqueue(e, -l, e); }
+            foreach (int e in S.EdgeIndices()) push(e);
+            while (queue.TryDequeue(out int e, out double key)) {
+                if (!S.IsEdge(e) || len(e) != -key) continue;
+                if (S.SplitEdge(e, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
+                push(e); push(info.eNewBN); push(info.eNewCN); if (info.eNewDN != DMesh3.InvalidID) push(info.eNewDN);
+            }
+            S = new DMesh3(S, true);
+        }
+        static (int, int) ShellsAndEuler(DMesh3 m)
+        {
+            var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
+            return (cc.Count, m.VertexCount - m.EdgeCount + m.TriangleCount);
+        }
+
+
+        int[] Background()
+        {
+            double h = EdgeLength * diagonal;
+            AxisAlignedBox3d sb = S.GetBounds(), box = sb; box.Expand(h);
+            var tree = new DMeshAABBTree3(S, true);
+            var dl = new Delaunay3(box); var added = new List<int>(); int hint = 0;
+            int insert(Vector3d p)
+            {
+                added.Clear();
+                if (dl.Insert(p, dl.IsCell(hint) ? hint : 0, 0, out int v, null, added) != Delaunay3.InsertResult.Inserted) return -1;
+                if (added.Count > 0) hint = added[added.Count - 1];
+                return v;
+            }
+            var sv = new int[S.MaxVertexID]; for (int i = 0; i < sv.Length; ++i) sv[i] = -1;
+            var at = new Dictionary<Vector3d, int>();
+            foreach (int v in S.VertexIndices().OrderBy(v => Morton(S.GetVertex(v), sb)).ThenBy(v => v)) {
+                Vector3d p = S.GetVertex(v) + Vector3d.Zero;                  // (no negative zero)
+                if (!at.TryGetValue(p, out int mv)) { mv = insert(p); if (mv < 0) throw new InvalidOperationException("MeshEnvelopeTetrahedralization: a surface vertex was not inserted"); at[p] = mv; work.Add(20, "the background mesh was made"); }
+                sv[v] = mv;
+            }
+            int nx = Math.Max(1, (int)(box.Width / h)), ny = Math.Max(1, (int)(box.Height / h)), nz = Math.Max(1, (int)(box.Depth / h));
+            var grid = new List<Vector3d>();
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                var p = new Vector3d(box.Min.x + (i + 0.5) * box.Width / nx, box.Min.y + (j + 0.5) * box.Height / ny, box.Min.z + (k + 0.5) * box.Depth / nz);
+                if (tree.FindNearestTriangle(p, out _, eps) == DMesh3.InvalidID) grid.Add(p);
+            }
+            foreach (Vector3d p in grid.OrderBy(p => Morton(p, box)).ThenBy(p => p.x).ThenBy(p => p.y).ThenBy(p => p.z)) { insert(p); work.Add(20, "the background mesh was made"); }
+            M = new EnvelopeTetComplex();
+            for (int v = 0; v < dl.VertexCount; ++v) M.AddVertex(dl.GetVertex(v), v < 8);
+            foreach (int c in dl.CellIndices()) { Index4i t = dl.GetCell(c); M.AddTet(t.a, t.b, t.c, t.d, 0); }
+            return sv;
+        }
+
+        static ulong Morton(Vector3d p, AxisAlignedBox3d b)
+        {
+            ulong q(double x, double lo, double hi) => hi > lo ? (ulong)Math.Max(0, Math.Min(2097151, (long)((x - lo) / (hi - lo) * 2097151.0))) : 0;
+            ulong spread(ulong x)
+            {
+                x &= 0x1fffff; x = (x | x << 32) & 0x1f00000000ffff; x = (x | x << 16) & 0x1f0000ff0000ff; x = (x | x << 8) & 0x100f00f00f00f00f;
+                x = (x | x << 4) & 0x10c30c30c30c30c3; return (x | x << 2) & 0x1249249249249249;
+            }
+            return spread(q(p.x, b.Min.x, b.Max.x)) | spread(q(p.y, b.Min.y, b.Max.y)) << 1 | spread(q(p.z, b.Min.z, b.Max.z)) << 2;
+        }
+
+        // inside or outside. A tet whose centroid is clearly off the surface takes the side the winding number gives there. The others are slivers about as thin as the insertion's snapping
+        // distance: they take the side of the neighbour behind their largest face that is not covered, then of the next largest (a flood that uses the widest way first), so
+        // that a gap between two covers, which is never wider than that distance, does not let the sides mix
+        void Label()
+        {
+            var tree = new DMeshAABBTree3(Plain, true); tree.FastWindingNumber(Vector3d.Zero); double sure = 2e-3 * eps;
+            var known = new bool[M.NT]; var queue = new EnvelopeQueue(); int order = 0;
+            void push(int t) {
+                for (int f = 0; f < 4; ++f) {
+                    int nb = M.Neighbour(t, f); if (nb < 0 || known[nb]) continue;
+                    int o = 4 * t; Vector3d a = M.P[M.V[o + EnvelopeTetComplex.F[3 * f]]], b = M.P[M.V[o + EnvelopeTetComplex.F[3 * f + 1]]], c = M.P[M.V[o + EnvelopeTetComplex.F[3 * f + 2]]];
+                    double area = (b - a).Cross(c - a).Length;
+                    queue.Enqueue(4 * t + f, M.Tag[o + f] != 0 ? 1 / Math.Max(area, 1e-300) : -area, order++);       // (covered faces only when nothing else is left, the smallest first)
+                }
+            }
+            // the pieces of one background tet that hang together away from the surface have one answer, which the largest of them gives (1772294: 1.9 million tets). The winding number of a
+            // closed input is the same in all of them
+            var clear = new bool[M.NT]; var group = new int[M.NT]; var asks = new List<int>();
+            Parallel.For(0, M.NT, Threads, t => { if (M.Alive(t)) clear[t] = tree.FindNearestTriangle(M.Centroid(t), out _, sure) == DMesh3.InvalidID; });      // (every tet by itself: the same answers on any number of threads)
+            var apart = new bool[4 * M.NT];
+            Parallel.For(0, M.NT, Threads, t => {
+                if (!clear[t]) return;
+                for (int f = 0; f < 4; ++f) { int o = 4 * t; apart[o + f] = M.Tag[o + f] != 0 || tree.FindNearestTriangle((M.P[M.V[o + EnvelopeTetComplex.F[3 * f]]] + M.P[M.V[o + EnvelopeTetComplex.F[3 * f + 1]]] + M.P[M.V[o + EnvelopeTetComplex.F[3 * f + 2]]]) / 3, out _, sure) != DMesh3.InvalidID; }
+            });
+            for (int t = 0; t < group.Length; ++t) group[t] = -1; var todo = new Stack<int>();
+            for (int s = 0; s < M.NT; ++s) {
+                if (!clear[s] || group[s] >= 0) continue;
+                int largest = s; todo.Push(s); group[s] = asks.Count;
+                while (todo.Count > 0) {
+                    int t = todo.Pop(); if (M.Vol6(t) > M.Vol6(largest)) largest = t;
+                    for (int f = 0; f < 4; ++f) { if (apart[4 * t + f]) continue; int nb = M.Neighbour(t, f); if (nb >= 0 && clear[nb] && group[nb] < 0 && M.Parent[nb] == M.Parent[t]) { group[nb] = group[s]; todo.Push(nb); } }
+                }
+                asks.Add(largest);
+            }
+            var inside = new bool[asks.Count]; work.Ask(); Parallel.For(0, asks.Count, Threads, g => inside[g] = Math.Abs(tree.FastWindingNumber(M.Centroid(asks[g]))) > 0.5);
+            Parallel.For(0, M.NT, Threads, t => {
+                if (!clear[t]) return;
+                known[t] = true; M.Label[t] = (byte)(inside[group[t]] ? 1 : 0);      // (parts inside out too, as the library reads them)
+            });
+            for (int t = 0; t < M.NT; ++t) if (known[t]) push(t);
+            while (queue.TryDequeue(out int face, out _)) {
+                int t = face / 4, nb = M.Neighbour(t, face % 4);
+                if (nb < 0 || known[nb]) continue;
+                known[nb] = true; M.Label[nb] = M.Label[t];
+                push(nb);
+            }
+        }
+
+        TetMesh3 Extract()
+        {
+            var res = new TetMesh3(); var map = new Dictionary<int, int>();
+            int id(int v) { if (!map.TryGetValue(v, out int m)) { map[v] = m = res.Vertices.Count; res.Vertices.Add(scaled(M.P[v], exponent)); } return m; }
+            for (int t = 0; t < M.NT; ++t) {
+                if (!M.Alive(t) || M.Label[t] == 0) continue;
+                int o = 4 * t; res.Tets.Add(new Index4i(id(M.V[o]), id(M.V[o + 1]), id(M.V[o + 2]), id(M.V[o + 3])));
+                for (int f = 0; f < 4; ++f) {
+                    int nb = M.Neighbour(t, f); if (nb >= 0 && M.Label[nb] == 1) continue;
+                    res.BoundaryTriangles.Add(new Index3i(id(M.V[o + EnvelopeTetComplex.F[3 * f]]), id(M.V[o + EnvelopeTetComplex.F[3 * f + 1]]), id(M.V[o + EnvelopeTetComplex.F[3 * f + 2]])));
+                }
+            }
+            return res;
+        }
+    }
+}

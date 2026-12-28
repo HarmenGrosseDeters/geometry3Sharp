@@ -88,7 +88,8 @@ namespace gs
         /// <summary>
         /// the cut faces of Kept and Removed are the same triangles, reversed, with the same corners bit for bit (or there is no cut face), so that the halves
         /// leave no gap and their exact union is the solid again. false with ComputeRemoved = false, where a thin layer counts as empty, where IsExact is true, and
-        /// in rare cases near the rounding of the coordinates also where it is false: then each half got its own cut face, and the faces can differ by a rounding
+        /// in rare cases near the rounding of the coordinates also where it is false: then the faces can differ by a rounding. Where IsExact is true both halves come from the same exact
+        /// points (#4407), so most triangles of the cut faces are the same, but some can have other diagonals or be missing on one side
         /// </summary>
         public bool CutFacesMatch { get; private set; }
         /// <summary>
@@ -271,7 +272,7 @@ namespace gs
             if (!(thickness >= MinThickness * bounds.DiagonalLength && rounding <= 1e-3 * thickness)) {
                 // (the volumes of an inside-out mesh may cancel: then that is the reason)
                 HalfKind kind;
-                if (misoriented && exact_half(n, bounds, out kind) == null && Status == CutStatus.InconsistentOrientation)
+                if (misoriented && exact_half(n, bounds, false, out kind) == null && Status == CutStatus.InconsistentOrientation)
                     return false;
                 if (-thickness >= MinThickness * bounds.DiagonalLength && rounding <= -1e-3 * thickness)
                     return fail(CutStatus.InconsistentOrientation, "the signed volume of the mesh is negative: a component is inside-out");
@@ -303,15 +304,15 @@ namespace gs
                 HalfKind keptKind = HalfKind.Empty, removedKind = HalfKind.None;
                 keptVanishes = keptVanishes || vanishes(n, bounds);
                 // (the other half is computed, also where it is not asked for: the exact way refuses a mesh that is inside-out)
-                if (keptVanishes && !ComputeRemoved && exact_half(-n, bounds, out _) == null)
+                if (keptVanishes && !ComputeRemoved && exact_half(n, bounds, true, out _) == null)
                     return false;
-                kept = keptVanishes ? empty_half() : exact_half(n, bounds, out keptKind);
+                kept = keptVanishes ? empty_half() : exact_half(n, bounds, false, out keptKind);
                 if (kept == null)
                     return false;
                 if (ComputeRemoved && !keptVanishes && vanishes(-n, bounds)) {
                     removed = empty_half();
                     removedKind = HalfKind.Empty;
-                } else if (ComputeRemoved && (removed = exact_half(-n, bounds, out removedKind)) == null)
+                } else if (ComputeRemoved && (removed = exact_half(n, bounds, true, out removedKind)) == null)
                     return false;
                 KeptKind = keptKind;
                 RemovedKind = removedKind;
@@ -504,7 +505,7 @@ namespace gs
 
         DMesh3 empty_half()
         {
-            var empty = new DMesh3();
+            var empty = DMesh3.WithoutNormals();
             if (CutGroupID >= 0)
                 empty.EnableTriangleGroups();
             return empty;
@@ -587,8 +588,9 @@ namespace gs
             return area * (below == 1 ? share : 1 - share);
         }
 
-        // the part of the solid on the side n points away from, or null (Status and Error are set)
-        DMesh3 exact_half(Vector3d n, AxisAlignedBox3d bounds, out HalfKind kind)
+        // the part of the solid on the side n points away from, or the other one, or null (Status and Error are set). Both are cut with the same box: a second box would have
+        // corners rounded for itself, so that the cut faces of the halves would nearly coincide (#4407)
+        DMesh3 exact_half(Vector3d n, AxisAlignedBox3d bounds, bool other, out HalfKind kind)
         {
             kind = HalfKind.None;
             DMesh3 box = half_space_box(n, bounds);
@@ -597,7 +599,7 @@ namespace gs
                 return null;
             }
             // (compute() has read Mesh already, and the checks below compare with it)
-            var op = new SolidBooleanPipeline(Mesh, box, ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report, RepairOnRefusal = false };
+            var op = new SolidBooleanPipeline(Mesh, box, other ? ExactMeshBoolean.Operations.Difference : ExactMeshBoolean.Operations.Intersection) { DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report, RepairOnRefusal = false };
             if (CutGroupID >= 0) {
                 op.PreserveTriangleGroups = true;
                 op.GroupOffsets = new int[] { 0, CutGroupID };
@@ -622,6 +624,8 @@ namespace gs
                 fail(CutStatus.Failed, "the result is not clean: " + op.Report.NotCleanReason);
                 return null;
             }
+            if (other)
+                n = -n;
             if (!is_in_bounds(op.Result, n, bounds)
                     || !(has_volume_of_side(op.Result, n, bounds, MaxExactMove, 1e-2) || has_volume_of_merged(op.Result, n, bounds))) {
                 kind = HalfKind.None;
@@ -685,7 +689,7 @@ namespace gs
             Vector3d.ComputeOrthogonalComplement(1, n, ref x, ref y);
             double half = 2 * d, depth = 4 * d;
             int axis = axis_of(n);
-            var box = new DMesh3();
+            var box = DMesh3.WithoutNormals();
             if (CutGroupID >= 0)
                 box.EnableTriangleGroups();
             for (int k = 0; k < 2; ++k) {

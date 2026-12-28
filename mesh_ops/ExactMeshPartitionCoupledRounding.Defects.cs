@@ -162,13 +162,21 @@ namespace g3
                 if (seenPt.Add(t.b)) usedPts.Add(t.b);
                 if (seenPt.Add(t.c)) usedPts.Add(t.c);
             }
-            ExactPoint3 origin = arr.Exact(originId);
+            var points = new Dictionary<int, ExactPoint3>(usedPts.Count);
+            foreach (int pid in usedPts) points[pid] = arr.Exact(pid);
+            return exact_shell_volume_sign(points, usedPts, originId, exactTris, forceExact);
+        }
+
+        // the sign of the volume in a closed shell, exact. points: the exact point of each of its vertices (usedPts), originId: the one to sum from
+        static int exact_shell_volume_sign(Dictionary<int, ExactPoint3> points, List<int> usedPts, int originId, List<Index3i> exactTris, bool forceExact)
+        {
+            ExactPoint3 origin = points[originId];
 
             long normExp = long.MinValue;
             var diffs = new Dictionary<int, (BigInteger dx, BigInteger dy, BigInteger dz, BigInteger den)>(usedPts.Count);
             for (int k = 0; k < usedPts.Count; ++k) {
                 int pid = usedPts[k];
-                ExactPoint3 ep = arr.Exact(pid);
+                ExactPoint3 ep = points[pid];
                 BigInteger dx = ep.X * origin.W - origin.X * ep.W;
                 BigInteger dy = ep.Y * origin.W - origin.Y * ep.W;
                 BigInteger dz = ep.Z * origin.W - origin.Z * ep.W;
@@ -261,7 +269,7 @@ namespace g3
             return includeAreaFloor && is_area_degenerate_tri(a, b, c, state.AreaDiag[state.VComp[t.a]]);
         }
 
-        struct NearTrisCache
+        internal struct NearTrisCache
         {
             public List<int> Ids;
             public List<Index3i> Idx;
@@ -293,7 +301,7 @@ namespace g3
 
         // Unified local defect evaluator: supports both full witness collection (hasTarget == false) and lossless
         // lexicographic early-abort against beatTarget (hasTarget == true) using precomputed nearby triangles.
-        static DefectTuple evaluate_local_defects(
+        internal static DefectTuple evaluate_local_defects(
             CoupledComplexState state, bool includeAreaFloor,
             List<int> inc, List<int> shellsToCheck, NearTrisCache near,
             Triangle3d[] incTri, AxisAlignedBox3d[] incBox, bool[] incExactDeg,
@@ -335,50 +343,60 @@ namespace g3
                 }
             }
 
-            // 3. Incident vs incident.
-            for (int k = 0; k < incCount; ++k) {
-                int ti = inc[k];
-                Index3i tA = state.Tris[ti];
+            // 3. Double faces.
+            for (int k = 0; k < incCount; ++k)
                 for (int k2 = k + 1; k2 < incCount; ++k2) {
-                    int tj = inc[k2];
-                    Index3i tB = state.Tris[tj];
-                    if (shares_all_three(tA, tB)) {
-                        tup.Shared3++;
-                        if (sameInv && tup.Shared3 > beatTarget.Shared3) return tup;
-                        continue;
-                    }
-                    if (incExactDeg[k] || incExactDeg[k2] || !boxes_intersect(incBox[k], incBox[k2])) continue;
-                    if (TriangleTriangleFilter.IntersectsBeyondShared(tA, ref incTri[k], tB, ref incTri[k2])) {
-                        tup.Crossings++;
-                        crossWitnesses?.Add(new Index2i(ti, tj));
-                        if (sameInv && tup.Shared3 == beatTarget.Shared3 &&
-                            (tup.Crossings > beatTarget.Crossings || (tup.Crossings == beatTarget.Crossings && tup.Degen >= beatTarget.Degen)))
-                            return tup;
-                    }
+                    if (!shares_all_three(state.Tris[inc[k]], state.Tris[inc[k2]])) continue;
+                    tup.Shared3++;
+                    if (sameInv && tup.Shared3 > beatTarget.Shared3) return tup;
                 }
-            }
 
-            // 4. Incident vs cached non-degenerate nearby triangles (nearby excludes moved-vertex triangles, so shared=3 is impossible).
+            // 4. Crossings, up to so many that the position is no better: first those that no move ends, then the pairs that crossed at an earlier position, then
+            // all others (the numbers do not depend on the order).
+            PairOrder known = state.Pairs;
+            int limit = int.MaxValue;
+            if (sameInv && tup.Shared3 == beatTarget.Shared3)
+                limit = tup.Degen >= beatTarget.Degen ? beatTarget.Crossings : beatTarget.Crossings + 1;
+            for (int k = 0; k < incCount && known.Fixed.Count > 0; ++k)
+                if (!incExactDeg[k]) tup.Crossings += known.FixedOf[k];
+            if (tup.Crossings >= limit) return tup;
+            for (int h = 0; h < known.Found.Count; ++h) {
+                Index2i pair = known.Found[h];
+                if (!crosses(state, pair.a, pair.b, inc, near, incTri, incBox, incExactDeg)) continue;
+                known.MoveForward(h);
+                if (++tup.Crossings >= limit) return tup;
+            }
+            // (nearby excludes the triangles of the moved vertices, so a double face with one is impossible)
             int nearCount = near.Idx.Count;
-            for (int k = 0; k < incCount; ++k) {
-                if (incExactDeg[k]) continue;
-                int ti = inc[k];
-                Index3i tA = state.Tris[ti];
-                AxisAlignedBox3d bA = incBox[k];
-                for (int q = 0; q < nearCount; ++q) {
-                    if (!boxes_intersect(bA, near.Box[q])) continue;
-                    Index3i tB = near.Idx[q];
-                    Triangle3d triB = near.Tri[q];
-                    if (TriangleTriangleFilter.IntersectsBeyondShared(tA, ref incTri[k], tB, ref triB)) {
-                        tup.Crossings++;
-                        crossWitnesses?.Add(new Index2i(ti, near.Ids[q]));
-                        if (sameInv && tup.Shared3 == beatTarget.Shared3 &&
-                            (tup.Crossings > beatTarget.Crossings || (tup.Crossings == beatTarget.Crossings && tup.Degen >= beatTarget.Degen)))
-                            return tup;
+            for (int part = 0; part < 2; ++part)
+                for (int k = 0; k < incCount; ++k) {
+                    if (incExactDeg[k]) continue;
+                    AxisAlignedBox3d bA = incBox[k];
+                    int end = part == 0 ? incCount : incCount + nearCount;
+                    for (int b = part == 0 ? k + 1 : incCount; b < end; ++b) {
+                        if (!boxes_intersect(bA, part == 0 ? incBox[b] : near.Box[b - incCount]) || known.Contains(k, b)
+                            || !crosses(state, k, b, inc, near, incTri, incBox, incExactDeg)) continue;
+                        known.Add(k, b);
+                        crossWitnesses?.Add(new Index2i(inc[k], part == 0 ? inc[b] : near.Ids[b - incCount]));
+                        if (++tup.Crossings >= limit) return tup;
                     }
                 }
-            }
             return tup;
+        }
+
+        // whether the incident triangle k crosses the incident triangle b, or from inc.Count on the nearby one b - inc.Count (double faces are counted on their own)
+        static bool crosses(CoupledComplexState state, int k, int b, List<int> inc, NearTrisCache near, Triangle3d[] incTri, AxisAlignedBox3d[] incBox, bool[] incExactDeg)
+        {
+            if (incExactDeg[k]) return false;
+            Index3i tA = state.Tris[inc[k]];
+            int q = b - inc.Count;
+            if (q >= 0) {
+                Triangle3d other = near.Tri[q];
+                return boxes_intersect(incBox[k], near.Box[q]) && TriangleTriangleFilter.IntersectsBeyondShared(tA, ref incTri[k], near.Idx[q], ref other);
+            }
+            Index3i tB = state.Tris[inc[b]];
+            return !incExactDeg[b] && boxes_intersect(incBox[k], incBox[b]) && !shares_all_three(tA, tB)
+                && TriangleTriangleFilter.IntersectsBeyondShared(tA, ref incTri[k], tB, ref incTri[b]);
         }
 
         static List<int> collect_nearby_for_verts(CoupledComplexState state, List<int> inc, int u, int v)
@@ -415,25 +433,26 @@ namespace g3
         // See docs/internal/design/EXACT_PARTITION_COUPLED_ROUNDING.md Theorem 3 for why excluding {id0, id1, idA, idB}
         // from point_in_closed_tet when id1 = keepV loses zero tunneling cases (shares_all_three + IntersectsBeyondShared).
         static bool passes_swept_antitunnel_single(
-            CoupledComplexState state, int v, int destVid, Vector3d oldP, Vector3d newP, NearTrisCache near)
+            CoupledComplexState state, int v, int destVid, Vector3d oldP, Vector3d newP, NearTrisCache near, bool lastOnly = false)
         {
             if (oldP.x == newP.x && oldP.y == newP.y && oldP.z == newP.z) return true;
             var inc = state.VertTris[v];
             if (inc == null || inc.Count == 0 || near.Idx.Count == 0) return true;
-            for (int k = 0; k < inc.Count; ++k) {
+            for (int i = 0; i < (lastOnly ? 1 : inc.Count); ++i) {
+                int k = swept_order(state, i, inc.Count);
                 Index3i tA = state.Tris[inc[k]];
                 int a = (tA.a == v) ? tA.b : (tA.b == v ? tA.c : tA.a);
                 int b = (tA.a == v) ? tA.c : (tA.b == v ? tA.a : tA.b);
                 if (destVid >= 0 && (a == destVid || b == destVid)) continue;
                 if (!swept_tet_clear(state, v, destVid, a, b, oldP, newP, state.Pos[a], state.Pos[b], near))
-                    return false;
+                    return swept_reject(state, k);
             }
             return true;
         }
 
         static bool passes_swept_antitunnel_pair(
             CoupledComplexState state, int u, int v, Vector3d oldU, Vector3d newU, Vector3d oldV, Vector3d newV,
-            List<int> incPair, NearTrisCache near, HashSet<int> incExempt)
+            List<int> incPair, NearTrisCache near, HashSet<int> incExempt, bool lastOnly = false)
         {
             var vOnlyAtOld = new NearTrisCache {
                 Ids = new List<int>(), Idx = new List<Index3i>(), Tri = new List<Triangle3d>(),
@@ -475,30 +494,48 @@ namespace g3
             }
 
             if (near.Idx.Count == 0 && vOnlyAtOld.Idx.Count == 0 && uOnlyAtNew.Idx.Count == 0) return true;
-            for (int k = 0; k < incPair.Count; ++k) {
+            for (int i = 0; i < (lastOnly ? 1 : incPair.Count); ++i) {
+                int k = swept_order(state, i, incPair.Count);
                 Index3i tA = state.Tris[incPair[k]];
                 bool hasU = (tA.a == u || tA.b == u || tA.c == u);
                 bool hasV = (tA.a == v || tA.b == v || tA.c == v);
                 if (hasU && !hasV) {
                     int a = (tA.a == u) ? tA.b : (tA.b == u ? tA.c : tA.a);
                     int b = (tA.a == u) ? tA.c : (tA.b == u ? tA.a : tA.b);
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], near)) return false;
-                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], vOnlyAtOld)) return false;
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], near)) return swept_reject(state, k);
+                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], vOnlyAtOld)) return swept_reject(state, k);
                 } else if (hasV && !hasU) {
                     int a = (tA.a == v) ? tA.b : (tA.b == v ? tA.c : tA.a);
                     int b = (tA.a == v) ? tA.c : (tA.b == v ? tA.a : tA.b);
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], near)) return false;
-                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], uOnlyAtNew)) return false;
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], near)) return swept_reject(state, k);
+                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], uOnlyAtNew)) return swept_reject(state, k);
                 } else if (hasU && hasV) {
                     int w = tA.a ^ tA.b ^ tA.c ^ u ^ v;
                     Vector3d pw = state.Pos[w];
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, near)) return false;
-                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, vOnlyAtOld)) return false;
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, near)) return false;
-                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, uOnlyAtNew)) return false;
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, near)) return swept_reject(state, k);
+                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, vOnlyAtOld)) return swept_reject(state, k);
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, near)) return swept_reject(state, k);
+                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, uOnlyAtNew)) return swept_reject(state, k);
                 }
             }
             return true;
+        }
+
+        // The order in which the sweeps go through the incident triangles: the one whose sweep was rejected last comes first. While a corner is tried at place after
+        // place it is mostly the same one, so the callers ask for it alone (lastOnly) before they count the defects of a place, and a place it rejects costs one
+        // sweep in place of all of them (hundreds, against thousands of nearby triangles). A place is taken only if it is better and no sweep is
+        // rejected, so neither the order nor which of the two is asked first changes the place taken.
+        internal static int swept_order(CoupledComplexState state, int i, int count)
+        {
+            int first = state.LastSweptReject;
+            if (first < 0 || first >= count) return i;
+            return i == 0 ? first : (i <= first ? i - 1 : i);
+        }
+
+        static bool swept_reject(CoupledComplexState state, int k)
+        {
+            if (!state.ForgetSweepForTest) state.LastSweptReject = k;
+            return false;
         }
 
         // Direct internal entry point for unit-testing swept-tetrahedron tunneling rejection.
@@ -685,24 +722,13 @@ namespace g3
 
         // S2: Exact rational barycentre c = (pos[t.a] + pos[t.b] + pos[t.c]) / 3 +X perturbed ray-parity test
         // against shell triangles using exact BigInteger arithmetic (zero double rounding of the sample point).
-        static bool try_exact_barycentre_ray_parity(Vector3d[] pos, Index3i sampleTri, List<Index3i> shell, out int hits)
+        static bool try_exact_barycentre_ray_parity(Vector3d[] pos, Index3i sampleTri, ShellWalls shell, out int hits)
         {
             hits = 0;
             Vector3d pa = pos[sampleTri.a], pb = pos[sampleTri.b], pc = pos[sampleTri.c];
-            double sMinX = MathUtil.MinExact(pa.x, MathUtil.MinExact(pb.x, pc.x));
-            double sMinY = MathUtil.MinExact(pa.y, MathUtil.MinExact(pb.y, pc.y));
-            double sMaxY = MathUtil.MaxExact(pa.y, MathUtil.MaxExact(pb.y, pc.y));
-            double sMinZ = MathUtil.MinExact(pa.z, MathUtil.MinExact(pb.z, pc.z));
-            double sMaxZ = MathUtil.MaxExact(pa.z, MathUtil.MaxExact(pb.z, pc.z));
-
-            for (int i = 0; i < shell.Count; ++i) {
-                Index3i qt = shell[i];
+            foreach (int i in shell.AheadOf(box_of(sampleTri, pos))) {
+                Index3i qt = shell.Tris[i];
                 Vector3d qa = pos[qt.a], qb = pos[qt.b], qc = pos[qt.c];
-                if (MathUtil.MaxExact(qa.x, MathUtil.MaxExact(qb.x, qc.x)) < sMinX) continue;
-                if (MathUtil.MaxExact(qa.y, MathUtil.MaxExact(qb.y, qc.y)) < sMinY ||
-                    MathUtil.MinExact(qa.y, MathUtil.MinExact(qb.y, qc.y)) > sMaxY) continue;
-                if (MathUtil.MaxExact(qa.z, MathUtil.MaxExact(qb.z, qc.z)) < sMinZ ||
-                    MathUtil.MinExact(qa.z, MathUtil.MinExact(qb.z, qc.z)) > sMaxZ) continue;
 
                 int minExp = 0;
                 bool any = false;
@@ -787,13 +813,13 @@ namespace g3
             var matToIdx = new Dictionary<int, int>(nm);
             var matTris = new List<Index3i>[nm];
             var matOtherMat = new List<int>[nm];
-            var matVerts = new HashSet<int>[nm];
+            var matWalls = new ShellWalls[nm];
             var matBoxes = new AxisAlignedBox3d[nm];
             for (int mi = 0; mi < nm; ++mi) {
                 matToIdx[matList[mi]] = mi;
                 matTris[mi] = new List<Index3i>();
                 matOtherMat[mi] = new List<int>();
-                matVerts[mi] = new HashSet<int>();
+                matWalls[mi] = new ShellWalls(pos, matTris[mi]);
                 matBoxes[mi] = AxisAlignedBox3d.Empty;
             }
             for (int ti = 0; ti < tris.Length; ++ti) {
@@ -802,13 +828,11 @@ namespace g3
                 if (sk.a > 0) {
                     int mi = matToIdx[sk.a];
                     matTris[mi].Add(t); matOtherMat[mi].Add(sk.b);
-                    matVerts[mi].Add(t.a); matVerts[mi].Add(t.b); matVerts[mi].Add(t.c);
                     matBoxes[mi].Contain(pos[t.a]); matBoxes[mi].Contain(pos[t.b]); matBoxes[mi].Contain(pos[t.c]);
                 }
                 if (sk.b > 0) {
                     int mi = matToIdx[sk.b];
                     matTris[mi].Add(new Index3i(t.a, t.c, t.b)); matOtherMat[mi].Add(sk.a);
-                    matVerts[mi].Add(t.a); matVerts[mi].Add(t.b); matVerts[mi].Add(t.c);
                     matBoxes[mi].Contain(pos[t.a]); matBoxes[mi].Contain(pos[t.b]); matBoxes[mi].Contain(pos[t.c]);
                 }
             }
@@ -873,12 +897,12 @@ namespace g3
                             Index3i t = m1Tris[sTris[k]];
                             for (int corner = 0; corner < 3; ++corner) {
                                 int gv = corner == 0 ? t.a : (corner == 1 ? t.b : t.c);
-                                if (!seen.Add(gv) || matVerts[m2i].Contains(gv)) continue;
+                                if (!seen.Add(gv) || matWalls[m2i].Corners.Contains(gv)) continue;
                                 hasOffBoundaryGeometry = true;
                                 Vector3d p = pos[gv];
                                 if (!box_contains(matBoxes[m2i], p)) { tested = true; break; }
                                 int hits;
-                                if (try_exact_ray_parity(pos, p, matTris[m2i], out hits)) {
+                                if (try_exact_ray_parity(pos, p, matWalls[m2i], out hits)) {
                                     if ((hits & 1) == 1) return false;
                                     tested = true;
                                     break;
@@ -894,7 +918,7 @@ namespace g3
                                 hasOffBoundaryGeometry = true;
                                 Index3i t = m1Tris[idx];
                                 int hits;
-                                if (try_exact_barycentre_ray_parity(pos, t, matTris[m2i], out hits)) {
+                                if (try_exact_barycentre_ray_parity(pos, t, matWalls[m2i], out hits)) {
                                     if ((hits & 1) == 1) return false;
                                     tested = true;
                                     break;

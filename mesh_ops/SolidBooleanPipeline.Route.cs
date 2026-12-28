@@ -31,7 +31,7 @@ namespace gs
         bool computeRouteAsRead(Stopwatch total)
         {
             conflictRun = false;
-            conflictLeft = false;
+            conflictLeft = crossedLeft = false;
             solidsRoute = false;
             bool result = computeRoute0(total);
             if (turnSearch && Status != PipelineStatus.Cancelled && mayHavePartsToTurn(result))
@@ -39,7 +39,7 @@ namespace gs
             if (!result)
                 result = conflictRetry(total);
             if (!result)
-                result = repairRetry(total);
+                result = repairRetry(total) || crossedRetry(total);
             else if (RepairOnRefusal && KindOf(Status, Result, Report, ThinInputs, Operation) == SolidBooleanResultKind.SolidNotClean)
                 result = repairedRun(total, true) || Status == PipelineStatus.Success;
             // (the helper ran in the run that is not the result too, eg before the fallback)
@@ -51,6 +51,8 @@ namespace gs
         bool conflictRun;
         // a boolean of this Compute was refused with a crossing or a contact made by the rounding left
         bool conflictLeft;
+        // a boolean of this Compute was refused with sheets crossed in an edge where the solid touches itself (#3379)
+        bool crossedLeft;
         // the route took the Fallback step: the inputs are used as solids
         bool solidsRoute;
 
@@ -65,6 +67,21 @@ namespace gs
             conflictRun = true;
             try {
                 return lastRun(total, "ConflictSearch", "the run is done again with the conflict search of the rounding (two vertices moved together within the displacement bound)");
+            } finally {
+                conflictRun = false;
+            }
+        }
+
+        // The CrossedContacts step (#3379): nothing above answered, and the rounding of one of the booleans left such an edge. The run is done once more with the
+        // rounding's search that moves several points around it (off in the other runs, so that a call that a step of before answers keeps its result, bit for bit).
+        // Not after a ConflictSearch step, which has had that search already
+        bool crossedRetry(Stopwatch total)
+        {
+            if (!crossedLeft || conflictLeft || Status == PipelineStatus.Cancelled)
+                return false;
+            conflictRun = true;
+            try {
+                return lastRun(total, "CrossedContacts", "the run is done again with the search of the rounding for edges where the solid touches itself with the sheets crossed (several points moved at once within the displacement bound)");
             } finally {
                 conflictRun = false;
             }
@@ -115,12 +132,17 @@ namespace gs
             sheetExtMs = 0;
             pendingProbe = new Dictionary<int, bool>();
             bool gridTried = false;
+            noSurfaceInput = -1;
             bool done = compute(total, true);
             if (autoRefusal != ExactMeshBoolean.SheetRefusal.None) {
                 ExactMeshBoolean.SheetRefusal refusal = autoRefusal;
                 string text = autoRefusalText;
                 int refused = refusedInput;
                 bool routed = autoRefusalRouted;
+                if (routed && (refusal == ExactMeshBoolean.SheetRefusal.NotSurface || refusal == ExactMeshBoolean.SheetRefusal.OrientationInconsistent)) {
+                    noSurfaceInput = refused;
+                    noSurfaceText = refusal + ": " + text;
+                }
                 // the Grid step answers a refused sheet before the tool is given up as a sheet (one try: not again after the fallback)
                 if (refusal == ExactMeshBoolean.SheetRefusal.RimInsideWorkpiece) {
                     int stepsBefore = route.Count;

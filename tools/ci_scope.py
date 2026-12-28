@@ -15,6 +15,7 @@ Prints key=value lines for $GITHUB_OUTPUT:
     bench=true|false      the Python tests of the benchmarks (benchmarks/**, tools/FPTaylorPilot/**) run on a PR (owner 2026-12-08, item 2 of the CI audit)
     reader_fuzz=true|false, mesh_fuzz=true|false   the unit tests of tools/ReaderFuzzPilot / tools/MeshFuzzPilot run on a PR
     clipper2=true|false   the Clipper2 test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Clipper2/**, tests/geometry3Sharp.Clipper2.Tests/**)
+    godot=true|false      the Godot adapter test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Godot/**, tests/geometry3Sharp.Godot.Tests/**, tests/GodotPackageSmokeTest/**)
     mesher2d=true|false   the acceptance gates of the 2D mesher run on a PR (its sources, benchmarks/Meshing2Benchmark/**)
     printprep=true|false  the tests of the print preparation demo run on a PR (demos/PrintPrep/** and the operations it chains)
                           (a scheduled master batch, workflow_dispatch and tags run all of them: ci.yml)
@@ -25,6 +26,7 @@ With --quick (the job `quick` of ci.yml, the first stage of PR CI, owner 2026-11
     filter=<dotnet test filter>   the net10.0 tests of the changed areas (empty: no library test to run)
     broad=true|false              a change too broad to map (test harness, build settings, a type that most tests use):
                                   the smoke set plus the directly named classes only; the full matrix (label `full-ci`) is the gate
+                                  (for a type that very many tests use, the tests of the library files that use it are left out too)
 and with --summary <file> a markdown summary of the selection (appended).
 
 With --net48-builds (the job `quick`, owner 2026-12-06) it prints one line `<csproj>|<build properties>` for every net48-capable project that
@@ -35,20 +37,25 @@ library and the test projects of the job `netstandard` are not selected.
 With --platform (the job `windows-net10` of the full stage, owner 2026-11-27) it prints filter=<dotnet test filter>: the --quick
 selection of the changed paths on stdin (none for a run that is not a PR) plus the fixed set PLATFORM_PREFIXES.
 
-With --net48 pr (the job `netstandard` of a pull request or a batched master run, owner 2026-12-03 and 2026-12-25) it prints
-filter=<dotnet test filter>: the platform set and the --quick selection of the changed paths on stdin. The full net48 suite
-is split by tools/net48_split.py.
+With --net48 pr (the job `netstandard` of a pull request or a batched master run, owner 2026-12-03, 2026-12-25 and 2026-12-28)
+it prints filter=<dotnet test filter>: the platform set and the changed test classes of the changed paths on stdin, not the tests
+that only use a changed library type. The full net48 suite runs daily, split by tools/net48_split.py.
 
 Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py
     python3 tools/ci_scope.py --all        # push to master, manual runs: everything
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --quick [--summary <file>]
+    python3 tools/ci_scope.py --net11 a|b      # the filter of a leg of the job net11 (the full suite on .NET 11 in two halves)
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
-    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--leg k/n] [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --windows-legs   # one leg, or as many as the selection needs by expected test time
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48-legs     # the same for the leg `pr` of netstandard
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
 """
 
 import fnmatch
+import functools
+import json
 import os
 import re
 import sys
@@ -183,6 +190,7 @@ BENCH_PATHS = ("benchmarks/", "tools/FPTaylorPilot/")
 READER_FUZZ_PATHS = ("tools/ReaderFuzzPilot/",)
 MESH_FUZZ_PATHS = ("tools/MeshFuzzPilot/",)
 CLIPPER2_PATHS = ("addons/geometry3Sharp.Clipper2/", "tests/geometry3Sharp.Clipper2.Tests/")
+GODOT_PATHS = ("addons/geometry3Sharp.Godot/", "tests/geometry3Sharp.Godot.Tests/", "tests/GodotPackageSmokeTest/")
 # the 2D mesher: the sources the acceptance gates of benchmarks/Meshing2Benchmark (`ci`) test, and that benchmark
 MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelaunayMesh2.", "comp_geom/ConstrainedMesh2",
                   "comp_geom/DelaunayKernel2", "comp_geom/DelaunayMesh2.cs", "comp_geom/QualityMesh2", "comp_geom/TriangulationMesh2.cs",
@@ -203,6 +211,7 @@ def path_gates(paths):
         "reader_fuzz": all_on or any(p.startswith(READER_FUZZ_PATHS) for p in paths),
         "mesh_fuzz": all_on or any(p.startswith(MESH_FUZZ_PATHS) for p in paths),
         "clipper2": all_on or any(p.startswith(CLIPPER2_PATHS) for p in paths),
+        "godot": all_on or any(p.startswith(GODOT_PATHS) for p in paths),
         "mesher2d": all_on or any(p.startswith(MESHER2D_PATHS) for p in paths),
         "printprep": all_on or any(p.startswith(PRINTPREP_PATHS) for p in paths),
     }
@@ -262,9 +271,20 @@ def _read(root, path):
         return None
 
 
+@functools.lru_cache(maxsize=None)
 def declared_types(text):
-    """the type names a C# file declares (not in a `//` comment line)"""
+    """the type names a C# file declares (not in a `//` comment line). Kept: a batch asks for each file up to 100 times (3 min of the Windows job); callers must not change the list"""
     return sorted({m.group(1) for m in _CLASS.finditer(text or "")})
+
+
+@functools.lru_cache(maxsize=None)
+def _all_words(text):
+    return frozenset(re.findall(r"\w+", text))
+
+
+def _names_one_of(types, text):
+    """does the text have one of the names as a whole word?"""
+    return not _all_words(text).isdisjoint(types)
 
 
 def test_files(root):
@@ -280,6 +300,7 @@ def test_files(root):
     return sorted(out)
 
 
+@functools.lru_cache(maxsize=None)
 def test_classes_of(text):
     """the test classes a test file declares (names with `Test` in them), [] for a file without tests"""
     if not text or not _TEST_ATTR.search(text):
@@ -287,7 +308,7 @@ def test_classes_of(text):
     return [t for t in declared_types(text) if "Test" in t]
 
 
-def quick_tests(paths, root=ROOT, files=None):
+def quick_tests(paths, root=ROOT, files=None, narrow=False):
     """{"classes": sorted test class names, "broad": bool, "notes": [why]} for the changed paths"""
     paths = [p.strip() for p in paths if p.strip()]
     files = test_files(root) if files is None else files
@@ -299,12 +320,14 @@ def quick_tests(paths, root=ROOT, files=None):
         return texts[f]
 
     classes, notes, broad, library = set(), [], False, False
+    changed = set()     # the changed test classes: the test files and test helpers on the list, not the tests of changed library types
     indirect, words = set(), {}
     for p in paths:
         if not affects_library_tests(p) and p not in READ_BY:
             continue
         if p in READ_BY:
             classes |= set(READ_BY[p])
+            changed |= set(READ_BY[p])
             library = True
             continue
         if p.startswith(HARNESS):
@@ -320,15 +343,20 @@ def quick_tests(paths, root=ROOT, files=None):
             found = test_classes_of(text(p))
             if found:
                 classes |= set(found)
+                changed |= set(found)
             elif os.path.exists(os.path.join(root, p)):
                 # a helper of the tests (no [Fact] in it): the tests that use its types
-                broad |= _users(p, text, files, classes, notes)
+                users = set()
+                broad |= _users(p, text, files, users, notes)
+                classes |= users
+                changed |= users
             continue
         if p.startswith("tests/"):
             notes.append(f"`{p}`: another test project, full run only")
             continue
         if p.startswith("docs/examples/"):
             classes.add("DocExamplesTests")
+            changed.add("DocExamplesTests")
             library = True
             continue
         if p.startswith("addons/"):
@@ -343,15 +371,22 @@ def quick_tests(paths, root=ROOT, files=None):
             # (a deleted file: the build is the check)
             notes.append(f"`{p}`: deleted, the build checks it")
             continue
-        broad |= _users(p, text, files, classes, notes)
-        _indirect_users(p, root, text, files, words, indirect, notes)
+        wide = _users(p, text, files, classes, notes)
+        broad |= wide
+        if wide and narrow:
+            # (owner 2026-12-27: a type that very many test files use has library users all over; a comment in such a file
+            # selected 187 classes. Only for the job `quick`: the full stage's selections keep them)
+            notes.append(f"`{p}`: widely used, the tests of the library files that use it are left to the full stage")
+        else:
+            _indirect_users(p, root, text, files, words, indirect, notes)
     if library:
         classes |= set(SMOKE)
     # classes in files without a namespace have the FullyQualifiedName `C.M` (no leading dot): quick_filter matches them by `C.`
     indirect -= classes
     classes |= indirect
     in_global = {c for f in files if not _NAMESPACE.search(text(f)) for c in test_classes_of(text(f))} & classes if classes else set()
-    return {"classes": sorted(classes), "broad": broad, "notes": notes, "global": sorted(in_global), "indirect": sorted(indirect)}
+    return {"classes": sorted(classes), "broad": broad, "notes": notes, "global": sorted(in_global), "indirect": sorted(indirect),
+            "changed": sorted(changed)}
 
 
 def library_files(root):
@@ -394,8 +429,7 @@ def _indirect_users(path, root, text, files, words, indirect, notes):
             continue
         named = {c for f in files for c in test_classes_of(text(f)) if c.startswith(tuple(own))}
         if not named:
-            word = re.compile(r"\b(?:" + "|".join(map(re.escape, own)) + r")\b")
-            naming = [f for f in files if word.search(text(f))]
+            naming = [f for f in files if _names_one_of(own, text(f))]
             if len(naming) <= MAX_CLASSES:
                 named = {c for f in naming for c in test_classes_of(text(f))}
         indirect.update(named)
@@ -414,8 +448,7 @@ def _users(path, text, files, classes, notes):
     if not types:
         notes.append(f"`{path}`: declares no type")
         return False
-    word = re.compile(r"\b(?:" + "|".join(map(re.escape, types)) + r")\b")
-    users = [f for f in files if f != path and word.search(text(f))]
+    users = [f for f in files if f != path and _names_one_of(types, text(f))]
     if len(users) > MAX_CLASSES:
         starts = tuple(types) + _short_names(types)
         named = {c for f in users for c in test_classes_of(text(f)) if c.startswith(starts)}
@@ -450,26 +483,99 @@ PLATFORM_PREFIXES = ("Quad", "CrossField", "PureQuad", "QuadFixtureInput", "Core
 # (PositionField and IntegrableFrames have no test class of their own: their tests are in the Quad* classes and PureQuadTests)
 
 
-# the Windows command line holds at most 32,767 characters; a filter of the Windows legs above this many characters (several
-# hundred changed classes, eg a long-lived branch) would make `dotnet test` fail to start, so the changed classes are replaced by
-# the smoke set (the full suites run on master)
+# the Windows command line holds at most 32,767 characters; a filter of the Windows legs stays at or below this many characters
 MAX_WINDOWS_FILTER_CHARS = 30000
 
+# A selection runs in as many legs of the job windows-net10 (and of the net48 job) as it needs: at most LEG_SECONDS of expected test time
+# per leg and a filter that fits on a command line (owner 2026-12-28: a selection is never cut down to fit; before, a long one fell back to
+# a smoke set and stayed green, and one of 147 classes ran past the job's 30 minutes). The expected time of a class is its measured
+# time on Windows .NET 10 without the Slow tests (tools/windows_times.json, written by tools/windows_times.py); net48 takes about twice
+# as long, and its job has twice the time limit, so both jobs split the same way.
+LEG_SECONDS = 3000
+# (owner 2026-12-28: merge builds of 20 minutes) the Windows .NET 10 job of a batch took 16 and 20 minutes in two legs: more, shorter legs
+WINDOWS_LEG_SECONDS = 2000
+UNKNOWN_CLASS_SECONDS = 5
+# a class counts at least this long: with times of 0 every such class went to the same leg, and no number of legs held them
+LEAST_CLASS_SECONDS = 0.5
 
-def _windows_terms(fixed, classes, in_global, tail, indirect=()):
-    """the fixed terms plus the class terms; when that filter would be too long for a Windows command line, without the
-    classes of the indirect users, and if that is still too long, plus the smoke set only"""
-    for chosen in (classes, [c for c in classes if c not in set(indirect)]):
-        terms = fixed + _class_terms(chosen, in_global)
-        if len("(" + "|".join(terms) + ")&" + tail) <= MAX_WINDOWS_FILTER_CHARS:
-            return terms
-    return fixed + _class_terms(SMOKE)
+
+@functools.lru_cache(maxsize=None)
+def class_seconds():
+    with open(os.path.join(ROOT, "tools", "windows_times.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
-def platform_filter(classes=(), in_global=(), indirect=()):
-    """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty"""
-    terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL, indirect)
-    return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL
+def leg_terms(fixed_prefixes, classes, in_global, tail, balance=None, first_extra=0, leg_seconds=None):
+    """the class-term lists of the legs: together the fixed platform set and every class of `classes`, each once. The first leg holds
+    the fixed set. Classes are packed by expected time, the longest first into the lightest leg; more legs until every leg is at most
+    `leg_seconds` (LEG_SECONDS; unless one class alone is longer) and its filter fits on a Windows command line."""
+    leg_seconds = leg_seconds or LEG_SECONDS
+    times = class_seconds()
+    fixed = [f"FullyQualifiedName~.{p}" for p in fixed_prefixes]
+    in_fixed = lambda c: any(c.startswith(p) for p in fixed_prefixes)
+    fixed_seconds = sum(v for c, v in times.items() if in_fixed(c))
+    rest = sorted((c for c in set(classes) if not in_fixed(c)), key=lambda c: (-times.get(c, UNKNOWN_CLASS_SECONDS), c))
+    seconds = {c: max(times.get(c, UNKNOWN_CLASS_SECONDS), LEAST_CLASS_SECONDS) for c in rest}
+    length = lambda terms: len("(" + "|".join(terms) + ")&" + tail)
+    count = max(1, -int(-(fixed_seconds + sum(seconds.values())) // leg_seconds))
+    while True:
+        bins = [[] for _ in range(count)]
+        load = [fixed_seconds] + [0.0] * (count - 1)
+        for c in rest:
+            i = load.index(min(load))
+            bins[i].append(c)
+            load[i] += seconds[c]
+        if balance and count > 1:
+            # as many legs, filled by the times of `balance` instead; the first leg also has steps that are not these tests
+            bins = [[] for _ in range(count)]
+            weight = {c: max(balance.get(c, seconds[c]), LEAST_CLASS_SECONDS) for c in rest}
+            heavy = [sum(v for c, v in balance.items() if in_fixed(c)) + first_extra] + [0.0] * (count - 1)
+            for c in sorted(rest, key=lambda c: (-weight[c], c)):
+                i = heavy.index(min(heavy))
+                bins[i].append(c)
+                heavy[i] += weight[c]
+            load = [fixed_seconds] + [0.0] * (count - 1)
+            for i, b in enumerate(bins):
+                load[i] += sum(seconds[c] for c in b)
+        # (a selected class of the fixed set keeps its own term, in the first leg: `.P` does not match a class without a namespace)
+        legs = [_class_terms(b, in_global) for b in bins]
+        legs[0] = fixed + _class_terms([c for c in set(classes) if in_fixed(c)], in_global) + legs[0]
+        over_time = any(load[i] > leg_seconds and len(bins[i]) > 1 for i in range(count))
+        if not over_time and all(length(t) <= MAX_WINDOWS_FILTER_CHARS for t in legs):
+            return [t for t in legs if t]
+        if count > len(rest):
+            raise ValueError("the selection does not fit into Windows test filters, however many legs")
+        count += 1
+
+
+def _leg_filter(legs, leg, tail):
+    """the filter of leg `k/n` of `legs`, or of `all` when there is only one; anything else fails: a selection that does not fit
+    must not run in part"""
+    if leg == "all" and len(legs) == 1:
+        terms = legs[0]
+    elif leg in [f"{k}/{len(legs)}" for k in range(1, len(legs) + 1)]:
+        terms = legs[int(leg.split("/")[0]) - 1]
+    else:
+        raise ValueError(f"leg {leg!r}, but the selection needs {len(legs)} leg(s) (all for one, else k/{len(legs)})")
+    return "(" + "|".join(terms) + ")&" + tail
+
+
+def platform_legs(classes=(), in_global=()):
+    return leg_terms(PLATFORM_PREFIXES, classes, in_global, QUICK_FILTER_TAIL, leg_seconds=WINDOWS_LEG_SECONDS)
+
+
+def platform_filter(classes=(), in_global=(), leg="all"):
+    """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty.
+    With leg `k/n` the k-th of the n parts of it (see windows_legs)"""
+    return _leg_filter(platform_legs(classes, in_global), leg, QUICK_FILTER_TAIL)
+
+
+def windows_legs(classes=(), in_global=()):
+    """the matrix of the job windows-net10 for a selection of `classes`"""
+    n = len(platform_legs(classes, in_global))
+    if n == 1:
+        return [{"name": "windows-net10", "leg": "all"}]
+    return [{"name": "windows-net10" if k == 1 else f"windows-net10-{chr(ord('a') + k - 1)}", "leg": f"{k}/{n}"} for k in range(1, n + 1)]
 
 
 # --- the net48 job `netstandard` of ci.yml on a pull request and a batched master run (owner 2026-12-03, 30-day cost audit;
@@ -499,60 +605,57 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
-def net48_filter(shard, classes=(), in_global=(), indirect=()):
-    """the dotnet test filter of the leg `pr` of the net48 job: the platform set plus the classes of the quick selection; without
-    Nightly (ci.yml adds Category!=Slow outside the full tier)"""
+# the steps of the first net48 leg that are not tests of the library (net48 builds, Clipper2, benchmark smoke runs: about 5 minutes
+# on the 4 cores of windows-latest), as summed test seconds
+NET48_FIRST_LEG_SECONDS = 1100
+
+
+@functools.lru_cache(maxsize=None)
+def net48_seconds():
+    with open(os.path.join(ROOT, "tools", "net48_times.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def net48_filter_legs(classes=(), in_global=()):
+    # (owner 2026-12-28) net48 times, not Windows .NET 10 times, decide which leg runs a class: repair classes take about three
+    # times as long on net48, which gave legs of 49 and 23 minutes
+    return leg_terms(NET48_PLATFORM_PREFIXES, classes, in_global, NET48_FILTER_TAIL, net48_seconds(), NET48_FIRST_LEG_SECONDS)
+
+
+def net48_filter(shard, classes=(), in_global=(), half="all"):
+    """the dotnet test filter of the leg `pr` of the net48 job: the platform set plus `classes` (the changed test classes); without
+    Nightly (ci.yml adds Category!=Slow outside the full tier). With half `k/n` the k-th of the n parts of it (see net48_legs)"""
     if shard != "pr":
         raise ValueError(f"unknown net48 leg {shard!r} (pr; the full suite is split by tools/net48_split.py)")
-    terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
-                                          NET48_FILTER_TAIL, indirect)) + ")"
-    return terms + "&" + NET48_FILTER_TAIL
+    return _leg_filter(net48_filter_legs(classes, in_global), half, NET48_FILTER_TAIL)
 
 
-# --- the job `linux` of ci.yml (owner 2026-12-07): the net10.0 run of tests/geometry3Sharp.Tests in three shards with complementary
-# filters (every test exactly once), to cut the wall time of the full matrix, of which the job was the critical path (35 min median,
-# 46 min p90; the test step ~20 min on 4 cores with 4304 s of summed test time, so it was already fully parallel and only more jobs
-# cut it). Shard a is the substrings of LINUX_SHARD_A, shard b those of LINUX_SHARD_B (minus a class that also matches a), shard c
-# everything else. The substrings are
-# matched against the FullyQualifiedName (dotnet test compares ignoring case); prefer whole families. test_ci_scope.py checks that the three are
-# disjoint and complete and that every substring matches a class. Balance (2026-12-07, summed net10.0 durations of a local full run
-# without Nightly on 4 cores, 30,204 tests, 6022 s; the CI runner is faster, 4304 s summed in run 47918336549, the shares are what
-# counts): a 1996 s (33.1 %), b 2031 s (33.7 %), c 1995 s (33.1 %), each within 1 % of a third. The substrings are whole families
-# (Terrain, Tet, ... also match the other classes and methods that contain them). The job time-rule prints the sums per shard and
-# per class from the CI trx (trx_durations.py --by-class): rebalance from there when a shard drifts above ~10 % of a third.
-# Rebalance 2026-12-07 (first sharded full run 47934495615, summed trx a 2784 s, b 2107 s, c 2497 s; a runner does about 3.5 s of
-# summed test time per wall second): the benchmark steps (about 6.5 min) moved to leg b, so the legs are balanced on
-# test wall + fixed steps, not on test time alone. Estimated sums now a 2307 s, b 1878 s, c 3201 s (the per-test durations of
-# the unsharded run 7526, scaled per old shard to the sums above), about 16.2 / 16.3 / 16.3 min per leg.
-LINUX_SHARD_A = (
-    "Terrain", "Tet", "Quality", "Triangle", "Lignite"
-)
-# Rebalance 2026-12-14 (the CI time analysis): the benchmark and tool steps (5.7 min) left leg b for the job `linux-tools`, so leg b had room; the
-# Quad families (about 550 s of summed test time, the second heaviest group of leg c) moved from c to b: legs a / b / c were 12.1 / 14.5 / 14.4 min
-# (median wall of the legs, 12-08 to 12-14), estimated about 12.1 / 11.7 / 12.3 min. Re-measure from the trx (trx_durations.py --by-class).
-# Rebalance 2026-12-22 (owner OK): leg c's test step was 21.7 min against 9.9 (a) and 12.5 (b), medians of 19 full-ci runs, so the other two
-# waited for it. Lignite moved from c to a; MeshMitered, MeshRobust, Remesher and Reducer to b. Estimated 11.6 / 16.4 / 16.5 min (per-test means of
-# five full runs; leg a has about 5 min more of fixed steps than b and c, so the three jobs end together).
-LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "MeshRobust", "Remesher", "Reducer"
-)
-LINUX_FILTER_TAIL = "Category!=Nightly"
+def net48_legs(classes=(), in_global=()):
+    """the matrix of the job netstandard on a pull request for a selection of `classes`; `first` runs the steps that are not
+    shard tests (Clipper2, the benchmark smoke runs, the net48 builds)"""
+    n = len(net48_filter_legs(classes, in_global))
+    if n == 1:
+        return [{"name": "netstandard", "shard": "pr", "half": "all", "first": True}]
+    return [{"name": "netstandard" if k == 1 else f"netstandard-{k}", "shard": "pr", "half": f"{k}/{n}", "first": k == 1}
+            for k in range(1, n + 1)]
 
 
-def linux_filter(shard):
-    """the dotnet test filter of a leg of the job linux: shard `a`, `b` or `c` (complementary, the full suite); without Nightly
-    (ci.yml adds Category!=Slow outside the full tier)"""
+# --- the job `net11` of ci.yml (the suite on .NET 11, #2261), in two legs with complementary filters since 2026-12-27 (owner OK): the
+# one job no longer fitted into its 75 minutes. Leg a is the substrings of NET11_SHARD_A,
+# leg b everything else: 7142 s and 7031 s of summed test time (local full run of 2026-12-27 on .NET 11, 47,874 tests).
+NET11_FILTER_TAIL = "Category!=Nightly"
+NET11_SHARD_A = ("Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "MeshRobust", "Remesher", "Reducer", "Exact")
+
+
+def net11_filter(shard):
+    """the dotnet test filter of a leg of the job net11: `a` or `b` (complementary, the full suite without Nightly)"""
     if shard == "a":
-        terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in LINUX_SHARD_A) + ")"
+        terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in NET11_SHARD_A) + ")"
     elif shard == "b":
-        # (a class that matches a substring of both lists belongs to a: b is its list minus a's)
-        terms = ("(" + "|".join(f"FullyQualifiedName~{s}" for s in LINUX_SHARD_B) + ")&("
-                 + "&".join(f"FullyQualifiedName!~{s}" for s in LINUX_SHARD_A) + ")")
-    elif shard == "c":
-        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in LINUX_SHARD_A + LINUX_SHARD_B) + ")"
+        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET11_SHARD_A) + ")"
     else:
-        raise ValueError(f"unknown linux shard {shard!r} (a, b or c)")
-    return terms + "&" + LINUX_FILTER_TAIL
+        raise ValueError(f"unknown net11 shard {shard!r} (a or b)")
+    return terms + "&" + NET11_FILTER_TAIL
 
 
 def g3cli_quick_filter():
@@ -718,35 +821,42 @@ def main(argv):
     if "--platform" in argv:
         # (a run that is not a PR has no changed list: stdin is empty, and the fixed set runs alone)
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"]))
+        leg = argv[argv.index("--leg") + 1] if "--leg" in argv else "all"
+        print("filter=" + platform_filter(result["classes"], result["global"], leg))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### Windows net10.0: the platform-sensitive set (" + ", ".join(f"`{p}*`" for p in PLATFORM_PREFIXES) + ") and the changed areas\n\n"
                         + quick_summary(result).split("\n", 2)[2])
+        return 0
+    if "--windows-legs" in argv:
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("windows_legs=" + json.dumps(windows_legs(result["classes"], result["global"]), separators=(",", ":")))
+        return 0
+    if "--net48-legs" in argv:
+        result = quick_tests(sys.stdin.read().split("\n"))
+        print("net48_legs=" + json.dumps(net48_legs(result["changed"], result["global"]), separators=(",", ":")))
         return 0
     if "--net48" in argv:
         shard = argv[argv.index("--net48") + 1]
         if shard != "pr":
             net48_filter(shard)     # raises
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"]))
+        half = argv[argv.index("--half") + 1] if "--half" in argv else "all"
+        print("filter=" + net48_filter(shard, result["changed"], result["global"], half))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### net48: the build, the platform set (" + ", ".join(f"`{p}*`" for p in NET48_PLATFORM_PREFIXES)
-                        + ") and the changed areas; the full net48 suite runs daily\n\n" + quick_summary(result).split("\n", 2)[2])
+                        + ") and the changed test classes; the full net48 suite runs daily\n\n"
+                        + quick_summary({**result, "classes": result["changed"]}).split("\n", 2)[2])
         return 0
-    if "--linux" in argv:
-        shard = argv[argv.index("--linux") + 1]
-        print("filter=" + linux_filter(shard))
-        if "--summary" in argv:
-            with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
-                f.write(f"### linux: shard {shard} of the full net10.0 suite\n")
+    if "--net11" in argv:
+        print("filter=" + net11_filter(argv[argv.index("--net11") + 1]))
         return 0
     if "--quick-g3cli" in argv:
         print("filter=" + g3cli_quick_filter())
         return 0
     if "--quick" in argv:
-        result = quick_tests(sys.stdin.read().split("\n"))
+        result = quick_tests(sys.stdin.read().split("\n"), narrow=True)
         print("filter=" + quick_filter(result["classes"], result["global"]))
         print("broad=" + ("true" if result["broad"] else "false"))
         # (on standard error too: a script that reads only `filter=` would take a selection that leaves tests out for a complete one)

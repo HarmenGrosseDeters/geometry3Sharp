@@ -957,7 +957,8 @@ namespace g3
         bool pendingFromMesh;
         // the box tree's hits of a query in near (reused)
         readonly List<int> hits = new List<int>();
-        // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test
+        // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test (outside check mode
+        // without those that query_group_triangle never found)
         internal long AxisApartPairs;
         // for tests: Apply on this thread tests every box pair of a full pair search (no separating axes: the reference,
         // the results must be the same)
@@ -1600,7 +1601,8 @@ namespace g3
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
-            if (MovePointsAtOpenEdges && MaxPasses > 0 && pairs.Count == 0 && bad.Count == 0 && crossed_left() > 0) {
+            if ((MovePointsAtOpenEdges || CureCrossedContacts) && MaxPasses > 0 && pairs.Count == 0 && crossed_left() > 0
+                && (bad.Count == 0 || (MovePointsAtOpenEdges == false && CureCrossedBesideDegenerate))) {
                 int before = InitialCrossedContacts;
                 open_edge_stage(ref pairs, ref bad, true);
                 contact_order_stage(false);
@@ -1805,8 +1807,9 @@ namespace g3
         readonly HashSet<int> witnessSet = new HashSet<int>();
         readonly List<int> witnessNear = new List<int>();
         readonly HashSet<int> witnessNearSet = new HashSet<int>();
-        readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
-        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept);
+        readonly KeySet witnessTested = new KeySet();
+        readonly List<Index2i> blockers = new List<Index2i>(BlockersKept), blockersBefore = new List<Index2i>(BlockersKept);
+        readonly KeySet blockersNow = new KeySet();
         bool useBlockers = true;
 
         // the range of the added triangle being tested, for its hub tHub (-1: none computed yet; reset per added triangle)

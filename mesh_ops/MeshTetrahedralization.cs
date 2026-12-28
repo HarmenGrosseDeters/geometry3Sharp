@@ -42,8 +42,8 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/internal/roadmap/alpha-wrap-and-repair.md).
     ///
-    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's and its through holes and parts are there: Fidelity gives the volume drift and the distances of a result, and
-    /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits.
+    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's, its through holes and parts are there and no place of the surfaces is more than 2 % of the
+    /// diagonal apart: Fidelity gives the volume drift and the distances of a result, and MaxVolumeError, RequireSameTopology, RequireSameSolid, MaxWholeDistance and MaxRelativeDistance set the limits.
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
@@ -330,14 +330,16 @@ namespace gs
             /// outside its coordinate range). A cancel (CancelF) during the check gives Cancelled. Meshing the cavity as a hole is a roadmap item
             /// </summary>
             CavityInput = 4,
-            /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError or MaxRelativeDistance, or misses RequireSameTopology (Error and Fidelity say which). Only with one of them </summary>
+            /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError, MaxWholeDistance or MaxRelativeDistance, or misses RequireSameTopology or RequireSameSolid (Error and Fidelity say which). Only with one of them </summary>
             InputNotFollowed = 5,
             /// <summary> KeepInputSurface: the input is empty, open, not consistently oriented, has crossing, touching or degenerate faces, or is too large (Error says which); Result is null </summary>
             InputNotSupported = 6,
             /// <summary> KeepInputSurface: the edges of the input need more split points than the work limit allows; Result is null. Counted, not timed </summary>
             WorkLimitReached = 7,
             /// <summary> KeepInputSurface: a face of the input could not be recovered, or the mesh is not valid in doubles (Error says which); Result is null </summary>
-            SurfaceNotKept = 8
+            SurfaceNotKept = 8,
+            /// <summary> MeshEnvelopeTetrahedralization only: a dihedral angle below 1 degree, or more than 1 % of the tets below 5; Result has the tets </summary>
+            TetsTooFlat = 9
         }
 
         /// <summary>
@@ -358,7 +360,32 @@ namespace gs
         /// </summary>
         public bool RequireSameTopology = true;
         /// <summary>
-        /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
+        /// where faces of the input cross, RequireSameTopology compares nothing, and for several shells its sums can hide a lost body. true (default): Fidelity.SolidTopology says for the result whether its parts, through holes and hollow spaces are those of the
+        /// input's solid, and ShapeNote what differs or why it could not be checked. It costs an exact boolean of such an input, crossing or of several shells. The tets and the status are the same with and without it. Not used if no limit is set
+        /// </summary>
+        public bool CheckCrossingInput = true;
+        /// <summary>
+        /// true: a Success also has the parts, through holes and hollow spaces of the input's solid where faces of the input cross (TetMeshFidelity.SolidTopology is not Different). An input where that cannot be checked
+        /// passes. Finer tries and status as for MaxVolumeError. false: only reported (CheckCrossingInput). Until it is set it is the same as RequireSameTopology, so true by default (owner 2026-12-27, #2964)
+        /// </summary>
+        public bool RequireSameSolid { get { return same_solid ?? RequireSameTopology; } set { same_solid = value; } }
+        bool? same_solid;
+        /// <summary>
+        /// true: Fidelity.WholeSurfaceDistance says how far the surfaces of the result and the input are apart, between their vertices too, also if MaxWholeDistance is off (with that limit it is always
+        /// measured). Only reported: the tets and the status are the same with and without it. Not used if no limit is set. Default false.
+        /// A value up to 2 % of the diagonal (or MaxWholeDistance) can count faces inside the input or in slits of no width, which makes it too large but not above that
+        /// </summary>
+        public bool MeasureDistance = false;
+        /// <summary>
+        /// the largest distance between the whole surfaces of a Success over the input's bounding box diagonal (0.02 = 2 %), between their vertices too (TetMeshFidelity.WholeSurfaceDistance); 0, a negative value, NaN or
+        /// infinity = no limit. It sees a groove or a gap that the wrap fills although no vertex is far away. Finer tries and status as for MaxVolumeError. A larger value lets more pass.
+        /// Until it is set it is 0.02 (owner 2026-12-27, #2964), or 0 if neither MaxVolumeError, MaxRelativeDistance nor RequireSameTopology is on: who has turned the limits off gets the first try as it is.
+        /// Until it is set, tets of SurfaceTolerance may be up to twice that tolerance away, if this is more
+        /// </summary>
+        public double MaxWholeDistance { get { return whole_distance ?? (LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology ? 0.02 : 0); } set { whole_distance = value; } }
+        double? whole_distance;
+        /// <summary>
+        /// the finer tries if the result misses one of these limits, 0 to 3 (default 3): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. The third is for thin
         /// walls: the size of the second with a finer offset, and it runs only if the volume alone is missed and most of the error comes from the offset. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
         /// Not used with TargetTetCount (which sets the size itself) or for an input that encloses next to nothing (a sheet)

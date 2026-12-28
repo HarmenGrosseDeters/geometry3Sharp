@@ -542,7 +542,17 @@ namespace geometry3Sharp.Tests
         }
         // ---- FinishSurfaceTolerance ----
 
-        static DMesh3 Cylinder(int slices = 32) { return new CappedCylinderGenerator { Slices = slices }.Generate().MakeDMesh(); }
+        // (Math.Cos and Math.Sin differ in the last digit between systems, and which tets such a cylinder gets hangs on it: a correctly rounded sine and cosine give every system the same input)
+        static DMesh3 Cylinder(int slices = 32)
+        {
+            DMesh3 m = new CappedCylinderGenerator { Slices = slices }.Generate().MakeDMesh(); float step = 360f * MathUtil.Deg2Radf / slices;
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v); if (p.x * p.x + p.z * p.z < 0.25) continue;       // (the middle of a cap)
+                float angle = (int)Math.Round((Math.Atan2(p.z, p.x) + 2 * Math.PI) % (2 * Math.PI) / step) % slices * step;
+                var q = new Vector3d(g3.CoreMathPort.CoreMath.Cos(angle), p.y, g3.CoreMathPort.CoreMath.Sin(angle)); Assert.InRange(q.Distance(p), 0, 1e-15); m.SetVertex(v, q);
+            }
+            return m;
+        }
         static MeshTetrahedralization Finish(DMesh3 m, bool on = true, Action<MeshTetrahedralization> set = null) =>
             Run(m, t => { t.SurfaceTolerance = 0.002; t.FinishSurfaceTolerance = on; set?.Invoke(t); });
 
@@ -596,7 +606,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CancelWhileFinishing()
         {
-            DMesh3 m = Cylinder();
+            DMesh3 m = Cylinder(16);     // (one run per check: 32 slices took 18 s, 16 have 22 checks and take 5 s)
             // as the finishing run starts
             bool starting = false;
             MeshTetrahedralization tm = Finish(m, set: t => { t.FinishStartingForTest = () => starting = true; t.CancelF = () => starting; });

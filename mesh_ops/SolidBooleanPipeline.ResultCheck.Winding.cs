@@ -50,6 +50,41 @@ namespace gs
                     onSurface = OnSurface * Math.Max(box.Min.MaxAbs, box.Max.MaxAbs);
                 }
 
+                /// <summary>
+                /// is there a place of the winding number 0 between the triangle at from and to, inside the part with these triangles? Asked in the middle of each gap between two surfaces, as the part, its
+                /// neighbours and the layers where they overlap can all be thinner than the step, up to the part's own opposite wall; and at to, if that wall lies behind it
+                /// </summary>
+                internal bool IsEmptyBetween(Vector3d from, Vector3d to, HashSet<int> own)
+                {
+                    double step = from.Distance(to);
+                    if (tree == null || !(step > 0))
+                        return Math.Abs(At(to)) <= 0.5;
+                    // (started a little off the triangle, which can be there several times, up to the rounding of its corners)
+                    double off = Math.Max(1e-6 * step, 1e-14 * from.MaxAbs), end = step;
+                    var ray = new Ray3d(from + off / step * (to - from), (to - from) / step, true);
+                    var hits = new List<int>();
+                    tree.FindAllHitTriangles(ray, hits, step);
+                    var walls = new List<double>();
+                    foreach (int t in hits) {
+                        double at = MeshQueries.TriangleIntersection(tree.Mesh, t, ray).RayParameter;
+                        if (!(at > off && at < step))
+                            continue;
+                        walls.Add(at);
+                        if (own.Contains(t))
+                            end = Math.Min(end, at);
+                    }
+                    walls.Sort();
+                    double before = 0;
+                    foreach (double at in walls) {
+                        if (at > end)
+                            break;
+                        if (at - before > off && Math.Abs(At(ray.PointAt(0.5 * (before + at)))) <= 0.5)       // (finer: two bodies that touch, a rounding apart)
+                            return true;
+                        before = at;
+                    }
+                    return end == step && Math.Abs(At(to)) <= 0.5;
+                }
+
                 /// <summary> the full sum </summary>
                 public double Exact(Vector3d p) { return tree == null ? 0 : tree.WindingNumber(p); }
 
@@ -71,7 +106,7 @@ namespace gs
                     if (tree == null)
                         return SideOf(0, low, high);
                     // (the rounding of a sum of up to millions of terms is far below 1e-9)
-                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _))
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _, true))
                         return SideOf(w, low, high);
                     // (once, as At: the certified boundary sum of ExactWindingCache.EvaluateAbove would need two questions, and saved nothing where many edges are open)
                     if (tree.GetExactWindingCache().UseDirectSum)
@@ -79,16 +114,32 @@ namespace gs
                     return SideOf(Exact(p), low, high);
                 }
 
+                /// <summary> is the winding number at least t, or at most -t? (t is positive.) As the full sum decides, as Side </summary>
+                public bool IsAtLeast(Vector3d p, double t)
+                {
+                    if (tree == null)
+                        return false;
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(Math.Abs(v) - t) > b + 1e-9, out double w, out _, true))
+                        return Math.Abs(w) >= t;
+                    if (tree.GetExactWindingCache().UseDirectSum)
+                        ++FullSumsOfSide;
+                    return Math.Abs(Exact(p)) >= t;
+                }
+
                 // test hook: how often Side() took a term for every triangle on this thread
                 [ThreadStatic] internal static long FullSumsOfSide;
 
                 static int SideOf(double w, double low, double high) { return w > high ? 1 : w < low ? -1 : 0; }
 
-                // the fast sum, if its bound leaves no doubt by decided (value, bound)
-                bool TryFast(Vector3d p, Func<double, double, bool> decided, out double w, out double bound)
+                // the fast sum, if its bound leaves no doubt by decided (value, bound). onlySide: w is compared and not handed on, so its last digits don't matter, and one arc tangent for all triangles
+                // is enough
+                bool TryFast(Vector3d p, Func<double, double, bool> decided, out double w, out double bound, bool onlySide = false)
                 {
+                    bound = double.PositiveInfinity;
+                    w = onlySide ? tree.FastWindingWithin(p, out bound) : 0;
                     // (an iso far away: the first bound is taken as it is)
-                    w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
+                    if (double.IsPositiveInfinity(bound))
+                        w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
                     if (decided(w, bound) == false)
                         return false;
                     // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it. At about 1e-9 of its size from a triangle, an edge or a corner the full sum itself hangs on

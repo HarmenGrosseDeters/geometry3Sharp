@@ -35,10 +35,14 @@ namespace gs
                 public double Volume;
                 /// <summary> the pieces it is made of, each worth at most its Volume (null: not known) </summary>
                 public List<Reach> Layers;
+                /// <summary> Divided: points on the cut </summary>
+                public List<Vector3d> Cut;
             }
 
             public readonly List<SolidBooleanLeftOutPart> Parts = new List<SolidBooleanLeftOutPart>();
             public readonly List<Reach> LeftOut = new List<Reach>(), Openings = new List<Reach>();
+            /// <summary> closed spaces of the input that the copy divides, each worth the smaller part (MeshRobustRepair.Losses.DividedSpace) </summary>
+            public readonly List<Reach> Divided = new List<Reach>();
             /// <summary> the share of the copy's area that is farther than AddedDistance from the input </summary>
             public double AddedShare;
 
@@ -124,6 +128,14 @@ namespace gs
                     double width = Math.Min(box.DiagonalLength, WidthOf(mesh, patch, area));
                     box.Expand(width / 2);
                     d.Openings.Add(new Reach { Box = box, Volume = area * width / 3 });
+                }
+                if (d.Openings.Count > 0) {
+                    double solidVolume = Math.Abs(MeshMeasurements.VolumeArea(copy, copy.TriangleIndices(), copy.GetVertex).x);
+                    List<MeshRobustRepairDividedSpace.Cut> cuts = MeshRobustRepairDividedSpace.Find(given, copy, solidVolume, cancel);
+                    if (cuts == null)
+                        return null;
+                    foreach (MeshRobustRepairDividedSpace.Cut c in cuts)
+                        d.Divided.Add(new Reach { Box = c.Box, Volume = c.Volume, Cut = c.Points });
                 }
                 return d;
             }
@@ -265,16 +277,22 @@ namespace gs
                 if (cancel())
                     return null;
                 var solid = Array.IndexOf(near, true) < 0 ? null : new ResultCheck.WindingNumber(tree);
+                double all = 0;
+                for (int k = 0; k < layer.Length; ++k)
+                    all += layer[k] ? copy.GetTriArea(ids[k]) : 0;
                 gParallel.ForEach(Interval1i.Range(ids.Count), k => {
                     if (solid == null || near[k] == false || byParity && layer[k] || cancel())
                         return;
                     Vector3d c = Inside(copy, ids[k]), way = FoldStep * size * copy.GetTriNormal(ids[k]);
-                    if (layer[k] && Math.Abs(solid.At(c + way)) >= 0.5 == Math.Abs(solid.At(c - way)) >= 0.5)
+                    if (layer[k] && Math.Abs(solid.At(c + way)) < 0.5 && Math.Abs(solid.At(c - way)) < 0.5)
                         return;
-                    // (a lid that lies on the solid around its pit: that point can be above the solid, others are above the pit)
-                    var samples = new Vector3d[FoldSamples * FoldSamples];
+                    // (a lid that lies on the solid around its pit: that point can be above the solid, others are above the pit. And with solid on both sides a small body can touch the face of
+                    // a large one there, whose other parts bound the solid: without that face the copy would be open. Or a sheet runs through solid there and closes a narrow slit beside it:
+                    // more points on a triangle that is large among the layers)
+                    int dim = layer[k] == false ? FoldSamples : Math.Max(FoldSamples, Math.Min(LidSamples, (int)Math.Ceiling(LidSamples * Math.Sqrt(copy.GetTriArea(ids[k]) / all))));
+                    var samples = new Vector3d[dim * dim];
                     Index3i v = copy.GetTriangle(ids[k]);
-                    MeshRobustRepairLostArea.Samples(copy.GetVertex(v.a), copy.GetVertex(v.b), copy.GetVertex(v.c), FoldSamples, samples, 0);
+                    MeshRobustRepairLostArea.Samples(copy.GetVertex(v.a), copy.GetVertex(v.b), copy.GetVertex(v.c), dim, samples, 0);
                     layer[k] = Array.Exists(samples, p => Math.Abs(solid.At(p + way)) < 0.5 && Math.Abs(solid.At(p - way)) < 0.5);
                 });
                 if (cancel())
@@ -531,12 +549,21 @@ namespace gs
                     layers[g] = new List<Reach>();
                     around[g] = AxisAlignedBox3d.Empty;
                 }
+                var shuts = new double[patches.Count];
+                var behinds = boxes.ToArray();
+                void shutBy(int i) { shuts[i] = ShutOff(mesh, patches[i], patches.Count, cancelled ? null : file, copyTree, inCopy, pieces, patches.Count >= ManyPieces, ref behinds[i]); }
+                _ = copyTree?.Mesh.CachedBounds;      // (kept by the mesh from now on, before the threads ask for it)
+                if (patches.Count >= ManyPieces)
+                    gParallel.ForEach(Interval1i.Range(patches.Count), shutBy);
+                else
+                    for (int i = 0; i < patches.Count; ++i)
+                        shutBy(i);
                 for (int i = 0; i < patches.Count; ++i) {
                     around[group[i]].Contain(boxes[i]);
                     double farthest = 0;
                     bool foldedPatch = patches[i].Exists(t => twice.Contains(toGiven[t]));
-                    AxisAlignedBox3d behind = boxes[i];
-                    double shut = ShutOff(mesh, patches[i], patches.Count, cancelled ? null : file, copyTree, inCopy, pieces, ref behind);
+                    AxisAlignedBox3d behind = behinds[i];
+                    double shut = shuts[i];
                     if (kept != null && foldedPatch == false && shut == 0 && HasFreeRim(mesh, patches[i], kept) == false && FacesTheOpen(mesh, patches[i], copyTree) == false)
                         continue;
                     double area = 0;
@@ -873,7 +900,13 @@ namespace gs
             };
             Report.LeftOutVolumeShare += share(d.LeftOut);
             Report.ClosedOpeningVolumeShare += share(d.Openings);
-            Report.RepairVolumeNotConfirmed |= Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError;
+            // (a cut that is not on the result has the same on both sides there: the other inputs cover the space, or cut it off)
+            if (d.Divided.Count > 0 && Result != null && Result.TriangleCount > 0) {
+                var surface = new DMeshAABBTree3(Result, true);
+                double near = CopyDifference.LostDistance * MeshRepairMetrics.TriangleBounds(given[i]).DiagonalLength;
+                Report.DividedSpaceVolumeShare += share(d.Divided.FindAll(c => c.Cut.Exists(q => surface.FindNearestTriangle(q, near) != DMesh3.InvalidID)));
+            }
+            Report.RepairVolumeNotConfirmed |= Report.LeftOutVolumeShare > RepairOnRefusalMaxResultError || Report.DividedSpaceVolumeShare > RepairOnRefusalMaxResultError;
             Report.ClosedOpeningNotConfirmed |= Report.ClosedOpeningVolumeShare > RepairOnRefusalMaxResultError;
         }
 

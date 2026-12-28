@@ -17,7 +17,7 @@ namespace g3
         /// <summary> a linear system could not be solved (degenerate input) </summary>
         SolverFailed = 4,
         /// <summary>
-        /// the map of a method without a flip-free guarantee (LSCM, ARAP) has flipped, zero-area or degenerate UV
+        /// the map of a method without a flip-free guarantee (eg BFF, cones, LSCM, ARAP) has flipped, zero-area or degenerate UV
         /// triangles on non-degenerate surface triangles (ParameterizationDistortion.FlippedTriangles,
         /// DegenerateUVTriangles, which includes near-collapsed ones); the result keeps that map.
         /// SLIM or the atlas give a flip-free map

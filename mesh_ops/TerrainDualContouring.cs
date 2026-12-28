@@ -920,7 +920,7 @@ namespace gs
 
         void build_mesh()
         {
-            DMesh3 mesh = new DMesh3();
+            DMesh3 mesh = DMesh3.WithoutNormals();
             int[] leafVertex = new int[leaves.Count];
             Vector3d[] pos = new Vector3d[leaves.Count];
             gParallel.ForEach(Interval1i.Range(leaves.Count), (li) => {

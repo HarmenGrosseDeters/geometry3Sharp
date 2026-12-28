@@ -59,6 +59,26 @@ namespace g3
             return (float)FastWindingNumber(p);
         }
 
+        /// <summary>
+        /// the winding number up to error, which is proven: FastWindingNumberWithBound's bound for the boxes it takes as a whole, and that of the last digits. Infinite where this sum is not computed, as
+        /// at a point on a triangle; FastWindingNumberWithBound has an answer there. EnsureFastWindingBoundCache comes first
+        /// </summary>
+        internal double FastWindingWithin(Vector3d p, out double error)
+        {
+#if NET8_0_OR_GREATER
+            var sums = new BoundSums();
+            // (as FastWindingNumberWithBound: no bound below 2, and none for padded boxes)
+            if (fast_winding_bound_cache != null && fast_winding_flat_padded == false && FWNBeta >= 2 && double.IsInfinity(FWNBeta) == false) {
+                double w = decided_winding(ref p, out error, ref sums, true);
+                if (error < double.PositiveInfinity)
+                    error += combine_certified_bound(w, sums.T3, sums.AbsT3, sums.B4);
+                return w;
+            }
+#endif
+            error = double.PositiveInfinity;
+            return 0;
+        }
+
         /// <summary> (tests) the fast sum at p, and the bound of its distance from FastWindingNumber(p); infinite where it is not computed (always on targets without it) </summary>
         internal double FastWindingSumForTests(Vector3d p, out double error)
         {
@@ -100,8 +120,18 @@ namespace g3
         int winding_run_queries;
         readonly object winding_runs_lock = new object();
 
+        // (of eval_box_octupole_and_bound over the boxes taken as a whole)
+        struct BoundSums { public double T3, AbsT3, B4; }
+
         // the fast sum, and how far it can be from FastWindingNumber(p) (infinite: not computed)
         double decided_winding(ref Vector3d p, out double error)
+        {
+            var sums = new BoundSums();
+            return decided_winding(ref p, out error, ref sums, false);
+        }
+
+        // withBound: also what the bound against the true winding number needs of the boxes taken as a whole
+        double decided_winding(ref Vector3d p, out double error, ref BoundSums sums, bool withBound)
         {
             error = double.PositiveInfinity;
             if (WindingDecisionsOff || TriangleFilterF != null || FastWindingForceScalar || FastWindingLeafKernel.Available == false || FWNApproxOrder != 2 || !(FWNBeta >= 0))
@@ -116,7 +146,7 @@ namespace g3
                     return 0;
                 runs = build_winding_runs();
             }
-            if (runs.Nodes == null)
+            if (runs == null || runs.Nodes == null)
                 return 0;
             double reach = 8 * runs.MaxCoordinate;
             if (!(Math.Abs(p.x) <= reach && Math.Abs(p.y) <= reach && Math.Abs(p.z) <= reach))
@@ -141,6 +171,12 @@ namespace g3
                             far += inv2 * Math.Sqrt(inv2) * (f.Trace - (f.X * dx + f.Y * dy + f.Z * dz) - 3 * inv2 * m);
                             largest += f.Largest;
                             ++fars;
+                            if (withBound) {
+                                eval_box_octupole_and_bound(n.Box, -dx, -dy, -dz, Math.Sqrt(d2), out double t3, out double b4);
+                                sums.T3 += t3;
+                                sums.AbsT3 += Math.Abs(t3);
+                                sums.B4 += b4;
+                            }
                             i = n.Skip;
                             continue;
                         }
@@ -178,7 +214,12 @@ namespace g3
 
         WindingRuns build_winding_runs()
         {
-            lock (winding_runs_lock) {
+            bool taken = false;
+            try {
+                // (never block concurrent callers while one thread builds the flat decision arrays: racing callers fall back to FastWindingNumber)
+                System.Threading.Monitor.TryEnter(winding_runs_lock, ref taken);
+                if (!taken)
+                    return null;
                 WindingRuns runs = winding_runs;
                 if (runs != null && runs.Cache == FastWindingCache && runs.Beta == FWNBeta)
                     return runs;
@@ -196,6 +237,9 @@ namespace g3
                 }
                 winding_runs = runs;
                 return runs;
+            } finally {
+                if (taken)
+                    System.Threading.Monitor.Exit(winding_runs_lock);
             }
         }
 
