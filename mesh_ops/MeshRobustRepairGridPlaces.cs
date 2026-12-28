@@ -67,6 +67,22 @@ namespace gs
             return MeshRobustRepairLoss.Share(given, Solidify.Result, lost_area_tolerance(given, stage_term(ResultPaths.Solidify)), CancelF, true, null, near_layer(given));
         }
 
+        // Is the result of the grid refused for something large that it lost? Finer cells around thin pieces don't bring that back, and take as long as the grid. (A later step can put a part back; then the first result stands)
+        bool refused_anyway()
+        {
+            DMesh3 given = wholeGiven, mesh = Mesh;
+            if (given == null)
+                return false;
+            Mesh = Solidify.Result;
+            try {
+                if (MaxLostSurfaceShare < 1 && gone_share(given, stage_term(ResultPaths.Solidify)) > MaxLostSurfaceShare)
+                    return true;
+                return FullReading && givenWelded != null && (inputTouching || RepeatedTrianglesDropped > 0) && MinVolumeIoU > 0 && CancelF() == false && lacks_inside_out(given);
+            } finally {
+                Mesh = mesh;
+            }
+        }
+
         // One reading of the input. Where the repair refuses the second result of the grid (eg a hollow space came back in crumbs, and its own wall cannot be put back then), it runs again with the first one:
         // nothing is refused for the refinement alone
         bool apply_one_reading()
@@ -125,6 +141,10 @@ namespace gs
             // (where so much is lost, the other reading of the input runs next. A better result of this one must not keep it from that: apply_two_readings goes on)
             if (other_reading_differs() && loss_of_grid(readings.Given) > MeshRobustRepairLoss.MaxShare) {
                 secondGridWaits = true;
+                return CancelF() == false;
+            }
+            if (refused_anyway()) {
+                GridSecondReason = "refused anyway";
                 return CancelF() == false;
             }
             var second = new MeshWindingNumberSolidify(from) {

@@ -1328,10 +1328,12 @@ namespace gs
         {
             SecondReadingSkipped = false;
             readings = null;
+            wholeGiven = null;
             if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
                 return apply_one_reading();
             DMesh3 given = copy_to_read(), worked = Mesh;
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
+            wholeGiven = given;
             var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread, Repeats = repeats, Given = given };
             bool ok = apply_one_reading();
             readings = null;
@@ -1369,6 +1371,7 @@ namespace gs
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
             c.ResolveLostParts = ResolveLostParts;
             c.FullReading = true;
+            c.wholeGiven = outward;
             bool again = c.apply_one_reading();
             Func<Vector3d, bool> solidBefore = MeshRobustRepairLoss.HasToBeSolid(ok, replacedResult ?? Mesh);
             double lossAgain = again ? c.loss_before(given, solidBefore) : double.PositiveInfinity;
@@ -1434,6 +1437,8 @@ namespace gs
         // (Differ is also set for the tests that keep nothing between steps; Unlike is not. Repeats: triangles stored twice, which the full one drops)
         sealed class Readings { public bool Differ, Unlike, Repeats; public DMesh3 Given; }
         Readings readings;
+        // the input of this reading; null in a cluster
+        DMesh3 wholeGiven;
         /// <summary> (tests, benchmarks) the second reading was needed, but it is the same mesh as the first one, so its repair would have been too </summary>
         internal bool SecondReadingSkipped { get; private set; }
 
