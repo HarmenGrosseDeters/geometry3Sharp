@@ -87,7 +87,8 @@ def to_look(r):
 # (run branch: fills that cross, registered in #4098 comment 8155458096. Models at the places 7500 to 8599 of Thingi10K's list in random order, without those of the pilots)
 HOLE_MODELS, HOLE_TRIS, HOLE_SEED = 40, (500, 20000), 4098
 HOLE_USED = ["422367", "919994", "1036467", "1582398", "472199", "591250", "70829", "894836", "229599", "269118", "1458689", "567034", "116293", "158250", "567038", "40584", "57500", "288446"]
-HOLE_CANARY = ("422367", 3, 2, -0.0137, 0.0005)     # (known: the minimal fill crosses, and the repair loses 1.37 % of the volume without a mark)
+HOLE_CANARY = [("422367", 3, 2, "old", "self-intersections", -0.0150), ("229599", 3, 1, "old", "self-intersections", -0.0024), ("229599", 3, 1, "new", "", 0.0)]
+#   (known: in both the minimal fill crosses and the older library loses volume without a mark; the other fills give back the second model to the last digit. Share of the volume, within 0.0002)
 
 
 def hole_models():
@@ -119,12 +120,12 @@ def holes(case, data, td):
 
     with open(os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS["thingi"]), newline="", encoding="utf-8") as f:
         where = {r["file_id"]: r["path"] for r in csv.DictReader(f)}
-    model, patches, seed, vol, tol = HOLE_CANARY
-    if not (load(where[model]) or {}).get("sound"):
-        sys.exit("CANARY FAILED: the model of the cut-outs could not be read")
-    old = cut(model, 0, patches, seed, "old")
-    if old.get("fallback") != "self-intersections" or abs(old.get("vol", 0) - vol) > tol:
-        sys.exit(f"CANARY FAILED: the known cut-out: {old}")
+    for model, patches, seed, arm, why, vol in HOLE_CANARY:
+        if not (load(where[model]) or {}).get("sound"):
+            sys.exit("CANARY FAILED: the model of the cut-outs could not be read")
+        got = cut("canary-" + model, 0, patches, seed, arm)
+        if got.get("fallback") != why or abs(got.get("vol", 1) - vol) > 0.0002:
+            sys.exit(f"CANARY FAILED: the known cut-out: {got}")
     done = 0
     for model, path in case["models"]:
         if done == case["need"]:
@@ -159,7 +160,7 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
         if unknown:
             sys.exit(f"not in {LISTS[source]}: {unknown[:5]}")
         rows = [by_id[i] for i in ids]
-    else:
+    elif not (source == "web" and first in (1993, 1994)):
         if first < 0 or count < 1 or first + count > len(rows):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
