@@ -1,0 +1,39 @@
+# Reducer in patches on all cores (`Reducer.PatchMode`)
+
+Issue #2229. Code: `mesh/Reducer.Patches.cs`, tests: `ReducerPatchTests`. Own work, no paper behind it.
+
+## Why not one queue on several threads
+
+The common queue takes the cheapest collapse of the whole mesh, and each collapse changes the costs around it. Testing collapses ahead in parallel and
+making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 times as fast on 4 cores: the edits and the queue are too large a share.
+
+## Method
+
+1. Quadrics, reference normals and the boundary flags are computed for the whole mesh, as on one core.
+2. The triangles are halved along the longest axis of their centers until a patch has at most 16,000. Only the mesh decides, so the cut is the same with any
+   number of threads.
+3. Each patch reduces a copy of its triangles. A border vertex stays where it is. A collapse between two of them, or one that would join two of them, is refused,
+   because the whole mesh may have that edge in another patch.
+4. All patches share one limit on the quadric error, raised step by step until the count is reached. In each step a patch may take a part of what is left that
+   goes by its number of edges below the limit. Equal parts made flat regions too dense and cost 4 % of mean distance on one model.
+5. The collapses of the patches are applied to the caller's mesh one patch after the other. So ids, attributes, constraints and the sums of the quadrics are as
+   on one core.
+6. The next round cuts elsewhere. With less than a factor of 4 to go, a round does all of it inside the patches, and the last round works only on strips of 3
+   steps along the borders. With more to go, a round takes a share (0.75 in the logarithm of the count, at most about a factor of 8), so that the borders
+   stay below a third of a patch.
+7. A mesh that has become small, and the last few collapses, go to the common queue.
+
+With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
+
+## What went wrong on the way
+
+- One round with fixed borders left them dense: mean distance 1.35 times that of one core at a tenth of the triangles.
+- The last 2 % taken from the strips alone gave the largest distances there. Now the shared limit decides there too.
+- A constraint target is compared by reference. A wrapper that passed on the vertex id made two vertices on one target strangers; the patch now keeps the ids.
+- A border vertex next to an open border counted as two boundary vertices, and the wrong one could go.
+
+## Limits
+
+- A result differs from that of one core, so switching the mode on changes output.
+- A reduction that gets stuck on one core, because a large area limit refuses most collapses, can go further in patches, as each round tries again.
+- The largest distance of one run is noisy: another order of the triangles changes it by up to 1.6 times on one core. Compare averages over several orders.
