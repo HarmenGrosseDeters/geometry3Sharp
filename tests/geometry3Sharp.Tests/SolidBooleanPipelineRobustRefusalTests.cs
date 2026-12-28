@@ -93,6 +93,24 @@ namespace geometry3Sharp.Tests
             Assert.Empty(p.Report.RepairedInputs);
         }
 
+        static void ShapeLosingCleanup(MeshAutoRepair repair) => repair.CleanupKeepShape = false;
+
+        [Fact]
+        public void FarPartsWithAnOpenPart_TheCleanupKeepsTheirShape()
+        {
+            // the same input with the library's own stage: still refused (the parts are too far apart to judge), but the returned mesh is the union of the
+            // two sphere cubes and the closed tetrahedron, not 37 % of the spheres
+            DMesh3 scene = RobustRepairFarPartTests.Scene(1e8, 2);
+            scene.RemoveTriangle(scene.MaxTriangleID - 1);
+            var repair = new MeshRobustRepair(scene) { PassThroughCleanParts = false, NoClusterRepair = true };
+            Assert.False(repair.Apply());
+            Assert.Equal(MeshRobustRepair.ScaleDisparity, repair.ResultReason);
+            Assert.True(repair.Mesh.IsClosed());
+            double side = 2 / Math.Sqrt(3);
+            double union = 2 * side * side * side - (side - 0.5) * (side - 0.3) * (side - 0.2);
+            Assert.Equal(union + 1.0 / 6, RobustRepairFarPartTests.Volume(repair.Mesh), 6);
+        }
+
         [Fact]
         public void FarPartsWithAnOpenPart_IsRefused_TheWrongStageResultIsNotTaken()
         {
@@ -105,7 +123,9 @@ namespace geometry3Sharp.Tests
             scene.RemoveTriangle(scene.MaxTriangleID - 1);       // (a triangle of the far tetrahedron: open, so that the input needs a repair)
             // (the stage result of the repair as a whole: without the per-cluster repair of #1930, which repairs the parts one by one and returns
             // their union with ScaleDisparity: refused by the pipeline as well)
-            var direct = new MeshRobustRepair(new DMesh3(scene)) { PassThroughCleanParts = false, NoClusterRepair = true };
+            // (ConfigureRepair: the cleanup as it was before MeshPostRepairCleanup.KeepShape, which is what builds that wrong stage result; with KeepShape the
+            // stage result keeps the spheres, see FarPartsWithAnOpenPart_TheCleanupKeepsTheirShape)
+            var direct = new MeshRobustRepair(new DMesh3(scene)) { PassThroughCleanParts = false, NoClusterRepair = true, ConfigureRepair = ShapeLosingCleanup };
             Assert.False(direct.Apply());
             Assert.Equal("not repaired", direct.ResultReason);
             Assert.NotEqual(MeshRobustRepair.ScaleDisparity, direct.ResultReason);
@@ -113,7 +133,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, direct.Mesh.TriangleCount);
             var p = new SolidBooleanPipeline(scene, Box(new Vector3d(0.2, 0, -0.3), 0.3), U) {
                 InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true,
-                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.NoClusterRepair = true; } };
+                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.NoClusterRepair = true; r.ConfigureRepair = ShapeLosingCleanup; } };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
             Assert.DoesNotContain(MeshRobustRepair.ScaleDisparity, p.Error);
