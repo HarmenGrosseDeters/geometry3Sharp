@@ -280,6 +280,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 2, 1, 0, 2, 0, 1, 0 }, PatchCuts.Seam(m, new[] { 0, 0, 1, 1, -1, -1 }));      // (-1: in no patch, stays as it is)
         }
 
+        [Theory]
+        [InlineData(60, 0.3)]
+        [InlineData(100, 0.1)]
+        [InlineData(300, 0.04)]
+        public void HeldBordersDoNotForceExpensiveCollapsesElsewhere(int patch, double share)
+        {
+            // a dense body and a box of few triangles, whose collapses cost by far the most. When most vertices of the body are held on borders, the count can't be
+            // reached there: the box must not pay for it
+            DMesh3 m = Bumpy(30);
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(60, 0, 0), new Vector3d(20, 15, 10)) }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(box).Apply();
+            MeshEditor.Append(m, box);
+            DMesh3 c = Reduced(m, (int)(m.TriangleCount * share), r => { r.PatchTriangles = patch; r.CheckSelfIntersections = false; });
+            foreach (int v in box.VertexIndices())
+                Assert.Contains(c.VertexIndices(), x => c.GetVertex(x).Distance(box.GetVertex(v)) < 1e-6);
+            Assert.InRange(c.TriangleCount, (int)(m.TriangleCount * share) - 1, (int)(m.TriangleCount * share));
+        }
+
         [Fact]
         public void TheStatusIsThatOfTheLastReduction()
         {
