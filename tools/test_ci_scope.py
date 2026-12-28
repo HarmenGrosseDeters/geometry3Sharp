@@ -316,6 +316,42 @@ class WindowsLegs(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.net48_filter("pr", many, half="all")
 
+    def test_classes_without_a_measured_time_stay_in_few_legs(self):
+        zero = [n for n, v in c.class_seconds().items() if v == 0]
+        self.assertGreater(len(zero), 100)
+        many = zero + [f"Class{i:04d}Tests" for i in range(400)]
+        self.assertLessEqual(len(c.windows_legs(many)), 5)      # by filter length; without the least time it is tens
+        self.assertLessEqual(len(c.windows_legs(list(c.class_seconds()))), 12)
+        self.assertLessEqual(len(c.net48_legs(list(c.class_seconds()))), 12)
+
+    def test_the_command_line_runs_every_selected_term_in_some_leg(self):
+        """the workflow's own calls, for a selection of several legs with classes without a namespace: the legs together hold the fixed
+        set and every term of the quick selection"""
+        changed = "\n".join(c.test_files(ROOT))
+        selection = c.quick_tests(changed.split("\n"))
+        self.assertTrue(selection["global"])
+        script = os.path.join(ROOT, "tools", "ci_scope.py")
+
+        def run(*args):
+            out = subprocess.run([sys.executable, script, *args], input=changed, capture_output=True, text=True, check=True)
+            return out.stdout.splitlines()[0]
+
+        terms = lambda f: set(f[f.index("(") + 1:f.index(")&")].split("|"))
+        quick = terms(c.quick_filter(selection["classes"], selection["global"]))
+        for legs_key, make, key, prefixes in (
+                ("windows_legs", ("--platform",), "leg", c.PLATFORM_PREFIXES),
+                ("net48_legs", ("--net48", "pr"), "half", c.NET48_PLATFORM_PREFIXES)):
+            legs = json.loads(run("--" + legs_key.replace("_", "-"))[len(legs_key) + 1:])
+            self.assertGreater(len(legs), 1)
+            ran = set()
+            for leg in legs:
+                ran |= terms(run(*make, "--" + key, leg[key]))
+            self.assertEqual(set(), (quick | {f"FullyQualifiedName~.{p}" for p in prefixes}) - ran, legs_key)
+
+    def test_a_class_of_the_fixed_set_without_a_namespace_keeps_its_term_in_a_split_selection(self):
+        many = ["QuadGlobalTests"] + [f"Class{i:04d}Tests" for i in range(800)]
+        self.assertIn("FullyQualifiedName~QuadGlobalTests.", c.platform_filter(many, ["QuadGlobalTests"], leg=c.windows_legs(many, ["QuadGlobalTests"])[0]["leg"]))
+
     def test_a_selection_that_fits_no_number_of_legs_fails(self):
         with self.assertRaises(ValueError):
             c.windows_legs(["A" * c.MAX_WINDOWS_FILTER_CHARS + "Tests"])

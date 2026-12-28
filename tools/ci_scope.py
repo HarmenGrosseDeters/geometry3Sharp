@@ -482,6 +482,8 @@ MAX_WINDOWS_FILTER_CHARS = 30000
 # as long, and its job has twice the time limit, so both jobs split the same way.
 LEG_SECONDS = 3000
 UNKNOWN_CLASS_SECONDS = 5
+# a class counts at least this long: with times of 0 every such class went to the same leg, and no number of legs held them
+LEAST_CLASS_SECONDS = 0.5
 
 
 @functools.lru_cache(maxsize=None)
@@ -499,7 +501,7 @@ def leg_terms(fixed_prefixes, classes, in_global, tail):
     in_fixed = lambda c: any(c.startswith(p) for p in fixed_prefixes)
     fixed_seconds = sum(v for c, v in times.items() if in_fixed(c))
     rest = sorted((c for c in set(classes) if not in_fixed(c)), key=lambda c: (-times.get(c, UNKNOWN_CLASS_SECONDS), c))
-    seconds = {c: times.get(c, UNKNOWN_CLASS_SECONDS) for c in rest}
+    seconds = {c: max(times.get(c, UNKNOWN_CLASS_SECONDS), LEAST_CLASS_SECONDS) for c in rest}
     length = lambda terms: len("(" + "|".join(terms) + ")&" + tail)
     count = max(1, -int(-(fixed_seconds + sum(seconds.values())) // LEG_SECONDS))
     while True:
