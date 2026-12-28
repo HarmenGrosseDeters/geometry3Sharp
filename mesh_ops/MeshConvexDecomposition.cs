@@ -15,7 +15,7 @@ namespace gs
     {
         /// <summary><see cref="MeshConvexDecomposition.Compute()"/> has not been called yet.</summary>
         NotComputed = 0,
-        /// <summary>All output pieces satisfy the concavity threshold, with clean watertight parts and closed convex hulls. A hull can contain triangles without area (<see cref="MeshConvexDecomposition.AllHullsConvexAndClean"/> allows them): the exact hull keeps every vertex that is outside of the others, by however little.</summary>
+        /// <summary>All output pieces satisfy the concavity threshold, with clean watertight parts and closed convex hulls. Where the exact hull would have a triangle without area, the hull is slightly larger instead (<see cref="ConvexDecompositionPiece.Hull"/>).</summary>
         Success = 1,
         /// <summary>Invalid input mesh or options (null, empty, non-finite coordinates, or out-of-range thresholds/caps).</summary>
         InvalidInput = 2,
@@ -62,7 +62,7 @@ namespace gs
     /// <summary>One output convex hull and its corresponding watertight cut part from <see cref="MeshConvexDecomposition"/>.</summary>
     public sealed class ConvexDecompositionPiece
     {
-        /// <summary>Closed, outward-oriented, convex bounding hull mesh (in caller coordinates); nearly coplanar vertices can give triangles without area.</summary>
+        /// <summary>Closed, outward-oriented, convex bounding hull mesh (in caller coordinates). The exact hull can have a vertex on an edge between two others up to rounding, and a triangle without area there. Such a hull is made larger by a few 1e-8 of its diagonal, so that the vertex comes inside; it still contains the exact hull. It is kept exact where the larger one would reach into a neighbour or be no better (far from the origin). So a few triangles can still have almost no area: check with <see cref="MeshRobustRepair.NotCleanReason"/> where a normal per triangle is needed.</summary>
         public DMesh3 Hull { get; internal set; }
 
         /// <summary>Matching closed, clean, watertight solid cut part (in caller coordinates), or <c>null</c> when <see cref="MeshConvexDecomposition.EmitParts"/> is <c>false</c>. Each cut half is rounded/repaired independently, so output parts are individually clean watertight solids but need not share conformal boundary triangulations across cut seams.</summary>
@@ -80,7 +80,7 @@ namespace gs
         /// <summary>Upper bound on bidirectional boundary Hausdorff distance <c>H_b(Part, Hull)</c> in caller world units (certified when <see cref="ConcavityCertified"/> is <c>true</c>).</summary>
         public double BoundaryHausdorffHigh { get; internal set; }
 
-        /// <summary>Volumetric concavity surrogate <c>R_v = cbrt(3 * (Vol(Hull) - Vol(Part)) / (4 * π))</c> in caller world units.</summary>
+        /// <summary>Volumetric concavity surrogate <c>R_v = cbrt(3 * (Vol(Hull) - Vol(Part)) / (4 * π))</c> in caller world units. Like <see cref="Concavity"/>, it is measured on the exact hull, also where <see cref="Hull"/> is slightly larger.</summary>
         public double VolumeConcavityRv { get; internal set; }
 
         /// <summary>Signed volume of <see cref="Part"/> in caller world units.</summary>
@@ -334,7 +334,8 @@ namespace gs
         }
 
         // cutPastFilms: this run cuts past films (see TryCommitExactCutAnyCrossing); filmsCut: a cut of this run left a film.
-        bool cutPastFilms, filmsCut;
+        bool cutPastFilms;
+        internal bool filmsCut;
 
         void CopyResult(MeshConvexDecomposition from)
         {
@@ -668,8 +669,8 @@ namespace gs
 
             bool vertexCapMissed = MaxVerticesPerHull >= 4 && maxHullVertsObserved > MaxVerticesPerHull;
             bool overlapFinal = false;
+            double contactTol = 1e-8 * ReferenceScale;
             if (PreventHullOverlap && outHullObjs.Length > 1) {
-                double contactTol = 1e-8 * ReferenceScale;
                 for (int i = 0; i < outHullObjs.Length && !overlapFinal; ++i) {
                     if (IsCancelled())
                         return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
@@ -683,12 +684,40 @@ namespace gs
                 }
             }
 
+            // Last, so that no status depends on it: replace a hull that has triangles without area by a slightly larger one without them,
+            // unless that one reaches into a neighbour.
+            for (int i = 0; i < outHullObjs.Length; ++i) {
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                ConvexHull3 larger = LeaveOutFlatVertices(outHullObjs[i], frameExp, out double reach);
+                if (larger == outHullObjs[i] || !IsHullConvexAndClean(larger.Result))
+                    continue;
+                bool intoNeighbour = false;
+                if (PreventHullOverlap && !overlapFinal) {
+                    for (int j = 0; j < outHullObjs.Length && !intoNeighbour; ++j)
+                        intoNeighbour = j != i && HullsOverlapInterior(j < i ? outHullObjs[j] : larger, j < i ? larger : outHullObjs[j],
+                            contactTol, commonPointShortcut: false);
+                }
+                if (intoNeighbour)
+                    continue;
+                ConvexDecompositionPiece piece = outPieces[i];
+                sumHullVol -= piece.HullVolume;
+                piece.HullVolume = SignedVolume(larger.Result);
+                sumHullVol += piece.HullVolume;
+                // the hull reaches at most that far out of the measured one
+                piece.BoundaryHausdorffHigh += reach;
+                piece.BoundaryHausdorffLow = Math.Max(0.0, piece.BoundaryHausdorffLow - reach);
+                piece.Hull = larger.Result;
+                outHulls[i] = larger.Result;
+                outHullObjs[i] = larger;
+            }
+            TotalHullVolume = sumHullVol;
+
             Pieces = outPieces;
             Hulls = outHulls;
             Parts = outParts;
             MaxConcavity = ExactPoint3.ScaleB(maxConcWork, frameExp);
             TotalPartVolume = sumPartVol;
-            TotalHullVolume = sumHullVol;
             AllPartsClean = allPartsClean;
             AllHullsConvexAndClean = allHullsValid;
 

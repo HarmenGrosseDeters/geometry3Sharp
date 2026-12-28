@@ -113,7 +113,7 @@ namespace geometry3Sharp.Tests
                 PreserveTriangleGroups = true,
                 TrackFaceProvenance = true,
                 TargetFraction = 0.5,
-                PairContacts = true
+                PairContactsMode = SolidBooleanPipeline.PairContactsModes.On
             };
             Assert.True(reduced.Compute());
             Assert.True(reduced.Report.Clean);
@@ -143,7 +143,7 @@ namespace geometry3Sharp.Tests
         public void PreserveTriangleGroups_WithContactsAndGroupBoundaries_ReducerDoesNotThrowAndSkipsWastedAutoPass()
         {
             // Edge-touching boxes where box1 has TWO face groups (creating real IsGroupBoundaryEdge edges!)
-            // plus contacts along the shared edge (x=1, y=1). Exercises groupCons != null with PairContacts = true & Auto.
+            // plus contacts along the shared edge (x=1, y=1). Exercises groupCons != null with PairContactsMode = SolidBooleanPipeline.PairContactsModes.On & Auto.
             DMesh3 box1 = TaggedCube(0, 0, 0, 1, 1, 1, 10);
             foreach (int tid in box1.TriangleIndices())
                 if (box1.GetTriNormal(tid).z > 0.5)
@@ -153,7 +153,7 @@ namespace geometry3Sharp.Tests
             var pipeOn = new SolidBooleanPipeline(box1, box2, ExactMeshBoolean.Operations.Union) {
                 PreserveTriangleGroups = true,
                 TargetFraction = 0.5,
-                PairContacts = true
+                PairContactsMode = SolidBooleanPipeline.PairContactsModes.On
             };
             Assert.True(pipeOn.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, pipeOn.Status);

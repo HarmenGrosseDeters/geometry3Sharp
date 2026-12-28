@@ -321,5 +321,78 @@ namespace geometry3Sharp.Tests
                 if (s.IsExact) foreach (int v in mesh.VertexIndices()) Assert.Equal(reference.Mesh.GetVertex(v), s.Inverse(res.Mesh.GetVertex(v)));
             }
         }
+
+        [Fact]
+        public void PrepareSolve_ReusesChecker_AndMatchesExactHasSelfIntersectionsAcrossCleanAndCrossingPoses()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var hCross);
+            var d = new ArapMeshDeformer(mesh);
+            d.Options.CheckSelfIntersections = true;
+            var prep = d.Prepare(hCross.Keys);
+            Assert.Equal(ArapMeshDeformer.Status.Success, prep.Status);
+
+            var hClean = hCross.ToDictionary(kv => kv.Key, kv => mesh.GetVertex(kv.Key));
+            foreach (var h in new[] { hClean, hCross, hClean, hCross }) {
+                var res = d.Solve(prep, h);
+                bool hasSi = MeshRepairMetrics.HasSelfIntersections(res.Mesh);
+                var expected = hasSi ? ArapMeshDeformer.SelfIntersectionStatus.Intersects : ArapMeshDeformer.SelfIntersectionStatus.Clean;
+                Assert.Equal(expected, res.SelfIntersections);
+            }
+        }
+
+        [Fact]
+        public void PrepareSolve_ConcurrentCallsWithCheckSelfIntersections_AreRaceFreeAndDeterministic()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var hCross);
+            var d = new ArapMeshDeformer(mesh);
+            d.Options.CheckSelfIntersections = true;
+            var prep = d.Prepare(hCross.Keys);
+            var hClean = hCross.ToDictionary(kv => kv.Key, kv => mesh.GetVertex(kv.Key));
+            var verdicts = new ArapMeshDeformer.SelfIntersectionStatus[16];
+            System.Threading.Tasks.Parallel.For(0, verdicts.Length, i => {
+                var res = d.Solve(prep, (i % 2 == 0) ? hClean : hCross);
+                verdicts[i] = res.SelfIntersections;
+            });
+            for (int i = 0; i < verdicts.Length; i++) {
+                var expected = (i % 2 == 0) ? ArapMeshDeformer.SelfIntersectionStatus.Clean : ArapMeshDeformer.SelfIntersectionStatus.Intersects;
+                Assert.Equal(expected, verdicts[i]);
+            }
+        }
+
+        [Fact]
+        public void PrepareSolve_ConcurrentCallsWithVerifyContinuousPath_AreRaceFree()
+        {
+            // Clean input: moving cube A straight past cube B -> discrete end pose is Clean, continuous path crosses (PathIntersects).
+            DMesh3 cleanMesh = TwoCubes(out double gap);
+            var hCleanCross = Handles(cleanMesh, 4.0 * gap);
+            var dClean = new ArapMeshDeformer(cleanMesh);
+            dClean.Options.VerifyContinuousPath = true;
+            var prepClean = dClean.Prepare(hCleanCross.Keys);
+            var refClean = dClean.Solve(prepClean, hCleanCross);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, refClean.SelfIntersections);
+
+            // Crossing input: overlapping cubes -> discrete or continuous check must always attribute to InputIntersects.
+            DMesh3 crossingMesh = TwoCubes(out double gap2);
+            int na = crossingMesh.VertexCount / 2;
+            for (int v = 0; v < na; ++v)
+                crossingMesh.SetVertex(v, crossingMesh.GetVertex(v) + new Vector3d(1.5 * gap2, 0, 0));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(crossingMesh));
+            var hCrossMove = Handles(crossingMesh, 0.2 * gap2);
+            var dCross = new ArapMeshDeformer(crossingMesh);
+            dCross.Options.VerifyContinuousPath = true;
+            var prepCross = dCross.Prepare(hCrossMove.Keys);
+
+            var cleanResults = new ArapMeshDeformer.ResultInfo[24];
+            var crossResults = new ArapMeshDeformer.ResultInfo[24];
+            Parallel.For(0, 24, i => {
+                cleanResults[i] = dClean.Solve(prepClean, hCleanCross);
+                crossResults[i] = dCross.Solve(prepCross, hCrossMove);
+            });
+            for (int i = 0; i < 24; i++) {
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, cleanResults[i].SelfIntersections);
+                AssertSameBits(refClean.Mesh, cleanResults[i].Mesh);
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.InputIntersects, crossResults[i].SelfIntersections);
+            }
+        }
     }
 }
