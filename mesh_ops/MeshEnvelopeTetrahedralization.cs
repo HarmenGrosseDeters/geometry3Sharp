@@ -17,7 +17,7 @@ namespace gs
     ///
     /// Guarantee of a Success: a valid tet mesh (TetMeshQuality.NotValidReason), its border nowhere farther than UsedTolerance from the input, no dihedral angle below 1 degree and at most 1 % of the tets below 5,
     /// and the limits below, which are those of MeshTetrahedralization. Two things no limit covers. Parts and hollow spaces smaller than 1 % of the diagonal (hollow spaces also if thinner than 0.2 %) are followed as
-    /// far as the tolerance allows, but one that is lost or added is no failure: SmallPartsKept says so, and Counts has their numbers (one right at the limit can count as small in the input only, or in the result only: compare the sums with Fidelity.InputShape and ResultShape). And where parts of the input touch, or its exact solid cannot be computed, parts and holes may have no certain
+    /// far as the tolerance allows, but one that is lost, added or joined to a part it touches is no failure: SmallPartsKept says so, and Counts has their numbers (one right at the limit can count as small in the input only, or in the result only: compare the sums with Fidelity.InputShape and ResultShape). And where parts of the input touch, or its exact solid cannot be computed, parts and holes may have no certain
     /// number; that counts as a success, too: Fidelity.SolidTopology is then NotComparable and Fidelity.ShapeNote says why. The way from the input to the border has no guarantee by the tolerance, it is measured (MaxWholeDistance).
     ///
     /// The same tets on every run and with any number of threads; relative parameters only, so an input scaled by 2^k gives the scaled tets bit for bit. The numbers of triangles and vertices of the input matter:
@@ -79,8 +79,9 @@ namespace gs
         public Dictionary<string, long> Counts { get; private set; } = new Dictionary<string, long>();
 
         /// <summary>
-        /// whether Result has as many small parts and small hollow spaces as the input (the four numbers small_* of Counts). false: some were lost or added, which no limit asks about, so a Success can have it. It compares
-        /// numbers, so one lost and another added are not seen, and one right at the limit of 1 % can count as small on one side only. null: not compared, or no Result
+        /// whether Result has as many small parts and small hollow spaces as the input (the four numbers small_* of Counts). false: some were lost, added or joined to a part that they touch, which no limit asks about, so a Success
+        /// can have it. It compares numbers, so one lost and another added are not seen, and one right at the limit of 1 % can count as small on one side only. null: no Result, or not compared (RequireSameSolid is
+        /// off, or the exact solid could not be computed)
         /// </summary>
         public bool? SmallPartsKept { get; private set; }
 

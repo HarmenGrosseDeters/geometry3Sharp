@@ -263,6 +263,16 @@ namespace geometry3Sharp.Tests
             t.CancelF = () => true; Assert.False(t.Compute()); Assert.Null(t.SmallPartsKept);
         }
 
+        // (nothing is lost there: the small part is one with the large one in the tets)
+        [Fact]
+        public void ASmallPartThatIsJoinedToTheOneItTouches_CountsAsNotKept()
+        {
+            MeshEnvelopeTetrahedralization t = Tets(And(Box(0, 0, 0, 10, 10, 10), Box(10, 10, 5, 10.1, 10.1, 5.1)));
+            Assert.Equal((TetStatus.Success, null), (t.Status, t.Error)); Assert.Equal((1, 0), (t.Counts["small_parts_input"], t.Counts["small_parts"])); Assert.False(t.SmallPartsKept);
+            var parts = new MeshConnectedComponents(t.Result.ToSurfaceMesh()); parts.FindConnectedT(); Assert.Equal(1, parts.Count); Assert.InRange(t.Result.ToSurfaceMesh().GetBounds().Max.x, 10.05, 10.15);
+            t.Mesh = Box(0, 0, 0, 10, 10, 10); t.RequireSameSolid = false; Assert.True(t.Compute()); Assert.Null(t.SmallPartsKept);
+        }
+
         // (a ball right at 1 % of the diagonal: the result's is a little smaller for some of the sizes, so it counts as small there only. Another mesher may need other sizes)
         [Theory, InlineData(false, 8, new[] { 0.0515, 0.0521, 0.0525 }), InlineData(true, 6, new[] { 0.0532, 0.054, 0.0548 })]
         public void AnAddedSmallPart_IsReported(bool hollow, int edge, double[] radii)
