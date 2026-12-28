@@ -39,6 +39,19 @@ namespace g3
             return Result = ParameterizationResult.RejectFlipped(pm.MakeResult(u, v), "Tutte");
         }
 
+        // rounded where triangles shrink to the spacing of doubles (#4534), the map can flip or collapse some: untangled then, the
+        // boundary (still the unit circle here) stays; unchanged where the untangler does not succeed
+        static void untangle(ParamMesh pm, double[] u, double[] v)
+        {
+            ParameterizationDistortion made = pm.MakeResult(u, v).Distortion;
+            if (made.FlippedTriangles + made.DegenerateUVTriangles == 0) return;
+            var uv = new Vector2d[pm.Mesh.MaxVertexID];
+            for (int i = 0; i < pm.N; ++i) uv[pm.ToVertex[i]] = new Vector2d(u[i], v[i]);
+            ParameterizationResult r = new FoldoverFreeParameterization(pm.Mesh, uv).Compute();
+            if (!r.Succeeded) return;
+            for (int i = 0; i < pm.N; ++i) { u[i] = r.UV[pm.ToVertex[i]].x; v[i] = r.UV[pm.ToVertex[i]].y; }
+        }
+
         internal static bool Solve(ParamMesh pm, out double[] u, out double[] v, out string error)
         {
             int N = pm.N;
@@ -80,6 +93,7 @@ namespace g3
                 error = "Tutte solution is not finite";
                 return false;
             }
+            untangle(pm, u, v);
             return true;
         }
     }
@@ -185,7 +199,7 @@ namespace g3
             int iter;
             double energy;
             bool converged, stuck;
-            string failure = minimize(pm, u, v, 0, out iter, out energy, out converged, out stuck);
+            string failure = minimize(pm, u, v, 0, out iter, out energy, out converged, out stuck, out bool damped);
             if (failure == null && stuck && StartedFromLSCM && iter < MaxIterations) {
                 // the LSCM start can still hold a nearly degenerate triangle that blocks every step: start over
                 // from the Tutte embedding with the remaining iterations, and keep the lower energy
@@ -195,12 +209,13 @@ namespace g3
                     double energyT;
                     bool convergedT, stuckT;
                     // a failure here keeps the (valid, flip-free) result from LSCM
-                    string failureT = minimize(pm, tu, tv, iter, out iterT, out energyT, out convergedT, out stuckT);
+                    string failureT = minimize(pm, tu, tv, iter, out iterT, out energyT, out convergedT, out stuckT, out bool dampedT);
                     iter = iterT;
                     if (failureT == null && energyT < energy) {
                         u = tu; v = tv;
                         energy = energyT; converged = convergedT;
                         StartedFromLSCM = false;
+                        damped = dampedT; stuck = stuckT;
                     }
                 }
             }
@@ -208,7 +223,10 @@ namespace g3
                 return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, failure);
             if (!pm.AllFinite(u, v))
                 return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, "SLIM solution is not finite");
-            Result = pm.MakeResult(u, v);
+            if (damped && stuck)
+                return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed,
+                    "SLIM proxy system is too uneven: the damped steps lower the energy no further");
+            Result = ParameterizationResult.RejectFlipped(pm.MakeResult(u, v), "SLIM");
             Result.Iterations = iter;
             Result.Converged = converged;
             Result.Energy = energy;
@@ -234,7 +252,7 @@ namespace g3
         // SLIM iterations from (u, v), which are updated, counted on from iter0 up to MaxIterations. Returns an
         // error message if the proxy cannot be factorized. stuck: no step lowers the energy although the proxy
         // predicts a decrease.
-        string minimize(ParamMesh pm, double[] u, double[] v, int iter0, out int iter, out double energy, out bool converged, out bool stuck)
+        string minimize(ParamMesh pm, double[] u, double[] v, int iter0, out int iter, out double energy, out bool converged, out bool stuck, out bool damped)
         {
             int N = pm.N;
             // the proxy is translation invariant: one vertex does not move (its step is fixed at 0)
@@ -251,6 +269,7 @@ namespace g3
             double sinceDecrease = 0;
             double[] g = new double[2 * N], d = new double[2 * N];
             double[] du = new double[N], dv = new double[N], tu = new double[N], tv = new double[N];
+            damped = false;    // a factorization of this run had a multiple of the identity added
             while (iter < MaxIterations) {
                 iter++;
                 bool fresh = !factored;
@@ -258,8 +277,16 @@ namespace g3
                     q.Clear();
                     assembleProxy(pm, u, v, q);
                     Factorizations++;
-                    if (!q.Factorize())
-                        return "SLIM proxy system: " + q.Error;
+                    // very uneven weights (triangles near collapse) can round the matrix indefinite: damp the step, only then
+                    for (double share = 1e-14; !q.Factorize(); share *= 100) {
+                        if (share > 1e-2)
+                            return "SLIM proxy system: " + q.Error;
+                        q.Clear();
+                        assembleProxy(pm, u, v, q);
+                        double add = share * q.MaxDiagonal;
+                        for (int i = 0; i < 2 * N; ++i) q.Add(i, i, add);
+                        damped = true;
+                    }
                     factored = ReuseFactorization;
                 }
                 // the minimizer of the quadratic model 1/2 d^T H d + g^T d (q holds H / 2 and gets g / 2)
@@ -274,7 +301,8 @@ namespace g3
                     // the model predicts (almost) no decrease: converged, or check with a new factorization (a pass
                     // that only refactorizes is not counted as an iteration)
                     if (fresh) {
-                        converged = true;
+                        converged = !damped;
+                        stuck = damped;
                         break;
                     }
                     factored = false;

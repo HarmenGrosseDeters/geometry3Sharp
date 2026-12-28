@@ -646,8 +646,12 @@ namespace g3
         public int NumFree { get { return numFree; } }
         public string Error { get { return chol.Error; } }
 
+        /// <summary> the largest |v| added to a diagonal entry since Clear() </summary>
+        public double MaxDiagonal { get; private set; }
+
         public void Clear()
         {
+            MaxDiagonal = 0;
             chol.Clear();
             cFree.Clear(); cFixed.Clear(); cVal.Clear();
         }
@@ -656,6 +660,7 @@ namespace g3
         public void Add(int i, int j, double v)
         {
             int fi = freeIndex[i], fj = freeIndex[j];
+            if (i == j) MaxDiagonal = Math.Max(MaxDiagonal, Math.Abs(v));
             if (fi >= 0 && fj >= 0)
                 chol.Add(fi, fj, v);
             else if (fi >= 0) {
