@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
@@ -76,6 +76,30 @@ namespace g3
                 list_heads.resize(new_size);
                 for (int k = cur_size; k < new_size; ++k)
                     list_heads[k] = Null;
+            }
+        }
+
+        internal void Reserve(int listCapacity, bool reserveBlocks = true)
+        {
+            if (listCapacity <= 0)
+                return;
+            list_heads.Reserve(listCapacity);
+            if (reserveBlocks) {
+                long blockNeed = (long)listCapacity * (BLOCKSIZE + 2);
+                if (blockNeed <= DVector<int>.MaxArrayLength)
+                    block_store.Reserve((int)blockNeed);
+            }
+        }
+
+        internal void EnsureCapacity(int listCapacity, bool reserveBlocks = true)
+        {
+            if (listCapacity <= 0)
+                return;
+            list_heads.EnsureCapacity(listCapacity);
+            if (reserveBlocks) {
+                long blockNeed = (long)listCapacity * (BLOCKSIZE + 2);
+                if (blockNeed <= DVector<int>.MaxArrayLength)
+                    block_store.EnsureCapacity((int)blockNeed);
             }
         }
 
@@ -537,12 +561,9 @@ namespace g3
             int[] heads = new int[count], blocks = new int[block[count] * (BLOCKSIZE + 2)], nodes = new int[2 * node[count]];
             int parts = (count + 4095) / 4096;
             ExactMeshEdgeGroups.ForBlocks(parts, [MethodImpl(JitHints.Optimize)] (int b) => FillLists(heads, blocks, nodes, block, node, begin, values, b * 4096, Math.Min(count, (b + 1) * 4096)));
-            list_heads.ResizeLikePushBack(count);
-            list_heads.SetFirst(heads, count);
-            block_store.ResizeLikePushBack(blocks.Length);
-            block_store.SetFirst(blocks, blocks.Length);
-            linked_store.ResizeLikePushBack(nodes.Length);
-            linked_store.SetFirst(nodes, nodes.Length);
+            list_heads.AdoptExact(heads);
+            block_store.AdoptExact(blocks);
+            linked_store.AdoptExact(nodes);
             allocated_count = block[count];
         }
 
