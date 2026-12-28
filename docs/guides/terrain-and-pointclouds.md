@@ -207,8 +207,8 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 
   Its result is reported if it is certified or better (fewer uncertified segments, or as many and a lower `MaxExcess`); otherwise, and if the budget does not allow its first pass, the first result stays (`CertifyBudgetExhausted` when the budget stopped the second run).
 
-  The 40 m ramps of slope 30 and 100 at 5 m (`benchmarks/TerrainSafetySlope`) are certified in 1.8 s (3 points, 7.6e6 relaxations) and 11.7 s (6 points, 1.0e8), against 12.8 s and 143 s on the refined terrain. The terrain is refined near the sources longest edge first: on the ramps of that benchmark 15 to 40 % fewer triangles than before, with a larger first percentile of their smallest angles.
-- **Failures:** `Error` names the cause of a failed `Compute()` (null after a success). A null terrain or a source vertex id that is not a vertex of the terrain is `InvalidInput`; a `SteinerPoints` whose certificate graph would exceed `MaxCertifySteps` nodes is `TooLarge` (it threw before, #1786).
+  The 40 m ramps of slope 30 and 100 at 5 m (`benchmarks/TerrainSafetySlope`) are certified in 1.8 s (3 points, 7.6e6 relaxations) and 11.7 s (6 points, 1.0e8), against 12.8 s and 143 s on the refined terrain. The terrain is refined near the sources longest edge first: on the ramps of that benchmark which keeps the triangles few and well shaped.
+- **Failures:** `Error` names the cause of a failed `Compute()` (null after a success). A null terrain or a source vertex id that is not a vertex of the terrain is `InvalidInput`; a `SteinerPoints` whose certificate graph would exceed `MaxCertifySteps` nodes is `TooLarge` (#1786).
 - **Units:** `Tolerance` (0.01) and `ExcessTolerance` (0.2) are absolute lengths in the terrain's units (1 cm and 20 cm for metres), not relative to `SafetyDistance`: set them for other units or scales. Or opt in with `TolerancesRelativeToSafetyDistance = true`: then they are `SafetyDistance / 500` and `SafetyDistance / 25` (the defaults at a `SafetyDistance` of 5), the two fields are not read, and the lines scale with the input (bit for bit at power-of-two scales). `UsedTolerance` and `UsedExcessTolerance` give the values of the last run.
 - **AlongSurface:** no distance guarantee. The heat method overestimates the distance, so the line can lie inside `SafetyDistance` (on a rough 1 m grid at 12 m: up to 0.61 m at 74 of 210 points).
 
@@ -226,14 +226,14 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 
 ### Refusals of the ground filter and the terrain offset
 
-- **`ClothSimulationFilter.Compute()`** returns `false` for no points, no finite point, a cloth larger than `MaxCells`, a cancel, or an invalid option: `ClothResolution` not finite and positive, `TimeStep` zero or not finite (it is used squared, so a negative step is the positive one), `ClassThreshold` not finite and non-negative, `SlopeStep` or `SlopeStepDown` NaN (before #1786 these gave `true` with a meaningless classification).
+- **`ClothSimulationFilter.Compute()`** returns `false` for no points, no finite point, a cloth larger than `MaxCells`, a cancel, or an invalid option: `ClothResolution` not finite and positive, `TimeStep` zero or not finite (it is used squared, so a negative step is the positive one), `ClassThreshold` not finite and non-negative, `SlopeStep` or `SlopeStepDown` NaN.
 
   A `false` leaves no output of an earlier run (`IsGround` and `ClothHeight` null, `ClothOrigin` zero, `Iterations` 0). `Error` says why (it names the invalid option); a null `Points` or `CancelF` is refused there too.
 - **Small time steps of the ground filter.** The cloth falls slower with a smaller `TimeStep`: below about 0.02 it needs more `MaxIterations`. When it reaches no point, `Compute()` returns `false` and `Error` names both options.
 - **Units of the ground filter.** The defaults of `ClothResolution` (1), `ClassThreshold` (0.5), `SlopeStep` (1.5) and `SlopeStepDown` (20) are absolute lengths in the units of the points, chosen for metres and an airborne cloud of about one point per square metre. For another unit or point spacing, scale all four with the cloud (for millimetres, multiply them by 1000).
 
   Or opt in with `LengthsInPointSpacings = true`: then the four are multiples of the point spacing estimated from the cloud (`PointSpacing`, as `PointCloudNormals.Spacing`: median 6th-neighbor distance / sqrt(6/pi)), so the defaults give a cloth at the spacing of the points and the classification scales with the cloud. A cloud of fewer than 7 different finite points is then refused.
-- **`TerrainOffset.Compute()`** also returns `false` for a null terrain and for a `|Distance|` below 2^-40 of the largest terrain coordinate (rounded down to a power of two): below it the stepping cannot advance (#1786). A small `Distance` under a high relief, eg 1e-5 under 3000 m, is computed (it returned `false` before). `TerrainOffset.Error` says why `Compute()` returned `false`.
+- **`TerrainOffset.Compute()`** also returns `false` for a null terrain and for a `|Distance|` below 2^-40 of the largest terrain coordinate (rounded down to a power of two): below it the stepping cannot advance (#1786). A small `Distance` under a high relief, eg 1e-5 under 3000 m, is computed. `TerrainOffset.Error` says why `Compute()` returned `false`.
 
 ---
 
