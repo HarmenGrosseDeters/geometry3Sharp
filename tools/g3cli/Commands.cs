@@ -278,14 +278,12 @@ namespace g3cli
                         .ToList();
                     if (ignoredRobust.Count > 0)
                         warnings.Add($"method 'auto' ignores robust-only options: {string.Join(", ", ignoredRobust)}");
-                    var repair = new MeshAutoRepair(new DMesh3(mesh));
+                    var repair = new MeshAutoRepair(new DMesh3(mesh)) { CheckSelfIntersections = false };   // (the result is checked below)
                     configure(repair);
                     // (false also where nothing is left, which the check below says)
                     if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
                         throw new CommandException(ResultCodes.OperationFailed, "MeshAutoRepair failed");
                     result = repair.Mesh;
-                    if (repair.ResultSelfIntersects == true)
-                        warnings.Add("the result of method 'auto' crosses itself: it removes no crossings, use method 'robust'");
                     // (additive: the walls of hollow spaces that stay hollow, those of them that may be solids turned wrong, and those that are filled because too little of the wall was left)
                     o["hollow_spaces_kept"] = repair.KeptHollowSpaces;
                     o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
@@ -429,7 +427,8 @@ namespace g3cli
                 // (a result that is not clean is said so even where the metrics skip the self-intersection count)
                 string notClean = selfInt ? ((JsonObject)o["mesh"])["not_clean_reason"]?.GetValue<string>() ?? "" : MeshRobustRepair.NotCleanReason(result, true);
                 if (notClean != "")
-                    warnings.Add("the repair result is not clean: " + notClean);
+                    warnings.Add("the repair result is not clean: " + notClean
+                        + (args.String("method") == "auto" && notClean.Contains("self-intersections") ? " (method 'auto' removes no crossings, use method 'robust')" : ""));
                 o["warnings"] = Warnings(warnings);
                 return o;
             };
