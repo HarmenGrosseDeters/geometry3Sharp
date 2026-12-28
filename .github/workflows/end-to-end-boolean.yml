@@ -170,7 +170,9 @@ jobs:
           E2E_POSES: ${{ inputs.poses }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
-        run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
+        run: |
+          [ -s cases.jsonl ] || { echo "the plan has no pairs"; exit 1; }
+          python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
       - name: Summary of the shard
         if: always() && inputs.trace_ids == '' && inputs.import_only != 'true'
         env:

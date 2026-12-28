@@ -49,6 +49,7 @@ def classes(k, g, s):
 
 def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
     known = [n for n in only if n < FRESH_FROM]
+    if source == "objaverse-all" and known and len(known) == len(only): pairs = max(known) + 1      # (only known pairs: the order up to the last of them)
     if source == "objaverse-all" and 0 < len(known) < len(only):      # (known pairs beside fresh ones, as a check of the run)
         plan(d, out + ".known", max(known) + 1, shard, shards, max_tris, source, known); plan(d, out, pairs, shard, shards, max_tris, source, [n for n in only if n >= FRESH_FROM])
         rows = open(out + ".known").read(); open(out, "a").write(rows); return
