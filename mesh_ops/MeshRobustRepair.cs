@@ -867,6 +867,7 @@ namespace gs
                 inputSolidOf = coreReference = null;
                 resultTree = null;
                 readCopy = readCopyOf = null;
+                gridPlaces = null;
             }
             // (a refused or failed Apply() that left the input in Mesh leaves it as given)
             if (reversed && ReferenceEquals(Mesh, given) && ok == false) {
@@ -1781,6 +1782,11 @@ namespace gs
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
+            GridLostLength = GridFilledLength = GridLostDepth = GridFilledDepth = double.NaN;
+            gridPlaces = null;
+            GridPlacesBefore = 0;
+            GridPlacesAfter = -1;
+            GridSecondReason = "";
             lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;

@@ -86,6 +86,7 @@ namespace gs
                 replacedStage = stageBefore;
             }
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ExactKeptOnLoss = filledOpenSpace = ResolvedOpenInput = false;
+            var places = new List<MeshRobustRepairGridPlaces>();
             double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
@@ -97,10 +98,13 @@ namespace gs
                 filledOpenSpace |= c.filledOpenSpace;
                 ResolvedOpenInput |= c.ResolvedOpenInput;
                 BodiesPutBack += c.BodiesPutBack;
+                if (c.UsedSolidify && c.gridPlaces != null)
+                    places.AddRange(c.gridPlaces);
                 if (c.WrapMissingVolumeShare > worstShare || double.IsNaN(worstShare))
                     worstShare = c.WrapMissingVolumeShare;
             }
             WrapMissingVolumeShare = worstShare;
+            gridPlaces = places.Count > 0 ? places : null;
             ResultReason = "";
             return true;
         }

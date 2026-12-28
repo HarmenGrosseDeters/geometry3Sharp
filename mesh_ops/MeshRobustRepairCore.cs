@@ -373,6 +373,13 @@ namespace gs
                     SolidifyReason = "self-intersections";
                 else
                     SolidifyReason = NotCleanReason(Solidify.Result, CheckSelfIntersections);
+                gridPlaces = null;
+                if (RefineLostPlaces && solidified && SolidifyReason == "") {
+                    bool looked = refine_lost_places(solidifyFrom, wrapOnSelfIntersections);
+                    end_phase("solidify.places");
+                    if (looked == false)
+                        return false;
+                }
             }
             // (#1882) a part of the input that the grid does not resolve (the grid is sized from the box of all triangles), replaced by a blob or a speck
             string guardSkipped = "no volume checks";
