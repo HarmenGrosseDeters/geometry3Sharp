@@ -169,7 +169,7 @@ namespace g3
         // edge length asked for, a collapse that turns every triangle little can still fold one over its neighbours. (PreventSelfIntersections looks at the whole mesh.)
         // It only happens where the surface already folds back near the edge (on five web models all of 20 refused collapses had two triangles more than 160
         // degrees apart at a vertex they touch, and 99 % of the collapses have none), so the neighbours are read there only
-        bool collapse_folds_over_neighbours(int v, int other, ref Vector3d p)
+        internal bool collapse_folds_over_neighbours(int v, int other, ref Vector3d p)
         {
             bool folded = folds_back(other);
             if (folded == false) {
@@ -198,7 +198,7 @@ namespace g3
         }
 
         // the same for the flip of edge ab, of triangles t0 and t1, to cd
-        bool flip_folds_over_neighbours(int a, int b, int c, int d, int t0, int t1)
+        internal bool flip_folds_over_neighbours(int a, int b, int c, int d, int t0, int t1)
         {
             if ((folds_back(a) || folds_back(b) || folds_back(c) || folds_back(d)) == false)
                 return false;
@@ -238,7 +238,7 @@ namespace g3
 
         // a triangle of vid is turned by more than about 72 degrees from another one. Kept for a sweep over the edges, and found again where a vertex got other
         // triangles; the vertices around it have turned a little only
-        bool folds_back(int vid)
+        internal bool folds_back(int vid)
         {
             if (vid >= foldsBack.Length)
                 return all_face_one_way(mesh, vid) == false;
