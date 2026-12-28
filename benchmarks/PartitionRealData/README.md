@@ -3,7 +3,7 @@
 `ExactMeshPartition` on scenes of several real solids that share space ([#3982](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3982)): how often is every region given to the right material, with each wall there once?
 Nothing of the data is committed; the models are fetched at run time into a directory outside the repository, and the rows hold ids, sizes, counts, verdicts, relative deviations and times only.
 
-**Scenes.** Random Thingi10K files as they are in the file, five kinds in turn. Each scene runs with `ExactOccupancyMask` and with one of the three other rules.
+**Scenes.** Random files as they are, five kinds in turn. They come from Thingi10K, or with `--source web` from a committed random list of web models (Objaverse, CC BY and CC0 only, whole glb files). Most web models are no solids, so a web scene draws up to 20 files and takes the first ones that are. `--source cad` takes one STL file of each family of parts in the FreeCAD parts library (CC BY 3.0, fixed commit) and makes no `parts` scenes; the same file under two names is taken once. A file is left out when a note in its folder or one above names another licence, or when its FreeCAD model does (`All rights reserved` too, which is the default of the program); the job log gives the numbers. Each scene runs with `ExactOccupancyMask` and with one of the three other rules.
 
 | Kind | How it is built |
 |---|---|
@@ -33,7 +33,7 @@ A scene is usable when every input is closed, consistently oriented and has a po
 dotnet build benchmarks/PartitionRealData/PartitionRealData.csproj -c Release
 dotnet benchmarks/PartitionRealData/bin/Release/net10.0/PartitionRealData.dll canary      # exit 1 on a miss
 S=benchmarks/PartitionRealData/partition.py
-python3 $S plan ~/partition-data cases.jsonl --count 5
+python3 $S plan ~/partition-data cases.jsonl --count 5              # or --source web, --source cad
 python3 $S fetch ~/partition-data cases.jsonl
 python3 $S run cases.jsonl ~/partition-data rows.jsonl --plant
 python3 $S summary rows.jsonl                                       # or a job log with "row| " lines
