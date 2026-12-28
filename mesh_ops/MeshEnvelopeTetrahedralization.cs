@@ -41,7 +41,8 @@ namespace gs
         /// the run ends with WorkLimitReached after so much work in one try, counted in tets looked at and not in seconds, so the answer is the same on every machine: this, and MaxWorkPerTriangle for every triangle of the
         /// input. 0 or less: no limit. The defaults are at least five times what each of 270 real models needed
         /// </summary>
-        public long MaxWork = 1500000000, MaxWorkPerTriangle = 20000;
+        public long MaxWork = 1500000000;
+        internal long MaxWorkPerTriangle = 20000;
         /// <summary> threads of the parallel steps: 0 = all cores, 1 = one thread; the result is the same bit for bit </summary>
         public int MaxThreads = 0;
 

@@ -101,7 +101,7 @@ namespace gs
         /// of the diameter. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
         /// shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
-        public double VolumeGuard = 0.03;
+        internal double VolumeGuard = 0.03;
 
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true

@@ -153,7 +153,7 @@ namespace gs
         /// IoU with the input as given; ResultVolumeIoU stays the one with the reading, so a low value there marks such a result. false: only the
         /// reading counts. Without effect with RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool AcceptInputAsGiven = true;
+        internal bool AcceptInputAsGiven = true;
         /// <summary>
         /// Off by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
         /// follows loses walls thinner than its cells. With true the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
@@ -189,7 +189,7 @@ namespace gs
         /// result is taken if it passes the same checks and lacks at most half as much. Every other result stays bit for bit, and costs no time. false: the marked result stays. ResolvedOpenInput says that it was taken. Without
         /// effect with ResolveOpenInputs, which includes it, without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool ResolveLostParts = true;
+        internal bool ResolveLostParts = true;
         /// <summary> the result is the exact resolve of ResolveOpenInputs or ResolveLostParts; for a union of clusters: that of one of them is </summary>
         public bool ResolvedOpenInput { get; private set; }
         /// <summary>
@@ -226,7 +226,8 @@ namespace gs
         /// RoundingUlpFactor, RoundingAbsoluteTolerance) and to the repair after SeparateTouchingVertices
         /// (MeshRoundingRepair.MaxDisplacement, UlpFactor, AbsoluteTolerance); see MeshRoundingRepair
         /// </summary>
-        public double RoundingMaxDisplacement = 1e-5, RoundingUlpFactor = 256, RoundingAbsoluteTolerance = 0;
+        public double RoundingMaxDisplacement = 1e-5, RoundingAbsoluteTolerance = 0;
+        internal double RoundingUlpFactor = 256;
         /// <summary>
         /// SafeRounding's effort budget, passed to the exact resolve (ExactMeshBoolean.RoundingMaxPairTests) and to the
         /// repair after SeparateTouchingVertices (MeshRoundingRepair.MaxPairTests). Default 5M; both grow it with the initial
@@ -234,9 +235,9 @@ namespace gs
         /// </summary>
         public long RoundingMaxPairTests = 5000000;
         /// <summary> SafeRounding's growth of the budget with the defects (MeshRoundingRepair.PairTestsDefectScale), passed to the exact resolve and to the repair after SeparateTouchingVertices </summary>
-        public double RoundingPairTestsDefectScale = 20000;
+        internal double RoundingPairTestsDefectScale = 20000;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
-        public double RoundingPairTestsMaxGrowth = 4;
+        internal double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
         /// ExactMeshBoolean.StrictRounding for the exact resolve (and the relative bound only for the repair after
         /// SeparateTouchingVertices): a resolve whose rounding is not clean within the relative bound fails
@@ -252,7 +253,7 @@ namespace gs
         /// </summary>
         public MeshRoundingRepair ExactResolveRounding, SeparatedRounding;
         /// <summary> rounding the new vertices to double can create tiny self-intersections: resolve again, up to this often </summary>
-        public int ExactResolveRounds = 4;
+        internal int ExactResolveRounds = 4;
         /// <summary>
         /// the exact resolve is not tried for meshes with more self-intersecting triangle pairs than this (its time
         /// grows with them; a heavily overlapping mesh is solidified instead); 0 = no limit
@@ -303,9 +304,9 @@ namespace gs
         /// input at the offset it reports (UsedOffset). 0 turns it off; an input of this many triangles or more is wrapped as before, and so is one with far parts (the wrap is judged against the largest component then: WrapTooCoarse).
         /// A coarser wrap than before for such an input: alpha up to a quarter of its edge length, a small feature next to larger ones can be wrapped over.
         /// </summary>
-        public int SmallInputWrapTriangles = 64;
+        internal int SmallInputWrapTriangles = 64;
         /// <summary> the divisor of the median edge length for the alpha of a small input (see <see cref="SmallInputWrapTriangles"/>) </summary>
-        public double SmallInputWrapEdgeDivisor = 4;
+        internal double SmallInputWrapEdgeDivisor = 4;
         /// <summary>
         /// alpha wrap fallback: the raw-size budget of the wrap (MeshAlphaWrap.MaxEstimatedTriangles; 0 = off, the default): above this
         /// estimated size the wrap's alpha and offset are coarsened before the refinement, and AlphaWrapCoarsening reports the factor.
@@ -2565,7 +2566,7 @@ namespace gs
         internal double WrapFillLoopAlphas = RobustRepairWrapHoleFill.MaxLoopAlphas;
 
         /// <summary> how far SeparateTouchingVertices moves a vertex, relative to the distance to the centroid of its neighbours </summary>
-        public double SeparateFraction = 1e-4;
+        internal double SeparateFraction = 1e-4;
 
         static readonly KeyValuePair<Defects, string>[] defect_reasons = {
             new KeyValuePair<Defects, string>(Defects.Empty, "empty"),

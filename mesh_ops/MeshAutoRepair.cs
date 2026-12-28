@@ -195,7 +195,7 @@ namespace gs
         /// all triangles, if finite and positive; NaN (default): all triangles. For meshes with parts far apart compared to
         /// their size (MeshRobustRepair passes the diagonal of the largest component)
         /// </summary>
-        public double CleanupReferenceDiagonal = double.NaN;
+        internal double CleanupReferenceDiagonal = double.NaN;
         // PostRepairCleanup: MeshPostRepairCleanup.DisplacementDiagonal
         internal double CleanupDisplacementDiagonal = double.NaN;
 

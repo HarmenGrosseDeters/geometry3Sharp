@@ -64,7 +64,7 @@ namespace gs
         /// </summary>
         public bool RefuseOpenSurfaces = false;
         /// <summary> RefuseOpenSurfaces: an input that is not closed is refused below this SurfaceInputSolidShare; above 0 and at most 1. A higher value refuses more, eg a box without its lid </summary>
-        public double MinSolidShare = SurfaceInputMaxSolidShare;
+        internal double MinSolidShare = SurfaceInputMaxSolidShare;
         /// <summary> ResultReason (RefuseOpenSurfaces): the file is mostly surfaces without thickness, and was not repaired </summary>
         public const string OpenSurfaceInput = "the file is mostly surfaces without thickness";
         /// <summary> ResultReason (RefuseOpenSurfaces): the result lacks open surfaces of the file, or holds them as thin plates </summary>

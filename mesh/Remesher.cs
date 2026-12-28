@@ -96,7 +96,7 @@ namespace g3 {
         /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
         /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does.
         /// </summary>
-        public double MinTriangleAreaRelative = 0;
+        internal double MinTriangleAreaRelative = 0;
 
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;
@@ -174,7 +174,7 @@ namespace g3 {
         /// a subclass that collapses edges itself (an override of ProcessEdge calling DMesh3.CollapseEdge) is not tracked, so
         /// its reused ids still vote with their old sign. Default true (false in EdgeLoopRemesher).
         /// </summary>
-        public bool RejectInvertingPasses = true;
+        internal bool RejectInvertingPasses = true;
 
         /// <summary>
         /// status: the number of passes rolled back by RejectInvertingPasses so far and not repeated without the parts that turned (InvertingPartsHeld). With GuardedRemesh also those undone because a self-intersection was

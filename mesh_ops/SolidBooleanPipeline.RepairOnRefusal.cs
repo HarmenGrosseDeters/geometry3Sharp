@@ -37,13 +37,13 @@ namespace gs
         /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this is taken as a cutting surface and never closed.
         /// The default lies below an open half sphere (0.5), a U-shaped sheet and a flat one (1); six open web models that are meant as solids have 0.27 to 0.42 (#1786). 1 or more: never refused
         /// </summary>
-        public double RepairOnRefusalMaxOpenShare = 0.45;
+        internal double RepairOnRefusalMaxOpenShare = 0.45;
 
         /// <summary>
         /// RepairOnRefusal: a result with the repaired copy of an input whose OpenShare is above this is marked (Report.RepairVolumeNotConfirmed): nobody can know the missing part, and
         /// VolumeIoU does not show it. An open tool of a Difference above this (and not above RepairOnRefusalMaxOpenShare) is tried as a cutting surface first. The default lies above a box without one of its six faces (0.2)
         /// </summary>
-        public double RepairOnRefusalMarkOpenShare = 0.25;
+        internal double RepairOnRefusalMarkOpenShare = 0.25;
 
         /// <summary>
         /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where the result differs from the operation on the inputs as given by more than this share of the solid that the
@@ -51,13 +51,13 @@ namespace gs
         /// a result that is clearly wrong by more than this is refused with OpenInput (where MeshRobustRepair, which makes a new surface, gave the only closed copy, only if a part is missing too).
         /// The other mark is RepairOnRefusalMarkOpenShare
         /// </summary>
-        public double RepairOnRefusalMaxResultError = 0.01;
+        internal double RepairOnRefusalMaxResultError = 0.01;
 
         /// <summary>
         /// RepairOnRefusal with a cutting surface among the inputs, where there is no solid to compare the result with: Report.RepairVolumeNotConfirmed is set where a repaired copy shares
         /// less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU). The default is that of MeshRobustRepair.MinVolumeIoU
         /// </summary>
-        public double RepairOnRefusalMinVolumeIoU = 0.99;
+        internal double RepairOnRefusalMinVolumeIoU = 0.99;
 
         /// <summary>
         /// RepairOnRefusal: keeps the repaired copies for further runs with the same input meshes, so that a Union, an Intersection and a Difference of the same two inputs repair each of them once
@@ -620,7 +620,7 @@ namespace gs
                     double open = OpenShare(given[i]);
                     if (open > RepairOnRefusalMaxOpenShare) {
                         kept += "; input " + i + " is a tool of the Difference and looks like a cutting surface, not like a solid with holes (caps over its boundary would have "
-                            + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, RepairOnRefusalMaxOpenShare is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): it is not repaired";
+                            + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, the limit is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): it is not repaired";
                         continue;
                     }
                     if (open > RepairOnRefusalMarkOpenShare) {

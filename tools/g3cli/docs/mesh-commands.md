@@ -291,7 +291,7 @@ g3cli tetmesh part.stl part.msh --max-volume-error 0.02       # finer wraps unti
 
 | Size-control flag (all off by default) | Library property | Notes |
 |---|---|---|
-| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `MinSizeFactor * alpha`. |
+| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `0.25 * alpha`. |
 | `--target-tet-count <n>` | `TargetTetCount` | `0..10000000`; volume-based `h` / `alpha` estimate with at most one retry outside `[0.5x, 2x]`. |
 | `--boundary-follows-size` | `BoundaryFollowsSize` | Re-wraps boundary to follow `--target-edge-length` or `--curvature-sizing-factor` (~2–4× time on small/curvature meshes). |
 
