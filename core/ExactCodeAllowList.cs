@@ -56,6 +56,9 @@ using System.Diagnostics.CodeAnalysis;
 [assembly: SuppressMessage("Reliability", "G3E0002", Scope = "member", Target = "~M:g3.TriangleBoxTree.sort_codes_parallel(System.Int64[],System.Int32)", Justification = "reviewed: integer keys; runs of fixed ranges sorted apart, merged pairwise into disjoint ranges by (code, box index), a total order, so the result does not depend on the schedule")]
 [assembly: SuppressMessage("Reliability", "G3E0002", Scope = "member", Target = "~M:g3.TriangleBoxTree.build_parallel(System.Int32)", Justification = "reviewed: subtrees of fixed ranges into their own node arrays, renumbered serially in the order of the serial build; boxes are min / max (exact), no floating-point reduction")]
 
+// CloseLayerPairs: the corners, boxes and axes of the triangles and of the leaves, each into its own slots
+[assembly: SuppressMessage("Reliability", "G3E0002", Scope = "member", Target = "~M:g3.CloseLayerPairs.#ctor(g3.TriangleBoxTree,System.Collections.Generic.IList{g3.AxisAlignedBox3d},g3.OutlierBoxPartition.GetTriangleDelegate)", Justification = "reviewed (#4050): two loops over fixed blocks, one per triangle and one per leaf, each writes only the slots of its own triangle or leaf; the sum of the normals of a leaf is made within one iteration, in the order of the leaf; the boxes of the inner nodes are joined serially")]
+
 // ExactMeshEdgeGroups (the assembly's and the classification's edge groups): every parallel loop goes through ForBlocks, which runs
 // fixed blocks of an index range, each block written by one task only (its own slots of an output array, or its own entries of a
 // per-block array). The callers listed here are the members that pass a body: GroupEdges (keys and items per triangle), the
