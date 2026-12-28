@@ -459,7 +459,7 @@ The Steiner points of the wrap are computed in doubles, so a model at map coordi
 
 - **Other translations are not promised to give the same wrap:** after any other move the centred coordinates differ, and so can the refinement's choices. The volume then differs by up to about 1e-4 of itself and the triangle count by about 1 % (#3684); each wrap still has the guarantees above.
 - **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
-- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (eg no contact with the input) hold for the centred frame and up to that rounding in the world frame. `SnapToInput` runs after the move back, so its checks and the `SnapReport` bound hold for `Result` as returned.
+- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (eg no contact with the input) hold for the centred frame and up to that rounding in the world frame. `SnapToInput` and `FitToInput` run after the move back, so their checks and the `SnapReport` bound hold for `Result` as returned.
 - **`ExtractTetMesh`:** moves its vertices back by rounding too; if that flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates), or if a coordinate of the tet is outside the exact predicate's range (magnitude 0 or 2^-100 to 2^100, eg a model near 2^110), it returns `null`. Set `CenterInput = false` for such a model. `MeshTetrahedralization` keeps `CenterInput = false`.
 
 ### Triangle Count & Budget on Open Surfaces
@@ -484,6 +484,21 @@ Because a standard alpha wrap sits at `Offset` outside the input, setting `SnapT
 - **Replacement guarantee (`SnapReport.HausdorffLower` / `HausdorffUpper`):** Computes a certified two-sided Hausdorff interval (`MeshHausdorffDistance`, `CertifiedUpper`) to `HausdorffTolerance = 0.1 * UsedOffset`, capping subdivisions at `min(64 * T, 2^19)` to bound runtime (median `0.5 s`, max `8.7 s` on 191k triangles). When the cap stops refinement, `HausdorffConverged` is `false` and `HausdorffUpper` remains a looser certified upper bound (up to `double.MaxValue`).
 - **Inputs & lifecycle:** Points-only inputs have no triangles to snap onto (unchanged, `NaN` Hausdorff). `ExtractTetMesh()` returns the pre-snap wrap tetrahedra. Runs only on `Success`; `CancelF` returns `Cancelled` with no result.
 - **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs) (`WrapAndSnap`).
+
+### Follow the input closely (`FitToInput`, opt-in)
+
+A wrap lies `Offset` outside the input and rounds off inner corners by up to about `Alpha`. With `FitToInput = true` (default `false`; off is bit-identical) every vertex moves onto the input as with `SnapToInput`, and then the surface is refined where its triangles still lie away from the input: edges are split and flipped and vertices inserted, so inner corners and curves are followed instead of cut across.
+
+- **When to use it:** when you want the shape of the model rather than a shell around it, eg its volume, a simulation mesh or a clean replacement for a defective file.
+- **When not:** when the wrap must enclose the input (clearances, a mould, an envelope). As with `SnapToInput` the input is no longer strictly inside, and the wrap's angle and distance guarantees do not hold.
+- **What it does not do:** open what the wrap closed. A gap narrower than about `2 * Alpha` and a hollow not reached from outside stay closed; use a smaller `Alpha` for those.
+- **Validity:** each step must lower the measured distance to the input and pass the checks of the snap (not degenerate, no fold, exact intersection test). The result stays closed, 2-manifold, consistently oriented and free of self-intersections, with the wrap's parts and handles, and is the same for every `MaxThreads`.
+- **Input points:** `Points` given beside the triangles are not followed and could end up outside the fitted surface. The comparison below counts their distances, so the plain wrap is returned in such a case.
+- **Never worse:** the result is compared with the plain wrap in both directions. If its mean distance is larger, or its largest distance is larger by more than one `Offset`, the plain wrap is returned and `FitReport.KeptPlainWrap` is set. `FitReport` has the distances before and after; they are measured at samples and are no bounds. Set `SnapToInput` as well for the certified interval of `SnapReport`, which then describes the final result.
+- **`FitTolerance`:** the surface is refined where it is farther than this from the input (default half of `UsedOffset`). Smaller follows curves more closely, with more triangles and time. `FitReport.LimitReached` says that the refinement stopped at its limit (5 times the wrap's triangles, 20 rounds).
+- **Triangle quality:** a few very thin triangles appear along sharp edges; remesh afterwards if that matters.
+- **Inputs & lifecycle:** as for `SnapToInput`: points-only inputs are unchanged (`FitReport` is `null`), `ExtractTetMesh()` returns the tetrahedra of the plain wrap, and it runs only on `Success`.
+- **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs) (`WrapAndFit`).
 
 ## `PassageWrap` (Clearance-Certified Wrapping)
 
