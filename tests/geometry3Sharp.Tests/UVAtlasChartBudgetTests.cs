@@ -158,6 +158,24 @@ namespace geometry3Sharp.Tests
             Assert.True(share > 0.5, $"{share} of the surface over the limits");
         }
 
+        // a result over the limits says whether the chart limit stopped it (#4205), and only then
+        [Fact]
+        public void Error_NamesTheChartLimit_OnlyWhereItIsReached()
+        {
+            UVAtlasGenerator atlas = Run(Bellows(8, 48, 10, 0.6, 0.004, 2), 6);
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, atlas.Status);
+            Assert.Contains("MaxCharts = 6 is reached", atlas.Error);
+            var single = new UVAtlasGenerator(new Sphere3Generator_NormalizedCube { EdgeVertices = 8 }.Generate().MakeDMesh()) { Method = UVAtlasGenerator.Methods.SingleChart };
+            single.Compute();
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, single.Status);
+            Assert.DoesNotContain("MaxCharts", single.Error);
+            // one chart per part whatever the limit: no advice where the parts reach it
+            single.MaxCharts = 1;
+            single.Compute();
+            Assert.Equal(1, single.ChartCount);
+            Assert.DoesNotContain("MaxCharts", single.Error);
+        }
+
         // needs more than 128 charts, the former default limit
         [Fact]
         public void DefaultLimit_AllowsMoreThan128Charts()
