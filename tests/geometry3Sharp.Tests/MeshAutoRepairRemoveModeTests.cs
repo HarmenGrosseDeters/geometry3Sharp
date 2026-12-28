@@ -348,7 +348,8 @@ namespace geometry3Sharp.Tests
                 return m;
             });
             foreach (DMesh3 m in mixed.Concat(new[] { given, Loose(All(Rev(sheet), sheet)) }).ToArray()) {
-                new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior }.Apply();
+                // (without the cleanup: it removes a two-sided piece that is joined to nothing else)
+                new MeshAutoRepair(m) { RemoveMode = MeshAutoRepair.RemoveModes.Interior, PostRepairCleanup = false }.Apply();
                 // (one triangle each way at every place)
                 Assert.Equal(given.TriangleCount, m.TriangleCount);
                 foreach (IGrouping<Vector3d, int> place in m.TriangleIndices().GroupBy(t => new Vector3d(Math.Round(m.GetTriCentroid(t).x, 9), Math.Round(m.GetTriCentroid(t).y, 9), Math.Round(m.GetTriCentroid(t).z, 9))))

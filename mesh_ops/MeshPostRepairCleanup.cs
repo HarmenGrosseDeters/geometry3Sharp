@@ -121,6 +121,9 @@ namespace gs
         {
             double diag = (ReferenceDiagonal > 0 && ReferenceDiagonal < double.PositiveInfinity) ? ReferenceDiagonal
                 : Math.Max(MeshRepairMetrics.TriangleBounds(Mesh).DiagonalLength, MathUtil.Epsilon);
+            // (with a corner at infinity every triangle would be degenerate and every collapse short enough: the whole mesh went)
+            if (diag < double.PositiveInfinity == false)
+                diag = Math.Max(finite_diagonal(), MathUtil.Epsilon);
             areaEps = DegenerateAreaFactor * diag * diag;
             foldCos = Math.Cos(FoldAngleDeg * MathUtil.Deg2Rad);
             creaseCos = Math.Cos(CreaseAngleDeg * MathUtil.Deg2Rad);
@@ -158,6 +161,21 @@ namespace gs
             if (DisconnectedBowties > 0)
                 new MeshEditor(Mesh).DisconnectAllBowties();
             FlippedComponents = fix_inverted_components(Mesh, InvertedCache);
+        }
+
+        // the diagonal of the bounds of the corners that are finite
+        double finite_diagonal()
+        {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d v = Mesh.GetVertex(tv[j]);
+                    if (v.IsFinite)
+                        box.Contain(v);
+                }
+            }
+            return box.DiagonalLength;
         }
 
         double areaEps, foldCos, creaseCos, refDiag;

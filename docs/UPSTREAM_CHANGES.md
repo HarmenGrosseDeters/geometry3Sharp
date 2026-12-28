@@ -208,6 +208,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `MeshAutoRepair` cleanup and check (#3423) | No cleanup pass, no report of self-intersections | `PostRepairCleanup` and `CheckSelfIntersections` are on by default: degenerate triangles, folds and duplicates are removed, and `ResultSelfIntersects` is set. `PostRepairCleanup = false` gives the earlier result |
 | `MeshAutoRepair` tolerances | Absolute `RepairTolerance = 1e-6`, `MinEdgeLengthTol = 1e-4` broke across scales and UTM | Default `ToleranceMode = Relative` (`1e-8` / `1e-6` of diagonal, clamped to median edge / 100 and ≥ 16 ULPs); non-default values stay absolute; inspect `Effective*` properties |
 | `MeshAutoRepair` erosion, collapses & null guard | Erosion could empty small open meshes; short-edge collapses could invert incident triangles; `null` mesh threw `NullReferenceException` | Erosion restores the pre-erosion mesh if it empties the mesh; short-edge collapses guard against triangle inversion; `null` mesh throws `ArgumentNullException` |
 | `MeshAutoRepair.Apply()` that removes every triangle (eg separate triangles only) | Returned true with an empty mesh | Returns false; the mesh is empty as before |

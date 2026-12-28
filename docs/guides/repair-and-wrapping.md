@@ -8,7 +8,7 @@ This guide helps you choose between topology-preserving repair (`MeshAutoRepair`
 
 ```text
 Need to preserve original triangles?
-├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair (PostRepairCleanup = true)
+├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair
 │   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / LiepaHoleFill / BiharmonicHoleFill / AutoHoleFill
 └─ Need a guaranteed closed, manifold, self-intersection-free solid?
     ├─ From any mesh (prefer exact/minimal change, fall back only if needed) ──► MeshRobustRepair
@@ -19,7 +19,7 @@ Need to preserve original triangles?
 
 | Scenario | Recommended class | Output characteristics |
 |---|---|---|
-| Small holes, cracks, duplicate vertices, degenerate triangles | `gs.MeshAutoRepair` + `gs.MeshPostRepairCleanup` | Preserves input triangles where possible; not guaranteed closed |
+| Small holes, cracks, duplicate vertices, degenerate triangles | `gs.MeshAutoRepair` | Preserves input triangles where possible; not guaranteed closed |
 | Guaranteed clean solid from arbitrary mesh input | `gs.MeshRobustRepair` | Clean closed manifold solid via progressive fallback ladder |
 | Fill specific boundary holes | `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.BiharmonicHoleFill`, `gs.AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller` | In-place hole caps; choose flat/sharp vs. smooth vs. topological |
 | Rebuild soup / overlapping shells as closed solid | `gs.MeshWindingNumberSolidify` | Remeshed closed surface; features below grid cell size are lost |
@@ -33,11 +33,13 @@ Need to preserve original triangles?
 - **Namespace & classes:** `gs.MeshAutoRepair`, `gs.MeshPostRepairCleanup`
 - **Input / mutability:** Operates on the mesh and produces a compacted mesh in `repair.Mesh` (pass `new DMesh3(mesh)` to keep the original intact; always read `repair.Mesh`).
 - **Tolerances:** Defaults to relative mode (`ToleranceMode = Relative`) based on the bounding-box diagonal so results scale across units and UTM coordinates.
-- **What it repairs:** Welds coincident cracks, removes duplicate triangles, resolves bowties, fills holes, and with `PostRepairCleanup = true` removes remaining degenerate triangles, folds, and inside-out components.
+- **What it repairs:** Welds coincident cracks, removes duplicate triangles, resolves bowties, fills holes, and removes remaining degenerate triangles, folds, and inside-out components (`PostRepairCleanup`, on by default).
 - **Needle collapse & degenerate-flip rules:** Collapses interior needles (`MaxAspectRatio > 1000`) onto a corner/crease vertex (`CreaseAngleDeg`) or the endpoint that preserves volume best, skipping moves exceeding `MaxCollapseDisplacement * diagonal` (default `1e-4`). An edge with one boundary vertex keeps that vertex; a boundary edge collapses to its midpoint. Degenerate-triangle flips (`#2889`) also require the new diagonal's midpoint to stay within `MaxCollapseDisplacement * diagonal` of the old triangle pair (coplanar flips have distance 0 and stay allowed).
+- **Two-sided pieces:** the cleanup removes a pair of the same triangle facing both ways that is joined to nothing else (it encloses nothing), also where it is a corner of a sheet stored with both sides. `PostRepairCleanup = false` keeps it.
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. A `ReferenceDiagonal` that is not finite and positive is ignored: the diagonal of the mesh's bounds is used.
-- **`true` means that the repair ran, not that the result is right:** the result can still be open (`Mesh.IsClosed()`), cross itself, or lack parts of the input. Two reports say so, both off by default and without effect on the result: `CheckSelfIntersections = true` sets `ResultSelfIntersects`, mostly for 5 to 20 % of the repair's time. `ResultVolumeSamples = 100000` sets `ResultVolumeMissing`, `ResultVolumeExtra` and `MeasuredVolumeIoU`, usually more time than the repair itself; for a file that joins triangles of different bodies a good result can show a difference there. Use `MeshRobustRepair` where the result has to be clean.
+- **`true` means that the repair ran, not that the result is right:** the result can still be open (`Mesh.IsClosed()`), cross itself, or lack parts of the input. Two reports say so, without effect on the result. `ResultSelfIntersects` (`CheckSelfIntersections`, on by default, mostly 5 to 20 % of the repair's time) is true for a result that crosses itself, also where the input already did. `ResultVolumeSamples = 100000` (off by default) sets `ResultVolumeMissing`, `ResultVolumeExtra` and `MeasuredVolumeIoU`, usually more time than the repair itself; for a file that joins triangles of different bodies a good result can show a difference there. Use `MeshRobustRepair` where the result has to be clean.
+- **How far to rely on it (usable with stated limits):** on 100 broken Thingi10K models of up to 30,000 triangles, picked towards hard defects, 61 results were right and 39 wrong: 22 keep zero-area triangles, 14 gain self-intersections, 3 have the wrong topology or shape. `ResultSelfIntersects` was true on 38 of the 39 wrong results and on 11 of the 61 right ones. These are not rates for an average broken file. `MeshRobustRepair` got 94 of the same files right and refused 3.
 - **Hollow spaces:** the wall of a hollow space stays a wall (`KeepHollowSpaces`, on by default): a part that runs against the solid around it in the mesh as given runs against it in the result too. `KeptHollowSpaces` counts them. `false` turns every part outward, so that a boolean counts the space as filled.
 - **Doubtful and unclear hollow spaces:** a small solid inside another one that is only turned wrong in the file has the same triangles as the wall of a hollow space. Where parts that lie in no other part run both ways, the directions of the file are not reliable, and `DoubtfulHollowSpaces` counts all kept walls. Else it counts those that reach out of the solid around them: a hole modelled as a part of its own, or a solid turned wrong that sticks out. If such a solid lies wholly inside, nothing in the file tells it from a hollow space: check a file with `KeptHollowSpaces > 0` if its directions are in doubt.
 - **Hollow spaces that are filled:** where the repair kept half of a wall or less, it stays outward: the space is filled, and `UnclearHollowSpaces` counts it.
@@ -49,9 +51,10 @@ Need to preserve original triangles?
 using g3;
 using gs;
 
-var repair = new MeshAutoRepair(new DMesh3(mesh)) { PostRepairCleanup = true };
+var repair = new MeshAutoRepair(new DMesh3(mesh));
 repair.Apply();
 DMesh3 repaired = repair.Mesh;
+bool crosses = repair.ResultSelfIntersects == true;   // then use MeshRobustRepair
 ```
 
 ---
