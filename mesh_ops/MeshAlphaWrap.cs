@@ -894,20 +894,16 @@ namespace gs
                 return true;    // (points only: no triangles to follow)
             phaseTimer.Restart();
             DMesh3 fitted = new DMesh3(Result, true);
-            // (a cancel seen once stays seen: CancelF need not latch, and a run that stopped on it must not read as Success)
-            bool cancelSeen = false;
-            Func<bool> cancel = () => cancelSeen || (cancelSeen = cancelled());
             var inputTree = new DMeshAABBTree3(Mesh, true);
-            var pass = new AlphaWrapSnapPass(fitted, Mesh) { CancelF = cancel, MaxThreads = MaxThreads, Team = team, Reach = 1.1 * UsedOffset, InputTree = inputTree };
+            var pass = new AlphaWrapSnapPass(fitted, Mesh) { CancelF = cancelled, MaxThreads = MaxThreads, Team = team, Reach = 1.1 * UsedOffset, InputTree = inputTree };
             ConfigureSnap?.Invoke(pass);
-            bool done = pass.Compute() && !cancelSeen;
+            bool done = pass.Compute();
             if (done) {
                 end_phase("snap");
-                done = fit_to_input(ref fitted, inputTree, cancel) && !cancelSeen;
+                done = fit_to_input(ref fitted, inputTree, cancelled);
             }
             if (!done) {
                 Result = null;
-                FitReport = null;
                 Status = WrapStatus.Cancelled;
                 return false;
             }

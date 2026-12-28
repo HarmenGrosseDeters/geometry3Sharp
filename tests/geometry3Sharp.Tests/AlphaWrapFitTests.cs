@@ -551,20 +551,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Cancel_AfterTheSnap_EvenIfCancelFReturnsTrueOnlyOnce()
+        public void Cancel_AtAnyQuestion_EvenIfCancelFReturnsTrueOnlyOnce()
         {
-            // CancelF true on one call only, the first after the snap pass (in the fit): the cancel is seen and kept
-            bool fired = false;
-            var w = new MeshAlphaWrap(LShape()) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true };
-            w.CancelF = () => {
-                if (!fired && w.PhaseMilliseconds.ContainsKey("snap")) { fired = true; return true; }
-                return false;
-            };
-            Assert.False(w.Compute());
-            Assert.True(fired);
-            Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
-            Assert.Null(w.Result);
-            Assert.Null(w.FitReport);
+            // CancelF true on the n-th call after the wrap only: whatever step asks, the cancel is kept
+            int calls = 0, at = int.MaxValue;
+            bool following = false;
+            var w = new MeshAlphaWrap(LShape()) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1 };
+            w.ConfigureSnap = p => following = true;
+            w.CancelF = () => following && System.Threading.Interlocked.Increment(ref calls) == at;
+            Assert.True(w.Compute());
+            int all = calls;
+            Assert.True(all > 10, "questions " + all);
+            for (at = 1; at <= all; at += Math.Max(1, all / 60)) {
+                calls = 0; following = false;
+                Assert.False(w.Compute(), "question " + at + " of " + all);
+                Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
+                Assert.Null(w.Result);
+                Assert.Null(w.FitReport);
+            }
         }
 
         [Fact]
