@@ -90,7 +90,7 @@ jobs:
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      max-parallel: 8   # (one run must not take the whole runner pool)
+      max-parallel: 1   # (while merge builds run, all measurements together use 4 jobs)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
