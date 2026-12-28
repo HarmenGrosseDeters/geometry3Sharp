@@ -392,6 +392,16 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 
 ---
 
+## Core `PbrMaterial` and opt-in glTF material I/O (`io/PbrMaterial.cs`, `io/GLTFReader.cs`, `io/GLTFWriter.cs`)
+
+The core `PbrMaterial` type and opt-in `GLTFReader`/`GLTFWriter` material support have zero external dependencies.
+
+| Part | Source |
+|---|---|
+| Core `PbrMaterial` / `PbrAlphaMode` metallic-roughness factors, alpha modes, emissive factor, `doubleSided`, texture URI properties | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
+
+---
+
 ## Lignite demo surface textures, LiDAR, OSM & NRW groundwater calibration
 
 Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are downloaded at run time into `%LocalAppData%\G3Lignite\`.
