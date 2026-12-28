@@ -125,6 +125,8 @@ namespace gs
         /// scales with the surface). Adaptive (octree) mode only.
         /// </summary>
         public int MaxRefineLevels = 2;
+        /// <summary> Adaptive with LocalRefinement: places around which the cells are refined by MaxRefineLevels in any case, in the coordinates of Mesh; null: none </summary>
+        internal List<Vector3d> RefineAround;
         /// <summary>
         /// refine only for at least this many hidden gap / wall edges (fewer are reported in HiddenGapEdges /
         /// HiddenWallEdges)
@@ -323,7 +325,7 @@ namespace gs
                 ComputeTopologyCertificate = ComputeTopologyCertificate, CertificateParallel = CertificateParallel,
                 CertificateMinChunk = CertificateMinChunk, CertificateBlocks = CertificateBlocks,
                 CertificateGrowRounds = CertificateGrowRounds, MinVolumeIoU = MinVolumeIoU, NestingCheck = NestingCheck,
-                SkipFinalGapCheck = SkipFinalGapCheck
+                SkipFinalGapCheck = SkipFinalGapCheck, RefineAround = RefineAround?.ConvertAll(p => s * p)
             };
             bool ok = inner.compute_unit();
             ComponentsFlippedByNesting = inner.ComponentsFlippedByNesting;
@@ -447,7 +449,7 @@ namespace gs
             if (Adaptive && Method == Methods.DualContouring) {
                 WindingContouring wc = new WindingContouring(new DMesh3[] { Mesh }, null, FastWindingBeta, UseExactWinding) {
                     Iso = WindingIso, MaxEdgeHits = MaxEdgeHits, CancelF = Cancelled, LocalRefinement = LocalRefinement,
-                    SkipFinalGapCheck = SkipFinalGapCheck,
+                    SkipFinalGapCheck = SkipFinalGapCheck, RefineAround = RefineAround,
                     ComputeTopologyCertificate = ComputeTopologyCertificate, CertificateParallel = CertificateParallel,
                     CertificateMinChunk = CertificateMinChunk, CertificateBlocks = CertificateBlocks, CertificateGrowRounds = CertificateGrowRounds
                 };

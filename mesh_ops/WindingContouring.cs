@@ -912,6 +912,8 @@ namespace gs
         /// sign-changing grid edge)
         /// </summary>
         public int MaxGrowRounds = 2;
+        /// <summary> places around which the cells are refined to the last level (maxLevels) in any case, in the frame of Meshes; null: none </summary>
+        internal List<Vector3d> RefineAround;
         /// <summary>
         /// local refinement: if the refined region would contain more than this fraction of the cells the
         /// surface passes through, the whole grid is refined instead (cheaper then)
@@ -1052,8 +1054,9 @@ namespace gs
                 FixableEdges = coarseFixableEdges;
                 MinFixableFound = coarseMinFixableFound;
                 bool jumped = false;
-                if (FixableEdges >= Math.Max(1, minEdges) && used < maxLevels) {
-                    int need = MathUtil.CeilLog2Saturating(2 * cellSize / MinFixableFound);
+                bool around = RefineAround != null && RefineAround.Count > 0;
+                if ((around || FixableEdges >= Math.Max(1, minEdges)) && used < maxLevels) {
+                    int need = around ? maxLevels : MathUtil.CeilLog2Saturating(2 * cellSize / MinFixableFound);
                     int k = StepOneLevelAtATime ? 1 : Math.Max(1, Math.Min(need, maxLevels - used));
                     double next = cellSize / Math.Pow(2, k);
                     if (WindingNumberOctree.RequiredDepth(WindingNumberOctree.Bounds(Meshes), next) <= WindingNumberOctree.MaxSupportedDepth) {
@@ -1149,14 +1152,14 @@ namespace gs
             WindingNumberOctree fine = null;
             HashSet<Vector3i> region = new HashSet<Vector3i>();
             int used = 0, log2F = 0, growRounds = 0;
-            bool recordedInitial = false, keptAfterGrow = false;
+            bool recordedInitial = false, keptAfterGrow = false, around = RefineAround != null && RefineAround.Count > 0;
             var timer = new System.Diagnostics.Stopwatch();
             while (true) {
                 bool newLevel = false;
-                if (fixableList.Count >= Math.Max(1, minEdges) && used < maxLevels) {
+                if ((around || fixableList.Count >= Math.Max(1, minEdges)) && used < maxLevels) {
                     // refine (further) around the fixable hidden edges, as far as the narrowest one needs
                     double cur = coarse / (1 << log2F);
-                    int need = MathUtil.CeilLog2Saturating(2 * cur / MinFixableFound);
+                    int need = around ? maxLevels : MathUtil.CeilLog2Saturating(2 * cur / MinFixableFound);
                     int k = StepOneLevelAtATime ? 1 : Math.Max(1, Math.Min(need, maxLevels - used));
                     if (octree.MaxDepth + log2F + k > WindingNumberOctree.MaxSupportedDepth)
                         break;
@@ -1169,6 +1172,11 @@ namespace gs
                     stats.RefineSteps++;
                     foreach (DualContouring.HiddenEdge he in fixableList)
                         add_to_region(region, octree, he.A, he.B);
+                    if (around) {
+                        foreach (Vector3d p in RefineAround)
+                            add_to_region(region, octree, p, p);
+                        around = false;
+                    }
                 } else if (log2F > 0 && dc.ImposedCells.Count > 0 && growRounds < MaxGrowRounds) {
                     // the coarse grid misses something at the border of the refined region (the fine signs
                     // there had to be imposed): refine there too
