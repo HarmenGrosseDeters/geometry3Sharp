@@ -867,7 +867,6 @@ namespace gs
                 inputSolidOf = coreReference = null;
                 resultTree = null;
                 readCopy = readCopyOf = null;
-                gridPlaces = null;
             }
             // (a refused or failed Apply() that left the input in Mesh leaves it as given)
             if (reversed && ReferenceEquals(Mesh, given) && ok == false) {
@@ -1328,13 +1327,11 @@ namespace gs
         {
             SecondReadingSkipped = false;
             readings = null;
-            wholeGiven = null;
             if (FullReading || plainReadingOnly || MinVolumeIoU <= 0)
                 return apply_one_reading();
             DMesh3 given = copy_to_read(), worked = Mesh;
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
-            wholeGiven = given;
-            var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread, Repeats = repeats, Given = given };
+            var compared = readings = new Readings() { Differ = DisableApplyCacheOnThisThread };
             bool ok = apply_one_reading();
             readings = null;
             if ((repeats || inputTouching) == false)
@@ -1356,7 +1353,7 @@ namespace gs
                 && (ok == false || inputTouching == false || lacks_inside_out(worked) == false)) {
                 RetryCountedWork += counted_work();
                 SecondReadingSkipped = true;
-                return ok && secondGridWaits ? apply_with_second_grid(given) : ok;
+                return ok;
             }
             resultTree = null;          // (the second repair needs the memory)
             DMesh3 outward = new DMesh3(given);
@@ -1371,7 +1368,6 @@ namespace gs
             c.RepairLostSurface = RepairLostSurface;     // (its attempts run once, on the reading that is taken)
             c.ResolveLostParts = ResolveLostParts;
             c.FullReading = true;
-            c.wholeGiven = outward;
             bool again = c.apply_one_reading();
             Func<Vector3d, bool> solidBefore = MeshRobustRepairLoss.HasToBeSolid(ok, replacedResult ?? Mesh);
             double lossAgain = again ? c.loss_before(given, solidBefore) : double.PositiveInfinity;
@@ -1400,7 +1396,7 @@ namespace gs
             secondRefused = again ? null : c;
             if (take == false) {
                 RetryCountedWork += c.counted_work();
-                return ok && secondGridWaits ? apply_with_second_grid(given) : ok;
+                return ok;
             }
             // (refused because of what the second reading shows. In Mesh stays the better result of the two: the caller of a refused repair may use it, and it should not be worse than before)
             if (again == false && left_worse(c, given)) {
@@ -1434,11 +1430,8 @@ namespace gs
         /// <summary> (tests, benchmarks) refused results that accept_as_given() did not judge again, as it had judged the same mesh before </summary>
         internal int AsGivenRepeats { get; private set; }
         // would the full reading give another mesh anywhere in the running plain one? (one object for all the instances of an Apply(); null: not asked)
-        // (Differ is also set for the tests that keep nothing between steps; Unlike is not. Repeats: triangles stored twice, which the full one drops)
-        sealed class Readings { public bool Differ, Unlike, Repeats; public DMesh3 Given; }
+        sealed class Readings { public bool Differ; }
         Readings readings;
-        // the input of this reading; null in a cluster
-        DMesh3 wholeGiven;
         /// <summary> (tests, benchmarks) the second reading was needed, but it is the same mesh as the first one, so its repair would have been too </summary>
         internal bool SecondReadingSkipped { get; private set; }
 
@@ -1446,10 +1439,9 @@ namespace gs
         DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
             DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching);
-            if (touching && readings != null && readings.Unlike == false) {
+            if (touching && readings != null && readings.Differ == false) {
                 DMesh3 full = WeldedOriented(input, cancelF, true, repeats, out _);
-                readings.Unlike = m == null || full == null ? m != full : same_mesh(m, full) == false;
-                readings.Differ |= readings.Unlike;
+                readings.Differ = m == null || full == null ? m != full : same_mesh(m, full) == false;
             }
             return m;
         }
@@ -1511,7 +1503,7 @@ namespace gs
         /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
         internal bool KeepRepeatsForTests;
 
-        bool apply_one_reading_as_set()
+        bool apply_one_reading()
         {
             applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
             inputTouching = lacksInsideOut = false;
@@ -1789,11 +1781,7 @@ namespace gs
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
-            LostSolidLength = LostSolidDepth = GridLostLength = GridFilledLength = GridLostDepth = GridFilledDepth = double.NaN;
-            gridPlaces = null;
-            GridPlacesBefore = 0;
-            GridPlacesAfter = -1;
-            GridSecondReason = "";
+            LostSolidLength = LostSolidDepth = double.NaN;
             lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;

@@ -38,26 +38,18 @@ namespace gs
             // (what is gone is part of what is lost, and most results lost nothing. The share of the file can be far smaller than that of what one sees of it)
             if (!(LostSurfaceShare > Math.Min(MaxLostSurfaceShare, LostSurfaceMarkShare)) || MaxLostSurfaceShare >= 1 || CancelF())
                 return false;
-            double share = gone_share(given, stage_term());
+            double tol = Math.Max(GoneSurfaceTolerance * MeshRepairMetrics.LargestPartDiagonal(given), 0.5 * stage_term());     // (a cell of the grid)
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(without_copies(given), Mesh, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(Mesh));
             end_phase("gone_surface");
-            if (double.IsNaN(share))
+            if (rep == null)
                 return false;
-            GoneSurfaceShare = share;
+            // (surface deep in the result's solid, eg a body inside another one, is no part of what one sees)
+            double gone = rep.LostOutsideArea - rep.MovedArea, buried = rep.LostArea - rep.LostOutsideArea;
+            GoneSurfaceShare = gone > 0 ? gone / (rep.InputArea - buried) : 0;
             if (!(GoneSurfaceShare > MaxLostSurfaceShare))
                 return false;
             ResultReason = SurfaceLost;
             return true;
-        }
-        // what of the input's surface is gone in Mesh; NaN for a cancel. term: stage_term of the step that made it
-        double gone_share(DMesh3 given, double term)
-        {
-            double tol = Math.Max(GoneSurfaceTolerance * MeshRepairMetrics.LargestPartDiagonal(given), 0.5 * term);     // (a cell of the grid)
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(without_copies(given), Mesh, tol, true, CancelF, true, Math.Max(tol, term), farthest: false, resultTree: kept_tree(Mesh));
-            if (rep == null)
-                return double.NaN;
-            // (surface deep in the result's solid, eg a body inside another one, is no part of what one sees)
-            double gone = rep.LostOutsideArea - rep.MovedArea, buried = rep.LostArea - rep.LostOutsideArea;
-            return gone > 0 ? gone / (rep.InputArea - buried) : 0;
         }
         // each place once: files hold sheets with both sides, and whole bodies several times. Triangles with the same three corners, in any order; m itself if there are none
         static DMesh3 without_copies(DMesh3 m)

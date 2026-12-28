@@ -106,11 +106,7 @@ namespace geometry3Sharp.Tests
         {
             // a hollow ball 0.02 below the face, with cells of 0.8 at the crossing box: the solidify's face runs through it
             Func<DMesh3> input = () => Joined(Box(0, 5, 6), Ball(4.45, 0.5, false), Ball(-2.5, 0.05, false), Box(5, 1, 3));
-            // (finer cells around the lost place keep both)
-            var refined = new MeshRobustRepair(input()) { ExactResolve = false, SolidifyResolution = 14 };
-            Check(0, 0, refined);
-            Assert.False(Solid(refined.Mesh, 4.45) || Solid(refined.Mesh, -2.5));
-            var r = new MeshRobustRepair(input()) { ExactResolve = false, SolidifyResolution = 14, RefineLostPlaces = false };
+            var r = new MeshRobustRepair(input()) { ExactResolve = false, SolidifyResolution = 14 };
             bool ok = r.Apply();
             Assert.False(ok, "V " + Invariance.Volume(r.Mesh));
             Assert.StartsWith(MeshRobustRepair.HollowFilled, r.ResultReason);

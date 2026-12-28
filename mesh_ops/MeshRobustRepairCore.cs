@@ -355,8 +355,6 @@ namespace gs
                 return false;
             }
             bool solidified = false;
-            string guardSkipped = "no volume checks";
-            MeshRobustRepairSolidifyGuard.Input solidifyParts = null;
             if (SkipSolidifyForTests) {
                 Solidify = null;
                 SolidifyReason = "solidify skipped (tests)";
@@ -384,17 +382,10 @@ namespace gs
                     SolidifyReason = "self-intersections";
                 else
                     SolidifyReason = NotCleanReason(Solidify.Result, CheckSelfIntersections);
-                gridPlaces = null;
-                if (RefineLostPlaces && solidified && SolidifyReason == "") {
-                    solidifyParts = MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null;
-                    bool looked = refine_lost_places(solidifyFrom, wrapOnSelfIntersections, solidifyParts);
-                    end_phase("solidify.places");
-                    if (looked == false)
-                        return false;
-                }
             }
             // (#1882) a part of the input that the grid does not resolve (the grid is sized from the box of all triangles), replaced by a blob or a speck
-            solidifyParts = solidifyParts ?? (MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null);
+            string guardSkipped = "no volume checks";
+            MeshRobustRepairSolidifyGuard.Input solidifyParts = MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null;
             PartGuardSkipped = guardSkipped;
             guardParts = solidifyParts;
             bool solidifyCoarse = solidified && solidify_too_coarse(solidifyParts);

@@ -13,6 +13,7 @@ A row holds ids, counts, shares, times and verdicts: no geometry, no path.
 """
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -165,8 +166,8 @@ def verdict_without_marks(drv, j):
     return classify_robust(dict(drv, marks="ThickenedSurface"), dict(j, out_si_capped=False))[0]
 
 
-def repair_and_judge(in_g3ar, mode, td, paired=False):
-    """one run: the row without the file's own fields"""
+def repair_and_judge(in_g3ar, mode, td, paired=False, judge=True):
+    """one run: the row without the file's own fields. judge False: what the library says only, and the hash of the result"""
     out = os.path.join(td, f"out_{mode}.g3ar")
     if os.path.exists(out):
         os.remove(out)
@@ -183,6 +184,18 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
                 times.append(took(d, w, l or c))
         late = late or sorted(times)[len(times) // 2] > REPAIR_TIMEOUT_S * 1000
     j, failed, judge_ms = None, False, 0.0
+    if judge is False:
+        ok = isinstance(drv, dict) and drv.get("apply_ok")
+        row = {"mode": mode, "verdict": "timeout" if late else "crash" if crashed else "made" if ok else "refused", "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall)}
+        if len(times) > 1:
+            row["times_ms"] = [round(x) for x in times]
+        if isinstance(drv, dict):
+            row["library"] = str(drv.get("library"))[-40:]
+            row.update({k: drv.get(k) for k in ("path", "marks", "reason", "phases", *SHARES) if drv.get(k) is not None})
+        if os.path.exists(out):
+            with open(out, "rb") as f:
+                row["sha"] = hashlib.sha256(f.read()).hexdigest()
+        return row
     if not late and not crashed:
         failed = not os.path.exists(out)
         if not failed:
@@ -258,6 +271,20 @@ def planted_errors():
     print(f"planted errors ok ({len(pairs)} pairs)", flush=True)
 
 
+def pair(src, td, c, head, damage, emit):
+    """both libraries on one file. The same result, bit for bit, needs no judge"""
+    order = PAIR if c["idx"] % 2 == 0 else PAIR[::-1]      # (the first of two repairs may find the machine colder)
+    quick = {m: repair_and_judge(src, m, td, True, False) for m in order}
+    a, b = quick["robust"], quick["robust_old"]
+    same = all(a.get(k) == b.get(k) for k in ("verdict", "sha", "path", "reason"))
+    for m in order:
+        emit({**head, **quick[m], "same": same, **damage})
+    print("same|" if same else "changed|", c["id"], a["verdict"], a["ms"], b["ms"], a.get("marks"), "|", b.get("marks"), flush=True)
+    if not same:
+        for m in order:
+            emit({**head, **repair_and_judge(src, m, td, True), "mode": m + "_judged", **damage})
+
+
 def run(cases, out, data, modes):
     if os.path.commonpath([os.path.abspath(data), ra.REPO_ROOT]) == ra.REPO_ROOT:
         sys.exit("--data must be outside the repository")
@@ -311,15 +338,34 @@ def run(cases, out, data, modes):
             if False:      # (run branch: only light damage is repaired)
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
                 continue
-            # (the first of two repairs may find the machine colder)
-            for m in modes if c["idx"] % 2 == 0 else reversed(modes):
-                row = repair_and_judge(src, m, td, paired)
+            # (the same result, bit for bit, needs no judge)
+            if paired:
+                pair(src, td, c, {**head, "tris": load["tris"]}, damage, lambda row: emit(w, row))
+                continue
+            for m in modes:
+                row = repair_and_judge(src, m, td)
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
                 emit(w, {**head, "tris": load["tris"], "mode": "input", "verdict": "measured" if j and not late and not crashed else "not_measured", "ms": round(ms), **(j if j and not late and not crashed else {})})
     return 0
+
+
+def pair_summary(rows, planned):
+    """times, marks and changed results of the paired rows"""
+    both = {}
+    for r in rows:
+        if r["mode"] in PAIR and "same" in r:
+            both.setdefault(r["id"], {})[r["mode"]] = r
+    done = {i: v for i, v in both.items() if len(v) == 2}
+    states = Counter(r["verdict"] for r in rows if r["mode"] == "load")
+    print(f"{len(done)} files repaired by both, planned {planned}, others {dict(states)}")
+    old, new = (sum(v[m]["ms"] for v in done.values()) / 1000 for m in ("robust_old", "robust"))
+    print(f"time {old:.0f} s to {new:.0f} s ({100 * (new / old - 1):+.1f} %)")
+    print("changed results:", [(i, v["robust_old"]["verdict"], v["robust"]["verdict"]) for i, v in done.items() if not v["robust"]["same"]] or "none")
+    print("newly refused:", [i for i, v in done.items() if v["robust"]["verdict"] == "refused" != v["robust_old"]["verdict"]] or "none")
+    print("other marks:", [(i, v["robust_old"].get("marks"), v["robust"].get("marks")) for i, v in done.items() if v["robust_old"].get("marks") != v["robust"].get("marks")] or "none")
 
 
 def load_rows(paths):
@@ -477,6 +523,9 @@ def main(argv=None):
         global REPAIR_TIMEOUT_S, JUDGE_TIMEOUT_S
         REPAIR_TIMEOUT_S = JUDGE_TIMEOUT_S = 1800.0      # (run branch: the slow ones are to end)
         return run(a.cases, a.rows, a.data, modes)
+    if any("same" in r for r in load_rows(a.rows)[1]):
+        pair_summary(load_rows(a.rows)[1], a.planned)
+        return 0
     if any(r["mode"] == "robust_old" for r in load_rows(a.rows)[1]):
         pairs(a.rows)
     return summary(a.rows, a.planned, a.shards, {i for i in a.without.replace(" ", "").split(",") if i})

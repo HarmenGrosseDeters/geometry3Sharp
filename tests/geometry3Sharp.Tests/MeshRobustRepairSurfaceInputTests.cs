@@ -412,7 +412,6 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 house = House();
             MeshRobustRepair off = Failures(house, MeshRobustRepair.InputWraps.None), files = Failures(house, MeshRobustRepair.InputWraps.SurfaceFiles);
-            off.RefineLostPlaces = files.RefineLostPlaces = false;      // (finer cells keep the roof)
             Assert.True(off.Apply() && files.Apply());
             Assert.Equal(MeshRobustRepair.Losses.OpenSurface | MeshRobustRepair.Losses.ThickenedSurface, off.ResultLosses);
             Assert.InRange(off.LostSurfaceShare, 0.01, 0.1);
@@ -426,7 +425,6 @@ namespace geometry3Sharp.Tests
         public void ARepairThatLosesSurface_IsReplacedByTheWrap()
         {
             MeshRobustRepair on = Failures(House());
-            on.RefineLostPlaces = false;
             on.MeasureLostArea = on.MeasureAddedSurface = true;
             Assert.True(on.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
