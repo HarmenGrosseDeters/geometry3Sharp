@@ -46,7 +46,7 @@ static partial class Program
         return HashOf(op.Result) ^ (ulong)op.Status;
     }
 
-    static void OpenCompare(DMesh3 mesh, double diag)
+    static void OpenCompare(DMesh3 mesh, double diag, ulong seed)
     {
         int open = mesh.BoundaryEdgeIndices().Count();
         row["boundary_edges_in"] = open;
@@ -70,7 +70,7 @@ static partial class Program
 
     static void RepairModule(DMesh3 mesh, double diag, ulong seed)
     {
-        if ((string)row["id"] != "canary-boxes") { OpenCompare(mesh, diag); return; }
+        if ((string)row["id"] != "canary-boxes") { OpenCompare(mesh, diag, seed); return; }
         bool siChecked = mesh.TriangleCount <= SelfIntersectionCheckCap;
         row["si_checked"] = siChecked;      // (false: defects_in has no self-intersection flag; the GSO run of #2729 had 12 inputs of 65k to 101k triangles that the hole fill module found self-intersecting)
         row["defects_in"] = MeshRobustRepair.DescribeDefects(MeshRobustRepair.FindDefects(mesh, siChecked));
