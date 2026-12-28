@@ -22,6 +22,7 @@ Always reference **`geometry3Sharp_netstandard.csproj`**:
 |---|---|---|
 | Core library | `geometry3Sharp_netstandard.csproj` | 2D/3D geometry, exact booleans, repair, meshing, geodesics, UV, spatial queries, terrain |
 | Clipper2 add-on | [addons/geometry3Sharp.Clipper2](../../addons/geometry3Sharp.Clipper2/README.md) | Robust 2D polygon booleans, polyline clipping, offsets, and Minkowski sums |
+| Godot adapter | [addons/geometry3Sharp.Godot](../../addons/geometry3Sharp.Godot/README.md) | Godot 4 C# interop (`net10.0`): math, compact `DMesh3`/`DPolyMesh`, collision, and 2D polygon/path helpers |
 | Headless CLI & MCP | [tools/g3cli](../../tools/g3cli/README.md) | Run operations on mesh/GeoJSON/DGM files with JSON output or as an MCP server (`g3cli mcp`) |
 
 ---
