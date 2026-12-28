@@ -577,6 +577,23 @@ namespace geometry3Sharp.Tests
             long asciiAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeAscii;
             Assert.True(asciiAlloc < 2L * 1024L * 1024L, $"Hostile ASCII STL allocated {asciiAlloc:N0} bytes");
 #endif
+
+            // 3. Seekable 84-byte binary STL claiming 10 million triangles (without CanSeek cap, would allocate ~380 MB)
+            byte[] seekBinHeader = new byte[84];
+            BitConverter.GetBytes(10_000_000).CopyTo(seekBinHeader, 80);
+#if NET5_0_OR_GREATER
+            long beforeSeekBin = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            using (var ms = new MemoryStream(seekBinHeader))
+            using (var br = new BinaryReader(ms)) {
+                var reader = new STLReader();
+                var res = reader.Read(br, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.NotEqual(IOCode.Ok, res.code);
+            }
+#if NET5_0_OR_GREATER
+            long seekBinAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeSeekBin;
+            Assert.True(seekBinAlloc < 2L * 1024L * 1024L, $"Seekable hostile binary STL allocated {seekBinAlloc:N0} bytes");
+#endif
         }
 
         [Fact]
@@ -586,6 +603,104 @@ namespace geometry3Sharp.Tests
             mesh.ReserveCapacity(10000, 0, 0);
             Assert.Equal(30000, mesh.VerticesBuffer.Capacity);
             Assert.Equal(0, mesh.EdgesBuffer.Capacity);
+            Assert.Equal(0, mesh.VertexEdges.BlockStoreCapacity);
+        }
+
+        [Fact]
+        public void StepByStepResize_StaysLinearInAllocations_ForDVectorDVectorArray3AndSmallListSet()
+        {
+            const int steps = 50_000;
+            var dv = new DVector<double>();
+            var da = new DVectorArray3d();
+            var sl = new SmallListSet();
+
+#if NET5_0_OR_GREATER
+            long b1 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (int n = 1; n <= steps; ++n)
+                dv.resize(n);
+#if NET5_0_OR_GREATER
+            long dvAlloc = GC.GetAllocatedBytesForCurrentThread() - b1;
+            // Exact reallocation on every step allocates ~10 GB; 1.5x geometric growth allocates ~1.2 MB.
+            Assert.True(dvAlloc < 16L * 1024L * 1024L, $"DVector<double>.resize step-by-step allocated {dvAlloc:N0} bytes");
+#endif
+            Assert.Equal(steps, dv.Length);
+
+#if NET5_0_OR_GREATER
+            long b2 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (int n = 1; n <= steps; ++n)
+                da.Resize(n);
+#if NET5_0_OR_GREATER
+            long daAlloc = GC.GetAllocatedBytesForCurrentThread() - b2;
+            // Exact reallocation on every step allocates ~30 GB; 1.5x geometric growth allocates ~3.6 MB.
+            Assert.True(daAlloc < 32L * 1024L * 1024L, $"DVectorArray3d.Resize step-by-step allocated {daAlloc:N0} bytes");
+#endif
+            Assert.Equal(steps, da.Count);
+
+#if NET5_0_OR_GREATER
+            long b3 = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (int n = 1; n <= steps; ++n)
+                sl.Resize(n);
+#if NET5_0_OR_GREATER
+            long slAlloc = GC.GetAllocatedBytesForCurrentThread() - b3;
+            // Exact reallocation on every step allocates ~5 GB; 1.5x geometric growth allocates ~0.6 MB.
+            Assert.True(slAlloc < 16L * 1024L * 1024L, $"SmallListSet.Resize step-by-step allocated {slAlloc:N0} bytes");
+#endif
+            Assert.Equal(steps, sl.Size);
+        }
+
+        [Fact]
+        public void ResizeDown_ClearsTail_SoGrowingBackReturnsZeros()
+        {
+            var v = new DVector<int>();
+            for (int i = 0; i < 100; ++i)
+                v.Add(i + 1);
+            v.resize(50);
+            v.resize(100);
+            Assert.Equal(50, v[49]);
+            Assert.Equal(0, v[50]);
+            Assert.Equal(0, v[60]);
+            Assert.Equal(0, v[99]);
+        }
+
+        [Fact]
+        public void CopyShorterVector_ClearsTail_SoGrowingBackReturnsZeros()
+        {
+            var dst = new DVector<int>();
+            for (int i = 0; i < 100; ++i)
+                dst.Add(i + 1);
+            var src = new DVector<int>();
+            for (int i = 0; i < 50; ++i)
+                src.Add(1000 + i);
+            dst.copy(src);
+            dst.resize(100);
+            Assert.Equal(1049, dst[49]);
+            Assert.Equal(0, dst[50]);
+            Assert.Equal(0, dst[60]);
+            Assert.Equal(0, dst[99]);
+        }
+
+        [Fact]
+        public void MeshGenerator_RepeatedMakeMesh_StaysLinearInAllocations()
+        {
+            var boxGen = new TrivialBox3Generator();
+            boxGen.Generate();
+            var target = new DMesh3();
+
+            const int count = 1500;
+#if NET5_0_OR_GREATER
+            long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (int i = 0; i < count; ++i)
+                boxGen.MakeMesh(target);
+#if NET5_0_OR_GREATER
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            // Exact ReserveCapacity on every MakeMesh call would reallocate quadratically; non-empty geometric growth stays well below 64 MB.
+            Assert.True(allocated < 64L * 1024L * 1024L, $"Expected linear allocation (< 64 MB), got {allocated:N0} bytes");
+#endif
+            Assert.Equal(boxGen.vertices.Count * count, target.VertexCount);
         }
 
         [Fact]

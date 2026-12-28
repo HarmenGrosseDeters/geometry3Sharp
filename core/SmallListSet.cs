@@ -65,6 +65,10 @@ namespace g3
             get { return list_heads.size; }
         }
 
+        internal int BlockStoreCapacity {
+            get { return block_store.Capacity; }
+        }
+
         /// <summary>
         /// Grows the list-of-lists to hold at least new_size lists.
         /// Only grows: calls with new_size &lt;= Size do nothing (DMesh3 relies on this).

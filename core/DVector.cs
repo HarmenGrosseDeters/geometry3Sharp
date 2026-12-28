@@ -536,8 +536,12 @@ namespace g3
                 return;
             }
             if (count > Data.Length) {
-                int cap = ValidateExactCapacity(count, ElementSizeBytes, HasHardTwoGbLimit);
-                ResizeArrayChecked(ref Data, cap);
+                if (nCount == 0 && Data.Length == 0) {
+                    int cap = ValidateExactCapacity(count, ElementSizeBytes, HasHardTwoGbLimit);
+                    ResizeArrayChecked(ref Data, cap);
+                } else {
+                    grow(count);
+                }
             } else if (count < nCount) {
                 if (Data.Length > CompatBlockSize && count <= (Data.Length >> 1)) {
                     T[] shrunk = AllocExactForCopy(count);
