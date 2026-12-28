@@ -615,7 +615,10 @@ namespace g3
                         continue;
                     }
                     int copy = mesh.AppendVertex(mesh.GetVertex(vid));
-                    vertexPoint.Add(vertexPoint[vid]);
+                    // (a mesh with free vertex ids gives one of them)
+                    while (vertexPoint.Count <= copy)
+                        vertexPoint.Add(-1);
+                    vertexPoint[copy] = vertexPoint[vid];
                     fan.Sort();
                     foreach (int tid in fan) {
                         Index3i t = mesh.GetTriangle(tid);

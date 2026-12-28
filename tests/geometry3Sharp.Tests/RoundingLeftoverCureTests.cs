@@ -304,21 +304,19 @@ namespace geometry3Sharp.Tests
             Assert.True(op.RoundingClean && op.Rounding.ConflictSearch);
         }
 
-        /// <summary> triangles that no move can open: the others are repaired, those stay and are reported, and no work is spent on them </summary>
+        /// <summary> triangles that no move can open: the others are repaired by moves, those are taken out (#4491), and little work is spent on them </summary>
         [Fact]
-        public void TrianglesAtOnePoint_StayAndAreReported()
+        public void TrianglesAtOnePoint_AreTakenOut()
         {
             ExactMeshBoolean off = Union("point", false), on = Union("point", true);
             Assert.Equal(13, off.Rounding.RemainingDegenerate);
-            Assert.False(on.RoundingClean);
-            Assert.Equal(2, on.Rounding.RemainingDegenerate);
+            Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
+            Assert.Equal(2, on.Rounding.PointTrianglesRemoved);
+            Assert.Equal(off.Result.TriangleCount - 2, on.Result.TriangleCount);
             Assert.InRange(on.Rounding.OpenEdgePairTests, 1, 10000);
             Assert.Equal(0, Crossing(on.Result));
-            double eps = 1e-12 * on.Result.CachedBounds.Diagonal.LengthSquared;
-            int[] left = on.Result.TriangleIndices().Where(t => on.Result.GetTriArea(t) < eps).ToArray();
-            Assert.Equal(2, left.Length);
-            Assert.All(left, t => Assert.Equal(0, on.Result.GetTriArea(t)));
-            AssertOnlyPointsMoved(off, on);
+            Assert.All(on.Result.TriangleIndices(), t => Assert.True(on.Result.GetTriArea(t) > 0));
+            Assert.True(on.Result.CheckValidity(eFailMode: FailMode.ReturnOnly) && on.Rounding.MaxDrift <= on.Rounding.MaxLength);
         }
 
         [Fact]
@@ -386,15 +384,20 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.NoContactOrderOnThisThread = true;
             try {
-                Func<long, MeshRoundingRepair> run = (limit) => {
+                Func<long, ExactMeshBoolean> run = (limit) => {
                     var op = new ExactMeshBoolean(BooleanManySolidsCases.Make("hollow", 2555, out _).ToList(), w => w.Count(x => x > 0) % 2 == 1) { RoundingConflictSearch = true, RoundingLeftoverCure = true, RoundingLeftoverCureMaxPairTests = limit };
                     Assert.True(op.Compute(), op.Error);
-                    return op.Rounding;
+                    return op;
                 };
-                MeshRoundingRepair all = run(100000);
-                Assert.True(all.IsClean && all.OpenEdgePairTests > 2000, all.NotCleanReason + " " + all.OpenEdgePairTests);
-                MeshRoundingRepair some = run(1500);
-                Assert.InRange(some.OpenEdgePairTests, 1500, 1700);
+                ExactMeshBoolean all = run(100000);
+                Assert.True(all.RoundingClean && all.Rounding.OpenEdgePairTests > 2000, all.Rounding.NotCleanReason + " " + all.Rounding.OpenEdgePairTests);
+                // too little for both runs together: no fewer defects, so the result without the cure stays
+                foreach (long limit in new[] { 0, 1500, 9 * all.Rounding.OpenEdgePairTests / 10 }) {
+                    ExactMeshBoolean some = run(limit);
+                    Assert.False(some.RoundingClean, limit + " of " + all.Rounding.OpenEdgePairTests);
+                    Assert.False(some.Counts.ContainsKey("rounding_leftover_cure"));
+                    Assert.Equal("", Invariance.Difference(run(0).Result, some.Result));
+                }
             } finally {
                 MeshRoundingRepair.NoContactOrderOnThisThread = false;
             }
@@ -494,14 +497,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.Rounding.OpenEdgePairTests + op.Rounding.PointWalkRepairs);
         }
 
-        /// <summary> with the retries: the cure runs first, a retry only for what it leaves </summary>
+        /// <summary> with the retries: the cure comes after them, for what they leave (#4491) </summary>
         [Fact]
-        public void WithRetryOrders_TheCureRunsFirst()
+        public void WithRetryOrders_TheCureRunsLast()
         {
             ExactMeshBoolean on = Union("rim", true), both = Union("rim", true, op => op.RoundingRetryOrders = 3);
             AssertClean(both);
-            Assert.Equal(0, both.RetryRunsForTests);
+            Assert.Equal(3, both.RetryRunsForTests);
+            Assert.Equal(1, both.Counts["rounding_leftover_cure"]);
             Assert.Equal("", Invariance.Difference(on.Result, both.Result));
+            // (without the cure of crossed contacts, which puts it last as well)
+            foreach (Action<ExactMeshBoolean> set in new Action<ExactMeshBoolean>[] { op => op.RoundingRetryOrders = 3, op => op.RoundingLastOrders = 3 }) {
+                ExactMeshBoolean only = Union("rim", true, op => { op.RoundingConflictSearch = false; set(op); });
+                AssertClean(only);
+                Assert.Equal(1, only.Counts["rounding_leftover_cure"]);
+            }
         }
     }
 }

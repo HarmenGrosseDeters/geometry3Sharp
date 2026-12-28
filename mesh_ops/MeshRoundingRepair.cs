@@ -1286,6 +1286,7 @@ namespace g3
             ConflictSearchProposals = 0;
             JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
             OpenEdgePairTests = 0;
+            PointTrianglesRemoved = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
@@ -1616,6 +1617,9 @@ namespace g3
                 measure_now();
             measureDue = false;
             drop_snapshot();
+            // last what no move of points can cure (only where asked for): no vertex moves after it
+            if (MovePointsAtOpenEdges && MaxPasses > 0 && bad.Count > 0 && stopped == false)
+                take_out_point_triangles(pairs, bad);
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
             degenerateLeft = bad;

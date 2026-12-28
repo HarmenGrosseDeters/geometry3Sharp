@@ -612,10 +612,11 @@ namespace g3
         /// </summary>
         public bool? RoundingConflictSearch = null;
         /// <summary>
-        /// SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate
-        /// triangles and crossed contacts are removed by moving points, also those at open edges, which the repair otherwise keeps, within RoundingMaxDisplacement. It switches
-        /// RoundingConflictSearch on. A result that is clean without it and with that search is the same with it, bit for bit; one that stays unclean can have fewer defects. With
-        /// RoundingRetryOrders it runs before the retries, so a result that a retry would clean can become another clean one. false (the default): no point at an open edge moves
+        /// Experimental (#4491: on by default, or gone, once it is decided). SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges
+        /// (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate triangles and crossed contacts are removed by moving points, also those at open edges, which the
+        /// repair otherwise keeps, within RoundingMaxDisplacement; triangles with two corners at one exact point are taken out. It comes after every other step (RoundingRetryOrders,
+        /// RoundingLastOrders, the cure of crossed contacts) and switches RoundingConflictSearch on in its own run. A result that is clean without it and with that search is the same
+        /// with it, bit for bit; one that stays unclean can have fewer defects. false (the default): no point at an open edge moves
         /// </summary>
         public bool RoundingLeftoverCure = false;
         /// <summary> the work limit of RoundingLeftoverCure (MeshRoundingRepair.OpenEdgeMaxPairTests), on top of RoundingMaxPairTests: most of the time of a cure that fails </summary>
@@ -1277,6 +1278,36 @@ namespace g3
             return (r.crossed_left() > 0 || (r.InitialCrossedContacts > 0 && r.RemainingDegenerate > 0)) && r.RemainingIntersections == 0 && r.RemainingFalseContacts == 0 && r.EvaluationLimitReached == false && r.OutsideRange == false;
         }
 
+        // ---- RoundingLeftoverCure where another step could have answered the result first (#4491) ----
+        static int defects_left(MeshRoundingRepair r)
+        {
+            return r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts + r.crossed_left();
+        }
+
+        // The exact result repaired again, now with the points at open edges free. Taken if it is clean, or if it has fewer defects and no kind of them more. Else Rounding and
+        // Result stay
+        void leftover_cure(DMesh3 beforeRepair)
+        {
+            MeshRoundingRepair failed = Rounding, r = retry_repair(new DMesh3(beforeRepair, false, MeshComponents.VertexNormals), failed, 0, true);
+            r.MovePointsAtOpenEdges = true;
+            r.OpenEdgeMaxPairTests = RoundingLeftoverCureMaxPairTests;
+            r.CureCrossedContacts = RoundingConflictSearch != false;
+            r.Apply();
+            if (leftover_cure_is_better(r, failed) == false)
+                return;
+            Rounding = r;
+            Result = r.Mesh;
+            Counts["rounding_leftover_cure"] = 1;
+        }
+
+        internal static bool leftover_cure_is_better(MeshRoundingRepair r, MeshRoundingRepair failed)
+        {
+            bool noneMore = r.RemainingIntersections <= failed.RemainingIntersections && r.RemainingDegenerate <= failed.RemainingDegenerate
+                && r.RemainingFalseContacts <= failed.RemainingFalseContacts && r.crossed_left() <= failed.crossed_left()
+                && r.RemovedResolvable <= failed.RemovedResolvable && r.ScaleDisparity <= failed.ScaleDisparity;
+            return r.IsClean || (noneMore && defects_left(r) < defects_left(failed));
+        }
+
         // Such a result: the exact result repaired again. First with no edit that crosses the sheets (RefuseCrossingEdits: an edit can have laid them so that no move uncrosses
         // them), in the four edit orders side by side; then once as the first time, with the longer search (CrossedContactWalk). The first clean one in this order is taken.
         // None clean: Rounding and Result stay
@@ -1772,12 +1803,14 @@ namespace g3
                 // (the exact result before the repair, for the retry: only kept with the option on)
                 bool last = RoundingRetryOrders <= 0 && RoundingLastOrders > 0;
                 // (and where the solid touches itself, for the retries of a result that is left crossed there, #3379)
-                bool cure = RoundingConflictSearch != false && RoundingLeftoverCure == false && repeats_a_point(pointId);
+                bool cure = RoundingConflictSearch != false && repeats_a_point(pointId);
+                // (where one of these can answer it, the leftover cure comes after them, in a repair of its own: a result that is clean without it stays the same)
+                bool cureLast = RoundingLeftoverCure && (RoundingRetryOrders > 0 || last || cure), leftovers = RoundingLeftoverCure && cureLast == false;
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 || last || cure ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     RemoveMisplacedParts = true,
-                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = (RoundingConflictSearch ?? StrictRounding) || RoundingLeftoverCure, MovePointsAtOpenEdges = RoundingLeftoverCure,
+                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = (RoundingConflictSearch ?? StrictRounding) || leftovers, MovePointsAtOpenEdges = leftovers,
                     OpenEdgeMaxPairTests = RoundingLeftoverCureMaxPairTests,
                     CureCrossedContacts = RoundingConflictSearch != false, CureCrossedBesideDegenerate = cure && RoundingRetryOrders <= 0 && last == false,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
@@ -1833,6 +1866,8 @@ namespace g3
                 }
                 if (cure && crossed_only(Rounding) && Cancellation.IsCancellationRequested == false)
                     crossed_orders(beforeRepair);
+                if (cureLast && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
+                    leftover_cure(beforeRepair);
                 clock.Lap("rounding");
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();

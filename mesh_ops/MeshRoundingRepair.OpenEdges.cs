@@ -10,7 +10,8 @@ namespace g3
         /// <summary>
         /// a last stage for what every other one leaves (crossings, degenerate triangles, contacts the rounding made, crossed contacts): it moves whole points,
         /// also those at open edges and at edges of more than two triangles, all copies of a point together, within the same bound as every edit. Without
-        /// it (false, the default) no stage moves a vertex at an open edge. A result that is clean without it is the same with it, bit for bit; one
+        /// it (false, the default) no stage moves a vertex at an open edge. Last it takes out triangles with two corners at one exact point (PointIdF), which no move
+        /// cures, and joins their neighbours: the surface stays the same, no edge gets open, and a vertex can get a copy. A result that is clean without it is the same with it, bit for bit; one
         /// that is not can become clean, or stay unclean with fewer defects, and the rims of an open mesh can then have moved by up to the bound
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
