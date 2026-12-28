@@ -67,6 +67,10 @@ namespace geometry3Sharp.Tests
             DMesh3 reversed = Box(new Vector3d(1.5, 0, 0), new Vector3d(0.2, 0.2, 0.2));
             reversed.ReverseOrientation();
             Assert.Equal("lost", marks(Join(Cube, reversed), Cube));
+            // (nor does one inside another one that is inside out; the result is such a body too, so that the inner one counts as lost if it counts)
+            DMesh3 around = Box(new Vector3d(1.5, 0, 0), new Vector3d(0.45, 0.45, 0.45));
+            around.ReverseOrientation();
+            Assert.Equal("", marks(Join(reversed, around), around));
             // (an open sheet bounds no solid)
             var sheet = new DMesh3(Cube);
             int a = sheet.AppendVertex(new Vector3d(1.5, 0, 0)), b = sheet.AppendVertex(new Vector3d(2, 0, 0)), c = sheet.AppendVertex(new Vector3d(2, 0.5, 0));
