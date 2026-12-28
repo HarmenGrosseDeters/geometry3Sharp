@@ -65,6 +65,9 @@ namespace g3
             return cornerParent;
         }
 
+        // a side by its ends, whichever comes first
+        static long side_key(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
+
         /// <summary>#2205: the vertices of <paramref name="matTris"/> with more than one fan, ascending (null when there is none).</summary>
         static List<int> vertex_fans(List<Index3i> matTris, int[] cornerParent)
         {
@@ -121,6 +124,19 @@ namespace g3
             return corners;
         }
 
+        /// <summary> Cells of the exact complex that a repair would have lost: their materials and boxes. </summary>
+        internal sealed class LostCells
+        {
+            public readonly List<int> Materials = new List<int>();
+            public readonly List<AxisAlignedBox3d> Boxes = new List<AxisAlignedBox3d>();
+
+            public void Add(int material, AxisAlignedBox3d box)
+            {
+                Materials.Add(material);
+                Boxes.Add(box);
+            }
+        }
+
         /// <summary>
         /// #2205: the fans per vertex of each material in the exact complex of a rounding (the global triangles of its sheets at the
         /// exact points as doubles, with the global vertex ids that the rounded complex keeps), computed per material on demand.
@@ -135,6 +151,7 @@ namespace g3
             readonly List<Index2i> sheetKeys;
             readonly Dictionary<int, Dictionary<int, List<int[]>>> byMaterial = new Dictionary<int, Dictionary<int, List<int[]>>>();
             readonly Dictionary<int, Dictionary<int, List<int>>> shellsByMaterial = new Dictionary<int, Dictionary<int, List<int>>>();
+            readonly Dictionary<int, Dictionary<long, int>> sidesByMaterial = new Dictionary<int, Dictionary<long, int>>();
 
             HashSet<int> exactVertices;
 
@@ -144,6 +161,18 @@ namespace g3
             /// coupled state's array, updated in place, is always current). Null: no merges.
             /// </summary>
             internal List<int>[] Merged;
+
+            /// <summary>
+            /// The vertex of the exact complex that each new vertex of a contact taken apart stands for (SpotCollapse.TryPart); null: none. Merged lists it, and
+            /// what was merged into it, for the new vertex too.
+            /// </summary>
+            internal Dictionary<int, int> CopyOf;
+
+            /// <summary>
+            /// Set by the last step for its second run, with all steps, so every other result stays as it is. IsExactPinch then also knows a fan by its cell
+            /// (fan_of_cell), and a side that a material has more than twice counts as a contact (HasSide).
+            /// </summary>
+            internal bool AllSteps;
 
             /// <param name="arr">the arrangement whose points the global vertex ids name (pointIds[g]), so the radial order at a non-manifold
             /// edge is decided on exact points</param>
@@ -195,6 +224,77 @@ namespace g3
                 return fans;
             }
 
+            /// <summary>
+            /// Whether the exact complex has a side of so many triangles of the material, between the two vertices or ones that were merged into them. Two walls of a
+            /// material that run along one side are a contact (#2205) that its fans do not show: they can hang together across the side.
+            /// </summary>
+            internal bool HasSide(int material, int u, int v, int triangles)
+            {
+                if (!sidesByMaterial.TryGetValue(material, out Dictionary<long, int> sides)) {
+                    List<Index3i> matTris = triangles_of(material);
+                    sidesByMaterial[material] = sides = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                    foreach (Index3i t in matTris)
+                        for (int k = 0; k < 3; ++k) {
+                            long key = side_key(t[k], t[(k + 1) % 3]);
+                            sides.TryGetValue(key, out int n);
+                            sides[key] = n + 1;
+                        }
+                }
+                foreach (int a in class_of(u))
+                    foreach (int b in class_of(v))
+                        if (sides.TryGetValue(side_key(a, b), out int n) && n >= triangles) return true;
+                return false;
+            }
+
+            /// <summary>
+            /// The sides of the material in the rounded complex with more than two of its triangles that the exact complex does not have (HasSide). Triangles with the
+            /// same corners, seen from both sides, do not count: a wall that fell onto another one is a defect of its own.
+            /// </summary>
+            /// <param name="matTris">the triangles of the material, seen from outside of it</param>
+            internal List<Index2i> SidesMade(int material, List<Index3i> matTris)
+            {
+                var number = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                var made = new List<Index2i>();
+                foreach (Index3i t in matTris)
+                    for (int k = 0; k < 3; ++k) {
+                        int a = t[k], b = t[(k + 1) % 3];
+                        long key = side_key(a, b);
+                        number.TryGetValue(key, out int n);
+                        number[key] = n + 1;
+                        if (n == 2) made.Add(new Index2i(Math.Min(a, b), Math.Max(a, b)));
+                    }
+                if (made.Count == 0) return made;
+                // the third corners of the triangles at each of these sides: 1 for one that runs along the side, -1 for one that runs back; walls: what is left of them
+                var corners = new Dictionary<long, Dictionary<int, int>>(EdgeKeyComparer.Instance);
+                var walls = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                foreach (Index2i s in made) corners[side_key(s.a, s.b)] = new Dictionary<int, int>();
+                foreach (Index3i t in matTris)
+                    for (int k = 0; k < 3; ++k) {
+                        int a = t[k], b = t[(k + 1) % 3], c = t[(k + 2) % 3];
+                        if (!corners.TryGetValue(side_key(a, b), out Dictionary<int, int> third)) continue;
+                        third.TryGetValue(c, out int n);
+                        int now = n + (a < b ? 1 : -1);
+                        third[c] = now;
+                        walls.TryGetValue(side_key(a, b), out int left);
+                        walls[side_key(a, b)] = left + Math.Abs(now) - Math.Abs(n);
+                    }
+                var contacts = new List<Index2i>();
+                foreach (Index2i s in made) {
+                    int n = walls[side_key(s.a, s.b)];
+                    if (n > 2 && !HasSide(material, s.a, s.b, n)) contacts.Add(s);
+                }
+                return contacts;
+            }
+
+            // a vertex and those merged into it
+            List<int> class_of(int v)
+            {
+                var members = new List<int> { v };
+                if (Merged != null && v < Merged.Length && Merged[v] != null)
+                    foreach (int u in Merged[v]) members.Add(u);
+                return members;
+            }
+
             // the triangles of a material, seen from outside of it
             List<Index3i> triangles_of(int material) { return triangles_of(material, tris, sheets, sheetKeys); }
 
@@ -239,6 +339,17 @@ namespace g3
                 if (!found.Contains(shell)) found.Add(shell);
             }
 
+            /// <summary> The box of a shell of the exact complex, given as AddShellOf does. </summary>
+            internal AxisAlignedBox3d BoxOfShell(Index2i shell, Vector3d[] exactPos)
+            {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                Dictionary<int, List<int>> at = shells_at(shell.a);
+                foreach (Index3i t in triangles_of(shell.a))
+                    for (int k = 0; k < 3; ++k)
+                        if (at[t[k]].BinarySearch(shell.b) >= 0) box.Contain(exactPos[t[k]]);
+                return box;
+            }
+
             /// <summary>
             /// Whether every cell of the exact complex, a hollow included (a cell of material 0), still has a shell of its own in the rounded complex, with at
             /// least half of the area of its outer shell in triangles that can come from it, and no rounded shell has a quarter of the walls of two cells in
@@ -249,7 +360,9 @@ namespace g3
             /// still there. It does not matter what step did it. A shell around something else inside a cell needs no other one: what it holds is a cell
             /// itself, and two of them become one where two solids come to touch.
             /// </summary>
-            internal bool KeepsCells(Vector3d[] pos, Vector3d[] exactPos, double[] bounds, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
+            /// <param name="lost">the box of the first cell without a shell of its own, and its material; stays empty if two cells were joined</param>
+            internal bool KeepsCells(Vector3d[] pos, Vector3d[] exactPos, double[] bounds, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys,
+                LostCells lost = null)
             {
                 var materials = new List<int>();
                 foreach (Index2i key in sheetKeys) {
@@ -257,11 +370,12 @@ namespace g3
                     if (key.b >= 0) add_sorted_unique(materials, key.b);
                 }
                 foreach (int m in materials)
-                    if (!keeps_cells(m, pos, exactPos, bounds, rounded, roundedSheets, roundedKeys)) return false;
+                    if (!keeps_cells(m, pos, exactPos, bounds, rounded, roundedSheets, roundedKeys, lost)) return false;
                 return true;
             }
 
-            bool keeps_cells(int m, Vector3d[] pos, Vector3d[] exactPos, double[] bounds, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys)
+            bool keeps_cells(int m, Vector3d[] pos, Vector3d[] exactPos, double[] bounds, IReadOnlyList<Index3i> rounded, IReadOnlyList<int> roundedSheets, List<Index2i> roundedKeys,
+                LostCells lost)
             {
                 List<Index3i> exact = triangles_of(m, tris, sheets, sheetKeys);
                 ShellsOf cells = shells_with_size(exact, shells(null, this, exact), exactPos, bounds, true);
@@ -314,8 +428,11 @@ namespace g3
                 }
                 // a rounded cell for each exact one, by augmenting paths
                 var taken = new Dictionary<int, int>();
-                foreach (int s in cells.Cells)
-                    if (!take(s, candidates, taken, new HashSet<int>())) return false;
+                foreach (int s in cells.Cells) {
+                    if (take(s, candidates, taken, new HashSet<int>())) continue;
+                    lost?.Add(m, cells.box_of(s));
+                    return false;
+                }
                 return true;
             }
 
@@ -394,7 +511,7 @@ namespace g3
                     return Exact != null ? Exact.shell_is_inside(Tris[s], of, Pos) : shell_is_inside_other_exact(Pos, Tris[s], of, boxes[c]);
                 }
 
-                AxisAlignedBox3d box_of(int s)
+                public AxisAlignedBox3d box_of(int s)
                 {
                     AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                     foreach (Index3i t in Tris[s])
@@ -563,7 +680,7 @@ namespace g3
                 var into = new Dictionary<int, int>();
                 if (Merged != null)
                     for (int keep = 0; keep < Merged.Length; ++keep)
-                        if (Merged[keep] != null)
+                        if (Merged[keep] != null && (CopyOf == null || !CopyOf.ContainsKey(keep)))
                             foreach (int drop in Merged[keep]) into[drop] = keep;
                 return into;
             }
@@ -631,12 +748,13 @@ namespace g3
             /// with the same vertices (cells of a grid that touch along several edges at one vertex), else from none, as one with vertices of
             /// two exact fans (glued together by the rounding). Two rounded fans from one exact fan, a rounded fan from
             /// none, or fans from two exact vertices that the rounding merged are a contact the rounding made (conservative: refused rather
-            /// than called clean).
+            /// than called clean). With AllSteps a fan also comes from the only exact fan there of its cell (fan_of_cell).
             /// </summary>
             /// <param name="into">MergedInto, for several calls</param>
             internal bool IsExactPinch(int material, int vtx, List<int[]> roundedFans, Dictionary<int, int> into = null)
             {
                 into = into ?? MergedInto();
+                roundedFans = without_copies(roundedFans, into);
                 Dictionary<int, List<int[]>> exactByVertex = Of(material);
                 var classMembers = new List<int> { vtx };
                 if (Merged != null && vtx < Merged.Length && Merged[vtx] != null)
@@ -665,13 +783,58 @@ namespace g3
                     for (int i = 0; unowned != null && i < unowned.Count && all; ++i) {
                         int from = 0;
                         while (from < fansAt.Count && (used[from] || !same_vertices(unowned[i], fansAt[from], into))) ++from;
-                        if (from == fansAt.Count) all = false;
+                        if (from == fansAt.Count) from = fan_of_cell(material, vtx, unowned[i], fansAt, owner);
+                        if (from < 0 || used[from]) all = false;
                         else used[from] = true;
                     }
                     if (all)
                         return true;
                 }
                 return false;
+            }
+
+            // the fans with the vertex that each copy stands for in its place
+            List<int[]> without_copies(List<int[]> fans, Dictionary<int, int> into)
+            {
+                if (CopyOf == null) return fans;
+                var all = new List<int[]>(fans.Count);
+                foreach (int[] fan in fans) {
+                    var now = new List<int>(fan.Length);
+                    foreach (int x in fan)
+                        add_sorted_unique(now, !CopyOf.TryGetValue(x, out int v) ? x : into.TryGetValue(v, out int k) ? k : v);
+                    all.Add(now.ToArray());
+                }
+                return all;
+            }
+
+            // The exact fan at a vertex that a rounded fan without a vertex of its own there comes from, known by its cell; -1: none for certain. The repair of a
+            // sheet can replace the one vertex that only this fan had, by an edge flip or a collapse next to the contact. The fan then has another vertex of the
+            // exact complex that lies on one shell of the material alone, and all of its vertices from there lie on this shell. Of the exact fans at the vertex
+            // exactly one may be on it. Nothing may have been merged into the vertex: a fan of the same cell could have come from there. And a vertex that was merged
+            // into one of the fan's counts like it: the fan can come from the cell of either.
+            int fan_of_cell(int material, int vtx, int[] rounded, List<int[]> fansAt, Dictionary<int, int> owner)
+            {
+                if (!AllSteps || (Merged != null && vtx < Merged.Length && Merged[vtx] != null)) return -1;
+                Dictionary<int, List<int>> at = shells_at(material);
+                int shell = -1;
+                foreach (int x in rounded)
+                    if (at.TryGetValue(x, out List<int> on) && on.Count == 1) shell = on[0];
+                if (shell < 0) return -1;
+                foreach (int x in rounded) {
+                    // (one with a vertex that only another fan has: glued together)
+                    if (owner.TryGetValue(x, out int o) && o >= 0) return -1;
+                    foreach (int u in class_of(x))
+                        if (at.TryGetValue(u, out List<int> on) && on.BinarySearch(shell) < 0) return -1;
+                }
+                int from = -1;
+                for (int j = 0; j < fansAt.Count; ++j) {
+                    bool all = true;
+                    foreach (int w in fansAt[j]) all &= at[w].BinarySearch(shell) >= 0;
+                    if (!all) continue;
+                    if (from >= 0) return -1;
+                    from = j;
+                }
+                return from;
             }
 
             // whether the vertices of an exact fan, each replaced by the one it was merged into, are those of a rounded fan (sorted, as fan_neighbours gives them)
