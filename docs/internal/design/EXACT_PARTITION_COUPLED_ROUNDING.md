@@ -102,6 +102,8 @@ $$\|p(v) - p_0(u)\|_2 \le D_2(u) := \max\bigl(\texttt{RoundingMaxDisplacement} \
 1. *Termination:* Every loop has hard deterministic caps (`maxPasses <= 4` in Phase A, single Phase C residual pass with `maxPasses <= 3`, `<= 3` 2V rounds per phase, `<= 512` collapse edits per drain, `MaxTotalCollapseAttempts = 4096`, `MaxDiscreteCandidatesPerVertex = 512`, `MaxTotalSingleEvals = 32768`, `MaxJointProbesPerPair = 8192`, `MaxTotalJointProbes = 131072`, `MaxJointEvalsPerPair = 128`, `MaxTotalJointEvals = 2048`), every accepted 1V/2V move strictly decreases the non-negative lexicographic tuple `(InvShells, Shared3, Crossings, Degen)`, and every accepted collapse removes at least one triangle.
 2. *Determinism & $2^k$ Scaling:* `ExactMeshPartitionCoupledRounding.cs` is enrolled in `G3D0001–G3D0009` with `DeterministicApis.txt` coverage, zero `float`, zero FMA, and zero parallel loops. All thresholds and step ladders are exact degree-1 homogeneous under `ldexp_exact(..., k)` and all exact predicates are sign-invariant under positive scaling. $\square$
 
+*Order of the checks (the results do not depend on it).* A place is taken only if its defects are strictly fewer and no sweep of Theorem 3 is rejected. At one corner it is mostly the same incident triangle whose sweep is rejected at place after place, so its sweep comes first, before the defects of the place are counted (`swept_order`, `LastSweptReject`). At a corner with 307 triangles and about 10,000 nearby ones a rejected place costs one sweep in place of the count and up to 307 sweeps.
+
 ---
 
 ## 5. Measured In-Process Escalation Benchmark & Blind Verification
@@ -131,11 +133,44 @@ Full in-process before/after measurements (`EnableCoupledEscalation = false` vs 
   - It is no promise for the shape of a thin layer: one thinner than the displacement bound can lose a part, as in the rounding before this step.
 - *Clean.* The result is taken only if all audits pass (degenerate, crossing and double triangles, orientation of the shells, pinches, nesting of the materials, area floor of the sheets), and only in place of a result that was not clean. Everything else stays bit for bit.
 
-**Cost.** A failed ball is not tried again until a step changes something, and all rounds together compare at most 4 million pairs of triangles plus 1,000 for each triangle. The search for flat pieces and the audits go once over the triangles of each material, however many contacts it has, and at a contact once over the corners of the fans there, however many cells touch (800 cells at one vertex: 0.6 s, with the pairs of fans one by one more than 100 s). The token is read for each contact and before each defect. The scenes that came out clean needed up to 224,000 pairs (321 triangles).
+**Cost.** A failed ball is not tried again until a step changes something, and all rounds together compare at most 4 million pairs of triangles plus 1,000 for each triangle. The search for flat pieces and the audits go once over the triangles of each material, however many contacts it has, and at a contact once over the corners of the fans there, however many cells touch (800 cells at one vertex: 0.6 s, with the pairs of fans one by one more than 100 s). The token is read for each contact and before each defect. `TryPart` and `TryPartSide` (6.1) try many places for one defect, so they look at the limit and the token before each. The scenes that came out clean needed up to 224,000 pairs (321 triangles).
 
 The weight of a defect in the comparison of a step is 4, that of a pinch 1: a cut can leave pinches that the next round removes.
 
 **Order.** The step must run last. Before the escalation it changed results that the escalation makes clean without it (4 clean scenes became marked, 38 other ones changed).
+
+### 6.1 The steps that lose no vertex
+
+On a run over 440 random scenes of real models, most results that stayed marked had one of these causes: walls of two inputs with nearly the same place whose edges the repair of the sheets flipped differently, so that flat triangles cross; triangles without an area (caps) along a side where several walls meet; a contact that the rounding made; and a thin cell that the repair turned over. Drawing the place together does not help there, for the vertices are farther apart than the bound or belong to different cells.
+
+If the steps above do not make the result clean, `TryClean` starts again from the complex before them, now with these steps too. So a result that the steps above make clean stays bit for bit as it was. For each defect the first step that leaves fewer defects is taken, in this order: `TryCut`, then the ones below, then `TryDraw`; caps come before all other defects.
+
+- `TryNet`: walls with the same three corners become the wall between the outer two materials.
+- `TryFlip`: a side of one of two triangles that cross is flipped. Both triangles of the flip are of one sheet, and the two diagonals cross when seen along their common normal. (Up to three flips in a row before the count of defects was looked at cured no more of the 640 generated scenes or the 18 real ones.)
+- `TryJoin`: a corner that lies on the wrong side of a side or a triangle of another wall, closer than the bound. All triangles at that side (or with those corners) are split at the corner.
+- `TrySplit`: for a cap, a flip of its long side; else the corner moves off the side by a small part of the bound; else the side is led through the corner as in `TryJoin`.
+- `TryPart`: a material touches itself where the exact complex does not. One of the parts gets a vertex of its own, at the exact place of a vertex that was merged into this one, or a small part of the bound beside it. Where the part has a side in common with other walls, a triangle between the two vertices closes the gap. One part goes in each round, so a contact of more than nine parts stays.
+- `TryPartSide`: a material has a side more than twice where the exact complex does not. Two triangles of one sheet there get a new corner in the middle of the side, a small part of the bound beside it.
+- `TryRestore`: the vertices of a cell that is turned over, or of a contact, go back to their exact places. `TryTurn`: one corner of a tetrahedron that is turned over goes to the other side of its opposite face.
+
+**Why the result is right.** The argument is that of section 6; what is new:
+
+- *Closed.* A split replaces a triangle by triangles with the same boundary once every triangle at the side is split, and a flip keeps the boundary of the two. In `TryPart` the boundary of each material in the part runs along a side `v-w` some number of times more in one direction; the triangles `(v, v', w)` take exactly this number (`gaps_beside`), so nothing stays open.
+- *Close.* Each corner of a triangle has a bound `w` on how far the wall is from its exact place there: its own way from its exact place, or what `Shift` says. At any other point of the triangle the bound is the mean of its three corners, by the weights of the point. This holds when only vertices move, and the steps keep it:
+  - A split leads a side `a-b` through a corner `c` at the distance `h` from it. A point of the new triangle with the weight `λ` for `c` lies `λ h` at most from a point of the old one that has `λ` for the place on `a-b` instead of `c`. So `w(c) = max(w(a), w(b)) + h` is enough (`way_led`), and nothing changes at the other corners. In a triangle it is the same with its three corners.
+  - A flip from `a-b` to `c-d` moves the wall by the distance `h` of the two sides where they cross, and by less towards the four sides around. The old bound, plus this, and the new bound are both linear on the four triangles that the two sides cut, so they are compared where the two cross: `w(c) = w(d) = max(w(a), w(b)) + h` is enough.
+  - Walls that go onto each other (`fill_flat_pieces`, `TryCut`): one wall stands for all of them, so each corner gets the largest `w` of the piece and its thickness (`carry`).
+  - When the vertex moves on, `Shift` grows by the way it moves. A step is refused if a `w` would pass the displacement bound. The first run keeps its older sum of a vertex's way and its `Shift`.
+- *No cell is lost, clean:* the same checks at the end (`KeepsCells`, all audits). A new vertex counts as the one that it stands for (`CopyOf`).
+- *The origin of a triangle.* The two triangles after a flip share out what both covered, and one of them can lie on the face of the other. A triangle farther from the plane of its face than the bound takes the closest face among the triangles of the step (`renew_source`). What the rounding of the face's normal can make of the distance counts for the face that the triangle has, so a face hardly wider than an ulp keeps its triangle.
+
+- *A contact of the exact complex.* The criterion of #2205 knows a rounded fan by a vertex that only one exact fan has at the contact. The repair of a sheet can replace this vertex by a flip next to the contact, and a contact that the exact complex has was marked. In this step a fan is also known by its cell (`fan_of_cell`): it has a vertex of the exact complex that lies on one shell of the material alone, all of its exact vertices lie on that shell, and the same goes for the vertices merged into these; exactly one exact fan at the contact is on the shell, and nothing was merged into the contact. If two exact fans there are on one shell, or the fan has new vertices only, it stays a defect.
+
+- *A contact along a side.* Two walls of a material that run along one side can hang together across it, so that there is one fan at each end and the criterion of #2205 sees nothing. In the run with all steps, a side that a material has more than twice is a defect unless the exact complex has it with as many triangles, between the same vertices or ones merged into them (`HasSide`). Results that are clean without that run are not checked for it (#4397).
+
+**Cells that would be lost.** A step that `loses_shell` refuses, `KeepsCells` or a cell that stays turned over names the cell (`LostCells`). With `AbsorbThinCells`, `try_absorb_thin_defect_cells` then gets these cells, with its own certificate of 4 ulp and its list `AbsorbedCells`, and the rounding runs once more without them. If that round is not clean either, the result is the one before it (`RoundSnapshot`). A thicker cell is never taken, and the result stays marked.
+
+**What stays marked.** Many thin layers folded on each other, rows of caps beside another layer, and cells thinner than the displacement bound but thicker than 4 ulp that no step can keep.
 
 ## 7. What the repeated checks keep (#3982)
 

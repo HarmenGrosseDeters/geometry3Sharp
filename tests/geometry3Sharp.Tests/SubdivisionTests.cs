@@ -1855,6 +1855,26 @@ namespace geometry3Sharp.Tests
             Vector3d expectedTwoInf = 0.5 * vCrease + 0.5 * p0;
             Assert.True((ccTwoInf.Result.GetVertex(v0) - expectedTwoInf).Length < 1e-13,
                 $"Two-inf+frac got {ccTwoInf.Result.GetVertex(v0)}, expected {expectedTwoInf}");
+
+            // Mutant killer (Loop): two fractional creases (0.5 each) blend with t = 0.5 * FracSum (0.5), not FracSum (1.0).
+            DMesh3 oct = MakeOctahedron();
+            int lv = 0;
+            var lNbs = new List<int>();
+            foreach (int nb in oct.VtxVerticesItr(lv))
+                lNbs.Add(nb);
+            Assert.Equal(4, lNbs.Count);
+            var loopSmooth = new LoopSubdivision { Input = oct, Levels = 1, UseParallel = false };
+            Assert.True(loopSmooth.Compute(), loopSmooth.Error);
+            var loopTwoFrac = new LoopSubdivision { Input = oct, Levels = 1, UseParallel = false };
+            loopTwoFrac.SetCrease(lv, lNbs[0], 0.5);
+            loopTwoFrac.SetCrease(lv, lNbs[1], 0.5);
+            Assert.True(loopTwoFrac.Compute(), loopTwoFrac.Error);
+            Vector3d lp0 = oct.GetVertex(lv);
+            Vector3d lvSmooth = loopSmooth.Result.GetVertex(lv);
+            Vector3d lvCrease = 0.75 * lp0 + 0.125 * oct.GetVertex(lNbs[0]) + 0.125 * oct.GetVertex(lNbs[1]);
+            Vector3d expectedLoopTwoFrac = 0.5 * lvSmooth + 0.5 * lvCrease;
+            Assert.True((loopTwoFrac.Result.GetVertex(lv) - expectedLoopTwoFrac).Length < 1e-13,
+                $"Loop two-frac got {loopTwoFrac.Result.GetVertex(lv)}, expected {expectedLoopTwoFrac}");
         }
 
         [Fact]
@@ -1872,27 +1892,28 @@ namespace geometry3Sharp.Tests
             double angle = Vector3d.AngleD(cc0.LimitNormals[1], cc5.LimitNormals[1]);
             Assert.True(angle < 1e-6, $"Asymmetric 2-face border normal drifted by {angle} deg");
 
-            // Mutant killer: n-gon border vertex alpha factor at Levels=0 vs Levels=5.
-            // Open pentagon + adjacent quad sharing one edge so boundary vertex sees an n-gon (m=5).
+            // Mutant killer: n-gon border vertex alpha factor (requires k >= 3 faces with at least one n-gon so vCur != 0)
+            // at Levels=0 vs Levels=5. Vertex 1 sits on the border shared by a 5-gon and two quads (k=3).
             var m = new DPolyMesh();
-            m.AppendVertex(new Vector3d(0, 0, 0.0));
-            m.AppendVertex(new Vector3d(1, 0, 0.1));
-            m.AppendVertex(new Vector3d(1.5, 0.8, 0.25));
-            m.AppendVertex(new Vector3d(0.5, 1.4, -0.15));
-            m.AppendVertex(new Vector3d(-0.4, 0.9, 0.3));
-            m.AppendVertex(new Vector3d(2.2, 0.1, -0.2));
-            m.AppendVertex(new Vector3d(2.4, 1.0, 0.15));
-            m.AppendFace(new[] { 0, 1, 2, 3, 4 });
-            m.AppendFace(new[] { 1, 5, 6, 2 });
+            m.AppendVertex(new Vector3d(0.0, 0.0, 0.0));   // 0
+            m.AppendVertex(new Vector3d(1.0, 0.0, 0.15));  // 1 (border, k=3)
+            m.AppendVertex(new Vector3d(1.5, 0.8, 0.25));  // 2
+            m.AppendVertex(new Vector3d(0.5, 1.4, -0.15)); // 3
+            m.AppendVertex(new Vector3d(-0.4, 0.9, 0.3));  // 4
+            m.AppendVertex(new Vector3d(2.3, 0.6, -0.2));  // 5
+            m.AppendVertex(new Vector3d(2.1, -0.5, 0.35)); // 6
+            m.AppendVertex(new Vector3d(1.6, -1.2, -0.1)); // 7
+            m.AppendVertex(new Vector3d(0.6, -1.0, 0.2));  // 8
+            m.AppendFace(new[] { 0, 1, 2, 3, 4 }); // 5-gon (border edge 0-1)
+            m.AppendFace(new[] { 1, 6, 5, 2 });    // 4-gon
+            m.AppendFace(new[] { 1, 8, 7, 6 });    // 4-gon (border edge 1-8)
             var n0 = new CatmullClarkSubdivision { Input = m, Levels = 0, ProjectToLimitSurface = true, ComputeLimitNormals = true, UseParallel = false };
             var n5 = new CatmullClarkSubdivision { Input = m, Levels = 5, ProjectToLimitSurface = true, ComputeLimitNormals = true, UseParallel = false };
             Assert.True(n0.Compute(), n0.Error);
             Assert.True(n5.Compute(), n5.Error);
-            // Vertex 1 and 2 are 2-face border vertices touching the 5-gon and 4-gon.
-            for (int bv = 1; bv <= 2; ++bv) {
-                double a = Vector3d.AngleD(n0.LimitNormals[bv], n5.LimitNormals[bv]);
-                Assert.True(a < 1e-5, $"N-gon border vertex {bv} normal drifted by {a} deg");
-            }
+            // Vertex 1 is the k=3 border vertex touching the 5-gon and both 4-gons.
+            double a1 = Vector3d.AngleD(n0.LimitNormals[1], n5.LimitNormals[1]);
+            Assert.True(a1 < 1e-5, $"N-gon k=3 border vertex 1 normal drifted by {a1} deg");
         }
 
         [Fact]

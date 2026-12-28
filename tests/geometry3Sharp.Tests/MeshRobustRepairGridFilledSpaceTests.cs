@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using g3;
 using gs;
@@ -63,6 +64,88 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
             Assert.False(Solid(on.Mesh, 4, 3, 4.5), "the space under the roof is open");
             Assert.True(Solid(on.Mesh, 4, 3, 1.5), "the block is there");
+        }
+
+        /// <summary>
+        /// a body stored inside out in the open space under the roof (#3930; a web model: a figure in front of a bent sheet). The roof has most of the directions around it, as a body with a large hole would,
+        /// and the wrap lies around it at a distance: a little solid on all its sides makes it no wall in the solid, which the wrap would have filled
+        /// </summary>
+        [Fact]
+        public void ABodyInsideOutUnderTheRoof_IsNoHollowSpaceThatTheWrapFills()
+        {
+            const double z = 3.8, half = 0.4;
+            DMesh3 figure = Box(4 - half, 3 - half, z - half, 4 + half, 3 + half, z + half);
+            figure.ReverseOrientation();
+            DMesh3 given = Join(Attic(), figure);
+            Assert.InRange(new DMeshAABBTree3(given, true).WindingNumber(new Vector3d(4, 3, z)), -0.5, -0.25);
+            MeshRobustRepair on = Grid(given, MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, on.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh, true));
+            Assert.True(Solid(on.Mesh, 4, 3, z), "the body is there");
+            Assert.False(Solid(on.Mesh, 2, 3, 4.5), "the attic is open");
+            Assert.Equal(0, on.WallsUnderAHole);        // (a wrap has solid around every wall)
+            Assert.False(on.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
+        }
+
+        /// <summary> a wall across two bodies that touch is one of the input: it is named also where the wrap of the file took the place of the repair </summary>
+        [Fact]
+        public void AWallAcrossTwoBodies_IsNamed_WhereTheWrapTookThePlace()
+        {
+            DMesh3 block = Box(12.6, 2.4, 2.4, 13.4, 3.6, 3.6);
+            block.ReverseOrientation();
+            MeshRobustRepair on = Grid(Join(Join(Join(Attic(), Box(12, 2, 2, 13, 4, 4)), Box(13, 2, 2, 14, 4, 4)), block), MeshRobustRepair.InputWraps.GridFilledSpaces);
+            Assert.True(on.Apply(), on.ResultReason);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, on.InputWrapReason);
+            Assert.Equal(1, on.WallsAcrossBodies);
+            Assert.True(on.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
+        }
+
+        /// <summary> the same body where the wrap is the only result: it keeps its solid, and nothing is refused </summary>
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void ABodyInsideOutUnderTheRoof_StaysSolidInAWrap(bool wallsPutBack)
+        {
+            DMesh3 figure = Box(3.6, 2.6, 3.4, 4.4, 3.4, 4.2);
+            figure.ReverseOrientation();
+            MeshRobustRepair r = Grid(Join(Attic(), figure), MeshRobustRepair.InputWraps.None);
+            r.SkipSolidifyForTests = true;
+            r.NoHollowsPutBack = wallsPutBack == false;
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.False(r.HollowSpacesPutBack);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.Equal(0, r.WallsUnderAHole);         // (the wrap has solid around it, as around everything)
+            Assert.True(Solid(r.Mesh, 4, 3, 3.8), "the body is there");
+        }
+
+        /// <summary>
+        /// a body stored inside out in the corner of three sheets: the grid fills the corner, with the body in its solid. Were the body taken for a hollow space there, the result would be refused or the body
+        /// come back hollow, and no wrap would take its place. Where the grid's result stands, it has a mark
+        /// </summary>
+        [Fact]
+        public void ABodyInsideOutInTheCornerOfThreeSheets_IsNoHollowSpaceThatTheGridFills()
+        {
+            const double at = 4, half = 1.5;
+            DMesh3 corner = Box(0, 0, 0, 10, 10, 10), figure = Box(at - half, at - half, at - half, at + half, at + half, at + half);
+            foreach (int t in corner.TriangleIndices().ToArray())
+                if (corner.GetTriCentroid(t).x > 9.9 || corner.GetTriCentroid(t).y > 9.9 || corner.GetTriCentroid(t).z > 9.9)
+                    corner.RemoveTriangle(t);
+            figure.ReverseOrientation();
+            var r = new MeshRobustRepair(Join(new DMesh3(corner, true), figure)) { SurfaceWrapAlpha = 0.015, SurfaceWrapOffset = 0.004, SolidifyResolution = 48, SimplifyAlphaWrap = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.InputWrapFilledSpace, r.InputWrapReason);
+            Assert.True(Solid(r.Mesh, at, at, at), "the body is there");
+            Assert.False(Solid(r.Mesh, 8, 8, 2), "the corner is open");
+            Assert.Equal(0, r.WallsUnderAHole);
+            var grid = new MeshRobustRepair(Join(new DMesh3(corner, true), figure)) { SolidifyResolution = 48, WrapInput = MeshRobustRepair.InputWraps.None };
+            Assert.True(grid.Apply(), grid.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, grid.ResultPath);
+            Assert.True(Solid(grid.Mesh, at, at, at), "the body is there");
+            Assert.Equal(1, grid.WallsUnderAHole);
+            Assert.True(grid.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace));
         }
 
         [Fact]

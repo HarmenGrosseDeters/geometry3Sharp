@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -13,11 +13,14 @@ namespace g3
             HaveBoundary = false;
             IsBoundaryVtxCache = new bool[mesh.MaxVertexID];
             if (bMeshIsClosed == false) {
-                foreach (int eid in mesh.BoundaryEdgeIndices()) {
-                    Index2i ev = mesh.GetEdgeV(eid);
-                    IsBoundaryVtxCache[ev.a] = true;
-                    IsBoundaryVtxCache[ev.b] = true;
-                    HaveBoundary = true;
+                int maxE = mesh.MaxEdgeID;
+                for (int eid = 0; eid < maxE; ++eid) {
+                    if (mesh.IsEdge(eid) && mesh.IsBoundaryEdge(eid)) {
+                        Index2i ev = mesh.GetEdgeV(eid);
+                        IsBoundaryVtxCache[ev.a] = true;
+                        IsBoundaryVtxCache[ev.b] = true;
+                        HaveBoundary = true;
+                    }
                 }
             }
         }
@@ -616,15 +619,21 @@ skip_to_end:
                 mesh.SetVertex(vID, projected);
             };
 
+            StageProgressReporter rep = activeProgress;
             if (!PreventSelfIntersections) {
-                gParallel.ForEachSmall<int>(project_vertices(), project);
+                if (run_vertex_stage(rep, "project", project_vertices(), true, project, out int projTotal) && rep != null)
+                    rep.CompleteStage("project", projTotal);
                 return;
             }
+
             // the projection moves vertices without the check of a collapse: move all, then take back the moved vertices of every
             // pair of triangles that intersects now and did not before, and of every move that carried the surface past a separate
             // part (which leaves no intersection), until there is none of either
             var before = new DMesh3(mesh);
-            gParallel.ForEachSmall<int>(project_vertices(), project);
+            if (!run_vertex_stage(rep, "project", project_vertices(), true, project, out int total)) {
+                mesh.Copy(before);
+                return;
+            }
             bool moved(int v) {
                 Vector3d old = before.GetVertex(v), now = mesh.GetVertex(v);
                 return old.x != now.x || old.y != now.y || old.z != now.z;
@@ -632,6 +641,10 @@ skip_to_end:
             PartSides sides = PreventPartJumps ? PartSides.Of(mesh) : null;
             var back = new List<int>();
             while (true) {
+                if (rep != null && Cancelled()) {
+                    mesh.Copy(before);
+                    return;
+                }
                 back.Clear();
                 foreach (Index2i pair in gs.MeshRepairMetrics.NewSelfIntersectionPairs(before, mesh)) {
                     for (int side = 0; side < 2; ++side) {
@@ -648,6 +661,8 @@ skip_to_end:
                 foreach (int v in back)
                     mesh.SetVertex(v, before.GetVertex(v));
             }
+            if (rep != null)
+                rep.CompleteStage("project", total);
         }
 	}
 }
