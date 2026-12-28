@@ -95,6 +95,7 @@ namespace gs
             public readonly List<Triangle3d> Tris = new List<Triangle3d>(4);
             public readonly List<int> Replaced = new List<int>(2);
             public readonly Vector3d[] Targets = new Vector3d[2];
+            public readonly double[] Weights = new double[8];
             public void Clear() { Ids.Clear(); Tris.Clear(); }
             public void Add(Index3i id, Triangle3d t) { Ids.Add(id); Tris.Add(t); }
         }
@@ -303,21 +304,25 @@ namespace gs
 
         /// <summary>
         /// mean (by triangle area) and largest distance of the vertices, edge midpoints and centroids of a to the mesh of b (verticesOnly: the largest distance of the vertices); false if cancelled.
-        /// cells: a triangle with more than its share of so many equal areas is sampled at the centroids of n x n equal parts as well, and its mean is
-        /// theirs (a flat face of two triangles would otherwise be seen at a handful of points)
+        /// cells: the samples are spread by area instead. A triangle with more than its share of so many equal areas is sampled at the centroids of n x n equal
+        /// parts too, and its mean is theirs (a flat face of two triangles would otherwise be seen at a handful of points); the others have no samples
+        /// on their edges, and their mean is the quadratic rule over corners and centroid; below a quarter of a share the corners alone do (dense inputs)
         /// </summary>
         internal static bool Distances(DMesh3 a, DMeshAABBTree3 b, int maxThreads, WorkerTeam shared, Func<bool> cancel, out double mean, out double max, bool verticesOnly = false, int cells = 0)
         {
             mean = max = 0;
-            int nv = a.MaxVertexID, ne = verticesOnly ? 0 : a.MaxEdgeID, nt = verticesOnly ? 0 : a.MaxTriangleID;
+            int nv = a.MaxVertexID, ne = verticesOnly || cells > 0 ? 0 : a.MaxEdgeID, nt = verticesOnly ? 0 : a.MaxTriangleID;
             // the parts of the large triangles: part j of partOf[k] is sample nv + ne + nt + partStart[k] + j
             var partOf = new List<int>(); var partSide = new List<int>(); var partStart = new List<int>();
             int parts = 0;
+            bool[] cornersOnly = null;
             if (cells > 0 && !verticesOnly) {
                 double all = 0;
                 foreach (int t in a.TriangleIndices()) all += a.GetTriArea(t);
+                cornersOnly = new bool[nt];
                 foreach (int t in a.TriangleIndices()) {
                     double share = a.GetTriArea(t) / all * cells;
+                    cornersOnly[t] = share < 0.25;
                     if (!(share > 1)) continue;
                     int n = (int)Math.Ceiling(Math.Sqrt(share));
                     partOf.Add(t); partSide.Add(n); partStart.Add(parts);
@@ -348,7 +353,7 @@ namespace gs
                         int i = start + k;
                         if (i < nv) { if (a.IsVertex(i) && a.GetVtxEdgeCount(i) > 0) d[i] = dist(a.GetVertex(i)); }
                         else if (i < nv + ne) { if (a.IsEdge(i - nv)) { Index2i ev = a.GetEdgeV(i - nv); d[i] = dist(0.5 * (a.GetVertex(ev.a) + a.GetVertex(ev.b))); } }
-                        else if (i < nv + ne + nt) { if (a.IsTriangle(i - nv - ne)) d[i] = dist(a.GetTriCentroid(i - nv - ne)); }
+                        else if (i < nv + ne + nt) { if (a.IsTriangle(i - nv - ne) && !(cornersOnly != null && cornersOnly[i - nv - ne])) d[i] = dist(a.GetTriCentroid(i - nv - ne)); }
                         else d[i] = dist(partCentroid(i - nv - ne - nt));
                     });
                 }
@@ -360,7 +365,6 @@ namespace gs
             double sum = 0, total = 0;
             int next = 0;
             foreach (int t in a.TriangleIndices()) {
-                Index3i te = a.GetTriEdges(t);
                 double w = a.GetTriArea(t), m;
                 if (next < partOf.Count && partOf[next] == t) {
                     int count = partSide[next] * partSide[next], first = nv + ne + nt + partStart[next];
@@ -368,7 +372,12 @@ namespace gs
                     for (int j = 0; j < count; ++j) m += d[first + j];
                     m /= count;
                     next++;
+                } else if (cells > 0) {
+                    Index3i tv = a.GetTriangle(t);
+                    double corners = (d[tv.a] + d[tv.b] + d[tv.c]) / 3;
+                    m = cornersOnly[t] ? corners : 0.25 * corners + 0.75 * d[nv + ne + t];
                 } else {
+                    Index3i te = a.GetTriEdges(t);
                     m = (d[nv + te.a] + d[nv + te.b] + d[nv + te.c] + d[nv + ne + t]) / 4;
                 }
                 sum += w * m;
@@ -497,8 +506,20 @@ namespace gs
                 sc.Add(replace(v0, ev.b, nv), replace(v0, t0, ev.b, x)); sc.Add(replace(v0, ev.a, nv), replace(v0, t0, ev.a, x));
                 sc.Add(replace(v1, ev.b, nv), replace(v1, t1, ev.b, x)); sc.Add(replace(v1, ev.a, nv), replace(v1, t1, ev.a, x));
                 if (!shapes_ok(sc.Tris, n0, 0, 2) || !shapes_ok(sc.Tris, n1, 2, 4)) continue;
-                step.Mid[0] = distance(0.5 * (a + x)); step.Mid[1] = distance(0.5 * (b + x)); step.Mid[2] = distance(0.5 * (c + x)); step.Mid[3] = distance(0.5 * (d + x));
-                for (int i = 0; i < 4; ++i) step.Centroid[i] = distance(centroid(sc.Tris[i]));
+                // (the sums only grow, so a step that fails on some of its samples needs no more of them)
+                double r0 = area(sc.Tris[0]), r1 = area(sc.Tris[1]), r2 = area(sc.Tris[2]), r3 = area(sc.Tris[3]), kept = 4 * SplitGain * old - (r0 * ac + r1 * bc + r2 * ad + r3 * bd);
+                if (!(kept > 0)) continue;
+                double[] weights = sc.Weights;
+                weights[0] = r0 + r2; weights[1] = r1 + r3; weights[2] = r0 + r1; weights[3] = r2 + r3;
+                weights[4] = r0; weights[5] = r1; weights[6] = r2; weights[7] = r3;
+                bool fails = false;
+                for (int i = 0; i < 8 && !fails; ++i) {
+                    double dist = distance(i == 0 ? 0.5 * (a + x) : i == 1 ? 0.5 * (b + x) : i == 2 ? 0.5 * (c + x) : i == 3 ? 0.5 * (d + x) : centroid(sc.Tris[i - 4]));
+                    if (i < 4) step.Mid[i] = dist; else step.Centroid[i - 4] = dist;
+                    kept -= weights[i] * dist;
+                    fails = !(kept > -1e-9 * old) || (CheckFarther && !(dist <= limit));
+                }
+                if (fails) continue;
                 double now = (area(sc.Tris[0]) * (ac + step.Mid[0] + step.Mid[2] + step.Centroid[0]) + area(sc.Tris[1]) * (bc + step.Mid[1] + step.Mid[2] + step.Centroid[1])
                     + area(sc.Tris[2]) * (ad + step.Mid[0] + step.Mid[3] + step.Centroid[2]) + area(sc.Tris[3]) * (bd + step.Mid[1] + step.Mid[3] + step.Centroid[3])) / 4;
                 double far = 0;

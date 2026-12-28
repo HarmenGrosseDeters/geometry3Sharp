@@ -403,7 +403,7 @@ namespace gs
         /// <summary> FitToInput refines where the surface is farther than this from the input. If not positive: half of UsedOffset. Smaller follows curves more closely, with more triangles and time </summary>
         public double FitTolerance = 0;
 
-        /// <summary> the report of FitToInput: distances are measured at samples (vertices, edge midpoints, centroids, and points spread over large input triangles), they are no bounds </summary>
+        /// <summary> the report of FitToInput: distances are measured at samples (of the wrap: vertices, edge midpoints and centroids; of the input: vertices, and points spread over its larger triangles), they are no bounds </summary>
         public sealed class FitToInputReport
         {
             /// <summary> the fitted surface was farther from the input than the plain wrap (see FitToInput), so the plain wrap is the result </summary>
