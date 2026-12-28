@@ -200,7 +200,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 
 ### Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`)
 
-**Experimental.** A class of its own that fills a closed surface directly. The border of the tets stays within `Tolerance` (default `0.001`, 0.1 % of the bounding box diagonal) of the input. Example: [EnvelopeTetExample.cs](../examples/EnvelopeTetExample.cs). How it works: [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md)
+**Usable with stated limits, closed inputs only.** A class of its own that fills a closed surface directly. The border of the tets stays within `Tolerance` (default `0.001`, 0.1 % of the bounding box diagonal) of the input. Example: [EnvelopeTetExample.cs](../examples/EnvelopeTetExample.cs). How it works: [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md)
 
 | You want | Use |
 |---|---|
@@ -209,7 +209,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 | the fewest tets and the largest angles from a closed input, eg for a simulation that runs many times | `MeshEnvelopeTetrahedralization` |
 | the input's own triangles as the border, small parts | `KeepInputSurface` |
 
-- **How often it works:** on 212 closed Thingi10K models it had never seen it gave a right result for 97 % (95 % interval 94 to 99 %), `SurfaceTolerance` for 86 % and the default for 81 %. CAD exports, scans and web models are not measured yet. Numbers: [Measured](../algorithms/ENVELOPE_TET_MESHING.md#measured).
+- **How often it works:** on 212 closed Thingi10K models it had never seen it gave a right result for 97 % (95 % interval 94 to 99 %), `SurfaceTolerance` for 86 % and the default for 81 %. On 100 closed CAD parts of one library it was 94 % (88 to 97 %) against 85 and 75 %. On 204 closed web models it was 78 % (72 to 83 %) against 67 % for `SurfaceTolerance`; models that cross themselves are the hard ones (88 of 130, the others 71 of 74). Scans are not measured yet. Numbers: [Measured](../algorithms/ENVELOPE_TET_MESHING.md#measured).
 - **Input:** closed. Parts may cross or touch and become one solid; hollow spaces stay empty; a closed shell with some faces wound the wrong way is turned. An open surface is refused with `InputNotSupported`: close it first, eg with `MeshRobustRepair`.
 - **`Success`:** the tets are valid (`TetMeshQuality.NotValidReason`), no dihedral angle is below 1° and at most 1 % of the tets are below 5°. The limits on volume, parts, holes and distance are those of `MeshTetrahedralization` with the same names and defaults (`MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance`).
 - **The tolerance holds one way:** no point of the tets' border is farther than `UsedTolerance` from the input. The other way, from the input to the border, is only measured and limited by `MaxWholeDistance` (2 %); read `Fidelity.WholeSurfaceDistance`. Sharp edges can move by the tolerance.
@@ -280,6 +280,7 @@ In `g3cli tetmesh`, pass `--curvature-sizing-factor`, `--target-tet-count`, and 
 
 ## Volumetric Mesh Untangling and Hex Quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP002` (see the README).
 - **Namespace & classes:** `gs.VolumetricMeshUntangler`, `gs.VolumetricUntangleResult`, `gs.VolumetricUntangleStatus`, `gs.HexMeshQuality`, `gs.HexQualityStatistics`
 - **Example:** [VolumetricUntanglerExample.cs](../examples/VolumetricUntanglerExample.cs)
 - **What it does:** Untangles inverted tetrahedral (`TetMesh3` or `(vertices, Index4i[])`) and hexahedral (`(vertices, int[][])`) meshes using a 3D Garanzha et al. (2021) regularized barrier solver with deterministic greedy vertex coloring, parallel per-color `3x3` Gauss-Newton steps, and a globally positive-semidefinite Hessian.

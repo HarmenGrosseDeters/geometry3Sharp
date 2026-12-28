@@ -139,6 +139,8 @@ mcOffset.Generate();
 
 For production closed offsets and CAD insets (`d = ±0.12` on an L-block of volume `2.880000`), pick between `gs.MeshOffset` (rounded convex edges + certified distance band `BandDeviation`) and `gs.MeshMiteredOffset` (exact offset half-spaces intersected/unioned in `ExactMeshBoolean`).
 
+Experimental: `MeshMiteredOffset` needs `#pragma warning disable G3EXP005` (see the README).
+
 <!-- snippet: Tutorial04BooleansAndOffsetsExample.cs#t04_certified_and_mitered_offsets -->
 ```csharp
 var certifiedOffset = new MeshOffset(lBlock, offsetDistance) {
