@@ -122,7 +122,7 @@ namespace g3cli.Tests
             Assert.Equal(4.0, Sum("0"), 12);
             Assert.Equal(-4.0, Sum("1"), 12);
             Assert.Equal(0.0, Sum("2"), 12);
-            DMesh3 far = StandardMeshReader.ReadMesh(m.Far);
+            DMesh3 far = StandardMeshReader.ReadMergedMesh(m.Far);
             foreach (string[] row in rows.Where(row => row[0] == "2"))
                 Assert.Equal(far.GetVertex(int.Parse(row[1])), new Vector3d(P(row[2]), P(row[3]), P(row[4])));
         }

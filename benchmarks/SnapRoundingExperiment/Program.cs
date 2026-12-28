@@ -175,7 +175,7 @@ static class Program
                 return (a, b, Enum.Parse<Ops>(name.Substring(name.LastIndexOf(':') + 1)));
             }
             case "file": {
-                DMesh3 m = StandardMeshReader.ReadMesh(name.Substring(5));
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(name.Substring(5));
                 if (m == null) throw new IOException("cannot read " + name);
                 return (m, new DMesh3(), Ops.Union);
             }

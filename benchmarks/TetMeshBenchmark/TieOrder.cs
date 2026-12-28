@@ -48,7 +48,7 @@ static class TieOrder
         string tracePath = args.Length > 6 && args[6] != "nohdr" ? args[6] : null;
         if (Parts.Length == 0 || Parts.Any(c => "vtcb".IndexOf(c) < 0)) { Console.Error.WriteLine("G3_TIE_PARTS must be a non-empty subset of vtcb (it is \"" + Parts + "\")"); return 1; }
         var inputs = src == "proc" ? procedural.ToList()
-            : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(Path.GetFileName(src), StandardMeshReader.ReadMesh(src)) };
+            : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(Path.GetFileName(src), StandardMeshReader.ReadMergedMesh(src)) };
         if (args[args.Length - 1] != "nohdr") Console.WriteLine(Header);
         foreach (var kv in inputs) {
             string head = kv.Key + "," + alpha.ToString("G5", Inv) + "," + floor.ToString("G5", Inv);

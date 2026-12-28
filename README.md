@@ -68,7 +68,8 @@ DMesh3 Sphere(double x)
     return mesh;
 }
 DMesh3 a = Sphere(0), b = Sphere(1);
-// From files instead: DMesh3 a = StandardMeshReader.ReadMergedMesh("a.stl");  (null if it cannot be read)
+// From files instead: StandardMeshReader.ReadMeshes("a.glb") gives one mesh per object, ReadMergedMesh all of them
+// as one mesh (both null if the file cannot be read)
 
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
@@ -139,19 +140,22 @@ Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pa
 
 ### Usable with stated limits
 
-Measured on random Thingi10K samples, small ones:
+Measured on small random samples, from Thingi10K unless named:
 
 - sweep along a line: 120 of 120 sweeps of 20 models clean, at most 14.5 s ([#3085](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3085));
 - Minkowski sum with a cube or icosahedron: 40 of 40 sums of 20 models of at most 15,000 triangles clean, at most 9.8 s
   (larger sums can take 30 s and more); one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
 - collision of moving meshes: no missed hit in 396 judged sweeps of 99 pairs; the default mode reports 11 very close
-  passes as contact, `ExactCertification` none ([CollisionThingi](benchmarks/CollisionThingi/README.md)).
+  passes as contact, `ExactCertification` none ([CollisionThingi](benchmarks/CollisionThingi/README.md));
+- tetrahedra without a wrap, `MeshEnvelopeTetrahedralization`, closed inputs only: right on 206 of 212 print files, 94 of 100 CAD
+  parts of one library and 159 of 204 web models. The others are nearly all refused, most of them inputs whose faces cross; it can take
+  minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured)).
 
 Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
 
 The classes whose results are not reliable yet (and did not exist in upstream 1.0.324) carry `[Experimental("G3EXPxxx")]`; a compiler that knows the attribute (.NET 8 SDK or newer) reports an error, whatever the project targets, until you acknowledge the ID. Diagnostic IDs are grouped by area:
 
