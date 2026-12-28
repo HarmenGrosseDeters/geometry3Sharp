@@ -31,6 +31,11 @@ namespace g3
             public bool[] Alone;
             public HashSet<long> Together = new HashSet<long>(EdgeKeyComparer.Instance);
             public bool[] Source;
+            // the points of the pieces, and what changes in front of and behind a piece per input; measured (measure_inside_out_effect) only if an input has a part
+            // that may be inside out
+            public List<Index3i> Pieces = new List<Index3i>();
+            public List<Change> Changes = new List<Change>();
+            public bool Measured;
             public List<Vector3d>[] Places;
             public double[] Volume, Area, Reach;
             public Vector3d Origin;
@@ -40,6 +45,11 @@ namespace g3
             public int ThinParts;
         }
         InsideOutEffect insideOutEffect;
+
+        struct Change
+        {
+            public int Piece, Mesh, Front, Back;
+        }
 
         InsideOutEffect new_inside_out_effect(int inputs)
         {
@@ -60,11 +70,8 @@ namespace g3
         void add_inside_out_effect(ExactMeshArrangement.OutputTriangle t, List<int> stack, int[] front, int[] back, List<int> negative, bool[] alone)
         {
             InsideOutEffect e = insideOutEffect ?? (insideOutEffect = new_inside_out_effect(arr.Meshes.Count));
-            Vector3d a = (arr.PointToVector(t.A) - e.Origin) * e.Scale, b = (arr.PointToVector(t.B) - e.Origin) * e.Scale, c = (arr.PointToVector(t.C) - e.Origin) * e.Scale;
-            // (by the edges: with the three corners the rounding would not get smaller with the triangle, and a region of the size of a last digit would seem thick)
-            Vector3d normal = (b - a).Cross(c - a);
-            double volume = a.Dot(normal) / 6, area = normal.Length / 2, reach = MathUtil.MaxExact((b - a).LengthSquared, MathUtil.MaxExact((c - a).LengthSquared, (c - b).LengthSquared));
             e.Alone = alone;
+            e.Pieces.Add(new Index3i(t.A, t.B, t.C));
             foreach (int m in negative) {
                 if (front[m] == 0 && back[m] == 0)
                     continue;
@@ -72,19 +79,46 @@ namespace g3
                 foreach (int k in negative)
                     if (k != m && ((front[m] != 0 && front[k] != 0) || (back[m] != 0 && back[k] != 0)))
                         e.Together.Add((long)m * e.OfInput.Length + k);
-                if (front[m] != back[m]) {
-                    e.Volume[2 * m] += volume * ((back[m] > 0 ? 1 : 0) - (front[m] > 0 ? 1 : 0));
-                    e.Volume[2 * m + 1] += volume * ((back[m] < 0 ? 1 : 0) - (front[m] < 0 ? 1 : 0));
-                    e.Area[m] += area;
-                    e.Reach[m] += reach;
-                }
-                (e.Places[m] ?? (e.Places[m] = new List<Vector3d>())).Add((a + b + c) / 3);
+                e.Changes.Add(new Change { Piece = e.Pieces.Count - 1, Mesh = m, Front = front[m], Back = back[m] });
                 if (t.Mesh == m)
                     e.Source[t.Source] = true;
                 if (stack != null)
                     foreach (int ti in stack)
                         if (arr.Triangles[ti].Mesh == m)
                             e.Source[ti] = true;
+            }
+        }
+
+        // the volume and area of the regions, and the places. The points are rounded once each, in parallel: that is most of the work where an input crosses itself in many places
+        void measure_inside_out_effect()
+        {
+            InsideOutEffect e = insideOutEffect;
+            if (e.Measured)
+                return;
+            e.Measured = true;
+            var at = new int[arr.PointCount];       // (1 + the index in used)
+            var used = new List<int>();
+            foreach (Index3i t in e.Pieces)
+                for (int j = 0; j < 3; ++j)
+                    if (at[t[j]] == 0) {
+                        used.Add(t[j]);
+                        at[t[j]] = used.Count;
+                    }
+            Vector3d[] points = arr.PointsToVectors(used);
+            foreach (Change change in e.Changes) {
+                int m = change.Mesh, front = change.Front, back = change.Back;
+                Index3i t = e.Pieces[change.Piece];
+                Vector3d a = (points[at[t.a] - 1] - e.Origin) * e.Scale, b = (points[at[t.b] - 1] - e.Origin) * e.Scale, c = (points[at[t.c] - 1] - e.Origin) * e.Scale;
+                (e.Places[m] ?? (e.Places[m] = new List<Vector3d>())).Add((a + b + c) / 3);
+                if (front == back)
+                    continue;
+                // (by the edges: with the three corners the rounding would not get smaller with the triangle, and a region of the size of a last digit would seem thick)
+                Vector3d normal = (b - a).Cross(c - a);
+                double volume = a.Dot(normal) / 6;
+                e.Volume[2 * m] += volume * ((back > 0 ? 1 : 0) - (front > 0 ? 1 : 0));
+                e.Volume[2 * m + 1] += volume * ((back < 0 ? 1 : 0) - (front < 0 ? 1 : 0));
+                e.Area[m] += normal.Length / 2;
+                e.Reach[m] += MathUtil.MaxExact((b - a).LengthSquared, MathUtil.MaxExact((c - a).LengthSquared, (c - b).LengthSquared));
             }
         }
 
@@ -110,6 +144,16 @@ namespace g3
             for (int m = 0; m < prepared.Length; ++m) {
                 if (e.OfInput[m] == false)
                     continue;
+                // (the cheap question first: a model that crosses itself has a negative number in its folds, but mostly no part with a negative volume)
+                DMesh3 mesh = prepared[m].Input;
+                List<List<int>> closed = closed_parts(mesh);
+                var turned = new bool[closed.Count];
+                bool any = false;
+                for (int i = 0; i < closed.Count; ++i)
+                    any |= turned[i] = negative_scaled_volume(mesh, closed[i], e.Scale);
+                if (any == false)
+                    continue;
+                measure_inside_out_effect();
                 // (a region thinner than the rounding may move the surface, and small beside the solids of the input, is no loss to speak of: a residue of an earlier operation, or
                 // two faces that touch but for the last digits)
                 double changed = Math.Abs(e.Volume[2 * m]) + Math.Abs(e.Volume[2 * m + 1]);
@@ -118,7 +162,7 @@ namespace g3
                 if (2 * changed <= resolution * (e.Area[m] + e.Reach[m]))
                     continue;
                 double solid;
-                int parts = inside_out_parts(prepared[m].Input, m, out solid);
+                int parts = inside_out_parts(mesh, m, closed, turned, out solid);
                 if (parts > 0 && (is_thin(changed, e.Area[m]) == false || changed > 1e-3 * solid))
                     partsOf[m] = parts;
             }
@@ -138,10 +182,10 @@ namespace g3
                 " (RefuseInsideOutInputs = false takes the inputs as given)";
         }
 
-        // the inside-out parts of the closed input m: the parts (closed_parts) with a certainly negative volume that are inside out (is_inside_out) and have a piece
+        // the inside-out parts of the closed input m: of its parts (closed_parts), those with a certainly negative volume (turned) that are inside out (is_inside_out) and have a piece
         // of the changed region or enclose a place of it (the solid of the other input that lies within a turned one). solid: the sum of the absolute volumes of the parts
         [MethodImpl(JitHints.Optimize)]
-        int inside_out_parts(DMesh3 mesh, int m, out double solid)
+        int inside_out_parts(DMesh3 mesh, int m, List<List<int>> closed, bool[] turned, out double solid)
         {
             InsideOutEffect e = insideOutEffect;
             var triangleOf = new int[mesh.MaxTriangleID];
@@ -151,10 +195,21 @@ namespace g3
             solid = 0;
             e.ThinParts = 0;
             e.ThinVolume = 0;
-            foreach (List<int> part in closed_parts(mesh)) {
+            foreach (List<int> part in closed)
                 solid += scaled_volume_and_area(mesh, part).x;
-                if (changes_by_part(mesh, m, part, triangleOf))
-                    ++count;
+            int[] welded = null;
+            for (int i = 0; i < closed.Count; ++i) {
+                if (turned[i] == false || changes_by_part(mesh, m, closed[i], triangleOf) == false)
+                    continue;
+                Vector2d size = scaled_volume_and_area(mesh, closed[i]);
+                // (a crumb of a few triangles that hangs on the surface by an edge, as files from scanners and modellers have them, is no solid that anyone would miss)
+                if (size.x <= 1e-6 * solid && hangs_on_another(mesh, closed[i], welded ?? (welded = weld_vertices(mesh))))
+                    continue;
+                ++count;
+                if (is_thin(size.x, size.y)) {
+                    e.ThinParts++;
+                    e.ThinVolume += size.x;
+                }
             }
             // (thin parts, as thin as the rounding may move the surface: together small beside the solids of the input, they are no loss to speak of)
             return e.ThinVolume > 1e-3 * solid ? count : count - e.ThinParts;
@@ -176,21 +231,34 @@ namespace g3
 
         bool changes_by_part(DMesh3 mesh, int m, List<int> part, int[] triangleOf)
         {
-            if (negative_scaled_volume(mesh, part, insideOutEffect.Scale) == false)
-                return false;
             bool there = false;
             for (int k = 0; k < part.Count && there == false; ++k)
                 there = insideOutEffect.Source[triangleOf[part[k]]];
             // (the cheap question first: a model can have thousands of hollows)
             List<Vector3d> places = there ? null : places_in_box(mesh, m, part);
-            if ((places != null && places.Count == 0) || is_inside_out(mesh, m, part, triangleOf) == false || (places != null && encloses_one(mesh, part, places) == false))
-                return false;
-            Vector2d size = scaled_volume_and_area(mesh, part);
-            if (is_thin(size.x, size.y)) {
-                insideOutEffect.ThinParts++;
-                insideOutEffect.ThinVolume += size.x;
+            return (places == null || places.Count > 0) && is_inside_out(mesh, m, part, triangleOf) && (places == null || encloses_one(mesh, part, places));
+        }
+
+        // has the part an edge, by position, in common with a triangle that is not of it
+        static bool hangs_on_another(DMesh3 mesh, List<int> part, int[] welded)
+        {
+            var own = new bool[mesh.MaxTriangleID];
+            var edges = new HashSet<long>(EdgeKeyComparer.Instance);
+            foreach (int t in part) {
+                own[t] = true;
+                Index3i f = mesh.GetTriangle(t);
+                for (int j = 0; j < 3; ++j)
+                    edges.Add(ExactMeshArrangement.EdgeKey(welded[f[j]], welded[f[(j + 1) % 3]]));
             }
-            return true;
+            for (int t = 0; t < own.Length; ++t) {
+                if (own[t] || mesh.IsTriangle(t) == false)
+                    continue;
+                Index3i f = mesh.GetTriangle(t);
+                for (int j = 0; j < 3; ++j)
+                    if (welded[f[j]] != welded[f[(j + 1) % 3]] && edges.Contains(ExactMeshArrangement.EdgeKey(welded[f[j]], welded[f[(j + 1) % 3]])))
+                        return true;
+            }
+            return false;
         }
 
         bool is_thin(double volume, double area)
