@@ -260,6 +260,15 @@ namespace gs
                         exact = resolve_exactly(result, reference, true);
                 }
                 bool fromResult = exact != null;
+                // (the cleanups of the repair stage can narrow a thin gap or plate, by far less than the volume check sees: then rather the input itself, where that can be resolved)
+                if (exact != null && MinVolumeIoU > 0 && CancelF() == false && thin_part_changed(reference, result)) {
+                    DMesh3 ofInput = resolved_input(reference);
+                    if (ofInput != null) {
+                        exact = ofInput;
+                        solidifyFrom = reference;
+                        fromResult = false;
+                    }
+                }
                 if (exact == null && uncleanVolumePending) {
                     end_phase("exact");
                     unclean_result_volume(reference, result, ref solidifyFrom);
