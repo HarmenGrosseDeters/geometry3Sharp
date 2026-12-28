@@ -1066,11 +1066,13 @@ namespace gs
             refBoundaryEdges = boundaryEdgeSegs;
 
             if (res != null && res.TriangleCount > 0) {
-                if (!verify_result_distances(res, workMesh, boundaryEdgeSegs, dWork)
-                    || !verify_no_spikes(res, planesAt ?? new OffsetPlanesAt(workMesh, workVerts, tris, faceNormal, patchId, pplanes, dWork), dWork)) {
+                if (!verify_result_distances(res, workMesh, boundaryEdgeSegs, dWork)) {
                     plainUnionCanHelp |= touchingSolids || sheetTipCuts > 0 || innerOp != null;
                     return false;
                 }
+                // (no other run after this refusal: the plain union cuts fewer tips, so its spikes are longer)
+                if (!verify_no_spikes(res, planesAt ?? new OffsetPlanesAt(workMesh, workVerts, tris, faceNormal, patchId, pplanes, dWork), dWork))
+                    return false;
                 if (SimplifyFlatRegions) {
                     if (!try_simplify_coplanar_faces(ref res, workMesh, boundaryEdgeSegs, dWork, diagWork))
                         return false;

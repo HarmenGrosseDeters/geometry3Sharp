@@ -87,10 +87,29 @@ namespace geometry3Sharp.Tests
         [InlineData(49, 54.26994)]
         [InlineData(105, 77.39623)]
         [InlineData(142, 42.24522)]
-        [InlineData(272, 37.97130)]
-        [InlineData(597, 46.82665)]
+        [InlineData(272, 36.89690)]
+        [InlineData(597, 46.75452)]
         public void OpenSheet_HasNoSpikeAndKeepsItsMiters(int seed, double volume) =>
             Assert.Equal(volume, Invariance.Volume(OffsetWithoutSpikes(SpikeShapes.OpenSheet(seed, thin: true), OffsetModes.DoubleSided, 1, 4, "sheet " + seed)), 5e-4);
+
+        // a sheet ends flat at its rim. Where a fold runs into the rim, the corner of one side ran on past it (1.8 to 2.9 d), held by the planes of the folded faces only
+        [Theory]
+        [InlineData(0, 75.89393)]
+        [InlineData(21, 37.38974)]
+        [InlineData(26, 43.06472)]
+        [InlineData(33, 69.07581)]
+        [InlineData(40, 47.56975)]
+        [InlineData(129, 50.26801)]
+        public void FoldsAtTheRimOfASheet_DoNotRunPastIt(int seed, double volume) =>
+            Assert.Equal(volume, Invariance.Volume(OffsetWithoutSpikes(SpikeShapes.HeightField(seed, 0), OffsetModes.DoubleSided, 1, 4, "height field " + seed)), 5e-4);
+
+        // a corner is convex and covers its ridges, so a flat bulge between two of them can stay. That is no reason to refuse the result
+        [Fact]
+        public void ASmallBulgeBetweenTwoRidges_IsNotRefused()
+        {
+            DMesh3 m = SpikeShapes.HeightField(136, 0);
+            Assert.InRange(MiterPieces.LargestSpike(m, Offset(m, OffsetModes.DoubleSided, 1, 4, "height field 136"), OffsetModes.DoubleSided, 1, 4), 1.05, 1.1);
+        }
 
         // the corner under a thin plate came out of its top: 2.03 d for a plate of 1.5 d
         [Theory]
@@ -107,10 +126,12 @@ namespace geometry3Sharp.Tests
         [InlineData("bar")]
         [InlineData("hull")]
         [InlineData("sheet")]
+        [InlineData("rim")]
         public void InvarianceAndReuse(string shape)
         {
-            DMesh3 m = shape == "bar" ? SpikeShapes.ChamferedBar(0.25, -1e-4) : shape == "hull" ? SpikeShapes.Hull(16, thin: true) : SpikeShapes.OpenSheet(142, thin: true);
-            OffsetModes mode = shape == "sheet" ? OffsetModes.DoubleSided : OffsetModes.Outward;
+            DMesh3 m = shape == "bar" ? SpikeShapes.ChamferedBar(0.25, -1e-4) : shape == "hull" ? SpikeShapes.Hull(16, thin: true)
+                : shape == "rim" ? SpikeShapes.HeightField(26, 0) : SpikeShapes.OpenSheet(142, thin: true);
+            OffsetModes mode = shape == "sheet" || shape == "rim" ? OffsetModes.DoubleSided : OffsetModes.Outward;
             DMesh3 first = OffsetWithoutSpikes(m, mode, 1, 4, "first");
             double v = Invariance.Volume(first);
             foreach (Similarity sim in Similarity.All())

@@ -856,7 +856,7 @@ namespace gs
 
         const double CutTipsTolerance = 1.005;      // (a corner may be longer than its reach by this factor after cut_tips)
 
-        delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
+        internal delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
 
         /// <summary>
         /// The longest miter length (in units of d) of the edges of v that are ridges as seen from this side: sqrt(2 / (1 + n0 . n1)), 1 if there is none.

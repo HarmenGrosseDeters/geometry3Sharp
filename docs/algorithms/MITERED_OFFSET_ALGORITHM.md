@@ -275,16 +275,20 @@ A corner of an open sheet can have the same long flat tip and still end inside t
 
 The distance check allows about 7 `d` at the default miter limit and does not see such a spike; the check for spikes does (P5). Reference for a closed solid: the volume of the shell is that of the outward offset minus that of the inward one.
 
-**Spikes: where a corner stands out past the offset** (`cut_spikes`, step 8 of `emit_vertex_corner_clipped`, #3134). The planes above are those of the faces at the vertex. A corner that runs past its own edges can stand out over other faces, by several `d` over a flat or smooth face, and the result was a `Success`. Three ways lead there:
+**Spikes: where a corner stands out past the offset** (`cut_spikes`, step 8 of `emit_vertex_corner_clipped`, #3134). The planes above are those of the faces at the vertex. A corner that runs past its own edges can stand out over other faces, by several `d` over a flat or smooth face, and the result was a `Success`. Four ways lead there:
 
 - Two nearly parallel faces: the common point of three offset planes lies far out (6.5 `d` for a vertex moved by `1e-4 d` on the chamfer edge of a bar), and step 3 relaxes the edge planes up to it.
 - Two nearly opposite edges at a vertex near an edge: their overlap margins of 0.02 `d` leave a long flat tip between them.
 - No plane holds the corner behind the faces: it runs through a thin wall and out of its other side; on an open sheet the corner of one side comes out on the other.
+- A fold of an open sheet runs into the rim: only the planes of the folded faces hold the corner there, and it runs past the rim, where the sheet should end flat.
 
 The rule: let `q` be the point of the input nearest to `x`. `x` belongs to the offset if it lies on or below the offset plane of every face that meets at `q`, since `x - q` lies in the cone of their normals there. Each vertex of a corner is tested (`OffsetPlanesAt.Excess`): first against the faces around `v`, which settles most of them, then against the whole surface by the tree.
 
 - The vertex that stands out farthest is cut first, by the offset plane of the face it stands out over, until none stands out by more than `SpikeSlack` = 0.002 `d` (at most `MaxSpikeCuts` = 60 cuts).
 - Never cut are the ball of radius `d` around `v` and the parts of the corner that belong to the offset whatever lies around (`OffsetPlanesAt.OwnParts`): the part over `v` itself, behind the edge planes, and the parts over its ridges, where a neighbour's plane can have cut the wedge shorter than the corner. The plane is moved out to spare them. If it then cuts nothing, planes between these parts and the tip are tried; a tip that none of them separates stays, and P5 has to see it.
+- Beyond the rim of an open sheet there is no offset plane. If `q` lies on the rim, the overhang of `x` is its distance from the cone of the normals at `q` (the miters of the ridges lie in it). Above `RimOverhang` = 1.2 `d` the corner is cut at an overhang of `d`, by the plane between that cone and the point; the ball around `v` and the cone stay. Of the part over a rim vertex only the piece in the cone counts as its own, since the edge planes there leave everything beyond the rim.
+- Which side `x` lies on is decided by the normals at `q`, weighted with the angles of the faces (`side_of`): straight above one face of a sharp ridge a point lies behind the plane of the other one.
+- A corner is convex and covers its ball and its ridges, so a flat bulge between two ridges can stay (up to 0.28 `d` seen). Splitting such a corner would avoid it; not done, since it is rare and small.
 - Relaxing no edge plane at all (the first cause) was tried and dropped: 40 of 1,152 tests failed, among them holes of 0.62 `d` where bisector-cap cells end.
 - Not tried: moving the vertex's offset point to the one nearest to the vertex, or splitting it into several, as methods with one offset point per vertex do. Here the pieces are united exactly, so it is enough to end them at the right planes.
 - Tests: `MeshMiteredOffsetSpikeTests`, `MeshMiteredOffsetSpikeInternalsTests`.
@@ -428,7 +432,7 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
     dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far; 1.02 instead of 1.05 if a wedge has a tapered clip plane, P2)
     dist < 0.95 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
-verify_no_spikes(result, input): every vertex belongs to a piece of the offset with 0.05 d to spare -> else Failed ("the result has a spike")
+verify_no_spikes(result, input): every vertex is at most 0.3 d past a piece of the offset -> else Failed ("the result has a spike")
 try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);
     a localized self-intersection locks the pairs' vertices and retries up to 2 times, bailing out above FinalCheckPairCap pairs; else the unsimplified result stays
 both run inside compute_in_work_frame right after the boolean, also with SafeRounding = false (the simplifier then skips the cleanliness checks)
@@ -440,7 +444,7 @@ compute_once, before P6: an empty result is Empty for Inward, Failed for Outward
 **Invariants after the phase**
 
 - Distance window (`verify_result_distances`): every vertex lies between `0.95 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided`: a vertex within `1.10 d` of any open boundary edge is exempt from the lower bound only, via a segment BVH of the boundary edges). The bound was `0.90 d` until #2740 (owner 2026-12-21): a `0.93 d` notch passed.
-- No spike (`verify_no_spikes`, `OffsetPlanesAt.Belongs`, #3134): a vertex farther than `1.05 d` lies below the offset planes at its nearest point, or in the wedge of an edge or the corner of a vertex within the upper bound of the window (the miter of a sharp edge can rightly stand over another face). It is a net behind the cuts of P2, not a proof: in reach of a blade (an edge whose miter is longer than `MiterLimit`) or of an edge with more than two faces it accepts more, because the ends of the miters are not planes of faces there.
+- No spike (`verify_no_spikes`, `OffsetPlanesAt.Belongs`, #3134): a vertex farther than `1.3 d` is at most 0.3 `d` (`ResultSpikeSlack`: the bulges above are allowed) past the offset planes at its nearest point, or past the wedge of an edge or the corner of a vertex within the upper bound of the window (the miter of a sharp edge can rightly stand over another face). It is a net behind the cuts of P2, not a proof: in reach of a blade (an edge whose miter is longer than `MiterLimit`) or of an edge with more than two faces it accepts more, because the ends of the miters are not planes of faces there. No other run follows this refusal: `plain_union_run` cuts fewer tips, and it had turned a refused tip of 1.7 `d` into a `Success` with one of 3.9 `d`.
 - Simplification (`try_simplify_coplanar_faces`, `CoplanarSimplifier`, #2080): flat patches get one fixed plane from their largest non-sliver triangle; redundant interior and straight-crease vertices are removed with exact 2D `Orient2d` and `InCircle`; seams, boundary edges, non-manifold edges and contacts are locked. The candidate must be closed, clean, volume-consistent and inside the window; localized self-intersections lock the offending 1-rings and retry up to two times (#2345, #2416), else roll back to the unsimplified result.
 
 **Failure modes**

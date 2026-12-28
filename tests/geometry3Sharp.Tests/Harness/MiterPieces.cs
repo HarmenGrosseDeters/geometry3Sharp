@@ -16,6 +16,8 @@ namespace geometry3Sharp.Tests
         readonly DMesh3 mesh;
         readonly DMeshAABBTree3 tree;
         readonly double d, reach, side;
+        // how far a corner may stand over the rim of an open sheet, in units of d
+        const double RimSlack = 1.2;
 
         public MiterPieces(DMesh3 mesh, double d, double miterLimit, double side)
         {
@@ -63,10 +65,14 @@ namespace geometry3Sharp.Tests
         bool InWedge(int e, Vector3d x, double high)
         {
             Index2i t = mesh.GetEdgeT(e), v = mesh.GetEdgeV(e);
-            if (t.b == DMesh3.InvalidID) return false;
-            Vector3d a = mesh.GetVertex(v.a), along = mesh.GetVertex(v.b) - a, n1 = side * mesh.GetTriNormal(t.a), n2 = side * mesh.GetTriNormal(t.b);
-            double s = (x - a).Dot(along) / along.LengthSquared, c = n1.Dot(n2), k = 1 - c * c;
+            Vector3d a = mesh.GetVertex(v.a), along = mesh.GetVertex(v.b) - a, n1 = side * mesh.GetTriNormal(t.a);
+            double s = (x - a).Dot(along) / along.LengthSquared;
             Vector3d r = x - a - s * along;
+            // the rim of an open sheet: a corner next to it may stand over it
+            if (t.b == DMesh3.InvalidID)
+                return s > -1e-4 && s < 1 + 1e-4 && r.Dot(n1) <= high && r.Dot(n1) >= 0 && (r - r.Dot(n1) * n1).Length <= RimSlack * high;
+            Vector3d n2 = side * mesh.GetTriNormal(t.b);
+            double c = n1.Dot(n2), k = 1 - c * c;
             double h1 = r.Dot(n1), h2 = r.Dot(n2);
             return s > -1e-4 && s < 1 + 1e-4 && h1 <= high && h2 <= high && k > 1e-12 && h1 - c * h2 >= -1e-3 * d * k && h2 - c * h1 >= -1e-3 * d * k;
         }
@@ -77,7 +83,8 @@ namespace geometry3Sharp.Tests
             Vector3d r = x - mesh.GetVertex(v);
             List<Vector3d> n = mesh.VtxTrianglesItr(v).Select(t => side * mesh.GetTriNormal(t)).ToList();
             if (r.Length > reach || n.Any(m => m.Dot(r) > high)) return false;
-            if (mesh.IsBoundaryVertex(v)) return true;      // (the rim of an open sheet: its faces do not close the cone)
+            // the rim of an open sheet: the corner ends the ridges that run into the rim, and may stand over the rim by a little more than d
+            if (mesh.IsBoundaryVertex(v)) return FromCone(n, r) <= RimSlack * high;
             double tol = 1e-5 * r.Length;
             for (int i = 0; i < n.Count; i++)
                 for (int j = i + 1; j < n.Count; j++)
@@ -88,6 +95,31 @@ namespace geometry3Sharp.Tests
                             return true;
                     }
             return false;
+        }
+
+        // the distance of r from the cone of the normals: from the sums a n1 + b n2 + c n3 with factors that are not negative
+        static double FromCone(List<Vector3d> n, Vector3d r)
+        {
+            double nearest = r.Length;
+            for (int i = 0; i < n.Count; i++)
+            {
+                nearest = Math.Min(nearest, (r - Math.Max(0, r.Dot(n[i])) * n[i]).Length);
+                for (int j = i + 1; j < n.Count; j++)
+                {
+                    double c = n[i].Dot(n[j]), k = 1 - c * c;
+                    if (k > 1e-12)
+                    {
+                        double a = (r.Dot(n[i]) - c * r.Dot(n[j])) / k, b = (r.Dot(n[j]) - c * r.Dot(n[i])) / k;
+                        if (a >= 0 && b >= 0) nearest = Math.Min(nearest, (r - a * n[i] - b * n[j]).Length);
+                    }
+                    for (int l = j + 1; l < n.Count; l++)
+                    {
+                        double det = n[i].Dot(n[j].Cross(n[l]));
+                        if (Math.Abs(det) > 1e-9 && r.Dot(n[j].Cross(n[l])) / det >= 0 && n[i].Dot(r.Cross(n[l])) / det >= 0 && n[i].Dot(n[j].Cross(r)) / det >= 0) return 0;
+                    }
+                }
+            }
+            return nearest;
         }
     }
 
@@ -144,6 +176,49 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices().ToArray())
                 if ((m.GetTriCentroid(t) - m.CachedBounds.Center).Dot(n) < at) m.RemoveTriangle(t);
             return new DMesh3(m, true);
+        }
+
+        /// <summary>
+        /// A rough height field over a grid, with noise in the plan too: an open sheet with folds that run into its rim, or (thickness above 0) a closed shell of that vertical thickness, whose rim is
+        /// a narrow wall between sharp edges
+        /// </summary>
+        public static DMesh3 HeightField(int seed, double thickness)
+        {
+            var r = new Random(seed);
+            int nx = 2 + r.Next(4), ny = 2 + r.Next(4), sheets = thickness > 0 ? 2 : 1;
+            double height = 0.2 + 2.5 * r.NextDouble(), ly = 5 * (0.2 + r.NextDouble());
+            var m = new DMesh3();
+            var id = new int[2, nx + 1, ny + 1];
+            for (int i = 0; i <= nx; i++)
+                for (int j = 0; j <= ny; j++)
+                {
+                    bool inside = i > 0 && j > 0 && i < nx && j < ny;
+                    double dx = inside ? 0.6 * (r.NextDouble() - 0.5) : 0, dy = inside ? 0.6 * (r.NextDouble() - 0.5) : 0, z = height * r.NextDouble();
+                    for (int s = 0; s < sheets; s++)
+                        id[s, i, j] = m.AppendVertex(new Vector3d(5.0 * (i + dx) / nx, ly * (j + dy) / ny, z - s * thickness));
+                }
+            for (int i = 0; i < nx; i++)
+                for (int j = 0; j < ny; j++)
+                {
+                    bool turn = r.Next(2) == 0;
+                    for (int s = 0; s < sheets; s++)
+                    {
+                        int a = id[s, i, j], b = id[s, i + 1, j], c = id[s, i + 1, j + 1], e = id[s, i, j + 1];
+                        foreach (Index3i t in turn ? new[] { new Index3i(a, b, c), new Index3i(a, c, e) } : new[] { new Index3i(a, b, e), new Index3i(b, c, e) })
+                            m.AppendTriangle(s == 0 ? t : new Index3i(t.a, t.c, t.b));
+                    }
+                }
+            if (thickness <= 0) return m;
+            foreach (int e in m.EdgeIndices().Where(m.IsBoundaryEdge).ToArray())
+            {
+                Index2i v = m.GetOrientedBoundaryEdgeV(e);
+                if (v.a % 2 == 0)       // (the upper vertices are even, the lower one is the next)
+                {
+                    m.AppendTriangle(v.b, v.a, v.a + 1);
+                    m.AppendTriangle(v.b, v.a + 1, v.b + 1);
+                }
+            }
+            return m;
         }
 
         /// <summary> a closed shell of constant thickness over a slightly curved, noisy grid of long cells: convex and concave edges at every vertex </summary>

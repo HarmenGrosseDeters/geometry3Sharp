@@ -17,8 +17,12 @@ namespace gs
         // a corner may stand this far (in units of d) past the offset plane before it is cut
         const double SpikeSlack = 2e-3;
         const int MaxSpikeCuts = 60;
-        // a result vertex may stand this far past every piece of the offset, like the lower bound of the distance check
-        const double ResultSpikeSlack = 0.05;
+        // Beyond the rim of an open sheet no plane of a face ends a corner. It ends the ridges that run into the rim there, and may stand over the rim by d, like the ball it has to cover. It is cut
+        // from this overhang on (in units of d): the corners of the box of planes around that ball are left alone
+        const double RimOverhang = 1.2;
+        // A result vertex may stand this far past every piece of the offset. More than the cuts leave: a corner is convex and has to cover the ball around its vertex and its ridges, so a flat bulge
+        // between two ridges can stay (up to 0.28 seen). Such a result is usable, a tip of several d is not
+        const double ResultSpikeSlack = 0.3;
 
         /// <summary> the input surface with its offset planes: how far does a point stand out past the offset at its nearest point </summary>
         internal sealed class OffsetPlanesAt
@@ -76,11 +80,13 @@ namespace gs
             /// <summary>
             /// How far x (near the vertex v with the faces <paramref name="umbrella"/>) stands out past the offset at its nearest point q, in units of d; 0 or less: it belongs to the offset.
             /// <paramref name="face"/> is the face whose offset plane is exceeded most, <paramref name="on"/> the side of that plane: the other one than <paramref name="side"/>
-            /// where both sides are offset and the corner of one side comes out on the other
+            /// where both sides are offset and the corner of one side comes out on the other. Beyond the rim of an open sheet there is no such plane: <paramref name="away"/> is the
+            /// direction in which x overhangs it, else zero
             /// </summary>
-            public double Excess(int v, List<int> umbrella, Vector3d x, double side, bool bothSides, out Vector3d q, out int face, out double on)
+            public double Excess(int v, List<int> umbrella, Vector3d x, double side, bool bothSides, out Vector3d q, out int face, out double on, out Vector3d away)
             {
                 q = verts[v];
+                away = Vector3d.Zero;
                 face = -1;
                 on = side;
                 double best = double.MaxValue;
@@ -98,8 +104,8 @@ namespace gs
                 Vector3d a = verts[f.a == v ? f.b : f.a], b = verts[f.c == v ? f.b : f.c];
                 if (new Segment3d(a, b).DistanceSquared(q) > 1e-12 * d * d) {
                     double height = height_over(umbrella, x, q, side, out face);
-                    if (height > -1 && height <= SpikeSlack)
-                        return 0;
+                    if (height > -1 && height <= SpikeSlack && !(bothSides && side_of(umbrella, x, q) == -side))
+                        return bothSides ? rim_excess(umbrella, x, q, side, out away) : 0;
                 }
                 if (tree == null)
                     tree = new DMeshAABBTree3(mesh, autoBuild: true);
@@ -109,10 +115,106 @@ namespace gs
                 q = closest(n, x);
                 collect_near(q, 1e-5 * d);
                 double over = height_over(near, x, q, side, out face);
-                if (over > -1 || !bothSides)
+                if (!bothSides)
                     return over;
-                on = -side;
-                return height_over(near, x, q, on, out face);
+                int beside = side_of(near, x, q);
+                if (beside == -side || (beside == 0 && over <= -1)) {
+                    on = -side;
+                    over = height_over(near, x, q, on, out face);
+                }
+                return over > SpikeSlack ? over : rim_excess(near, x, q, on, out away);
+            }
+
+            // how far x stands out past the rim, if q lies on one
+            double rim_excess(List<int> faces, Vector3d x, Vector3d q, double side, out Vector3d away)
+            {
+                away = Vector3d.Zero;
+                if (!on_rim(faces, q))
+                    return 0;
+                double over = overhang(faces, x, q, side, out away) / d;
+                if (over > RimOverhang)
+                    return over - 1;
+                away = Vector3d.Zero;
+                return 0;
+            }
+
+            // q lies on an edge that only one of the faces has
+            bool on_rim(List<int> faces, Vector3d q)
+            {
+                double tol = Math.Max(1e-6 * d, 1e-15 * max_abs(q));
+                for (int i = 0; i < faces.Count; ++i)
+                    for (int k = 0; k < 3; ++k) {
+                        int a = tris[faces[i]][k], b = tris[faces[i]][(k + 1) % 3], others = 0;
+                        if (new Segment3d(verts[a], verts[b]).DistanceSquared(q) > tol * tol)
+                            continue;
+                        for (int j = 0; j < faces.Count && others == 0; ++j) {
+                            Index3i f = tris[faces[j]];
+                            others = j != i && (f.a == a || f.b == a || f.c == a) && (f.a == b || f.b == b || f.c == b) ? 1 : 0;
+                        }
+                        if (others == 0)
+                            return true;
+                    }
+                return false;
+            }
+
+            // the distance of x - q from the cone of the normals of those of the faces that contain q (the miters of the ridges at q lie in it), and the direction away from it
+            double overhang(List<int> faces, Vector3d x, Vector3d q, double side, out Vector3d away)
+            {
+                double tol = Math.Max(1e-6 * d, 1e-15 * max_abs(q));
+                var n = new List<Vector3d>(faces.Count);
+                for (int i = 0; i < faces.Count; ++i)
+                    if (normals[faces[i]].LengthSquared >= 0.5 && closest(faces[i], q).Distance(q) <= tol)
+                        n.Add(side * normals[faces[i]]);
+                Vector3d r = x - q;
+                Vector3d best = r;
+                if (in_cone(n, r, 0)) {
+                    away = Vector3d.Zero;
+                    return 0;
+                }
+                for (int i = 0; i < n.Count; ++i) {
+                    Vector3d p = r - Math.Max(0, r.Dot(n[i])) * n[i];
+                    if (p.LengthSquared < best.LengthSquared) best = p;
+                    for (int j = i + 1; j < n.Count; ++j) {
+                        double c = n[i].Dot(n[j]), k = 1 - c * c, a = r.Dot(n[i]) - c * r.Dot(n[j]), b = r.Dot(n[j]) - c * r.Dot(n[i]);
+                        if (k < 1e-12 || a < 0 || b < 0)
+                            continue;
+                        p = r - (a / k) * n[i] - (b / k) * n[j];
+                        if (p.LengthSquared < best.LengthSquared) best = p;
+                    }
+                }
+                away = best;
+                return best.Length;
+            }
+
+            // the side of the surface on which x lies, if q is its nearest point: 1 or -1, by the normals of the faces at q weighted with their angles there (the sign of the distance to a mesh).
+            // 0: not known, at a rim and at an edge of more than two faces
+            int side_of(List<int> faces, Vector3d x, Vector3d q)
+            {
+                double tol = Math.Max(1e-6 * d, 1e-15 * max_abs(q));
+                Vector3d sum = Vector3d.Zero;
+                var edges = new Dictionary<long, int>(PairKeys.Comparer);
+                for (int i = 0; i < faces.Count; ++i) {
+                    Index3i f = tris[faces[i]];
+                    if (normals[faces[i]].LengthSquared < 0.5 || closest(faces[i], q).Distance(q) > tol)
+                        continue;
+                    double angle = 1;
+                    for (int k = 0; k < 3; ++k) {
+                        Vector3d a = verts[f[k]], b = verts[f[(k + 1) % 3]], c = verts[f[(k + 2) % 3]];
+                        if (a.Distance(q) <= tol)
+                            angle = Vector3d.AngleR((b - a).Normalized, (c - a).Normalized);
+                        if (new Segment3d(a, b).DistanceSquared(q) <= tol * tol) {
+                            long key = edge_key(f[k], f[(k + 1) % 3]);
+                            edges.TryGetValue(key, out int n);
+                            edges[key] = n + 1;
+                        }
+                    }
+                    sum += angle * normals[faces[i]];
+                }
+                foreach (KeyValuePair<long, int> e in edges)
+                    if (e.Value != 2)
+                        return 0;
+                double h = sum.Dot(x - q);
+                return Math.Abs(h) <= 1e-9 * sum.Length * x.Distance(q) ? 0 : h > 0 ? 1 : -1;
             }
 
             void collect_near(Vector3d q, double radius)
@@ -135,16 +237,19 @@ namespace gs
                     return true;
                 Vector3d q = closest(n, x);
                 collect_near(q, 1e-5 * d);
-                // (x lies on the side where its height over the surface, not over the offset plane at 1, is positive)
-                double up = positive ? height_over(near, x, q, 1, out _) : -1, down = negative ? height_over(near, x, q, -1, out _) : -1;
-                if ((up > -1 && up <= slack) || (down > -1 && down <= slack))
+                // (x lies on the side where its height over the surface, not over the offset plane at 1, is not negative)
+                double up = positive ? height_over(near, x, q, 1, out _) : double.MinValue, down = negative ? height_over(near, x, q, -1, out _) : double.MinValue;
+                int beside = positive && negative ? side_of(near, x, q) : 0;
+                bool rim = positive && negative && beside == 0 && on_rim(near, q);
+                if ((up >= -1 && beside >= 0 && up <= slack && !(rim && overhang(near, x, q, 1, out _) > (RimOverhang + slack) * d))
+                    || (down >= -1 && beside <= 0 && down <= slack && !(rim && overhang(near, x, q, -1, out _) > (RimOverhang + slack) * d)))
                     return true;
                 collect_near(x, reach * d);
                 var faces = new List<int>(near);
-                return (positive && in_a_piece(faces, x, 1, reach * d, 2 / (miterLimit * miterLimit) - 1, slack)) || (negative && in_a_piece(faces, x, -1, reach * d, 2 / (miterLimit * miterLimit) - 1, slack));
+                return (positive && in_a_piece(faces, x, 1, negative, reach * d, 2 / (miterLimit * miterLimit) - 1, slack)) || (negative && in_a_piece(faces, x, -1, positive, reach * d, 2 / (miterLimit * miterLimit) - 1, slack));
             }
 
-            bool in_a_piece(List<int> faces, Vector3d x, double side, double radius, double bladeCosine, double slack)
+            bool in_a_piece(List<int> faces, Vector3d x, double side, bool rims, double radius, double bladeCosine, double slack)
             {
                 double high = (1 + slack) * d;
                 var around = new Dictionary<int, List<int>>();
@@ -192,7 +297,8 @@ namespace gs
                                     fan.Add(v.Value[k]);
                                     v.Value[k] = v.Value[--left];
                                 }
-                        if (fan.TrueForAll(t => side * normals[t].Dot(r) <= high) && in_normal_cone(fan, r, side))
+                        if (fan.TrueForAll(t => side * normals[t].Dot(r) <= high)
+                            && (in_normal_cone(fan, r, side) || (rims && on_rim(fan, verts[v.Key]) && overhang(fan, x, verts[v.Key], side, out _) <= (RimOverhang + slack) * d)))
                             return true;
                     }
                 }
@@ -202,11 +308,19 @@ namespace gs
             // r is a sum of three of the normals with factors that are not negative, or at most 1e-3 d away from such sums
             bool in_normal_cone(List<int> faces, Vector3d r, double side)
             {
-                bool inside(Vector3d a, Vector3d b, double sign) { Vector3d n = a.Cross(b); return sign * r.Dot(n) >= -1e-3 * d * n.Length; }
+                var n = new List<Vector3d>(faces.Count);
                 for (int i = 0; i < faces.Count; ++i)
-                    for (int j = i + 1; j < faces.Count; ++j)
-                        for (int k = j + 1; k < faces.Count; ++k) {
-                            Vector3d a = side * normals[faces[i]], b = side * normals[faces[j]], c = side * normals[faces[k]];
+                    n.Add(side * normals[faces[i]]);
+                return in_cone(n, r, 1e-3 * d);
+            }
+
+            static bool in_cone(List<Vector3d> normals, Vector3d r, double tolerance)
+            {
+                bool inside(Vector3d a, Vector3d b, double sign) { Vector3d n = a.Cross(b); return sign * r.Dot(n) >= -tolerance * n.Length; }
+                for (int i = 0; i < normals.Count; ++i)
+                    for (int j = i + 1; j < normals.Count; ++j)
+                        for (int k = j + 1; k < normals.Count; ++k) {
+                            Vector3d a = normals[i], b = normals[j], c = normals[k];
                             double det = a.Dot(b.Cross(c));
                             if (Math.Abs(det) >= 1e-14 && inside(a, b, Math.Sign(det)) && inside(b, c, Math.Sign(det)) && inside(c, a, Math.Sign(det)))
                                 return true;
@@ -225,12 +339,15 @@ namespace gs
                 bool some = true;
                 for (int i = 0; i < edges.Count && some; ++i)
                     some = over.Clip(edges[i].dir, 0.0, eps);
-                if (some)
-                    parts.Add(over);
                 // the faces by the vertex after v and by the one before it: the edge v w lies in one of each
                 var before = new Dictionary<int, int>(umbrella.Count);
                 for (int i = 0; i < umbrella.Count; ++i)
                     before[after(umbrella[i], v, 2)] = umbrella[i];
+                bool rim = false;
+                for (int i = 0; i < umbrella.Count; ++i)
+                    rim |= !before.ContainsKey(after(umbrella[i], v, 1));
+                if (some && (!rim || clip_to_normal_cone(over, umbrella, side, eps)))
+                    parts.Add(over);
                 for (int i = 0; i < umbrella.Count; ++i) {
                     int t = umbrella[i], w = after(t, v, 1);
                     if (!before.TryGetValue(w, out int t2) || !safe_normalize(verts[w] - verts[v], out Vector3d along, out double length)
@@ -241,6 +358,30 @@ namespace gs
                         parts.Add(ridge);
                 }
                 return parts;
+            }
+
+            // The edge planes at a vertex on the rim leave everything beyond the rim. Only the part in the cone of the normals ends the ridges. False: nothing is left, or there is no such cone
+            bool clip_to_normal_cone(ConvexPolyhedron part, List<int> umbrella, double side, double eps)
+            {
+                bool bounded = false;
+                for (int i = 0; i < umbrella.Count; ++i)
+                    for (int j = i + 1; j < umbrella.Count; ++j) {
+                        if (!safe_normalize(normals[umbrella[i]].Cross(normals[umbrella[j]]), out Vector3d n, out double sine) || sine < 1e-9)
+                            continue;
+                        double min = 0, max = 0;
+                        for (int k = 0; k < umbrella.Count; ++k) {
+                            double h = side * n.Dot(normals[umbrella[k]]);
+                            min = Math.Min(min, h);
+                            max = Math.Max(max, h);
+                        }
+                        // (all normals on one side of the plane of two: a side of the cone)
+                        if ((min > -1e-9) == (max < 1e-9))
+                            continue;
+                        bounded = true;
+                        if (!part.Clip(max < 1e-9 ? n : -n, 0.0, eps))
+                            return false;
+                    }
+                return bounded;
             }
 
             int after(int t, int v, int steps)
@@ -270,10 +411,10 @@ namespace gs
         /// also take a part that belongs to the offset (a valley), it is moved out to spare it, or a plane between the two is taken. Never cut: the ball of radius d around v, which
         /// the corner has to cover, and <see cref="OffsetPlanesAt.OwnParts"/>. A point that no plane separates from these stays. False if a cut failed
         /// </summary>
-        static bool cut_spikes(ConvexPolyhedron poly, int v, List<int> umbrella, OffsetPlanesAt surface, Vector3d vPos, List<(Vector3d dir, double rhs, double maxLenNorm)> edges,
+        internal static bool cut_spikes(ConvexPolyhedron poly, int v, List<int> umbrella, OffsetPlanesAt surface, Vector3d vPos, List<(Vector3d dir, double rhs, double maxLenNorm)> edges,
             double d, double side, bool shell, ClipCorner clip, double eps, byte kind)
         {
-            var excess = new Dictionary<int, (double height, Vector3d q, int face, double on)>();      // (a cut only adds vertices, their indices stay)
+            var excess = new Dictionary<int, (double height, Vector3d q, int face, double on, Vector3d away)>();      // (a cut only adds vertices, their indices stay)
             List<ConvexPolyhedron> own = null;
             for (int k = 0; k < MaxSpikeCuts; ++k) {
                 List<int> used = poly.CollectUsedVertexIndices();
@@ -281,10 +422,10 @@ namespace gs
                 int tip = -1;
                 for (int i = 0; i < used.Count; ++i) {
                     if (!excess.TryGetValue(used[i], out var s)) {
-                        s = (0, Vector3d.Zero, -1, side);
+                        s = (0, Vector3d.Zero, -1, side, Vector3d.Zero);
                         Vector3d x = poly.Verts[used[i]];
                         if (x.LengthSquared > 1.0)
-                            s.height = surface.Excess(v, umbrella, vPos + d * x, side, shell, out s.q, out s.face, out s.on);
+                            s.height = surface.Excess(v, umbrella, vPos + d * x, side, shell, out s.q, out s.face, out s.on, out s.away);
                         excess[used[i]] = s;
                     }
                     if (s.height > worst) { worst = s.height; tip = used[i]; }
@@ -295,7 +436,7 @@ namespace gs
                     own = surface.OwnParts(v, umbrella, poly, edges, side, eps);
                     surface.CutCorners++;
                 }
-                Vector3d p = poly.Verts[tip], face = excess[tip].on * surface.Normal(excess[tip].face);
+                Vector3d p = poly.Verts[tip], away = excess[tip].away;
                 Vector3d n = Vector3d.Zero;
                 double rhs = 0, depth = 0.5 * SpikeSlack;
                 bool found = false;
@@ -306,18 +447,24 @@ namespace gs
                     double r = Math.Max(Math.Max(1.0, limit), support(own, dir));
                     if (dir.Dot(p) - r > depth) { depth = dir.Dot(p) - r; n = dir; rhs = r; found = true; }
                 }
-                attempt(face, (surface.PlaneOffset(excess[tip].face, excess[tip].q, excess[tip].on) - face.Dot(vPos)) / d);
+                if (away.LengthSquared > 0) {
+                    safe_normalize(away, out away, out _);
+                    attempt(away, 1 + away.Dot(excess[tip].q - vPos) / d);
+                } else {
+                    Vector3d face = excess[tip].on * surface.Normal(excess[tip].face);
+                    attempt(face, (surface.PlaneOffset(excess[tip].face, excess[tip].q, excess[tip].on) - face.Dot(vPos)) / d);
+                }
                 if (!found) {
                     attempt(p, 1.0);
                     if (own.Count > 0) {
-                        Vector3d away = p - closest_point(own, p);
-                        attempt(away, 1.0);
-                        if (safe_normalize(away, out away, out _))
-                            attempt(away + p / p.Length, 1.0);
+                        Vector3d gap = p - closest_point(own, p);
+                        attempt(gap, 1.0);
+                        if (safe_normalize(gap, out gap, out _))
+                            attempt(gap + p / p.Length, 1.0);
                     }
                 }
                 if (!found)
-                    excess[tip] = (0, Vector3d.Zero, -1, side);
+                    excess[tip] = (0, Vector3d.Zero, -1, side, Vector3d.Zero);
                 else if (!clip(n, rhs, eps, kind))
                     return false;
             }
