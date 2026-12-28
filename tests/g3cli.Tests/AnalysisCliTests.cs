@@ -107,7 +107,7 @@ namespace g3cli.Tests
 
         static void Scaled(string from, string to, double factor)
         {
-            var mesh = g3.StandardMeshReader.ReadMesh(from);
+            var mesh = g3.StandardMeshReader.ReadMergedMesh(from);
             g3.MeshTransforms.Scale(mesh, factor, factor, factor);
             g3.StandardMeshWriter.WriteMesh(to, mesh, g3.WriteOptions.Defaults);
         }

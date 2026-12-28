@@ -207,7 +207,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void EmptyObject_DoesNotCount()
         {
-            string tet = Encoding.ASCII.GetString(Stl()).Split("endsolid s\n")[0] + "endsolid s\n";
+            string all = Encoding.ASCII.GetString(Stl()), end = "endsolid s\n";
+            string tet = all.Substring(0, all.IndexOf(end, StringComparison.Ordinal) + end.Length);
             foreach (string text in new[] { "solid e\nendsolid e\n" + tet, tet + "solid e\nendsolid e\n" })
                 Assert.Equal(4, StandardMeshReader.ReadMesh(new MemoryStream(Encoding.ASCII.GetBytes(text)), "stl").TriangleCount);
             Assert.Equal(4, StandardMeshReader.ReadMesh(new MemoryStream(G3Mesh(new DMesh3(), Tet(Vector3d.Zero))), "g3mesh").TriangleCount);
