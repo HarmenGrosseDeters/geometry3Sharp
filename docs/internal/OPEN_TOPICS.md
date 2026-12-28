@@ -16,7 +16,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2751 Boolean package: open items handed over from #1774 and the net48 limb-kernel port (#929)
 - #1047 20 s rule: ExactMeshBoolean on Thingi10K 42327 with its rotated copy takes 18 to 26 s per operation; the time ...
 - #3913 G8: Can the last unclean rounded results be cured? (proof-first study and pre-registration)
-- #4412 NotCleanReason changes with the scale: below about 2^-20 small hollows that touch their wall are called inside-out ...
 - #4407 SolidPlaneCut: the exact way gives the two halves cut faces that nearly coincide (slow partitions of the pieces)
 - #4397 Partition: a contact along a side that the rounding made is reported as clean
 
