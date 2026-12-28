@@ -129,7 +129,7 @@ namespace gs
             if (ok && markLostSurface && UsedAlphaWrap && CancelF() == false)
                 mark_enclosed_space(given);
             lossesOfAll = ResultLosses;
-            if (ok && markLostSurface && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
+            if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
