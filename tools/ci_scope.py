@@ -46,8 +46,8 @@ Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --quick [--summary <file>]
     python3 tools/ci_scope.py --net11 a|b      # the filter of a leg of the job net11 (the full suite on .NET 11 in two halves)
     python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
-    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--leg a|b] [--summary <file>]
-    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --windows-legs   # one leg, or two for a selection of many classes
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--leg k/n] [--summary <file>]
+    git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --windows-legs   # one leg, or as many as the selection needs by expected test time
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48-legs     # the same for the leg `pr` of netstandard
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
 """
@@ -472,51 +472,84 @@ PLATFORM_PREFIXES = ("Quad", "CrossField", "PureQuad", "QuadFixtureInput", "Core
 # (PositionField and IntegrableFrames have no test class of their own: their tests are in the Quad* classes and PureQuadTests)
 
 
-# the Windows command line holds at most 32,767 characters; a filter of the Windows legs above this many characters (several
-# hundred changed classes, eg a long-lived branch) would make `dotnet test` fail to start, so the changed classes are replaced by
-# the smoke set (the full suites run on master)
+# the Windows command line holds at most 32,767 characters; a filter of the Windows legs stays at or below this many characters
 MAX_WINDOWS_FILTER_CHARS = 30000
 
+# A selection runs in as many legs of the job windows-net10 (and of the net48 job) as it needs: at most LEG_SECONDS of expected test time
+# per leg and a filter that fits on a command line (owner 2026-12-28: a selection is never cut down to fit; before, a long one fell back to
+# a smoke set and stayed green, and one of 147 classes ran past the job's 30 minutes). The expected time of a class is its measured
+# time on Windows .NET 10 without the Slow tests (tools/windows_times.json, written by tools/windows_times.py); net48 takes about twice
+# as long, and its job has twice the time limit, so both jobs split the same way.
+LEG_SECONDS = 3000
+UNKNOWN_CLASS_SECONDS = 5
+# a class counts at least this long: with times of 0 every such class went to the same leg, and no number of legs held them
+LEAST_CLASS_SECONDS = 0.5
 
-def _windows_terms(fixed, classes, in_global, tail, indirect=()):
-    """the fixed terms plus the class terms; when that filter would be too long for a Windows command line, without the
-    classes of the indirect users, and if that is still too long, plus the smoke set only"""
-    for chosen in (classes, [c for c in classes if c not in set(indirect)]):
-        terms = fixed + _class_terms(chosen, in_global)
-        if len("(" + "|".join(terms) + ")&" + tail) <= MAX_WINDOWS_FILTER_CHARS:
-            return terms
-    return fixed + _class_terms(SMOKE)
+
+@functools.lru_cache(maxsize=None)
+def class_seconds():
+    with open(os.path.join(ROOT, "tools", "windows_times.json"), encoding="utf-8") as f:
+        return json.load(f)
 
 
-def platform_filter(classes=(), in_global=(), indirect=(), leg="all"):
+def leg_terms(fixed_prefixes, classes, in_global, tail):
+    """the class-term lists of the legs: together the fixed platform set and every class of `classes`, each once. The first leg holds
+    the fixed set. Classes are packed by expected time, the longest first into the lightest leg; more legs until every leg is at most
+    LEG_SECONDS (unless one class alone is longer) and its filter fits on a Windows command line."""
+    times = class_seconds()
+    fixed = [f"FullyQualifiedName~.{p}" for p in fixed_prefixes]
+    in_fixed = lambda c: any(c.startswith(p) for p in fixed_prefixes)
+    fixed_seconds = sum(v for c, v in times.items() if in_fixed(c))
+    rest = sorted((c for c in set(classes) if not in_fixed(c)), key=lambda c: (-times.get(c, UNKNOWN_CLASS_SECONDS), c))
+    seconds = {c: max(times.get(c, UNKNOWN_CLASS_SECONDS), LEAST_CLASS_SECONDS) for c in rest}
+    length = lambda terms: len("(" + "|".join(terms) + ")&" + tail)
+    count = max(1, -int(-(fixed_seconds + sum(seconds.values())) // LEG_SECONDS))
+    while True:
+        bins = [[] for _ in range(count)]
+        load = [fixed_seconds] + [0.0] * (count - 1)
+        for c in rest:
+            i = load.index(min(load))
+            bins[i].append(c)
+            load[i] += seconds[c]
+        # (a selected class of the fixed set keeps its own term, in the first leg: `.P` does not match a class without a namespace)
+        legs = [_class_terms(b, in_global) for b in bins]
+        legs[0] = fixed + _class_terms([c for c in set(classes) if in_fixed(c)], in_global) + legs[0]
+        over_time = any(load[i] > LEG_SECONDS and len(bins[i]) > 1 for i in range(count))
+        if not over_time and all(length(t) <= MAX_WINDOWS_FILTER_CHARS for t in legs):
+            return [t for t in legs if t]
+        if count > len(rest):
+            raise ValueError("the selection does not fit into Windows test filters, however many legs")
+        count += 1
+
+
+def _leg_filter(legs, leg, tail):
+    """the filter of leg `k/n` of `legs`, or of `all` when there is only one; anything else fails: a selection that does not fit
+    must not run in part"""
+    if leg == "all" and len(legs) == 1:
+        terms = legs[0]
+    elif leg in [f"{k}/{len(legs)}" for k in range(1, len(legs) + 1)]:
+        terms = legs[int(leg.split("/")[0]) - 1]
+    else:
+        raise ValueError(f"leg {leg!r}, but the selection needs {len(legs)} leg(s) (all for one, else k/{len(legs)})")
+    return "(" + "|".join(terms) + ")&" + tail
+
+
+def platform_legs(classes=(), in_global=()):
+    return leg_terms(PLATFORM_PREFIXES, classes, in_global, QUICK_FILTER_TAIL)
+
+
+def platform_filter(classes=(), in_global=(), leg="all"):
     """the filter of the Windows net10.0 leg: the fixed platform-sensitive set, plus the classes of the quick selection; never empty.
-    With leg `a` or `b` one of the two complementary halves of it (see windows_legs)"""
-    terms = _windows_terms([f"FullyQualifiedName~.{p}" for p in PLATFORM_PREFIXES], classes, in_global, QUICK_FILTER_TAIL, indirect)
-    return "(" + "|".join(terms) + ")&" + QUICK_FILTER_TAIL + _windows_half(leg)
+    With leg `k/n` the k-th of the n parts of it (see windows_legs)"""
+    return _leg_filter(platform_legs(classes, in_global), leg, QUICK_FILTER_TAIL)
 
 
-# A selection of more than WINDOWS_SPLIT_CLASSES classes runs in two legs of the job windows-net10 (owner 2026-12-27: batch thirteen
-# did not fit into its 30 minutes). Leg a is the class names that contain one of WINDOWS_SHARD_A, leg b the rest: 51 % and 49 % of
-# the summed test time of batch thirteen's selection (4558 s on Windows, run 52070053367). A small selection keeps one runner.
-WINDOWS_SPLIT_CLASSES = 150
-WINDOWS_SHARD_A = ("RobustRepair", "Mitered")
-
-
-def _windows_half(leg):
-    if leg == "all":
-        return ""
-    if leg == "a":
-        return "&(" + "|".join(f"FullyQualifiedName~{s}" for s in WINDOWS_SHARD_A) + ")"
-    if leg == "b":
-        return "".join(f"&FullyQualifiedName!~{s}" for s in WINDOWS_SHARD_A)
-    raise ValueError(f"unknown windows leg {leg!r} (all, a or b)")
-
-
-def windows_legs(classes):
+def windows_legs(classes=(), in_global=()):
     """the matrix of the job windows-net10 for a selection of `classes`"""
-    if len(classes) <= WINDOWS_SPLIT_CLASSES:
+    n = len(platform_legs(classes, in_global))
+    if n == 1:
         return [{"name": "windows-net10", "leg": "all"}]
-    return [{"name": "windows-net10", "leg": "a"}, {"name": "windows-net10-b", "leg": "b"}]
+    return [{"name": "windows-net10" if k == 1 else f"windows-net10-{chr(ord('a') + k - 1)}", "leg": f"{k}/{n}"} for k in range(1, n + 1)]
 
 
 # --- the net48 job `netstandard` of ci.yml on a pull request and a batched master run (owner 2026-12-03, 30-day cost audit;
@@ -546,40 +579,26 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
-def net48_filter(shard, classes=(), in_global=(), indirect=(), half="all"):
+def net48_filter_legs(classes=(), in_global=()):
+    return leg_terms(NET48_PLATFORM_PREFIXES, classes, in_global, NET48_FILTER_TAIL)
+
+
+def net48_filter(shard, classes=(), in_global=(), half="all"):
     """the dotnet test filter of the leg `pr` of the net48 job: the platform set plus the classes of the quick selection; without
-    Nightly (ci.yml adds Category!=Slow outside the full tier)"""
+    Nightly (ci.yml adds Category!=Slow outside the full tier). With half `k/n` the k-th of the n parts of it (see net48_legs)"""
     if shard != "pr":
         raise ValueError(f"unknown net48 leg {shard!r} (pr; the full suite is split by tools/net48_split.py)")
-    terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
-                                          NET48_FILTER_TAIL, indirect)) + ")"
-    return terms + "&" + NET48_FILTER_TAIL + _net48_half(half)
+    return _leg_filter(net48_filter_legs(classes, in_global), half, NET48_FILTER_TAIL)
 
 
-# The leg `pr` of the net48 job, split like windows-net10 for a selection of more than WINDOWS_SPLIT_CLASSES classes (owner
-# 2026-12-27: batch thirteen reached the 60 minutes). Half b is the classes whose names contain NET48_SPLIT_IN without
-# NET48_SPLIT_OUT, half a everything else: about 5,500 s and 6,100 s of summed test time of batch thirteen's selection (scaled from
-# run 52070053367). Half a is the lighter one because it also runs the Clipper2 tests and the benchmark smoke runs.
-NET48_SPLIT_IN, NET48_SPLIT_OUT = "RobustRepair", "KeepExact"
-
-
-def _net48_half(half):
-    if half == "all":
-        return ""
-    if half == "a":
-        return f"&(FullyQualifiedName!~{NET48_SPLIT_IN}|FullyQualifiedName~{NET48_SPLIT_OUT})"
-    if half == "b":
-        return f"&FullyQualifiedName~{NET48_SPLIT_IN}&FullyQualifiedName!~{NET48_SPLIT_OUT}"
-    raise ValueError(f"unknown net48 half {half!r} (all, a or b)")
-
-
-def net48_legs(classes):
+def net48_legs(classes=(), in_global=()):
     """the matrix of the job netstandard on a pull request for a selection of `classes`; `first` runs the steps that are not
     shard tests (Clipper2, the benchmark smoke runs, the net48 builds)"""
-    if len(classes) <= WINDOWS_SPLIT_CLASSES:
+    n = len(net48_filter_legs(classes, in_global))
+    if n == 1:
         return [{"name": "netstandard", "shard": "pr", "half": "all", "first": True}]
-    return [{"name": "netstandard", "shard": "pr", "half": "a", "first": True},
-            {"name": "netstandard-2", "shard": "pr", "half": "b", "first": False}]
+    return [{"name": "netstandard" if k == 1 else f"netstandard-{k}", "shard": "pr", "half": f"{k}/{n}", "first": k == 1}
+            for k in range(1, n + 1)]
 
 
 # --- the job `linux` of ci.yml (owner 2026-12-07): the net10.0 run of tests/geometry3Sharp.Tests in three shards with complementary
@@ -809,7 +828,7 @@ def main(argv):
         # (a run that is not a PR has no changed list: stdin is empty, and the fixed set runs alone)
         result = quick_tests(sys.stdin.read().split("\n"))
         leg = argv[argv.index("--leg") + 1] if "--leg" in argv else "all"
-        print("filter=" + platform_filter(result["classes"], result["global"], result["indirect"], leg))
+        print("filter=" + platform_filter(result["classes"], result["global"], leg))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### Windows net10.0: the platform-sensitive set (" + ", ".join(f"`{p}*`" for p in PLATFORM_PREFIXES) + ") and the changed areas\n\n"
@@ -817,11 +836,11 @@ def main(argv):
         return 0
     if "--windows-legs" in argv:
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("windows_legs=" + json.dumps(windows_legs(result["classes"]), separators=(",", ":")))
+        print("windows_legs=" + json.dumps(windows_legs(result["classes"], result["global"]), separators=(",", ":")))
         return 0
     if "--net48-legs" in argv:
         result = quick_tests(sys.stdin.read().split("\n"))
-        print("net48_legs=" + json.dumps(net48_legs(result["classes"]), separators=(",", ":")))
+        print("net48_legs=" + json.dumps(net48_legs(result["classes"], result["global"]), separators=(",", ":")))
         return 0
     if "--net48" in argv:
         shard = argv[argv.index("--net48") + 1]
@@ -829,7 +848,7 @@ def main(argv):
             net48_filter(shard)     # raises
         result = quick_tests(sys.stdin.read().split("\n"))
         half = argv[argv.index("--half") + 1] if "--half" in argv else "all"
-        print("filter=" + net48_filter(shard, result["classes"], result["global"], result["indirect"], half))
+        print("filter=" + net48_filter(shard, result["classes"], result["global"], half))
         if "--summary" in argv:
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write("### net48: the build, the platform set (" + ", ".join(f"`{p}*`" for p in NET48_PLATFORM_PREFIXES)

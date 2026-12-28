@@ -433,25 +433,26 @@ namespace g3
         // See docs/internal/design/EXACT_PARTITION_COUPLED_ROUNDING.md Theorem 3 for why excluding {id0, id1, idA, idB}
         // from point_in_closed_tet when id1 = keepV loses zero tunneling cases (shares_all_three + IntersectsBeyondShared).
         static bool passes_swept_antitunnel_single(
-            CoupledComplexState state, int v, int destVid, Vector3d oldP, Vector3d newP, NearTrisCache near)
+            CoupledComplexState state, int v, int destVid, Vector3d oldP, Vector3d newP, NearTrisCache near, bool lastOnly = false)
         {
             if (oldP.x == newP.x && oldP.y == newP.y && oldP.z == newP.z) return true;
             var inc = state.VertTris[v];
             if (inc == null || inc.Count == 0 || near.Idx.Count == 0) return true;
-            for (int k = 0; k < inc.Count; ++k) {
+            for (int i = 0; i < (lastOnly ? 1 : inc.Count); ++i) {
+                int k = swept_order(state, i, inc.Count);
                 Index3i tA = state.Tris[inc[k]];
                 int a = (tA.a == v) ? tA.b : (tA.b == v ? tA.c : tA.a);
                 int b = (tA.a == v) ? tA.c : (tA.b == v ? tA.a : tA.b);
                 if (destVid >= 0 && (a == destVid || b == destVid)) continue;
                 if (!swept_tet_clear(state, v, destVid, a, b, oldP, newP, state.Pos[a], state.Pos[b], near))
-                    return false;
+                    return swept_reject(state, k);
             }
             return true;
         }
 
         static bool passes_swept_antitunnel_pair(
             CoupledComplexState state, int u, int v, Vector3d oldU, Vector3d newU, Vector3d oldV, Vector3d newV,
-            List<int> incPair, NearTrisCache near, HashSet<int> incExempt)
+            List<int> incPair, NearTrisCache near, HashSet<int> incExempt, bool lastOnly = false)
         {
             var vOnlyAtOld = new NearTrisCache {
                 Ids = new List<int>(), Idx = new List<Index3i>(), Tri = new List<Triangle3d>(),
@@ -493,30 +494,48 @@ namespace g3
             }
 
             if (near.Idx.Count == 0 && vOnlyAtOld.Idx.Count == 0 && uOnlyAtNew.Idx.Count == 0) return true;
-            for (int k = 0; k < incPair.Count; ++k) {
+            for (int i = 0; i < (lastOnly ? 1 : incPair.Count); ++i) {
+                int k = swept_order(state, i, incPair.Count);
                 Index3i tA = state.Tris[incPair[k]];
                 bool hasU = (tA.a == u || tA.b == u || tA.c == u);
                 bool hasV = (tA.a == v || tA.b == v || tA.c == v);
                 if (hasU && !hasV) {
                     int a = (tA.a == u) ? tA.b : (tA.b == u ? tA.c : tA.a);
                     int b = (tA.a == u) ? tA.c : (tA.b == u ? tA.a : tA.b);
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], near)) return false;
-                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], vOnlyAtOld)) return false;
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], near)) return swept_reject(state, k);
+                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, a, b, oldU, newU, state.Pos[a], state.Pos[b], vOnlyAtOld)) return swept_reject(state, k);
                 } else if (hasV && !hasU) {
                     int a = (tA.a == v) ? tA.b : (tA.b == v ? tA.c : tA.a);
                     int b = (tA.a == v) ? tA.c : (tA.b == v ? tA.a : tA.b);
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], near)) return false;
-                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], uOnlyAtNew)) return false;
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], near)) return swept_reject(state, k);
+                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, a, b, oldV, newV, state.Pos[a], state.Pos[b], uOnlyAtNew)) return swept_reject(state, k);
                 } else if (hasU && hasV) {
                     int w = tA.a ^ tA.b ^ tA.c ^ u ^ v;
                     Vector3d pw = state.Pos[w];
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, near)) return false;
-                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, vOnlyAtOld)) return false;
-                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, near)) return false;
-                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, uOnlyAtNew)) return false;
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, near)) return swept_reject(state, k);
+                    if (vOnlyAtOld.Idx.Count > 0 && !swept_tet_clear(state, u, -1, v, w, oldU, newU, oldV, pw, vOnlyAtOld)) return swept_reject(state, k);
+                    if (near.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, near)) return swept_reject(state, k);
+                    if (uOnlyAtNew.Idx.Count > 0 && !swept_tet_clear(state, v, -2, -1, w, oldV, newV, newU, pw, uOnlyAtNew)) return swept_reject(state, k);
                 }
             }
             return true;
+        }
+
+        // The order in which the sweeps go through the incident triangles: the one whose sweep was rejected last comes first. While a corner is tried at place after
+        // place it is mostly the same one, so the callers ask for it alone (lastOnly) before they count the defects of a place, and a place it rejects costs one
+        // sweep in place of all of them (hundreds, against thousands of nearby triangles). A place is taken only if it is better and no sweep is
+        // rejected, so neither the order nor which of the two is asked first changes the place taken.
+        internal static int swept_order(CoupledComplexState state, int i, int count)
+        {
+            int first = state.LastSweptReject;
+            if (first < 0 || first >= count) return i;
+            return i == 0 ? first : (i <= first ? i - 1 : i);
+        }
+
+        static bool swept_reject(CoupledComplexState state, int k)
+        {
+            if (!state.ForgetSweepForTest) state.LastSweptReject = k;
+            return false;
         }
 
         // Direct internal entry point for unit-testing swept-tetrahedron tunneling rejection.
