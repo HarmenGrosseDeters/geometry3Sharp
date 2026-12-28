@@ -17,6 +17,11 @@ namespace gs
         /// <summary> by a repaired one that has at least this share of them </summary>
         internal const double FlatPartRepaired = 0.9;
 
+        /// <summary> in the completion each part must have at least this share of its points in the result, else the refusal stays </summary>
+        internal const double AllPartsKept = 0.97;
+        /// <summary> walls thinner than this, by the diagonal of the part, are asked for only where it has few others (the two copies of a part that is stored twice), and a gap is no hollow space </summary>
+        internal const double ThinWall = 0.02;
+
         /// <summary> (tests) Apply() without this step </summary>
         internal bool NoFlatPartsReplaced;
 
@@ -68,8 +73,102 @@ namespace gs
                 MeshEditor.AppendKeepingNormals(whole, solid);
             if (CancelF() || not_clean_reason(whole, CheckSelfIntersections) != "")
                 return;
+            // (the completion turns a refusal into a success: only with every part there. Else one that the refusal did not name would be missing without a mark)
+            if (missing && keeps_all_parts(parts, given, whole) == false)
+                return;
             Mesh = new DMesh3(whole, true);
             LostPartsPutBack += solids.Count;
+        }
+
+        // whether result is solid at most points in the middle of the walls of each part of given (of a part without a solid, eg a sheet, there are none; of one that is stored twice with different
+        // cracks, some are between the two), has no hollow space of a part filled, and no solid inside another; false if cancelled
+        internal bool keeps_all_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, DMesh3 result)
+        {
+            int[] componentOf;
+            List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(result, out componentOf);
+            var triangles = new List<int>[boxes.Count];
+            foreach (int t in result.TriangleIndices()) {
+                int c = componentOf[result.GetTriangle(t).a];
+                (triangles[c] = triangles[c] ?? new List<int>()).Add(t);
+            }
+            foreach (KeyValuePair<AxisAlignedBox3d, List<int>> part in nested_parts(parts)) {
+                List<int> ids = part.Value.FindAll(given.IsTriangle);
+                if (ids.Count == 0)
+                    continue;
+                DMesh3 piece = about(new DSubmesh3(given, ids).SubMesh, part.Key.Center);
+                MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(piece, CancelF);
+                AxisAlignedBox3d around = padded(part.Key);
+                var near = new List<int>();
+                for (int c = 0; c < boxes.Count; ++c)
+                    if (triangles[c] != null && boxes[c].Intersects(around))
+                        near.AddRange(triangles[c]);
+                DMesh3 there = about(new DSubmesh3(result, near).SubMesh, part.Key.Center);
+                if (samples == null || samples.AllKept(there, AllPartsKept, ThinWall, CancelF) == false)
+                    return false;
+                double diagonal = MeshRobustRepairLostParts.diagonal(part.Key);
+                if (fills_space(piece, there, diagonal) || solid_in_solid(there, diagonal))
+                    return false;
+            }
+            return true;
+        }
+
+        // Whether a component of the result lies in the solid of another: outside its sides is solid then, but for those that lie against the inside of the other. A body that touches another has that at
+        // some sides too: more than a third of the area counts. Asked at up to 256 triangles of each
+        static bool solid_in_solid(DMesh3 result, double diagonal)
+        {
+            int[] componentOf;
+            var triangles = new List<int>[MeshRepairMetrics.ComponentBoxes(result, out componentOf).Count];
+            foreach (int t in result.TriangleIndices()) {
+                int c = componentOf[result.GetTriangle(t).a];
+                (triangles[c] = triangles[c] ?? new List<int>()).Add(t);
+            }
+            var tree = new DMeshAABBTree3(result, true);
+            return Array.Exists(triangles, ids => {
+                int asked = Math.Min(256, ids.Count);
+                double inside = 0, area = 0;
+                for (int k = 0; k < asked; ++k) {
+                    int t = ids[(int)((long)k * ids.Count / asked)];
+                    double a = result.GetTriArea(t);
+                    area += a;
+                    if (Math.Abs(tree.WindingNumber(result.GetTriCentroid(t) + 1e-7 * diagonal * result.GetTriNormal(t))) > 0.5)
+                        inside += a;
+                }
+                return 3 * inside > area;
+            });
+        }
+
+        // Whether result is solid in the middle between walls of the part that face each other across empty space (more than 2 % of its size apart: not in a crack or between parts that touch).
+        // Asked beside up to MeshRobustRepairPartSamples.MaxPerPart triangles; true if cancelled
+        bool fills_space(DMesh3 part, DMesh3 result, double diagonal)
+        {
+            var tree = new DMeshAABBTree3(part, true);
+            var resultTree = new DMeshAABBTree3(result, true);
+            int[] ids = part.TriangleIndices().ToArray();
+            int asked = Math.Min(ids.Length, MeshRobustRepairPartSamples.MaxPerPart), free = 0, filled = 0;
+            for (int k = 0; k < asked; ++k) {
+                if (CancelF())
+                    return true;
+                int t = ids[(int)((long)k * ids.Length / asked)];
+                Vector3d normal = part.GetTriNormal(t), from = part.GetTriCentroid(t);
+                if (!(normal.LengthSquared > 0.5))
+                    continue;
+                for (int side = -1; side <= 1; side += 2) {
+                    var ray = new Ray3d(from + 1e-9 * diagonal * side * normal, side * normal, true);
+                    int hit = tree.FindNearestHitTriangle(ray);
+                    if (hit == DMesh3.InvalidID)
+                        continue;
+                    var cross = new IntrRay3Triangle3(ray, new Triangle3d(part.GetTriVertex(hit, 0), part.GetTriVertex(hit, 1), part.GetTriVertex(hit, 2)));
+                    if (cross.Find() == false || !(cross.RayParameter > ThinWall * diagonal))
+                        continue;
+                    Vector3d middle = ray.PointAt(0.5 * cross.RayParameter);
+                    if (Math.Abs(tree.WindingNumber(middle)) > 0.1)
+                        continue;
+                    ++free;
+                    if (Math.Abs(resultTree.WindingNumber(middle)) > 0.5)
+                        ++filled;
+                }
+            }
+            return filled > (1 - FlatPartRepaired) * free;
         }
 
         // The parts whose boxes meet as one: the box and the triangles. The walls of a hollow space in a box of loose triangles are a part of their own, as they meet none of its sides, but

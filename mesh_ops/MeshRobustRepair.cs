@@ -1653,7 +1653,16 @@ namespace gs
             }
             // (#4386) a small part of which the stages left only a flat remnant is there for the check below, which asks only for a triangle near it
             if (ok && completing == null && parts != null && NoFlatPartsReplaced == false) {
+                int putBack = LostPartsPutBack;
                 replace_flat_parts(parts, partsInput, false);
+                // (a flat remnant of a hollow part has the result refused below for the filled hollow space. That it is right now must not hide another part that is not)
+                if (Mesh != beforeParts && hollowReading != null && RefuseFilledHollows) {
+                    MeshRobustRepairHollows.Counts flat = MeshRobustRepairHollows.Count(hollowReading, hollowGiven, beforeParts);
+                    if (flat.Filled > flat.Thin && keeps_all_parts(parts, partsInput, Mesh) == false) {
+                        Mesh = beforeParts;
+                        LostPartsPutBack = putBack;
+                    }
+                }
                 ok = CancelF() == false;
                 end_phase("flat_parts");
             }

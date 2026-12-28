@@ -119,6 +119,150 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static DMesh3 Append(DMesh3 to, double size, Vector3d at, bool inward = false, double crack = 0)
+        {
+            DMesh3 m = Box(2);
+            if (inward)
+                m.ReverseOrientation();
+            AppendCracked(to, m, size, at, crack, new Random(7));
+            return to;
+        }
+
+        // a success that was a refusal needs every part: a missing one of two that touch, a filled hollow space or a solid in another had no mark
+        [Theory]
+        [InlineData("pair")]
+        [InlineData("hollow")]
+        [InlineData("twice")]
+        [InlineData("plate")]
+        public void KeepsAllParts_SeesWhatIsMissingFilledOrDouble(string kind)
+        {
+            var at = new Vector3d(100, 0, 0);
+            var second = new Vector3d(100.200001, 0, 0);
+            DMesh3 given = Append(Append(new DMesh3(), 1, Vector3d.Zero), 0.1, at), right = new DMesh3(given), without = new DMesh3(given);
+            if (kind == "pair") {
+                Append(given, 0.1, second);
+                Append(right, 0.1, second);
+            } else if (kind == "hollow") {
+                Append(given, 0.05, at, true);
+                Append(right, 0.05, at, true);
+            } else if (kind == "twice") {
+                Append(given, 0.1, at, false, 1e-4);
+                without = Append(new DMesh3(), 1, Vector3d.Zero);
+            } else {
+                DMesh3 plate = Box(2);
+                foreach (int v in plate.VertexIndices())
+                    plate.SetVertex(v, plate.GetVertex(v) * new Vector3d(1, 1, 0.01));
+                AppendCracked(given, plate, 0.1, -at, 0, new Random(1));
+                AppendCracked(right, plate, 0.1, -at, 0, new Random(1));
+            }
+            string skipped;
+            List<MeshRobustRepairLostParts.Part> parts = MeshRobustRepairLostParts.Parts(given, out skipped);
+            Func<DMesh3, bool> keeps = result => new MeshRobustRepair(new DMesh3(given)).keeps_all_parts(parts, given, Welded(result));
+            Assert.True(keeps(right));
+            Assert.False(keeps(without));
+            if (kind != "hollow") {
+                Assert.False(keeps(Append(new DMesh3(right), 0.03, at)), "a solid in a solid");
+                Assert.False(keeps(Append(new DMesh3(right), 0.05, at + 0.05 * Half)), "a solid in the corner of another");
+            }
+            // a fifth of the small box is gone
+            var shorter = new DMesh3(right);
+            foreach (int v in shorter.VertexIndices()) {
+                Vector3d p = shorter.GetVertex(v);
+                if (kind == "twice" && p.x > 100)
+                    shorter.SetVertex(v, new Vector3d(100.06, p.y, p.z));
+            }
+            Assert.Equal(kind != "twice", keeps(shorter));
+            Assert.False(new MeshRobustRepair(new DMesh3(given)) { CancelF = () => true }.keeps_all_parts(parts, given, Welded(right)));
+        }
+
+        static DMesh3 Welded(DMesh3 m)
+        {
+            var w = new DMesh3(m);
+            new MergeCoincidentEdges(w).Apply();
+            return w;
+        }
+
+        // a large box and one to three small things with cracks far away, of every size: a box, a hollow one, pairs that touch at a side or a corner, overlap or stand apart by a little, a box inside out
+        // and one stored twice with different cracks. 1,500 such scenes: 129 that were refused before are right, none is wrong with success
+        [Theory]
+        [InlineData(615, false)]
+        [InlineData(710, false)]
+        [InlineData(228, false)]
+        [InlineData(372, false)]
+        [InlineData(395, false)]
+        [InlineData(85, false)]
+        [InlineData(20, true)]
+        [InlineData(21, true)]
+        [InlineData(479, true)]
+        [InlineData(533, true)]
+        public void ARefusal_BecomesARightResultOrStays(int seed, bool right)
+        {
+            var solids = new List<Box3d>();
+            var holes = new List<Box3d>();
+            DMesh3 m = RandomScene(seed, solids, holes);
+            Assert.False(new MeshRobustRepair(new DMesh3(m)) { NoFlatPartsReplaced = true }.Apply());
+            var repair = new MeshRobustRepair(m);
+            Assert.Equal(right, repair.Apply());
+            if (right == false)
+                return;
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            var tree = new DMeshAABBTree3(repair.Mesh, true);
+            var rnd = new Random(1);
+            foreach (Box3d near in solids.Concat(holes))
+                for (int i = 0; i < 100; ++i) {
+                    Vector3d p = near.Center + 1.5 * near.Extent * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
+                    if (solids.Concat(holes).Any(b => In(b, p, 1.06) && In(b, p, 0.94) == false))
+                        continue;
+                    double solid = solids.Any(b => In(b, p, 1)) && holes.Any(b => In(b, p, 1)) == false ? 1 : 0;
+                    Assert.InRange(tree.WindingNumber(p), solid - 0.1, solid + 0.1);
+                }
+        }
+
+        static bool In(Box3d b, Vector3d p, double scale)
+        {
+            Vector3d d = p - b.Center;
+            return Math.Abs(d.x) < scale * b.Extent.x && Math.Abs(d.y) < scale * b.Extent.y && Math.Abs(d.z) < scale * b.Extent.z;
+        }
+
+        static DMesh3 RandomScene(int seed, List<Box3d> solids, List<Box3d> holes)
+        {
+            var rnd = new Random(seed);
+            var m = new DMesh3();
+            Func<double> crack = () => Math.Pow(10, -6.5 + 3.5 * rnd.NextDouble());
+            Action<Vector3d, Vector3d, int, double, bool, List<Box3d>> add = (at, half, n, cracks, inward, to) => {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, half), EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (inward)
+                    box.ReverseOrientation();
+                foreach (int t in box.TriangleIndices()) {
+                    rnd.NextDouble();
+                    var one = new DMesh3();
+                    one.AppendTriangle(one.AppendVertex(box.GetTriVertex(t, 0)), one.AppendVertex(box.GetTriVertex(t, 1)), one.AppendVertex(box.GetTriVertex(t, 2)));
+                    AppendCracked(m, one, 1, at, cracks, rnd);
+                }
+                to.Add(new Box3d(at, half));
+            };
+            add(Vector3d.Zero, Half, 2, crack(), false, solids);
+            int count = 1 + rnd.Next(3);
+            for (int i = 0; i < count; ++i) {
+                double distance = 30 * Math.Pow(10, rnd.NextDouble());
+                Vector3d at = distance * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+                double size = 0.02 * Math.Pow(20, rnd.NextDouble()), first = crack() * (rnd.Next(2) == 0 ? 1 : size);
+                int n = 2 + rnd.Next(3), kind = rnd.Next(8);
+                Vector3d half = size * Half, half2 = half * (0.5 + 0.5 * rnd.NextDouble());
+                double other = rnd.Next(2) == 0 ? first : 0;
+                add(at, half, n, first, kind == 5, solids);
+                if (kind == 1)
+                    add(at, 0.5 * half, 2, other, true, holes);
+                else if (kind == 6)
+                    add(at, half, n, other, false, solids);
+                else if (kind == 2 || kind == 3 || kind == 4 || kind == 7) {
+                    Vector3d by = kind == 3 ? half * new Vector3d(1.1, 0.2, 0.1) : kind == 4 ? half + half2 : new Vector3d((kind == 7 ? 1.02 : 1) * (half.x + half2.x), 0, 0);
+                    add(at + by, half2, 2, other, false, solids);
+                }
+            }
+            return m;
+        }
+
         // the box around two parts that touch can hold a third that touches neither
         [Fact]
         public void PartsInTheBoxOfOthers_AreJoinedWithThem()

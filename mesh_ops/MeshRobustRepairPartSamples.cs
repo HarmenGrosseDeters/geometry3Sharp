@@ -25,6 +25,8 @@ namespace gs
         public int Asked;
         Vector3d[] points;
         int[] partOf;
+        // the thickness of the solid at the point, by the diagonal of the part
+        double[] depth;
 
         // per vertex the part: triangles connected by vertices at the same position (loose triangles that fit are one part); n: the number of them
         internal static int[] parts_by_position(DMesh3 mesh, out int n)
@@ -198,6 +200,7 @@ namespace gs
             }
             made.Asked = from.Count;
             var middle = new Vector3d[from.Count];
+            var depth = new double[from.Count];
             var solid = new bool[from.Count];
             if (from.Count > 0) {
                 var tree = new DMeshAABBTree3(mesh, true);
@@ -218,6 +221,7 @@ namespace gs
                         if (cross.Find() == false)
                             continue;
                         middle[i] = from[i] + (step + 0.5 * cross.RayParameter) * d;
+                        depth[i] = cross.RayParameter / boxes[part[i]].DiagonalLength;
                         solid[i] = Math.Abs(tree.WindingNumber(middle[i])) > 0.5;
                     }
                 }) == false)
@@ -225,14 +229,17 @@ namespace gs
             }
             var points = new List<Vector3d>();
             var of = new List<int>();
+            var depths = new List<double>();
             for (int i = 0; i < middle.Length; ++i)
                 if (solid[i]) {
+                    depths.Add(depth[i]);
                     points.Add(middle[i]);
                     of.Add(part[i]);
                     made.Count[part[i]]++;
                 }
             made.points = points.ToArray();
             made.partOf = of.ToArray();
+            made.depth = depths.ToArray();
             return made;
         }
 
@@ -262,21 +269,54 @@ namespace gs
             }
         }
 
+        /// <summary>
+        /// whether each part has at least share of its points in result; false if cancelled. Points in walls thinner than minDepth of the part count only where it has few others: beside a part
+        /// that is stored twice with different cracks they are between the two
+        /// </summary>
+        public bool AllKept(DMesh3 result, double share, double minDepth, Func<bool> cancel = null)
+        {
+            bool[] solid = solid_in(result, cancel);
+            if (solid == null)
+                return false;
+            var deep = new int[Count.Length];
+            var all = new int[Count.Length];
+            var deepKept = new int[Count.Length];
+            var allKept = new int[Count.Length];
+            for (int i = 0; i < points.Length; ++i) {
+                int p = partOf[i], k = solid[i] ? 1 : 0, d = depth[i] >= minDepth ? 1 : 0;
+                all[p]++;
+                allKept[p] += k;
+                deep[p] += d;
+                deepKept[p] += d * k;
+            }
+            for (int p = 0; p < all.Length; ++p)
+                if (4 * deep[p] >= all[p] ? deepKept[p] < share * deep[p] : allKept[p] < share * all[p])
+                    return false;
+            return true;
+        }
+
         /// <summary> per part the points that are solid in result; null if cancelled </summary>
         public int[] Kept(DMesh3 result, Func<bool> cancel = null)
         {
             var kept = new int[Count.Length];
-            if (points.Length == 0 || result.TriangleCount == 0)
-                return kept;
-            var tree = new DMeshAABBTree3(result, true);
-            tree.WindingNumber(Vector3d.Zero);
-            var solid = new bool[points.Length];
-            if (each(points.Length, cancel, (i) => { solid[i] = Math.Abs(tree.WindingNumber(points[i])) > 0.5; }) == false)
+            bool[] solid = solid_in(result, cancel);
+            if (solid == null)
                 return null;
             for (int i = 0; i < points.Length; ++i)
                 if (solid[i])
                     kept[partOf[i]]++;
             return kept;
+        }
+
+        // per point; null if cancelled
+        bool[] solid_in(DMesh3 result, Func<bool> cancel)
+        {
+            var solid = new bool[points.Length];
+            if (points.Length == 0 || result.TriangleCount == 0)
+                return solid;
+            var tree = new DMeshAABBTree3(result, true);
+            tree.WindingNumber(Vector3d.Zero);
+            return each(points.Length, cancel, (i) => { solid[i] = Math.Abs(tree.WindingNumber(points[i])) > 0.5; }) ? solid : null;
         }
 
         /// <summary> the first part of which a keeps less than b, by more than Margin of its points; -1 if none </summary>
