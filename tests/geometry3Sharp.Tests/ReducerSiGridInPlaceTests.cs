@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.TriangleGridDifference());
             Assert.Equal("", r.CandidateStateDifference());
             // the check refuses collapses here: without it the reduction differs
-            new Reducer(unchecked_).ReduceToTriangleCount(target);
+            new Reducer(unchecked_) { CheckSelfIntersections = false }.ReduceToTriangleCount(target);
             Assert.NotEqual("", Invariance.Difference(unchecked_, fast));
         }
 
