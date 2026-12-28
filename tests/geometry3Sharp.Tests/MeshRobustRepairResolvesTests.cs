@@ -339,10 +339,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AKeptResolve_ReportsTheMeshThatItsAttemptEdited()
         {
+            // (a degenerate triangle stays in the result: every attempt edits it)
             DMesh3 far = Soup(Crossing(), 2, 1e-12);
             foreach (int vid in far.VertexIndices())
-                far.SetVertex(vid, far.GetVertex(vid) + new Vector3d(60, 0, 0));
-            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 4, 1e-12), far), "far");
+                far.SetVertex(vid, far.GetVertex(vid) + new Vector3d(200, 0, 0));
+            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 3, 1e-12), far), "far");
             Assert.True(r.ResolvesKept > 0);
         }
     }

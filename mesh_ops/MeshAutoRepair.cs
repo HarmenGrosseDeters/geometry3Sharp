@@ -36,7 +36,7 @@ namespace gs
     ///       - this is tricky, in many CAD meshes these faces can't just be collapsed. But can often remove via flipping...?
     /// 
     /// </summary>
-    public class MeshAutoRepair
+    public partial class MeshAutoRepair
     {
         /// <summary>
         /// Relative (default): the tolerances are fractions of the size of the mesh (RelativeRepairTolerance,
@@ -122,10 +122,23 @@ namespace gs
             // the scale of the other small lengths (degenerate hole loops, the offset of the occlusion test points):
             // relative, also if RepairTolerance is set (it is the merge distance only); Absolute: as in 1.0.324
             sizeTolerance = absolute ? MathUtil.ZeroTolerancef : relRepair;
+            // how far rounding to 32-bit numbers (an STL file) moves a corner off the edge it was on; only where all coordinates are such numbers, and at most 1/1000 of the
+            // median edge length
+            fileRounding = absolute == false && MathUtil.IsFinite(magnitude) && has_float_coordinates() ? Math.Min(magnitude / (1 << 22), 0.1 * cap) : 0;
             // (at least the floor: far from the origin 1/100 of it would round away)
             normalOffset = absolute ? 0.01 * MathUtil.ZeroTolerancef : Math.Max(0.01 * relRepair, floor);
         }
-        double sizeTolerance = MathUtil.ZeroTolerancef, normalOffset = 0.01 * MathUtil.ZeroTolerancef;
+        double fileRounding, sizeTolerance = MathUtil.ZeroTolerancef, normalOffset = 0.01 * MathUtil.ZeroTolerancef;
+
+        bool has_float_coordinates()
+        {
+            foreach (int vid in Mesh.VertexIndices()) {
+                Vector3d v = Mesh.GetVertex(vid);
+                if ((float)v.x != v.x || (float)v.y != v.y || (float)v.z != v.z)
+                    return false;
+            }
+            return true;
+        }
 
         // factor * diag, at most cap, at least floor; a mesh without a finite size gets the 1.0.324 value
         static double relative_tolerance(double factor, double diag, double cap, double floor, double fallback)
@@ -456,11 +469,12 @@ namespace gs
 
             if (do_checks) Mesh.CheckValidity();
 
-            // a crack whose edges are split at other places on its two sides: every fill of it has a triangle without area (#3809)
-            if (zip_flat_loops() > 0) {
+            // a crack whose edges are split at other places on its two sides: every fill of it has a triangle without area (#3809), and where several such cracks
+            // meet, the fills run through each other (#4098)
+            if (split_cracks_alike() > 0) {
                 repair_cracks(true, 2 * EffectiveRepairTolerance);
                 repair_cracks(false, 2 * EffectiveRepairTolerance);
-                stage("zip_flat_loops");
+                stage("split_cracks_alike");
             }
 
             // get rid of any remaining single-triangles before we start filling holes
@@ -686,35 +700,39 @@ namespace gs
 					filled = fallback.Fill();
 				}
 			}
-			replace_intersecting_fills();
+			replace_folded_fills(replace_intersecting_fills());
 		}
 
 
-        // (MeshRobustRepair and SolidBooleanPipeline: their exact steps resolve such a fill, their results stay as they are;
-        // zip_flat_loops is off for them too)
+        // (MeshRobustRepair and SolidBooleanPipeline: their exact steps resolve such a fill. Replacing it there too was tried on small holes of real models (#4098):
+        // as many results got worse as got better)
         internal bool KeepIntersectingFills = false;
 
         readonly List<(EdgeLoop loop, MinimalHoleFill filler)> minimalFills = new List<(EdgeLoop, MinimalHoleFill)>();
 
         // MinimalHoleFill runs unchecked here, so that every hole is closed (#2657). Its chords can cut through the surface: where a
         // fill meets the mesh and LiepaHoleFill (checked) has one that does not, that one is taken instead (#3810). All fills of a
-        // pass are judged in one query
-        void replace_intersecting_fills()
+        // pass are judged in one query. The fills that stay are returned
+        List<(EdgeLoop loop, MinimalHoleFill filler)> replace_intersecting_fills()
         {
             var fills = new List<(EdgeLoop loop, MinimalHoleFill filler)>(minimalFills);
             minimalFills.Clear();
             if (KeepIntersectingFills || fills.Count == 0 || Cancelled())
-                return;
+                return fills;
             HashSet<int> meeting = intersecting_fill_triangles(fills);
             if (meeting.Count == 0)
-                return;
+                return fills;
+            var stay = new List<(EdgeLoop loop, MinimalHoleFill filler)>();
             List<int>[] near = triangles_at_loops(fills, meeting, out Action<int> add);
             for (int k = 0; k < fills.Count; ++k) {
                 var (loop, filler) = fills[k];
-                if (Cancelled()) break;
+                if (Cancelled())
+                    return new List<(EdgeLoop loop, MinimalHoleFill filler)>();
                 int[] old = filler.FillTriangles;
-                if (Array.Exists(old, meeting.Contains) == false)
+                if (Array.Exists(old, meeting.Contains) == false) {
+                    stay.Add(fills[k]);
                     continue;
+                }
                 var removed = new List<(int tid, Index3i tv, int gid)>();
                 foreach (int tid in old) {
                     removed.Add((tid, Mesh.GetTriangle(tid), Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(tid) : -1));
@@ -734,8 +752,10 @@ namespace gs
                 if (ok == false) {
                     foreach (var r in removed)
                         Mesh.InsertTriangle(r.tid, r.tv, r.gid);
+                    stay.Add(fills[k]);
                 }
             }
+            return stay;
         }
 
         // for each fill that meets the mesh, the triangles that touch the box of its loop (one pass over the mesh for all); add: puts a new triangle into these lists
@@ -812,11 +832,16 @@ namespace gs
         // mesh for all fills, which asks a tree of the fill triangles)
         HashSet<int> intersecting_fill_triangles(List<(EdgeLoop loop, MinimalHoleFill filler)> fills)
         {
+            return intersecting_triangles(fills.ConvertAll(f => f.filler.FillTriangles));
+        }
+
+        HashSet<int> intersecting_triangles(List<int[]> fills)
+        {
             var fill = new List<int>();
             var boxes = new List<AxisAlignedBox3d>();
             AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
-            foreach (var f in fills)
-                foreach (int tid in f.filler.FillTriangles) {
+            foreach (int[] f in fills)
+                foreach (int tid in f) {
                     if (Mesh.IsTriangle(tid) == false)
                         continue;
                     fill.Add(tid);
@@ -908,63 +933,6 @@ namespace gs
 			}
 		}
 
-
-
-        // For every boundary loop whose vertices all lie on one line (within the repair tolerance), split its edges at the loop's
-        // vertices that lie inside them: then the two sides have the same vertices and are merged. Returns the number of splits.
-        // Not for the exact pipelines (KeepIntersectingFills), whose results stay as they are
-        int zip_flat_loops()
-        {
-            const int MaxLoop = 1000;       // (the search is quadratic in the loop's vertices)
-            if (KeepIntersectingFills)
-                return 0;
-            double tol = EffectiveRepairTolerance;
-            int splits = 0;
-            foreach (EdgeLoop loop in new MeshBoundaryLoops(Mesh)) {
-                if (Cancelled()) break;
-                int n = loop.VertexCount;
-                if (n > MaxLoop)
-                    continue;
-                Vector3d[] p = Array.ConvertAll(loop.Vertices, Mesh.GetVertex);
-                Vector3d far = p[0];
-                foreach (Vector3d q in p)
-                    if (q.DistanceSquared(p[0]) > far.DistanceSquared(p[0]))
-                        far = q;
-                Vector3d line = (far - p[0]).Normalized;
-                bool OnLine(Vector3d q) => (q - p[0] - line * (q - p[0]).Dot(line)).Length <= tol;
-                if (Array.TrueForAll(p, OnLine) == false)
-                    continue;
-                // (a part without area, eg a triangle with three points in a line, is no crack: its splits would stay as more such triangles)
-                if (Array.Exists(loop.Edges, eid => OnLine(Mesh.GetVertex(Mesh.GetEdgeOpposingV(eid).a))))
-                    continue;
-                var edges = new List<Index2i>(n);
-                for (int i = 0; i < n; ++i)
-                    edges.Add(new Index2i(loop.Vertices[i], loop.Vertices[(i + 1) % n]));
-                for (int k = 0; k < n; ++k) {
-                    Vector3d w = p[k];
-                    int count = edges.Count;
-                    for (int e = 0; e < count; ++e) {
-                        int eid = Mesh.FindEdge(edges[e].a, edges[e].b);
-                        if (eid == DMesh3.InvalidID || Mesh.IsBoundaryEdge(eid) == false)
-                            continue;
-                        Index2i ev = Mesh.GetEdgeV(eid);
-                        Vector3d u = Mesh.GetVertex(ev.a), v = Mesh.GetVertex(ev.b);
-                        double t = (w - u).Dot(v - u) / (v - u).LengthSquared;
-                        if (!(t > 0 && t < 1) || w.Distance(u) <= tol || w.Distance(v) <= tol)
-                            continue;
-                        DMesh3.EdgeSplitInfo info;
-                        if (Mesh.SplitEdge(eid, out info, t) != MeshResult.Ok)
-                            continue;
-                        Mesh.SetVertex(info.vNew, w);
-                        ++splits;
-                        Index2i old = edges[e];
-                        edges[e] = new Index2i(old.a, info.vNew);
-                        edges.Add(new Index2i(info.vNew, old.b));
-                    }
-                }
-            }
-            return splits;
-        }
 
 
 		bool collapse_degenerate_edges(
