@@ -556,13 +556,22 @@ namespace geometry3Sharp.Tests
             // CancelF true on the n-th call after the wrap only: whatever step asks, the cancel is kept
             int calls = 0, at = int.MaxValue;
             bool following = false;
-            var w = new MeshAlphaWrap(LShape()) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1 };
-            w.ConfigureSnap = p => following = true;
+            DMesh3 input = LShape();
+            var w = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1, Points = input.Vertices().ToList() };
+            AlphaWrapSnapPass snap = null; AlphaWrapFitPass fit = null;
+            w.ConfigureSnap = p => { following = true; snap = p; };
+            w.ConfigureFit = p => fit = p;
             w.CancelF = () => following && System.Threading.Interlocked.Increment(ref calls) == at;
             Assert.True(w.Compute());
             int all = calls;
-            Assert.True(all > 10, "questions " + all);
-            for (at = 1; at <= all; at += Math.Max(1, all / 60)) {
+            Assert.True(all > 20, "questions " + all);
+            // both passes ask themselves, not only the steps after them
+            foreach (Func<bool> ask in new[] { snap.CancelF, fit.CancelF }) {
+                calls = 0; at = 1;
+                Assert.True(ask());
+            }
+            // (the last ones are those of the comparison with the plain wrap: each of them)
+            for (at = 1; at <= all; at += at < all - 12 ? Math.Min(Math.Max(1, all / 60), all - 12 - at) : 1) {
                 calls = 0; following = false;
                 Assert.False(w.Compute(), "question " + at + " of " + all);
                 Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
