@@ -1034,6 +1034,35 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheSearchForAPlaceOfACorner_EndsAtTheLimitOfPairs_AndWhenCancelled()
+        {
+            // the tip of a cone, where no other place is better
+            const int n = 12;
+            var c = new Complex();
+            c.Add(0, 0, 1); c.Add(0, 0, 0);
+            for (int i = 0; i < n; ++i) c.Add(2 * Math.Cos(2 * Math.PI * i / n), 2 * Math.Sin(2 * Math.PI * i / n), 0);
+            for (int i = 0; i < n; ++i) {
+                int a = 2 + i, b = 2 + (i + 1) % n;
+                c.Wall(0, a, b, 1, 0); c.Wall(1, b, a, 1, 0);
+            }
+            ExactMeshPartition.SpotCollapse all = Collapse(c.Spots()), few = Collapse(c.Spots()), stopped = Collapse(c.Spots());
+            Assert.False(all.try_move_off(2, 2 + n / 2, 0));
+            few.MaxPairs = all.Pairs / 4;
+            Assert.False(few.try_move_off(2, 2 + n / 2, 0));
+            Assert.InRange(few.Pairs, few.MaxPairs, all.Pairs / 3);
+            using (var stop = new System.Threading.CancellationTokenSource()) {
+                stop.Cancel();
+                stopped.Owner.Cancellation = stop.Token;
+                Assert.False(stopped.try_move_off(2, 2 + n / 2, 0));
+                Assert.Equal(0, stopped.Pairs);
+            }
+            foreach (ExactMeshPartition.SpotCollapse left in new[] { all, few, stopped }) {
+                Assert.Equal(c.Pos, left.Pos);
+                AssertLists(left);
+            }
+        }
+
+        [Fact]
         public void AFaceAsThinAsTheRounding_SaysNothingOfItsPlane()
         {
             var c = new Complex();

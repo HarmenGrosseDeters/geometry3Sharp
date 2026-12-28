@@ -740,7 +740,7 @@ namespace g3
 
             // Moves the corner c of a cap off its side a-b, square to it, towards one of the other vertices around the corner or away from it: two layers that
             // touch along the side then have room for a corner of one of them.
-            bool try_move_off(int a, int b, int c)
+            internal bool try_move_off(int a, int b, int c)
             {
                 Vector3d along = Pos[b] - Pos[a];
                 along = along * (1 / along.Length);
@@ -755,6 +755,7 @@ namespace g3
                         double l = way.Length;
                         if (!(l > 0)) continue;
                         way = way * (ExactMeshBoolean.ldexp_exact(bound, -power) / l);
+                        if (IsOver()) return false;
                         if (try_move(c, Pos[c] + way, 0) || try_move(c, Pos[c] - way, 0)) return true;
                     }
                 return false;
