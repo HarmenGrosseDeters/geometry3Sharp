@@ -280,6 +280,7 @@ In `g3cli tetmesh`, pass `--curvature-sizing-factor`, `--target-tet-count`, and 
 
 ## Volumetric Mesh Untangling and Hex Quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP002` (see the README).
 - **Namespace & classes:** `gs.VolumetricMeshUntangler`, `gs.VolumetricUntangleResult`, `gs.VolumetricUntangleStatus`, `gs.HexMeshQuality`, `gs.HexQualityStatistics`
 - **Example:** [VolumetricUntanglerExample.cs](../examples/VolumetricUntanglerExample.cs)
 - **What it does:** Untangles inverted tetrahedral (`TetMesh3` or `(vertices, Index4i[])`) and hexahedral (`(vertices, int[][])`) meshes using a 3D Garanzha et al. (2021) regularized barrier solver with deterministic greedy vertex coloring, parallel per-color `3x3` Gauss-Newton steps, and a globally positive-semidefinite Hessian.

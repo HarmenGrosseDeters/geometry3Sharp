@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -30,6 +31,7 @@ namespace gs
     /// (about (extent / CubeSize)^3 nodes with a nearest-point query and, near the data, a winding number evaluation each; the
     /// grid is evaluated in parallel). Compute() can be called again; parallel and serial runs give the same mesh.
     /// </summary>
+    [Experimental("G3EXP001")]
     public class PointCloudSurface
     {
         public enum SurfaceStatus
