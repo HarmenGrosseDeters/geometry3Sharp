@@ -565,6 +565,9 @@ namespace g3
         /// <summary> for tests: leave out the last step (TinySpots) </summary>
         internal bool WithoutTinySpotsForTest = false;
 
+        /// <summary> for tests: only the steps of the last step that draw places together </summary>
+        internal bool WithoutMoreStepsForTest = false;
+
         /// <summary> for tests: repair every sheet in every rounding </summary>
         internal bool WithoutSheetReuseForTest = false;
 
@@ -917,11 +920,8 @@ namespace g3
                 {
                     TinySpots sides = lastSpots;
                     lastSpots = null;
-                    if (sides != null) {
-                        if (draw_spots(sides)) return true;
-                        if (Cancellation.IsCancellationRequested)
-                            return cancelled();
-                    }
+                    // (if it was cancelled or did not end clean, the result is still the one of the rounding)
+                    if (sides != null && draw_spots(sides)) return true;
                     if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                         return false;
                     return finish_clean(sheetKeys.Count, !floorViolated);

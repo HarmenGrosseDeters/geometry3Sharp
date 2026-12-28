@@ -18,7 +18,8 @@ namespace geometry3Sharp.Tests
         static readonly int[] ThreeBoxes = { 0, -2, -2, -2, -3, 3, 0, 5, 5, 4, 1, 3, -4, 5, 4, 2, -3, -2, -3, 2, 3, 4 };
         static readonly int[] FourBoxes = { 2, 2, 3, 0, -1, 2, -1, 0, 3, 2, 2, 2, 0, 5, 4, 3, -4, 2, 3, 5, 4, 4, 0, 1, -3, 4, 4, 2 };
         static readonly int[] TwoBoxes = { -4, -1, -2, 3, -3, -4, 3, 3, 5, 5, -3, -3, 0, 4, 0, 3 };
-        static readonly int[] Marked = { 2, 1, -1, 2, -2, -2, 0, -1, 6, 7, 3, 5, -5, 7, 6, 0, -2, -3, 0, 3, 7, 5, -3, 4, -6, -1, 5, -1, 1, 4, -1, 6, 7, 5 };
+        // the steps that draw places together leave a contact there, and all steps together do not end clean
+        static readonly int[] Left = { 2, 1, -1, 2, -2, -2, 0, -1, 6, 7, 3, 5, -5, 7, 6, 0, -2, -3, 0, 3, 7, 5, -3, 4, -6, -1, 5, -1, 1, 4, -1, 6, 7, 5 };
 
         // the parts in an odd number of the boxes
         static int Odd(int[] number) => number.Count(n => n > 0) % 2;
@@ -93,17 +94,38 @@ namespace geometry3Sharp.Tests
             AssertRight(p);
         }
 
-        // here the steps that draw places together leave a contact, and all steps together do not end clean: the result of the first ones stands
+        // two materials that touch each other along a side are no contact of a material with itself: nothing is tried
+        [Fact]
+        public void AContactOfTwoMaterials_IsLeft()
+        {
+            var p = new ExactMeshPartition(ExactMeshPartitionFlatLayerTests.Boxes(TwoBoxes)) {
+                Rule = PartitionMaterialRule.Custom, MaterialOf = n => n[0] > 0 ? (n[1] > 0 ? 0 : 1) : (n[1] > 0 ? 2 : 0)
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.RoundingClean);
+            Assert.False(p.PhaseMilliseconds.ContainsKey("tiny_spots"));
+        }
+
         [Fact]
         public void AContactThatTheFirstStepsLeave_DoesNotMarkTheResult()
         {
-            DMesh3[] inputs = ExactMeshPartitionFlatLayerTests.Boxes(Marked);
-            var p = new ExactMeshPartition(inputs) { Rule = PartitionMaterialRule.ExactOccupancyMask, TrackFaceProvenance = true };
-            Assert.True(p.Compute(), p.Error);
-            Assert.True(p.RoundingClean);
-            Assert.True(p.Counts["partition_spot_steps"] > 0);
-            Assert.InRange(Made(p, inputs), 1e-12, 1e-6);
+            DMesh3[] inputs = ExactMeshPartitionFlatLayerTests.Boxes(Left);
+            ExactMeshPartition Run(bool withoutMore)
+            {
+                var q = new ExactMeshPartition(inputs) {
+                    Rule = PartitionMaterialRule.ExactOccupancyMask, TrackFaceProvenance = true, WithoutMoreStepsForTest = withoutMore
+                };
+                Assert.True(q.Compute(), q.Error);
+                Assert.True(q.RoundingClean);
+                return q;
+            }
+            ExactMeshPartition first = Run(true), p = Run(false);
+            Assert.True(Made(p, inputs) > 0);
             AssertRight(p);
+            ExactMeshPartitionCavityGateTests.AssertBitIdentical(first, p, "the first steps");
+            Assert.Equal(first.ResultProvenance, p.ResultProvenance);
+            foreach (string count in new[] { "partition_spot_steps", "partition_filled_pieces", "partition_touching_cavities" })
+                Assert.Equal(first.Counts[count], p.Counts[count]);
         }
 
         public static IEnumerable<object[]> SimilarityNames() => Similarity.Names();
