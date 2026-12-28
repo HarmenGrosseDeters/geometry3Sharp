@@ -299,7 +299,7 @@ namespace gs
                 align_outliers(part, getTri);
                 if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes;
+                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _, alongEdges: true) ?? boxes;
                     var tree = new TriangleBoxTree(joinBoxes);
                     // (#4050) many layers close together: without the pairs that are apart along a normal
                     CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, joinBoxes, getTri);
@@ -350,7 +350,7 @@ namespace gs
                 return;
             int[] outliers = part.OutlierIndices;
             OutlierBoxPartition.GetTriangleDelegate getOutlier = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => getTri(outliers[idx], out v0, out v1, out v2);
-            List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(part.OutlierBoxes, getOutlier, out _);
+            List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(part.OutlierBoxes, getOutlier, out _, alongEdges: true);
             if (aligned == null)
                 return;
             int count = outliers.Length, n = Math.Min(AlignSample, count);
@@ -517,7 +517,7 @@ namespace gs
                 boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
-                }, out frame) ?? boxes;
+                }, out frame, alongEdges: true) ?? boxes;
                 if (withoutHub.Count > 0) {
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);

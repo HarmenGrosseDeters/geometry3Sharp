@@ -45,9 +45,11 @@ namespace g3
         // tests and the benchmark BooleanComparison: how often TryBuild gave boxes on this thread
         [ThreadStatic] internal static long Activations;
 
-        /// <summary> the boxes of the triangles in a frame aligned to them, or null where the given boxes should be used (frame: that of the world axes then) </summary>
+        /// <summary> the boxes of the triangles in a frame aligned to them, or null where the given boxes should be used (frame: that of the world axes then).
+        /// alongEdges: where the frame across the largest faces does not pay, also try one along the long edges; only the self-intersection
+        /// check asks for it, the searches of repair and boolean can be slower with it (#2230, #4050) </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal static List<AxisAlignedBox3d> TryBuild(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, out Matrix3d frame)
+        internal static List<AxisAlignedBox3d> TryBuild(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, out Matrix3d frame, bool alongEdges = false)
         {
             frame = Matrix3d.Identity;
             int count = boxes.Count;
@@ -55,7 +57,7 @@ namespace g3
             if (DisableOnThisThread || count < 2 || (force == false && count < MinTriangles))
                 return null;
             Matrix3d chosen;
-            if (choose_frame(boxes, getTri, force, out chosen) == false)
+            if (choose_frame(boxes, getTri, force, alongEdges, out chosen) == false)
                 return null;
             var result = new List<AxisAlignedBox3d>(count);
             for (int i = 0; i < count; ++i) {
@@ -178,7 +180,7 @@ namespace g3
         // a thin triangle of a side face, along or across the third axis, is thin in this frame whatever the first axis is. The frame
         // is used if it saves a quarter of the overlapping pairs of the world boxes.
         [MethodImpl(JitHints.Optimize)]
-        static bool choose_frame(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, bool force, out Matrix3d frame)
+        static bool choose_frame(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, bool force, bool alongEdges, out Matrix3d frame)
         {
             frame = Matrix3d.Identity;
             int count = boxes.Count, n = Math.Min(PairSample, Math.Max(2, count / 4));
@@ -222,6 +224,8 @@ namespace g3
                 return false;
             if (force || overlapping(sample, corners) <= world - world / 4)
                 return true;
+            if (!alongEdges)
+                return false;
             // A turned tube beside a part with flat faces: its own wall spreads over many directions, so a small face of the other part is
             // the fullest one (#2230). Its long edges are all one direction: a second frame with that as the third axis
             az = main_direction(longest);
