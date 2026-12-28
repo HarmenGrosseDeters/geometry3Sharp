@@ -33,6 +33,8 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 ## Exact Multi-Material Partition (`ExactMeshPartition`)
 
+**Known limit:** where faces of two solids lie in one plane, a material can touch itself along an edge that the rounding made, and the result still says `RoundingClean`. About 50 of 28,000 generated scenes had one, none of 335 real scenes. Where this matters, move one solid slightly so that no faces share a plane ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
+
 - **Namespace & class:** `g3.ExactMeshPartition` (with `g3.PartitionMaterialRule`, `g3.PartitionStatus`, `g3.MaterialVolumeInterval`, `g3.MaterialInterface`, `g3.SharedThreeWitness`)
 - **Input / mutability:** Read-only `IReadOnlyList<DMesh3>` of closed solid meshes; outputs a conformal shared-vertex non-manifold complex (`Complex` as `NTMesh3`), per-triangle `InterfaceMaterials` (`(BackMaterial, FrontMaterial)` with `BackMaterial > FrontMaterial >= 0`), certified outward-rounded exact unrounded per-material volume intervals (`ExactMaterialVolumes`), and closed 2-manifold per-material `DMesh3` extractions via `ExtractMaterial(int materialId)`.
 - **Example:** [ExactMeshPartitionExample.cs](../examples/ExactMeshPartitionExample.cs)
