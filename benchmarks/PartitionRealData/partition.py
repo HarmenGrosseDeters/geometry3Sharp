@@ -4,11 +4,11 @@
 #   python3 partition.py plan <dir> <cases.jsonl> [--source thingi|web|cad] [--count N] [--first F] [--max-tris T] [--shard I --shards K]
 #           the scenes F to F + N - 1 of a SplitMix64 order (scene i does not depend on N), five kinds in turn, the shard I of K; no file is in two scenes
 #           web: the committed random list of Objaverse files (CC BY, CC0) in its order, without its last WEB_KEPT_OUT files, which are there to try the reader
-#           cad: one STL file of each family of parts in the FreeCAD parts library (CC BY 3.0) at a fixed commit
+#           cad: one STL file of each family of parts in the FreeCAD parts library (CC BY 3.0) at a fixed commit; a file whose folder or FreeCAD model names another licence is left out
 #   python3 partition.py fetch <dir> <cases.jsonl>
 #   python3 partition.py run <cases.jsonl> <dir> <rows.jsonl> [--timeout S] [--plant]     one process per scene; rows also as "row| {json}"; resumes
-#   python3 partition.py summary <rows.jsonl | job.log>...
-import argparse, collections, csv, hashlib, json, os, re, struct, subprocess, sys, time
+#   python3 partition.py summary <rows.jsonl | job.log>... [--expected N]
+import argparse, collections, csv, hashlib, json, math, os, re, struct, subprocess, sys, time, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "WindingAgreementThingi"))      # (also under python3 -I)
 import thingi_winding as tw
@@ -61,16 +61,89 @@ def cad_clone(d, url=CAD_URL, commit=CAD_COMMIT):
 def cad_id(path):
     return hashlib.sha256(path.encode()).hexdigest()[:16]
 
-def cad_list(clone):
-    """one STL file of each family, in an order that only the names give. A family is a folder and a file name without their numbers: the sizes of one screw are one family"""
-    names = git(clone, "ls-tree", "-r", "-z", "--name-only", "HEAD").decode("utf-8", "replace").split("\0")
-    fam = collections.defaultdict(list)
+SPEAKS = re.compile(r"licen[cs]e|copying|copyright|\(c\)|\bcc[- ]?(by|0|zero)|creative ?commons|gpl|public domain|non-?commercial|rights reserved", re.I)
+FREE = re.compile(r"\bcc[- ]?by\b|creative ?commons[- ]*attribution|\bcc[- ]?(0|zero)\b|public domain", re.I)
+OTHER = re.compile(r"gpl|share[- ]?alike|non-?commercial|no-?deriv|by[- ](sa|nc|nd)\b|rights reserved|\bmit\b|\bbsd\b|apache|mozilla|\bmpl\b|\bcern\b|tapr|proprietary", re.I)
+NOTE = re.compile(r"licen[cs]e|copying|copyright|readme|notice|attribution", re.I)
+
+def licence_fits(text):
+    """CC BY, CC0 and public domain fit; any other word about a licence does not"""
+    return not SPEAKS.search(text) and not OTHER.search(text) or bool(FREE.search(text)) and not OTHER.search(text)
+
+def model_licence(path):
+    """the licence that a FreeCAD model names; "" when it names none, None when the file can't be read"""
+    try:
+        with zipfile.ZipFile(path) as z, z.open("Document.xml") as f:
+            m = re.search(rb'<Property name="License"[^>]*>\s*<String value="([^"]*)"', f.read(1 << 26))
+    except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
+        return None
+    return m.group(1).decode("utf-8", "replace").strip() if m else ""
+
+def checkout(clone, paths):
+    """the content of these files, fetched in one go"""
+    if paths:
+        subprocess.run(["git", "-C", clone, "checkout", "-q", "HEAD", "--pathspec-from-file=-", "--pathspec-file-nul"], input="\0".join(":(literal)" + p for p in paths).encode(), capture_output=True, check=True)
+
+def licensed(clone, chosen, names):
+    """The library says CC BY 3.0 for every part. Left out: a file with a note about another licence in its folder or one above, or whose model (the one of the same
+    name, else each model of the folder) names another licence or can't be read"""
+    notes, models = collections.defaultdict(list), collections.defaultdict(list)
     for p in names:
+        folder, (stem, ext) = os.path.dirname(p), os.path.splitext(os.path.basename(p))
+        if folder and ext.lower() in ("", ".txt", ".md", ".rst", ".html") and NOTE.search(stem):
+            notes[folder].append(p)
+        elif ext.lower() == ".fcstd":
+            models[folder].append(p)
+    beside = {}
+    for p in chosen:
+        folder, stem = os.path.dirname(p), os.path.splitext(os.path.basename(p))[0].lower()
+        same = [m for m in models[folder] if os.path.splitext(os.path.basename(m))[0].lower() == stem]
+        above = [folder[:i] for i in range(1, len(folder) + 1) if folder[i:i + 1] in ("", "/")]
+        beside[p] = ([n for f in above for n in notes.get(f, ())], same or models[folder])
+    checkout(clone, sorted({x for n, m in beside.values() for x in n + m}))
+    out, why = [], collections.Counter()
+    for p in chosen:
+        reason, says = "", []
+        for n in beside[p][0]:
+            with open(os.path.join(clone, n), "rb") as f:
+                if not licence_fits(f.read(1 << 20).decode("utf-8", "replace")):
+                    reason = "a note in the folder"
+        for m in beside[p][1]:
+            v = model_licence(os.path.join(clone, m))
+            if v is None:
+                reason = reason or "model not readable"
+            elif v and (not FREE.search(v) or OTHER.search(v)):
+                reason = reason or f"model says {v[:60]!r}"
+            else:
+                says.append(v)
+        if not reason:
+            out.append(p)
+        why[reason or ("used: model names CC BY, CC0 or public domain" if any(says) else "used: model names no licence" if says else "used: no model beside it")] += 1
+    print("licences of the files:", "; ".join(f"{k} {v}" for k, v in sorted(why.items(), key=lambda x: (-x[1], x[0]))))
+    return out
+
+def cad_list(clone):
+    """one STL file of each family, in an order that only the names give. A family is a folder and a file name without their numbers: the sizes of one screw are one family.
+    A file that is there under several names is taken once"""
+    blob = {}
+    for row in git(clone, "ls-tree", "-r", "-z", "HEAD").decode("utf-8", "surrogateescape").split("\0"):
+        head, _, p = row.partition("\t")
+        if head.startswith("100") and p.isprintable():      # (no links, no names with control characters)
+            blob[p] = head.split()[2]
+    fam = collections.defaultdict(list)
+    for p in blob:
         if p.lower().endswith(".stl") and not p.startswith(CAD_OTHER_LICENCE):
             folder, name = os.path.split(p)
             fam[re.sub(r"[\d.,xX_ -]+", " ", folder.lower()).strip() + "|" + re.sub(r"[^a-z]+", " ", name[:-4].lower()).strip()].append(p)
     order = lambda s: hashlib.sha256(f"{SEED}|{s}".encode()).hexdigest()
-    return [min(fam[k], key=order) for k in sorted(fam, key=order)]
+    chosen, seen = [], set()
+    for k in sorted(fam, key=order):
+        p = min(fam[k], key=order)
+        if blob[p] not in seen:
+            seen.add(blob[p])
+            chosen.append(p)
+    print(len(fam), "families of parts,", len(fam) - len(chosen), "left out as the same file under another name")
+    return licensed(clone, chosen, sorted(blob))
 
 def cad_scenes(paths, max_tris):
     kinds, pool, i = list(CAD_FILES), iter(paths), 0
@@ -92,11 +165,15 @@ def cad_fetch(d, cases, out):
     clone = cad_clone(d)
     path = {cad_id(p): p for p in cad_list(clone)}
     os.makedirs(os.path.join(d, "meshes"), exist_ok=True)
-    left_out = 0
+    left_out, empty = 0, 0
     for c in cases:
         for k in list(c["ids"]):
             data = git(clone, "show", "HEAD:" + path[k])
-            if 0 < stl_triangles(data) <= c["max_tris"]:
+            n = stl_triangles(data)
+            if n == 0:
+                c["ids"].remove(k)
+                empty += 1
+            elif n <= c["max_tris"]:
                 with open(os.path.join(d, "meshes", k + ".stl"), "wb") as f:
                     f.write(data)
             else:
@@ -104,7 +181,10 @@ def cad_fetch(d, cases, out):
                 left_out += 1
     with open(out, "w") as w:
         w.writelines(json.dumps(c) + "\n" for c in cases)
-    print(sum(len(c["ids"]) for c in cases), "models fetched,", left_out, "left out for their size")
+    n = sum(len(c["ids"]) for c in cases)
+    print(n, "models fetched,", left_out, "left out for their size,", empty, "without a triangle")
+    if n < left_out + empty:
+        sys.exit("most files can't be used: the source is not what it was")
 
 def web():
     """scanned_sets.py: the list, the paths and the download with a limit"""
@@ -176,6 +256,13 @@ def files_taken(out):
     s = [json.loads(l[6:]) for l in (out or "").splitlines() if re.fullmatch(r"files \[[0-9,]*\]", l)]
     return s[-1] if s else []
 
+def facts(out):
+    """what is known of the inputs before the partitions run"""
+    if isinstance(out, bytes):
+        out = out.decode(errors="replace")
+    s = [json.loads(l[6:]) for l in (out or "").splitlines() if l.startswith("facts {") and l.endswith("}")]
+    return s[-1] if s else {}
+
 def last_stage(out):
     """where a scene stopped; the judge itself can be what is slow"""
     if isinstance(out, bytes):      # (Windows gives text)
@@ -189,9 +276,9 @@ def measure(c, d, timeout, tool, plant):
         p = subprocess.run(["dotnet", tool, "scene", c["kind"], str(c["seed"]), str(timeout // 2)] + (["plant"] if plant else []) + [tw.mesh_path(d, k) for k in c["ids"]],
                            capture_output=True, text=True, errors="replace", timeout=timeout)
         got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
-        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout), "files_used": files_taken(p.stdout)}
+        r = got[0] if p.returncode == 0 and got else {"verdict": "process failed", "error": what_failed(p) + ", " + last_stage(p.stdout), "files_used": files_taken(p.stdout), **facts(p.stdout)}
     except subprocess.TimeoutExpired as e:
-        r = {"verdict": "timeout", "error": last_stage(e.stdout), "files_used": files_taken(e.stdout)}
+        r = {"verdict": "timeout", "error": last_stage(e.stdout), "files_used": files_taken(e.stdout), **facts(e.stdout)}
     r["ids"] = [c["ids"][i] for i in r.pop("files_used", [])] or c["ids"]
     r.update({"case": c["case"], "kind": c["kind"], "wall_s": round(time.time() - t, 1)})
     return r
@@ -215,15 +302,46 @@ def scene_verdict(r):
     v = [x["verdict"] for x in r["runs"]]
     return next(w for w in ("wrong", "exception", "timeout", "refused", "marked", "accepted", "right") if w in v)
 
-def summary(paths):
+def bounds(k, n):
+    """the exact 95 % bounds of a rate (Clopper and Pearson)"""
+    def below(p, k):      # (P(X <= k))
+        return sum(math.exp(math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * math.log(p) + (n - i) * math.log(1 - p)) for i in range(k + 1))
+    def root(f):
+        lo, hi = 0.0, 1.0
+        for _ in range(50):
+            m = 0.5 * (lo + hi)
+            lo, hi = (m, hi) if f(m) else (lo, m)
+        return lo
+    return (root(lambda p: 1 - below(p, k - 1) < 0.025) if k > 0 else 0.0), (root(lambda p: below(p, k) > 0.025) if k < n else 1.0)
+
+SOURCES = {"web": "web models (Objaverse)", "cad": "CAD parts (FreeCAD parts library)"}
+
+def source(r):
+    return SOURCES.get(r["case"][:3], "Thingi10K files")
+
+def rates(rows):
+    """right scenes of all that have usable inputs. A scene without an answer is not right; one that stopped before its inputs were judged counts in both groups"""
+    print("\n| source | inputs | scenes | right | rate | 95 % bounds | wrong | no answer |\n|---|---|---|---|---|---|---|---|")
+    for s in sorted({source(r) for r in rows}):
+        part = [r for r in rows if source(r) == s and r["verdict"] != "no scene" and r.get("usable", True)]
+        for name, group in (("clean", [r for r in part if not r.get("crossings")]), ("cross themselves", [r for r in part if r.get("crossings", 1)]), ("all", part)):
+            v = [scene_verdict(r) if r["verdict"] == "ok" else "none" for r in group]
+            if v:
+                lo, hi = bounds(v.count("right"), len(v))
+                print(f"| {s} | {name} | {len(v)} | {v.count('right')} | {100 * v.count('right') / len(v):.1f} % | {100 * lo:.1f} to {100 * hi:.1f} | {v.count('wrong')} | {v.count('none')} |")
+
+def summary(paths, expected_scenes=0):
     rows = list({r["case"]: r for r in tw.load_rows(paths) if "case" in r}.values())
     ok = [r for r in rows if r["verdict"] == "ok"]
     usable, words = [r for r in ok if r["usable"]], ("right", "wrong", "marked", "refused", "timeout", "exception", "accepted")
-    names = {"web": "web models (Objaverse)", "cad": "CAD parts (FreeCAD parts library)"}
-    sets = " and ".join(sorted({names.get(r["case"][:3], "Thingi10K files") for r in rows}))
+    sets = " and ".join(sorted({source(r) for r in rows}))
     print(f"## Partitions of {len(rows)} scenes from random {sets or 'files'}\n")
+    if expected_scenes:
+        print(f"Expected: {expected_scenes} scenes." + ("" if len(rows) == expected_scenes else f" **{expected_scenes - len(rows)} are missing: the run is not complete.**") + "\n")
     print(f"Without a scene (no usable files): {sum(r['verdict'] == 'no scene' for r in rows)}. No answer at all: {sum(r['verdict'] in ('timeout', 'process failed') for r in rows)}. "
-          f"Files that are no solid: {sum(r.get('no_solid', 0) for r in rows)}, accepted all the same: {sum(r.get('no_solid_accepted', 0) for r in rows)}, exception or no answer in 30 s: {sum(r.get('no_solid_failed', 0) for r in rows)}.\n")
+          f"Files that are no solid: {sum(r.get('no_solid', 0) for r in rows)}, accepted all the same: {sum(r.get('no_solid_accepted', 0) for r in rows)}, exception or no answer in 30 s: {sum(r.get('no_solid_failed', 0) for r in rows)}. Files that the reader did not take: {sum(r.get('unreadable', 0) for r in rows)}.")
+    rates(rows)
+    print()
     print("A scene counts as the worse of its two rules. Accepted: a result for inputs that are no solids.\n\n| scenes | number | " + " | ".join(words) + " |\n|---|---|" + "---|" * len(words))
     def line(name, part):
         v = [scene_verdict(r) for r in part]
@@ -277,7 +395,7 @@ def main():
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
     p.add_argument("--timeout", type=int, default=600); p.add_argument("--tool", default=TOOL); p.add_argument("--plant", action="store_true")
-    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--expected", type=int, default=0)
     a = ap.parse_args()
     if a.cmd in ("plan", "fetch") and not tw.outside_repository(a.dir):
         sys.exit("the directory must be outside the repository (models are never committed)")
@@ -288,7 +406,7 @@ def main():
         plan(a.dir, a.out, a.first, a.count, a.max_tris, a.shard, a.shards, a.source)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool, a.plant)
-    else: summary(a.paths)
+    else: summary(a.paths, a.expected)
 
 if __name__ == "__main__":
     main()

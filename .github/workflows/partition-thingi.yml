@@ -163,9 +163,11 @@ jobs:
           pattern: rows-*
           merge-multiple: true
       - name: Summary
+        env:
+          COUNT: ${{ inputs.count }}
         run: |
           set -o pipefail
-          python3 -I benchmarks/PartitionRealData/partition.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I benchmarks/PartitionRealData/partition.py summary art/rows-*.jsonl --expected "$COUNT" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: report

@@ -34,12 +34,12 @@ static class PartitionRealData
         int need = kind == "overlap" ? 3 : kind == "touch" ? 2 : 1;
         var solids = new List<DMesh3>();
         var used = new List<int>();
-        int noSolid = 0, noSolidClosed = 0, noSolidAccepted = 0, noSolidNamed = 0, noSolidFailed = 0;
+        int noSolid = 0, noSolidClosed = 0, noSolidAccepted = 0, noSolidNamed = 0, noSolidFailed = 0, unreadable = 0;
         List<DMesh3> inputs = null;
         for (int i = 0; i < files.Length && inputs == null; ++i) {
             Stage("judge of a file");
             DMesh3 m = Load(files[i]);
-            if (m == null) continue;
+            if (m == null) { ++unreadable; continue; }
             var alone = new Judge(new[] { Copy(m) }, 100);
             if (!alone.Usable) {      // the right answer is to refuse it
                 ++noSolid;
@@ -58,7 +58,7 @@ static class PartitionRealData
             if (inputs == null) { solids.RemoveAt(solids.Count - 1); used.RemoveAt(used.Count - 1); }
         }
         if (stages) Console.WriteLine("files " + JsonSerializer.Serialize(used));      // (before the partitions: a scene without an answer names them too)
-        row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_closed"] = noSolidClosed; row["no_solid_accepted"] = noSolidAccepted; row["no_solid_named"] = noSolidNamed; row["no_solid_failed"] = noSolidFailed;
+        row["files_used"] = used; row["no_solid"] = noSolid; row["no_solid_closed"] = noSolidClosed; row["no_solid_accepted"] = noSolidAccepted; row["no_solid_named"] = noSolidNamed; row["no_solid_failed"] = noSolidFailed; row["unreadable"] = unreadable;
         if (inputs == null) { row["verdict"] = "no scene"; return row; }
         // (the first partition of a process also compiles the code)
         for (int i = 0; i < 2; ++i) Partition(new List<DMesh3> { Box(Vector3d.Zero, Vector3d.One), Box(0.5 * Vector3d.One, 1.7 * Vector3d.One) }, PartitionMaterialRule.LowestIndexWins).Compute();
@@ -288,6 +288,7 @@ static class PartitionRealData
         // a region that an input goes round the wrong way is not in the result: a part that is inside out, or a hollow that sticks out. (Shorter pieces: rounding)
         int[] insideOut = Enumerable.Range(0, inputs.Count).Where(i => judge.InsideOut[i] > 1e-6).ToArray();
         row["inside_out"] = insideOut; row["inside_out_length"] = judge.InsideOut.Max();
+        if (stages) Console.WriteLine("facts " + JsonSerializer.Serialize(new Dictionary<string, object> { ["tris"] = tris, ["usable"] = judge.Usable, ["crossings"] = judge.InputCrossings }));      // (for a scene without an answer)
         var runs = new List<Dictionary<string, object>>();
         row["runs"] = runs;
         Result regions = null; Dictionary<int, bool[]> masks = null;

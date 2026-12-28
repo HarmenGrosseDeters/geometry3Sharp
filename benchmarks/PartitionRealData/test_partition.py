@@ -1,5 +1,5 @@
 # python3 benchmarks/PartitionRealData/test_partition.py: plan and summary of partition.py (no network, no dotnet)
-import contextlib, io, itertools, json, os, struct, sys, tempfile, unittest
+import contextlib, io, itertools, json, os, struct, sys, tempfile, unittest, zipfile
 from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import partition as pt
@@ -57,11 +57,25 @@ class Cad(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             lib, d = os.path.join(t, "lib"), os.path.join(t, "data")
             ascii_stl = lambda n: b"solid x\n" + b"facet normal 0 0 1\nendfacet\n" * n + b"endsolid\n"
-            binary = lambda n: b"solid".ljust(80) + struct.pack("<I", n) + bytes(50 * n)
+            binary = lambda n, name="": b"solid".ljust(70) + name.encode().ljust(10) + struct.pack("<I", n) + bytes(50 * n)
+            def model(licence):
+                b = io.BytesIO()
+                with zipfile.ZipFile(b, "w") as z:
+                    z.writestr("Document.xml", '<Document><Properties>' + ("" if licence is None else f'<Property name="License" type="App::PropertyString">\n <String value="{licence}"/></Property>') + "</Properties></Document>")
+                return b.getvalue()
             files = {f"Screws/M{k}/screw M{k}.stl": ascii_stl(4) for k in range(3, 9)}      # one family
             letters = "abcdefghijklmnopqrstuv"
-            files.update({f"Parts/{c}.STL": binary(200 if c == "c" else 7) for c in letters})
-            files.update({pt.CAD_OTHER_LICENCE[0] + "x.stl": ascii_stl(4), "Parts/z.FCStd": b"no mesh"})
+            files.update({f"Parts/{c}.STL": binary(200 if c == "c" else 7, c) for c in letters})
+            files.update({pt.CAD_OTHER_LICENCE[0] + "x.stl": ascii_stl(4), "Parts/README.md": b"All parts of this folder are CC-BY 3.0, see the licence"})
+            files["Parts/w.STL"] = b"version https://git-lfs.github.com/spec/v1\nsize 7\n"      # (no triangles: a pointer to a file that is not there)
+            files["Again/another name.stl"] = files["Parts/d.STL"]
+            # one part each, and what is known of its licence
+            bad = {"note": {"LICENSE.txt": b"GNU Lesser General Public License, LGPL 2.1"}, "sharealike": {"readme.md": b"License: Creative Commons Attribution-ShareAlike"}, "default": {"part.FCStd": model("All rights reserved")},
+                   "nc": {"Part.fcstd": model("CC BY-NC 4.0")}, "broken": {"part.FCStd": b"no zip"}, "elsewhere": {"two.FCStd": model("CC BY 3.0"), "three.FCStd": model("MIT")}, "unclear": {"copying": b"copyright by somebody"}, "unknown": {"part.FCStd": model("see the web page")}}
+            good = {"plain": {}, "named": {"part.FCStd": model("Creative Commons Attribution"), "two.FCStd": model("All rights reserved")}, "none": {"part.FCStd": model(None)}, "blank": {"part.FCStd": model("")}, "free": {"NOTICE": b"public domain"}, "talk": {"README.md": b"how to use this part"}}
+            for i, (name, beside) in enumerate({**bad, **good}.items()):
+                files[f"Lic/{name}/sub/part.stl"] = ascii_stl(5 + i)
+                files.update({f"Lic/{name}/sub/{n}" if n.lower().endswith("fcstd") else f"Lic/{name}/{n}": data for n, data in beside.items()})
             for name, data in files.items():
                 p = os.path.join(lib, name)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -71,19 +85,27 @@ class Cad(unittest.TestCase):
             pt.git(lib, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "x")
             os.makedirs(d)
             clone = pt.cad_clone(d, "file://" + lib, pt.git(lib, "rev-parse", "HEAD").decode().strip())
-            names = pt.cad_list(clone)
-            self.assertEqual(sorted(n for n in names if n.startswith("Parts")), [f"Parts/{c}.STL" for c in letters])
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                names = pt.cad_list(clone)
+            self.assertEqual(sorted(n.split("/")[1] for n in names if n.startswith("Lic")), sorted(good))
+            self.assertIn("1 left out as the same file", said.getvalue())
+            self.assertIn("model says 'All rights reserved' 1", said.getvalue())
+            self.assertIn("a note in the folder 3", said.getvalue())
+            self.assertEqual("Again/another name.stl" in names, "Parts/d.STL" not in names)
+            names = [n for n in names if not n.startswith("Lic")]
+            self.assertEqual(sorted(n for n in names if n.startswith("Parts") and n != "Parts/d.STL"), [f"Parts/{c}.STL" for c in letters + "w" if c != "d"])
             self.assertEqual(sum(n.startswith("Screws") for n in names), 1)
-            self.assertEqual(len(names), len(letters) + 1)
+            self.assertEqual(len(names), len(letters) + 2)
             out = os.path.join(t, "cases.jsonl")
             with contextlib.redirect_stdout(io.StringIO()):
-                pt.plan(d, out, 0, 8, 100, 0, 1, "cad")
+                pt.plan(d, out, 0, 10, 100, 0, 1, "cad")      # 29 of the 30 files, these two among them
                 before = pt.tw.load_cases(out)
                 pt.fetch(d, out)
             after = pt.tw.load_cases(out)
-            self.assertEqual([c["kind"] for c in after], 2 * list(pt.CAD_FILES))
+            self.assertEqual([c["kind"] for c in after], (3 * list(pt.CAD_FILES))[:10])
             ids = [k for c in after for k in c["ids"]]
-            self.assertEqual(set(k for c in before for k in c["ids"]) - set(ids), {pt.cad_id("Parts/c.STL")})
+            self.assertEqual(set(k for c in before for k in c["ids"]) - set(ids), {pt.cad_id("Parts/c.STL"), pt.cad_id("Parts/w.STL")})
             self.assertEqual(len(ids), len(set(ids)))
             self.assertTrue(all(os.path.getsize(pt.tw.mesh_path(d, k)) > 0 for k in ids))
 
@@ -94,6 +116,8 @@ class Run(unittest.TestCase):
         self.assertEqual(pt.files_taken(out.encode()), [1, 4])
         self.assertEqual(pt.files_taken("stage judge of a file\n"), [])
         self.assertEqual(pt.files_taken(None), [])
+        self.assertEqual(pt.facts(out + 'facts {"tris":9,"usable":true,"crossings":2}\nstage partition Cu'), {"tris": 9, "usable": True, "crossings": 2})
+        self.assertEqual(pt.facts('facts {"tris":9,"usa'), {})
 
 class Summary(unittest.TestCase):
     def test_a_scene_counts_as_the_worse_rule(self):
@@ -111,8 +135,13 @@ class Summary(unittest.TestCase):
                 f.writelines("2026-12-25T00:00:00Z row| " + json.dumps(r) + "\n" for r in rows + rows[:1])
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                pt.summary([p])
+                pt.summary([p], 8)
         text = out.getvalue()
+        self.assertIn("Expected: 8 scenes. **2 are missing", text)
+        # scene 4 gave no answer and is not known to be clean or not: it counts in both groups; scene 3 is not usable, scene 5 no scene
+        self.assertIn("| Thingi10K files | clean | 3 | 1 | 33.3 % | 0.8 to 90.6 | 1 | 1 |", text)
+        self.assertIn("| Thingi10K files | cross themselves | 2 | 0 | 0.0 % | 0.0 to 84.2 | 0 | 1 |", text)
+        self.assertIn("| Thingi10K files | all | 4 | 1 | 25.0 % | 0.6 to 80.6 | 1 | 1 |", text)
         self.assertIn("of 6 scenes", text)
         self.assertIn("Without a scene (no usable files): 1. No answer at all: 1. Files that are no solid: 7, accepted all the same: 1, exception or no answer in 30 s: 0.", text)
         self.assertIn("| clean inputs | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
@@ -127,6 +156,15 @@ class Summary(unittest.TestCase):
         self.assertIn("must have it too): 1, 2 Custom 3", text)
         self.assertIn("scenes from random Thingi10K files\n", text)
         self.assertIn("- 4 (7): timeout during: booleans", text)
+
+    def test_an_unanswered_scene_with_known_inputs_counts_in_its_group_only(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            pt.rates([{"case": "web0001-touch", "kind": "touch", "verdict": "timeout", "usable": True, "crossings": 0}, {"case": "web0002-touch", "kind": "touch", "verdict": "timeout", "usable": False, "crossings": 0}])
+        self.assertEqual(out.getvalue().count("| 1 | 0 | 0.0 % |"), 2)      # clean, all
+        self.assertNotIn("themselves", out.getvalue())
+        self.assertEqual([round(x, 4) for x in pt.bounds(147, 150)], [0.9427, 0.9959])
+        self.assertEqual([round(x, 4) for x in pt.bounds(439, 439)], [0.9916, 1])
 
     def test_the_heading_names_the_sources(self):
         with tempfile.TemporaryDirectory() as d:
