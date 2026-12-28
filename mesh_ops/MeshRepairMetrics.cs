@@ -94,6 +94,12 @@ namespace gs
             return self_intersection_pairs(mesh, 1).Count > 0;
         }
 
+        /// <summary> SelfIntersections(mesh) &gt; most, but stops at the first pair above that </summary>
+        internal static bool HasMoreSelfIntersectionsThan(DMesh3 mesh, int most)
+        {
+            return self_intersection_pairs(mesh, most + 1).Count > most;
+        }
+
         // true if a triangle pair of after intersects or touches (as HasSelfIntersections decides) where the same pair of before
         // (a copy with the same triangles and other vertex positions, eg a snap to a grid) does not: a pair of before counts only
         // where both triangles are non-degenerate there. Only a pair with a vertex that moved can be new (the others are the same

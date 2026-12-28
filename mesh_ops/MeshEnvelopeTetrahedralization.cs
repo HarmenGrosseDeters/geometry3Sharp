@@ -37,7 +37,7 @@ namespace gs
         public bool RetryFiner = true;
         /// <summary>
         /// true (default): an input that crosses itself and is still refused for its shape, its border, its angles or MaxTets is tried once more, last, from the boundary of its exact solid. That has no surface inside and no layers
-        /// that cross each other, whose planes cut each other's tets again and again. Not if that boundary touches itself in edges or points: then it hardly helps
+        /// that cross each other, whose planes cut each other's tets again and again. Not if that boundary touches itself at many places (more than 1 % as many pairs of triangles as it has triangles): then it did not help
         /// </summary>
         public bool RetryFromSolid = true;
         /// <summary> a try ends with WorkLimitReached at more tets than this while the surface is cut in, or a fifth of it while they are improved. 230 real models had at most 4.4 million </summary>
