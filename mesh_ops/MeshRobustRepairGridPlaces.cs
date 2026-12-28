@@ -118,6 +118,9 @@ namespace gs
         DMesh3 file;
         DMeshAABBTree3 tree;
         readonly double cell;
+        // of each triangle with a sample far from a result, what the file is beside each of its samples (0: not asked): the second result asks much the same ones, and a file of loose triangles answers slowly
+        sbyte[][] beside;
+        const sbyte noBound = 1, solidBehind = 2, solidBefore = 3;
 
         public MeshRobustRepairGridPlaces(DMesh3 file, double cell)
         {
@@ -125,6 +128,7 @@ namespace gs
             this.cell = cell;
             tree = new DMeshAABBTree3(file, true);
             tree.FastWindingNumber(Vector3d.Zero);      // (its caches, before the parallel queries)
+            beside = new sbyte[file.MaxTriangleID][];
         }
 
         /// <summary> the same file and cell, for another result </summary>
@@ -133,6 +137,7 @@ namespace gs
             file = of.file;
             cell = of.cell;
             tree = of.tree;
+            beside = of.beside;
         }
 
         /// <summary> keep the samples only: no Look or AddsSurface after this </summary>
@@ -140,6 +145,7 @@ namespace gs
         {
             file = null;
             tree = null;
+            beside = null;
         }
 
         sealed class Found
@@ -203,20 +209,28 @@ namespace gs
             double far = Far * cell, spacing = Spacing * cell, step = 0.01 * far;
             Found found = null;
             int rows = (int)Math.Min(maxRow, Math.Ceiling(2 * area / ab / spacing));
+            int at = -1, count = 0;
+            for (int r = 0; r < rows; ++r)
+                count += (int)Math.Min(maxRow, Math.Ceiling((1 - (r + 0.5) / rows) * ab / spacing));
             for (int r = 0; r < rows; ++r) {
                 double v = (r + 0.5) / rows;
                 Vector3d p = a + v * (c - a), along = (1 - v) * (b - a);
                 int n = (int)Math.Min(maxRow, Math.Ceiling((1 - v) * ab / spacing));
                 for (int k = 0; k < n; ++k) {
+                    ++at;
                     Vector3d x = p + (k + 0.5) / n * along;
                     if (made.FindNearestTriangle(x, far) != DMesh3.InvalidID)
                         continue;
-                    bool behind = solid(tree, x - step * normal), before = solid(tree, x + step * normal);
-                    if (behind == before)
+                    sbyte[] known = beside[t] ?? (beside[t] = new sbyte[count]);
+                    if (known[at] == 0) {
+                        bool behind = solid(tree, x - step * normal);
+                        known[at] = behind == solid(tree, x + step * normal) ? noBound : behind ? solidBehind : solidBefore;
+                    }
+                    if (known[at] == noBound)
                         continue;
                     bool inside = solid(made, x);
                     // (a crack or slit that is narrower than this is closed on purpose)
-                    if (inside && solid(tree, x + (behind ? far : -far) * normal))
+                    if (inside && solid(tree, x + (known[at] == solidBehind ? far : -far) * normal))
                         continue;
                     found = found ?? new Found();
                     found.Points.Add(x);
