@@ -1,7 +1,8 @@
 # Release notes, first GitHub release (draft)
 
 Draft for the owner; nothing is released. Name, version and authors are decided
-([release-github.md](release-github.md), G3 and G4); the release waits until the core functions are robust. The text below the line is what would go into the GitHub release.
+([release-github.md](release-github.md), G3 and G4); the release waits until every core feature is rated robust (owner 2026-12-25).
+The text below the line is what would go into the GitHub release. **[open: ...]** marks a number that waits for a run.
 
 ---
 
@@ -31,7 +32,33 @@ before you upgrade. Remove a reference to upstream's
 
 ### What you can rely on
 
-See [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported).
+"Supported" is a promise about defects: a wrong result is fixed first, and the API stays compatible. It does not say that
+nothing fails. "Clean" means closed, manifold, no self-intersection, no degenerate triangle.
+
+| Supported | Measured on real files | Main limit |
+|---|---|---|
+| Reading and writing OBJ, STL, OFF, PLY, 3MF, glTF/GLB | 467 print files read without lost area **[open: recheck of attributes]** | glTF is not axis- or unit-converted; STL drops triangles whose corners weld |
+| `ExactMeshBoolean` | 3,300 of 3,300 operations on clean print pairs clean or consistently empty | Input must be closed and outward |
+| `SolidBooleanPipeline` | **[open: run on 100 unused pairs]** | Refuses inputs it cannot answer |
+| `MeshRobustRepair` | **[open: fresh random files, by degree of damage, beside MeshFix]** | Can lose thin walls; some files take more than 20 s |
+| `MeshAlphaWrap` | **[open: comparison run beside CGAL]** | Can leak through gaps narrower than the ball and goes inside through wide openings |
+| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
+| Winding numbers | No sign mismatch between fast and exact on 300 clean models | Near the surface of self-intersecting models a few points differ |
+
+**Usable with a stated limit:** hole filling **[open: run with larger holes]**; `MeshOffset` **[open: run beside OpenVDB]**
+(slow at small distances); tetrahedral meshing **[open: run on 200 models]** (the default fills an alpha wrap and is less
+accurate in volume); `Remesher` (use `GuardedRemesh`, which checks its result); `Reducer`; deformation (a motion can cross
+the mesh over itself); TPMS lattices (some domains refused); exact geodesics (97 of 100 answered; needs triangles with
+area); heat geodesics (approximate); UV atlas; plane cut; terrain (243 of 253 slope designs right on 100 tiles without
+`LocalFrame`); convex decomposition (slow on some models); sweep along a line (120 of 120 clean); Minkowski sum with one
+convex operand (40 of 40 clean, large sums are slow).
+
+**Experimental** (may change or go in any version; classes of upstream 1.0.324 keep their API): `MeshMiteredOffset`,
+`QuadRemesher`, hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights`, `MeshSlicer`,
+`MeshSheetExtension`, `OverhangAnalysis`, `Nesting2d`, subdivision surfaces, glTF PBR materials, `MeshTangents`,
+`MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter and every other new class without a rate on real data.
+
+The details and sources are in [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported).
 
 ### Defaults that may surprise you
 
@@ -51,6 +78,7 @@ now be refused or differ.
   (`SecondAttempt`).
 - `MeshAlphaWrap` does not enter a space through a gap narrower than the ball
   (`GuardNarrowPassages`).
+- `MeshAutoRepair` checks its result for crossing triangles.
 - `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`). A result that lacks more than 10 % of the surface is refused, with the mesh and the reason (`MaxLostSurfaceShare`).
 - `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
@@ -79,7 +107,7 @@ Cases where the library reports success and the result can be wrong:
 - `ExactMeshPartition`: where faces of two solids lie in one plane, a material can touch itself along a side that the
   rounding made, and the result still says `RoundingClean` ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start stays by design. `TerrainLeftAtToe` and `Message` name
-  such places within `Tolerance` of the toe; the status is `Success` ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
+  such places within `Tolerance` of the toe; the status is `Success`.
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
   `BandCertified` are then false, except for parts thinner than about 0.02 cells and at most a cell away
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
@@ -90,20 +118,21 @@ Cases where the library reports success and the result can be wrong:
 - `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
   `SolidBooleanPipeline`, which refuses it.
 
+**[open: inside-out input to `ExactMeshBoolean` will be refused if PR 4490 is merged; drop that limit then]**
+
 A check of the less used classes is still running and finds wrong results in some of them
 ([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
 
 Other limits:
 
-- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex
-  ([#3896](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3896)); `LocalFrame` can avoid it.
+- `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex;
+  `LocalFrame` avoids it.
 - `SmoothedHoleFill.OffsetDistance` has almost no effect with the default settings, as in 1.0.324 ([#4191](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4191)).
 - Exact booleans: some results with parts that touch along an edge still cross themselves there. They are reported as not
   clean ([#3379](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3379)).
-- Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean (the case that was open is closed,
-  [#2978](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2978); some crafted thin walls remain).
+- Nearly coplanar terrain sheets can, rarely, give results that are reported as not clean.
 - A plain `Remesher` can shrink thin walls from their edges; `LostVolume` reports a loss above 25 % of the closed parts, and
-  `GuardedRemesh` keeps the walls ([#3454](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3454)).
+  `GuardedRemesh` keeps the walls.
 - `MeshOffset` is slow at small distances ([#3201](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3201)).
 - `MeshConvexDecomposition` takes more than 20 s on a few print files (17 of 600 random models) ([#3130](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3130)).
 - `MeshMiteredOffset` and `QuadRemesher` are experimental.
@@ -121,7 +150,15 @@ not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3
 
 ---
 
+## Package description (draft)
+
+For `<Description>` of `geometry3Sharp_netstandard.csproj` (now "C# library for 2D/3D geometric computing and triangle mesh processing"):
+
+> Triangle mesh and 2D/3D geometry library for .NET: mesh files, repair, exact booleans, remeshing, simplification,
+> offsets, triangulation and queries. A maintained fork of gradientspace/geometry3Sharp 1.0.324.
+
 ## Before publishing (not part of the notes)
 
-- Update the limits and rates against the released commit. Last checked on 2026-12-25 against `e5f2c951` (with batch
-  four).
+- Fill the **[open: ...]** places from the verdict runs ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466)),
+  then give the README's "What is supported" the same numbers.
+- Update the limits against the released commit. Last checked on 2026-12-28 against `5236e5c4`.
