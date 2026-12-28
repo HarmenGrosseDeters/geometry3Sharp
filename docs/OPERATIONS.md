@@ -1,11 +1,12 @@
 # Operations Guide & Master Index
 
-A task-oriented index of geometry3Sharp operations: which guide to read, which class to call, and which compiled example demonstrates it.
+For each task: which guide to read, which class to call, and which example shows it.
 
-- **Compiled, test-verified examples:** Every file in [examples/](examples/) is compiled into the test suite and checked by `tests/geometry3Sharp.Tests/DocExamplesTests.cs` against its documented guarantees.
+- **Start here:** [Getting Started](guides/getting-started.md), then the guide for your task.
+- **Examples:** every file in [examples/](examples/) is compiled into the test suite, and a test checks the result it documents.
 - **Namespaces:** Core types live in `g3`; many mesh-processing classes live in `gs`. Include both: `using g3; using gs;`.
-- **Headless CLI & MCP:** Run operations on files with JSON output or via MCP (`g3cli mcp`) using [tools/g3cli](../tools/g3cli/README.md).
-- **API reference:** XML documentation ships in the NuGet package (`.xml`) alongside the assemblies.
+- **Command line:** run operations on files without writing code with [g3cli](../tools/g3cli/README.md).
+- **API reference:** the build writes XML documentation next to the assembly.
 
 ---
 
@@ -13,7 +14,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 
 | Guide | Topics covered |
 |---|---|
-| [Getting Started](guides/getting-started.md) | Project file (`geometry3Sharp_netstandard.csproj`), targets, `g3` vs. `gs`, `DMesh3` conventions, `System.Numerics` & Unity interop |
+| [Getting Started](guides/getting-started.md) | Adding the library to a project, targets, `g3` vs. `gs`, `DMesh3` conventions, `System.Numerics` & Unity interop |
 | [File Formats & I/O](guides/file-formats.md) | OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh, UTM precision, `PolyMeshIO`, `MaterialComplexIO`, `TetMeshWriter`, `HeightGridReader`, `GeoTiffReader`, `LasReader`, `LasWriter`, `ILazDecompressor` |
 | [Booleans & Imprinting](guides/booleans-and-imprint.md) | `ExactMeshBoolean`, `ExactMeshPartition`, `ToleranceBandBoolean`, `ExactMesh`, `SolidBooleanPipeline`, `ExactMeshImprint`, validation checklist |
 | [Repair & Wrapping](guides/repair-and-wrapping.md) | `MeshAutoRepair`, `MeshRobustRepair`, hole fillers, `MeshWindingNumberSolidify`, `MeshAlphaWrap`, `PassageWrap` |
@@ -30,6 +31,10 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 
 ## Operations
 
+Find your task, then open its guide or example.
+
+### Meshes and files
+
 | Task | Main classes | Guide | Example |
 |---|---|---|---|
 | Build meshes, procedural generators | `DMesh3`, `TrivialBox3Generator`, `GridBox3Generator`, `Sphere3Generator_NormalizedCube`, `CappedCylinderGenerator`, `Cylinder3Generator` *(experimental)* | [Getting Started](guides/getting-started.md) | [MeshConstructionExample](examples/MeshConstructionExample.cs) |
@@ -38,6 +43,13 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Read / write OBJ, STL, OFF, PLY, 3MF (extensions & beam lattices), glTF/GLB, XYZ | `StandardMeshReader`, `StandardMeshWriter`, `PLYReader`/`Writer`, `ThreeMFReader`/`Writer`, `ThreeMFTransform` *(experimental)*, `ThreeMFWriteExtensions`, `ThreeMFExtensionData`, `BeamLattice3`, `GLTFReader`/`Writer` | [File Formats](guides/file-formats.md) | [MeshIOExample](examples/MeshIOExample.cs), [ThreeMFExtensionsExample](examples/ThreeMFExtensionsExample.cs) |
 | Bounded leave-open I/O & structured diagnostics (byte/decompression/entry/vertex/triangle caps, cancellation, warning capture) | `BoundedMeshIO`, `BoundedIOOptions`, `MeshReadLimits`, `MeshReadDiagnostics` | [File Formats](guides/file-formats.md#bounded-io--diagnostics-boundedmeshio) | [BoundedMeshIOExample](examples/BoundedMeshIOExample.cs) |
 | Flat-buffer engine interop (Godot/Unity/glTF) | `DMesh3Buffers`, `DPolyMeshBuffers`, `MeshBufferImportOptions`, `MeshBufferExportOptions` | [Getting Started](guides/getting-started.md#flat-mesh-buffers-dmesh3buffers-dpolymeshbuffers) | [MeshBuffersExample](examples/MeshBuffersExample.cs) |
+
+### Booleans
+
+Start with the [booleans guide](guides/booleans-and-imprint.md): which class to use, the solid checklist, `SafeRounding` and `SolidBooleanPipeline`.
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Exact booleans (binary, n-ary, winding predicates, resolve) | `ExactMeshBoolean`, `ExactMeshBoolean.AtLeast`, `ExactMeshBoolean.Resolve` | [Booleans](guides/booleans-and-imprint.md) | [ExactMeshBooleanExample](examples/ExactMeshBooleanExample.cs), [UnionTreeExample](examples/UnionTreeExample.cs) (many overlapping bodies: one call or a tree of pairwise unions) |
 | Exact multi-material conformal partition (`NTMesh3` complex, per-material extraction, exact volumes, walls between materials, all materials in one PLY file) | `ExactMeshPartition` *(experimental)*, `MaterialComplex`, `MaterialComplexIO`, `PartitionMaterialRule`, `MaterialVolumeInterval`, `MaterialInterface`, `SharedThreeWitness` | [Booleans](guides/booleans-and-imprint.md#exact-multi-material-partition-exactmeshpartition) | [ExactMeshPartitionExample](examples/ExactMeshPartitionExample.cs) |
 | Break a closed solid into irregular pieces that fit back together (Voronoi cells of seeds, shared surfaces bit-identical) | `SolidFracture` | [Booleans](guides/booleans-and-imprint.md#breaking-a-solid-into-pieces-solidfracture) | [SolidFractureExample](examples/SolidFractureExample.cs) |
@@ -53,11 +65,23 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Exact translational swept volume of a closed tool along a polyline ($M \oplus \text{polyline}$) and direct unrounded subtraction | `ExactMeshSweptVolume`, `SweepStatus` | [Booleans](guides/booleans-and-imprint.md#exact-translational-swept-volumes-exactmeshsweptvolume) | [SweptVolumeExample](examples/SweptVolumeExample.cs) |
 | A cutting sheet that ends just short of the workpiece's surface (diagnosis, then continue it to the surface) | `gs.MeshSheetExtension` *(experimental)* (`Diagnose()`, `Compute()`), `gs.SheetExtensionReport`; in the pipeline `SolidBooleanPipeline.SheetExtension` (opt-in, experimental) | [Booleans](guides/booleans-and-imprint.md#a-sheet-that-ends-short-of-the-surface) | [SheetExtensionExample](examples/SheetExtensionExample.cs) |
 | Exact surface imprinting (without classification) | `ExactMeshImprint` | [Booleans](guides/booleans-and-imprint.md) | [SolidBooleanPipelineExample](examples/SolidBooleanPipelineExample.cs) |
+
+### Repair and wrapping
+
+Start with the decision tree in the [repair guide](guides/repair-and-wrapping.md).
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Repair (topology-preserving or guaranteed clean) | `gs.MeshAutoRepair`, `gs.MeshPostRepairCleanup`, `gs.MeshRobustRepair` | [Repair & Wrapping](guides/repair-and-wrapping.md), [Tutorial 3](guides/tutorials/03-remeshing-and-repair.md) | [MeshRepairExample](examples/MeshRepairExample.cs), [Tutorial03RemeshingAndRepairExample](examples/Tutorial03RemeshingAndRepairExample.cs) |
 | Fill boundary holes | `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.BiharmonicHoleFill`, `gs.AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller` | [Repair & Wrapping](guides/repair-and-wrapping.md) | [HoleFillExample](examples/HoleFillExample.cs) |
 | Check mesh cleanliness & defects | `gs.MeshRepairMetrics`, `MeshRobustRepair.NotCleanReason`, `DMesh3.CheckValidity` | [Repair & Wrapping](guides/repair-and-wrapping.md) | [RepairMetricsExample](examples/RepairMetricsExample.cs) |
 | Rebuild soup / broken mesh as closed solid | `gs.MeshWindingNumberSolidify`, `gs.MeshWindingNumberBoolean` | [Repair & Wrapping](guides/repair-and-wrapping.md), [Tutorial 5](guides/tutorials/05-voxels-winding-and-solidify.md) | [WindingNumberSolidifyExample](examples/WindingNumberSolidifyExample.cs), [Tutorial05VoxelsWindingAndSolidifyExample](examples/Tutorial05VoxelsWindingAndSolidifyExample.cs) |
 | Alpha wrapping (opt-in: snap back onto the input, `SnapToInput`; follow it closely, `FitToInput`) & clearance-certified passage wrapping | `gs.MeshAlphaWrap`, `gs.PassageWrap` | [Repair & Wrapping](guides/repair-and-wrapping.md), [Tutorial 3](guides/tutorials/03-remeshing-and-repair.md) | [AlphaWrapExample](examples/AlphaWrapExample.cs), [Tutorial03RemeshingAndRepairExample](examples/Tutorial03RemeshingAndRepairExample.cs) |
+
+### Remeshing, simplification, deformation and cutting
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Isotropic triangle remeshing | `Remesher`, `gs.RemesherPro`, `MeshConstraintUtil`, `MeshProjectionTarget` | [Remeshing](guides/remeshing-and-deformation.md), [Tutorial 3](guides/tutorials/03-remeshing-and-repair.md) | [RemeshExample](examples/RemeshExample.cs), [Tutorial03RemeshingAndRepairExample](examples/Tutorial03RemeshingAndRepairExample.cs) |
 | Worst-first quality post-pass after a remesh (min angle never lower, certified band) | `gs.RemeshQualityPass`, `gs.RemeshQualityResult` | [Remeshing](guides/remeshing-and-deformation.md), [Tutorial 3](guides/tutorials/03-remeshing-and-repair.md) | [RemeshQualityExample](examples/RemeshQualityExample.cs), [Tutorial03RemeshingAndRepairExample](examples/Tutorial03RemeshingAndRepairExample.cs) |
 | Curvature-adaptive edge lengths for the remesher (shorter where the surface curves; graded, creases not read as curvature) | `gs.RemeshSizing.FromCurvature`, `Remesher.TargetEdgeLengthF` | [Remeshing](guides/remeshing-and-deformation.md), [Tutorial 3](guides/tutorials/03-remeshing-and-repair.md) | [CurvatureSizingExample](examples/CurvatureSizingExample.cs), [Tutorial03RemeshingAndRepairExample](examples/Tutorial03RemeshingAndRepairExample.cs) |
@@ -74,6 +98,11 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Cut of a solid with several planes at once into closed pieces that fit exactly | `ExactMeshPartition` | [Remeshing](guides/remeshing-and-deformation.md#cutting-a-solid-with-several-planes-at-once) | [CutSolidByPlanesExample](examples/CutSolidByPlanesExample.cs) |
 | Approximate convex decomposition (watertight cut parts + strictly convex hulls) | `gs.MeshConvexDecomposition`, `gs.ConvexDecompositionPiece` | [Remeshing](guides/remeshing-and-deformation.md#approximate-convex-decomposition-meshconvexdecomposition) | [ConvexDecompositionExample](examples/ConvexDecompositionExample.cs) |
 | 3D parametric splines & twist-free rail sweeps (non-convex & hole profiles, watertight caps) | `NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator` | [Remeshing](guides/remeshing-and-deformation.md#3d-parametric-splines-and-rail-sweeps) | [RailSweepExample](examples/RailSweepExample.cs) |
+
+### 2D geometry and meshing
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | 2D Delaunay, constrained & quality meshing, 2D convex hull | `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `QualityMesh2`, `ConstrainedMesh2`, `ConvexHull2` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [Meshing2DExample](examples/Meshing2DExample.cs) |
 | 2D convex partition of a polygon with holes (Hertel-Mehlhorn) | `ConvexPartition2d` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [ConvexPartition2dExample](examples/ConvexPartition2dExample.cs) |
 | 2D straight skeleton & closed 3D roof / flat-top bevel solid (with holes) | `StraightSkeleton2d`, `PolygonRoofGenerator` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md#2d-straight-skeleton-and-roof-generation-straightskeleton2d-polygonroofgenerator) | [StraightSkeletonExample](examples/StraightSkeletonExample.cs) |
@@ -83,7 +112,15 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | 2D profile to solid (mesh, extrude, Boolean, quality pass) | `QualityMesh2`, `MeshExtrudeMesh`, `ExactMeshBoolean`, `gs.RemeshQualityPass` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [ProfileToSolidExample](examples/ProfileToSolidExample.cs) |
 | 2D polygon booleans, offsets, Minkowski (optional add-on) | `g3.Clipper2.Clipper2Polygons`, `ClipperFrame`, `Clipper2Options` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [Clipper2Example](examples/Clipper2/Clipper2Example.cs) |
 | 2D irregular polygon bin-packing / nesting (optional add-on) | `g3.Clipper2.Nesting2d`, `Nesting2dPart`, `Nesting2dOptions`, `Nesting2dResult` | [Contouring & Offsets](guides/contouring-and-offsets.md#multi-plane-slicing-and-overhang-analysis-meshslicer-overhanganalysis) | [Clipper2 README](../addons/geometry3Sharp.Clipper2/README.md) |
-| Parallel multi-plane mesh slicing & overhang / local-minimum analysis | `MeshSlicer`, `SliceLayer2d`, `OverhangAnalysis`, `OverhangIsland`, `UnsupportedMinimum` | [Contouring & Offsets](guides/contouring-and-offsets.md#multi-plane-slicing-and-overhang-analysis-meshslicer-overhanganalysis) | [MeshSlicerAndOverhangExample](examples/MeshSlicerAndOverhangExample.cs) |
+
+#### 2D polygon booleans and offsets (optional package)
+
+Full documentation for `geometry3Sharp.Clipper2` (`Clipper2Polygons`, `ClipperFrame`, `Clipper2Options`, `Clipper2Result`) is in [guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2](guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2) and [addons/geometry3Sharp.Clipper2/README.md](../addons/geometry3Sharp.Clipper2/README.md).
+
+### Tetrahedral and volume meshes
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | 3D tetrahedral meshing | `gs.MeshTetrahedralization`, `gs.TetMeshMarkers`, `gs.TetMeshWriter` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [TetMeshExample](examples/TetMeshExample.cs) |
 | 3D tetrahedral meshing with better angles (every tet above 15 degrees on most inputs) | `MeshTetrahedralization.FinalDihedralDegrees` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md#opt-in-controls) | [TetMeshExample](examples/TetMeshExample.cs) |
 | 3D tetrahedral meshing on the input surface itself (small closed parts) | `MeshTetrahedralization.KeepInputSurface`, `KeepSurfaceMaxVertices` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md#tets-that-fill-the-input-itself-keepinputsurface) | [TetKeepSurfaceExample](examples/TetKeepSurfaceExample.cs) |
@@ -92,17 +129,33 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | 3D tetrahedral meshing size control (curvature, target tet count, boundary sizing) | `MeshTetrahedralization.CurvatureSizingFactor`, `TargetTetCount`, `BoundaryFollowsSize`, `MinSizeFactor` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md#size-control-curvature-target-element-count-and-boundary-sizing) | [TetMeshSizeControlExample](examples/TetMeshSizeControlExample.cs) |
 | Exact multi-material polyhedral & cut-cell volumetric meshing | `PolyhedralCutCellMesher`, `PolyhedralMesh3`, `PolyhedralCutMode`, `RationalPlane` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md#polyhedral-and-cut-cell-volumetric-meshing-polyhedralcutcellmesher) | [PolyhedralCutCellMesherExample](examples/PolyhedralCutCellMesherExample.cs) |
 | 3D volumetric mesh untangling & hex validity/quality oracle | `gs.VolumetricMeshUntangler`, `gs.VolumetricUntangleResult`, `gs.VolumetricUntangleStatus`, `gs.HexMeshQuality` (`G3EXP002`) | [2D & Tet Meshing](guides/meshing-2d-and-tet.md#volumetric-mesh-untangling-and-hex-quality-volumetricmeshuntangler-hexmeshquality) | [VolumetricUntanglerExample](examples/VolumetricUntanglerExample.cs) |
+
+### Contouring, offsets, lattices and slicing
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Iso-surface contouring (MC & Dual Contouring) | `MarchingCubes`, `DualContouring`, `gs.MarchingCubesPro`, `MeshSignedDistanceGrid` | [Contouring & Offsets](guides/contouring-and-offsets.md), [Tutorial 4](guides/tutorials/04-booleans-and-offsets.md) | [OffsetSurfaceExample](examples/OffsetSurfaceExample.cs), [DualContouringAndOffsetExample](examples/DualContouringAndOffsetExample.cs), [Tutorial04BooleansAndOffsetsExample](examples/Tutorial04BooleansAndOffsetsExample.cs) |
 | Certified mesh offset / inset | `gs.MeshOffset` | [Contouring & Offsets](guides/contouring-and-offsets.md), [Tutorial 4](guides/tutorials/04-booleans-and-offsets.md) | [DualContouringAndOffsetExample](examples/DualContouringAndOffsetExample.cs), [Tutorial04BooleansAndOffsetsExample](examples/Tutorial04BooleansAndOffsetsExample.cs) |
 | Feature-preserving mitered offset & open CAD sheet thickening | `gs.MeshMiteredOffset` (`G3EXP005`) | [Contouring & Offsets](guides/contouring-and-offsets.md#feature-preserving-mitered-offset-meshmiteredoffset), [Tutorial 4](guides/tutorials/04-booleans-and-offsets.md) | [MiteredOffsetExample](examples/MiteredOffsetExample.cs), [Tutorial04BooleansAndOffsetsExample](examples/Tutorial04BooleansAndOffsetsExample.cs) |
 | Contour lofting (single pair & multi-slice stacks) | `ContourLoft`, `ContourLoftStack` | [Contouring & Offsets](guides/contouring-and-offsets.md), [Tutorial 6](guides/tutorials/06-implicit-modeling-and-lattices.md) | [ContourLoftExample](examples/ContourLoftExample.cs), [Tutorial 6](examples/Tutorial06ImplicitAndLatticesExample.cs) |
 | Walls thinner than a grid cell (shells, sheets) | `TwoLevelMarchingTetrahedra` | [Contouring & Offsets](guides/contouring-and-offsets.md), [Tutorial 6](guides/tutorials/06-implicit-modeling-and-lattices.md) | [TwoLevelMarchingTetrahedraExample](examples/TwoLevelMarchingTetrahedraExample.cs), [Tutorial 6](examples/Tutorial06ImplicitAndLatticesExample.cs) |
 | TPMS lattices (gyroid, Schwarz, Neovius, I-WP, Lidinoid) | `TpmsLattice` | [Contouring & Offsets](guides/contouring-and-offsets.md), [Tutorial 6](guides/tutorials/06-implicit-modeling-and-lattices.md) | [TpmsLatticeExample](examples/TpmsLatticeExample.cs), [Tutorial 6](examples/Tutorial06ImplicitAndLatticesExample.cs) |
+| Parallel multi-plane mesh slicing & overhang / local-minimum analysis | `MeshSlicer`, `SliceLayer2d`, `OverhangAnalysis`, `OverhangIsland`, `UnsupportedMinimum` | [Contouring & Offsets](guides/contouring-and-offsets.md#multi-plane-slicing-and-overhang-analysis-meshslicer-overhanganalysis) | [MeshSlicerAndOverhangExample](examples/MeshSlicerAndOverhangExample.cs) |
+
+### Geodesics and UV
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Hausdorff & heat geodesic distances | `gs.MeshHausdorffDistance`, `gs.MeshGeodesicDistance` | [Geodesics & UV](guides/geodesics-and-uv.md), [Tutorial 7](guides/tutorials/07-dmesh3-provenance-and-geodesics.md) | [DistancesExample](examples/DistancesExample.cs), [PipelineGeodesicsExample](examples/PipelineGeodesicsExample.cs), [Tutorial 7](examples/Tutorial07DMesh3ProvenanceAndGeodesicsExample.cs) |
 | Exact polyhedral geodesics & shortest paths | `gs.PolyhedralGeodesicDistance`, `gs.PolyhedralGeodesicPath` | [Geodesics & UV](guides/geodesics-and-uv.md), [Tutorial 7](guides/tutorials/07-dmesh3-provenance-and-geodesics.md) | [Tutorial07DMesh3ProvenanceAndGeodesicsExample](examples/Tutorial07DMesh3ProvenanceAndGeodesicsExample.cs) |
 | Intrinsic triangulations, geodesic paths & Bezier curves | `gs.IntrinsicTriangulation`, `gs.VectorHeatMethod`, `gs.MeshGeodesicPath`, `gs.MeshGeodesicBezier` | [Geodesics & UV](guides/geodesics-and-uv.md), [Tutorial 7](guides/tutorials/07-dmesh3-provenance-and-geodesics.md) | [IntrinsicTriangulationExample](examples/IntrinsicTriangulationExample.cs), [Tutorial 7](examples/Tutorial07DMesh3ProvenanceAndGeodesicsExample.cs) |
 | UV atlases, disc cuts, parameterizations & UV untangling | `UVAtlasGenerator`, `MeshDiscCut`, `BoundaryFirstFlattening`, `LSCM`/`ARAP`/`SLIM`/`FoldoverFreeParameterization` | [Geodesics & UV](guides/geodesics-and-uv.md) | [UVAtlasExample](examples/UVAtlasExample.cs), [RemeshedUVTransferExample](examples/RemeshedUVTransferExample.cs) (UVs onto a remeshed, decimated copy) |
 | Real-time PBR tangents, GPU vertex cache layout & attribute baking | `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker` | [Geodesics & UV](guides/geodesics-and-uv.md#real-time-pbr-helpers-meshtangents-meshlayoutoptimizer-meshattributebaker) | [MeshPbrHelpersExample](examples/MeshPbrHelpersExample.cs) |
+
+### Analysis and queries
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Volume, area, bounds, edge stats, genus | `MeshMeasurements`, `MeshQueries` | [Analysis & Queries](guides/analysis-and-queries.md) | [MeasurementsExample](examples/MeasurementsExample.cs) |
 | 3D spatial tree, ray hits, inside tests, batch queries | `DMeshAABBTree3`, `MeshBatchQueries` | [Analysis & Queries](guides/analysis-and-queries.md), [Tutorial 1](guides/tutorials/01-mesh-creation-and-queries.md) | [SpatialQueriesExample](examples/SpatialQueriesExample.cs), [BatchQueriesAndCcdExample](examples/BatchQueriesAndCcdExample.cs), [Tutorial01MeshCreationAndQueriesExample](examples/Tutorial01MeshCreationAndQueriesExample.cs) |
 | 3D nearest neighbors among points | `PointHashGrid3d<T>`, `PointAABBTree3` | [Analysis & Queries](guides/analysis-and-queries.md) | [PointQueriesExample](examples/PointQueriesExample.cs) |
@@ -111,6 +164,11 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Mesh comparison, fidelity, curvature, quality & topology | `gs.MeshFidelityMetrics`, `gs.MeshCurvature`, `gs.TriangleQualityStatistics`, `gs.MeshTopologySummary` | [Analysis & Queries](guides/analysis-and-queries.md) | [FidelityMetricsExample](examples/FidelityMetricsExample.cs) |
 | Exact 3D convex hull, point-in-hull, support queries, exact convexity test; PCA oriented bounding box | `ConvexHull3`, `ContOrientedBox3` | [Analysis & Queries](guides/analysis-and-queries.md#exact-3d-convex-hull-convexhull3--oriented-bounding-box-contorientedbox3) | [ConvexHull3Example](examples/ConvexHull3Example.cs), [AnalysisBuildingBlocksExample](examples/AnalysisBuildingBlocksExample.cs) |
 | Deviation maps, wall thickness, primitive fit, 3D segment distance, CCD & mesh sweeps | `gs.MeshDeviation`, `gs.MeshWallThickness`, `PrimitiveFit3`, `DistSegment3Segment3` *(experimental)*, `ContinuousCollision`, `ExactContinuousCollision`, `MeshSweepCollision` | [Analysis & Queries](guides/analysis-and-queries.md) | [AnalysisBuildingBlocksExample](examples/AnalysisBuildingBlocksExample.cs), [BatchQueriesAndCcdExample](examples/BatchQueriesAndCcdExample.cs) |
+
+### Terrain and point clouds
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
 | Certified terrain slope design | `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopeRamp` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainSlopeExample](examples/TerrainSlopeExample.cs) |
 | Height grids (DGM/DTM), certified TINs & cell volumes | `HeightGridReader`, `GeoTiffReader`, `gs.TerrainGridTin`, `gs.TerrainCellVolumes`, `gs.ClothSimulationFilter` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md), [Tutorial 8](guides/tutorials/08-point-clouds-and-reconstruction.md) | [TerrainToolsExample](examples/TerrainToolsExample.cs), [TerrainPipelineExample](examples/TerrainPipelineExample.cs), [Tutorial 8](examples/Tutorial08PointCloudsAndReconstructionExample.cs) |
 | Read / write uncompressed LAS point clouds & pluggable LAZ hook (experimental) | `LasReader`, `LasWriter`, `LasReadOptions`, `LasWriteOptions`, `LasPointCloud`, `ILazDecompressor`, `gs.ClothSimulationFilter` | [File Formats](guides/file-formats.md) | [LasReaderExample](examples/LasReaderExample.cs), [LasWriterExample](examples/LasWriterExample.cs) |
@@ -119,30 +177,21 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Terrain contour lines & height profiles (experimental) | `gs.TerrainContours`, `gs.TerrainProfile` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md#contour-lines-and-height-profiles-terraincontours-terrainprofile) | [TerrainContoursAndProfileExample](examples/TerrainContoursAndProfileExample.cs) |
 | Multi-mesh section along a 2D polyline curtain (experimental) | `gs.PathSection`, `gs.MeshPathSectionResult`, `gs.PathSectionSegment` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md#multi-mesh-vertical-curtain-sections-pathsection) | [PathSectionExample](examples/PathSectionExample.cs) |
 | Point cloud normals & surface reconstruction | `gs.PointCloudNormals`, `gs.PointCloudSurface` (`G3EXP001`), `gs.MeshAlphaWrap` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md), [Tutorial 8](guides/tutorials/08-point-clouds-and-reconstruction.md) | [PointCloudExample](examples/PointCloudExample.cs), [Tutorial 8](examples/Tutorial08PointCloudsAndReconstructionExample.cs) |
-| Mechanical lightweight part (CSG, Gyroid infill, TetMesh, QuadRemesher, certified LOD) | `ExactMesh`, `MeshMiteredOffset`, `TpmsLattice`, `MeshTetrahedralization`, `QuadRemesher`, `Reducer`, `MeshEnvelope` | [Lightweight Part Showcase](guides/showcases/lightweight-part.md) | [LightweightPartShowcaseExample](examples/LightweightPartShowcaseExample.cs) |
 | Areas, heights and integrals of a terrain (or of the difference of two) in plan polygons with holes | `gs.TerrainPolygonStatistics` (experimental) | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md#height-statistics-in-plan-polygons-terrainpolygonstatistics) | [TerrainPolygonStatisticsExample](examples/TerrainPolygonStatisticsExample.cs) |
+
+### End-to-end examples
+
+| Task | Main classes | Guide | Example |
+|---|---|---|---|
+| Mechanical lightweight part (CSG, Gyroid infill, TetMesh, QuadRemesher, certified LOD) | `ExactMesh`, `MeshMiteredOffset`, `TpmsLattice`, `MeshTetrahedralization`, `QuadRemesher`, `Reducer`, `MeshEnvelope` | [Lightweight Part Showcase](guides/showcases/lightweight-part.md) | [LightweightPartShowcaseExample](examples/LightweightPartShowcaseExample.cs) |
 | End-to-end site model (CDT terrain, grading, volumes, massing, watertight plinth, tets) | `ConstrainedDelaunayMesh2`, `TerrainSlopeDesign`, `TerrainVolumeDifference`, `ExactMeshBoolean`, `MeshMiteredOffset`, `TpmsLattice`, `MeshTetrahedralization` | [Site Model Showcase](guides/showcases/site-model.md) | [SiteModelShowcaseExample](examples/SiteModelShowcaseExample.cs) |
 
 ---
 
-## Quick Routing
+## Command line and MCP (g3cli)
 
-### Which repair or boolean class?
-
-- **Booleans & imprinting:** See [Booleans & Surface Imprinting](guides/booleans-and-imprint.md) (`ExactMeshBoolean`, `ExactMesh`, `SolidBooleanPipeline`, `ExactMeshImprint`, and the 7-step solid validation checklist).
-- **Repair & wrapping:** See [Mesh Repair, Hole Filling & Wrapping](guides/repair-and-wrapping.md) (decision tree covering `MeshAutoRepair`, `MeshRobustRepair`, `MeshWindingNumberSolidify`, `MeshAlphaWrap`, and `PassageWrap`).
-
-### Booleans
-
-Full usage, `SafeRounding` contracts, `SolidBooleanPipeline`, and n-ary operations are documented in [guides/booleans-and-imprint.md](guides/booleans-and-imprint.md).
-
-### 2D polygon booleans and offsets (optional package)
-
-Full documentation for `geometry3Sharp.Clipper2` (`Clipper2Polygons`, `ClipperFrame`, `Clipper2Options`, `Clipper2Result`) is in [guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2](guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2) and [addons/geometry3Sharp.Clipper2/README.md](../addons/geometry3Sharp.Clipper2/README.md).
-
-### Command line and MCP (g3cli)
-
-All headless CLI commands (`measure`, `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `uv`, `convert`, `mesh2d`, `slope`, `dgm`, `dgm_tin`, `terrain_basins`, `contours`, `profile`, `cell_volumes`, `query2d`, `fidelity`, `quality`, `curvature`, `offset`, `wrap`, `passage_wrap`, `sweep`, `convex_decomp`, `tetmesh`, `quad`, `tpms`, `geodesic`, `query3d`, `deviation`, `thickness`, `fit`, `polygon2d`, `polygon_solids`, `hull2d`) and the MCP server (`g3cli mcp`) are documented in [tools/g3cli/README.md](../tools/g3cli/README.md).
+`g3cli` runs operations on files and prints JSON; `g3cli mcp` serves them as an MCP server.
+Every command is listed in [tools/g3cli/README.md](../tools/g3cli/README.md).
 
 ---
 
