@@ -28,7 +28,7 @@ static class Program
         "none", "utm", "tiny"
     };
 
-    static readonly string[] Shares = { "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "GridLostLength", "GridFilledLength", "GridLostDepth", "GridFilledDepth", "GridPlacesBefore", "GridPlacesAfter" };
+    static readonly string[] Shares = { "LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "LostSolidDepth", "GridLostLength", "GridFilledLength", "GridLostDepth", "GridFilledDepth", "GridPlacesBefore", "GridPlacesAfter" };
 
     static int Main(string[] args)
     {

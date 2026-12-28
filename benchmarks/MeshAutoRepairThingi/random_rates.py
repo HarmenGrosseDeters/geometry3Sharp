@@ -31,7 +31,7 @@ BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingfac
 SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "GridLostLength", "GridFilledLength", "GridLostDepth", "GridFilledDepth", "GridPlacesBefore", "GridPlacesAfter", "GridSecondReason")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
-OLD_SHA = "1d7e1727a2d2d176f798af416109b5c56119f6a8"
+OLD_SHA = "dacf21d333ee7950ef6f3638cfdaa9462ffcec13"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 400.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
@@ -103,6 +103,10 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
         if first < 0 or count < 1 or first + count > len(rows):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
+    # (run branch: the 400 web files of run 52273564884)
+    if source == "web" and first == 1994:
+        with open(os.path.join(ra.BENCH_DIR, "web_400.txt")) as f:
+            rows = [{"idx": i, "source": source, "id": u, "path": p} for i, (u, p) in enumerate(l.split() for l in f)][:count]
     rows = rows[shard::shards]
     with open(out, "w") as w:
         for r in rows:

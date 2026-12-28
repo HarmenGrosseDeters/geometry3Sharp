@@ -20,8 +20,13 @@ namespace gs
         public double GridLostLength { get; private set; } = double.NaN;
         /// <summary> as GridLostLength, for surface that the grid step filled, where the input has free space of at least a quarter of a cell. Sets Losses.NarrowSpace </summary>
         public double GridFilledLength { get; private set; } = double.NaN;
+        /// <summary>
+        /// MarkLostSurface: as GridLostLength, of any result but a wrap, against the file as given: a step before the grid step can lose a piece too, eg a hole fill that runs through a corner. Where the file is open only surface
+        /// that clearly bounds a solid counts (winding numbers above 3/4 and below 1/4 beside it). A piece that is 1 / SolidifyResolution of the diagonal long or deep sets Losses.OuterSurface. NaN if not measured
+        /// </summary>
+        public double LostSolidLength { get; private set; } = double.NaN;
         /// <summary> (tests, benchmarks) the largest distance of such a place from the result, as a share of the diagonal of the input </summary>
-        internal double GridLostDepth = double.NaN, GridFilledDepth = double.NaN;
+        internal double GridLostDepth = double.NaN, GridFilledDepth = double.NaN, LostSolidDepth = double.NaN;
         /// <summary> (tests, benchmarks) the places that the last grid step lost before and after its second run (-1: there was none), and why that one was not taken ("" if it was) </summary>
         internal int GridPlacesBefore, GridPlacesAfter = -1;
         internal string GridSecondReason = "";
@@ -151,6 +156,22 @@ namespace gs
             return CancelF() == false;
         }
 
+        // the mark for what any step lost
+        void mark_lost_solid(DMesh3 given)
+        {
+            phase_timer.Restart();
+            double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+            var places = new MeshRobustRepairGridPlaces(given, diagonal / SolidifyResolution, 0.75);
+            if (diagonal > 0 && places.Look(Mesh, CancelF)) {
+                double depth, length;
+                if (places.Largest(Mesh, new DMeshAABBTree3(Mesh, true), false, out depth, out length))
+                    ResultLosses |= Losses.OuterSurface;
+                LostSolidLength = length / diagonal;
+                LostSolidDepth = depth / diagonal;
+            }
+            end_phase("lost_solid");
+        }
+
         // the mark for what is still lost, asked of the result as it is now: later steps can have put a part back
         void mark_grid_places(DMesh3 given)
         {
@@ -199,7 +220,7 @@ namespace gs
 
         DMesh3 file;
         DMeshAABBTree3 tree;
-        readonly double cell;
+        readonly double cell, sure;
         internal double Cell { get { return cell; } }
         // of each triangle with a sample far from a result, what the file is beside each of its samples (0: not asked): the second result asks much the same ones, and a file of loose triangles answers slowly
         sbyte[][] beside;
@@ -207,9 +228,11 @@ namespace gs
         HashSet<int> goneShells;
         const sbyte noBound = 1, solidBehind = 2, solidBefore = 3;
 
-        public MeshRobustRepairGridPlaces(DMesh3 file, double cell)
+        /// <summary> sure: surface bounds a solid if the winding number is above it on one side and not above 1 - sure on the other </summary>
+        public MeshRobustRepairGridPlaces(DMesh3 file, double cell, double sure = 0.5)
         {
             this.file = file;
+            this.sure = sure;
             this.cell = cell;
             tree = new DMeshAABBTree3(file, true);
             tree.FastWindingNumber(Vector3d.Zero);      // (its caches, before the parallel queries)
@@ -221,6 +244,7 @@ namespace gs
         {
             file = of.file;
             cell = of.cell;
+            sure = of.sure;
             tree = of.tree;
             beside = of.beside;
             goneShells = of.goneShells;
@@ -367,8 +391,8 @@ namespace gs
             sbyte[] known = beside[t] ?? (beside[t] = new sbyte[at]);
             Func<Sample, sbyte> ask = s => {
                 if (known[s.At] == 0) {
-                    bool behind = solid(tree, s.X - step * normal);
-                    known[s.At] = behind == solid(tree, s.X + step * normal) ? noBound : behind ? solidBehind : solidBefore;
+                    double behind = tree.FastWindingFor(s.X - step * normal, sure, 1 - sure), before = tree.FastWindingFor(s.X + step * normal, sure, 1 - sure);
+                    known[s.At] = behind > sure && !(before > 1 - sure) ? solidBehind : before > sure && !(behind > 1 - sure) ? solidBefore : noBound;
                 }
                 return known[s.At];
             };
