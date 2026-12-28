@@ -114,7 +114,7 @@ namespace gs
                     if (finer.Status == MeshTetrahedralization.TetStatus.Success || finer.Status == MeshTetrahedralization.TetStatus.Cancelled) t = finer;       // (else the first one, with the reason why it was refused)
                 }
                 Status = t.Status; Error = t.Error; Result = t.Result; Fidelity = t.Fidelity; Quality = t.Quality; UsedTolerance = t.Result == null ? 0 : t.Tolerance; Counts = t.Counts; Counts["tries"] = tries; Counts["work"] = done;
-                if (Result != null && Counts.TryGetValue("small_parts", out long parts)) SmallPartsKept = parts == Counts["small_parts_input"] && Counts["small_hollows"] == Counts["small_hollows_input"];
+                if (Counts.TryGetValue("small_parts", out long parts)) SmallPartsKept = parts == Counts["small_parts_input"] && Counts["small_hollows"] == Counts["small_hollows_input"];
                 return Status == MeshTetrahedralization.TetStatus.Success;
             }
             finally { M = null; input = S = Plain = null; work = null; counts = null; shared = null; solid = null; }

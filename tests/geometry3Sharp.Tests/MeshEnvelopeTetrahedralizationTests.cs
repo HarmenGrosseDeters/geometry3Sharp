@@ -263,6 +263,19 @@ namespace geometry3Sharp.Tests
             t.CancelF = () => true; Assert.False(t.Compute()); Assert.Null(t.SmallPartsKept);
         }
 
+        // (a ball right at 1 % of the diagonal: the result's is a little smaller for some of the sizes, so it counts as small there only. Another mesher may need other sizes)
+        [Theory, InlineData(false, 8, new[] { 0.0515, 0.0521, 0.0525 }), InlineData(true, 6, new[] { 0.0532, 0.054, 0.0548 })]
+        public void AnAddedSmallPart_IsReported(bool hollow, int edge, double[] radii)
+        {
+            int added = 0;
+            foreach (double r in radii) {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = edge }.Generate().MakeDMesh(); MeshTransforms.Translate(ball, hollow ? new Vector3d(5, 5, 5) : new Vector3d(10.5, 5, 5));
+                MeshEnvelopeTetrahedralization t = Tets(And(Box(0, 0, 0, 10, 10, 10), hollow ? Turned(ball) : ball)); Assert.Equal((TetStatus.Success, null), (t.Status, t.Error));
+                long more = hollow ? t.Counts["small_hollows"] - t.Counts["small_hollows_input"] : t.Counts["small_parts"] - t.Counts["small_parts_input"]; Assert.Equal(more == 0, t.SmallPartsKept); if (more > 0) added++;
+            }
+            Assert.NotEqual(0, added);
+        }
+
         // two boxes nearer than 0.01 % of the diagonal may become one part, so one part fewer is right there: that must not hide a plate above the limit that is gone
         [Fact]
         public void ALostPart_IsRefused_BesideTwoThatNearlyTouch()
