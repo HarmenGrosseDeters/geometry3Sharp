@@ -23,7 +23,7 @@ namespace g3
 
         // written by the classification where it asks: per closed input, whether a negative winding number of it decides about a piece; the input triangles of those pieces and the
         // pieces' centroids; and the region where the result is another one with the absolute values, as the signed volumes where it would be added (2 m) and taken away (2 m + 1), and
-        // the area of its boundary
+        // the area of its boundary and the sum of the squares of the longest edges of its triangles
         sealed class InsideOutEffect
         {
             public bool[] OfInput;
@@ -32,7 +32,7 @@ namespace g3
             public HashSet<long> Together = new HashSet<long>(EdgeKeyComparer.Instance);
             public bool[] Source;
             public List<Vector3d>[] Places;
-            public double[] Volume, Area;
+            public double[] Volume, Area, Reach;
             public Vector3d Origin;
             public double Scale;
             // (of the refusal: what is thin; of the input asked last, inside_out_parts, the thin inside-out parts and their volume)
@@ -50,36 +50,42 @@ namespace g3
             AxisAlignedBox3d box = input_bounds(first);
             double size = box.Diagonal.Length;
             return new InsideOutEffect {
-                OfInput = new bool[inputs], Source = new bool[arr.Triangles.Count], Places = new List<Vector3d>[inputs], Volume = new double[2 * inputs], Area = new double[inputs],
+                OfInput = new bool[inputs], Source = new bool[arr.Triangles.Count], Places = new List<Vector3d>[inputs], Volume = new double[2 * inputs], Area = new double[inputs], Reach = new double[inputs],
                 Origin = box.Center, Scale = size > 0 && finite(size) ? ldexp_exact(1.0, -ilogb_pos(size)) : 1
             };
         }
 
-        // a piece on the boundary of the region where the result changes: by front and back (-1, 0, 1: outside instead of inside, the same, inside instead of outside), for the inputs in negative
-        void add_inside_out_effect(ExactMeshArrangement.OutputTriangle t, List<int> stack, int front, int back, List<int> negative, bool[] alone)
+        // a piece on the boundary of the region where the result changes: by front and back of it per input in negative (-1, 0, 1: outside instead of inside, the same, inside instead of
+        // outside; 0 where the number of that input is not negative on that side, so that the region of each input is closed)
+        void add_inside_out_effect(ExactMeshArrangement.OutputTriangle t, List<int> stack, int[] front, int[] back, List<int> negative, bool[] alone)
         {
             InsideOutEffect e = insideOutEffect ?? (insideOutEffect = new_inside_out_effect(arr.Meshes.Count));
             Vector3d a = (arr.PointToVector(t.A) - e.Origin) * e.Scale, b = (arr.PointToVector(t.B) - e.Origin) * e.Scale, c = (arr.PointToVector(t.C) - e.Origin) * e.Scale;
             // (by the edges: with the three corners the rounding would not get smaller with the triangle, and a region of the size of a last digit would seem thick)
             Vector3d normal = (b - a).Cross(c - a);
-            double volume = a.Dot(normal) / 6, area = normal.Length / 2;
+            double volume = a.Dot(normal) / 6, area = normal.Length / 2, reach = MathUtil.MaxExact((b - a).LengthSquared, MathUtil.MaxExact((c - a).LengthSquared, (c - b).LengthSquared));
             e.Alone = alone;
             foreach (int m in negative) {
+                if (front[m] == 0 && back[m] == 0)
+                    continue;
                 e.OfInput[m] = true;
                 foreach (int k in negative)
-                    if (k != m)
+                    if (k != m && ((front[m] != 0 && front[k] != 0) || (back[m] != 0 && back[k] != 0)))
                         e.Together.Add((long)m * e.OfInput.Length + k);
-                e.Volume[2 * m] += volume * ((back > 0 ? 1 : 0) - (front > 0 ? 1 : 0));
-                e.Volume[2 * m + 1] += volume * ((back < 0 ? 1 : 0) - (front < 0 ? 1 : 0));
-                e.Area[m] += area;
+                if (front[m] != back[m]) {
+                    e.Volume[2 * m] += volume * ((back[m] > 0 ? 1 : 0) - (front[m] > 0 ? 1 : 0));
+                    e.Volume[2 * m + 1] += volume * ((back[m] < 0 ? 1 : 0) - (front[m] < 0 ? 1 : 0));
+                    e.Area[m] += area;
+                    e.Reach[m] += reach;
+                }
                 (e.Places[m] ?? (e.Places[m] = new List<Vector3d>())).Add((a + b + c) / 3);
+                if (t.Mesh == m)
+                    e.Source[t.Source] = true;
+                if (stack != null)
+                    foreach (int ti in stack)
+                        if (arr.Triangles[ti].Mesh == m)
+                            e.Source[ti] = true;
             }
-            if (negative.Contains(t.Mesh))
-                e.Source[t.Source] = true;
-            if (stack != null)
-                foreach (int ti in stack)
-                    if (negative.Contains(arr.Triangles[ti].Mesh))
-                        e.Source[ti] = true;
         }
 
         // the refusal: the closed inputs with an inside-out part that changes the result, or null
@@ -107,8 +113,9 @@ namespace g3
                 // (a region thinner than the rounding may move the surface, and small beside the solids of the input, is no loss to speak of: a residue of an earlier operation, or
                 // two faces that touch but for the last digits)
                 double changed = Math.Abs(e.Volume[2 * m]) + Math.Abs(e.Volume[2 * m + 1]);
-                // (thinner than the coordinates resolve: which way round such a part is, is rounding)
-                if (2 * changed <= resolution * e.Area[m])
+                // (thinner than the coordinates resolve: which way round such a part is, is rounding. The rounding of the volume of a needle grows with
+                // the square of its length, not with its area: two edges that touch but for the last digits)
+                if (2 * changed <= resolution * (e.Area[m] + e.Reach[m]))
                     continue;
                 double solid;
                 int parts = inside_out_parts(prepared[m].Input, m, out solid);

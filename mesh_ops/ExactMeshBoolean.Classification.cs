@@ -308,7 +308,7 @@ namespace g3
             bool askInsideOut = RefuseInsideOutInputs && WindingPredicate is null && TriangleWeights == null;
             insideOutEffect = null;
             var negative = new List<int>();
-            int[] given = new int[nm];
+            int[] given = new int[nm], changeFront = new int[nm], changeBack = new int[nm];
             Func<bool> insideTurned = () => {
                 foreach (int m in negative) {
                     given[m] = winding[m];
@@ -350,7 +350,8 @@ namespace g3
                             negative.Add(m);
                     }
                 bool inFront = inside(winding, touched);
-                bool frontTurned = negative.Count > 0 ? insideTurned() : inFront;
+                int negativeInFront = negative.Count;
+                bool frontTurned = negativeInFront > 0 ? insideTurned() : inFront;
                 if (frontTurned != inFront)
                     noteAlone(inFront);
                 foreach (int m in openInputs) {
@@ -397,8 +398,15 @@ namespace g3
                     bool backTurned = insideTurned();
                     if (backTurned != inBack)
                         noteAlone(inBack);
-                    if (frontTurned != inFront || backTurned != inBack)
-                        add_inside_out_effect(ot, stack[i], (frontTurned ? 1 : 0) - (inFront ? 1 : 0), (backTurned ? 1 : 0) - (inBack ? 1 : 0), negative, alone);
+                    if (frontTurned != inFront || backTurned != inBack) {
+                        // (per input and side: what changes there where the number of that input is negative)
+                        int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
+                        for (int k = 0; k < negative.Count; ++k) {
+                            changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
+                            changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                        }
+                        add_inside_out_effect(ot, stack[i], changeFront, changeBack, negative, alone);
+                    }
                     negative.Clear();
                 }
                 foreach (int m in openInputs) {
