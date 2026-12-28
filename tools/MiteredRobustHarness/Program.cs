@@ -29,6 +29,10 @@ namespace MiteredRobustHarness
                 string sliceDir = Opt(args, "--slice-dir");
                 return GeneratedShapeSearch.Run(args[1], sliceDir);
             }
+            if (args[0] == "--generated-search-v2" && args.Length >= 2) {
+                string sliceDir = Opt(args, "--slice-dir");
+                return GeneratedShapeSearchV2.Run(args[1], sliceDir);
+            }
             if (args[0] == "--slice-case" && args.Length >= 5) {
                 double ml = args.Length >= 6 ? double.Parse(args[5], ci) : 4.0;
                 return RunSliceCase(args[1], args[2], double.Parse(args[3], ci), args[4], ml);
