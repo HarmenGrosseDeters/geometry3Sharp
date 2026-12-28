@@ -289,10 +289,10 @@ namespace gs
 
         /// <summary>
         /// Report, changes neither the result nor the return value: Apply() also checks whether the result crosses itself (exactly, as <see cref="MeshRepairMetrics.HasSelfIntersections"/>)
-        /// and says it in <see cref="ResultSelfIntersects"/>. The repair removes no crossings, and Apply() returns true for a mesh that has some. Default false: it takes mostly
+        /// and says it in <see cref="ResultSelfIntersects"/>. The repair removes no crossings, and Apply() returns true for a mesh that has some. Default true: it takes mostly
         /// 5 to 20 % of the repair's time
         /// </summary>
-        public bool CheckSelfIntersections = false;
+        public bool CheckSelfIntersections = true;
         /// <summary> output (CheckSelfIntersections): true if the result crosses itself. null: not checked, because the last Apply() did not finish or a corner of the result is not finite, or not asked for </summary>
         public bool? ResultSelfIntersects { get; private set; }
 
