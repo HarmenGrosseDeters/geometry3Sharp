@@ -235,7 +235,7 @@ namespace gs
                 return count_shells(solid, size);
             }
             // the four solids have nothing to do with each other: on several cores side by side
-            var beside = new List<SideWork<Shells?>>(); bool several = !gParallel.SerialOnThisThread && Environment.ProcessorCount > 1;
+            var beside = new List<SideWork<Shells?>>(); bool several = !gParallel.SerialOnThisThread && Environment.ProcessorCount > 1 && few_enough_beside(closed.TriangleCount);
             try {
                 if (several) foreach (double by in ways) beside.Add(new SideWork<Shells?>(stop => of(by, stop, out _)));
                 for (int i = 0; i < ways.Length; ++i) {
@@ -249,6 +249,8 @@ namespace gs
             }
             finally { foreach (var w in beside) w.Stop(); }
         }
+        // four solids at once need about 2.5 times the memory of one: 2.3 GB instead of 0.9 GB for 400,000 triangles. Larger inputs than this take one after the other
+        internal static bool few_enough_beside(int triangles) { return triangles <= 100000; }
         static DMesh3 welded(DMesh3 input)
         {
             if (input.IsClosed()) return input;
