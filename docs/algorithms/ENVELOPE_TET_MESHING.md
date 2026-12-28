@@ -1,6 +1,6 @@
 # How `MeshEnvelopeTetrahedralization` works
 
-A short paper on tetrahedra directly inside a closed surface, without an alpha wrap. **Experimental.** Usage is in [the guide](../guides/meshing-2d-and-tet.md#tets-inside-a-closed-surface-without-a-wrap-meshenvelopetetrahedralization). The code is `mesh_ops/MeshEnvelopeTetrahedralization*.cs` and `mesh_ops/Envelope*.cs`. The default mesher is in [TET_MESHING.md](TET_MESHING.md).
+A short paper on tetrahedra directly inside a closed surface, without an alpha wrap. Usable for closed inputs with the limits measured below. Usage is in [the guide](../guides/meshing-2d-and-tet.md#tets-inside-a-closed-surface-without-a-wrap-meshenvelopetetrahedralization). The code is `mesh_ops/MeshEnvelopeTetrahedralization*.cs` and `mesh_ops/Envelope*.cs`. The default mesher is in [TET_MESHING.md](TET_MESHING.md).
 
 ## The problem
 

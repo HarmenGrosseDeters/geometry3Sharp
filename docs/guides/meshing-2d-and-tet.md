@@ -200,7 +200,7 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 
 ### Tets inside a closed surface without a wrap (`MeshEnvelopeTetrahedralization`)
 
-**Experimental.** A class of its own that fills a closed surface directly. The border of the tets stays within `Tolerance` (default `0.001`, 0.1 % of the bounding box diagonal) of the input. Example: [EnvelopeTetExample.cs](../examples/EnvelopeTetExample.cs). How it works: [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md)
+**Usable with stated limits, closed inputs only.** A class of its own that fills a closed surface directly. The border of the tets stays within `Tolerance` (default `0.001`, 0.1 % of the bounding box diagonal) of the input. Example: [EnvelopeTetExample.cs](../examples/EnvelopeTetExample.cs). How it works: [ENVELOPE_TET_MESHING.md](../algorithms/ENVELOPE_TET_MESHING.md)
 
 | You want | Use |
 |---|---|
