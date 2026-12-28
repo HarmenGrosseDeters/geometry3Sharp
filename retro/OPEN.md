@@ -41,6 +41,10 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1228-5 | README alpha wrap row: not re-run since two default changes; rerun the 800 or say so | rating thread | 2026-12-28 | solved 2026-12-28: 100 fresh Thingi10K files, no fault on them (#3494 comment 8147206059); README wording open |
 | R1228-6 | README reading row (after #4439) and release list rows without a run (convex decomposition) or out of date (MeshOffset) | rating thread | 2026-12-28 | open |
 | R1228-7 | performance phase (12-24): no retro tracked it; plan against result every Monday, first 2027-01-04 | retro; "Plan the performance phase again" | 2026-12-28 | open |
-| R1214-1 | capped cylinders at n = 64000 end in OpenInput after the grid snap; only a sentence in a #2230 comment, no own issue | no owner | 2026-12-14 | open |
-| R1215-1 | tools/merge_train.py retired but still in the tree | no owner | 2026-12-15 | open |
-| R1216-1 | #2602 closed on an attribution from 2 of 54 models | no owner | 2026-12-16 | open |
+| R1214-1 | capped cylinders at n = 64000 end in OpenInput after the grid snap; only a sentence in a #2230 comment, no own issue | "Make solid booleans completely robust" | 2026-12-14 | open |
+| R1215-1 | tools/merge_train.py retired but still in the tree | no owner | 2026-12-15 | rejected 2026-12-28 (merge trains are back since 12-22; the script is named in CLAUDE.md and AGENT_WORKFLOW.md and imported by tools/test_master_batch.py) |
+| R1216-1 | #2602 closed on an attribution from 2 of 54 models | "Fix slow and leftover mesh repair cases" | 2026-12-16 | open |
+| R1228-8 | settle: peak memory with the larger geodesic window budget (#2820) never checked; one a day, from 12-29 | retro | 2026-12-28 | open |
+| R1228-9 | settle: tail time (p90, max) of the ARAP default of #2881 never stated; one a day, from 12-29 | retro | 2026-12-28 | open |
+| R1228-10 | settle: refusal time under the boolean pair budget of #2923 (claimed 4x longer) never measured on the corpus; one a day, from 12-29 | retro | 2026-12-28 | open |
+| R1228-11 | settle: surviving mutant M8 (skip of a self-intersection check) in #2992; one a day, from 12-29 | retro | 2026-12-28 | open |
