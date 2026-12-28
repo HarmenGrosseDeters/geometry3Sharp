@@ -700,6 +700,29 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // on a sheared wall the box of a triangle spans many rows of its neighbours: the pairs given to the exact test grew with the square of the rows
+        // (11 million at 300 rows, 14 s). Those that are apart are left out, so their number grows with the triangles (#4463)
+        [Fact]
+        public void TallShearedWall_ExactTests_GrowWithTheTriangles()
+        {
+            var m = new DMesh3();
+            for (int row = 0; row < 3; ++row)
+                foreach (Vector2d p in Circle(64))
+                    m.AppendVertex(new Vector3d(p.x, 1 + (p.x + 1) * 50 + row * 10, p.y));
+            for (int row = 0; row < 2; ++row)
+                for (int i = 0; i < 64; ++i) {
+                    int a = row * 64 + i, b = row * 64 + (i + 1) % 64;
+                    m.AppendTriangle(a, a + 64, b);
+                    m.AppendTriangle(b, a + 64, b + 64);
+                }
+            var loop = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0));
+            var close = new MeshLoopClosure(m, loop) { FlatClosePlane = new Frame3f(Vector3f.Zero, Vector3f.AxisY, 1) };
+            Assert.True(close.CloseStraight(150));
+            Assert.Single(new MeshBoundaryLoops(m).Loops);     // (the other end of the tube)
+            Assert.True(m.TriangleCount > 19000, $"triangles {m.TriangleCount}");
+            Assert.True(close.ExactPairTests < 20 * m.TriangleCount, $"{close.ExactPairTests} exact tests for {m.TriangleCount} triangles");
+        }
+
         // rows of a wall column that is shorter than the rounding of its coordinates collapse: the one-row result is kept
         [Fact]
         public void LargeWall_CollapsedRows_OneRow()

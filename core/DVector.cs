@@ -2,43 +2,316 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace g3
 {
-
-    //
-    // [RMS] AAAAHHHH usage of Blocks vs iCurBlock is not consistent!!
-    //   - Should be supporting Capacity vs Size...
-    //   - this[] operator does not check bounds, so it can write to any valid Block
-    //   - some fns discard Blocks beyond iCurBlock
-    //   - wtf...
+    /// <summary>
+    /// Dynamic vector backed by a single contiguous array that grows geometrically by 1.5x when
+    /// capacity is exceeded, with exact-capacity internal helpers for copies, resizes, and readers.
+    /// Note that on .NET Framework 4.8 without <c>&lt;gcAllowVeryLargeObjects enabled="true"/&gt;</c>
+    /// (and on 32-bit runtimes), any single managed array is capped at 2 GB.
+    /// </summary>
     public class DVector<T> : IEnumerable<T>
     {
-        List<T[]> Blocks;
-        int iCurBlock;
-        int iCurBlockUsed;
-        
-        // [RMS] nBlockSize must be a power-of-two, so we can use bit-shifts in operator[]
-        int nBlockSize = 2048;   // (1 << 11)
-        const int nShiftBits = 11;
-        const int nBlockIndexBitmask = 2047;   // low 11 bits
+        const int CompatBlockSize = 2048;
+        internal const int InitialGrowCapacity = 64;
+        // Standard CLR single-dimensional array element limit (Array.MaxLength on .NET 6+).
+        internal const int MaxArrayLength = 0x7FEFFFFF;
+        // Conservative byte payload ceiling for a single 1D array under the 2 GB CLR object limit
+        // (32-bit runtimes, and .NET Framework 4.8 when gcAllowVeryLargeObjects is not enabled).
+        internal const long MaxTwoGbArrayPayloadBytes = 0x7FFFFFC7L - 32L;
 
-        public DVector() {
-            iCurBlock = 0;
-            iCurBlockUsed = 0;
-            Blocks = new List<T[]>();
-            Blocks.Add(new T[nBlockSize]);
+        internal static readonly int ElementSizeBytes = ComputeElementSizeBytes();
+        internal static readonly bool IsNetFrameworkRuntime = DetectNetFramework();
+        internal static readonly bool HasHardTwoGbLimit = IntPtr.Size == 4;
+
+        T[] Data;
+        int nCount;
+
+        static int ComputeElementSizeBytes()
+        {
+#if NET5_0_OR_GREATER
+            return Math.Max(1, Unsafe.SizeOf<T>());
+#else
+            return ComputeManagedSize(typeof(T));
+#endif
+        }
+
+#if !NET5_0_OR_GREATER
+        /// <summary>
+        /// Pure managed-size computation used on netstandard2.0 / .NET Framework 4.8 where
+        /// <c>Unsafe.SizeOf&lt;T&gt;()</c> is unavailable. Handles reference types, enums, primitives,
+        /// generic structs, auto/sequential/explicit layouts, and <c>bool</c>-containing structs
+        /// without Reflection.Emit or Marshal.SizeOf failures.
+        /// </summary>
+        internal static int ComputeManagedSize(Type type)
+        {
+            ComputeManagedLayout(type, out int size, out _);
+            return Math.Max(1, size);
+        }
+
+        static void ComputeManagedLayout(Type type, out int size, out int alignment)
+        {
+            int ptrSize = IntPtr.Size;
+            if (!type.IsValueType) {
+                size = ptrSize;
+                alignment = ptrSize;
+                return;
+            }
+            if (type.IsEnum)
+                type = Enum.GetUnderlyingType(type);
+
+            if (type == typeof(bool) || type == typeof(byte) || type == typeof(sbyte)) {
+                size = 1; alignment = 1; return;
+            }
+            if (type == typeof(char) || type == typeof(short) || type == typeof(ushort)) {
+                size = 2; alignment = 2; return;
+            }
+            if (type == typeof(int) || type == typeof(uint) || type == typeof(float)) {
+                size = 4; alignment = 4; return;
+            }
+            if (type == typeof(long) || type == typeof(ulong) || type == typeof(double)) {
+                size = 8; alignment = Math.Min(8, ptrSize); return;
+            }
+            if (type == typeof(decimal)) {
+                size = 16; alignment = Math.Min(8, ptrSize); return;
+            }
+            if (type == typeof(IntPtr) || type == typeof(UIntPtr)) {
+                size = ptrSize; alignment = ptrSize; return;
+            }
+
+            var layout = type.StructLayoutAttribute;
+            int pack = (layout != null && layout.Pack > 0) ? layout.Pack : 0;
+            var fields = type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            if (fields.Length == 0) {
+                int explicitSize = (layout != null && layout.Size > 0) ? layout.Size : 1;
+                size = explicitSize;
+                alignment = 1;
+                return;
+            }
+
+            if (layout != null && layout.Value == LayoutKind.Explicit) {
+                int maxEnd = 0;
+                int structAlign = 1;
+                for (int i = 0; i < fields.Length; ++i) {
+                    ComputeManagedLayout(fields[i].FieldType, out int fSize, out int fAlign);
+                    if (pack > 0 && fAlign > pack)
+                        fAlign = pack;
+                    if (fAlign > structAlign)
+                        structAlign = fAlign;
+                    int fOffset = 0;
+                    var offsetAttrs = fields[i].GetCustomAttributes(typeof(FieldOffsetAttribute), false);
+                    if (offsetAttrs != null && offsetAttrs.Length > 0)
+                        fOffset = ((FieldOffsetAttribute)offsetAttrs[0]).Value;
+                    int end = fOffset + fSize;
+                    if (end > maxEnd)
+                        maxEnd = end;
+                }
+                int aligned = AlignUp(Math.Max(maxEnd, layout.Size), structAlign);
+                size = Math.Max(1, aligned);
+                alignment = structAlign;
+                return;
+            }
+
+            int[] fSizes = new int[fields.Length];
+            int[] fAligns = new int[fields.Length];
+            int[] order = new int[fields.Length];
+            int maxAlign = 1;
+            for (int i = 0; i < fields.Length; ++i) {
+                ComputeManagedLayout(fields[i].FieldType, out int fSize, out int fAlign);
+                if (pack > 0 && fAlign > pack)
+                    fAlign = pack;
+                fSizes[i] = fSize;
+                fAligns[i] = fAlign;
+                order[i] = i;
+                if (fAlign > maxAlign)
+                    maxAlign = fAlign;
+            }
+
+            // CLR Auto layout packs larger-alignment fields first.
+            if (layout == null || layout.Value == LayoutKind.Auto) {
+                Array.Sort(order, (a, b) => {
+                    int cmp = fAligns[b].CompareTo(fAligns[a]);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+            }
+
+            int offset = 0;
+            for (int k = 0; k < order.Length; ++k) {
+                int idx = order[k];
+                offset = AlignUp(offset, fAligns[idx]);
+                offset += fSizes[idx];
+            }
+            int total = AlignUp(offset, maxAlign);
+            if (layout != null && layout.Size > total)
+                total = layout.Size;
+            size = Math.Max(1, total);
+            alignment = maxAlign;
+        }
+
+        static int AlignUp(int value, int align)
+        {
+            if (align <= 1)
+                return value;
+            int rem = value % align;
+            return rem == 0 ? value : value + (align - rem);
+        }
+#endif
+
+        static bool DetectNetFramework()
+        {
+            try {
+                string desc = RuntimeInformation.FrameworkDescription;
+                if (!string.IsNullOrEmpty(desc) && desc.StartsWith(".NET Framework", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            } catch {
+                // fall back to core library check below
+            }
+            return string.Equals(typeof(object).Assembly.GetName().Name, "mscorlib", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Maximum element count for a single contiguous array of elements of size <paramref name="elementSizeBytes"/>.
+        /// Pure calculation so callers and tests can check both 64-bit .NET and 2 GB-limited (.NET Framework 4.8 / 32-bit) limits without allocating.
+        /// </summary>
+        internal static int MaxElementsFor(int elementSizeBytes, bool twoGbObjectLimit)
+        {
+            if (!twoGbObjectLimit)
+                return MaxArrayLength;
+            int stride = Math.Max(1, elementSizeBytes);
+            long byBytes = MaxTwoGbArrayPayloadBytes / stride;
+            return byBytes >= MaxArrayLength ? MaxArrayLength : (int)byBytes;
+        }
+
+        internal static string FormatLimitExceededMessage(string typeName, long requestedElements, int elementSizeBytes, bool twoGbObjectLimit)
+        {
+            int maxElements = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
+            long requestedBytes = requestedElements > 0 && elementSizeBytes > 0 && requestedElements <= long.MaxValue / elementSizeBytes
+                ? requestedElements * elementSizeBytes
+                : long.MaxValue;
+            if (twoGbObjectLimit) {
+                return string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "DVector<{0}> cannot allocate {1} elements (~{2} bytes): exceeds the 2 GB single-array limit ({3} elements of {4} bytes). On 64-bit .NET Framework 4.8, enable <gcAllowVeryLargeObjects enabled=\"true\"/> in App.config, or use 64-bit .NET.",
+                    typeName, requestedElements, requestedBytes, maxElements, elementSizeBytes);
+            }
+            return string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "DVector<{0}> cannot allocate {1} elements: exceeds the CLR single-array limit of {2} elements.",
+                typeName, requestedElements, maxElements);
+        }
+
+        internal static string FormatByteLimitExceededMessage(string typeName, long requestedBytes, bool twoGbObjectLimit)
+        {
+            int maxBytes = MaxElementsFor(1, twoGbObjectLimit);
+            if (twoGbObjectLimit) {
+                return string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "DVector<{0}>.GetBytes() cannot allocate {1} bytes: exceeds the 2 GB single-array byte limit ({2} bytes). On 64-bit .NET Framework 4.8, enable <gcAllowVeryLargeObjects enabled=\"true\"/> in App.config, or use 64-bit .NET.",
+                    typeName, requestedBytes, maxBytes);
+            }
+            return string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "DVector<{0}>.GetBytes() cannot allocate {1} bytes: exceeds the CLR single-array byte limit ({2} bytes).",
+                typeName, requestedBytes, maxBytes);
+        }
+
+        internal static int ValidateExactCapacity(long requestedCapacity, int elementSizeBytes, bool twoGbObjectLimit)
+        {
+            if (requestedCapacity < 0)
+                throw new ArgumentOutOfRangeException(nameof(requestedCapacity), "DVector capacity cannot be negative.");
+            int hardMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
+            if (requestedCapacity > hardMax)
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, requestedCapacity, elementSizeBytes, twoGbObjectLimit));
+            return (int)requestedCapacity;
+        }
+
+        /// <summary>
+        /// Computes the next backing array capacity under 1.5x geometric growth.
+        /// When <paramref name="clampGeometricAtTwoGb"/> is true (e.g. .NET Framework 4.8 where gcAllowVeryLargeObjects may be off),
+        /// geometric overshoot is clamped to the 2 GB element ceiling if <paramref name="minCapacity"/> itself fits within 2 GB.
+        /// </summary>
+        internal static int ComputeNextCapacity(int currentCapacity, long minCapacity, int elementSizeBytes, bool twoGbObjectLimit, bool clampGeometricAtTwoGb = false)
+        {
+            if (minCapacity < 0)
+                throw new ArgumentOutOfRangeException(nameof(minCapacity), "DVector capacity cannot be negative.");
+            int hardMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
+            if (minCapacity > hardMax)
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, minCapacity, elementSizeBytes, twoGbObjectLimit));
+
+            long nextLong = currentCapacity < InitialGrowCapacity
+                ? InitialGrowCapacity
+                : (long)currentCapacity + (currentCapacity >> 1);
+            if (nextLong < minCapacity)
+                nextLong = minCapacity;
+
+            if (clampGeometricAtTwoGb && !twoGbObjectLimit) {
+                int twoGbMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit: true);
+                if (minCapacity <= twoGbMax && nextLong > twoGbMax)
+                    nextLong = twoGbMax;
+            }
+
+            if (nextLong > hardMax)
+                nextLong = hardMax;
+            return (int)nextLong;
+        }
+
+        static T[] AllocArrayChecked(int len, bool uninitializedForCopy)
+        {
+            if (len <= 0)
+                return Array.Empty<T>();
+            try {
+#if NET5_0_OR_GREATER
+                if (uninitializedForCopy && !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    return GC.AllocateUninitializedArray<T>(len);
+#endif
+                return new T[len];
+            } catch (OutOfMemoryException ex) when (IsNetFrameworkRuntime && (long)len * ElementSizeBytes > MaxTwoGbArrayPayloadBytes) {
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, len, ElementSizeBytes, twoGbObjectLimit: true), ex);
+            }
+        }
+
+        static void ResizeArrayChecked(ref T[] data, int newLength)
+        {
+            try {
+                Array.Resize(ref data, newLength);
+            } catch (OutOfMemoryException ex) when (IsNetFrameworkRuntime && (long)newLength * ElementSizeBytes > MaxTwoGbArrayPayloadBytes) {
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, newLength, ElementSizeBytes, twoGbObjectLimit: true), ex);
+            }
+        }
+
+        static T[] AllocExactForCopy(int len)
+        {
+            return AllocArrayChecked(len, uninitializedForCopy: true);
+        }
+
+        public DVector()
+        {
+            Data = Array.Empty<T>();
+            nCount = 0;
+        }
+
+        internal DVector(int initialCapacity)
+        {
+            if (initialCapacity <= 0) {
+                Data = Array.Empty<T>();
+            } else {
+                int cap = ValidateExactCapacity(initialCapacity, ElementSizeBytes, HasHardTwoGbLimit);
+                Data = AllocArrayChecked(cap, uninitializedForCopy: false);
+            }
+            nCount = 0;
         }
 
         public DVector(DVector<T> copy)
         {
-            nBlockSize = copy.nBlockSize;
-            iCurBlock = copy.iCurBlock;
-            iCurBlockUsed = copy.iCurBlockUsed;
-            Blocks = new List<T[]>();
-            for ( int i = 0; i < copy.Blocks.Count; ++i ) {
-                Blocks.Add(new T[nBlockSize]);
-                Array.Copy(copy.Blocks[i], Blocks[i], copy.Blocks[i].Length);
+            int len = copy.nCount;
+            nCount = len;
+            if (len == 0) {
+                Data = Array.Empty<T>();
+            } else {
+                Data = AllocExactForCopy(len);
+                Array.Copy(copy.Data, 0, Data, 0, len);
             }
         }
 
@@ -49,334 +322,361 @@ namespace g3
 
         public DVector(IEnumerable<T> init)
         {
-            iCurBlock = 0;
-            iCurBlockUsed = 0;
-            Blocks = new List<T[]>();
-            Blocks.Add(new T[nBlockSize]);
+            if (init is ICollection<T> col) {
+                int len = col.Count;
+                if (len == 0) {
+                    Data = Array.Empty<T>();
+                    nCount = 0;
+                } else {
+                    int cap = ValidateExactCapacity(len, ElementSizeBytes, HasHardTwoGbLimit);
+                    Data = AllocArrayChecked(cap, uninitializedForCopy: false);
+                    col.CopyTo(Data, 0);
+                    nCount = len;
+                }
+                return;
+            }
+            Data = Array.Empty<T>();
+            nCount = 0;
             foreach (T v in init)
                 Add(v);
         }
 
-
-
-        //public int Capacity {
-        //    get { return Blocks.Count * nBlockSize;  }
-        //}
-
         public int Length {
-            get { return iCurBlock * nBlockSize + iCurBlockUsed;  }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return nCount; }
         }
 
+        /// <summary>
+        /// Maximum element count a block returned by <see cref="BlockIterator"/> may hold.
+        /// Returns at least 2048 for compatibility with callers that inspect a default vector's block size,
+        /// and equals <see cref="Length"/> when the vector exceeds 2048 elements because storage is one contiguous array.
+        /// </summary>
         public int BlockCount {
-            get { return nBlockSize; }
+            get { return nCount > CompatBlockSize ? nCount : CompatBlockSize; }
         }
 
         public int size {
-            get { return Length; }
-        }
-                
-        public bool empty 
-        {
-            get { return iCurBlock == 0 && iCurBlockUsed == 0; }
-        }
-        
-        public int MemoryUsageBytes {
-            get { return (Blocks.Count == 0) ? 0 : Blocks.Count * nBlockSize * System.Runtime.InteropServices.Marshal.SizeOf(Blocks[0][0]); }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return nCount; }
         }
 
+        public bool empty {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return nCount == 0; }
+        }
+
+        public int MemoryUsageBytes {
+            get {
+                if (Data.Length == 0)
+                    return 0;
+                long bytes = (long)Data.Length * ElementSizeBytes;
+                return bytes > int.MaxValue ? int.MaxValue : (int)bytes;
+            }
+        }
+
+        internal int Capacity {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return Data.Length; }
+        }
+
+        internal T[] RawBuffer {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return Data; }
+        }
+
+        /// <summary>
+        /// Ensure backing capacity is at least minCapacity using an exact allocation (no geometric overshoot).
+        /// </summary>
+        internal void Reserve(int minCapacity)
+        {
+            if (minCapacity <= Data.Length)
+                return;
+            int cap = ValidateExactCapacity(minCapacity, ElementSizeBytes, HasHardTwoGbLimit);
+            ResizeArrayChecked(ref Data, cap);
+        }
+
+        /// <summary>
+        /// Ensure backing capacity is at least minCapacity using 1.5x geometric growth so repeated appends stay O(N).
+        /// </summary>
+        internal void EnsureCapacity(int minCapacity)
+        {
+            if (minCapacity > Data.Length)
+                grow(minCapacity);
+        }
+
+        /// <summary>
+        /// Adopt an owned exact-length array directly without copying.
+        /// </summary>
+        internal void AdoptExact(T[] exactArray)
+        {
+            if (exactArray == null || exactArray.Length == 0) {
+                Data = Array.Empty<T>();
+                nCount = 0;
+            } else {
+                Data = exactArray;
+                nCount = exactArray.Length;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void grow(long minCapacity)
+        {
+            int next = ComputeNextCapacity(Data.Length, minCapacity, ElementSizeBytes, HasHardTwoGbLimit, clampGeometricAtTwoGb: IsNetFrameworkRuntime);
+            ResizeArrayChecked(ref Data, next);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(T value)
         {
-            if ( iCurBlockUsed == nBlockSize ) {
-                if ( iCurBlock == Blocks.Count-1 )
-                    Blocks.Add(new T[nBlockSize]);
-                iCurBlock++;
-                iCurBlockUsed = 0;
+            int idx = nCount;
+            T[] d = Data;
+            if ((uint)idx < (uint)d.Length) {
+                d[idx] = value;
+                nCount = idx + 1;
+            } else {
+                add_with_grow(value);
             }
-            Blocks[iCurBlock][iCurBlockUsed] = value;
-            iCurBlockUsed++;
         }
 
-        public void Add(T value, int nRepeat) {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void add_with_grow(T value)
+        {
+            int idx = nCount;
+            grow((long)idx + 1);
+            Data[idx] = value;
+            nCount = idx + 1;
+        }
+
+        public void Add(T value, int nRepeat)
+        {
+            if (nRepeat <= 0)
+                return;
+            long need = (long)nCount + nRepeat;
+            if (need > Data.Length)
+                grow(need);
+            T[] d = Data;
+            int idx = nCount;
             for (int i = 0; i < nRepeat; i++)
-                Add(value);
+                d[idx + i] = value;
+            nCount = (int)need;
         }
 
         public void Add(T[] values)
         {
-            // TODO make this more efficient?
-            for (int i = 0; i < values.Length; ++i)
-                Add(values[i]);
+            if (values.Length == 0)
+                return;
+            long need = (long)nCount + values.Length;
+            if (need > Data.Length)
+                grow(need);
+            Array.Copy(values, 0, Data, nCount, values.Length);
+            nCount = (int)need;
         }
 
         public void Add(T[] values, int nRepeat)
         {
-            for (int i = 0; i < nRepeat; i++)
-                for (int j = 0; j < values.Length; ++j)
-                    Add(values[j]);
-        }
-
-
-        public void push_back(T value) {
-            this.Add(value);
-        }
-        public void pop_back() {
-            // resize() can leave an empty current block, then the last element is in the previous block
-            if (iCurBlockUsed == 0 && iCurBlock > 0) {
-                iCurBlock--;
-                iCurBlockUsed = nBlockSize;
-            }
-            if (iCurBlockUsed > 0)
-                iCurBlockUsed--;
-            if (iCurBlockUsed == 0 && iCurBlock > 0)
-            {
-                iCurBlock--;
-                iCurBlockUsed = nBlockSize;
-
-                // remove block ??
+            if (nRepeat <= 0 || values.Length == 0)
+                return;
+            long addLen = (long)values.Length * nRepeat;
+            long need = (long)nCount + addLen;
+            if (need > Data.Length)
+                grow(need);
+            for (int i = 0; i < nRepeat; i++) {
+                Array.Copy(values, 0, Data, nCount, values.Length);
+                nCount += values.Length;
             }
         }
 
-        public void insert(T value, int index) {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void push_back(T value)
+        {
+            Add(value);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void pop_back()
+        {
+            if (nCount > 0) {
+                nCount--;
+                Data[nCount] = default(T);
+            }
+        }
+
+        public void insert(T value, int index)
+        {
             insertAt(value, index);
         }
+
         [MethodImpl(JitHints.Optimize)]
-        public void insertAt(T value, int index) {
-            int s = size;
+        public void insertAt(T value, int index)
+        {
+            int s = nCount;
             if (index == s) {
-                push_back( value );
-            } else if ( index > s ) { 
-                resize( index );
-                push_back(value);
+                Add(value);
+            } else if (index > s) {
+                long need = (long)index + 1;
+                if (need > Data.Length)
+                    grow(need);
+                Data[index] = value;
+                nCount = (int)need;
             } else {
-                this[index] = value;
+                Data[index] = value;
             }
         }
-
 
         [MethodImpl(JitHints.Optimize)]
-        public void resize(int count) {
-            if (Length == count)
+        public void resize(int count)
+        {
+            if (count < 0)
+                throw new ArgumentOutOfRangeException(nameof(count));
+            if (nCount == count)
                 return;
-
-            // figure out how many segments we need
-            int nNumSegs = 1 + (int)count / nBlockSize;
-
-            // figure out how many are currently allocated...
-            int nCurCount = Blocks.Count;
-
-            // erase extra segments memory
-            for (int i = nNumSegs; i < nCurCount; ++i)
-                Blocks[i] = null;
-
-            // resize to right number of segments
-            // (the list of segments at least doubles: insertAt past the end resizes at every new segment, and a list copied each
-            // time makes filling a large vector quadratic)
-            if ( nNumSegs >= Blocks.Count ) {
-                if ( nNumSegs > Blocks.Capacity )
-                    Blocks.Capacity = Math.Max(nNumSegs, 2 * Blocks.Capacity);
-            } else
-                Blocks.RemoveRange(nNumSegs, Blocks.Count - nNumSegs);
-
-            // allocate new segments
-            for (int i = (int)nCurCount; i < nNumSegs; ++i) {
-                Blocks.Add(new T[nBlockSize]);
+            if (count == 0) {
+                Data = Array.Empty<T>();
+                nCount = 0;
+                return;
             }
-
-            // mark last segment
-            iCurBlockUsed = count - (nNumSegs-1)*nBlockSize;
-
-            iCurBlock = nNumSegs-1;            
+            if (count > Data.Length) {
+                if (nCount == 0 && Data.Length == 0) {
+                    int cap = ValidateExactCapacity(count, ElementSizeBytes, HasHardTwoGbLimit);
+                    ResizeArrayChecked(ref Data, cap);
+                } else {
+                    grow(count);
+                }
+            } else if (count < nCount) {
+                if (Data.Length > CompatBlockSize && count <= (Data.Length >> 1)) {
+                    T[] shrunk = AllocExactForCopy(count);
+                    Array.Copy(Data, 0, shrunk, 0, count);
+                    Data = shrunk;
+                } else {
+                    Array.Clear(Data, count, nCount - count);
+                }
+            }
+            nCount = count;
         }
 
-
-        /// <summary> resize(count) that leaves the state that count push_backs leave (a full last block at a multiple of the block size, not an empty block after it) </summary>
+        /// <summary> resize(count) with exact capacity </summary>
         internal void ResizeLikePushBack(int count)
         {
             resize(count);
-            if (count > 0 && count % nBlockSize == 0) {
-                // (resize adds a block for the next element: the pushes would not have added it yet)
-                Blocks.RemoveAt(Blocks.Count - 1);
-                iCurBlock = count / nBlockSize - 1;
-                iCurBlockUsed = nBlockSize;
-            }
         }
 
-        /// <summary> sets the first count elements (the vector has at least that many) to those of src, block by block </summary>
+        /// <summary> sets the first count elements (the vector has at least that many) to those of src </summary>
         internal void SetFirst(T[] src, int count)
         {
-            for (int done = 0, block = 0; done < count; ++block) {
-                int n = Math.Min(nBlockSize, count - done);
-                Array.Copy(src, done, Blocks[block], 0, n);
-                done += n;
-            }
+            if (count > 0)
+                Array.Copy(src, 0, Data, 0, count);
         }
 
-        /// <summary> sets the first count elements (the vector has at least that many) to the pattern repeated from index 0: element i is pattern[i % pattern.Length] </summary>
+        /// <summary> sets the first count elements to the pattern repeated from index 0 </summary>
         internal void SetFirstRepeating(T[] pattern, int count)
         {
-            for (int done = 0, block = 0; done < count; ++block) {
-                int n = Math.Min(nBlockSize, count - done);
-                T[] target = Blocks[block];
-                int j = done % pattern.Length;
-                for (int i = 0; i < n; ++i) {
-                    target[i] = pattern[j];
-                    if (++j == pattern.Length)
-                        j = 0;
-                }
-                done += n;
+            T[] target = Data;
+            int plen = pattern.Length;
+            int j = 0;
+            for (int i = 0; i < count; ++i) {
+                target[i] = pattern[j];
+                if (++j == plen)
+                    j = 0;
             }
         }
 
         public void copy(DVector<T> copyIn)
         {
-            int len = copyIn.Length;
-            int fullBlocks = len >> nShiftBits;
-            int rem = len & nBlockIndexBitmask;
-            int neededBlocks = (len == 0) ? 1 : (rem == 0 ? fullBlocks : fullBlocks + 1);
-
-            if (this.Blocks == null)
-                this.Blocks = new List<T[]>(neededBlocks);
-            if (this.Blocks.Count > neededBlocks)
-                this.Blocks.RemoveRange(neededBlocks, this.Blocks.Count - neededBlocks);
-            else if (this.Blocks.Count < neededBlocks) {
-                if (this.Blocks.Capacity < neededBlocks)
-                    this.Blocks.Capacity = neededBlocks;
-                for (int k = this.Blocks.Count; k < neededBlocks; ++k)
-                    this.Blocks.Add(new T[nBlockSize]);
+            if (ReferenceEquals(this, copyIn))
+                return;
+            int len = copyIn.nCount;
+            if (len == 0) {
+                Data = Array.Empty<T>();
+                nCount = 0;
+                return;
             }
-
-            for (int k = 0; k < fullBlocks; ++k)
-                Array.Copy(copyIn.Blocks[k], this.Blocks[k], nBlockSize);
-            if (rem > 0)
-                Array.Copy(copyIn.Blocks[fullBlocks], this.Blocks[fullBlocks], rem);
-
-            iCurBlock = neededBlocks - 1;
-            iCurBlockUsed = (len == 0) ? 0 : (rem == 0 ? nBlockSize : rem);
+            if (Data == null || Data.Length < len || (Data.Length > CompatBlockSize && (long)Data.Length > (long)len * 2)) {
+                Data = AllocExactForCopy(len);
+            } else if (len < nCount) {
+                Array.Clear(Data, len, nCount - len);
+            }
+            Array.Copy(copyIn.Data, 0, Data, 0, len);
+            nCount = len;
         }
-
-
 
         public T this[int i]
         {
-            // [RMS] bit-shifts here are significantly faster
-            get {
-                //int bi = i / nBlockSize;
-                //return Blocks[bi][i - (bi * nBlockSize)];
-                //int bi = i >> nShiftBits;
-                //return Blocks[bi][i - (bi << nShiftBits)];
-                return Blocks[i >> nShiftBits][i & nBlockIndexBitmask];
-            }
-            set {
-                //int bi = i / nBlockSize;
-                //Blocks[bi][i - (bi * nBlockSize)] = value;
-                //int bi = i >> nShiftBits;
-                //Blocks[bi][i - (bi << nShiftBits)] = value;
-                Blocks[i >> nShiftBits][i & nBlockIndexBitmask] = value;
-            }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return Data[i]; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set { Data[i] = value; }
         }
-
 
         public T back {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            get {
-                return (iCurBlockUsed == 0 && iCurBlock > 0)
-                    ? Blocks[iCurBlock - 1][nBlockSize - 1]
-                    : Blocks[iCurBlock][iCurBlockUsed - 1];
-            }
+            get { return Data[nCount - 1]; }
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            set {
-                if (iCurBlockUsed == 0 && iCurBlock > 0)
-                    Blocks[iCurBlock - 1][nBlockSize - 1] = value;
-                else
-                    Blocks[iCurBlock][iCurBlockUsed - 1] = value;
-            }
+            set { Data[nCount - 1] = value; }
         }
+
         public T front {
-            get { return Blocks[0][0]; }
-            set { Blocks[0][0] = value; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return Data[0]; }
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            set { Data[0] = value; }
         }
 
-        internal T[] RawBlock(int blockIndex) => Blocks[blockIndex];
-
-
-
-        // TODO: 
-        //   - iterate through blocks in above to avoid div/mod for each element
-        //   - provide function that takes lambda?
-
-
-        // [RMS] slowest option, but only one that is completely generic
         public void GetBuffer(T[] data)
         {
-            int nLen = this.Length;
-            for (int k = 0; k < nLen; ++k)
-                data[k] = this[k];
+            if (nCount > 0)
+                Array.Copy(Data, 0, data, 0, nCount);
         }
-        public T[] GetBuffer()      // todo: deprecate this...
+
+        public T[] GetBuffer()
         {
-            T[] data = new T[this.Length];
-            for (int k = 0; k < this.Length; ++k)
-                data[k] = this[k];
+            if (nCount == 0)
+                return Array.Empty<T>();
+            T[] data = AllocExactForCopy(nCount);
+            Array.Copy(Data, 0, data, 0, nCount);
             return data;
         }
-        public T[] ToArray() {
+
+        public T[] ToArray()
+        {
             return GetBuffer();
         }
 
-        // warning: this may be quite slow!
         public T2[] GetBufferCast<T2>()
         {
-            T2[] data = new T2[this.Length];
-            for (int k = 0; k < this.Length; ++k)
-                data[k] = (T2)Convert.ChangeType(this[k], typeof(T2));
+            T2[] data = new T2[nCount];
+            for (int k = 0; k < nCount; ++k)
+                data[k] = (T2)Convert.ChangeType(Data[k], typeof(T2));
             return data;
         }
 
-
         public byte[] GetBytes()
         {
-            int n = System.Runtime.InteropServices.Marshal.SizeOf<T>();
-            byte[] buffer = new byte[this.Length * n];
-            int i = 0;
-            // blocks after iCurBlock may still be allocated, but are not used
-            for ( int k = 0; k < iCurBlock; ++k ) {
-                Buffer.BlockCopy(Blocks[k], 0, buffer, i, nBlockSize * n);
-                i += nBlockSize * n;
-            }
-            Buffer.BlockCopy(Blocks[iCurBlock], 0, buffer, i, iCurBlockUsed * n);
+            int n = Marshal.SizeOf<T>();
+            long totalBytes = (long)nCount * n;
+            int maxBytes = MaxElementsFor(1, HasHardTwoGbLimit);
+            if (totalBytes > maxBytes)
+                throw new OutOfMemoryException(FormatByteLimitExceededMessage(typeof(T).Name, totalBytes, HasHardTwoGbLimit));
+            int len = (int)totalBytes;
+            byte[] buffer = len == 0 ? Array.Empty<byte>() : new byte[len];
+            if (nCount > 0)
+                Buffer.BlockCopy(Data, 0, buffer, 0, len);
             return buffer;
         }
 
-
-
         public void Initialize(T[] data)
         {
-            int blocks = data.Length / nBlockSize;
-            Blocks = new List<T[]>();
-            int ai = 0;
-            for (int i = 0; i < blocks; ++i) {
-                T[] block = new T[nBlockSize];
-                Array.Copy(data, ai, block, 0, nBlockSize);
-                Blocks.Add(block);
-                ai += nBlockSize;
-            }
-            iCurBlockUsed = data.Length - ai;
-            if (iCurBlockUsed != 0 || Blocks.Count == 0) {
-                T[] last = new T[nBlockSize];
-                Array.Copy(data, ai, last, 0, iCurBlockUsed);
-                Blocks.Add(last);
+            int len = data.Length;
+            nCount = len;
+            if (len == 0) {
+                Data = Array.Empty<T>();
             } else {
-                iCurBlockUsed = nBlockSize;
+                Data = AllocExactForCopy(len);
+                Array.Copy(data, 0, Data, 0, len);
             }
-            iCurBlock = Blocks.Count - 1;
         }
 
-
-
-
         /// <summary>
-        /// Calls Array.Clear() on each block, which sets value to 'default' for type.
-        /// The length does not change, unlike List.Clear().
+        /// Sets every element to default. The length does not change, unlike List.Clear().
         /// </summary>
         [Obsolete("Clear() sets every element to default but keeps the length (unlike List.Clear). Use Fill(default) for that, or resize(0) to empty the vector.")]
         public void Clear()
@@ -389,122 +689,87 @@ namespace g3
         /// </summary>
         public void Fill(T value)
         {
-            foreach (var block in Blocks) {
-                if (block == null)
-                    continue;
-                for (int i = 0; i < block.Length; ++i)      // no Array.Fill in netstandard2.0
-                    block[i] = value;
-            }
+            T[] d = Data;
+            int n = nCount;
+            for (int i = 0; i < n; ++i)
+                d[i] = value;
         }
 
-
         /// <summary>
-        /// Apply action to each element of vector. Iterates by block so this is more efficient.
+        /// Apply action to each element of vector.
         /// </summary>
         public void Apply(Action<T, int> applyF)
         {
-            for (int bi = 0; bi < iCurBlock; ++bi) {
-                T[] block = Blocks[bi];
-                int i0 = bi * nBlockSize;
-                for (int k = 0; k < nBlockSize; ++k)
-                    applyF(block[k], i0 + k);
-            }
-            T[] lastblock = Blocks[iCurBlock];
-            int last0 = iCurBlock * nBlockSize;
-            for (int k = 0; k < iCurBlockUsed; ++k)
-                applyF(lastblock[k], last0 + k);
+            T[] d = Data;
+            int n = nCount;
+            for (int i = 0; i < n; ++i)
+                applyF(d[i], i);
         }
-
 
         /// <summary>
         /// set vec[i] = applyF(vec[i], i) for each element of vector
         /// </summary>
         public void ApplyReplace(Func<T, int, T> applyF)
         {
-            for ( int bi = 0; bi < iCurBlock; ++bi ) {
-                T[] block = Blocks[bi];
-                int i0 = bi * nBlockSize;
-                for (int k = 0; k < nBlockSize; ++k)
-                    block[k] = applyF(block[k], i0 + k);
-            }
-            T[] lastblock = Blocks[iCurBlock];
-            int last0 = iCurBlock * nBlockSize;
-            for (int k = 0; k < iCurBlockUsed; ++k)
-                lastblock[k] = applyF(lastblock[k], last0 + k);
+            T[] d = Data;
+            int n = nCount;
+            for (int i = 0; i < n; ++i)
+                d[i] = applyF(d[i], i);
         }
 
-
-
-
-        /*
-         * [RMS] C# resolves generics at compile-type, so we cannot call an overloaded
-         *   function based on the generic type. Hence, we have these static helpers for
-         *   common cases...
-         */
-
-        public static unsafe void FastGetBuffer(DVector<double> v, double * pBuffer)
+        public static unsafe void FastGetBuffer(DVector<double> v, double* pBuffer)
         {
-            IntPtr pCur = new IntPtr(pBuffer);
-            int N = v.iCurBlock + 1;     // blocks after iCurBlock are not used
-            for (int k = 0; k < N - 1; k++) {
-                System.Runtime.InteropServices.Marshal.Copy(v.Blocks[k], 0, pCur, v.nBlockSize);
-                pCur = new IntPtr(
-                    pCur.ToInt64() + v.nBlockSize * sizeof(double));
-            }
-            System.Runtime.InteropServices.Marshal.Copy(v.Blocks[N - 1], 0, pCur, v.iCurBlockUsed);
+            if (v.nCount > 0)
+                Marshal.Copy(v.Data, 0, new IntPtr(pBuffer), v.nCount);
         }
-        public static unsafe void FastGetBuffer(DVector<float> v, float * pBuffer)
+
+        public static unsafe void FastGetBuffer(DVector<float> v, float* pBuffer)
         {
-            IntPtr pCur = new IntPtr(pBuffer);
-            int N = v.iCurBlock + 1;     // blocks after iCurBlock are not used
-            for (int k = 0; k < N - 1; k++) {
-                System.Runtime.InteropServices.Marshal.Copy(v.Blocks[k], 0, pCur, v.nBlockSize);
-                pCur = new IntPtr(
-                    pCur.ToInt64() + v.nBlockSize * sizeof(float));
-            }
-            System.Runtime.InteropServices.Marshal.Copy(v.Blocks[N - 1], 0, pCur, v.iCurBlockUsed);
+            if (v.nCount > 0)
+                Marshal.Copy(v.Data, 0, new IntPtr(pBuffer), v.nCount);
         }
-        public static unsafe void FastGetBuffer(DVector<int> v, int * pBuffer)
+
+        public static unsafe void FastGetBuffer(DVector<int> v, int* pBuffer)
         {
-            IntPtr pCur = new IntPtr(pBuffer);
-            int N = v.iCurBlock + 1;     // blocks after iCurBlock are not used
-            for (int k = 0; k < N - 1; k++) {
-                System.Runtime.InteropServices.Marshal.Copy(v.Blocks[k], 0, pCur, v.nBlockSize);
-                pCur = new IntPtr(
-                    pCur.ToInt64() + v.nBlockSize * sizeof(int));
-            }
-            System.Runtime.InteropServices.Marshal.Copy(v.Blocks[N - 1], 0, pCur, v.iCurBlockUsed);
+            if (v.nCount > 0)
+                Marshal.Copy(v.Data, 0, new IntPtr(pBuffer), v.nCount);
         }
 
-
-
-        public IEnumerator<T> GetEnumerator() {
-            for (int bi = 0; bi < iCurBlock; ++bi) {
-                T[] block = Blocks[bi];
-                for (int k = 0; k < nBlockSize; ++k)
-                    yield return block[k];
-            }
-            T[] lastblock = Blocks[iCurBlock];
-            for (int k = 0; k < iCurBlockUsed; ++k)
-                yield return lastblock[k];
+        public IEnumerator<T> GetEnumerator()
+        {
+            T[] d = Data;
+            int n = nCount;
+            for (int i = 0; i < n; ++i)
+                yield return d[i];
         }
-        IEnumerator IEnumerable.GetEnumerator() {
+
+        IEnumerator IEnumerable.GetEnumerator()
+        {
             return GetEnumerator();
         }
 
-
-
-        // block iterator
+        /// <summary>
+        /// View over a contiguous storage slice returned by <see cref="BlockIterator"/>.
+        /// Writes to <see cref="data"/> at indices <c>0 .. usedCount - 1</c> modify the vector directly
+        /// while the vector has not reallocated; once the vector grows or replaces its backing array,
+        /// a previously obtained <see cref="DBlock"/> still points to the old array and is no longer the live storage.
+        /// </summary>
         public struct DBlock
         {
             public T[] data;
             public int usedCount;
         }
-		public IEnumerable< DBlock > BlockIterator() {
-            for (int i = 0; i < iCurBlock; ++i)
-                yield return new DBlock() { data = Blocks[i], usedCount = nBlockSize };
-            yield return new DBlock() { data = Blocks[iCurBlock], usedCount = iCurBlockUsed };
-		}
 
+        /// <summary>
+        /// Yields the live backing storage array as a single <see cref="DBlock"/> with <see cref="DBlock.usedCount"/>
+        /// equal to <see cref="Length"/>. Writes through <see cref="DBlock.data"/> modify the vector directly;
+        /// however, a block taken before the vector grows or replaces its backing array
+        /// (<c>Add</c>, <c>push_back</c>, <c>insert</c>, <c>insertAt</c>, <c>resize</c>, <c>copy</c>, <c>Initialize</c>)
+        /// is no longer the live storage.
+        /// </summary>
+        public IEnumerable<DBlock> BlockIterator()
+        {
+            yield return new DBlock() { data = Data, usedCount = nCount };
+        }
     }
 }

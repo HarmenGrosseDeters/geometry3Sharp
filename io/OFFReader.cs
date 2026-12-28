@@ -251,6 +251,8 @@ namespace g3
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();
             builder.AppendNewMesh(false, false, false, false);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(vertices.Count / 3, triangles.Count / 3);
             for (int k = 0; k < vertices.Count; k += 3) {
                 if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
                     return limits.CancelRead();

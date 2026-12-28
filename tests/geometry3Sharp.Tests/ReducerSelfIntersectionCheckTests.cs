@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using g3;
 using gs;
 using Xunit;
@@ -239,6 +239,66 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ReducerCheckStatus.CrossingsLeft, r.CheckStatus);
             Assert.Equal(3, r.CrossingPairsLeft);
             Assert.Equal(pairs, Reduce(input, 200).Item2.CrossingPairsLeft);
+        }
+
+        // thin bars in all directions that do not cross: nearly every pair of triangles is tested
+        static DMesh3 Bars(int n)
+        {
+            var m = new DMesh3();
+            var rnd = new System.Random(1);
+            Vector3d Next() => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+            for (int i = 0; i < n; ++i) {
+                Vector3d d = Next().Normalized, o = Next();
+                Vector3d u = d.Cross(new Vector3d(0.3, 0.5, 0.8)).Normalized * 1e-8, w = d.Cross(u);
+                var v = new int[6];
+                for (int e = 0; e < 2; ++e) {
+                    Vector3d c = o + d * (e == 0 ? -1 : 1);
+                    v[3 * e] = m.AppendVertex(c + u);
+                    v[3 * e + 1] = m.AppendVertex(c - 0.5 * u + 0.866 * w);
+                    v[3 * e + 2] = m.AppendVertex(c - 0.5 * u - 0.866 * w);
+                }
+                m.AppendTriangle(v[0], v[2], v[1]);
+                m.AppendTriangle(v[3], v[4], v[5]);
+                for (int k = 0; k < 3; ++k) {
+                    m.AppendTriangle(v[k], v[(k + 1) % 3], v[3 + (k + 1) % 3]);
+                    m.AppendTriangle(v[k], v[3 + (k + 1) % 3], v[3 + k]);
+                }
+            }
+            return m;
+        }
+
+        // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+ReducerSelfIntersectionCheckTests.`) still select them
+        public class WallClock
+        {
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class ReducerSelfIntersectionCheckTests
+            {
+                // a cancel while the pairs are counted ends the count (the whole one takes seconds), with the finished reduction
+                [Theory]
+                [InlineData(false)]
+                [InlineData(true)]
+                public void CancelDuringTheCheck_EndsIt(bool pairCoincident)
+                {
+                    DMesh3 input = Bars(2000);
+                    var clock = new System.Diagnostics.Stopwatch();
+                    bool cancel = false;
+                    int thread = System.Environment.CurrentManagedThreadId;
+                    var m = new DMesh3(input);
+                    var r = new Reducer(m) { PairCoincidentVertices = pairCoincident };
+                    r.Progress = new ProgressCancel(() => {
+                        Assert.Equal(thread, System.Environment.CurrentManagedThreadId);
+                        // (no question of the reduction takes this long: the time runs from the first one on)
+                        if (!clock.IsRunning) clock.Start();
+                        return cancel = clock.ElapsedMilliseconds > 300;
+                    });
+                    var whole = System.Diagnostics.Stopwatch.StartNew();
+                    r.ReduceToTriangleCount(input.TriangleCount);
+                    Assert.True(cancel);
+                    Assert.Equal(ReducerCheckStatus.NotChecked, r.CheckStatus);
+                    Assert.True(whole.Elapsed.TotalSeconds < 2, "the count went on for " + whole.Elapsed.TotalSeconds + " s");
+                }
+            }
         }
 
         [Fact]
