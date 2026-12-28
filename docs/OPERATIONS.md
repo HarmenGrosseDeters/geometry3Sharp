@@ -13,6 +13,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 
 | Guide | Topics covered |
 |---|---|
+| [Which Class to Take](guides/choosing.md) | The class to start with per core operation, and the options most callers set |
 | [Getting Started](guides/getting-started.md) | Project file (`geometry3Sharp_netstandard.csproj`), targets, `g3` vs. `gs`, `DMesh3` conventions, `System.Numerics` & Unity interop |
 | [File Formats & I/O](guides/file-formats.md) | OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh, UTM precision, `PolyMeshIO`, `MaterialComplexIO`, `TetMeshWriter`, `HeightGridReader`, `GeoTiffReader`, `LasReader`, `LasWriter`, `ILazDecompressor` |
 | [Booleans & Imprinting](guides/booleans-and-imprint.md) | `ExactMeshBoolean`, `ExactMeshPartition`, `ToleranceBandBoolean`, `ExactMesh`, `SolidBooleanPipeline`, `ExactMeshImprint`, validation checklist |
