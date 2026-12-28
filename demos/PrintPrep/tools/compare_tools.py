@@ -11,6 +11,7 @@ interface, never read. One tool runs at a time. Rows hold numbers and ids, never
 import argparse
 import json
 import os
+import random
 import re
 import resource
 import shutil
@@ -344,6 +345,47 @@ def cube(path, kind="cube"):
     write_obj(path, v, f)
 
 
+def plant_holes(points, faces, seed, holes=3):
+    """Removes `holes` connected patches of triangles that do not touch each other (probe, not for merge)."""
+    import numpy as np
+    edges = {}
+    for t, f in enumerate(faces):
+        for i in range(3):
+            edges.setdefault((min(f[i], f[(i + 1) % 3]), max(f[i], f[(i + 1) % 3])), []).append(t)
+    near = [set() for _ in faces]
+    at = {}
+    for t, f in enumerate(faces):
+        for v in f:
+            at.setdefault(int(v), set()).add(t)
+    for ts in edges.values():
+        for t in ts:
+            near[t].update(u for u in ts if u != t)
+    size = min(40, max(6, len(faces) // 200))
+    rng, gone, used = random.Random(seed), set(), set()
+    for _ in range(200):
+        if holes == 0:
+            break
+        patch = [rng.randrange(len(faces))]
+        i = 0
+        while i < len(patch) and len(patch) < size:
+            patch += [u for u in sorted(near[patch[i]]) if u not in patch][:size - len(patch)]
+            i += 1
+        if len(patch) == size and not used.intersection(patch):
+            gone.update(patch)
+            for t in patch:
+                for v in faces[t]:
+                    used.update(at[int(v)])
+            holes -= 1
+    keep = np.array([t not in gone for t in range(len(faces))])
+    return faces[keep], len(gone)
+
+
+def volume(v, f):
+    import numpy as np
+    t = v[f] - v.mean(0)
+    return float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6)
+
+
 def read_by_both(cli, original, source):
     """The file as it is and as our reader gives it, which is written to `source` for the judge. A file that only one of them reads is still run: the tools
     that cannot read it fail on it, and it is judged against what the other one read. Points None: neither reads it. Last: which one failed, or ""."""
@@ -362,6 +404,14 @@ def read_by_both(cli, original, source):
     if ours is None:
         write_obj(source, *file)
     return *(file or ours), ours or file, "our reader" if ours is None else "trimesh" if file is None else ""
+
+
+def holefill_probe():
+    project = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../benchmarks/HoleFillProbe")
+    dll = os.path.join(project, "bin/Release/net10.0/HoleFillProbe.dll")
+    if not os.path.exists(dll):
+        subprocess.run(["dotnet", "build", project, "-c", "Release"], check=True, capture_output=True)
+    return os.path.abspath(dll)
 
 
 def run(a):
@@ -391,6 +441,15 @@ def run(a):
             same = not unreadable and len(ours[1]) == len(faces) and len(ours[0]) == len(np.unique(faces))
             judged_by_file = os.path.join(folder, "file.obj")
             write_obj(judged_by_file, points, faces)
+            extra = {}
+            if group == "planted":
+                if not closed:
+                    continue
+                cut, removed = plant_holes(points, faces, int(model))
+                full_volume = volume(points, faces)
+                original = os.path.join(folder, "holed.obj")
+                write_obj(original, points, cut)
+                extra = {"removed": int(removed), "lost_volume": abs(volume(points, cut) - full_volume) / abs(full_volume)}
             for name in tools:
                 first = os.path.join(folder, "first.obj")
                 for old in (result, result + ".stl", first):
@@ -403,6 +462,8 @@ def run(a):
                         row = {"ok": False, "wall": 0.0, "reason": "not judged " + type(e).__name__}
                 else:
                     command = [a.cli, "compare", "run", OURS[name], original, result] if name in OURS else [*here, name, original, result]
+                    if name == "autoholefill":
+                        command = ["dotnet", holefill_probe(), original, result]
                     alone = {}
                     if a.one_thread:
                         alone = timed(command, a.timeout, folder, one_thread=True)
@@ -438,7 +499,10 @@ def run(a):
                     second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), judged_by_file, written, *map(str, place or [])], 900, folder)
                     row["second"] = second.get("reason", "not judged")
                     row["second_row"] = {k: second[k] for k in ("manifold", "bad_rays", "kept", "kept_fine", "near", "thin") if k in second}
-                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
+                if group == "planted" and row["ok"] and (written := next((p for p in (result,) if os.path.exists(p)), None)):
+                    rv, rf = read_obj(written)
+                    row["volume_error"] = abs(volume(rv, rf) - full_volume) / abs(full_volume)
+                row = {**extra, "set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
                 out.flush()
                 print(group, model, name, row["reason"] or "printable", f"{row['seconds']:.2f} s" if "seconds" in row else "", flush=True)
