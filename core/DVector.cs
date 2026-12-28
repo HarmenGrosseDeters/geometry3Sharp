@@ -6,28 +6,158 @@ using System.Runtime.InteropServices;
 
 namespace g3
 {
-    // Prototype (#4351 item 2): single contiguous T[] storage with lazy empty array,
-    // exact capacity where size is known (copy, compact copy, resize, Reserve, AdoptExact),
-    // and 1.5x growth for unknown-size appends.
+    /// <summary>
+    /// Dynamic vector backed by a single contiguous array that grows geometrically by 1.5x when
+    /// capacity is exceeded, with exact-capacity internal helpers for copies, resizes, and readers.
+    /// Note that on .NET Framework 4.8 without <c>&lt;gcAllowVeryLargeObjects enabled="true"/&gt;</c>
+    /// (and on 32-bit runtimes), any single managed array is capped at 2 GB.
+    /// </summary>
     public class DVector<T> : IEnumerable<T>
     {
         const int CompatBlockSize = 2048;
-        const int InitialGrowCapacity = 64;
+        internal const int InitialGrowCapacity = 64;
         // Standard CLR single-dimensional array element limit (Array.MaxLength on .NET 6+).
         internal const int MaxArrayLength = 0x7FEFFFFF;
+        // Conservative byte payload ceiling for a single 1D array under the 2 GB CLR object limit
+        // (32-bit runtimes, and .NET Framework 4.8 when gcAllowVeryLargeObjects is not enabled).
+        internal const long MaxTwoGbArrayPayloadBytes = 0x7FFFFFC7L - 32L;
+
+        internal static readonly int ElementSizeBytes = ComputeElementSizeBytes();
+        internal static readonly bool IsNetFrameworkRuntime = DetectNetFramework();
+        internal static readonly bool HasHardTwoGbLimit = IntPtr.Size == 4;
 
         T[] Data;
         int nCount;
 
-        static T[] AllocExactForCopy(int len)
+        static int ComputeElementSizeBytes()
+        {
+#if NET5_0_OR_GREATER
+            return Math.Max(1, Unsafe.SizeOf<T>());
+#else
+            if (!typeof(T).IsValueType)
+                return IntPtr.Size;
+            if (typeof(T) == typeof(bool))
+                return 1;
+            if (typeof(T) == typeof(char))
+                return 2;
+            try {
+                return Math.Max(1, Marshal.SizeOf(typeof(T)));
+            } catch {
+                return IntPtr.Size;
+            }
+#endif
+        }
+
+        static bool DetectNetFramework()
+        {
+            try {
+                string desc = RuntimeInformation.FrameworkDescription;
+                if (!string.IsNullOrEmpty(desc) && desc.StartsWith(".NET Framework", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            } catch {
+                // fall back to core library check below
+            }
+            return string.Equals(typeof(object).Assembly.GetName().Name, "mscorlib", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Maximum element count for a single contiguous array of elements of size <paramref name="elementSizeBytes"/>.
+        /// Pure calculation so callers and tests can check both 64-bit .NET and 2 GB-limited (.NET Framework 4.8 / 32-bit) limits without allocating.
+        /// </summary>
+        internal static int MaxElementsFor(int elementSizeBytes, bool twoGbObjectLimit)
+        {
+            if (!twoGbObjectLimit)
+                return MaxArrayLength;
+            int stride = Math.Max(1, elementSizeBytes);
+            long byBytes = MaxTwoGbArrayPayloadBytes / stride;
+            return byBytes >= MaxArrayLength ? MaxArrayLength : (int)byBytes;
+        }
+
+        internal static string FormatLimitExceededMessage(string typeName, long requestedElements, int elementSizeBytes, bool twoGbObjectLimit)
+        {
+            int maxElements = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
+            long requestedBytes = requestedElements > 0 && elementSizeBytes > 0 && requestedElements <= long.MaxValue / elementSizeBytes
+                ? requestedElements * elementSizeBytes
+                : long.MaxValue;
+            if (twoGbObjectLimit) {
+                return string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "DVector<{0}> cannot allocate {1} elements (~{2} bytes): exceeds the 2 GB single-array limit ({3} elements of {4} bytes). On 64-bit .NET Framework 4.8, enable <gcAllowVeryLargeObjects enabled=\"true\"/> in App.config, or use 64-bit .NET.",
+                    typeName, requestedElements, requestedBytes, maxElements, elementSizeBytes);
+            }
+            return string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "DVector<{0}> cannot allocate {1} elements: exceeds the CLR single-array limit of {2} elements.",
+                typeName, requestedElements, maxElements);
+        }
+
+        internal static int ValidateExactCapacity(long requestedCapacity, int elementSizeBytes, bool twoGbObjectLimit)
+        {
+            if (requestedCapacity < 0)
+                throw new ArgumentOutOfRangeException(nameof(requestedCapacity), "DVector capacity cannot be negative.");
+            int hardMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
+            if (requestedCapacity > hardMax)
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, requestedCapacity, elementSizeBytes, twoGbObjectLimit));
+            return (int)requestedCapacity;
+        }
+
+        /// <summary>
+        /// Computes the next backing array capacity under 1.5x geometric growth.
+        /// When <paramref name="clampGeometricAtTwoGb"/> is true (e.g. .NET Framework 4.8 where gcAllowVeryLargeObjects may be off),
+        /// geometric overshoot is clamped to the 2 GB element ceiling if <paramref name="minCapacity"/> itself fits within 2 GB.
+        /// </summary>
+        internal static int ComputeNextCapacity(int currentCapacity, long minCapacity, int elementSizeBytes, bool twoGbObjectLimit, bool clampGeometricAtTwoGb = false)
+        {
+            if (minCapacity < 0)
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, minCapacity, elementSizeBytes, twoGbObjectLimit));
+            int hardMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
+            if (minCapacity > hardMax)
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, minCapacity, elementSizeBytes, twoGbObjectLimit));
+
+            long nextLong = currentCapacity < InitialGrowCapacity
+                ? InitialGrowCapacity
+                : (long)currentCapacity + (currentCapacity >> 1);
+            if (nextLong < minCapacity)
+                nextLong = minCapacity;
+
+            if (clampGeometricAtTwoGb && !twoGbObjectLimit) {
+                int twoGbMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit: true);
+                if (minCapacity <= twoGbMax && nextLong > twoGbMax)
+                    nextLong = twoGbMax;
+            }
+
+            if (nextLong > hardMax)
+                nextLong = hardMax;
+            return (int)nextLong;
+        }
+
+        static T[] AllocArrayChecked(int len, bool uninitializedForCopy)
         {
             if (len <= 0)
                 return Array.Empty<T>();
+            try {
 #if NET5_0_OR_GREATER
-            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                return GC.AllocateUninitializedArray<T>(len);
+                if (uninitializedForCopy && !RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                    return GC.AllocateUninitializedArray<T>(len);
 #endif
-            return new T[len];
+                return new T[len];
+            } catch (OutOfMemoryException ex) when (IsNetFrameworkRuntime && (long)len * ElementSizeBytes > MaxTwoGbArrayPayloadBytes) {
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, len, ElementSizeBytes, twoGbObjectLimit: true), ex);
+            }
+        }
+
+        static void ResizeArrayChecked(ref T[] data, int newLength)
+        {
+            try {
+                Array.Resize(ref data, newLength);
+            } catch (OutOfMemoryException ex) when (IsNetFrameworkRuntime && (long)newLength * ElementSizeBytes > MaxTwoGbArrayPayloadBytes) {
+                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, newLength, ElementSizeBytes, twoGbObjectLimit: true), ex);
+            }
+        }
+
+        static T[] AllocExactForCopy(int len)
+        {
+            return AllocArrayChecked(len, uninitializedForCopy: true);
         }
 
         public DVector()
@@ -38,9 +168,12 @@ namespace g3
 
         internal DVector(int initialCapacity)
         {
-            if (initialCapacity > MaxArrayLength)
-                throw new OutOfMemoryException("DVector capacity exceeds CLR single-array element limit (" + MaxArrayLength + ")");
-            Data = initialCapacity > 0 ? new T[initialCapacity] : Array.Empty<T>();
+            if (initialCapacity <= 0) {
+                Data = Array.Empty<T>();
+            } else {
+                int cap = ValidateExactCapacity(initialCapacity, ElementSizeBytes, HasHardTwoGbLimit);
+                Data = AllocArrayChecked(cap, uninitializedForCopy: false);
+            }
             nCount = 0;
         }
 
@@ -69,7 +202,8 @@ namespace g3
                     Data = Array.Empty<T>();
                     nCount = 0;
                 } else {
-                    Data = new T[len];
+                    int cap = ValidateExactCapacity(len, ElementSizeBytes, HasHardTwoGbLimit);
+                    Data = AllocArrayChecked(cap, uninitializedForCopy: false);
                     col.CopyTo(Data, 0);
                     nCount = len;
                 }
@@ -86,8 +220,13 @@ namespace g3
             get { return nCount; }
         }
 
+        /// <summary>
+        /// Maximum element count a block returned by <see cref="BlockIterator"/> may hold.
+        /// Returns at least 2048 for compatibility with callers that inspect a default vector's block size,
+        /// and equals <see cref="Length"/> when the vector exceeds 2048 elements because storage is one contiguous array.
+        /// </summary>
         public int BlockCount {
-            get { return CompatBlockSize; }
+            get { return nCount > CompatBlockSize ? nCount : CompatBlockSize; }
         }
 
         public int size {
@@ -104,7 +243,8 @@ namespace g3
             get {
                 if (Data.Length == 0)
                     return 0;
-                return Data.Length * Marshal.SizeOf(typeof(T));
+                long bytes = (long)Data.Length * ElementSizeBytes;
+                return bytes > int.MaxValue ? int.MaxValue : (int)bytes;
             }
         }
 
@@ -125,9 +265,8 @@ namespace g3
         {
             if (minCapacity <= Data.Length)
                 return;
-            if (minCapacity > MaxArrayLength)
-                throw new OutOfMemoryException("DVector capacity exceeds CLR single-array element limit (" + MaxArrayLength + ")");
-            Array.Resize(ref Data, minCapacity);
+            int cap = ValidateExactCapacity(minCapacity, ElementSizeBytes, HasHardTwoGbLimit);
+            ResizeArrayChecked(ref Data, cap);
         }
 
         /// <summary>
@@ -159,17 +298,10 @@ namespace g3
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        void grow(int minCapacity)
+        void grow(long minCapacity)
         {
-            if (minCapacity < 0 || minCapacity > MaxArrayLength)
-                throw new OutOfMemoryException("DVector length exceeds CLR single-array element limit (" + MaxArrayLength + ")");
-            int cur = Data.Length;
-            long nextLong = cur < InitialGrowCapacity ? InitialGrowCapacity : (long)cur + (cur >> 1);
-            if (nextLong < minCapacity)
-                nextLong = minCapacity;
-            if (nextLong > MaxArrayLength)
-                nextLong = MaxArrayLength;
-            Array.Resize(ref Data, (int)nextLong);
+            int next = ComputeNextCapacity(Data.Length, minCapacity, ElementSizeBytes, HasHardTwoGbLimit, clampGeometricAtTwoGb: IsNetFrameworkRuntime);
+            ResizeArrayChecked(ref Data, next);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -189,7 +321,7 @@ namespace g3
         void add_with_grow(T value)
         {
             int idx = nCount;
-            grow(idx + 1);
+            grow((long)idx + 1);
             Data[idx] = value;
             nCount = idx + 1;
         }
@@ -198,32 +330,33 @@ namespace g3
         {
             if (nRepeat <= 0)
                 return;
-            int need = checked(nCount + nRepeat);
+            long need = (long)nCount + nRepeat;
             if (need > Data.Length)
                 grow(need);
             T[] d = Data;
             int idx = nCount;
             for (int i = 0; i < nRepeat; i++)
                 d[idx + i] = value;
-            nCount = need;
+            nCount = (int)need;
         }
 
         public void Add(T[] values)
         {
             if (values.Length == 0)
                 return;
-            int need = checked(nCount + values.Length);
+            long need = (long)nCount + values.Length;
             if (need > Data.Length)
                 grow(need);
             Array.Copy(values, 0, Data, nCount, values.Length);
-            nCount = need;
+            nCount = (int)need;
         }
 
         public void Add(T[] values, int nRepeat)
         {
             if (nRepeat <= 0 || values.Length == 0)
                 return;
-            int need = checked(nCount + checked(values.Length * nRepeat));
+            long addLen = (long)values.Length * nRepeat;
+            long need = (long)nCount + addLen;
             if (need > Data.Length)
                 grow(need);
             for (int i = 0; i < nRepeat; i++) {
@@ -264,11 +397,11 @@ namespace g3
             if (index == s) {
                 Add(value);
             } else if (index > s) {
-                int need = checked(index + 1);
+                long need = (long)index + 1;
                 if (need > Data.Length)
                     grow(need);
                 Data[index] = value;
-                nCount = need;
+                nCount = (int)need;
             } else {
                 Data[index] = value;
             }
@@ -287,9 +420,8 @@ namespace g3
                 return;
             }
             if (count > Data.Length) {
-                if (count > MaxArrayLength)
-                    throw new OutOfMemoryException("DVector resize exceeds CLR single-array element limit (" + MaxArrayLength + ")");
-                Array.Resize(ref Data, count);
+                int cap = ValidateExactCapacity(count, ElementSizeBytes, HasHardTwoGbLimit);
+                ResizeArrayChecked(ref Data, cap);
             } else if (count < nCount) {
                 if (Data.Length > CompatBlockSize && count <= (Data.Length >> 1)) {
                     T[] shrunk = AllocExactForCopy(count);
@@ -398,9 +530,11 @@ namespace g3
         public byte[] GetBytes()
         {
             int n = Marshal.SizeOf<T>();
-            byte[] buffer = new byte[nCount * n];
+            long totalBytes = (long)nCount * n;
+            int len = ValidateExactCapacity(totalBytes, 1, HasHardTwoGbLimit);
+            byte[] buffer = len == 0 ? Array.Empty<byte>() : new byte[len];
             if (nCount > 0)
-                Buffer.BlockCopy(Data, 0, buffer, 0, nCount * n);
+                Buffer.BlockCopy(Data, 0, buffer, 0, len);
             return buffer;
         }
 
@@ -489,6 +623,12 @@ namespace g3
             return GetEnumerator();
         }
 
+        /// <summary>
+        /// View over a contiguous storage slice returned by <see cref="BlockIterator"/>.
+        /// Writes to <see cref="data"/> at indices <c>0 .. usedCount - 1</c> modify the vector directly
+        /// while the vector has not reallocated; once the vector grows or replaces its backing array,
+        /// a previously obtained <see cref="DBlock"/> still points to the old array and is no longer the live storage.
+        /// </summary>
         public struct DBlock
         {
             public T[] data;
@@ -496,21 +636,14 @@ namespace g3
         }
 
         /// <summary>
-        /// Yields chunks of at most BlockCount (2048) elements in independent snapshot arrays so callers holding a block
-        /// while the vector grows retain an unmodified copy without pinning the backing array.
+        /// Yields the live backing storage array as a single <see cref="DBlock"/> with <see cref="DBlock.usedCount"/>
+        /// equal to <see cref="Length"/>. Writes through <see cref="DBlock.data"/> modify the vector directly;
+        /// however, a block taken before the vector grows (or is resized/trimmed/copied into a new array)
+        /// is no longer the live storage.
         /// </summary>
         public IEnumerable<DBlock> BlockIterator()
         {
-            if (nCount == 0) {
-                yield return new DBlock() { data = Array.Empty<T>(), usedCount = 0 };
-                yield break;
-            }
-            for (int offset = 0; offset < nCount; offset += CompatBlockSize) {
-                int used = Math.Min(CompatBlockSize, nCount - offset);
-                T[] chunk = AllocExactForCopy(used);
-                Array.Copy(Data, offset, chunk, 0, used);
-                yield return new DBlock() { data = chunk, usedCount = used };
-            }
+            yield return new DBlock() { data = Data, usedCount = nCount };
         }
     }
 }

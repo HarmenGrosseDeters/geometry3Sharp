@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Xunit;
+using g3;
+
+namespace geometry3Sharp.Tests
+{
+    public class DVectorStorageTests
+    {
+        [Fact]
+        public void LargeListGuards_ExceedingArrayLimit_FailWithClearMessageWithoutAllocating()
+        {
+            var v = new DVector<int>();
+
+            var exReserve = Assert.Throws<OutOfMemoryException>(() => v.Reserve(DVector<int>.MaxArrayLength + 1));
+            Assert.Contains("DVector<Int32>", exReserve.Message);
+            Assert.Contains(DVector<int>.MaxArrayLength.ToString(), exReserve.Message);
+
+            var exResize = Assert.Throws<OutOfMemoryException>(() => v.resize(DVector<int>.MaxArrayLength + 1));
+            Assert.Contains("DVector<Int32>", exResize.Message);
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => v.resize(-1));
+
+            var exCtor = Assert.Throws<OutOfMemoryException>(() => new DVector<int>(DVector<int>.MaxArrayLength + 1));
+            Assert.Contains("DVector<Int32>", exCtor.Message);
+
+            var exInsert = Assert.Throws<OutOfMemoryException>(() => v.insertAt(7, DVector<int>.MaxArrayLength));
+            Assert.Contains("DVector<Int32>", exInsert.Message);
+
+            var exInsertMax = Assert.Throws<OutOfMemoryException>(() => v.insertAt(7, int.MaxValue));
+            Assert.Contains("2147483648", exInsertMax.Message);
+
+            v.Add(42);
+            var exRepeat = Assert.Throws<OutOfMemoryException>(() => v.Add(1, int.MaxValue));
+            Assert.Contains("2147483648", exRepeat.Message);
+
+            var exArrRepeat = Assert.Throws<OutOfMemoryException>(() => v.Add(new[] { 1, 2 }, int.MaxValue));
+            Assert.Contains("DVector<Int32>", exArrRepeat.Message);
+
+            Assert.Equal(1, v.Length);
+            Assert.Equal(42, v[0]);
+        }
+
+        [Fact]
+        public void SizeCalculation_SixtyFourBitAndNet48TwoGbLimits_ExactWithoutAllocating()
+        {
+            // 64-bit .NET / netstandard2.0 without 2 GB object cap: element count limit is MaxArrayLength.
+            Assert.Equal(DVector<double>.MaxArrayLength, DVector<double>.MaxElementsFor(8, twoGbObjectLimit: false));
+            Assert.Equal(DVector<int>.MaxArrayLength, DVector<int>.MaxElementsFor(4, twoGbObjectLimit: false));
+            Assert.Equal(DVector<Vector3d>.MaxArrayLength, DVector<Vector3d>.MaxElementsFor(24, twoGbObjectLimit: false));
+            Assert.Equal(DVector<byte>.MaxArrayLength, DVector<byte>.MaxElementsFor(1, twoGbObjectLimit: false));
+
+            // 2 GB single-array limit (.NET Framework 4.8 default without gcAllowVeryLargeObjects, and 32-bit).
+            int maxByte = DVector<byte>.MaxElementsFor(1, twoGbObjectLimit: true);
+            int maxShort = DVector<short>.MaxElementsFor(2, twoGbObjectLimit: true);
+            int maxInt = DVector<int>.MaxElementsFor(4, twoGbObjectLimit: true);
+            int maxDouble = DVector<double>.MaxElementsFor(8, twoGbObjectLimit: true);
+            int maxVec3d = DVector<Vector3d>.MaxElementsFor(24, twoGbObjectLimit: true);
+
+            Assert.Equal(DVector<byte>.MaxArrayLength, maxByte);
+            Assert.Equal((int)(DVector<short>.MaxTwoGbArrayPayloadBytes / 2), maxShort);
+            Assert.Equal((int)(DVector<int>.MaxTwoGbArrayPayloadBytes / 4), maxInt);
+            Assert.Equal((int)(DVector<double>.MaxTwoGbArrayPayloadBytes / 8), maxDouble);
+            Assert.Equal((int)(DVector<Vector3d>.MaxTwoGbArrayPayloadBytes / 24), maxVec3d);
+
+            // Payload bytes never exceed MaxTwoGbArrayPayloadBytes.
+            Assert.True((long)maxDouble * 8 <= DVector<double>.MaxTwoGbArrayPayloadBytes);
+            Assert.True((long)(maxDouble + 1) * 8 > DVector<double>.MaxTwoGbArrayPayloadBytes);
+            Assert.True((long)maxVec3d * 24 <= DVector<Vector3d>.MaxTwoGbArrayPayloadBytes);
+            Assert.True((long)(maxVec3d + 1) * 24 > DVector<Vector3d>.MaxTwoGbArrayPayloadBytes);
+
+            // Exact capacity validation fails with clear diagnostic messages for both limits.
+            Assert.Equal(maxDouble, DVector<double>.ValidateExactCapacity(maxDouble, 8, twoGbObjectLimit: true));
+            var ex2gb = Assert.Throws<OutOfMemoryException>(() => DVector<double>.ValidateExactCapacity(maxDouble + 1, 8, twoGbObjectLimit: true));
+            Assert.Contains("2 GB", ex2gb.Message);
+            Assert.Contains("gcAllowVeryLargeObjects", ex2gb.Message);
+            Assert.Contains("DVector<Double>", ex2gb.Message);
+
+            Assert.Equal(DVector<double>.MaxArrayLength, DVector<double>.ValidateExactCapacity(DVector<double>.MaxArrayLength, 8, twoGbObjectLimit: false));
+            var exMax = Assert.Throws<OutOfMemoryException>(() => DVector<double>.ValidateExactCapacity((long)DVector<double>.MaxArrayLength + 1, 8, twoGbObjectLimit: false));
+            Assert.Contains("single-array limit", exMax.Message);
+
+            // 1.5x growth near MaxArrayLength clamps to MaxArrayLength instead of overflowing int32.
+            int clamped64 = DVector<int>.ComputeNextCapacity(1_800_000_000, 1_800_000_001L, 4, twoGbObjectLimit: false);
+            Assert.Equal(DVector<int>.MaxArrayLength, clamped64);
+
+            // 1.5x growth on .NET Framework 4.8 (clampGeometricAtTwoGb: true) does not overshoot 2 GB when minCapacity fits.
+            int clampedNet48 = DVector<double>.ComputeNextCapacity(200_000_000, 200_000_001L, 8, twoGbObjectLimit: false, clampGeometricAtTwoGb: true);
+            Assert.Equal(maxDouble, clampedNet48);
+
+            // When minCapacity itself exceeds 2 GB with twoGbObjectLimit=false (gcAllowVeryLargeObjects on), it still grows to minCapacity.
+            int above2gb = DVector<double>.ComputeNextCapacity(maxDouble, (long)maxDouble + 1, 8, twoGbObjectLimit: false, clampGeometricAtTwoGb: true);
+            Assert.True(above2gb > maxDouble);
+            Assert.True(above2gb <= DVector<double>.MaxArrayLength);
+
+            // When twoGbObjectLimit=true, requesting above maxDouble throws a clear 2 GB error.
+            var exGrow2gb = Assert.Throws<OutOfMemoryException>(() => DVector<double>.ComputeNextCapacity(maxDouble, (long)maxDouble + 1, 8, twoGbObjectLimit: true));
+            Assert.Contains("gcAllowVeryLargeObjects", exGrow2gb.Message);
+
+            // Managed element strides for primitives, structs, and reference types.
+            Assert.Equal(1, DVector<bool>.ElementSizeBytes);
+            Assert.Equal(2, DVector<char>.ElementSizeBytes);
+            Assert.Equal(4, DVector<int>.ElementSizeBytes);
+            Assert.Equal(8, DVector<double>.ElementSizeBytes);
+            Assert.Equal(24, DVector<Vector3d>.ElementSizeBytes);
+            Assert.Equal(IntPtr.Size, DVector<string>.ElementSizeBytes);
+        }
+
+        [Fact]
+        public void LargeList_TwoMillionElements_PresizedAndTrimmed()
+        {
+            const int N = 2_000_000;
+            var v = new DVector<int>();
+            v.Reserve(N);
+            Assert.Equal(N, v.Capacity);
+            for (int i = 0; i < N; ++i)
+                v.Add(i ^ 0x5A5A5A);
+            Assert.Equal(N, v.Length);
+            Assert.Equal(N, v.Capacity);
+            Assert.Equal(0 ^ 0x5A5A5A, v[0]);
+            Assert.Equal((N / 2) ^ 0x5A5A5A, v[N / 2]);
+            Assert.Equal((N - 1) ^ 0x5A5A5A, v[N - 1]);
+
+            var copy = new DVector<int>(v);
+            Assert.Equal(N, copy.Length);
+            Assert.Equal(N, copy.Capacity);
+            Assert.Equal(v[N - 1], copy[N - 1]);
+
+            v.resize(1234);
+            Assert.Equal(1234, v.Length);
+            Assert.Equal(1234, v.Capacity);
+            Assert.Equal(1233 ^ 0x5A5A5A, v[1233]);
+        }
+
+        [Theory]
+        [InlineData(30)]
+        [InlineData(2048)]
+        [InlineData(5000)]
+        public void BlockIterator_ReturnsLiveStorage_WritesThroughBlockArriveInVector(int count)
+        {
+            var v = new DVector<int>();
+            for (int i = 0; i < count; ++i)
+                v.Add(i * 3);
+
+            var blocks = v.BlockIterator().ToList();
+            Assert.Single(blocks);
+            var block = blocks[0];
+            Assert.Equal(count, block.usedCount);
+            Assert.True(block.usedCount <= v.BlockCount);
+
+            // Writing through the yielded block mutates the vector directly.
+            block.data[0] = -12345;
+            block.data[count / 2] = 77777;
+            block.data[count - 1] = -99999;
+
+            Assert.Equal(-12345, v[0]);
+            Assert.Equal(77777, v[count / 2]);
+            Assert.Equal(-99999, v[count - 1]);
+
+            // Mutations through the indexer are also visible in the block while no reallocation occurs.
+            v[1] = 424242;
+            Assert.Equal(424242, block.data[1]);
+        }
+
+        [Fact]
+        public void BlockIterator_BlockTakenBeforeGrowth_DetachesCleanlyFromNewLiveStorage()
+        {
+            var v = new DVector<int>();
+            for (int i = 0; i < 30; ++i)
+                v.Add(i * 3);
+
+            var oldBlock = v.BlockIterator().Single();
+            Assert.Equal(30, oldBlock.usedCount);
+
+            // Write before growth reaches v.
+            oldBlock.data[0] = 111;
+            Assert.Equal(111, v[0]);
+
+            // Force reallocation past initial capacity (64 -> ... -> >5000).
+            for (int i = 30; i < 6000; ++i)
+                v.Add(i * 3);
+
+            // Old block retains pre-growth data intact, and is no longer the live storage.
+            Assert.Equal(111, oldBlock.data[0]);
+            for (int i = 1; i < 30; ++i)
+                Assert.Equal(i * 3, oldBlock.data[i]);
+
+            v[0] = -999;
+            Assert.Equal(111, oldBlock.data[0]);
+            oldBlock.data[1] = -777;
+            Assert.Equal(3, v[1]);
+
+            // A fresh BlockIterator() call returns the new live storage.
+            var newBlock = v.BlockIterator().Single();
+            Assert.Equal(6000, newBlock.usedCount);
+            Assert.Equal(6000, v.BlockCount);
+            newBlock.data[5999] = -555;
+            Assert.Equal(-555, v[5999]);
+        }
+
+        [Fact]
+        public void BlockIterator_EmptyVector_YieldsOneEmptyBlockAndDefaultBlockCountIs2048()
+        {
+            var v = new DVector<short>();
+            Assert.Equal(2048, v.BlockCount);
+            var block = v.BlockIterator().Single();
+            Assert.Equal(0, block.usedCount);
+            Assert.NotNull(block.data);
+        }
+
+        [Fact]
+        public void ReferenceTypeVector_MemoryUsageAndPopBack_WorkCleanly()
+        {
+            var v = new DVector<string>();
+            Assert.Equal(0, v.MemoryUsageBytes);
+            v.Add("alpha");
+            v.Add("beta");
+            Assert.Equal(v.Capacity * IntPtr.Size, v.MemoryUsageBytes);
+            v.pop_back();
+            Assert.Equal(1, v.Length);
+            Assert.Equal("alpha", v[0]);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2047)]
+        [InlineData(2048)]
+        [InlineData(2049)]
+        [InlineData(5000)]
+        public void SerializationRoundTrip_ChunkedLiveBlockStoreAndAdoptExact_PreserveData(int count)
+        {
+            var dv = new DVector<double>();
+            var iv = new DVector<int>();
+            var fv = new DVector<float>();
+            var sv = new DVector<short>();
+            for (int i = 0; i < count; ++i) {
+                dv.Add(i * 0.25 - 10.5);
+                iv.Add(i * 7 - 3);
+                fv.Add(i * 0.5f);
+                sv.Add((short)(i % 30000));
+            }
+
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true)) {
+                gSerialization.Store(dv, w);
+                gSerialization.Store(iv, w);
+                gSerialization.Store(fv, w);
+                gSerialization.Store(sv, w);
+            }
+
+            ms.Position = 0;
+            var dv2 = new DVector<double>();
+            var iv2 = new DVector<int>();
+            var fv2 = new DVector<float>();
+            var sv2 = new DVector<short>();
+            using (var r = new BinaryReader(ms, System.Text.Encoding.UTF8, leaveOpen: true)) {
+                gSerialization.Restore(dv2, r);
+                gSerialization.Restore(iv2, r);
+                gSerialization.Restore(fv2, r);
+                gSerialization.Restore(sv2, r);
+            }
+
+            Assert.Equal(count, dv2.Length);
+            Assert.Equal(count, dv2.Capacity);
+            Assert.Equal(count, iv2.Length);
+            Assert.Equal(count, iv2.Capacity);
+            Assert.Equal(count, fv2.Length);
+            Assert.Equal(count, sv2.Length);
+            for (int i = 0; i < count; ++i) {
+                Assert.Equal(dv[i], dv2[i]);
+                Assert.Equal(iv[i], iv2[i]);
+                Assert.Equal(fv[i], fv2[i]);
+                Assert.Equal(sv[i], sv2[i]);
+            }
+        }
+
+        [Fact]
+        public void RefCountVector_TrimAcrossLargeTail_MatchesExactMaxIndex()
+        {
+            var rcv = new RefCountVector();
+            rcv.Reserve(5000);
+            for (int i = 0; i < 5000; ++i)
+                rcv.allocate();
+            for (int i = 100; i < 200; ++i)
+                rcv.decrement(i);
+            for (int i = 2050; i < 5000; ++i)
+                rcv.decrement(i);
+            rcv.trim(3000);
+            Assert.Equal(3000, rcv.max_index);
+            Assert.Equal(1950, rcv.count);
+            Assert.True(rcv.isValid(99));
+            Assert.False(rcv.isValid(150));
+            Assert.True(rcv.isValid(2049));
+            Assert.False(rcv.isValid(2050));
+            Assert.False(rcv.isValid(2999));
+        }
+
+        [Fact]
+        public void MeshCopyCompactAndReaders_ProduceExactExpectedTopology()
+        {
+            var gen = new Sphere3Generator_NormalizedCube { EdgeVertices = 16 };
+            DMesh3 src = gen.Generate().MakeDMesh();
+            DMesh3 copy = new DMesh3(src);
+            DMesh3 compact = new DMesh3(src, bCompact: true);
+
+            Assert.Equal(src.VertexCount, copy.VertexCount);
+            Assert.Equal(src.TriangleCount, copy.TriangleCount);
+            Assert.Equal(src.VerticesBuffer.Length, copy.VerticesBuffer.Capacity);
+            Assert.Equal(src.TrianglesBuffer.Length, compact.TrianglesBuffer.Capacity);
+
+            // Binary STL round-trip through pre-sized STLReader
+            using var ms = new MemoryStream();
+            var writer = new STLWriter();
+            var meshes = new List<WriteMesh> { new WriteMesh(src) };
+            var writeRes = writer.Write(new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true), meshes, WriteOptions.Defaults);
+            Assert.Equal(IOCode.Ok, writeRes.code);
+            ms.Position = 0;
+
+            var builder = new DMesh3Builder();
+            var reader = new STLReader();
+            using var br = new BinaryReader(ms, System.Text.Encoding.UTF8, leaveOpen: true);
+            var readRes = reader.Read(br, ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, readRes.code);
+            Assert.Single(builder.Meshes);
+            Assert.Equal(src.TriangleCount, builder.Meshes[0].TriangleCount);
+            Assert.Equal(src.VertexCount, builder.Meshes[0].VertexCount);
+        }
+    }
+}
