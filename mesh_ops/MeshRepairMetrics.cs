@@ -49,9 +49,9 @@ namespace gs
         /// Count &gt; limit, not the full set): when Count &lt;= limit, the returned sorted list is the complete set
         /// of self-intersecting non-degenerate triangle pairs of mesh.
         /// </summary>
-        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit)
+        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
-            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1);
+            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel);
         }
 
         /// <summary>
