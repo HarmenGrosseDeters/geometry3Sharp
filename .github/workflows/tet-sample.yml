@@ -71,7 +71,7 @@ jobs:
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/ReleaseRemeshReduce -c Release
-          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReleaseRemeshReduce.dll" --shard "$PART" --shards 5 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 1800
+          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll" --shard "$PART" --shards 5 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 1800
       - uses: actions/upload-artifact@v4
         if: always()
         with:
