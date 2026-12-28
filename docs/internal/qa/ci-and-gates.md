@@ -269,19 +269,21 @@ over the whole net10.0 suite on Windows: about 30-40 min wall time, 60-80 billed
   quick stage (the changed areas; none for a run that is not a PR) plus a fixed platform-sensitive set (`PLATFORM_PREFIXES`:
   `Quad*`, `CrossField*`, `PureQuad*`, `QuadFixtureInput*`, `CoreMath*`), without Slow and Nightly. PositionField and IntegrableFrames
   have no test class of their own: the Quad* classes and PureQuadTests test them.
-- A selection of more than `WINDOWS_SPLIT_CLASSES` (150) classes runs in two legs, `windows-net10` and `windows-net10-b`
-  (owner 2026-12-27: batch thirteen did not fit into the 30 minutes): leg a the classes whose names contain one of
-  `WINDOWS_SHARD_A`, leg b the rest (`--windows-legs`, `--platform --leg a|b`). A smaller selection keeps one runner.
-- `full-ci-status` needs it: the merge gate `full-ci` is green only with `windows-net10` passed (both legs).
-- The PR leg of `netstandard` splits the same way (owner 2026-12-27: batch thirteen reached the 60 minutes), into
-  `netstandard` and `netstandard-2`: the second runs the classes whose names contain `RobustRepair` without `KeepExact`, the
-  first everything else and, being the lighter one, the Clipper2 tests, benchmark smoke runs and net48 builds.
+- A selection runs in as many legs as it needs (owner 2026-12-28): at most `LEG_SECONDS` (3,000 s) of expected test time per leg,
+  and a filter of at most `MAX_WINDOWS_FILTER_CHARS`. Classes are packed by their time on Windows without Slow tests
+  (`tools/windows_times.json`, refreshed with `tools/windows_times.py` from a run of `windows-full.yml`); the fixed set is in the
+  first leg. No class is dropped: a leg that does not match the selection, or a selection that no number of legs holds, fails.
+- Before, two legs split by name above 150 classes: one of 147 classes ran past 30 minutes, and a selection too long for one
+  command line fell back to a smoke set and stayed green (13 of 361 classes ran in one batch).
+- `full-ci-status` needs it: the merge gate `full-ci` is green only with every leg of `windows-net10` passed.
+- The PR leg of `netstandard` splits by the same rule into `netstandard`, `netstandard-2`, ...; the first also runs the Clipper2
+  tests, benchmark smoke runs and net48 builds. net48 takes about twice as long and has twice the time limit.
 - Budget: 5-8 min wall time, 10-16 billed minutes (Windows minutes count twice). The measured run is in the PR that added the job.
 
 ### The whole suite on Windows by hand (owner 2026-12-21: manual test workflows)
 
-The Windows leg of a PR runs a selection, and a selection too long for one command line falls back to a small fixed set without failing.
-`windows-full.yml` runs every net10.0 test class (without Nightly) on Windows in the three shards of `linux`. It starts by hand only and sets
+The Windows leg of a PR runs a selection. `windows-full.yml` runs every net10.0 test class (without Nightly) on Windows in the
+three shards of `linux`. It starts by hand only and sets
 no status. Its job `complete` fails when a class of the full test list is in none of the three trx files (`tools/ran_classes.py`).
 
 ## 2.16 Cost audit: net48 on pull requests, weekly coverage (owner 2026-12-03)
@@ -311,8 +313,7 @@ name `netstandard`. It builds the net48 test project (the missing APIs fail ther
 
 The analyzer tests (`ExactCodeAnalyzerTests`, `DeterminismScopeAnalyzerTests`, `DeterminismStage1ObligationTests`) are net10.0
 only (the test csproj), so `linux` runs them. One job, not two: the selection is minutes of tests, and a second Windows job would
-pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
-with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
+pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A selection that does not fit into one filter runs in more legs (2.15); no class is replaced or dropped.
 
 ### The daily net48 run (owner 2026-12-25)
 

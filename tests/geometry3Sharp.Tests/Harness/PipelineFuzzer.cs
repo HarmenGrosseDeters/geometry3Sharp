@@ -172,7 +172,8 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        public static DMesh3 BuildInput(PipelineChain c)
+        // portable: a cylinder and a profile are the same points on every platform (see ProfileInput); the fuzzer's chains keep the platform's sine and cosine
+        public static DMesh3 BuildInput(PipelineChain c, bool portable = false)
         {
             switch (c.Input) {
                 case "sphere": return ScenarioInputs.BumpySphere(c.Size, 0.02 * (c.Variant % 5));
@@ -180,9 +181,9 @@ namespace geometry3Sharp.Tests
                     var t = new ScenarioInputs.TorusImplicit { R = 1, r = 0.25 + 0.05 * (c.Variant % 4) };
                     return ScenarioInputs.ContouredTorus(t, 2.6 / c.Size);
                 }
-                case "cylinder": return ScenarioParts.Cylinder(0, 0, 0, 1 + 0.5 * (c.Variant % 3), 0.5, c.Size);
+                case "cylinder": return ScenarioParts.Cylinder(0, 0, 0, 1 + 0.5 * (c.Variant % 3), 0.5, c.Size, portable);
                 case "box": return ScenarioParts.Box(new Vector3d(0, 0, 0), new Vector3d(1, 1 + 0.5 * (c.Variant % 3), 0.6));
-                case "profile": return ProfileInput.Build(c.Size, c.Variant);
+                case "profile": return ProfileInput.Build(c.Size, c.Variant, portable);
                 default: return ScenarioInputs.HeightGridMesh(c.Size, 1, (x, y) => 0.15 * Math.Sin(3 * x + c.Variant) * Math.Cos(2 * y));
             }
         }
