@@ -127,6 +127,7 @@ namespace gs
             public double Largest, Bound;       // the largest distance of a point known to be missing; every point of the offset surface is within Bound of the result
             public List<Vector3d> Open = new List<Vector3d>();
             public long Patches, ThinPatches;
+            public long HintHits;      // (nearest searches that the triangle found last answered)
             public int CappedBlocks;            // searched after MaxCoverPatches were used
             public List<ThinPatch> Thin = new List<ThinPatch>();        // points of parts thinner than MissingMinDepth that are not in this result
             // the cover of other places of the same result
@@ -134,7 +135,7 @@ namespace gs
             {
                 Missing.AddRange(o.Missing); Open.AddRange(o.Open); Thin.AddRange(o.Thin);
                 Largest = Math.Max(Largest, o.Largest); Bound = Math.Max(Bound, o.Bound);
-                Patches += o.Patches; ThinPatches += o.ThinPatches; CappedBlocks += o.CappedBlocks;
+                Patches += o.Patches; ThinPatches += o.ThinPatches; HintHits += o.HintHits; CappedBlocks += o.CappedBlocks;
             }
             // the points that an earlier check found as well: the check after a round only looks around the refined cells, and only there it sees the thin end of a part that was missing as a whole before
             // (each is measured against the result in the end, see thin_missing)
@@ -172,6 +173,9 @@ namespace gs
             public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
             public CrossingProof Crossing;           // (if set: large pieces are proven at once from the band certificate)
             public bool Cancelled;
+            public bool UseHint = true;
+            public long HintHits;
+            int hint = DMesh3.InvalidID;     // (the input triangle found last: the next patch is mostly beside it)
             readonly long limit;
             public long ThinLimit;                   // patches of thin_open; what is not decided then counts as missing
             readonly Func<bool> cancelF;
@@ -200,7 +204,13 @@ namespace gs
                 Vector3d y2 = p + (ad + step) * n;
                 // (no part of that depth, but a thinner one can be there, also only near the rim of a patch larger than it: a cube of 0.001 cells left inside a box went unseen)
                 double sq;
+                // (the triangle found last is that near already: a search would find one too, and the patch goes the same way)
+                if (deep > r2 && UseHint && hint != DMesh3.InvalidID && MeshQueries.TriDistanceSqr(input.Mesh, hint, y2) < (deep - r2) * (deep - r2)) {
+                    ++HintHits;
+                    return thin_open(p, n, size, error, onPatch, ref known);
+                }
                 int at2 = input.FindNearestTriangle(y2, out sq, deep);      // (asked once, up to the larger distance: all_near below needs it too)
+                if (at2 != DMesh3.InvalidID) hint = at2;
                 if (deep > r2 && at2 != DMesh3.InvalidID && sq < (deep - r2) * (deep - r2))
                     return thin_open(p, n, size, error, onPatch, ref known);
                 // (also over a face the point can be on the other side: where a part touches or comes very near this one, inside that part)
@@ -243,11 +253,14 @@ namespace gs
                 Vector3d y = p + ad * n;
                 double r = size + error + slack, tiny = ThinMinDepth * h;
                 double sq;
+                if (UseHint && hint != DMesh3.InvalidID && Math.Sqrt(MeshQueries.TriDistanceSqr(input.Mesh, hint, y)) < ad - r) { ++HintHits; return false; }
+                // (before the search in the input: it is the cheaper of the two, and both only drop the patch)
+                if (covered(y, r, error)) return false;
                 int at = input.FindNearestTriangle(y, out sq, ad);
+                if (at != DMesh3.InvalidID) hint = at;
                 if (at != DMesh3.InvalidID && Math.Sqrt(sq) < ad - r) return false;
                 double below = ad * (1 - 1e-9);
                 if (!(sq < below * below)) at = DMesh3.InvalidID;      // (at |d| up to rounding: the point is on the offset surface)
-                if (covered(y, r, error)) return false;
                 if ((++thinPatches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 if (at != DMesh3.InvalidID && all_near(at, 0, ad, error)) return false;
                 int behind = input.FindNearestTriangle(p + (ad + tiny) * n, ad + 0.5 * tiny);
@@ -543,6 +556,8 @@ namespace gs
         const double WholePatchBelow = 0.45;
         /// <summary> (tests) true: the check for missing surface asks for the ball around a patch only, as before #3894 </summary>
         [ThreadStatic] internal static bool BallsOnlyForTests;
+        /// <summary> (tests) true: the check for missing surface searches the input for every patch, on the calls of this thread </summary>
+        [ThreadStatic] internal static bool NoNearestHintForTests;
 
         internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches, Func<DMeshAABBTree3, CrossingProof> crossing = null)
         {
@@ -573,12 +588,12 @@ namespace gs
             var done = new PatchSearch[blocks];
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
             // (a first patch, half a cell wide, is mostly within the ball at the default tolerance, half a cell: asking for its corners as well gains nothing there)
-            bool whole = tol < WholePatchBelow * h && !BallsOnlyForTests;
+            bool whole = tol < WholePatchBelow * h && !BallsOnlyForTests, useHint = !NoNearestHintForTests;
             int cappedFrom = turns_of(blocks);      // the first turn that is
             Action<int, int> one = (blk, turn) => {
                 if (done[blk] != null && turn < cappedFrom) return;      // (done already, not capped)
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, ThinLimit = limit, WholePatches = whole, Crossing = crossing != null ? crossing(resultTree) : null };
+                var s = new PatchSearch(tree, resultTree, d, h, tol, turn >= cappedFrom ? 0 : limit, cancelF) { Nearby = nearby, UseHint = useHint, ThinLimit = limit, WholePatches = whole, Crossing = crossing != null ? crossing(resultTree) : null };
                 if (thinLimit >= 0) s.ThinLimit = thinLimit;
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
@@ -616,7 +631,7 @@ namespace gs
             foreach (PatchSearch s in done) {
                 if (s == null) { all.Bound = double.PositiveInfinity; continue; }      // (cancelled)
                 all.Missing.AddRange(s.Missing); all.Largest = Math.Max(all.Largest, s.Largest); all.Bound = Math.Max(all.Bound, s.Bound);
-                all.Open.AddRange(s.Open); all.Patches += s.Patches; all.ThinPatches += s.ThinPatches; all.Thin.AddRange(s.Thin);
+                all.Open.AddRange(s.Open); all.Patches += s.Patches; all.ThinPatches += s.ThinPatches; all.HintHits += s.HintHits; all.Thin.AddRange(s.Thin);
             }
             CoverPatchesForTests += all.Patches + all.ThinPatches;
             return all;

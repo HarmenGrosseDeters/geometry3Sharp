@@ -18,7 +18,9 @@ namespace gs
     /// cloud) takes the signed distance to the wrap, blended over half that distance into the winding number field. So a hole is
     /// bridged by the wrap and not by the sagging winding number field, and the winding number is evaluated only within
     /// about 1.5 * HoleFactor local spacings of the points (the narrow band). The result is therefore not guaranteed to enclose the
-    /// points (the guarantee of the wrap): it is the iso-surface of a blended field.
+    /// points (the guarantee of the wrap): it is the iso-surface of a blended field. When ScannerPositions is set, PointCloudNormals
+    /// does not escalate Alpha, so the wrap can enter a gap instead of enclosing the oriented solid; when sampled points just inside
+    /// the winding surface fall outside the wrap, the winding number is used throughout and WrapAreaFraction is 0.
     ///
     /// The result is cleaned of small closed components (bubbles of the winding number field of noisy data): components with less
     /// than MinComponentAreaFraction of the area of the largest are removed, and the number removed and their share of the area are
@@ -103,7 +105,7 @@ namespace gs
         public int ComponentsRemoved;
         /// <summary> removed area as a fraction of the area before the cleanup </summary>
         public double RemovedAreaFraction;
-        /// <summary> the part of the result area that lies in the no-data zone (where the wrap decides): holes, gaps </summary>
+        /// <summary> the part of the result area that lies in the no-data zone (where the wrap decides): holes, gaps; 0 when the wrap is bypassed because it does not enclose the winding surface </summary>
         public double WrapAreaFraction;
         /// <summary> time of the phases in milliseconds: normals, trees, grid, cleanup </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
@@ -160,6 +162,7 @@ namespace gs
             DMesh3 wrap = NormalsStage.Wrap;
             var wrapTree = new DMeshAABBTree3(wrap, true);
             wrapTree.FindNearestTriangle(ps.GetVertex(0));
+            bool useWrap = ScannerPositions == null || WrapEnclosesSolid(ps, pointSpacing, pointTree, wrapTree, HoleFactor, Parallel);
 
             PhaseMilliseconds["trees"] = timer.ElapsedMilliseconds; timer.Restart();
             UsedCubeSize = CubeSize > 0 ? CubeSize : Spacing / 2.5;
@@ -236,7 +239,7 @@ namespace gs
                 double r = hole * s;
                 double mask = d <= r ? 0 : (d >= 1.5 * r ? 1 : Smooth((d - r) / (0.5 * r)));
                 double wrapField = 0;
-                if (mask > 0) {
+                if (useWrap && mask > 0) {
                     double sqr;
                     int t = wrapTree.FindNearestTriangle(p, out sqr);
                     double dist = t == DMesh3.InvalidID ? double.MaxValue : Math.Sqrt(sqr);
@@ -247,7 +250,7 @@ namespace gs
                 System.Threading.Interlocked.Increment(ref band);
                 double w = pointTree.FastWindingNumber(p);
                 double windField = (0.5 - w) * s;
-                return mask > 0 ? (1 - mask) * windField + mask * wrapField : windField;
+                return useWrap && mask > 0 ? (1 - mask) * windField + mask * wrapField : windField;
             };
 
             var mc = new MarchingCubes() {
@@ -283,16 +286,18 @@ namespace gs
             RemovedAreaFraction = total > 0 ? removed / total : 0;
             Result = mesh;
 
-            // the share of the surface in the no-data zone
-            double wrapArea = 0, all = 0;
-            foreach (int t in mesh.TriangleIndices()) {
-                double a = mesh.GetTriArea(t);
-                all += a;
-                Vector3d c = mesh.GetTriCentroid(t);
-                int j = pointTree.FindNearestPoint(c);
-                if (ps.GetVertex(j).Distance(c) > hole * pointSpacing[j]) wrapArea += a;
+            // the share of the surface in the no-data zone (0 when the wrap is bypassed)
+            if (useWrap) {
+                double wrapArea = 0, all = 0;
+                foreach (int t in mesh.TriangleIndices()) {
+                    double a = mesh.GetTriArea(t);
+                    all += a;
+                    Vector3d c = mesh.GetTriCentroid(t);
+                    int j = pointTree.FindNearestPoint(c);
+                    if (ps.GetVertex(j).Distance(c) > hole * pointSpacing[j]) wrapArea += a;
+                }
+                WrapAreaFraction = all > 0 ? wrapArea / all : 0;
             }
-            WrapAreaFraction = all > 0 ? wrapArea / all : 0;
 
             PhaseMilliseconds["cleanup"] = timer.ElapsedMilliseconds;
             // every point should be near the result: a component removed as a bubble that holds data (a small separate object) is not a bubble
@@ -448,6 +453,43 @@ namespace gs
         /// (the root finder's points between the nodes are not counted): at most about one per node (two threads can evaluate the same node)
         /// </summary>
         internal long LatticeNodes, LatticeEvaluations;
+
+        const int WrapCheckSamples = 2000;
+        const double HollowWrapThreshold = 0.10;
+
+        // With ScannerPositions, PointCloudNormals skips alpha escalation, so the wrap can enter a gap and form a thin hollow skin
+        // around the points rather than enclosing the solid. Sample points just inside the oriented surface: if more than
+        // HollowWrapThreshold of those inside the winding number (w > 0.5) lie outside the wrap, the wrap does not enclose the solid.
+        // If no sample lies inside the winding number (e.g. a very thin solid where the probe overshoots), keep the wrap.
+        private static bool WrapEnclosesSolid(DMesh3 ps, double[] pointSpacing, PointAABBTree3 pointTree, DMeshAABBTree3 wrapTree, double hole, bool parallel)
+        {
+            int m = ps.VertexCount;
+            if (m == 0) return true;
+            int step = Math.Max(1, m / WrapCheckSamples);
+            int sampleCount = (m - 1) / step + 1;
+            byte[] state = new byte[sampleCount];
+            Action<int> body = (k) => {
+                int i = k * step;
+                Vector3d n = new Vector3d(ps.GetVertexNormal(i));
+                double len2 = n.LengthSquared;
+                if (len2 < 1e-20) return;
+                n /= Math.Sqrt(len2);
+                Vector3d q = ps.GetVertex(i) - hole * (1.5 * pointSpacing[i]) * n;
+                if (!q.IsFinite) return;
+                if (pointTree.FastWindingNumber(q) > 0.5)
+                    state[k] = wrapTree.IsInside(q) ? (byte)1 : (byte)2;
+            };
+            if (parallel)
+                gParallel.ForRange(sampleCount, body);
+            else
+                for (int k = 0; k < sampleCount; ++k) body(k);
+            int insideWinding = 0, outsideWrap = 0;
+            for (int k = 0; k < sampleCount; ++k) {
+                if (state[k] != 0) insideWinding++;
+                if (state[k] == 2) outsideWrap++;
+            }
+            return insideWinding == 0 || outsideWrap <= HollowWrapThreshold * insideWinding;
+        }
 
         static double Smooth(double t)
         {
