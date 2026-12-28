@@ -37,6 +37,10 @@ Timings are relative: other sessions ran on the machine, and up to three probe p
   `global`, `slack50` / `slack25`). Raw rows: `results/snaplib_proc.jsonl` (the shipped pass) and `results/snaplib_proc_floors.jsonl` (the variants, with the
   library pass of the time, which had the per-triangle floors).
 
+- **Library fit (issue #4474), mode `fit <folder>`.** `MeshAlphaWrap.FitToInput` against the plain wrap and `SnapToInput` on real files (`thingi_*`), at d/40 with offset d/600 and
+  d/300 with d/3000: volume error, mean and largest distance both ways (40000 area samples each, independent of the option), clean check, topology, triangles and times. First a box with a
+  known volume error and a planted far vertex that the judge must refuse. On a runner: `real-data-run.yml` with `kind=bench`, `target=WrapAccuracyProbe`, `args=fit`, `usgs=0`. Results: #4474.
+
 ## Commands
 
 ```

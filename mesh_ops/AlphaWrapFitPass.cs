@@ -306,7 +306,7 @@ namespace gs
         /// mean (by triangle area) and largest distance of the vertices, edge midpoints and centroids of a to the mesh of b (verticesOnly: the largest distance of the vertices); false if cancelled.
         /// cells: the samples are spread by area instead. A triangle with more than its share of so many equal areas is sampled at the centroids of n x n equal
         /// parts too, and its mean is theirs (a flat face of two triangles would otherwise be seen at a handful of points); the others have no samples
-        /// on their edges, and their mean is the quadratic rule over corners and centroid; below a quarter of a share the corners alone do (dense inputs)
+        /// on their edges, and their mean is the quadratic rule over corners and centroid; below a tenth of a share the corners alone do (dense inputs)
         /// </summary>
         internal static bool Distances(DMesh3 a, DMeshAABBTree3 b, int maxThreads, WorkerTeam shared, Func<bool> cancel, out double mean, out double max, bool verticesOnly = false, int cells = 0)
         {
@@ -322,7 +322,7 @@ namespace gs
                 cornersOnly = new bool[nt];
                 foreach (int t in a.TriangleIndices()) {
                     double share = a.GetTriArea(t) / all * cells;
-                    cornersOnly[t] = share < 0.25;
+                    cornersOnly[t] = share < 0.1;
                     if (!(share > 1)) continue;
                     int n = (int)Math.Ceiling(Math.Sqrt(share));
                     partOf.Add(t); partSide.Add(n); partStart.Add(parts);
