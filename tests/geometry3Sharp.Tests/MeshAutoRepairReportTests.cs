@@ -140,7 +140,7 @@ namespace geometry3Sharp.Tests
         [InlineData("crossing")]
         public void ChangeNoResult(string name)
         {
-            var plain = new MeshAutoRepair(Scene(name));
+            var plain = new MeshAutoRepair(Scene(name)) { CheckSelfIntersections = false };
             Assert.True(plain.Apply());
             Assert.Null(plain.ResultSelfIntersects);
             Assert.True(double.IsNaN(plain.MeasuredVolumeIoU) && double.IsNaN(plain.ResultVolumeMissing) && double.IsNaN(plain.ResultVolumeExtra));

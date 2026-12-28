@@ -148,6 +148,12 @@ namespace g3
         // scale: a power of two for the coordinates (exact), where the volume of the component could leave the range of a double
         internal static bool negative_volume(DMesh3 mesh, List<int> component, double scale = 1)
         {
+            return negative_scaled_volume(mesh, component, 1);
+        }
+
+        // the same, scale: a power of two for the coordinates (exact), where the volume of the component could leave the range of a double
+        static bool negative_scaled_volume(DMesh3 mesh, List<int> component, double scale)
+        {
             Vector3d o = mesh.GetVertex(mesh.GetTriangle(component[0]).a);
             double v6 = 0, norms = 0, under = 0;
             foreach (int t in component) {

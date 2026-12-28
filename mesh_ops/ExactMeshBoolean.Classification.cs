@@ -319,6 +319,12 @@ namespace g3
                     winding[m] = given[m];
                 return result;
             };
+            // (the inputs whose number changes the operation without those of the others)
+            var alone = new bool[nm];
+            Action<bool> noteAlone = given_ => {
+                foreach (int m in negative)
+                    alone[m] = alone[m] || (winding[m] < 0 && insideWith(m, -winding[m]) != given_);
+            };
             for (int i = 0; i < n; ++i) {
                 if (representative[i] == false)
                     continue;
@@ -345,6 +351,8 @@ namespace g3
                     }
                 bool inFront = inside(winding, touched);
                 bool frontTurned = negative.Count > 0 ? insideTurned() : inFront;
+                if (frontTurned != inFront)
+                    noteAlone(inFront);
                 foreach (int m in openInputs) {
                     mine[m] = ot.Mesh == m;
                     if (stack[i] != null)
@@ -387,8 +395,10 @@ namespace g3
                 flip[i] = inFront;
                 if (negative.Count > 0) {
                     bool backTurned = insideTurned();
+                    if (backTurned != inBack)
+                        noteAlone(inBack);
                     if (frontTurned != inFront || backTurned != inBack)
-                        add_inside_out_effect(ot, stack[i], (frontTurned ? 1 : 0) - (inFront ? 1 : 0), (backTurned ? 1 : 0) - (inBack ? 1 : 0), negative);
+                        add_inside_out_effect(ot, stack[i], (frontTurned ? 1 : 0) - (inFront ? 1 : 0), (backTurned ? 1 : 0) - (inBack ? 1 : 0), negative, alone);
                     negative.Clear();
                 }
                 foreach (int m in openInputs) {

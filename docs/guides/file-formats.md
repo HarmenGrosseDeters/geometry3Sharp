@@ -7,9 +7,9 @@
 ## Triangle Mesh & Point Cloud Formats
 
 - **Namespace & classes:** `g3.StandardMeshReader`, `g3.StandardMeshWriter`, `ReadOptions`, `WriteOptions`
-- **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMesh` returns `null` on read failure (and throws if a file reads cleanly but contains no mesh).
-- **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMesh` returns the first one only and says nothing about the rest. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart); `ReadMeshes` returns a list, one per part.
-- **Content that is not read:** where a reader leaves out part of a file (eg data after the declared counts, a required 3MF or glTF extension), the result is `Ok` and `StandardMeshReader.warningEvent` says what; connect to it to notice incomplete meshes. 3MF files in the 0.93 namespace are read; a model in an unknown namespace fails. glTF morph target weights, GPU instancing and meshes of other scenes are not read, each with a warning; a skinned glTF mesh is placed by its joints (its rest pose), not by its node.
+- **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMeshes`, `ReadMergedMesh` and `ReadMesh` return `null` on read failure. `ReadMesh` throws if it refuses the file (below) or if the file reads cleanly but contains no mesh.
+- **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMeshes` returns a list, one mesh per object. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart). `ReadMesh` is for files that hold one mesh ([table](#which-files-readmesh-reads)).
+- **Content that is not read:** where a reader leaves out part of a file (eg data after the declared counts, a required 3MF or glTF extension), the result is `Ok` and `StandardMeshReader.warningEvent` says what; connect to it, or pass a handler to `ReadMeshes`, `ReadMergedMesh` or `ReadMesh`, to notice incomplete meshes. 3MF files in the 0.93 namespace are read; a model in an unknown namespace fails. glTF morph target weights, GPU instancing and meshes of other scenes are not read, each with a warning; a skinned glTF mesh is placed by its joints (its rest pose), not by its node.
 - **Colors and attributes that are not read** also give a warning: PLY face colors and face `texcoord`, and OBJ vertex colors if only some vertices have one. So do XYZ values 4 to 6 that look like colors rather than normals, a 3MF part with another unit than the root model, and a GLB file shorter than its header says.
 - **Vertex limit:** a vertex takes at most 32,766 triangles. `DMesh3Builder` doubles a full vertex and gives the further triangles to the new one, so no surface is missing, but the mesh has an open seam there. `DoubledVertices` counts them; `StandardMeshReader` says how many in a warning and in the result message, while the code stays `Ok`.
 - **Non-finite coordinates:** by default (`ReadOptions.AllowNonFiniteCoordinates = false`), NaN or infinite vertex coordinates (including text values overflowing `double`) fail with `IOCode.FileParsingError` on every .NET runtime. Set `AllowNonFiniteCoordinates = true` to accept them.
@@ -19,7 +19,10 @@
 using System.Collections.Generic;
 using g3;
 
-// Simple static read/write
+// One mesh per object of the file; the handler gets the warnings
+List<DMesh3> objects = StandardMeshReader.ReadMeshes("scene.glb", (msg, _) => Console.WriteLine(msg));
+
+// Or everything as one mesh
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
 if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
@@ -33,7 +36,7 @@ IOWriteResult plateRes = StandardMeshWriter.WriteFile("plate.3mf", parts, WriteO
 if (plateRes.code != IOCode.Ok)
     Console.WriteLine(plateRes.message);
 
-// Capture reader warnings (warningEvent is an instance event, not available on static helpers)
+// With ReadOptions: connect to warningEvent of a reader instance
 var builder = new DMesh3Builder();
 var reader = new StandardMeshReader { MeshBuilder = builder };
 reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
@@ -55,6 +58,17 @@ if (readRes.code == IOCode.Ok)
 | `.3mf` | yes | yes | Core spec + `basematerials`, `m:colorgroup`, `t:trianglesets`, `b:beamlattice` (`BeamLattice3`); converts to mm by default |
 | `.glb` / `.gltf` | yes | yes | glTF 2.0; node transforms applied, primitives as face groups, normals/colors/UVs; on an error nothing is appended to the builder (#1786); indices must be unsigned integer accessors |
 
+### Which files `ReadMesh` reads
+
+| Format | `ReadMesh` |
+|---|---|
+| `.3mf`, `.gltf`, `.glb` | Always refused (`NotSupportedException`), also with one object |
+| `.stl` | Binary and ASCII with one solid are read; ASCII with several solids that have vertices is refused (also a solid whose triangles are all degenerate) |
+| `.g3mesh` | Read if it holds one mesh with vertices; refused if it was written with several |
+| `.obj`, `.off`, `.ply`, `.xyz` | Read (one mesh with the default options `ReadMesh` uses) |
+
+Use `ReadMeshes` or `ReadMergedMesh` for a refused file. Up to 1.0.324, `ReadMesh` returned the first mesh and dropped the others.
+
 ### Precision, Units & Large Coordinates (UTM)
 
 - **float32 output at UTM-sized coordinates:** binary STL (`WriteOptions.bWriteBinary`) casts every vertex to `float32`, and many glTF/GLB and 3MF consumers read positions as `float32`. A `float32` has 24 mantissa bits, so at 5,000,000 m the spacing is 0.5 m and a vertex moves by up to 0.25 m. Recentre before writing (translate by the bounding-box center), keep the offset, and add it back after reading; `MeshIOExample.Float32RoundTrip` ([source](../examples/MeshIOExample.cs)) shows the error with and without. `GLTFWriter` and PLY need no manual step (see below).
@@ -67,7 +81,8 @@ if (readRes.code == IOCode.Ok)
 - **OBJ materials and groups (`OBJReader`, `OBJWriter`):** in an OBJ file a `g` or `usemtl` line holds for all faces after it. `OBJWriter` therefore puts faces of a mesh without groups that follow a group under `g default`, and gives triangles without a material that follow one with a material `usemtl default`, a grey material it adds to the `.mtl` file. Different materials with one name are written as `name`, `name_2`.
 - **OBJ with `ReadOptions.ReadMaterials`:** one mesh per used material, and one for the faces without a material. A material name is all words after `newmtl` or `usemtl`. A name defined again is still one material, with the last definition; of several files in one `mtllib` line the first that defines the name counts.
 - **PLY (`PLYReader` / `PLYWriter`):** positions are written as `double` unless `WriteOptions.RealPrecisionDigits <= 7`. Face-less `.ply` files load as vertex-only `DMesh3` point sets, which `MeshAlphaWrap(mesh)` accepts directly.
-- **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Materials, Draco, and meshopt are not supported.
+- **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Draco and meshopt are not supported.
+- **glTF PBR materials (`ReadOptions.ReadMaterials` / `WriteOptions.bWriteMaterials`):** ignored unless opted in (`GLTFReader.ReadMaterials`, `GLTFWriter.WriteMaterials`), preserving `PbrMaterial` factors and image URIs. Embedded (`bufferView`) images, `texCoord` != 0, `KHR_texture_transform`, and samplers are not read (first three emit warnings); damaged material entries or fields warn and are skipped so the mesh is still read. `GLTFWriter` refuses textured `PbrMaterial`s without `TEXCOORD_0` UVs (`IOCode.WriterError`) and skips non-`PbrMaterial` entries (e.g. `OBJMaterial`) with an `IOCode.Ok` message.
 - **3MF (`ThreeMFReader` / `ThreeMFWriter`):** `ThreeMFReader.ConvertToMillimeters` is `true` by default. A mirroring item or component transform turns the triangles, so the volume keeps its sign. A model part that does not match its checksum in the zip file is `FileParsingError`. `ThreeMFWriter` writes coordinates unscaled in its configured `Unit` (millimeter by default). The package is byte-reproducible (output change, owner 2026-11-22): every zip entry carries the fixed time 1980-01-01 00:00:00 instead of the time of the write, so two writes of the same meshes with the same options give the same bytes on one runtime and operating system.
 - **3MF per-part transforms (`ThreeMFTransform`):** **Experimental:** the struct and overload may change. Pass per-mesh build-item transforms (`ThreeMFTransform.FromTranslation`, `FromFrame`, `FromRotationTranslation`, or general 3x3 + translation) via `ThreeMFWriter.ItemTransforms` or `ThreeMFWriter.Write(stream, meshes, itemTransforms, options)`. Identity transforms omit the XML attribute, keeping untransformed output byte-identical.
 - **3MF manufacturing extensions (`ThreeMFExtensions`, `BeamLattice3`):** `ThreeMFReader` reads `basematerials`, `m:colorgroup`, `t:trianglesets` (`t:ref` and `t:refrange`), and `b:beamlattice` into `Extensions`. Limits keep `MaxElements = 50000000`; `MaxVertices`, `MaxTriangles`, `MaxBeams`, `MaxDecompressedBytes`, and `MaxEntries` default to `0` (off), and `Cancel` cancels cleanly. Damaged extra data warns and drops only that item while keeping triangles (`IOCode.Ok`). `ApplyTriangleSetsToGroups`, `TransferColorsToVertices`, and `TessellateBeamLattices` default to `false`.

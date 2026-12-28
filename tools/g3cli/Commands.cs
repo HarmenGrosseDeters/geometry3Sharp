@@ -278,7 +278,7 @@ namespace g3cli
                         .ToList();
                     if (ignoredRobust.Count > 0)
                         warnings.Add($"method 'auto' ignores robust-only options: {string.Join(", ", ignoredRobust)}");
-                    var repair = new MeshAutoRepair(new DMesh3(mesh));
+                    var repair = new MeshAutoRepair(new DMesh3(mesh)) { CheckSelfIntersections = false };   // (the result is checked below)
                     configure(repair);
                     // (false also where nothing is left, which the check below says)
                     if (repair.Apply() == false && repair.Mesh.TriangleCount > 0)
@@ -427,7 +427,8 @@ namespace g3cli
                 // (a result that is not clean is said so even where the metrics skip the self-intersection count)
                 string notClean = selfInt ? ((JsonObject)o["mesh"])["not_clean_reason"]?.GetValue<string>() ?? "" : MeshRobustRepair.NotCleanReason(result, true);
                 if (notClean != "")
-                    warnings.Add("the repair result is not clean: " + notClean);
+                    warnings.Add("the repair result is not clean: " + notClean
+                        + (args.String("method") == "auto" && notClean.Contains("self-intersections") ? " (method 'auto' removes no crossings, use method 'robust')" : ""));
                 o["warnings"] = Warnings(warnings);
                 return o;
             };
@@ -772,6 +773,7 @@ namespace g3cli
             c.Params.Add(new Param("allow_open", ParamType.Boolean, "accept inputs that are not closed (winding number sense) and classify them by the generalized winding number above 1/2 (an open cutting surface then usually cuts nothing); false (default, as ExactMeshBoolean.AllowOpenMeshes): fail with operation_failed (OpenInput)") { Default = false });
             c.Params.Add(new Param("orientation", ParamType.String, "a closed input with inconsistently oriented faces: refuse (fail with operation_failed, boolean_status inconsistent_orientation) or area_majority (orient each component by its larger part by area, as before) or by_nesting (an input that is closed modulo 2 and embedded is oriented by the parity of the crossings of one exact ray per component: the solid is what the surface encloses; fails with boolean_status self_intersecting_inconsistent if it self-intersects and is inconsistently oriented)") { Default = "refuse", Enum = new[] { "refuse", "area_majority", "by_nesting" } });
             c.Params.Add(new Param("count_inside_out", ParamType.Boolean, "count the closed components of the inputs that are inside-out (boolean.inside_out_cells; up to about 10 percent of a boolean of 800k-triangle inputs, off: free)") { Default = false });
+            c.Params.Add(new Param("refuse_inside_out", ParamType.Boolean, "refuse a closed input (or a closed part of one) that is stored inside out where the result would lack its solid (InsideOutInput); false takes the inputs as given. Not asked with op at_least and xor") { Default = true });
             c.Params.Add(SafeRounding());
             AddRoundingTolerances(c);
             c.Params.Add(SimplifyFlatRegions());
@@ -835,6 +837,7 @@ namespace g3cli
                 string orientation = args.String("orientation");
                 op.Orientation = orientation == "area_majority" ? ExactMeshBoolean.OrientationModes.AreaMajority : orientation == "by_nesting" ? ExactMeshBoolean.OrientationModes.ByNesting : ExactMeshBoolean.OrientationModes.Refuse;
                 op.CountInsideOutCells = args.Bool("count_inside_out");
+                op.RefuseInsideOutInputs = args.Bool("refuse_inside_out");
                 op.SafeRounding = args.Bool("safe_rounding");
                 ApplyRoundingTolerances(op, args);
                 op.SimplifyFlatRegions = args.Bool("simplify_flat_regions");
@@ -896,6 +899,7 @@ namespace g3cli
                     SafeRounding = args.Bool("safe_rounding"), SimplifyFlatRegions = args.Bool("simplify_flat_regions"),
                     Orientation = ExactMeshBoolean.OrientationModes.AreaMajority,
                     AllowOpenMeshes = true,     // (resolve repairs one mesh, open or not, as ExactMeshBoolean.Resolve)
+                    RefuseInsideOutInputs = false,     // (as ExactMeshBoolean.Resolve: a mesh turned inside out gives an empty result, reported as empty_result)
                 };
                 ApplyRoundingTolerances(op, args);
                 if (op.Compute() == false)

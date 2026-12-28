@@ -106,7 +106,7 @@ static class LabelRun
         r["canary_overlap_tris"] = overlap;
         r["canary_overlap_group2_tris"] = overlapG2;
 
-        DMesh3 a = StandardMeshReader.ReadMesh(fa), b = StandardMeshReader.ReadMesh(fb);
+        DMesh3 a = StandardMeshReader.ReadMergedMesh(fa), b = StandardMeshReader.ReadMergedMesh(fb);
         if (a == null || b == null) {
             r["ok"] = false; r["error"] = "load failed";
             Console.WriteLine(JsonSerializer.Serialize(r));

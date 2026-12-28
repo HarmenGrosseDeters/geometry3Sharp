@@ -27,6 +27,9 @@ namespace g3
         sealed class InsideOutEffect
         {
             public bool[] OfInput;
+            // the inputs that change a piece by themselves, and the pairs (m nm + k) that have a negative number at the same piece
+            public bool[] Alone;
+            public HashSet<long> Together = new HashSet<long>(EdgeKeyComparer.Instance);
             public bool[] Source;
             public List<Vector3d>[] Places;
             public double[] Volume, Area;
@@ -53,13 +56,19 @@ namespace g3
         }
 
         // a piece on the boundary of the region where the result changes: by front and back (-1, 0, 1: outside instead of inside, the same, inside instead of outside), for the inputs in negative
-        void add_inside_out_effect(ExactMeshArrangement.OutputTriangle t, List<int> stack, int front, int back, List<int> negative)
+        void add_inside_out_effect(ExactMeshArrangement.OutputTriangle t, List<int> stack, int front, int back, List<int> negative, bool[] alone)
         {
             InsideOutEffect e = insideOutEffect ?? (insideOutEffect = new_inside_out_effect(arr.Meshes.Count));
             Vector3d a = (arr.PointToVector(t.A) - e.Origin) * e.Scale, b = (arr.PointToVector(t.B) - e.Origin) * e.Scale, c = (arr.PointToVector(t.C) - e.Origin) * e.Scale;
-            double volume = a.Dot(b.Cross(c)) / 6, area = (b - a).Cross(c - a).Length / 2;
+            // (by the edges: with the three corners the rounding would not get smaller with the triangle, and a region of the size of a last digit would seem thick)
+            Vector3d normal = (b - a).Cross(c - a);
+            double volume = a.Dot(normal) / 6, area = normal.Length / 2;
+            e.Alone = alone;
             foreach (int m in negative) {
                 e.OfInput[m] = true;
+                foreach (int k in negative)
+                    if (k != m)
+                        e.Together.Add((long)m * e.OfInput.Length + k);
                 e.Volume[2 * m] += volume * ((back > 0 ? 1 : 0) - (front > 0 ? 1 : 0));
                 e.Volume[2 * m + 1] += volume * ((back < 0 ? 1 : 0) - (front < 0 ? 1 : 0));
                 e.Area[m] += area;
@@ -91,7 +100,7 @@ namespace g3
             // (resolution, 2^-50 of the largest coordinate: rounding moves a point by up to sqrt(3) 2^-53 of it, the two sides of a part together by twice that, and as much again)
             e.Limit = RoundingMaxDisplacement * size;
             double resolution = 8.8817841970012523e-16 * far;
-            var named = new List<string>();
+            var partsOf = new int[prepared.Length];
             for (int m = 0; m < prepared.Length; ++m) {
                 if (e.OfInput[m] == false)
                     continue;
@@ -104,6 +113,16 @@ namespace g3
                 double solid;
                 int parts = inside_out_parts(prepared[m].Input, m, out solid);
                 if (parts > 0 && (is_thin(changed, e.Area[m]) == false || changed > 1e-3 * solid))
+                    partsOf[m] = parts;
+            }
+            // (what counts is the change by the inputs that have such parts: the wall of a hollow of one input that sticks out into a turned part of another has a negative number too)
+            var named = new List<string>();
+            for (int m = 0; m < prepared.Length; ++m) {
+                int parts = partsOf[m];
+                bool counts = parts > 0 && e.Alone[m];
+                for (int k = 0; k < prepared.Length && parts > 0 && counts == false; ++k)
+                    counts = partsOf[k] > 0 && e.Together.Contains((long)m * e.OfInput.Length + k);
+                if (counts)
                     named.Add("input mesh " + input_number(m) + " is stored inside out (" + (parts == 1 ? "a closed part of it encloses" : parts + " closed parts of it enclose") + " a negative volume)");
             }
             if (named.Count == 0)
@@ -112,7 +131,7 @@ namespace g3
                 " (RefuseInsideOutInputs = false takes the inputs as given)";
         }
 
-        // the inside-out parts of the closed input m: the parts (joined across edges by position) with a certainly negative volume that are inside out (is_inside_out) and have a piece
+        // the inside-out parts of the closed input m: the parts (closed_parts) with a certainly negative volume that are inside out (is_inside_out) and have a piece
         // of the changed region or enclose a place of it (the solid of the other input that lies within a turned one). solid: the sum of the absolute volumes of the parts
         [MethodImpl(JitHints.Optimize)]
         int inside_out_parts(DMesh3 mesh, int m, out double solid)
@@ -121,16 +140,13 @@ namespace g3
             var triangleOf = new int[mesh.MaxTriangleID];
             foreach (int ti in arr.MeshTriangles[m])
                 triangleOf[arr.Triangles[ti].Tid] = ti;
-            EdgeTable edges = EdgeTable.Build(mesh, weld_vertices(mesh));
             int count = 0;
             solid = 0;
             e.ThinParts = 0;
             e.ThinVolume = 0;
-            List<bool> joined;
-            List<List<int>> parts = closed_parts(mesh, edges, out joined);
-            for (int k = 0; k < parts.Count; ++k) {
-                solid += scaled_volume_and_area(mesh, parts[k]).x;
-                if (changes_by_part(mesh, m, parts[k], triangleOf) || (joined[k] && own_part_turned(mesh, m, parts[k], triangleOf)))
+            foreach (List<int> part in closed_parts(mesh)) {
+                solid += scaled_volume_and_area(mesh, part).x;
+                if (changes_by_part(mesh, m, part, triangleOf))
                     ++count;
             }
             // (thin parts, as thin as the rounding may move the surface: together small beside the solids of the input, they are no loss to speak of)
@@ -153,7 +169,7 @@ namespace g3
 
         bool changes_by_part(DMesh3 mesh, int m, List<int> part, int[] triangleOf)
         {
-            if (negative_volume(mesh, part, insideOutEffect.Scale) == false)
+            if (negative_scaled_volume(mesh, part, insideOutEffect.Scale) == false)
                 return false;
             bool there = false;
             for (int k = 0; k < part.Count && there == false; ++k)
@@ -172,7 +188,7 @@ namespace g3
 
         bool is_thin(double volume, double area)
         {
-            return 2 * volume <= insideOutEffect.Limit * area || area <= insideOutEffect.Limit * insideOutEffect.Limit;
+            return 2 * volume <= insideOutEffect.Limit * area;
         }
 
         // Is a closed part of input m with a negative volume stored inside out: in front of most of its surface the winding number of the input is negative. The wall of a hollow has
@@ -272,10 +288,47 @@ namespace g3
             return false;
         }
 
-        // The triangles of a closed mesh by parts that are closed by themselves: joined across edges with two triangles; those that end at an edge with more (solids that touch there,
-        // or stored several times) joined across these edges too
-        static List<List<int>> closed_parts(DMesh3 mesh, EdgeTable edges, out List<bool> joined)
+        // The triangles of a closed mesh by its closed parts: the components of the mesh that are closed by their own vertices (so a turned box that touches a larger one along an edge is
+        // a part of its own); the others, closed by position only, joined across the edges by position, also those with more than two triangles
+        static List<List<int>> closed_parts(DMesh3 mesh)
         {
+            var parts = new List<List<int>>();
+            var done = new bool[mesh.MaxTriangleID];
+            var open = new bool[mesh.MaxTriangleID];
+            bool anyOpen = false;
+            for (int root = 0; root < done.Length; ++root) {
+                if (done[root] || mesh.IsTriangle(root) == false)
+                    continue;
+                done[root] = true;
+                var part = new List<int> { root };
+                bool closed = true;
+                for (int k = 0; k < part.Count; ++k) {
+                    Index3i near = mesh.GetTriNeighbourTris(part[k]);
+                    for (int j = 0; j < 3; ++j) {
+                        if (near[j] == DMesh3.InvalidID)
+                            closed = false;
+                        else if (done[near[j]] == false) {
+                            done[near[j]] = true;
+                            part.Add(near[j]);
+                        }
+                    }
+                }
+                if (closed)
+                    parts.Add(part);
+                else {
+                    anyOpen = true;
+                    foreach (int t in part)
+                        open[t] = true;
+                }
+            }
+            if (anyOpen)
+                join_open_parts(mesh, open, parts);
+            return parts;
+        }
+
+        static void join_open_parts(DMesh3 mesh, bool[] open, List<List<int>> parts)
+        {
+            EdgeTable edges = EdgeTable.Build(mesh, weld_vertices(mesh));
             int[] triangles, start;
             edge_components(mesh, edges, out triangles, out start);
             int n = start.Length - 1;
@@ -283,6 +336,8 @@ namespace g3
             var at = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             for (int c = 0; c < n; ++c)
                 for (int k = start[c]; k < start[c + 1]; ++k) {
+                    if (open[triangles[k]] == false)
+                        continue;
                     Index3i w = edges.Welded[triangles[k]];
                     for (int j = 0; j < 3; ++j) {
                         if (w[j] == w[(j + 1) % 3] || edges.Neighbour[3 * triangles[k] + j] >= 0)
@@ -295,48 +350,20 @@ namespace g3
                             at[key] = c;
                     }
                 }
-            var parts = new List<List<int>>();
-            joined = new List<bool>();      // (made of several of these)
             var index = new int[n];
             for (int c = 0; c < n; ++c)
                 index[c] = -1;
-            for (int c = 0; c < n; ++c) {
-                int r = find_root(parent, c);
-                if (index[r] < 0) {
-                    index[r] = parts.Count;
-                    parts.Add(new List<int>());
-                    joined.Add(false);
-                } else
-                    joined[index[r]] = true;
-                for (int k = start[c]; k < start[c + 1]; ++k)
-                    parts[index[r]].Add(triangles[k]);
-            }
-            return parts;
-        }
-
-        // Of a part that is joined at an edge with more than two triangles: is one of its solids turned, one that is closed by its own vertices (a turned box that touches a larger one along an
-        // edge: together their volume is positive)
-        bool own_part_turned(DMesh3 mesh, int m, List<int> joined, int[] triangleOf)
-        {
-            var done = new HashSet<int>();
-            foreach (int root in joined) {
-                if (done.Add(root) == false)
-                    continue;
-                var part = new List<int> { root };
-                bool closed = true;
-                for (int k = 0; k < part.Count; ++k) {
-                    Index3i near = mesh.GetTriNeighbourTris(part[k]);
-                    for (int j = 0; j < 3; ++j) {
-                        if (near[j] == DMesh3.InvalidID)
-                            closed = false;
-                        else if (done.Add(near[j]))
-                            part.Add(near[j]);
+            for (int c = 0; c < n; ++c)
+                for (int k = start[c]; k < start[c + 1]; ++k) {
+                    if (open[triangles[k]] == false)
+                        continue;
+                    int r = find_root(parent, c);
+                    if (index[r] < 0) {
+                        index[r] = parts.Count;
+                        parts.Add(new List<int>());
                     }
+                    parts[index[r]].Add(triangles[k]);
                 }
-                if (closed && part.Count < joined.Count && changes_by_part(mesh, m, part, triangleOf))
-                    return true;
-            }
-            return false;
         }
     }
 }
