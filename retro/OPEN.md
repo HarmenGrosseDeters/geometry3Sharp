@@ -17,13 +17,13 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1219-6 | script or test that greps each constant named in an algorithm document against the source line it cites (check_docs name check of #3033 is a start) | "Clean up repo and documentation" | 2026-12-19 | open |
 | R1222-1 | HANDOVER entry for the night of 12-22 (merges, merge-owner changes, decisions, held PRs); entry per merge batch | ops | 2026-12-22 | rejected 2026-12-28 (coordinator: moot or no value left) |
 | R1222-2 | list results that used ResultVolumeIoU / MeshFidelityMetrics on open multi-part inputs; inside-out open part as canary | "Rate every feature beyond robust" | 2026-12-22 | open |
-| R1222-3 | owner-facing results carry head SHA, real sample n and counter-review state, else 'preliminary' | coordinator | 2026-12-22 | open |
+| R1222-3 | owner-facing results carry head SHA, real sample n and counter-review state, else 'preliminary' | coordinator | 2026-12-22 | solved 2026-12-28 (rule in MEMORY.md) |
 | R1223-1 | label open wrong successes, known-limit line each and the changed defaults in the release notes | "Rate every feature beyond robust" | 2026-12-23 | open: wrong-success label and #3513, #3654, #3658 in Known limits missing (three issues closed) |
 | R1223-2 | volume-missing check on PrintPrep C3 passes; C preliminary until then | PrintPrep thread | 2026-12-23 | done 2026-12-24 (99.04 void, #3510) |
 | R1223-3 | master batch must not show success after a red run on the same SHA (CI change) | Harmen (OK), CI thread | 2026-12-23 | done 2026-12-25 (#3497) |
-| R1224-1 | a card for a change that missed its registered bar says so first and names a new bar or why the old one was wrong | coordinator | 2026-12-24 | open |
+| R1224-1 | a card for a change that missed its registered bar says so first and names a new bar or why the old one was wrong | coordinator | 2026-12-24 | solved 2026-12-28 (rule in MEMORY.md) |
 | R1224-2 | wrong-success label; #3513, #3654, #3658 in Known limits | "Rate every feature beyond robust" | 2026-12-24 | open |
-| R1224-3 | MEMORY.md under 16 KB | retro (for coordinator) | 2026-12-24 | open |
+| R1224-3 | MEMORY.md under 16 KB | retro (for coordinator) | 2026-12-24 | solved 2026-12-28 (MEMORY.md about 14.4 KB, topic notes in index-topics.md) |
 | R1225-1 | master: netstandard-c exceeds 60 min, no complete run since 12-24; split or speed up | CI thread; Harmen (OK) | 2026-12-25 | done 2026-12-26 |
 | R1225-2 | ExactPoints_ComputedConcurrently failed once on net11: issue and repeat run | boolean thread | 2026-12-25 | done 2026-12-25 (#3893, #3914) |
 | R1225-3 | night batch two: full Linux run at the merged commit, or say on the card that there is none | merge thread | 2026-12-25 | closed 2026-12-26 (merged on card) |
@@ -41,3 +41,6 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1228-5 | README alpha wrap row: not re-run since two default changes; rerun the 800 or say so | rating thread | 2026-12-28 | solved 2026-12-28: 100 fresh Thingi10K files, no fault on them (#3494 comment 8147206059); README wording open |
 | R1228-6 | README reading row (after #4439) and release list rows without a run (convex decomposition) or out of date (MeshOffset) | rating thread | 2026-12-28 | open |
 | R1228-7 | performance phase (12-24): no retro tracked it; plan against result every Monday, first 2027-01-04 | retro; "Plan the performance phase again" | 2026-12-28 | open |
+| R1214-1 | capped cylinders at n = 64000 end in OpenInput after the grid snap; only a sentence in a #2230 comment, no own issue | no owner | 2026-12-14 | open |
+| R1215-1 | tools/merge_train.py retired but still in the tree | no owner | 2026-12-15 | open |
+| R1216-1 | #2602 closed on an attribution from 2 of 54 models | no owner | 2026-12-16 | open |
