@@ -1,0 +1,55 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using g3;
+
+namespace RoundingLeftoversG8
+{
+    // #4491: fresh models, the option off against on at two work limits. fresh dir id other out: seven booleans of a model, one FRESH row each (counts and times)
+    static class Fresh
+    {
+        public static int Run(string[] a)
+        {
+            string dir = a[0], id = a[1], other = a[2], save = a[3]; Generators.RealTimeoutSeconds = 60;
+            Func<CaseSpec, double, bool, RunOutcome> run = (spec, limit, raw) => {
+                Generators.BeforeCompute = b => { b.RoundingConflictSearch = null; b.Orientation = ExactMeshBoolean.OrientationModes.Refuse; if (limit > 0) { b.RoundingLeftoverCure = true; b.RoundingLeftoverCureMaxPairTests = (long)(1e6 * limit); } };
+                return Generators.Execute(spec, thingiDir: dir, computeRaw: raw);
+            };
+            // (the code is compiled by these: else the first boolean, always the one without the option, would look slower)
+            foreach (var (seed, copies, small, far) in new[] { (16, 1, 2e-4, 0.0), (32, 1, 2e-4, 0.0), (6, 4, 1e-6, 1e3), (18, 4, 1e-6, 0.0) })
+                foreach (bool on in new[] { false, true }) {
+                    DMesh3[] ab = Bars.Sheets(seed, copies, small, far); new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, RoundingLeftoverCure = on }.Compute();
+                }
+            foreach (CaseSpec spec in Step2Collect.Specs(id, other == "-" ? null : other, false)) {
+                RunOutcome off = run(spec, 0, false);
+                if (off.Repair == null) { Say(spec, "none", off, off, off, "", off.BoolOp == null ? off.Note : off.BoolOp.Status.ToString()); continue; }
+                RunOutcome low = run(spec, 3, false), high = off.IsClean ? low : run(spec, 12.5, false);
+                string note = low.Repair == null || high.Repair == null ? "NO RESULT WITH THE OPTION" : off.IsClean ? (Same(off.BoolOp.Result, low.BoolOp.Result) ? "same" : "CHANGED") : "";
+                Say(spec, off.IsClean ? "clean" : off.HasGeometricDefect ? "leftover" : "marked", off, low, high, note, off.BoolOp.Status.ToString());
+                if (off.IsClean) continue;
+                RunOutcome b = null;
+                foreach (var (tag, on) in new[] { ("3", low), ("12.5", high) })
+                    if (on.Repair != null && on.IsClean && (tag == "3" || low.IsClean == false || Same(low.BoolOp.Result, on.BoolOp.Result) == false)) {     // (the same mesh is audited once)
+                        b = b ?? run(spec, 0, true); var s = RepairSnapshot.Extract(on.Repair);
+                        HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_" + tag + ".txt"), RepairSnapshot.Extract(b.Repair), on.Repair.Mesh, b.RawBeforeRepair, v => 1000000000 + s.PointIdF(v));
+                    }
+            }
+            return 0;
+        }
+
+        static string D(RunOutcome o) { return o.Repair == null ? "-" : $"{o.Intersections},{o.Degenerate},{o.FalseContacts},{o.CrossedContacts},{o.RemovedResolvable},{o.ScaleDisparity}"; }
+
+        static void Say(CaseSpec spec, string state, RunOutcome off, RunOutcome low, RunOutcome high, string note, string status)
+        {
+            Func<RunOutcome, string> one = o => $"{(o.IsClean ? 1 : 0)}\t{D(o)}\t{o.BooleanWithRepairMs:F0}\t{(o.Repair == null ? 0 : o.Repair.OpenEdgePairTests)}";
+            Console.WriteLine($"FRESH\t{spec.Id}\t{state}\t{off.FullTriangles}\t{(off.Repair != null && off.Repair.Mesh.IsClosed() ? 1 : 0)}\t{one(off)}\t{one(low)}\t{one(high)}\t{note}\t{status}"); Console.Out.Flush();
+        }
+
+        static bool Same(DMesh3 x, DMesh3 y)
+        {
+            if (x == null || y == null || x.MaxVertexID != y.MaxVertexID || x.MaxTriangleID != y.MaxTriangleID || x.VertexCount != y.VertexCount || x.TriangleCount != y.TriangleCount) return false;
+            return x.VertexIndices().All(v => y.IsVertex(v) && x.GetVertex(v) == y.GetVertex(v)) && x.TriangleIndices().All(t => y.IsTriangle(t) && x.GetTriangle(t) == y.GetTriangle(t));
+        }
+    }
+}
