@@ -36,6 +36,7 @@ static partial class Program
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
+        if (module == "alphawrap_frame" && id == "canary-pc") return PcHarness.PointCloudEvalRunner.RunGate();
         if (module == "sheets") row["case"] = id;   // (before the load, so the row of an unreadable file has it too: the summary of thingi_modules.py keeps one row per case)
         DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : id == "canary-sheets" ? MakeSheetCanary() : Load(args[0]));
         if (mesh == null || mesh.TriangleCount == 0) { Emit("load-failed"); return 0; }
@@ -59,7 +60,7 @@ static partial class Program
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
-                case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
+                case "alphawrap_frame": PcHarness.PointCloudEvalRunner.EmitEvalMatrix(mesh, id); return 0;
                 case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;
                 case "reduce_parts": ReduceParts(mesh, diag); break;

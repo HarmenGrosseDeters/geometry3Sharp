@@ -6,11 +6,15 @@
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
     <ServerGarbageCollection>false</ServerGarbageCollection>
+    <NoWarn>$(NoWarn);G3EXP001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="..\ArapClearanceGuardProbe\Clearance.cs" Link="GuardProbe\Clearance.cs" />
     <Compile Include="..\ArapClearanceGuardProbe\GuardRun.cs" Link="GuardProbe\GuardRun.cs" />
+    <Compile Include="..\..\tools\PointCloudRobustHarness\IndependentJudge.cs" Link="PointCloud\IndependentJudge.cs" />
+    <Compile Include="..\..\tools\PointCloudRobustHarness\Samplers.cs" Link="PointCloud\Samplers.cs" />
+    <Compile Include="..\..\tools\PointCloudRobustHarness\PointCloudEvalRunner.cs" Link="PointCloud\PointCloudEvalRunner.cs" />
   </ItemGroup>
 
   <ItemGroup>
