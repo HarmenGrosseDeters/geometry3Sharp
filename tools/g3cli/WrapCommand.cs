@@ -37,10 +37,10 @@ namespace g3cli
                     "(any mesh: a soup, open, self-intersecting, non-manifold) at a distance of about 'offset', following its detail down " +
                     "to about 'alpha' (the radius of the carving ball). Without alpha / offset the library defaults apply (bounding box diagonal / 20 " +
                     "and / 600). Opt-in options: snap_to_input (moves vertices onto the input triangles under exact validity checks, returning snap_report " +
-                    "with a certified two-sided Hausdorff interval), pull_pinch_points (resolves pinch points within 2*offset), max_estimated_triangles " +
+                    "with a certified two-sided Hausdorff interval), fit_to_input (also refines inner corners and curves, returning fit_report with the distances before and after), pull_pinch_points (resolves pinch points within 2*offset), max_estimated_triangles " +
                     "(raw-size budget coarsening alpha and offset together) and max_alpha_coarsening (cap on that coarsening). Result: wrap_status " +
                     "(success, or point_limit_reached: a valid wrap with less detail than requested, with a warning), used_alpha, used_offset, " +
-                    "estimated_triangles, alpha_coarsening, optional snap_report, Steiner counts and mesh metrics. " +
+                    "estimated_triangles, alpha_coarsening, optional snap_report and fit_report, Steiner counts and mesh metrics. " +
                     "Other statuses fail with operation_failed and wrap_status; nothing is written then.",
             };
             c.Params.Add(Input());
@@ -53,6 +53,8 @@ namespace g3cli
             c.Params.Add(new Param("refine_non_manifold", ParamType.Boolean, "refine at the non-manifold spots before the manifold step (library default true)"));
             c.Params.Add(new Param("refine_min_angle", ParamType.Number, "refine result facets with a smaller minimum angle (degrees, 0 = off; library default 15)"));
             c.Params.Add(new Param("snap_to_input", ParamType.Boolean, "move wrap vertices onto the nearest input triangles under exact validity checks, replacing enclosure with a certified two-sided Hausdorff report (MeshAlphaWrap.SnapToInput; library default false)"));
+            c.Params.Add(new Param("fit_to_input", ParamType.Boolean, "move wrap vertices onto the input and refine the surface where it still lies away from it (inner corners, curves); replaces enclosure, returns fit_report (MeshAlphaWrap.FitToInput; library default false)"));
+            c.Params.Add(new Param("fit_tolerance", ParamType.Number, "fit_to_input refines where the surface is farther than this from the input (default: half the used offset)"));
             c.Params.Add(new Param("pull_pinch_points", ParamType.Boolean, "pull projected circumcenters back to separation depth (at most 2*offset) at pinch points (MeshAlphaWrap.PullPinchPoints; library default false)"));
             c.Params.Add(new Param("max_estimated_triangles", ParamType.Integer, "raw-size triangle budget: coarsen alpha and offset together when the pre-carving estimate exceeds this (0 = off; MeshAlphaWrap.MaxEstimatedTriangles; library default 0)"));
             c.Params.Add(new Param("max_alpha_coarsening", ParamType.Number, "upper limit on the coarsening factor applied by max_estimated_triangles (0 = no cap, or >= 1; requires max_estimated_triangles > 0; MeshAlphaWrap.MaxAlphaCoarsening; library default 0)"));
@@ -89,6 +91,8 @@ namespace g3cli
                     wrapper.RefineMinAngleDegrees = a;
                 }
                 if (args.Has("snap_to_input")) wrapper.SnapToInput = args.Bool("snap_to_input");
+                if (args.Has("fit_to_input")) wrapper.FitToInput = args.Bool("fit_to_input");
+                if (args.Has("fit_tolerance")) wrapper.FitTolerance = Positive(args, "fit_tolerance");
                 if (args.Has("pull_pinch_points")) wrapper.PullPinchPoints = args.Bool("pull_pinch_points");
                 if (args.Has("max_estimated_triangles")) {
                     int budget = args.Integer("max_estimated_triangles");
@@ -131,6 +135,8 @@ namespace g3cli
                     warnings.Add("max_steiner_points reached: the wrap is closed, manifold and encloses the input, but has less detail than requested");
                     if (wrapper.SnapToInput && wrapper.SnapReport == null)
                         warnings.Add("snap_to_input did not run because max_steiner_points was reached; the returned wrap is unsnapped");
+                    if (wrapper.FitToInput && wrapper.FitReport == null)
+                        warnings.Add("fit_to_input did not run because max_steiner_points was reached; the returned wrap is not fitted");
                 }
                 MeshFiles.Write(args.String("output"), wrapper.Result, args.Bool("binary"), warnings: warnings);
 
@@ -160,6 +166,31 @@ namespace g3cli
                         ["share_below_5_degrees"] = Val(sr.ShareBelow5Degrees),
                         ["share_above_170_degrees"] = Val(sr.ShareAbove170Degrees),
                     };
+                }
+                if (wrapper.FitReport != null) {
+                    MeshAlphaWrap.FitToInputReport fr = wrapper.FitReport;
+                    o["fit_report"] = new JsonObject() {
+                        ["kept_plain_wrap"] = fr.KeptPlainWrap,
+                        ["limit_reached"] = fr.LimitReached,
+                        ["tolerance"] = Val(fr.Tolerance),
+                        ["wrap_triangles"] = fr.WrapTriangles,
+                        ["fitted_triangles"] = fr.FittedTriangles,
+                        ["splits"] = fr.Splits,
+                        ["insertions"] = fr.Insertions,
+                        ["flips"] = fr.Flips,
+                        ["wrap_mean_distance"] = Val(fr.WrapMeanDistance),
+                        ["wrap_max_distance"] = Val(fr.WrapMaxDistance),
+                        ["fitted_mean_distance"] = Val(fr.FittedMeanDistance),
+                        ["fitted_max_distance"] = Val(fr.FittedMaxDistance),
+                        ["input_to_wrap_mean"] = Val(fr.InputToWrapMean),
+                        ["input_to_wrap_max"] = Val(fr.InputToWrapMax),
+                        ["input_to_fitted_mean"] = Val(fr.InputToFittedMean),
+                        ["input_to_fitted_max"] = Val(fr.InputToFittedMax),
+                    };
+                    if (fr.KeptPlainWrap)
+                        warnings.Add("fit_to_input: the fitted surface was farther from the input than the plain wrap, so the plain wrap is returned");
+                    if (fr.LimitReached)
+                        warnings.Add("fit_to_input stopped at its limit of triangles or rounds; parts of the surface are farther from the input than fit_tolerance");
                 }
                 var counts = new JsonObject();
                 foreach (var kv in wrapper.Counts.OrderBy(k => k.Key, StringComparer.Ordinal)) counts[kv.Key] = kv.Value;
