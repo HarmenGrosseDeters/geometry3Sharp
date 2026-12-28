@@ -479,18 +479,31 @@ namespace g3
             if (triangles.Count == 0)
                 return false;
             DMeshAABBTree3 tree = new DMeshAABBTree3(Mesh, true);
+            // the boxes of the triangles of a sheared wall span many rows, so most pairs that pass them are far apart: those are left out by the axes of
+            // one of the two before the exact test (#4463). Apart there means no common point, so the answer is the same
+            double[] axes = new double[TriangleSeparatingAxes.Stride], otherAxes = new double[TriangleSeparatingAxes.Stride];
+            bool[] done = new bool[Mesh.MaxTriangleID];     // a pair with a triangle that was asked before has been tested
             foreach (int tid in triangles) {
                 Index3i tv = Mesh.GetTriangle(tid);
                 Triangle3d t = new Triangle3d();
                 Mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
                 if (!((t.V1 - t.V0).Cross(t.V2 - t.V0).Length > eps * eps))
                     return true;
+                TriangleSeparatingAxes.Compute(t.V0, t.V1, t.V2, axes, 0);
                 AxisAlignedBox3d box = Mesh.GetTriBounds(tid);
                 bool crosses = false;
                 tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                    NextBoxDF = (b, depth) => !crosses && touch(b, box),
+                    NextBoxDF = (b, depth) => !crosses && touch(b, box)
+                        && !TriangleSeparatingAxes.BoxApart(axes, 0, b.Min.x, b.Min.y, b.Min.z, b.Max.x, b.Max.y, b.Max.z),
                     NextTriangleF = (other) => {
-                        if (crosses || other == tid || !touch(box, Mesh.GetTriBounds(other)))
+                        if (crosses || other == tid || done[other] || !touch(box, Mesh.GetTriBounds(other)))
+                            return;
+                        Triangle3d o = new Triangle3d();
+                        Mesh.GetTriVertices(other, ref o.V0, ref o.V1, ref o.V2);
+                        if (TriangleSeparatingAxes.Apart(axes, 0, o.V0, o.V1, o.V2))
+                            return;
+                        TriangleSeparatingAxes.Compute(o.V0, o.V1, o.V2, otherAxes, 0);
+                        if (TriangleSeparatingAxes.Apart(otherAxes, 0, t.V0, t.V1, t.V2))
                             return;
                         Index3i ov = Mesh.GetTriangle(other);
                         int shared = 0;
@@ -498,14 +511,18 @@ namespace g3
                             if (ov.a == tv[j] || ov.b == tv[j] || ov.c == tv[j])
                                 ++shared;
                         }
+                        ++ExactPairTests;
                         crosses = shared == 3 || cross(tid, other);
                     }
                 });
                 if (crosses)
                     return true;
+                done[tid] = true;
             }
             return false;
         }
+
+        internal long ExactPairTests;      // pairs given to the exact test by any_crossing, over all calls (for tests of the cost)
 
         // boxes that overlap or touch: AxisAlignedBox3d.Intersects is strict, so two flat boxes in one plane never do
         static bool touch(AxisAlignedBox3d a, AxisAlignedBox3d b)
