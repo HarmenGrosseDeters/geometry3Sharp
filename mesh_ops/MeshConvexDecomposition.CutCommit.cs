@@ -323,6 +323,83 @@ namespace gs
             return false;
         }
 
+        // The hull without its flat triangles (area as in MeshRobustRepair.NotCleanReason, relative to the hull's diagonal). The exact hull
+        // keeps a vertex that lies on an edge between two others up to rounding, and the triangle there has no usable normal. For such a
+        // middle vertex (at most 1e-9 diagonals from the edge) the other hull vertices are moved out from their centre by 1e-9 diagonals,
+        // so that it comes inside, and the hull is computed again. The given vertices stay in the point set, so the new hull contains the
+        // given one exactly. moved: how far the new hull can reach out of the given one (0: the given hull is returned).
+        // unitExp: the exponent of the work frame, so that lengths are about 1.
+        internal static ConvexHull3 LeaveOutFlatVertices(ConvexHull3 hull, int unitExp, out double moved)
+        {
+            moved = 0.0;
+            var inside = new List<Vector3d>();      // the given hull's vertices: the result contains them
+            var middles = new HashSet<Vector3d>();
+            inside.AddRange(hull.HullVertices);
+            ConvexHull3 current = hull;
+            double reach = 0.0;
+            for (int round = 0; round < 4; ++round) {
+                DMesh3 m = current.Result;
+                Vector3d origin = current.HullVertices[0];
+                Func<Vector3d, Vector3d> unit = v => {
+                    Vector3d d = v - origin;
+                    return new Vector3d(ExactPoint3.ScaleB(d.x, -unitExp), ExactPoint3.ScaleB(d.y, -unitExp), ExactPoint3.ScaleB(d.z, -unitExp));
+                };
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (Vector3d v in current.HullVertices)
+                    box.Contain(unit(v));
+                double diag = box.DiagonalLength;
+                var drop = new HashSet<Vector3d>();
+                var ends = new HashSet<Vector3d>();   // the ends of the edges that a middle vertex lies on
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                    Vector3d ua = unit(a), ub = unit(b), uc = unit(c);
+                    double twice = (ub - ua).Cross(uc - ua).Length;
+                    if (!(0.5 * twice < 1e-12 * diag * diag))
+                        continue;
+                    // the middle vertex is opposite to the longest edge
+                    double ab = ua.Distance(ub), bc = ub.Distance(uc), ca = uc.Distance(ua);
+                    Vector3d middle = c, e0 = a, e1 = b;
+                    double longest = ab;
+                    if (bc > longest) { middle = a; e0 = b; e1 = c; longest = bc; }
+                    if (ca > longest) { middle = b; e0 = c; e1 = a; longest = ca; }
+                    if (!(twice / longest <= 1e-9 * diag) || ends.Contains(middle) || drop.Contains(e0) || drop.Contains(e1))
+                        continue;
+                    drop.Add(middle);
+                    ends.Add(e0);
+                    ends.Add(e1);
+                }
+                if (drop.Count == 0)
+                    break;
+                middles.UnionWith(drop);
+
+                var kept = new List<Vector3d>();
+                Vector3d sum = Vector3d.Zero;
+                foreach (Vector3d v in current.HullVertices) {
+                    if (middles.Contains(v))
+                        continue;
+                    kept.Add(v);
+                    sum += unit(v);
+                }
+                Vector3d centre = sum / kept.Count;
+                double step = 1e-9 * diag;
+                var points = new List<Vector3d>(inside);
+                foreach (Vector3d v in kept) {
+                    Vector3d away = unit(v) - centre;
+                    Vector3d d = away * (step / away.Length);
+                    points.Add(v + new Vector3d(ExactPoint3.ScaleB(d.x, unitExp), ExactPoint3.ScaleB(d.y, unitExp), ExactPoint3.ScaleB(d.z, unitExp)));
+                }
+                var next = new ConvexHull3(points) { BuildMesh = true, MergeCoplanarFaces = true };
+                if (!next.Compute() || next.Result == null)
+                    break;
+                current = next;
+                inside.AddRange(next.HullVertices);
+                reach += ExactPoint3.ScaleB(step, unitExp);
+            }
+            moved = reach;
+            return current;
+        }
+
         internal static bool IsHullConvexAndClean(DMesh3 hull)
         {
             if (hull == null || hull.TriangleCount < 4)

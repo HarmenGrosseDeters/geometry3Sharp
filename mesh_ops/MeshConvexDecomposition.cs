@@ -15,7 +15,7 @@ namespace gs
     {
         /// <summary><see cref="MeshConvexDecomposition.Compute()"/> has not been called yet.</summary>
         NotComputed = 0,
-        /// <summary>All output pieces satisfy the concavity threshold, with clean watertight parts and closed convex hulls. A hull can contain triangles without area (<see cref="MeshConvexDecomposition.AllHullsConvexAndClean"/> allows them): the exact hull keeps every vertex that is outside of the others, by however little.</summary>
+        /// <summary>All output pieces satisfy the concavity threshold, with clean watertight parts and closed convex hulls. Where the exact hull would have a triangle without area, the hull is slightly larger instead (<see cref="ConvexDecompositionPiece.Hull"/>).</summary>
         Success = 1,
         /// <summary>Invalid input mesh or options (null, empty, non-finite coordinates, or out-of-range thresholds/caps).</summary>
         InvalidInput = 2,
@@ -62,7 +62,7 @@ namespace gs
     /// <summary>One output convex hull and its corresponding watertight cut part from <see cref="MeshConvexDecomposition"/>.</summary>
     public sealed class ConvexDecompositionPiece
     {
-        /// <summary>Closed, outward-oriented, convex bounding hull mesh (in caller coordinates); nearly coplanar vertices can give triangles without area.</summary>
+        /// <summary>Closed, outward-oriented, convex bounding hull mesh (in caller coordinates). The exact hull can have a vertex on an edge between two others up to rounding, and a triangle without area there. Such a hull is made larger by a few 1e-9 of its diagonal, so that the vertex comes inside; it still contains the exact hull. A few triangles can still have almost no area: check with <see cref="MeshRobustRepair.NotCleanReason"/> where a normal per triangle is needed.</summary>
         public DMesh3 Hull { get; internal set; }
 
         /// <summary>Matching closed, clean, watertight solid cut part (in caller coordinates), or <c>null</c> when <see cref="MeshConvexDecomposition.EmitParts"/> is <c>false</c>. Each cut half is rounded/repaired independently, so output parts are individually clean watertight solids but need not share conformal boundary triangulations across cut seams.</summary>
@@ -618,6 +618,13 @@ namespace gs
                         }
                     }
                     concWork = ExactPoint3.ScaleB(concWorld, -frameExp);
+                }
+
+                callerHull = LeaveOutFlatVertices(callerHull, frameExp, out double flatMoved);
+                if (flatMoved > 0.0) {
+                    // the hull reaches at most flatMoved out of the measured one
+                    hbHighWorld += flatMoved;
+                    hbLowWorld = Math.Max(0.0, hbLowWorld - flatMoved);
                 }
 
                 if (callerHull.HullVertices.Length > maxHullVertsObserved)
