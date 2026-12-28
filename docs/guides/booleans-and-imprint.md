@@ -151,7 +151,7 @@ fracture.Compute();
 ```
 
 More: [materials and pieces](booleans-more.md). To cut with planes, see
-[`SolidPlaneCut`](remeshing-and-deformation.md#cutting-a-solid-solidplanecut).
+[`SolidPlaneCut`](deformation-and-cutting-reference.md#cutting-a-solid-solidplanecut).
 
 ## Minkowski sum and swept volume
 
