@@ -114,5 +114,41 @@ namespace geometry3Sharp.Tests
             Vector3d inside = max - 1e-9 * Vector3d.One;
             Assert.True(f.Gradient(ref p).EpsilonEqual(f.Gradient(ref inside), 1e-6));
         }
+
+        // the three grid implicits share the cell and the interpolant (TrilinearCell): the same samples give the same numbers
+        [Fact]
+        public void SameSamples_GiveTheSameValueAndGradientInAllThree()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = Box3d.UnitZeroCentered }.Generate().MakeDMesh();
+            var sdf = new CachingMeshSDF(box, 0.1f, new DMeshAABBTree3(box, true));
+            sdf.Initialize();
+            Vector3i n = new Vector3i(sdf.Grid.ni, sdf.Grid.nj, sdf.Grid.nk);
+            var samples = new DenseGrid3f(n.x, n.y, n.z, 0);
+            foreach (Vector3i i in samples.Indices())
+                samples[i] = sdf.GetValue(i);
+
+            var meshSdf = new CachingMeshSDFImplicit(sdf);
+            var dense = new DenseGridTrilinearImplicit(samples, sdf.GridOriginD, sdf.CellSize);
+            var caching = new CachingDenseGridTrilinearImplicit(sdf.GridOriginD, sdf.CellSize, n);
+            foreach (Vector3i i in samples.Indices())
+                caching.Grid[i] = samples[i];
+
+            var r = new Random(7);
+            int inside = 0;
+            for (int k = 0; k < 20000; ++k) {
+                // every third coordinate on a sample, so also points on the faces and just outside the grid
+                double coord(int count) => k % 3 == 0 ? r.Next(-1, count + 1) : r.NextDouble() * (count + 1) - 1;
+                Vector3d p = sdf.GridOriginD + sdf.CellSize * new Vector3d(coord(n.x), coord(n.y), coord(n.z));
+                double value = dense.Value(ref p);
+                Assert.Equal(value, caching.Value(ref p));
+                Assert.Equal(value, meshSdf.Value(ref p));
+                Vector3d gradient = dense.Gradient(ref p);
+                Assert.Equal(gradient, caching.Gradient(ref p));
+                Assert.Equal(gradient, meshSdf.Gradient(ref p));
+                if (value != dense.Outside)
+                    inside++;
+            }
+            Assert.InRange(inside, 5000, 19000);
+        }
     }
 }
