@@ -6,7 +6,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> #4400: the points in the parts of an input are judged by the fast winding number, and by the exact one where that is close to 1/2: the same answer as the exact one alone, which took 70 s for 1,000 boxes </summary>
+    /// <summary> #4400: the points in the parts of an input are judged by the fast winding number, and by the exact one where the error of that could decide: the same answer as the exact one alone, which took 70 s for 1,000 boxes </summary>
     public class MeshRobustRepairPartSamplesSolidTests
     {
         static DMesh3 Boxes(int count, Random rnd)
@@ -41,6 +41,7 @@ namespace geometry3Sharp.Tests
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 m = Invariance.Transformed(Bowl(top), s);
                 var tree = new DMeshAABBTree3(m, true);
+                SolidBooleanPipeline.ResultCheck.WindingNumber winding = MeshRobustRepairPartSamples.winding_of(new DMeshAABBTree3(m, true));
                 var rnd = new Random(1);
                 int near = 0, differ = 0;
                 for (int i = 0; i < 1000; ++i) {
@@ -49,7 +50,7 @@ namespace geometry3Sharp.Tests
                         : new Vector3d(1.6 * rnd.NextDouble() - 0.8, 1.6 * rnd.NextDouble() - 0.8, Math.Min(top, 1) + 0.02 * (rnd.NextDouble() - 0.5));
                     p = s.Apply(p);
                     double exact = Math.Abs(tree.WindingNumber(p)), fast = Math.Abs(tree.FastWindingNumber(p));
-                    Assert.Equal(exact > 0.5, MeshRobustRepairPartSamples.is_solid(tree, p));
+                    Assert.Equal(exact > 0.5, MeshRobustRepairPartSamples.is_solid(winding, p));
                     Assert.InRange(fast - exact, -0.2, 0.2);
                     if (Math.Abs(exact - 0.5) < 0.05) near++;
                     if (exact > 0.5 != fast > 0.5) differ++;
@@ -57,6 +58,30 @@ namespace geometry3Sharp.Tests
                 // (the open half ball has points that the fast number alone would judge the other way)
                 Assert.True(top != 0 || (near > 50 && differ > 0), s.Name + " " + near + " " + differ);
             }
+        }
+
+        // the errors of the fast number add up where copies of a body lie on each other: with a fixed distance from 1/2 instead of the bound, the answer was wrong there
+        [Theory]
+        [InlineData(5)]
+        [InlineData(40)]
+        [InlineData(60)]
+        public void ManyCopies_OnEachOther(int copies)
+        {
+            DMesh3 open = Bowl(0.3), m = new DMesh3();
+            for (int i = 0; i < copies; ++i)
+                MeshEditor.Append(m, open);
+            var tree = new DMeshAABBTree3(m, true);
+            SolidBooleanPipeline.ResultCheck.WindingNumber winding = MeshRobustRepairPartSamples.winding_of(new DMeshAABBTree3(m, true));
+            var rnd = new Random(1);
+            double off = 0;
+            for (int i = 0; i < 3000; ++i) {
+                // (above the opening, where the numbers of the copies add up to about 1/2)
+                Vector3d p = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, 0.3 + 6 * rnd.NextDouble());
+                double exact = Math.Abs(tree.WindingNumber(p));
+                off = Math.Max(off, Math.Abs(exact - Math.Abs(tree.FastWindingNumber(p))));
+                Assert.Equal(exact > 0.5, MeshRobustRepairPartSamples.is_solid(winding, p));
+            }
+            Assert.True(copies < 40 || off > 0.4, off.ToString());
         }
 
         [Fact]
