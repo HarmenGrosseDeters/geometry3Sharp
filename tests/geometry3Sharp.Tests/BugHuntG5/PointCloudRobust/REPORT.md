@@ -152,8 +152,90 @@ Rendered orthogonally (`Z` and `X` center planes; truth in dark gray, `PointClou
 
 **User-visible verdict:** On clean `even`/`random` clouds (`4/4`), users clearly see the gain over the raw alpha wrap (`|vErr| <= 2.4%`, crisp concave features). On `scan-line` clouds, occluded pockets fill, and when `ScannerPositions` prevents alpha escalation (`137/398` `scan-line+sc` `Success` rows), the part visibly collapses into a hollow shell — an unmistakable silent fault.
 
-## 7. Next Step
+## 7. Next Steps Completed
 
-1. Fix **Cause #1** in a single-cause PR from `origin/master` (no default changes, no loosened limits, red-before-fix synthetic sphere-with-hole test, invariance/reuse/determinism tests, independent review).
-2. Re-measure with a judge that also catches hollow double-walled shells (signed volume + `inwardInWrap` / interior parity check) on GitHub Actions runners.
-3. Proceed to Phase 2: real scans with known scanner positions (strictly excluding held-out YCB objects `002, 004, 007, 010, 022, 029, 036, 052, 056, 077`).
+1. Fixed **Cause #1** in PR `#4568` (`fix/g5-pointcloud-hollow-wrap` @ `2343f0ee4f330ed67231bd7bdc003e62ddd21b91`, merged into `bughunt-g5-pointcloud-robust` for re-measurement).
+2. Re-measured all `2,400` cases with the upgraded `hollow-volume-loss` judge (`vol_rel_err < -0.25`, `16/16` canary gate) on GitHub Actions run `52379774767` (Section 8).
+3. Evaluated Phase 2 real scans with known scanner positions, strictly excluding held-out YCB objects `002, 004, 007, 010, 022, 029, 036, 052, 056, 077` (Section 9).
+
+## 8. Before vs After PR `#4568` — 100-Model GH Census
+
+Both runs evaluated the exact same `100` Thingi10K IDs (`sample_100_clean.csv`, `2,400` rows, `8` shards, plain defaults matching `docs/examples/PointCloudExample.cs`):
+
+- **Before (`master` baseline):** GH run `52352367763` (`10/10` jobs `success`, `15/15` canary gate, `~65 min`), saved in `gh_rows.jsonl`.
+- **After (`PR #4568` + upgraded judge):** GH run `52379774767` (`10/10` jobs `success`, `20:31:54Z -> 21:19:45Z`, `~48 min`, `GATE SUMMARY: 16/16 PASS, 0 FAIL` in all `8` shard logs, `0` errors/timeouts), saved in `gh_rows_after_pr4568.jsonl`.
+
+### Headline Verdicts (`N = 2,400`, same upgraded judge incl. `vol_rel_err < -0.25`)
+
+| Metric | Before (`52352367763`) | After PR `#4568` (`52379774767`) | Delta |
+|---|---:|---:|---:|
+| `ok` | `938` (`39.1%`) | **`1,053` (`43.9%`)** | **`+115`** |
+| `refused` | `1,261` (`52.5%`) | `1,264` (`52.7%`) | `+3` |
+| `silent-wrong-normals` | `43` | `43` | `0` |
+| `silent-wrong-surface` | `150` | **`33`** | **`-117`** |
+| `silent-wrong-both` | `8` | `7` | `-1` |
+| Total `silent-wrong` | `201` (`8.4%`) | **`83` (`3.5%`)** | **`-118` (`-58.7%`)** |
+| `hollow` (`Success` & `vol_rel_err < -0.25`) | `149` *(145 wrap-entered, 4 `wrapA=0`)* | **`4`** *(all 4 `wrapA=0` at `n=3000`)* | **`-145` (`100%` of wrap-entered fixed)** |
+| `open_edges > 0` / `crossing_pairs > 0` / `coplanar_pairs > 0` / `comp_count != 1` | `0 / 0 / 0 / 0` (`1,139` `Success`) | **`0 / 0 / 0 / 0` (`1,136` `Success`)** | clean |
+
+*(Under the original pre-registered judge without `hollow-volume-loss`: `ok` `1,081 -> 1,057`, `refused` `1,261 -> 1,264`, `silent-wrong` `58 -> 79`. Earlier Section 5 cited `137` hollow shells using the tighter `wrap_area_frac > 0.30` filter; across all `Success` rows with `vol_rel_err < -0.25`, `145` had `wrap_area_frac > 0` and all `145` were eliminated with `0` new hollow shells.)*
+
+### By Pattern (Upgraded Judge)
+
+| Pattern | `N` | `ok` (B → A) | `refused` (B → A) | `sw` (B → A) | `hollow` (B → A) | `succ_med_ms` (B → A) | `p95o_med` (B → A) | `|vErr|_p95` (B → A) | `wrapA_med` (B → A) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `even` | `600` | `271 → 271` | `310 → 310` | `19 → 19` | `0 → 0` | `8,453 → 8,119` | `0.287 → 0.287` | `0.019 → 0.019` | `0.0001 → 0.0001` |
+| `random` | `600` | `274 → 274` | `307 → 307` | `19 → 19` | `0 → 0` | `8,489 → 8,508` | `0.309 → 0.309` | `0.028 → 0.028` | `0.0017 → 0.0017` |
+| `scan-line` | `600` | `152 → 152` | `442 → 442` | `6 → 6` | `0 → 0` | `2,028 → 2,128` | `0.448 → 0.448` | `0.461 → 0.461` | `0.0192 → 0.0192` |
+| `scan-line+sc` | `600` | **`241 → 356`** | `202 → 205` | **`157 → 39`** | **`149 → 4`** | **`2,431 → 1,954`** | **`1.308 → 0.430`** | `0.764 → 2.026` | **`0.1993 → 0.0000`** |
+
+- **Non-scanner invariance:** **`0 / 1,800`** rows in `even`, `random`, or `scan-line` (`no-sc`) changed status, verdict, `vol_rel_err`, `wrap_area_frac`, or `p95_out_s`.
+- **Speed on `scan-line+sc`:** across `384` paired `Success` rows, total runtime dropped **`1,640.5 s → 1,076.8 s` (`0.66x`, `34%` faster)**.
+- **`vol_rel_err` quantiles on `scan-line+sc` `Success`:**
+  - Before (`N = 398`): `min = -0.869`, `p05 = -0.729`, `p25 = -0.484`, `p50 = -0.094`, `p75 = -0.011`, `p95 = +0.299`, `max = +10.092`.
+  - After (`N = 395`): `min = -0.290`, `p05 = -0.145`, `p25 = -0.025`, **`p50 = +0.012`**, `p75 = +0.149`, `p95 = +2.026`, `max = +10.092`.
+
+### Thick-Clean Slice (`noise == 0`, `p05_wall_s > 3.0`, Upgraded Judge)
+
+| Pattern | `N` | `ok` (B → A) | `%` (B → A) | `refused` (B → A) | `sw` (B → A) | `hollow` (B → A) |
+|---|---:|---:|---:|---:|---:|---:|
+| `even` | `137` | `118 → 118` | `86.1% → 86.1%` | `15 → 15` | `4 → 4` | `0 → 0` |
+| `random` | `136` | `119 → 119` | `87.5% → 87.5%` | `15 → 15` | `2 → 2` | `0 → 0` |
+| `scan-line` | `143` | `53 → 53` | `37.1% → 37.1%` | `89 → 89` | `1 → 1` | `0 → 0` |
+| `scan-line+sc` | `143` | **`54 → 106`** | **`37.8% → 74.1%`** | `31 → 30` | **`58 → 7`** | **`56 → 0`** |
+
+### Paired Transitions on `scan-line+sc` (`600` rows)
+
+- `silent-wrong-surface → ok`: **`125`**
+- `silent-wrong-surface → refused`: `9`
+- `refused → ok`: `8`
+- `ok → refused`: `4`
+- `silent-wrong-both → refused`: `1`, `silent-wrong-both → silent-wrong-normals`: `1`, `silent-wrong-normals → silent-wrong-both`: `1`
+- `ok → silent-wrong-surface`: `14` and `refused → silent-wrong-surface`: `3` (**all `17` switched from broken wrap `wrapA = 0.29–0.46` to pure FWN `wrapA = 0.000` and failed `out-to-in-p95`**)
+
+### Remaining Silent-Wrong Causes After PR `#4568` (`83` rows, `28` distinct models)
+
+- **Surface / both (`40` rows):**
+  - `out-to-in-p95` (`36` rows):
+    - Pure-FWN outward ballooning on occluded/thin `scan-line+sc` models (`29` rows, `wrapA = 0.000`, `vErr = +0.071` to `+4.978`): `97660` (`5`, `+4.20` to `+4.98`), `754638` (`6`, `+1.75` to `+2.16`), `39028` (`6`, `+0.61` to `+1.95`), `1454016` (`3`, `+2.60` to `+2.85`), `95500` (`2`, `+0.78` to `+1.67`), `472000` (`4`, `+0.07` to `+0.19`), `37967` (`1`, `+0.21`), `1082231` (`1`, `+0.15`), `1411169` (`1`, `+0.20`).
+    - Thin shell `84737` (`6` `even`/`random` rows, `p05_wall_s = 0.44–0.70`, `vErr = +9.54` to `+10.31`).
+    - `37272` `scan-line_nosc_10000_n0` (`1` row, `vErr = +0.273`).
+  - `hollow-volume-loss` (`4` rows, `wrapA = 0.000`): `343535` (`n=3000`, `-0.290` / `-0.268`) and `343536` (`n=3000`, `-0.286` / `-0.262`) — coarse-3k FWN shrinkage, not wrap-entered hollow shells.
+- **Normals (`50` rows across `18` models, including `7` `both`):** `84737` (`10`, thin shell), `135218` (`8`, unconfident corners), `1582393` (`5`), `44951` (`4`), `67408` (`3`), `130788` (`3`), `37272` (`2`), `44058` (`2`), `225977` (`2`), `296801` (`2`), `1207664` (`2`), and `1` row each on `39025`, `78733`, `97660`, `109130`, `118290`, `124041`, `255172`.
+
+## 9. Phase 2 — Real Scans with Known Scanner Positions
+
+Evaluated at `bughunt-g5-pointcloud-robust` @ `9c1921030d4d2d09bae8d3ac405c17982832ea31` (includes PR `#4568`, plain defaults matching `docs/examples/PointCloudExample.cs`, no default/limit changes). Pre-registration: `#3426` comment `8163471360`; results: `#3426` comment `8164044118`.
+
+**Held-out YCB objects:** `002, 004, 007, 010, 022, 029, 036, 052, 056, 077` were **NOT opened** (enforced by an explicit forbidden-ID assertion). All downloaded scan data was deleted immediately afterwards.
+
+- **Headline:** **`0` silent wrong `Success` surface results** across Stanford Bunny (`4` runs) and `9` allowed YCB tuning objects (`27` runs).
+- **Stanford Bunny** (`10` Cyberware range scans + `bun.conf`, vs `bun_zipper`):
+  - `bunny_10k+sc`: Normals `Success` (`conf = 0.9232`, `blocked = 3.64%`, `wrong = 1.19%`); Surface bypassed hollow wrap (`WrapAreaFraction = 0.000`, `vol_rel_err = -0.030`), refused `NotClean` (`not closed` at open bottom rim).
+  - `bunny_10k_nosc`: Normals `AmbiguousOrientation` (`conf = 0.8522`, `wrong = 0.84%`).
+  - `bunny_25k+sc` / `no-sc`: Normals `Success` (`wrong = 0.78%` / `0.03%`); Surface refused `GridTooLarge` (`22.0M` / `22.2M > 20M`).
+- **YCB tuning set (`9` allowed objects, CC BY 4.0):**
+  - Single-view `PointCloudNormals +sc`: **`9/9` `Success`**, `0.00%` blocked on all `9` (`0.00%–0.86%` wrong vs ref on `6/8` non-bowl objects: `003` `0.30%`, `005` `0.86%`, `006` `0.00%`, `011` `0.00%`, `021` `0.23%`, `035` `0.17%`; `019` `3.11%`, `048` `5.56%`; `024_bowl` flagged bad closed-top ref mesh `80.2%`).
+  - Multi-view `60` views `10k` `+sc`: `9/9` honestly refused as `ScannerContradicts` (`6.51%–13.47%` blocked from `1.3–2.1 mm` inter-view misregistration).
+  - Multi-view `60` views `10k` `no-sc`: `003_cracker_box` **`Success`** (`wrong = 0.64%`, `vol_rel_err = +0.041`, `WrapAreaFraction = 0.050`, `open = 0`, `cross = 0`; cut check crisp vs alpha wrap); `8/9` refused as `AmbiguousOrientation`.
+
