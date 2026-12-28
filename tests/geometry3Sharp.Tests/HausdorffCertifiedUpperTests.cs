@@ -134,7 +134,8 @@ namespace geometry3Sharp.Tests
                 a = Sphere(8, 50, utm); b = Sphere(10, 50.3, utm); scale = 5.7e6;
             }
             foreach (bool sym in new[] { true, false }) {
-                var plain = new MeshHausdorffDistance(a, b) { Symmetric = sym };
+                // the same set of bounds in both: CertifiedUpper has no patch bound unless set
+                var plain = new MeshHausdorffDistance(a, b) { Symmetric = sym, PatchBound = false };
                 var cert = new MeshHausdorffDistance(a, b) { Symmetric = sym, CertifiedUpper = true };
                 Assert.True(plain.Compute() && cert.Compute() && plain.Converged && cert.Converged);
                 Assert.Equal(plain.LowerBound, cert.LowerBound);
