@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using g3;
 using gs;
 using Xunit;
@@ -268,15 +268,17 @@ namespace geometry3Sharp.Tests
         }
 
         // a cancel while the pairs are counted ends the count (the whole one takes seconds), with the finished reduction
-        [Fact]
-        public void CancelDuringTheCheck_EndsIt()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CancelDuringTheCheck_EndsIt(bool pairCoincident)
         {
             DMesh3 input = Bars(2000);
             var clock = new System.Diagnostics.Stopwatch();
             bool cancel = false;
             int thread = System.Environment.CurrentManagedThreadId;
             var m = new DMesh3(input);
-            var r = new Reducer(m);
+            var r = new Reducer(m) { PairCoincidentVertices = pairCoincident };
             r.Progress = new ProgressCancel(() => {
                 Assert.Equal(thread, System.Environment.CurrentManagedThreadId);
                 // (no question of the reduction takes this long: the time runs from the first one on)
