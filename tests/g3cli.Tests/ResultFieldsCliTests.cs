@@ -254,7 +254,7 @@ namespace g3cli.Tests
             Assert.True(repair.Apply(), repair.ResultReason);
             var o = new JsonObject();
             Commands.AddLosses(o, repair);
-            Assert.Equal(new[] { "outer_surface", "body" }, o["result_losses"].AsArray().Select(S));
+            Assert.Equal(new[] { "outer_surface" }, o["result_losses"].AsArray().Select(S));
             Assert.Equal(0.0, D(o["lost_open_surface_share"]));
             Assert.StartsWith("the repair left little or nothing (eg a flat remnant) of 1 separate part of the input; the repair lost surface of a solid (eg a thin wall) of the input: 25", Commands.LossWarning(repair));
         }
@@ -276,7 +276,7 @@ namespace g3cli.Tests
                 Assert.True(repair.Apply(), repair.ResultReason);
                 var o = new JsonObject();
                 Commands.AddLosses(o, repair);
-                Assert.Equal(filled ? new[] { "narrow_space" } : new[] { "outer_surface", "body" }, o["result_losses"].AsArray().Select(S));
+                Assert.Equal(new[] { filled ? "narrow_space" : "outer_surface" }, o["result_losses"].AsArray().Select(S));
                 Assert.Equal(filled, D(o["filled_piece_length"]) > 0.3);
                 Assert.Equal(filled == false, D(o["lost_piece_length"]) > 0.1);
                 string text = Commands.LossWarning(repair);
