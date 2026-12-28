@@ -263,6 +263,39 @@ namespace geometry3Sharp.Tests
             t.RetryFiner = true; Assert.True(t.Compute(), t.Error); Assert.Equal(2, t.Counts["tries"]); Assert.Equal(3, t.Fidelity.ResultShape.Value.Parts);
         }
 
+        // several threads ask about the steps of the improvement ahead of their turn; what is taken, and what is counted, is that of one thread. At thin places a step also moves points between faces
+        [Theory, InlineData("ball"), InlineData("two joined by a thin rod"), InlineData("fin")]
+        public void SeveralThreads_TakeTheStepsOfOne(string name)
+        {
+            DMesh3 input = name == "ball" ? And(Ball(5, 5), Box(2, -2, -2, 12, 2, 2)) : name == "fin" ? And(Box(0, 0, 0, 10, 10, 10), Box(9, 3, 4.985, 14, 5, 5.015)) : Shapes[name].mesh();
+            (MeshEnvelopeTetrahedralization t, string steps, long ahead, long again, int thin) run(int threads)
+            {
+                string steps = null; long ahead = 0, again = 0; int thin = 0;
+                MeshEnvelopeTetrahedralization t = Tets(input, x => {
+                    x.EdgeLength = 0.08; x.MaxThreads = threads;
+                    x.ImproverForTest = i => { steps = string.Join(" ", i.Splits, i.Collapses, i.Swaps, i.FaceSwaps, i.Moves, i.EnvelopeAsked, i.EnvelopeRefused, i.Rounds); ahead = i.AskedAhead; again = i.AskedAgain; thin = i.Guard.Count; };
+                });
+                return (t, steps, ahead, again, thin);
+            }
+            var one = run(1); AssertGood(one.t, input); Assert.Equal(0, one.ahead); Assert.Equal(name != "ball", one.thin > 0);
+            foreach (int threads in new[] { 2, 4 }) {
+                var some = run(threads); AssertSame(one.t.Result, some.t.Result); Assert.Equal(one.steps, some.steps); Assert.Equal(one.t.Counts, some.t.Counts);
+                Assert.True(some.ahead > 1000 && some.again > 20, some.ahead + " " + some.again);
+            }
+        }
+
+        // the work comes vertex by vertex on one thread and in larger pieces on several: a limit close to what is needed must stop both or none
+        [Fact]
+        public void TheLimitOnWork_DoesNotDependOnTheThreads()
+        {
+            DMesh3 input = Ball(5, 5); long need = Tets(input, x => x.RetryFiner = false).Counts["work"]; int stopped = 0;
+            for (int i = -4; i <= 2; ++i) {
+                long limit = need + 7000 * i; TetStatus status(int threads) => Tets(input, x => { x.RetryFiner = false; x.MaxWorkPerTriangle = 0; x.MaxWork = limit; x.MaxThreads = threads; }).Status;
+                TetStatus one = status(1); Assert.Equal(one, status(4)); if (one == TetStatus.WorkLimitReached) stopped++;
+            }
+            Assert.InRange(stopped, 1, 6);
+        }
+
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it
         [Fact]
         public void TheRimOfAVeryThinFin_StaysWhereItIs()

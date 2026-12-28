@@ -142,7 +142,7 @@ namespace gs
             counts["surface_triangles"] = S.TriangleCount; counts["never_inserted"] = ins.NeverInserted.Count; counts["tets_inserted"] = M.Count;
             InsertedForTest?.Invoke(M); Label();
             var guard = new EnvelopeThinGuard(M, input, new DMeshAABBTree3(input, true), eps); work.Ask();
-            var improver = new EnvelopeTetImprover(M, input, eps, EdgeLength * diagonal) { MaxTets = MaxTets / 5, Work = work, Guard = guard };
+            var improver = new EnvelopeTetImprover(M, input, eps, EdgeLength * diagonal) { MaxTets = MaxTets / 5, Work = work, Guard = guard, MaxThreads = MaxThreads };
             improver.Repair(0.2 * eps); RepairedForTest?.Invoke(improver); improver.Run();
             ImproverForTest?.Invoke(improver); ImprovedForTest?.Invoke(M); guard.Attach(3 * eps);
             counts["improve_rounds"] = improver.Rounds; counts["thin_places_lost"] = guard.Lost; int notCertified = improver.NotCertified();

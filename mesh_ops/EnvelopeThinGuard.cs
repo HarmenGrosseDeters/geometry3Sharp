@@ -14,8 +14,8 @@ namespace gs
     internal sealed class EnvelopeThinGuard
     {
         readonly EnvelopeTetComplex M; readonly Vector3d[] at; readonly double[] limit; readonly bool[] buried;
-        readonly Dictionary<(int, int, int), List<int>> on = new Dictionary<(int, int, int), List<int>>();
-        public int Count => at.Length; public long Refused;
+        readonly System.Collections.Concurrent.ConcurrentDictionary<(int, int, int), List<int>> on = new System.Collections.Concurrent.ConcurrentDictionary<(int, int, int), List<int>>();      // (a list is only used by steps at its face)
+        public int Count => at.Length;
         public int Lost { get; private set; } public double Farthest { get; private set; }
 
         public EnvelopeThinGuard(EnvelopeTetComplex mesh, DMesh3 input, DMeshAABBTree3 tree, double eps)
@@ -71,24 +71,37 @@ namespace gs
         }
         void put((int, int, int) k, int s) { if (!on.TryGetValue(k, out var l)) on[k] = l = new List<int>(2); l.Add(s); }
 
-        // ---- a step: Old with every border face that goes or moves, New with every face that comes (and those that stay, as further places for the points), Fits, and Commit once it is done
-        readonly List<int> points = new List<int>(); readonly List<(Vector3d a, Vector3d b, Vector3d c, (int, int, int) k)> faces = new List<(Vector3d, Vector3d, Vector3d, (int, int, int))>(); readonly List<(int, int, int)> old = new List<(int, int, int)>(), target = new List<(int, int, int)>();
-        public void Begin() { points.Clear(); faces.Clear(); old.Clear(); }
-        public void Old(int a, int b, int c) { var k = key(a, b, c); if (on.TryGetValue(k, out var l)) { points.AddRange(l); old.Add(k); } }
-        public bool Any => points.Count > 0;
-        public void New(int a, int b, int c) => New(a, b, c, M.P[a], M.P[b], M.P[c]);
-        public void New(int a, int b, int c, in Vector3d pa, in Vector3d pb, in Vector3d pc) => faces.Add((pa, pb, pc, key(a, b, c)));
-        public bool Fits(bool force = false)
+        /// <summary>
+        /// A step of the improver, as the points see it: Old with every border face that goes or moves, New with every face that comes (and those that stay, as further places for the points), Fits, and Commit once
+        /// it is done. Several threads may each test a step of their own; those that commit beside each other must have no border face in common
+        /// </summary>
+        public sealed class Step
         {
-            target.Clear();
-            foreach (int s in points) {
-                double best = double.MaxValue; (int, int, int) k = default; var q = new DistPoint3Triangle3(at[s], new Triangle3d());
-                foreach (var f in faces) { q = new DistPoint3Triangle3(at[s], new Triangle3d(f.a, f.b, f.c)); double d = q.GetSquared(); if (d < best) { best = d; k = f.k; } }
-                if (!force && !(best <= limit[s] * limit[s])) { Refused++; return false; }
-                target.Add(k);
+            readonly EnvelopeThinGuard guard;
+            readonly List<int> points = new List<int>(); readonly List<(Vector3d a, Vector3d b, Vector3d c, (int, int, int) k)> faces = new List<(Vector3d, Vector3d, Vector3d, (int, int, int))>(); readonly List<(int, int, int)> old = new List<(int, int, int)>(), target = new List<(int, int, int)>();
+            public Step(EnvelopeThinGuard g) { guard = g; }
+            public void Begin() { points.Clear(); faces.Clear(); old.Clear(); }
+            public void Old(int a, int b, int c) { var k = key(a, b, c); if (guard.on.TryGetValue(k, out var l)) { points.AddRange(l); old.Add(k); } }
+            public bool Any => points.Count > 0;
+            public void New(int a, int b, int c) => New(a, b, c, guard.M.P[a], guard.M.P[b], guard.M.P[c]);
+            public void New(int a, int b, int c, in Vector3d pa, in Vector3d pb, in Vector3d pc) => faces.Add((pa, pb, pc, key(a, b, c)));
+            public bool Fits(bool force = false)
+            {
+                target.Clear();
+                foreach (int s in points) {
+                    double best = double.MaxValue; (int, int, int) k = default; var q = new DistPoint3Triangle3(guard.at[s], new Triangle3d());
+                    foreach (var f in faces) { q = new DistPoint3Triangle3(guard.at[s], new Triangle3d(f.a, f.b, f.c)); double d = q.GetSquared(); if (d < best) { best = d; k = f.k; } }
+                    if (!force && !(best <= guard.limit[s] * guard.limit[s])) return false;
+                    target.Add(k);
+                }
+                return true;
             }
-            return true;
+            /// <summary> the points move to their new faces, given to moved (null: nobody asks) </summary>
+            public void Commit(Action<int, int, int> moved = null)
+            {
+                foreach (var k in old) guard.on.TryRemove(k, out _); for (int i = 0; i < points.Count; ++i) guard.put(target[i], points[i]);
+                if (moved != null) foreach (var (a, b, c) in target) moved(a, b, c);
+            }
         }
-        public void Commit() { foreach (var k in old) on.Remove(k); for (int i = 0; i < points.Count; ++i) put(target[i], points[i]); }
     }
 }
