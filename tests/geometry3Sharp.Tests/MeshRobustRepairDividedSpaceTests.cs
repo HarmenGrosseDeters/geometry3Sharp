@@ -411,5 +411,25 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(closed, whole);
             Assert.Single(Find(closed, result));
         }
+
+        // the caller is asked every 64 triangles, not for each one (#4428), and whatever question it says yes to, there is no answer
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Cancel_IsAskedOnceInAWhile(bool serial)
+        {
+            DMesh3 file = FineBox(0, 0, 0, 1, 1, 1, 20), result = FineBox(0, 0, 0, 1, 1, 1.0001, 20);
+            int n = result.TriangleCount, asked = 0;
+            Assert.True(n > 4000);
+            Assert.NotNull(MeshRobustRepairDividedSpace.Find(file, result, 1, () => System.Threading.Interlocked.Increment(ref asked) < 0, serial));
+            Assert.InRange(asked, n / 64, n / 64 + 3);
+            int all = asked;
+            for (int stop = 0; stop < all; ++stop) {
+                asked = 0;
+                // (yes to this one question only: it must not be forgotten)
+                Assert.Null(MeshRobustRepairDividedSpace.Find(file, result, 1, () => System.Threading.Interlocked.Increment(ref asked) == stop + 1, serial));
+                Assert.True(serial == false || asked == stop + 1, stop + " " + asked);
+            }
+        }
     }
 }
