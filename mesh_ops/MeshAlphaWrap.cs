@@ -576,13 +576,19 @@ namespace gs
                 bool ok = compute_with_retry();
                 if (ok && TwoPassBudget && MaxEstimatedTriangles > 0 && AlphaCoarsening > 1)
                     ok = budget_second_pass();
-                if (ok && SnapToInput)
-                    ok = snap_to_input();
+                bool snap = ok && SnapToInput;
                 // (here, in the frame of the oracle: before the result is moved back)
-                if (Result != null)
-                    ResultDistanceBound = distance_bound(Result);
+                if (Result != null && !snap)
+                    ResultDistanceBound = distance_bound(Result, Vector3d.Zero);
                 if (centered && Result != null)
                     foreach (int v in Result.VertexIndices()) Result.SetVertex(v, Result.GetVertex(v) + shift);
+                Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
+                if (snap) {
+                    // (after the move back: a snapped surface lies on the input, and rounding it afterwards can push two parts of it through each other)
+                    ok = snap_to_input();
+                    if (Result != null)
+                        ResultDistanceBound = distance_bound(Result, shift);
+                }
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
@@ -593,13 +599,14 @@ namespace gs
         }
 
         // largest vertex distance to the input + largest radius of a triangle's smallest enclosing circle (ResultDistanceBound)
-        double distance_bound(DMesh3 m)
+        // (shift: from the frame of m to that of the oracle)
+        double distance_bound(DMesh3 m, Vector3d shift)
         {
             // (the vertices are on the offset surface up to rounding: IsCloserThan ends at the first primitive near enough, the
             // full search runs only for a vertex farther out, eg a pulled pinch point, a box corner or a snapped vertex)
             double farthest = UsedOffset * (1 + 1e-9);
             foreach (int v in m.VertexIndices()) {
-                Vector3d p = m.GetVertex(v);
+                Vector3d p = m.GetVertex(v) - shift;
                 if (!oracle.IsCloserThan(p, farthest))
                     farthest = Math.Max(farthest, oracle.Distance(p));
             }
@@ -632,7 +639,7 @@ namespace gs
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
         /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
         /// flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates: set CenterInput false
-        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. Set false for the coordinates of before.
+        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. SnapToInput runs after the move back, in the coordinates of the input, so its result and its report are not rounded afterwards. Set false for the coordinates of before.
         /// </summary>
         public bool CenterInput = true;
         Vector3d centerShift = Vector3d.Zero;
