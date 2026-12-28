@@ -558,6 +558,10 @@ namespace PcHarness
                 v.Reason = string.Format(CultureInfo.InvariantCulture, "dropped-region-max:{0:F3}", dIn[dIn.Length - 1]);
                 return v;
             }
+            if (v.VolRelErr < -0.25) {
+                v.Reason = string.Format(CultureInfo.InvariantCulture, "hollow-volume-loss:{0:F3}", v.VolRelErr);
+                return v;
+            }
             v.Pass = true;
             return v;
         }

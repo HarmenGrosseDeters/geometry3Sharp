@@ -142,7 +142,7 @@ def pc_canary_ok(tool):
     print(p.stdout, end="", flush=True)
     if p.stderr:
         print(p.stderr, end="", file=sys.stderr, flush=True)
-    pc_canary_ok.checked = (p.returncode == 0 and "GATE SUMMARY: 15/15 PASS, 0 FAIL" in p.stdout)
+    pc_canary_ok.checked = (p.returncode == 0 and "GATE SUMMARY: 16/16 PASS, 0 FAIL" in p.stdout)
     if not pc_canary_ok.checked:
         sys.exit(f"canary-pc gate failed (rc={p.returncode})")
     return True

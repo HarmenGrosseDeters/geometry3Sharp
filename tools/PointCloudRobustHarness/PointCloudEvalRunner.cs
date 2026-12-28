@@ -193,8 +193,58 @@ namespace PcHarness
             Check("planted_self_crossing", !j4j.Pass && (j4j.CrossingPairs > 0 || j4j.CoplanarPairs > 0) && j4j.Reason.StartsWith("self-intersection-"),
                 string.Format(ci, "reason={0} cross={1} cop={2}", j4j.Reason, j4j.CrossingPairs, j4j.CoplanarPairs));
 
+            // 16th canary: single closed manifold hollow spherical shell (R_out=10, R_in=8.8) with a small north-pole opening.
+            // Every point lies within 1.2 of truth sphere R=10 (< 3*0.55 spacing), so distance-only checks pass,
+            // while volume is ~-68% -> MUST fail with hollow-volume-loss.
+            var holShell = MakeHollowSphereShell(10.0, 8.8, 0.18, 36, 20);
+            var j4k = IndependentJudge.JudgeSurface(holShell, sphTruth, 0.55, 0.22, 0);
+            Check("planted_hollow_shell", !j4k.Pass && j4k.Reason.StartsWith("hollow-volume-loss:"),
+                string.Format(ci, "reason={0} volErr={1:F3} p95o={2:F2}s p95i={3:F2}s open={4} cross={5}",
+                    j4k.Reason, j4k.VolRelErr, j4k.P95DistOutToInOverSpacing, j4k.P95DistInToOutOverSpacing, j4k.OpenEdges, j4k.CrossingPairs));
+
             Console.WriteLine(string.Format(ci, "GATE SUMMARY: {0}/{1} PASS, {2} FAIL", pass, pass + fail, fail));
             return fail == 0 ? 0 : 1;
+        }
+
+        static DMesh3 MakeHollowSphereShell(double rOut, double rIn, double holeTheta, int nPhi, int nTheta)
+        {
+            // Build closed profile loop in (r, z): outer south->north, inner north->south.
+            var prof = new List<(double r, double z)>();
+            for (int i = 1; i <= nTheta; i++) {
+                double th = Math.PI - (Math.PI - holeTheta) * i / nTheta;
+                prof.Add((rOut * Math.Sin(th), rOut * Math.Cos(th)));
+            }
+            for (int i = nTheta; i >= 1; i--) {
+                double th = Math.PI - (Math.PI - holeTheta) * i / nTheta;
+                prof.Add((rIn * Math.Sin(th), rIn * Math.Cos(th)));
+            }
+            int np = prof.Count;
+            var m = new DMesh3();
+            int vSouthOut = m.AppendVertex(new Vector3d(0, 0, -rOut));
+            int vSouthIn = m.AppendVertex(new Vector3d(0, 0, -rIn));
+            var ring = new int[np, nPhi];
+            for (int p = 0; p < np; p++) {
+                for (int j = 0; j < nPhi; j++) {
+                    double phi = 2.0 * Math.PI * j / nPhi;
+                    ring[p, j] = m.AppendVertex(new Vector3d(prof[p].r * Math.Cos(phi), prof[p].r * Math.Sin(phi), prof[p].z));
+                }
+            }
+            // Connect consecutive profile rings (including wrap from last inner back to first outer? No, south poles cap ends).
+            for (int p = 0; p < np - 1; p++) {
+                for (int j = 0; j < nPhi; j++) {
+                    int j1 = (j + 1) % nPhi;
+                    int a = ring[p, j], b = ring[p, j1], c = ring[p + 1, j1], d = ring[p + 1, j];
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+            }
+            // Cap outer south pole (prof[0]) and inner south pole (prof[np-1]) with consistent outward orientation.
+            for (int j = 0; j < nPhi; j++) {
+                int j1 = (j + 1) % nPhi;
+                m.AppendTriangle(vSouthOut, ring[0, j1], ring[0, j]);
+                m.AppendTriangle(vSouthIn, ring[np - 1, j], ring[np - 1, j1]);
+            }
+            return m;
         }
 
         public static Dictionary<string, object> EvalOne(RawMesh truth, string id, int trisIn, int density, string pattern, double noise, bool useScanners, int seed)
