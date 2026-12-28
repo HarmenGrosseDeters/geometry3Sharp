@@ -18,7 +18,7 @@ on:
         description: 'pilot (known models, with the planted faults) or full (the 200 registered ones)'
         default: 'pilot'
       shards:
-        description: number of shard jobs, 1-60, six at a time
+        description: number of shard jobs, 1-100, six at a time
         default: '1'
 
 env:
@@ -64,7 +64,7 @@ jobs:
       - id: m
         env:
           SHARDS: ${{ inputs.shards }}
-        run: echo "matrix=$(python3 -c "import json,os; print(json.dumps(list(range(max(1, min(60, int(os.environ['SHARDS'])))))))")" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(python3 -c "import json,os; print(json.dumps(list(range(max(1, min(100, int(os.environ['SHARDS'])))))))")" >> "$GITHUB_OUTPUT"
 
   build:
     needs: guard
@@ -92,7 +92,7 @@ jobs:
   shard:
     needs: [guard, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 6
