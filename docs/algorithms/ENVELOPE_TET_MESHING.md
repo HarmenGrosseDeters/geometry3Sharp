@@ -80,10 +80,12 @@ On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 
 
 **CAD parts** (100 closed ones among 133 random files of the FreeCAD parts library, same method, registration 8128954882, run 52209044031): 94 right (95 % interval 88 to 97 %), `SurfaceTolerance` 85, default 75. No wrong success (2 for `SurfaceTolerance`), 0.7 times its time, 1st percentile of the angles 19.2 against 10.0 degrees. The six refusals cross themselves. It is one library of hobby parts, no sample of industrial CAD.
 
-**Web models** (random Objaverse files, same method, two samples of 102 closed ones among 425 and 394 files, registrations 8127436137 and 8137660394, runs 52159696252 and 52215463719): 79 and 80 right, together 78 % (72 to 83 %); `SurfaceTolerance` 70 and 67, together 67 %; default 57 of the first 102. `Success` although a check disagrees: 3 (one of them flush inserts that can be read both ways), `SurfaceTolerance` 10. The time is 1.9 times that of `SurfaceTolerance`. Of the 130 models that cross themselves 88 are right, of the 74 others 71:
+**Web models** (random Objaverse files, same method, two samples of 102 closed ones among 425 and 394 files, registrations 8127436137 and 8137660394, runs 52159696252 and 52215463719): 79 and 80 right, together 78 % (72 to 83 %); `SurfaceTolerance` 70 and 67, together 67 %; default 57 of the first 102. `Success` although a check disagrees: 3 (one of them flush inserts that can be read both ways), `SurfaceTolerance` 11. The time is 1.9 times that of `SurfaceTolerance`. Of the 130 models that cross themselves 88 are right, of the 74 others 71:
 
 - **Causes:** the planes of surfaces inside the solid, and of layers closer than the tolerance that cross each other, cut each other's tets again and again, up to `MaxTets`. Points that rounding put beside the plane of their flat face make tets that are flat up to rounding and cannot be cut.
 - **Tried and left out:** a last try from the boundary of the exact solid. On the second sample it lost nothing and solved 4 of 20 refused models that cross themselves; a quarter was the registered bar. Most of the others have a solid whose boundary touches itself in many edges and points, where that start does not help.
+
+The judges, their planted faults, the lists of models and the evaluation are in [benchmarks/TetRealData](../../benchmarks/TetRealData/README.md).
 
 ## Prior art
 
