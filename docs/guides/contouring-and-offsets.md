@@ -248,6 +248,18 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 - **Example:** [TwoLevelMarchingTetrahedraExample.cs](../examples/TwoLevelMarchingTetrahedraExample.cs)
 - **Further reading:** [CONTOURING_SDF_SUBGRID_2026-11.md][o3] (measurements), [TPMS_LATTICE.md](../internal/design/TPMS_LATTICE.md) section 10, [benchmarks/TpmsLattice](../../benchmarks/TpmsLattice/README.md)
 
+---
+
+## Multi-Plane Slicing and Overhang Analysis (`MeshSlicer`, `OverhangAnalysis`)
+
+- **Example:** [MeshSlicerAndOverhangExample.cs](../examples/MeshSlicerAndOverhangExample.cs)
+- **Multi-plane slicing (`g3.MeshSlicer`):** Slices a `DMesh3` along an arbitrary `SliceDirection` (default `+Z`) at explicit `SliceHeights`, uniform `SliceCount`, or midpoint `SliceStep`. Uses an `O(N log N + N log L + K + sum(R_l^2 * V_l))` interval sweep and ring nesting with parallel chunk processing (`Parallel = true`) that is bit-identical to serial.
+- **Symbolic perturbation & edge-ID stitching:** Vertices are normalized by an exact power of two (`2^k` bit-identical across extreme scales) and classified with `h >= h_k` above / `h < h_k` below, eliminating double edges and open loops on horizontal faces and on-plane vertices. Segments stitch by mesh edge ID and nest via exact `ExactPredicates.Orient2d` winding into `GeneralPolygon2d` slices (CCW outer rings, CW holes, islands in holes separate).
+- **Statuses & caps:** Open boundaries, unwelded soups, and non-manifold edges emit `OpenChains` and return `MeshSlicerStatus.OpenOrNonManifoldSlice`. Separate bodies that lie inside, overlap, or duplicate each other are returned without boolean union (unite the bodies first if you need merged outlines). Exceeding `MaxSlices` (100,000) or `MaxSegmentsPerSlice` (2,000,000) returns `InvalidInput`. Supports cooperative `Cancel` and instance reuse. Zero platform `libm` calls.
+- **Overhang & unsupported minima (`g3.OverhangAnalysis`):** Flags triangles with `dot(n_t, -buildDir) > cos(90° - MaxOverhangDegrees)` using correctly rounded `CoreMath.Cos` (zero platform `libm` calls), optionally excluding flat triangles on `BuildPlateHeight` (`NaN` = auto min height) within `BuildPlateTolerance` (negative = `1e-5` of height span).
+- **Islands & local minima:** Groups overhang triangles into edge-connected `OverhangIslands` sorted by descending area and detects `UnsupportedMinima` (isolated vertices and connected flat plateaus strictly above the build plate with no strictly lower edge-adjacent neighbour). Models stored in single precision after rotation can show extra flat-underside minima due to `float` rounding. Reports `OverhangFraction` in `[0, 1]` from normalized-frame areas, supports `Cancel`, and is bit-identical under `2^k` scaling.
+- **2D nesting add-on (`g3.Clipper2.Nesting2d`):** Optional `geometry3Sharp.Clipper2` package packs irregular `GeneralPolygon2d` parts (with holes) onto rectangular sheets with `Margin`, `PartSpacing`, discrete rotations (`RotationStepDegrees`), and `MaxSheets`. Tries free placed-box corners first (no Clipper call, guaranteeing at least row packing) and then refines with bottom-left-fill vertex candidates (`MaxCandidatesPerOrientation` and `MaxPlacementAttempts` count Clipper checks only). `OffsetJoinType = Bevel` is refused; `Round` adds arc-chord padding to preserve `PartSpacing`. See [addons/geometry3Sharp.Clipper2/README.md](../../addons/geometry3Sharp.Clipper2/README.md).
+
 <!-- Removed documents, at an earlier commit -->
 [o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md
 

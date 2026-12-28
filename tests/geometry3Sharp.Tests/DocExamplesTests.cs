@@ -2630,6 +2630,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeshSlicerAndOverhangExample_SlicesHollowBoxAndDetectsOverhangMinimum()
+        {
+            var (slicer, overhangs) = MeshSlicerAndOverhangExample.Run();
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Status);
+            Assert.Equal(8, slicer.Layers.Count);
+            Assert.Equal(0, slicer.OpenSliceCount);
+            Assert.Equal(16.0, slicer.Layers[0].Area, 12);
+            Assert.Equal(12.0, slicer.Layers[3].Area, 12);
+            Assert.Single(slicer.Layers[3].Polygons[0].Holes);
+
+            Assert.Equal(OverhangAnalysisStatus.Success, overhangs.Status);
+            Assert.Equal(4, overhangs.OverhangTriangleIds.Count);
+            Assert.Single(overhangs.OverhangIslands);
+            Assert.Single(overhangs.UnsupportedMinima);
+            Assert.Equal(1.0, overhangs.UnsupportedMinima[0].Height, 12);
+        }
+
+        [Fact]
         public void BoundedMeshIOExample_LeavesStreamOpenAndEnforcesLimits()
         {
             MeshReadDiagnostics diag = BoundedMeshIOExample.RoundTripAndGuard(
