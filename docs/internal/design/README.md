@@ -18,6 +18,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | Document | Topic |
 |---|---|
 | [BOOLEAN_GRADIENT_PROOF.md](BOOLEAN_GRADIENT_PROOF.md) | Error bounds of `BooleanVolumeGradient` |
+| [MITERED_OFFSET_INSET_NOTE.md](MITERED_OFFSET_INSET_NOTE.md) | Why the convex inset shortcut is sound |
 | [REMESHING_GUIDE_NOTES.md](REMESHING_GUIDE_NOTES.md) | History behind statements in the remeshing guides |
 | [CONSERVATIVE_MC_RELATIVE_ERROR.md](CONSERVATIVE_MC_RELATIVE_ERROR.md) | Relative-error bridge for conservative Marching Cubes |
 | [MESHING2D_GRADED_SEEDING.md](MESHING2D_GRADED_SEEDING.md) | Grading target: probes and three routes (frontal seeding, quadtree seeding, coarsening with ODT), for decision |
