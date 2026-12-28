@@ -312,6 +312,13 @@ namespace gs
             return shells;
         }
 
+        struct Sample
+        {
+            public int At;
+            public Vector3d X;
+            public double Area;
+        }
+
         // gone: every sample bounds a solid and is far from the result
         Found look_at(int t, DMeshAABBTree3 made, out bool gone)
         {
@@ -335,44 +342,68 @@ namespace gs
                 ab = ca;
             }
             double far = Far * cell, spacing = Spacing * cell, step = 0.01 * far;
-            Found found = null;
             int rows = (int)Math.Min(maxRow, Math.Ceiling(2 * area / ab / spacing));
-            int at = -1, count = 0;
-            for (int r = 0; r < rows; ++r)
-                count += (int)Math.Min(maxRow, Math.Ceiling((1 - (r + 0.5) / rows) * ab / spacing));
+            // every second row backwards, so that samples that follow each other are neighbours
+            int at = 0, near = DMesh3.InvalidID;
+            List<Sample> away = null;
             for (int r = 0; r < rows; ++r) {
                 double v = (r + 0.5) / rows;
                 Vector3d p = a + v * (c - a), along = (1 - v) * (b - a);
                 int n = (int)Math.Min(maxRow, Math.Ceiling((1 - v) * ab / spacing));
-                for (int k = 0; k < n; ++k) {
-                    ++at;
-                    Vector3d x = p + (k + 0.5) / n * along;
-                    if (made.FindNearestTriangle(x, far) != DMesh3.InvalidID) {
-                        gone = false;
-                        continue;
-                    }
-                    sbyte[] known = beside[t] ?? (beside[t] = new sbyte[count]);
-                    if (known[at] == 0) {
-                        bool behind = solid(tree, x - step * normal);
-                        known[at] = behind == solid(tree, x + step * normal) ? noBound : behind ? solidBehind : solidBefore;
-                    }
-                    if (known[at] == noBound) {
-                        gone = false;
-                        continue;
-                    }
-                    bool inside = solid(made, x);
-                    // (a crack or slit where no ball of that width fits is closed on purpose. The ball touches the sample, so a little less is asked; a body that lies closer than that little has the whole ball inside)
-                    if (inside) {
-                        Vector3d middle = x + (known[at] == solidBehind ? 0.5 * far : -0.5 * far) * normal;
-                        if (tree.FindNearestTriangle(middle, 0.45 * far) != DMesh3.InvalidID || solid(tree, middle))
-                            continue;
-                    }
-                    found = found ?? new Found();
-                    found.Points.Add(x);
-                    found.Filled.Add(inside);
+                for (int k = 0; k < n; ++k, ++at) {
+                    Vector3d x = p + ((r % 2 == 0 ? k : n - 1 - k) + 0.5) / n * along;
+                    // (mostly the triangle near the sample before is near this one too)
+                    if (near == DMesh3.InvalidID || !(MeshQueries.TriDistanceSqr(made.Mesh, near, x) < far * far))
+                        near = made.FindNearestTriangle(x, far);
                     // (the row is a strip of this area)
-                    found.Area += (1 - v) * 2 * area / rows / n;
+                    if (near == DMesh3.InvalidID)
+                        (away = away ?? new List<Sample>()).Add(new Sample() { At = at, X = x, Area = (1 - v) * 2 * area / rows / n });
+                    else
+                        gone = false;
                 }
+            }
+            if (away == null)
+                return null;
+            sbyte[] known = beside[t] ?? (beside[t] = new sbyte[at]);
+            Func<Sample, sbyte> ask = s => {
+                if (known[s.At] == 0) {
+                    bool behind = solid(tree, s.X - step * normal);
+                    known[s.At] = behind == solid(tree, s.X + step * normal) ? noBound : behind ? solidBehind : solidBefore;
+                }
+                return known[s.At];
+            };
+            // Surface deep inside the solid is far from the result too, and winding numbers take most of the time: every fourth sample first, then those between where one of the two bounds the solid. (A piece between two of them
+            // is shorter than a cell)
+            for (int first = 0, last; first < away.Count; first = last) {
+                last = first + 1;
+                while (last < away.Count && last < first + 4 && away[last].At == away[last - 1].At + 1)
+                    ++last;
+                bool goesOn = last < away.Count && away[last].At == away[last - 1].At + 1;
+                bool none = ask(away[first]) == noBound && ask(away[goesOn ? last : last - 1]) == noBound;
+                for (int i = first + 1; i < last; ++i)
+                    if (none == false)
+                        ask(away[i]);
+                    else if (known[away[i].At] == 0)
+                        known[away[i].At] = noBound;
+            }
+            Found found = null;
+            foreach (Sample s in away) {
+                sbyte side = known[s.At];
+                if (side == noBound) {
+                    gone = false;
+                    continue;
+                }
+                bool inside = solid(made, s.X);
+                // (a crack or slit where no ball of that width fits is closed on purpose. The ball touches the sample, so a little less is asked; a body that lies closer than that little has the whole ball inside)
+                if (inside) {
+                    Vector3d middle = s.X + (side == solidBehind ? 0.5 * far : -0.5 * far) * normal;
+                    if (tree.FindNearestTriangle(middle, 0.45 * far) != DMesh3.InvalidID || solid(tree, middle))
+                        continue;
+                }
+                found = found ?? new Found();
+                found.Points.Add(s.X);
+                found.Filled.Add(inside);
+                found.Area += s.Area;
             }
             return found;
         }
