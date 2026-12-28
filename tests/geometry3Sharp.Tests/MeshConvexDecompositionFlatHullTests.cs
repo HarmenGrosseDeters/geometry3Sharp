@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using g3;
 using gs;
@@ -43,6 +43,23 @@ namespace geometry3Sharp.Tests
             Assert.InRange(piece.HullVolume, 0.28 * 8 * (1 - 1e-7), 0.28 * 8 * (1 + 1e-7));
         }
 
+        // A vertex farther beside an edge than the smallest step (9e-9 diagonals, on a short edge, so that the triangle has no area):
+        // the step follows its distance. The hull is a thin triangle below a square.
+        [Fact]
+        public void LargerHullTakesInAVertexFartherFromItsEdge()
+        {
+            var points = new[] {
+                new Vector3d(-2.5e-4, 0, 0), new Vector3d(2.5e-4, 0, 0), new Vector3d(0, 2.7e-8, 0),
+                new Vector3d(-1, -1, 1), new Vector3d(1, -1, 1), new Vector3d(1, 1, 1), new Vector3d(-1, 1, 1),
+            };
+            var exact = new ConvexHull3(points) { BuildMesh = true };
+            Assert.True(exact.Compute(), exact.Error);
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(exact.Result));
+            ConvexHull3 larger = MeshConvexDecomposition.LeaveOutFlatVertices(exact, 0, out double moved);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(larger.Result, checkSelfIntersections: true));
+            Assert.InRange(moved, 2.7e-8, 1e-7);
+        }
+
         [Fact]
         public void SameHullsForEveryPowerOfTwoScale()
         {
@@ -66,7 +83,7 @@ namespace geometry3Sharp.Tests
             Assert.True(exact.Compute(), exact.Error);
             ConvexHull3 larger = MeshConvexDecomposition.LeaveOutFlatVertices(exact, 0, out double moved);
             Assert.NotSame(exact, larger);
-            Assert.InRange(moved, 1e-10, 1e-8);
+            Assert.InRange(moved, 1e-10, 1e-7);
             var tree = new DMeshAABBTree3(exact.Result, true);
             foreach (Vector3d v in larger.HullVertices) {
                 if (exact.PointLocation(v) <= 0)

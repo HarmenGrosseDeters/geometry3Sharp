@@ -62,7 +62,7 @@ namespace gs
     /// <summary>One output convex hull and its corresponding watertight cut part from <see cref="MeshConvexDecomposition"/>.</summary>
     public sealed class ConvexDecompositionPiece
     {
-        /// <summary>Closed, outward-oriented, convex bounding hull mesh (in caller coordinates). The exact hull can have a vertex on an edge between two others up to rounding, and a triangle without area there. Such a hull is made larger by a few 1e-9 of its diagonal, so that the vertex comes inside; it still contains the exact hull. A few triangles can still have almost no area: check with <see cref="MeshRobustRepair.NotCleanReason"/> where a normal per triangle is needed.</summary>
+        /// <summary>Closed, outward-oriented, convex bounding hull mesh (in caller coordinates). The exact hull can have a vertex on an edge between two others up to rounding, and a triangle without area there. Such a hull is made larger by a few 1e-8 of its diagonal, so that the vertex comes inside; it still contains the exact hull. A few triangles can still have almost no area: check with <see cref="MeshRobustRepair.NotCleanReason"/> where a normal per triangle is needed.</summary>
         public DMesh3 Hull { get; internal set; }
 
         /// <summary>Matching closed, clean, watertight solid cut part (in caller coordinates), or <c>null</c> when <see cref="MeshConvexDecomposition.EmitParts"/> is <c>false</c>. Each cut half is rounded/repaired independently, so output parts are individually clean watertight solids but need not share conformal boundary triangulations across cut seams.</summary>

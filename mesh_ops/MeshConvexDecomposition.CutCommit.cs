@@ -1,4 +1,4 @@
-// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -325,8 +325,8 @@ namespace gs
 
         // The hull without its flat triangles (area as in MeshRobustRepair.NotCleanReason, relative to the hull's diagonal). The exact hull
         // keeps a vertex that lies on an edge between two others up to rounding, and the triangle there has no usable normal. For such a
-        // middle vertex (at most 1e-9 diagonals from the edge) the other hull vertices are moved out from their centre by 1e-9 diagonals,
-        // so that it comes inside, and the hull is computed again. The given vertices stay in the point set, so the new hull contains the
+        // middle vertex (at most 1e-8 diagonals from the edge) the other hull vertices are moved out from their centre by twice that
+        // distance, at least 1e-9 diagonals, so that it comes inside, and the hull is computed again. The given vertices stay in the point set, so the new hull contains the
         // given one exactly. moved: how far the new hull can reach out of the given one (0: the given hull is returned).
         // unitExp: the exponent of the work frame, so that lengths are about 1.
         internal static ConvexHull3 LeaveOutFlatVertices(ConvexHull3 hull, int unitExp, out double moved)
@@ -350,6 +350,7 @@ namespace gs
                 double diag = box.DiagonalLength;
                 var drop = new HashSet<Vector3d>();
                 var ends = new HashSet<Vector3d>();   // the ends of the edges that a middle vertex lies on
+                double highest = 0.0;
                 foreach (int tid in m.TriangleIndices()) {
                     Index3i t = m.GetTriangle(tid);
                     Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
@@ -363,9 +364,10 @@ namespace gs
                     double longest = ab;
                     if (bc > longest) { middle = a; e0 = b; e1 = c; longest = bc; }
                     if (ca > longest) { middle = b; e0 = c; e1 = a; longest = ca; }
-                    if (!(twice / longest <= 1e-9 * diag) || ends.Contains(middle) || drop.Contains(e0) || drop.Contains(e1))
+                    if (!(twice / longest <= 1e-8 * diag) || ends.Contains(middle) || drop.Contains(e0) || drop.Contains(e1))
                         continue;
                     drop.Add(middle);
+                    highest = Math.Max(highest, twice / longest);
                     ends.Add(e0);
                     ends.Add(e1);
                 }
@@ -382,7 +384,7 @@ namespace gs
                     sum += unit(v);
                 }
                 Vector3d centre = sum / kept.Count;
-                double step = 1e-9 * diag;
+                double step = Math.Max(1e-9 * diag, 2.0 * highest);
                 var points = new List<Vector3d>(inside);
                 foreach (Vector3d v in kept) {
                     Vector3d away = unit(v) - centre;
