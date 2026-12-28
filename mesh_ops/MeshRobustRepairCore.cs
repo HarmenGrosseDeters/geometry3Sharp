@@ -260,6 +260,20 @@ namespace gs
                         exact = resolve_exactly(result, reference, true);
                 }
                 bool fromResult = exact != null;
+                // (the cleanups of the repair stage can narrow a thin gap or plate, by far less than the volume check sees: then rather those of the input, where that can be resolved)
+                if (exact != null && MinVolumeIoU > 0 && CancelF() == false && thin_parts_changed(reference, result) is List<AxisAlignedBox3d> changed) {
+                    // (an open input has no exact result: there only these parts go back)
+                    DMesh3 asGiven = reference.CachedIsClosed ? reference : with_parts_as_given(result, reference, changed);
+                    DMesh3 ofInput = asGiven != null ? resolved_as_given(asGiven, reference) : null;
+                    // (of a cluster, a very thin part as given can be too thin for the whole: that would cost the repair by clusters)
+                    if (ofInput != null && (wholeScene.HasValue == false || has_degenerate_triangles(ofInput, wholeScene.Value) == false)) {
+                        exact = ofInput;
+                        if (asGiven == reference) {
+                            solidifyFrom = reference;
+                            fromResult = false;
+                        }
+                    }
+                }
                 if (exact == null && uncleanVolumePending) {
                     end_phase("exact");
                     unclean_result_volume(reference, result, ref solidifyFrom);
