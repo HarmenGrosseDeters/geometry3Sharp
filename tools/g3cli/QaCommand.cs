@@ -210,6 +210,7 @@ namespace g3cli
                     if (lost != "") warnings.Add(lost);
                     if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
                 }
+                if (repair.NextStep != "") warnings.Add(NextStepText(repair));
                 repairActions["result_reason"] = resultReason;
                 repairActions["result_code"] = ReasonCode(repair.ResultReason);
                 repairActions["exact_resolve_rounding"] = RoundingInfo(repair.ExactResolveRounding);
