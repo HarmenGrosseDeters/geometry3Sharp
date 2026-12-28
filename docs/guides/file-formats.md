@@ -63,7 +63,7 @@ if (readRes.code == IOCode.Ok)
 | Format | `ReadMesh` |
 |---|---|
 | `.3mf`, `.gltf`, `.glb` | Always refused (`NotSupportedException`), also with one object |
-| `.stl` | Binary and ASCII with one solid are read; ASCII with several solids that have triangles is refused |
+| `.stl` | Binary and ASCII with one solid are read; ASCII with several solids that have vertices is refused (also a solid whose triangles are all degenerate) |
 | `.g3mesh` | Read if it holds one mesh with vertices; refused if it was written with several |
 | `.obj`, `.off`, `.ply`, `.xyz` | Read (one mesh with the default options `ReadMesh` uses) |
 

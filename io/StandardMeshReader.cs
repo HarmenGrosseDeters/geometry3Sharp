@@ -461,8 +461,8 @@ namespace g3
         }
 
         /// <summary>
-        /// As <see cref="ReadMesh(string)"/>. warnings (may be null) is called with each reader warning, eg that a binary STL
-        /// is shorter than it says; see <see cref="warningEvent"/>.
+        /// As <see cref="ReadMesh(string)"/>. warnings (may be null) is called with each reader warning, eg that bytes after the declared triangles
+        /// of a binary STL are ignored; see <see cref="warningEvent"/>.
         /// </summary>
         static public DMesh3 ReadMesh(string sFilename, ParsingMessagesHandler warnings)
         {
