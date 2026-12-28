@@ -241,6 +241,7 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 
 ### 2. Outward Normal Estimation (`PointCloudNormals`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP001` (see the README).
 - **Namespace & class:** `gs.PointCloudNormals`
 - **How it works** (an implementation note, not a guarantee: the method may change): Computes unoriented axes via 16-nearest-neighbor PCA, then resolves outward sign using two probe points at `1.5 * (Alpha + Offset)` against an alpha wrap of the cloud (`Alpha` auto-selected from spacing/noise and widened by 1.6×, up to 3 times, if a hole leaks inside). The contract is the diagnostics and statuses below.
 - **Diagnostics:** Reports `Confident[i]`, `ConfidentFraction`, `Spacing`, `NoiseSigma`, `DegenerateCount`, and `Status` (`AlphaBelowCondition`, `AmbiguousOrientation` for open sheets/thin walls, `DegenerateInput`, `WrapFailed`). Exact duplicate points are merged.
@@ -254,6 +255,7 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 
 ### 3. Detailed Surface Reconstruction (`PointCloudSurface`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP001` (see the README).
 - **Namespace & class:** `gs.PointCloudSurface`
 - **How it works:** Estimates outward normals with `PointCloudNormals`, extracts the `0.5` iso-surface of the density-weighted fast winding number via `MarchingCubes` (`CubeSize` default `spacing / 2.5`) near the points, and seamlessly switches to the alpha wrap's signed distance across holes/gaps (`HoleFactor = 1.5` spacings) so holes close watertight.
 - **Surfaces away from the points:** The field is only followed from the cells around the points. A surface that no point is near is usually not built, whatever its size or `MinComponentAreaFraction`, and is not counted in `ComponentsRemoved`; a cloud that would be `NotClean` only because of it is a `Success`.

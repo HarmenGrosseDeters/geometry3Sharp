@@ -2,6 +2,7 @@
 using System;
 using g3.CoreMathPort;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using g3;
@@ -9,6 +10,7 @@ using g3;
 namespace gs
 {
     /// <summary> Result of PositionField.Compute(). </summary>
+    [Experimental("G3EXP004")]
     public enum PositionFieldStatus
     {
         Success = 0,
@@ -43,6 +45,7 @@ namespace gs
     ///
     /// Input: a successful CrossField on Mesh (its vertices with HasField get a position). The mesh and the field are not modified.
     /// </summary>
+    [Experimental("G3EXP004")]
     public class PositionField
     {
         public DMesh3 Mesh;
