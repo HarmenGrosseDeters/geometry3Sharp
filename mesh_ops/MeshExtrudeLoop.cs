@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 
 namespace g3
@@ -70,6 +70,13 @@ namespace g3
                 throw new ArgumentNullException(nameof(PositionF));
 
             int NV = Loop.Vertices.Length;
+
+            // Validate vertex IDs before checking/mutating Mesh so out-of-range IDs throw ArgumentOutOfRangeException as upstream.
+            for (int i = 0; i < NV; ++i) {
+                int vid = Loop.Vertices[i];
+                if (vid < 0 || vid >= Mesh.MaxVertexID)
+                    throw new ArgumentOutOfRangeException(nameof(Loop), vid, "MeshExtrudeLoop.Extrude: vertex id is out of range.");
+            }
 
             // a loop given entirely against the boundary orientation would be stitched with flipped triangles
             if (IsReversedBoundaryLoop())
