@@ -448,7 +448,7 @@ namespace geometry3Sharp.Tests
             // the certification needs few subdivisions (535 of 7424; without the patch bound 129644, 17 per wrap triangle)
             Assert.True(sub < wrap.TriangleCount / 4, $"{sub} subdivisions, {wrap.TriangleCount} wrap triangles");
             // and holds: checked with the other bounds alone
-            var hd = new MeshHausdorffDistance(simp, wrap) { Symmetric = false, Tolerance = 0.5 * offset };
+            var hd = new MeshHausdorffDistance(simp, wrap) { Symmetric = false, Tolerance = 0.01 * offset, PatchBound = false };
             Assert.True(hd.Compute() && hd.Converged);
             Assert.True(hd.UpperBound <= 0.5 * offset, $"hausdorff {hd.UpperBound}, offset {offset}");
             // the same again (no state kept between calls), the wrap not changed
