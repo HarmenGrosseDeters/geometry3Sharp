@@ -267,6 +267,63 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // boxes that share faces, joined by position in a random order: some triangles that face different ways are joined to each other. Which of them are right is not told by a loose box far away
+        // with turned triangles. Before, such a box had triangles of the others turned too (in a web model a small knob did that to a part 60 times larger, which then grew into the one beside it)
+        [Theory]
+        [InlineData(105)]
+        [InlineData(423)]
+        [InlineData(429)]
+        public void ALooseBoxFarAway_ChangesNothingInTheOthers(int seed)
+        {
+            DMesh3 scene(bool turned)
+            {
+                var random = new Random(seed);
+                int count = random.Next(1, 5), vertices = random.Next(2, 4);
+                var cells = new List<Vector3i>();
+                while (cells.Count < count) {
+                    var cell = new Vector3i(random.Next(3), random.Next(3), random.Next(2));
+                    if (cells.Contains(cell) == false) cells.Add(cell);
+                }
+                DMesh3 box(Vector3d center) { return new GridBox3Generator { Box = new Box3d(center, 0.5 * Vector3d.One), EdgeVertices = vertices, NoSharedVertices = false }.Generate().MakeDMesh(); }
+                var triangles = new List<Vector3d[]>();
+                foreach (Vector3i cell in cells) {
+                    DMesh3 b = box(new Vector3d(cell.x, cell.y, cell.z));
+                    triangles.AddRange(b.TriangleIndices().Select(t => new[] { b.GetTriVertex(t, 0), b.GetTriVertex(t, 1), b.GetTriVertex(t, 2) }));
+                }
+                var m = new DMesh3(false, false, false, false);
+                // (taken away again below: the numbers of the triangles have gaps)
+                for (int k = 0; k < 300; ++k)
+                    m.AppendTriangle(m.AppendVertex(new Vector3d(k, 0, -5)), m.AppendVertex(new Vector3d(k, 1, -5)), m.AppendVertex(new Vector3d(k, 0, -6)));
+                var at = new Dictionary<Vector3d, int>();
+                foreach (Vector3d[] t in triangles.OrderBy(_ => random.Next()).ToArray()) {
+                    var c = new int[3];
+                    for (int k = 0; k < 3; ++k)
+                        if (at.TryGetValue(t[k], out c[k]) == false)
+                            at[t[k]] = c[k] = m.AppendVertex(t[k]);
+                    if (m.AppendTriangle(c[0], c[1], c[2]) < 0)
+                        m.AppendTriangle(m.AppendVertex(t[0]), m.AppendVertex(t[1]), m.AppendVertex(t[2]));
+                }
+                DMesh3 far = box(new Vector3d(9, 0, 0));
+                foreach (int t in far.TriangleIndices()) {
+                    int j = turned && t % 5 == 4 ? 2 : 1;
+                    m.AppendTriangle(m.AppendVertex(far.GetTriVertex(t, 0)), m.AppendVertex(far.GetTriVertex(t, j)), m.AppendVertex(far.GetTriVertex(t, 3 - j)));
+                }
+                for (int t = 0; t < 300; ++t)
+                    m.RemoveTriangle(t);
+                return m;
+            }
+            foreach (Similarity s in Similarity.All()) {
+                double[] volumes = { 0, 0 };
+                foreach (bool turned in new[] { false, true }) {
+                    DMesh3 r = Invariance.Transformed(scene(turned), s);
+                    Assert.False(r.IsTriangle(0));
+                    Assert.True(new MeshAutoRepair(r).Apply(), s.Name);
+                    volumes[turned ? 1 : 0] = Invariance.Volume(r) / Math.Pow(s.Scale, 3);
+                }
+                Assert.InRange(volumes[1], volumes[0] - 1e-6, volumes[0] + 1e-6);
+            }
+        }
+
         // a whole body, and loose copies of two of its neighbouring triangles, one of them turned: the open sides of the copies are at the same place, but their triangles do not belong together
         [Theory]
         [InlineData("ball", false)]
