@@ -130,10 +130,12 @@ namespace gs
             if (LengthsInPointSpacings) {
                 var finite = new List<Vector3d>(nValid);
                 for (int k = 0; k < n; ++k) if (valid[k]) finite.Add(Points[k]);
+#pragma warning disable G3EXP001
                 unit = PointCloudNormals.EstimateSpacing(finite);
                 if (!(unit > 0) || double.IsInfinity(unit))
                     return fail("LengthsInPointSpacings: the point spacing could not be estimated (fewer than " + (PointCloudNormals.SpacingNeighbour + 1)
                         + " different finite points, or their extent is outside the range of doubles)");
+#pragma warning restore G3EXP001
                 PointSpacing = unit;
             }
             double r = ClothResolution * unit;

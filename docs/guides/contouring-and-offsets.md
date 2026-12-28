@@ -144,6 +144,7 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 
 ## Feature-Preserving Mitered Offset (`MeshMiteredOffset`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP005` (see the README).
 - **Namespace & class:** `gs.MeshMiteredOffset`
 - **Paper:** Cao et al., *"Feature-Preserving Offset Meshing"* (arXiv:2412.15564 / ACM TOG, SIGGRAPH 2026).
 - **Modes (`OffsetModes`):**
