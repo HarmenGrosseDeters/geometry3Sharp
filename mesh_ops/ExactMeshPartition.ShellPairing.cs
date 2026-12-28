@@ -173,6 +173,7 @@ namespace g3
             /// (fan_of_cell), and a side that a material has more than twice counts as a contact (HasSide).
             /// </summary>
             internal bool AllSteps;
+            internal int SidesSeen;
 
             /// <param name="arr">the arrangement whose points the global vertex ids name (pointIds[g]), so the radial order at a non-manifold
             /// edge is decided on exact points</param>
@@ -263,6 +264,7 @@ namespace g3
                         number[key] = n + 1;
                         if (n == 2) made.Add(new Index2i(Math.Min(a, b), Math.Max(a, b)));
                     }
+                SidesSeen = made.Count;
                 if (made.Count == 0) return made;
                 // the third corners of the triangles at each of these sides: 1 for one that runs along the side, -1 for one that runs back; walls: what is left of them
                 var corners = new Dictionary<long, Dictionary<int, int>>(EdgeKeyComparer.Instance);

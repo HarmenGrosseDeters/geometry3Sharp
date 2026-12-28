@@ -307,6 +307,7 @@ static class PartitionRealData
                 try { ok = p.Compute(); } catch (Exception e) { run["verdict"] = "exception"; run["why"] = e.GetType().Name; continue; }
             }
             run["s"] = Math.Round(clock.Elapsed.TotalSeconds, 3);
+            run["sides_made"] = ExactMeshPartition.SidesKnown ? ExactMeshPartition.SidesMadeLast : -1; run["sides_all"] = ExactMeshPartition.SidesAllLast;
             run["phases"] = p.PhaseMilliseconds.Where(x => x.Value >= 200 && !x.Key.EndsWith("_us")).ToDictionary(x => x.Key, x => x.Value);
             if (!ok) { run["verdict"] = p.Status == PartitionStatus.Cancelled ? "timeout" : "refused"; run["why"] = p.Status.ToString(); continue; }
             Stage("judge of " + rule);
