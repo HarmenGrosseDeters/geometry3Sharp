@@ -15,6 +15,17 @@ namespace geometry3Sharp.Tests
         // (of a cube of 1, so a cell is 0.0135)
         static readonly double Diagonal = Math.Sqrt(3);
 
+        /// <summary> how often a repair with this result asks CancelF for this mark, after the result stands (as MeshRobustRepairLostPiecesTests.Questions) </summary>
+        internal static int Questions(DMesh3 given, MeshRobustRepair r)
+        {
+            if (double.IsNaN(r.LostSolidLength))
+                return 0;
+            int n = 1;
+            var places = new MeshRobustRepairGridPlaces(given, MeshRepairMetrics.TriangleBounds(given).DiagonalLength / r.SolidifyResolution, 0.75);
+            Assert.True(places.Look(r.Mesh, () => { System.Threading.Interlocked.Increment(ref n); return false; }));
+            return n;
+        }
+
         static DMesh3 Cube()
         {
             return new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();

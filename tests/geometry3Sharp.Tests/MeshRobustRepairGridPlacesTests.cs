@@ -148,7 +148,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 sheet = Box(Vector3d.Zero, new Vector3d(size, size, size));
             MeshEditor.RemoveTriangles(sheet, sheet.TriangleIndices().Where(t => sheet.GetTriNormal(t).z < 0.5).ToList());
-            MeshTransforms.Translate(sheet, 0, 0, 1.2 - size);
+            MeshTransforms.Translate(sheet, 0, 0, -1 - size);
             MeshRobustRepair r = Repair(Join(sheet, WithBar(0.03)));
             Assert.Equal(refused == false, r.Apply());
             Assert.Equal(refused ? MeshRobustRepair.SurfaceLost : "", r.ResultReason);

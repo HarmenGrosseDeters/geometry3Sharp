@@ -286,6 +286,7 @@ namespace geometry3Sharp.Tests
             calls -= MeshRobustRepairDividedSpaceTests.Questions(input, all);
             calls -= MeshRobustRepairLostPiecesTests.Questions(input, all);
             calls -= double.IsNaN(all.GridLostLength) ? 0 : 1;
+            calls -= MeshRobustRepairLostSolidTests.Questions(input, all);
             for (int k = 1; k < 8; ++k) {
                 int left = calls * k / 8;
                 var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0 };
