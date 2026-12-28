@@ -509,7 +509,7 @@ namespace gs
         const int LargeFlatRim = 400, MaxFlatTriangles = 2000000;
         const double LeanInFace = 0.999;
         internal bool DeclineFlatForTests;
-        bool flat_at_once(EdgeLoop useLoop)
+        internal bool flat_at_once(EdgeLoop useLoop)
         {
             int n = useLoop.Vertices.Length;
             List<Index3i> triangles = PlanarLoopTriangulation.Mesh(Mesh, useLoop.Vertices, TargetEdgeLength, MaxFlatTriangles, out List<Vector3d> points);
@@ -566,7 +566,7 @@ namespace gs
             for (int i = 0; i < n; ++i)
                 normal += (Mesh.GetVertex(loop.Vertices[i]) - origin).Cross(Mesh.GetVertex(loop.Vertices[(i + 1) % n]) - origin);
             normal.Normalize(0);
-            double total = 0, sum = 0;
+            var run = new Vector3d[n];              // (its length is the length of the edge)
             for (int i = 0; i < n; ++i) {
                 int a = loop.Vertices[i], b = loop.Vertices[(i + 1) % n];
                 int e = Mesh.FindEdge(a, b);
@@ -579,8 +579,20 @@ namespace gs
                 Vector3d on = (va + vb) * 0.5 - Mesh.GetVertex(q);
                 on -= on.Dot(edge) * edge;
                 on.Normalize(0);
-                Vector3d inward = normal.Cross(edge);
+                run[i] = length * on;
+            }
+            // Both directions are taken over a stretch of the rim, not at one edge: the flanks of a jagged rim's teeth run up a steep side, there the
+            // triangles run on along the rim, and edge by edge a side at 0.2 to 0.4 read as 0.6 to 0.8
+            int w = n < 8 ? 0 : Math.Max(1, n / 16);
+            double total = 0, sum = 0;
+            for (int i = 0; i < n; ++i) {
+                Vector3d on = Vector3d.Zero;
+                for (int k = -w; k <= w; ++k) on += run[(i + k + n) % n];
+                on.Normalize(0);
+                Vector3d along = Mesh.GetVertex(loop.Vertices[(i + w + 1) % n]) - Mesh.GetVertex(loop.Vertices[(i - w + n) % n]);
+                Vector3d inward = normal.Cross(along);
                 inward.Normalize(0);
+                double length = run[i].Length;
                 total += length;
                 sum += length * on.Dot(inward);
             }

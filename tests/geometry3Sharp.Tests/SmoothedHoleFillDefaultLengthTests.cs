@@ -328,5 +328,90 @@ namespace geometry3Sharp.Tests
             foreach (int v in m.VertexIndices())
                 Assert.True(m.GetVtxEdgeCount(v) > 0);
         }
+
+        // the same egg cut along its own edges: the rim is jagged, and the edges on the flanks of its teeth run up the steep side. They must not make the
+        // surface look as if it ran flat into the hole (a mean over single edges read 0.63 to 0.77 where the sides stand at 0.25 to 0.45)
+        [Theory]
+        [InlineData(2.3, 0.83, 20)]
+        [InlineData(3.24, 0.836, 18)]
+        [InlineData(3.4, 0.667, 32)]
+        public void TheDefaultFill_OfAHighDome_WithAJaggedRim_StaysSmooth(double stretch, double cut, int vertices)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = vertices };
+            sphere.Generate();
+            DMesh3 input = sphere.MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            foreach (int tid in input.TriangleIndices().ToArray())
+                if (input.GetTriCentroid(tid).z > cut) input.RemoveTriangle(tid);
+            foreach (int v in input.VertexIndices()) {
+                Vector3d p = input.GetVertex(v);
+                input.SetVertex(v, new Vector3d(p.x, p.y, stretch * p.z));
+            }
+            Fill(input, null, out SmoothedHoleFill f);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillRise > 0.25);
+        }
+
+        // a part standing in the opening: the flat mesh would cross it, so it is taken back and the mesh is as before
+        [Fact]
+        public void TheFlatMesh_ThroughAPartInTheOpening_IsTakenBack()
+        {
+            DMesh3 m = Tube(400, 0.5);
+            EdgeLoop hole = Hole(m);
+            var box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.1, 0.1, 0.3)) };
+            box.Generate();
+            MeshEditor.Append(m, box.MakeDMesh());
+            var before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, hole) { TargetEdgeLength = MeanRim(m, hole) };
+            Assert.False(f.flat_at_once(hole));
+            Assert.False(f.FilledInPlane);
+            Assert.Equal(before.TriangleCount, m.TriangleCount);
+            Assert.Equal(before.VertexCount, m.VertexCount);
+        }
+
+        // a rim that is only nearly flat (0.7 of its edge length high) is not pressed into a plane
+        [Fact]
+        public void TheFlatMesh_OfARimThatIsNotQuiteFlat_IsNotMade()
+        {
+            DMesh3 m = Tube(400, 0.5);
+            for (int i = 0; i < 800; ++i)
+                m.SetVertex(i, m.GetVertex(i) + new Vector3d(0, 0, 0.0055 * Math.Sin(2 * 2 * Math.PI * i / 400)));
+            EdgeLoop hole = Hole(m);
+            Assert.False(new SmoothedHoleFill(m, hole) { TargetEdgeLength = MeanRim(m, hole) }.flat_at_once(hole));
+        }
+
+        // the sides fall away by 10 degrees: not inside a flat face
+        [Fact]
+        public void ALargeHole_WithSidesFallingAway_IsNotMeshedInItsPlane()
+        {
+            DMesh3 m = Tube(400, 0.5);
+            for (int i = 400; i < 800; ++i)
+                m.SetVertex(i, m.GetVertex(i) - new Vector3d(0, 0, 0.5 * Math.Tan(10 * MathUtil.Deg2Rad)));
+            Fill(m, null, out SmoothedHoleFill f);
+            Assert.False(f.FilledInPlane);
+        }
+
+        [Fact]
+        public void TheFlatMesh_SetsTheNormalsOfTheRimAndOfItsVertices()
+        {
+            DMesh3 m = Tube(400, 0.5);
+            m.EnableVertexNormals(Vector3f.AxisX);
+            EdgeLoop hole = Hole(m);
+            var f = new SmoothedHoleFill(m, hole);
+            Assert.True(f.Apply());
+            Assert.True(f.FilledInPlane);
+            foreach (int v in f.FillVertices.Concat(hole.Vertices))
+                Assert.True(m.GetVertexNormal(v).z > 0.99f);
+        }
+
+        [Fact]
+        public void ALargeFlatHole_OfAMeshWithTextureCoordinates_IsRemeshed()
+        {
+            DMesh3 m = Tube(400, 0.5);
+            m.EnableVertexUVs(new Vector2f(0.5f, 0.5f));
+            var f = new SmoothedHoleFill(m, Hole(m));
+            Assert.True(f.Apply());
+            Assert.False(f.FilledInPlane);
+        }
     }
 }
