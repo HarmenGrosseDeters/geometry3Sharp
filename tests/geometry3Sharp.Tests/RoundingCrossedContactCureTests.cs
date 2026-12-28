@@ -134,5 +134,26 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", BooleanFuzzCheck.SameBits(first ??= bare.Result, bare.Result, 1));
             }
         }
+
+        /// <summary> SolidBooleanPipeline: that a call left sheets crossed is not remembered. The next call on the instance, refused for a degenerate triangle, takes the route of a new instance </summary>
+        [Fact]
+        public void ThePipeline_ForgetsItInTheNextCall()
+        {
+            SolidBooleanPipeline New((DMesh3 a, DMesh3 b, Ops op) c) => new SolidBooleanPipeline(new DMesh3(c.a), new DMesh3(c.b), c.op) { RepairOnRefusal = false, AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            foreach ((int seed, int step) in new[] { (954, 7), (436, 6), (30414, 3) }) {
+                (DMesh3 a, DMesh3 b, Ops op) next = RoundingCrossedContactRefusalTests.Chain(seed, step);
+                SolidBooleanPipeline fresh = New(next), used = New(RoundingCrossedContactRefusalTests.Chain(20612, 2));
+                Assert.False(fresh.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, fresh.BooleanStatus);
+                Assert.Empty(fresh.Report.Route);
+                Assert.True(used.Compute(), used.Error);
+                Assert.Equal("CrossedContacts", used.Report.Route.Last().Name);
+                used.Inputs = new List<DMesh3> { new DMesh3(next.a), new DMesh3(next.b) };
+                used.Operation = next.op;
+                Assert.False(used.Compute());
+                Assert.Equal((fresh.Status, fresh.BooleanStatus, fresh.Error), (used.Status, used.BooleanStatus, used.Error));
+                Assert.Empty(used.Report.Route);
+            }
+        }
     }
 }

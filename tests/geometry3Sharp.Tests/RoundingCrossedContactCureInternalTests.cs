@@ -79,13 +79,16 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> a point at an open edge stays where it is, as in every repair without RoundingLeftoverCure </summary>
-        [Fact]
-        public void PointsAtOpenEdges_Stay()
+        /// <summary> a point at an open edge stays where it is, as in every repair without RoundingLeftoverCure, also with the longer walk </summary>
+        [Theory]
+        [InlineData(20612, 2, false)]
+        [InlineData(1007356, 7, true)]
+        public void PointsAtOpenEdges_Stay(int seed, int step, bool walk)
         {
-            ExactMeshBoolean x = Run(20612, 2, y => y.RoundingConflictSearch = false), exact = Run(20612, 2, y => y.SafeRounding = false);
+            ExactMeshBoolean x = Run(seed, step, y => y.RoundingConflictSearch = false), exact = Run(seed, step, y => y.SafeRounding = false);
             Func<int, int> ids = x.Rounding.PointIdF;
             MeshRoundingRepair free = Repair(x, new DMesh3(exact.Result));
+            free.CrossedContactWalk = free.CureCrossedBesideDegenerate = walk;
             Assert.True(free.Apply());
             int moved = 0;
             foreach (int v in exact.Result.VertexIndices().Where(v => free.Mesh.IsVertex(v) && free.Mesh.GetVertex(v) != exact.Result.GetVertex(v))) {
@@ -94,11 +97,20 @@ namespace geometry3Sharp.Tests
                 Vector3d p = with.GetVertex(v), away = (p - with.CachedBounds.Center).Normalized;
                 int c = with.AppendVertex(p);
                 with.AppendTriangle(c, with.AppendVertex(p + 3 * away), with.AppendVertex(p + 3 * away + away.UnitCross(Vector3d.AxisZ)));
-                MeshRoundingRepair r = Repair(x, with);
-                r.PointIdF = w => w == c ? ids(v) : w > c ? -1 : ids(w);
-                r.Apply();
+                Vector3d place(bool withWalk)
+                {
+                    MeshRoundingRepair r = Repair(x, new DMesh3(with));
+                    r.CrossedContactWalk = r.CureCrossedBesideDegenerate = withWalk;
+                    r.CureCrossedContacts = withWalk || walk == false;
+                    r.PointIdF = w => w == c ? ids(v) : w > c ? -1 : ids(w);
+                    r.Apply();
+                    return r.Mesh.GetVertex(c);
+                }
+                // (an older stage of the repair can move a copy of the point that no longer is at the open edge; the walk adds none)
+                if (walk && place(false) != p)
+                    continue;
                 ++moved;
-                Assert.Equal(p, r.Mesh.GetVertex(c));
+                Assert.Equal(p, place(walk));
             }
             Assert.True(moved > 0);
         }

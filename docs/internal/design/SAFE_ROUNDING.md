@@ -1600,7 +1600,9 @@ The other results are the same bit for bit. Ten Thingi10K models against copies 
 
 **Measured** on data not used for the development: 330,000 generated chains (2.1 million results) had 54 results left crossed; 51 are right now, judged by the order around the edges, the
 clean check and an exact union with itself. 29 needed the first step only, 21 a repair that refuses crossing edits, 1 the walk. The three left are reported as not clean, and
-`SolidBooleanPipeline` answers them. 150,000 results of the generated families of solids had 11 more, 10 are right now. A cured call takes up to 1.1 s, one that fails up to 3 s.
+`SolidBooleanPipeline` answers them. 150,000 results of the generated families of solids had 11 more, 10 are right now. On these small results a cured call takes up to 1.1 s, one that fails up to 3 s.
+Every further repair runs over the whole mesh, on up to four copies of it at once: with a separate body of 480,000 triangles beside them, two of the cases take 14.0 s
+instead of 4.0 s and 14.7 s instead of 3.5 s. Only results that are not clean without the cure pay this.
 All other results are the same bit for bit. 397 Thingi10K models against copies placed to touch them (38,112 results, 3,511 with contact edges): none left crossed before or after,
 all the same bit for bit, no added time (#3379).
 
