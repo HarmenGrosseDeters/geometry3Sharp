@@ -104,6 +104,89 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRobustRepairHollows.Count(scene, scene, right).Filled);
         }
 
+        // the box with thin walls, and a turned cube over all of it but one long edge. One triangle less: 1 of the wall of the hollow space, 2 of the cube
+        static DMesh3 EdgeScene(double t, int open, out double expected, out double free, double turn = 45, double reach = 0.65, bool toTheFace = false)
+        {
+            Vector3d wall = new Vector3d(t, t, t), side = Side / 2 * Vector3d.One;
+            // (toTheFace: without a wall on the left)
+            DMesh3 space = Box(-Half + (toTheFace ? new Vector3d(0, t, t) : wall), Half - wall), cube = Box(-side, side);
+            MeshTransforms.Rotate(cube, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, turn));
+            Vector3d outwards = new Quaterniond(Vector3d.AxisZ, turn) * Vector3d.AxisX;
+            MeshTransforms.Translate(cube, (reach / Math.Sqrt(2) - Side / 2) * outwards + 0.013 * Vector3d.AxisZ);
+            var solid = new ExactMeshBoolean(Box(-Half, Half), cube, ExactMeshBoolean.Operations.Union);
+            var rest = new ExactMeshBoolean(space, cube, ExactMeshBoolean.Operations.Difference);
+            Assert.True(solid.Compute() && rest.Compute());
+            free = Invariance.Volume(rest.Result);
+            expected = Invariance.Volume(solid.Result) - free;
+
+            space.ReverseOrientation();
+            if (open == 1)
+                space.RemoveTriangle(3);
+            if (open == 2)
+                cube.RemoveTriangle(5);
+            DMesh3 m = Box(-Half, Half);
+            MeshEditor.Append(m, space);
+            MeshEditor.Append(m, cube);
+            return m;
+        }
+
+        static void AssertOnlyTheEdgeIsHollow(DMesh3 scene, double expected, double free, Similarity s)
+        {
+            var r = new MeshRobustRepair(Invariance.Transformed(scene, s));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            DMesh3 back = Invariance.MappedBack(r.Mesh, s);
+            Assert.True(Math.Abs(Invariance.Volume(back) - expected) < 0.01 * free, $"volume {Invariance.Volume(back)}, expected {expected}, free {free}");
+            var tree = new DMeshAABBTree3(back, true);
+            // (the middle of the hollow space, in the cube, and its free edge)
+            Assert.Equal(1, tree.WindingNumber(new Vector3d(0.01, 0.02, 0.03)), 6);
+            Assert.Equal(0, tree.WindingNumber(new Vector3d(0.465, 0.265, 0.03)), 6);
+        }
+
+        [Theory]
+        [InlineData(0.0001)]
+        [InlineData(0.001)]
+        [InlineData(0.01)]
+        [InlineData(0.03)]
+        public void WhereAllButAnEdgeIsCovered_TheCoveredPart_StaysSolid(double t)
+        {
+            // (the centres of all triangles of the wall lie in the cube: the wall was put back whole, and cut its space out of the cube)
+            for (int open = 0; open < 3; ++open) {
+                DMesh3 scene = EdgeScene(t, open, out double expected, out double free);
+                AssertOnlyTheEdgeIsHollow(scene, expected, free, Similarity.Identity);
+            }
+        }
+
+        [Theory]
+        [InlineData(0.001, 0)]
+        [InlineData(0.001, 1)]
+        [InlineData(0.01, 0)]
+        public void ASpaceThatReachesTheFaceOfItsBox_IsNotFilledByTheBox(double t, int open)
+        {
+            // (the wall of the space meets the surface of the box around it as well as that of the cube: only the cube covers a part of the space)
+            DMesh3 scene = EdgeScene(t, open, out double expected, out double free, toTheFace: true);
+            AssertOnlyTheEdgeIsHollow(scene, expected, free, Similarity.Identity);
+        }
+
+        [Fact]
+        public void WhereOnlyAFewThousandthsAreFree_TheyStayHollow()
+        {
+            // (few of the random points lie in the free edge: neither the check of the result nor the search for the bodies around the space may miss it)
+            foreach (double t in new[] { 0.0001, 0.01 }) {
+                DMesh3 scene = EdgeScene(t, 0, out double expected, out double free, 37, 0.74);
+                Assert.InRange(free / (8 * (Half.x - t) * (Half.y - t) * (Half.z - t)), 0.002, 0.006);
+                AssertOnlyTheEdgeIsHollow(scene, expected, free, Similarity.Identity);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void WhereAllButAnEdgeIsCovered_TheCoveredPart_StaysSolid_InEveryFrame(string frame)
+        {
+            DMesh3 scene = EdgeScene(0.001, 0, out double expected, out double free);
+            AssertOnlyTheEdgeIsHollow(scene, expected, free, Similarity.ByName(frame));
+        }
+
         static double[] Volumes(DMesh3 m)
         {
             var parts = new MeshConnectedComponents(m);
@@ -138,6 +221,23 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(m, Box(new Vector3d(-1.45, -1.45, 0.001), new Vector3d(1.45, 1.45, 0.006)));
             MeshEditor.Append(m, body);
             Assert.All(Volumes(MeshRobustRepair.OrientedByReference(m, m)), v => Assert.True(v > 0));
+        }
+
+        [Fact]
+        public void ABodyInsideOut_InTwoOthers_IsNotTurned_ForTheLittleThatLooksOutOfOneOfThem()
+        {
+            // a ball that is inside out in the file, in a box in a box. A fortieth of it looks out of the inner box: there, its outside runs like the wall of a hollow space
+            DMesh3 boxes = Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1));
+            MeshEditor.Append(boxes, Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(0.5, 0.5, 0.5)));
+            DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = 0.2, EdgeVertices = 8 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, 0.01, 0.02, 0.31);
+            if (Invariance.Volume(ball) < 0)
+                ball.ReverseOrientation();
+            DMesh3 repaired = new DMesh3(boxes), file = new DMesh3(boxes);
+            MeshEditor.Append(repaired, ball);
+            ball.ReverseOrientation();
+            MeshEditor.Append(file, ball);
+            Assert.All(Volumes(MeshRobustRepair.OrientedByReference(repaired, file)), v => Assert.True(v > 0));
         }
     }
 }

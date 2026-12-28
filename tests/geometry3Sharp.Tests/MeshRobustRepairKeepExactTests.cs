@@ -454,7 +454,6 @@ namespace geometry3Sharp.Tests
         // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 407, a right result, is not)
         [Theory]
         [InlineData(62, true)]
-        [InlineData(384, true)]
         [InlineData(407, false)]
         public void HollowCells_FilledWithoutARule_AreMarked(int seed, bool marked)
         {
@@ -479,6 +478,8 @@ namespace geometry3Sharp.Tests
         [InlineData(407, 0.01, true)]
         // an exact result, right in every cell: refused if half of the rays were enough to call a point solid, as half of them are odd in a hollow space whose wall has holes
         [InlineData(55, 0.001, true)]
+        // the wall of the hollow space was not turned, and the space filled, with a mark only (#4576)
+        [InlineData(384, 0, true)]
         public void HollowCells_AreRight(int seed, double mostWrong, bool kept)
         {
             bool[,,] solid;

@@ -123,8 +123,8 @@ namespace gs
                     else if (sIn) inner += area;
                     else if (sOut) outer += area;
                 }
-                // (covered all over, it makes no difference: the space is solid by the other part)
-                if (outer > inner && outer + outerOfBoth > 0.5 * total)
+                // (less than a twentieth uncovered is a triangle or two: a body stored inside out in two others that overlap has them too. If it is a hollow space, the check of the result sees it)
+                if (outer > inner && (outer > 0.5 * total || (outer > 0.05 * total && outer + outerOfBoth > 0.5 * total)))
                     flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
                     flip[ci] = volumeArea.x < 0;

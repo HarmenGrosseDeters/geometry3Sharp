@@ -18,7 +18,7 @@ namespace gs
     internal static class MeshRobustRepairHollows
     {
         internal const int MaxShells = 1000;
-        const int Points = 32, MinPoints = 8, Tries = 2048;
+        const int Points = 32, MinPoints = 8, Tries = 2048, MoreTries = 16384;
 
         /// <summary> false if no component of mesh lies in the box of another, and no closed one in a shell cut into open pieces: Count is then 0 and 0. Cheap (components and boxes; a tree only for the pieces) </summary>
         public static bool HasInnerShell(DMesh3 mesh)
@@ -189,7 +189,7 @@ namespace gs
                 var rnd = new Random(1 + 7919 * k);
                 var probe = new ShellPoints { Box = box };
                 var enclosed = new List<Vector3d>();
-                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, underHole = 0, underHoleSolid = 0;
+                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, underHole = 0, underHoleSolid = 0, covered = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
                 Func<bool> twoSides = () => {
@@ -237,10 +237,12 @@ namespace gs
                     } else if (asGiven > 0.75 && Math.Abs(asGiven - all) > 0.5 && twoSides()) {
                         // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only. Where it changed nothing, another part covers the wall, #4576)
                         ++solidAsGiven;
-                    }
+                    } else if (asGiven > 0.75)
+                        ++covered;
                 };
                 // (more than a quarter of Points outside: it is neither a hollow space nor a shell in the solid, whatever the result has there; twice Points outside: hollow + same stays below)
-                for (int i = 0; i < Tries && hollow < Points && same < Points && outside < 2 * Points && (i < 512 || hollow + same > 0); ++i)
+                // (covered by another part, more tries look for a rest that is hollow; more again for one that only few points hit, eg an edge)
+                for (int i = 0; i < (hollow > 0 && hollow + same + outside < MinPoints ? MoreTries : Tries) && hollow < Points && same < Points && outside < 2 * Points && (i < 512 || hollow + same + covered > 0); ++i)
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
                 // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
@@ -838,12 +840,17 @@ namespace gs
             foreach (int i in near) {
                 if (i == own)
                     continue;
-                // (a body around the space, which would fill it: the space is empty of it only by the wall. If holes make its winding number small at the wall: none of its surface is
-                // in the space)
-                if (lies_in(file.Tree(i), wall, wallTriangles)
-                    || (space.FastWindingNumber(m.GetTriCentroid(file.Comps[i].Indices[0])) < 0.5 && file.Tree(i).TestIntersection(space) == false))
-                    continue;
+                // (a body around the space, which would fill it: the space is empty of it only by the wall. One that the wall runs through covers a part of the space, eg all but an edge, #4576.
+                // If holes make its winding number small at the wall: none of its surface is in the space)
                 int[] triangles = file.Triangles(i);
+                if (lies_in(file.Tree(i), wall, wallTriangles)) {
+                    List<Vector3d> covered = file.Tree(i).TestIntersection(space) ? covered_by(file, i, whole, space) : null;
+                    if (covered != null && covered.Count > 0)
+                        found.Add(new Inside { Wall = wall, Triangles = triangles, Points = covered });
+                    continue;
+                }
+                if (space.FastWindingNumber(m.GetTriCentroid(file.Comps[i].Indices[0])) < 0.5 && file.Tree(i).TestIntersection(space) == false)
+                    continue;
                 AxisAlignedBox3d common = file.Boxes[i].Intersect(box);
                 List<int> among = near.FindAll(k => file.Boxes[k].Intersects(common));
                 var rnd = new Random(1);
@@ -873,6 +880,23 @@ namespace gs
                         found.Add(new Inside { Wall = wall, Triangles = triangles, Points = part, Apart = apart, InSpace = inSpace });
             }
             return found;
+        }
+
+        // points of the space in component i, whose surface meets the wall. None if one of them is empty in the file: then the space is hollow in i, too
+        static List<Vector3d> covered_by(Material file, int i, DMeshAABBTree3 whole, DMeshAABBTree3 space)
+        {
+            var covered = new List<Vector3d>();
+            AxisAlignedBox3d common = file.Boxes[i].Intersect(space.Bounds);
+            var rnd = new Random(1);
+            for (int k = 0; k < 512; ++k) {
+                Vector3d p = common.Min + new Vector3d(rnd.NextDouble() * common.Width, rnd.NextDouble() * common.Height, rnd.NextDouble() * common.Depth);
+                if (space.FastWindingNumber(p) < 0.75 || file.Number(i, p) < 0.75)
+                    continue;
+                if (whole.FastWindingNumber(p) < 0.75)
+                    return new List<Vector3d>();
+                covered.Add(p);
+            }
+            return covered;
         }
 
         // points in the material behind up to 2 * Points of these triangles of tree's mesh: halfway to the next surface of the whole, so that a thin wall gets points too
