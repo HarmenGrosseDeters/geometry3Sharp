@@ -1080,7 +1080,7 @@ namespace gs
         // joined too, but not where more than two are, eg at the common edge of two boxes: nothing says which belong together. Corners are joined by the sides at them, not by their position
         // alone: bodies that touch at a corner or along an edge get corners of their own
         // (splitTouching: with open sides at the place of a joined edge, the edge is taken apart too: m can have joined triangles of two bodies there, the first two in the file)
-        static DMesh3 joined_copy(DMesh3 m, out List<int> given, out bool disagree, bool splitTouching = false)
+        static DMesh3 joined_copy(DMesh3 m, out List<int> given, out HashSet<int> disagree, bool splitTouching = false)
         {
             given = new List<int>(m.TriangleIndices());
             // (by the lowest vertex id at a position)
@@ -1178,13 +1178,14 @@ namespace gs
                     else meets[patch_of(t)] += length_of(pair.places);
             }
             bool goes_around(int t) { int i = patch_of(t); return meets[i] > (0.5 + 1e-6) * rim[i]; }
-            disagree = false;
+            disagree = new HashSet<int>();
             foreach (var pair in pairs) {
                 bool same = agree(pair.t, pair.u, pair.places);
                 if (same == false && goes_around(pair.t) == false && goes_around(pair.u) == false)
                     continue;
                 join(pair.t, pair.u, pair.places);
-                disagree = disagree || same == false;
+                if (same == false)
+                    disagree.Add(pair.t);
             }
 
             var joined = new DMesh3(false, false, false, false);
@@ -1210,15 +1211,23 @@ namespace gs
         {
             if (loose_disagree() == false)
                 return;
-            DMesh3 joined = joined_copy(Mesh, out List<int> given, out bool disagree);
-            if (disagree == false)
+            DMesh3 joined = joined_copy(Mesh, out List<int> given, out HashSet<int> disagree);
+            if (disagree.Count == 0)
                 return;
             DMesh3 before = new DMesh3(joined);
             new MeshRepairOrientation(joined).OrientComponents();
             if (Cancelled()) return;
-            foreach (int t in joined.TriangleIndices())
-                if (turned(before, joined, t))
-                    Mesh.ReverseTriOrientation(given[t]);
+            // (only in the parts that hold two such sides. Triangles that face different ways can also be joined in the file: which of them are right is asked later, when the cracks are closed,
+            // and must not depend on a loose part somewhere else)
+            var parts = new MeshConnectedComponents(joined);
+            parts.FindConnectedT();
+            foreach (MeshConnectedComponents.Component part in parts.Components) {
+                if (Array.Exists(part.Indices, t => disagree.Contains(given[t])) == false)
+                    continue;
+                foreach (int t in part.Indices)
+                    if (turned(before, joined, t))
+                        Mesh.ReverseTriOrientation(given[t]);
+            }
         }
 
         // do two open edges with the same ends run in the same direction? (the triangles beside a crack that agree run along it in opposite directions)
