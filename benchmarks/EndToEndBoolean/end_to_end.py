@@ -527,9 +527,10 @@ def case(A, B, pose, q, t, timeout, fix):
         if "read" in row["prepare"]: return row
         truth = Truth(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))); row["truth"] = truth.info
         paths = {x: ours(work, x, timeout) for x in OURS if not ONLY or x in ONLY}
-        if not ONLY: paths["manifold"] = manifold(work, "manifold", "%s.off", timeout)
-        if fix and not ONLY: paths["meshfix_manifold"] = meshfix(work, fix, timeout)
-        if ONLY: pass      # (E2E_PATHS=truth: no path at all, only what the files mean)
+        want = lambda x: not ONLY or x in ONLY
+        if want("manifold"): paths["manifold"] = manifold(work, "manifold", "%s.off", timeout)
+        if fix and want("meshfix_manifold"): paths["meshfix_manifold"] = meshfix(work, fix, timeout)
+        if not want("repair_manifold") or "repair" not in paths: pass      # (it takes the files that the path repair leaves)
         elif os.path.exists(os.path.join(work, "A_repaired.off")): paths["repair_manifold"] = manifold(work, "repair_manifold", "%s_repaired.off", timeout)
         else: paths["repair_manifold"] = {o: {"status": paths["repair"].get(o, {}).get("status", "refused"), "why": "repair"} for o in OPS}
         measure(work, truth, paths, timeout)
