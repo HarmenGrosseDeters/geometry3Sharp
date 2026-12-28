@@ -1258,7 +1258,7 @@ namespace g3cli
                 Default = "auto", Enum = new[] { "auto", "cones", "charts", "single" } });
             c.Params.Add(new Param("max_area_distortion", ParamType.Number, "per chart: mean |log(area ratio)| (0 = area preserving)") { Default = 0.25 });
             c.Params.Add(new Param("max_conformal_distortion", ParamType.Number, "per chart: mean conformal distortion s1/s2 (1 = conformal)") { Default = 1.2 });
-            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts") { Default = 1024 });
+            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts; at 1024 a run that fails at the limit is tried again with 4096 (chart_limit reports the one used)") { Default = 1024 });
             c.Params.Add(new Param("max_normal_angle", ParamType.Number, "charts: largest angle between a triangle normal and its chart normal (degrees)") { Default = 50.0 });
             c.Params.Add(new Param("feature_weight", ParamType.Number, "seams prefer sharp edges (0 = shortest seams)") { Default = 1.0 });
             c.Params.Add(new Param("padding", ParamType.Number, "gap between charts in the unit square, in [0, 0.25); lowered (and reported) if the packer finds no layout with it") { Default = 0.005 });
@@ -1305,6 +1305,7 @@ namespace g3cli
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["method"] = args.String("method") };
                 o["atlas_status"] = atlas.Status == UVAtlasStatus.Success ? "success" : "distortion_limit_exceeded";
                 o["charts"] = atlas.ChartCount;
+                o["chart_limit"] = atlas.ChartLimit;
                 o["charts_over_limit"] = atlas.ChartsOverLimit;
                 o["chart_methods"] = new JsonObject(atlas.Charts.GroupBy(ch => ch.Method).OrderBy(g => g.Key)
                     .Select(g => new KeyValuePair<string, JsonNode>(g.Key, g.Count())));
