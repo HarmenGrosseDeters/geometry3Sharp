@@ -550,7 +550,7 @@ namespace gs
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
-            var tree = LargerCells ? new LargeCellContour.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true);
+            var tree = flat_nearest(LargerCells ? new LargeCellContour.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true));
             UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
@@ -1226,6 +1226,18 @@ namespace gs
             deviation = band_deviation(input, tree, surface, distance, tolerance, maxDepth, parallel, out uncertifiedTriangles);
             return deviation <= tolerance && !double.IsInfinity(deviation);      // (no bound: not within an infinite tolerance either)
         }
+
+        // The offset asks the input's tree for the nearest triangle millions of times: from a flat copy of the boxes, which the tree
+        // makes after enough questions (DMeshAABBTree3.UseFlatNearest, #3369; about 53 bytes for each input triangle). Same answers.
+        // Not for the trees of the result: they are many times larger, and the copy cost up to 60 MB there for a few percent of time.
+        static DMeshAABBTree3 flat_nearest(DMeshAABBTree3 tree)
+        {
+            tree.UseFlatNearest = !PlainNearestForTests;
+            NearestTreesForTests?.Add(tree);
+            return tree;
+        }
+        [ThreadStatic] internal static bool PlainNearestForTests;
+        [ThreadStatic] internal static List<DMeshAABBTree3> NearestTreesForTests;
 
         // Range guards for the hardware-double certified fast paths in CertifyBand (MO-1..MO-4 in bounds.py)
         const double NormalSqLo = 1e-290;
