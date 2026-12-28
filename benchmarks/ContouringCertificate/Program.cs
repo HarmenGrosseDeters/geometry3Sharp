@@ -87,7 +87,7 @@ class Program
 
     static void Solid(string input, int res, Dictionary<string, object> r)
     {
-        DMesh3 mesh = input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMesh(input);
+        DMesh3 mesh = input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMergedMesh(input);
         r["in_tris"] = mesh.TriangleCount;
         double diag = mesh.CachedBounds.DiagonalLength;
         DMesh3 L = ContouringLevelSet.CleanCopy(mesh);
@@ -209,7 +209,7 @@ class Program
 
     static void Spike(string input, int res, Dictionary<string, object> r)
     {
-        DMesh3 mesh = input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMesh(input);
+        DMesh3 mesh = input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMergedMesh(input);
         if (mesh == null || mesh.TriangleCount == 0) { r["status"] = "load_failed"; return; }
         r["in_tris"] = mesh.TriangleCount;
         double diag = mesh.CachedBounds.DiagonalLength;

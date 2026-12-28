@@ -126,8 +126,11 @@ namespace MinkowskiConvolutionSpike
                     Console.WriteLine($"Skipping missing file: {Path.GetFileName(path)}");
                     continue;
                 }
-                DMesh3 m = StandardMeshReader.ReadMesh(path);
-                if (m == null || m.TriangleCount == 0) continue;
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(path);
+                if (m == null || m.TriangleCount == 0) {
+                    Console.Error.WriteLine($"skipped {Path.GetFileName(path)}: unreadable or empty");
+                    continue;
+                }
                 if (m.TriangleCount <= opt.MaxTris)
                     loaded.Add((Path.GetFileName(path), m.TriangleCount, m));
             }

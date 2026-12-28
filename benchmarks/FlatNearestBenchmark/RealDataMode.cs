@@ -112,7 +112,7 @@ static partial class Program
             string path = files[fi];
             string name = Path.GetFileName(path);
             try {
-                DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+                DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
                 if (mesh == null || mesh.TriangleCount == 0) {
                     Console.WriteLine($"| {name} | 0 | - | - | - | - | - | - | - | - | - | - | - | FAIL_READ |");
                     continue;

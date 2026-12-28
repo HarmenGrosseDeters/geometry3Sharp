@@ -495,7 +495,7 @@ def class_seconds():
         return json.load(f)
 
 
-def leg_terms(fixed_prefixes, classes, in_global, tail):
+def leg_terms(fixed_prefixes, classes, in_global, tail, balance=None, first_extra=0):
     """the class-term lists of the legs: together the fixed platform set and every class of `classes`, each once. The first leg holds
     the fixed set. Classes are packed by expected time, the longest first into the lightest leg; more legs until every leg is at most
     LEG_SECONDS (unless one class alone is longer) and its filter fits on a Windows command line."""
@@ -514,6 +514,18 @@ def leg_terms(fixed_prefixes, classes, in_global, tail):
             i = load.index(min(load))
             bins[i].append(c)
             load[i] += seconds[c]
+        if balance and count > 1:
+            # as many legs, filled by the times of `balance` instead; the first leg also has steps that are not these tests
+            bins = [[] for _ in range(count)]
+            weight = {c: max(balance.get(c, seconds[c]), LEAST_CLASS_SECONDS) for c in rest}
+            heavy = [sum(v for c, v in balance.items() if in_fixed(c)) + first_extra] + [0.0] * (count - 1)
+            for c in sorted(rest, key=lambda c: (-weight[c], c)):
+                i = heavy.index(min(heavy))
+                bins[i].append(c)
+                heavy[i] += weight[c]
+            load = [fixed_seconds] + [0.0] * (count - 1)
+            for i, b in enumerate(bins):
+                load[i] += sum(seconds[c] for c in b)
         # (a selected class of the fixed set keeps its own term, in the first leg: `.P` does not match a class without a namespace)
         legs = [_class_terms(b, in_global) for b in bins]
         legs[0] = fixed + _class_terms([c for c in set(classes) if in_fixed(c)], in_global) + legs[0]
@@ -582,8 +594,21 @@ NET48_PLATFORM_PREFIXES = (
 NET48_FILTER_TAIL = "Category!=Nightly"
 
 
+# the steps of the first net48 leg that are not tests of the library (net48 builds, Clipper2, benchmark smoke runs: about 5 minutes
+# on the 4 cores of windows-latest), as summed test seconds
+NET48_FIRST_LEG_SECONDS = 1100
+
+
+@functools.lru_cache(maxsize=None)
+def net48_seconds():
+    with open(os.path.join(ROOT, "tools", "net48_times.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
 def net48_filter_legs(classes=(), in_global=()):
-    return leg_terms(NET48_PLATFORM_PREFIXES, classes, in_global, NET48_FILTER_TAIL)
+    # (owner 2026-12-28) net48 times, not Windows .NET 10 times, decide which leg runs a class: repair classes take about three
+    # times as long on net48, which gave legs of 49 and 23 minutes
+    return leg_terms(NET48_PLATFORM_PREFIXES, classes, in_global, NET48_FILTER_TAIL, net48_seconds(), NET48_FIRST_LEG_SECONDS)
 
 
 def net48_filter(shard, classes=(), in_global=(), half="all"):
@@ -620,7 +645,7 @@ def net48_legs(classes=(), in_global=()):
 # test wall + fixed steps, not on test time alone. Estimated sums now a 2307 s, b 1878 s, c 3201 s (the per-test durations of
 # the unsharded run 7526, scaled per old shard to the sums above), about 16.2 / 16.3 / 16.3 min per leg.
 LINUX_SHARD_A = (
-    "Terrain", "Tet", "Quality", "Triangle", "Lignite"
+    "Terrain", "Tet", "Quality", "Triangle", "Lignite", "Alpha"
 )
 # Rebalance 2026-12-14 (the CI time analysis): the benchmark and tool steps (5.7 min) left leg b for the job `linux-tools`, so leg b had room; the
 # Quad families (about 550 s of summed test time, the second heaviest group of leg c) moved from c to b: legs a / b / c were 12.1 / 14.5 / 14.4 min
@@ -629,8 +654,10 @@ LINUX_SHARD_A = (
 # waited for it. Lignite moved from c to a; MeshMitered, MeshRobust, Remesher and Reducer to b. Estimated 11.6 / 16.4 / 16.5 min (per-test means of
 # five full runs; leg a has about 5 min more of fixed steps than b and c, so the three jobs end together).
 LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "MeshRobust", "Remesher", "Reducer"
+    "Meshing2", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "Remesher", "Reducer"
 )
+# Rebalance 2026-12-28 (master run 52237409626, summed trx a 85, b 179, c 81 min): Alpha moved from b to a, the MeshRobust families
+# from b to c; estimated job times 32.0 / 32.6 / 33.3 min on that runner. The net11 legs keep their classes (NET11_SHARD_A below).
 LINUX_FILTER_TAIL = "Category!=Nightly"
 
 
@@ -653,7 +680,7 @@ def linux_filter(shard):
 # --- the job `net11` of ci.yml (the suite on .NET 11, #2261), in two legs with complementary filters since 2026-12-27 (owner OK): the
 # one job no longer fitted into its 75 minutes. Leg a is the substrings of NET11_SHARD_A (the linux shard b and the Exact families),
 # leg b everything else: 7142 s and 7031 s of summed test time (local full run of 2026-12-27 on .NET 11, 47,874 tests).
-NET11_SHARD_A = LINUX_SHARD_B + ("Exact",)
+NET11_SHARD_A = ("Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "MeshRobust", "Remesher", "Reducer", "Exact")
 
 
 def net11_filter(shard):
