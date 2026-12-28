@@ -46,22 +46,45 @@ LOOK = ("look_lid", "look_sheets", "look_hollow")       # the judge cannot decid
 NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
-# (run branch: the files with light damage, closed or holes of at most 0.1 % of the surface each, that the paired run of 2026-12-27 does not call right)
-LIGHT = ["b7ae104b195c487bb91d2972f2d62c99", "49ad7548d68945ef9d434482ea06ea00", "26c436491e4b49048d593314c84dd0a8", "a2747d83682a45ae9fb54b8b4ae99f50", "6335b852a0c5433ca5c718f59d6c3e82",
-         "15d62f67c705440a9580d40e48288d13", "c55b4c94519443509d7739c1439f7419", "4e591228353042f2a42ca8f350788506", "f4cd4c63624f4642b0e9cbb5f521894e", "aca943b2846e42a7a64a182f1df8b4cb",
-         "d4cfe553f7d24427bf9d97c9f20d7acf", "a3b8c8377cfb41ff91eea849789c4274", "79d9a3307f5847f9811b6c631cd29e74", "d23a3ce48b4e4fc9aa33340c3634330d"]
-# (and those it calls right without a mark although the solids or the seen surface differ a little; the last one is known by its cuts)
-UNEVEN = ["43e1f66bd3cd43f584aea788d7151bc5", "1f03128bb10e4bb49d4ca6f0200db935", "5f427163af9f4c3dbb613fbc964e5e33", "6189b6ecd71648a4bb1310e4ad61ab36",
-          "e87e4439d16c4ce2ba91970037ef3a98", "c57f52ed54f942e2a693a8749baa516c", "e3a4a00f399844529d8b3f340f9a069e", "812cc3c359624b3398d314192972e586",
-          "f8dcb90e3cce4d0382102c1d36c2741a", "27d59c5196d44ed08eaa161b35bad112", "fa1f46a1c4bd4c5fbda306ca9cec5557", "86d8ec557cd74f2d99f80f263afb943e",
-          "aca943b2846e42a7a64a182f1df8b4cb"]
+# (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
+PILOT = ["04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded", "aca943b2846e42a7a64a182f1df8b4cb", "c57f52ed54f942e2a693a8749baa516c", "d4cfe553f7d24427bf9d97c9f20d7acf"]
+LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
+
+
+def group(d):
+    """the damage of the file: the groups of #4098 comment 8117927921; turned neighbours with small holes apart"""
+    if "dmg_largest_lid" not in d:
+        return "unknown"
+    small = d["dmg_largest_lid"] <= LID
+    if d["dmg_turned_edges"] > 0:
+        return "turned_small" if small else "turned"
+    if d["dmg_open_edges"] == 0:
+        return "overlaps" if d["dmg_crossings"] else "none"
+    return "small_holes" if small else "large_hole"
+
+
+def to_look(r):
+    """why somebody has to look at this result with cuts (a list; empty if nothing speaks against it). Marks are not asked: a marked result says something about itself already"""
+    if r.get("verdict") == "refused":
+        return []
+    why = [] if r.get("verdict") == "right" else ["judge " + str(r.get("verdict"))]
+    if "df_lost" not in r:
+        return why + ["not measured"]
+    for k, limit in (("lost", PLACE), ("added", PLACE), ("unclear", UNCLEAR)):
+        if sum(x >= limit for x in r["df_" + k]) >= 3:
+            why.append(k)
+    if r["df_outside"] > SEEN:
+        why.append("outside")
+    if r["df_parts_gone"] > 0:
+        why.append("part gone")
+    if (r.get("hd_out_to_in_rel") or 0) > AWAY:
+        why.append("added surface")
+    return why
 
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
-    if source == "web" and first == 1999 and count == len(LIGHT):
-        ids = LIGHT
-    if source == "web" and first == 1998 and count == len(UNEVEN):
-        ids = UNEVEN
+    if source == "web" and first == 1997 and count == len(PILOT):
+        ids = PILOT
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
@@ -203,6 +226,29 @@ def canary_ok(r):
     return r.get("verdict") == "right" and abs((r.get("out_signed_volume") or 0) - 1.5) < 1e-9
 
 
+def planted_errors():
+    """run branch: what file and result differ in, on made pairs with a known answer"""
+    box = ra._make_box_verts_tris
+    cube = box(0, 0, 0, 1, 1, 1)
+    small, far = box(2, 0, 0, 2.15, 0.15, 0.15), box(2, 0, 0, 2.03, 0.03, 0.03)
+    pairs = [("nothing", cube, cube, []),
+             ("a side moved by a tenth of a cell", cube, box(0, 0, 0, 1, 1, 0.999), []),
+             ("a body of 0.3 % is missing", ra._merge_meshes(*cube, *small), cube, ["lost", "outside", "part gone"]),
+             ("a body of 0.003 % is flat", ra._merge_meshes(*cube, *far), ra._merge_meshes(*cube, *box(2, 0, 0, 2.03, 0.03, 0.0001)), ["part gone"]),
+             ("a hollow space is filled", ra._merge_meshes(*cube, *box(0.3, 0.3, 0.3, 0.5, 0.5, 0.5, invert=True)), cube, ["added"]),
+             ("a body is added", cube, ra._merge_meshes(*cube, *small), ["added surface"])]
+    with tempfile.TemporaryDirectory(prefix="g3pe_") as td:
+        a, b = os.path.join(td, "a.g3ar"), os.path.join(td, "b.g3ar")
+        for name, file, result, expected in pairs:
+            ra.write_g3ar(a, *file)
+            ra.write_g3ar(b, *result)
+            d = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", a, b], 60)[0] or {}
+            got = to_look({"verdict": "right", **d, "hd_out_to_in_rel": 0.4 if name == "a body is added" else 0})
+            if got != expected:
+                sys.exit(f"PLANTED ERROR NOT FOUND: {name}: {got}, expected {expected}: {d}")
+    print(f"planted errors ok ({len(pairs)} pairs)", flush=True)
+
+
 def run(cases, out, data, modes):
     if os.path.commonpath([os.path.abspath(data), ra.REPO_ROOT]) == ra.REPO_ROOT:
         sys.exit("--data must be outside the repository")
@@ -212,10 +258,13 @@ def run(cases, out, data, modes):
     print("selfcheck ok", json.dumps(prov), flush=True)
 
     def emit(w, row):
+        if row.get("mode") == "robust":
+            row["look"] = to_look(row)
         w.write(json.dumps(row) + "\n")
         w.flush()
         print("row|", json.dumps(row), flush=True)
 
+    planted_errors()
     with open(cases) as f:
         todo = [json.loads(x) for x in f if x.strip()]
     with open(out, "w") as w, tempfile.TemporaryDirectory(prefix="g3rr_") as td:
@@ -248,6 +297,11 @@ def run(cases, out, data, modes):
             measured = False
             damage, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", src], JUDGE_TIMEOUT_S)
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
+            kind = group(damage)
+            damage["group"] = kind
+            if kind in ("large_hole", "turned") and c["id"] not in PILOT:      # (run branch: only light damage is repaired)
+                emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
+                continue
             # (the first of two repairs may find the machine colder)
             for m in modes if c["idx"] % 2 == 0 else reversed(modes):
                 row = repair_and_judge(src, m, td, paired)
@@ -292,7 +346,7 @@ def summary(paths, planned=0, shards=0, without=()):
     for r in rows:
         modes.setdefault(r["id"], set()).add(r["mode"])
     ran = set().union(*modes.values()) & set(MODES)
-    cut = sorted(i for i, m in modes.items() if "load" not in m and not ran <= m)
+    cut = sorted(i for i, m in modes.items() if not m & {"load", "other"} and not ran <= m)
     missing += [f"some modes of {', '.join(cut)}"] if cut else []
     if set(without) - set(modes):
         sys.exit(f"--without names files that are not in the rows: {sorted(set(without) - set(modes))[:5]}")

@@ -134,6 +134,22 @@ static class Program
                 lids.TryGetValue(r, out Vector3d sum);
                 lids[r] = sum + 0.5 * kv.Value.turn * a.Cross(b);
             }
+        // (run branch: the size of the largest hole by the diagonal as well. Width: of a round hole with the area of the lid. Rim: the box around the open edges, which shows a long slit too)
+        AxisAlignedBox3d whole = AxisAlignedBox3d.Empty;
+        foreach (Index3i t in tris)
+            for (int j = 0; j < 3; ++j)
+                whole.Contain(at[t[j]]);
+        var rims = new Dictionary<int, AxisAlignedBox3d>();
+        foreach (var kv in edges)
+            if (kv.Value.n == 1) {
+                int r = root(rim, kv.Key.Item1);
+                if (!rims.TryGetValue(r, out AxisAlignedBox3d b))
+                    b = AxisAlignedBox3d.Empty;
+                b.Contain(at[kv.Key.Item1]);
+                b.Contain(at[kv.Key.Item2]);
+                rims[r] = b;
+            }
+        double longestRim = rims.Count == 0 ? 0 : rims.Values.Max(b => b.DiagonalLength);
         double lid = lids.Values.Sum(v => v.Length), largest = lids.Count == 0 ? 0 : lids.Values.Max(v => v.Length);
         int parts = tris.Select(t => root(part, t.a)).Distinct().Count();
         // (crossings: the number of triangle pairs that meet beyond their common corners, up to a limit)
@@ -146,6 +162,8 @@ static class Program
             ("dmg_rims", lids.Count.ToString(CultureInfo.InvariantCulture)),
             ("dmg_lid_area", share(lid, area)),
             ("dmg_largest_lid", share(largest, area)),
+            ("dmg_hole_width", share(2 * Math.Sqrt(largest / Math.PI), whole.DiagonalLength)),
+            ("dmg_longest_rim", share(longestRim, whole.DiagonalLength)),
             ("dmg_many_edges", share(many, edges.Count)),
             ("dmg_turned_edges", share(turned, edges.Count)),
             ("dmg_copies", share(copies, mesh.TriangleCount)),
@@ -166,80 +184,150 @@ static class Program
         var ofResult = new DMeshAABBTree3(result, true);
         ofFile.FastWindingNumber(Vector3d.Zero);
         ofResult.FastWindingNumber(Vector3d.Zero);
-        // (cells of 1/90 of the longest side: is the middle solid by the winding number of the file, and of the result?)
+        var lost = new List<string>();
+        var added = new List<string>();
+        var unclear = new List<string>();
+        foreach (Vector3d shift in new[] { new Vector3d(0.503, 0.507, 0.499), new Vector3d(0.253, 0.751, 0.103), new Vector3d(0.903, 0.301, 0.607), new Vector3d(0.701, 0.103, 0.853) }) {
+            (double lost, double added, double unclear) d = LargestPlaces(ofFile, ofResult, box, shift);
+            lost.Add(FmtDouble(d.lost));
+            added.Add(FmtDouble(d.added));
+            unclear.Add(FmtDouble(d.unclear));
+        }
+
+        // (the file's surface that lies outside the result: of the whole file, and of each part by the part's own size)
+        int[] ids = file.TriangleIndices().ToArray();
+        var parts = PartsByPosition(file);
+        double[] far = Outside(file, ids, 100000, ofResult, 2);
+        int gone = 0;
+        double goneSize = 0, goneShare = 0;
+        foreach ((List<int> part, double size) in parts.Where(p => p.Count < ids.Length).Select(p => (p, size: SizeOf(file, p))).Where(p => p.size >= 0.01 * diagonal).OrderByDescending(p => p.size).Take(5000)) {
+            double share = Outside(file, part.ToArray(), 200, ofResult, 3).Count(d => d > 0.02 * size) / 200.0;
+            if (share <= 0.1)
+                continue;
+            gone++;
+            if (size / diagonal > goneSize)
+                (goneSize, goneShare) = (size / diagonal, share);
+        }
+        string list(List<string> l) => "[" + string.Join(", ", l) + "]";
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("df_rejected", rejected.ToString(CultureInfo.InvariantCulture)),
+            ("df_lost", list(lost)),
+            ("df_added", list(added)),
+            ("df_unclear", list(unclear)),
+            ("df_outside", FmtDouble(far.Count(d => d > 0.01 * diagonal) / (double)far.Length)),
+            ("df_outside_near", FmtDouble(far.Count(d => d > 0.0015 * diagonal) / (double)far.Length)),
+            ("df_outside_far", FmtDouble(far.Max() / diagonal)),
+            ("df_parts", parts.Count.ToString(CultureInfo.InvariantCulture)),
+            ("df_parts_gone", gone.ToString(CultureInfo.InvariantCulture)),
+            ("df_parts_gone_size", FmtDouble(goneSize)),
+            ("df_parts_gone_share", FmtDouble(goneShare)) }));
+        return 0;
+    }
+
+    /// <summary>The largest connected place where one of the two is solid and the other is not, on cells of 1/90 of the longest side, as a share of the common solid (or of the file's, if they have
+    /// none in common). Lost: the file is clearly solid there (winding number 0.75 and more). Added: it is clearly empty there (-0.25 to 0.25). Unclear: between, or turned inside out.</summary>
+    static (double lost, double added, double unclear) LargestPlaces(DMeshAABBTree3 ofFile, DMeshAABBTree3 ofResult, AxisAlignedBox3d box, Vector3d shift)
+    {
         double h = Math.Max(box.Width, Math.Max(box.Height, box.Depth)) / 90;
         int nx = (int)(box.Width / h) + 1, ny = (int)(box.Height / h) + 1, nz = (int)(box.Depth / h) + 1;
-        var differ = new System.Collections.Concurrent.ConcurrentDictionary<Vector3i, (double w, bool added)>();
-        long common = 0;
+        var differ = new System.Collections.Concurrent.ConcurrentDictionary<Vector3i, int>();
+        long solid = 0, common = 0;
         System.Threading.Tasks.Parallel.For(0, nx, x => {
             for (int y = 0; y < ny; ++y)
                 for (int z = 0; z < nz; ++z) {
-                    Vector3d p = box.Min + h * new Vector3d(x + 0.503, y + 0.507, z + 0.499);
+                    Vector3d p = box.Min + h * new Vector3d(x + shift.x, y + shift.y, z + shift.z);
                     double w = ofFile.FastWindingNumber(p);
                     bool a = w > 0.5, b = ofResult.FastWindingNumber(p) > 0.5;
+                    if (a)
+                        System.Threading.Interlocked.Increment(ref solid);
                     if (a && b)
                         System.Threading.Interlocked.Increment(ref common);
                     if (a != b)
-                        differ[new Vector3i(x, y, z)] = (w, b);
+                        differ[new Vector3i(x, y, z)] = a && w >= 0.75 ? 0 : b && Math.Abs(w) <= 0.25 ? 1 : 2;
                 }
         });
+        var largest = new int[3];
         var seen = new HashSet<Vector3i>();
-        var groups = new List<(bool added, int n, double w, int side)>();
-        foreach (Vector3i c in differ.Keys.OrderBy(c => c.x).ThenBy(c => c.y).ThenBy(c => c.z)) {
+        foreach (Vector3i c in differ.Keys) {
             if (!seen.Add(c))
                 continue;
-            bool added = differ[c].added;
+            int kind = differ[c], n = 0;
             var stack = new Stack<Vector3i>();
             stack.Push(c);
-            var ws = new List<double>();
-            Vector3i lo = c, hi = c;
             while (stack.Count > 0) {
                 Vector3i q = stack.Pop();
-                ws.Add(differ[q].w);
-                lo = new Vector3i(Math.Min(lo.x, q.x), Math.Min(lo.y, q.y), Math.Min(lo.z, q.z));
-                hi = new Vector3i(Math.Max(hi.x, q.x), Math.Max(hi.y, q.y), Math.Max(hi.z, q.z));
+                n++;
                 for (int k = 0; k < 27; ++k) {
                     var next = new Vector3i(q.x + k % 3 - 1, q.y + k / 3 % 3 - 1, q.z + k / 9 - 1);
-                    if (differ.TryGetValue(next, out var d) && d.added == added && seen.Add(next))
+                    if (differ.TryGetValue(next, out int other) && other == kind && seen.Add(next))
                         stack.Push(next);
                 }
             }
-            ws.Sort();
-            groups.Add((added, ws.Count, ws[ws.Count / 2], Math.Max(hi.x - lo.x, Math.Max(hi.y - lo.y, hi.z - lo.z)) + 1));
+            largest[kind] = Math.Max(largest[kind], n);
         }
-        // (the file's surface that lies outside the result)
-        int[] ids = file.TriangleIndices().ToArray();
-        var sum = new double[ids.Length];
+        double all = Math.Max(1, common > 0 ? common : solid);
+        return (largest[0] / all, largest[1] / all, largest[2] / all);
+    }
+
+    /// <summary>How far N random points of these triangles lie outside the result; 0 for a point on it or in its solid</summary>
+    static double[] Outside(DMesh3 mesh, int[] triangles, int n, DMeshAABBTree3 result, int seed)
+    {
+        var sum = new double[triangles.Length];
         double area = 0;
-        for (int i = 0; i < ids.Length; ++i)
-            sum[i] = area += file.GetTriArea(ids[i]);
-        const int N = 100000;
-        var r = new Random(2);
-        var points = new Vector3d[N];
-        for (int i = 0; i < N; ++i) {
+        for (int i = 0; i < sum.Length; ++i)
+            sum[i] = area += mesh.GetTriArea(triangles[i]);
+        var r = new Random(seed);
+        var points = new Vector3d[n];
+        for (int i = 0; i < n; ++i) {
             int j = Array.BinarySearch(sum, r.NextDouble() * area);
             double u = r.NextDouble(), v = r.NextDouble();
             if (u + v > 1) {
                 u = 1 - u;
                 v = 1 - v;
             }
-            points[i] = file.GetTriBaryPoint(ids[Math.Min(j < 0 ? ~j : j, ids.Length - 1)], 1 - u - v, u, v);
+            points[i] = mesh.GetTriBaryPoint(triangles[Math.Min(j < 0 ? ~j : j, sum.Length - 1)], 1 - u - v, u, v);
         }
-        var far = new double[N];
-        System.Threading.Tasks.Parallel.For(0, N, i => {
-            ofResult.FindNearestTriangle(points[i], out double d);
-            far[i] = Math.Sqrt(d) / diagonal > 0.0015 && ofResult.FastWindingNumber(points[i]) < 0.5 ? Math.Sqrt(d) / diagonal : 0;
+        var far = new double[n];
+        System.Threading.Tasks.Parallel.For(0, n, i => {
+            result.FindNearestTriangle(points[i], out double d);
+            far[i] = result.FastWindingNumber(points[i]) < 0.5 ? Math.Sqrt(d) : 0;
         });
-        string list(bool added) => string.Join("; ", groups.Where(g => g.added == added).OrderByDescending(g => g.n).Take(4)
-            .Select(g => string.Format(CultureInfo.InvariantCulture, "{0:0.#####} of the solid, side {1:0.###}, file's winding {2:0.00}", (double)g.n / Math.Max(1, common), g.side * h / diagonal, g.w)));
-        Console.WriteLine(JsonObj(new (string, string)[] {
-            ("df_cells", common.ToString(CultureInfo.InvariantCulture)),
-            ("df_rejected", rejected.ToString(CultureInfo.InvariantCulture)),
-            ("df_outside", FmtDouble(far.Count(d => d > 0) / (double)N)),
-            ("df_outside_far", FmtDouble(far.Max())),
-            ("df_added", JsonStr(list(true))),
-            ("df_lost", JsonStr(list(false))) }));
-        return 0;
+        return far;
+    }
+
+    static double SizeOf(DMesh3 mesh, List<int> triangles)
+    {
+        AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+        foreach (int t in triangles)
+            for (int j = 0; j < 3; ++j)
+                box.Contain(mesh.GetTriVertex(t, j));
+        return box.DiagonalLength;
+    }
+
+    /// <summary>The connected parts, with corners at the same place taken as one</summary>
+    static List<List<int>> PartsByPosition(DMesh3 mesh)
+    {
+        var first = new Dictionary<Vector3d, int>();
+        var up = new int[mesh.MaxVertexID];
+        foreach (int v in mesh.VertexIndices()) {
+            Vector3d p = mesh.GetVertex(v) + Vector3d.Zero;     // (-0 is 0)
+            if (!first.TryGetValue(p, out up[v]))
+                first[p] = up[v] = v;
+        }
+        int root(int v) { while (up[v] != v) v = up[v] = up[up[v]]; return v; }
+        foreach (int t in mesh.TriangleIndices()) {
+            Index3i c = mesh.GetTriangle(t);
+            up[root(c.a)] = root(c.b);
+            up[root(c.b)] = root(c.c);
+        }
+        var parts = new Dictionary<int, List<int>>();
+        foreach (int t in mesh.TriangleIndices()) {
+            int r = root(mesh.GetTriangle(t).a);
+            if (!parts.TryGetValue(r, out var l))
+                parts[r] = l = new List<int>();
+            l.Add(t);
+        }
+        return parts.Values.ToList();
     }
 
     static int RunLoad(string[] args)

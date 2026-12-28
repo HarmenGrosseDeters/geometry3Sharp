@@ -194,7 +194,7 @@ class Script(unittest.TestCase):
             parts = [r for s in range(3) for r in rr.plan(f, "web", 1600, 10, s, 3)]
             self.assertEqual(sorted(r["id"] for r in parts), sorted(r["id"] for r in whole))
             with self.assertRaises(SystemExit):
-                rr.plan(f, "web", 2295, 10)
+                rr.plan(f, "web", 3055, 10)
             with self.assertRaises(SystemExit):
                 rr.plan(f, "web", 0, 1, ids=["nothing"])
 
@@ -374,6 +374,36 @@ class Damage(unittest.TestCase):
         d = damage(*merge(v, t, fin, [(0, 1, 2)]))
         self.assertAlmostEqual(d["many_edges"], 1 / 20)
         self.assertAlmostEqual(d["open_edges"], 2 / 20)
+
+
+class LightDamage(unittest.TestCase):
+    """run branch: the groups and the rule which results are looked at"""
+    CLEAN = {"verdict": "right", "df_lost": [0] * 4, "df_added": [0] * 4, "df_unclear": [0] * 4, "df_outside": 0, "df_parts_gone": 0, "hd_out_to_in_rel": 0}
+
+    def test_groups(self):
+        d = {"dmg_largest_lid": 0, "dmg_turned_edges": 0, "dmg_open_edges": 0, "dmg_crossings": 0}
+        self.assertEqual(rr.group(d), "none")
+        self.assertEqual(rr.group({**d, "dmg_crossings": 0.1}), "overlaps")
+        self.assertEqual(rr.group({**d, "dmg_open_edges": 0.1, "dmg_largest_lid": 0.001}), "small_holes")
+        self.assertEqual(rr.group({**d, "dmg_open_edges": 0.1, "dmg_largest_lid": 0.0011}), "large_hole")
+        self.assertEqual(rr.group({**d, "dmg_turned_edges": 0.1}), "turned_small")
+        self.assertEqual(rr.group({**d, "dmg_turned_edges": 0.1, "dmg_largest_lid": 0.1}), "turned")
+        self.assertEqual(rr.group({"dmg_error": "timeout"}), "unknown")
+
+    def test_what_is_looked_at(self):
+        c = self.CLEAN
+        self.assertEqual(rr.to_look(c), [])
+        self.assertEqual(rr.to_look({**c, "df_lost": [0.002, 0.002, 0, 0]}), [])       # (a layer thinner than a cell lights up a row in some positions only)
+        self.assertEqual(rr.to_look({**c, "df_lost": [0.002, 0.002, 0, 0.001]}), ["lost"])
+        self.assertEqual(rr.to_look({**c, "df_added": [0.002] * 4}), ["added"])
+        self.assertEqual(rr.to_look({**c, "df_unclear": [0.009] * 4}), [])
+        self.assertEqual(rr.to_look({**c, "df_unclear": [0.01] * 4}), ["unclear"])
+        self.assertEqual(rr.to_look({**c, "df_outside": 0.0011}), ["outside"])
+        self.assertEqual(rr.to_look({**c, "df_parts_gone": 1}), ["part gone"])
+        self.assertEqual(rr.to_look({**c, "hd_out_to_in_rel": 0.011}), ["added surface"])
+        self.assertEqual(rr.to_look({**c, "verdict": "look_hollow"}), ["judge look_hollow"])
+        self.assertEqual(rr.to_look({"verdict": "timeout"}), ["judge timeout", "not measured"])
+        self.assertEqual(rr.to_look({"verdict": "refused"}), [])
 
 
 if __name__ == "__main__":
