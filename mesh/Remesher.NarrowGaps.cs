@@ -165,6 +165,45 @@ namespace g3
             return Math.Max(convex, concave);
         }
 
+        // the collapse of v onto its neighbour other, at p, would push a triangle of v through a triangle beside it: at detail much smaller than the edge length asked
+        // for, a collapse that turns every triangle little can still fold one over its neighbours. (PreventSelfIntersections looks at the whole mesh; this one
+        // looks at the triangles that share a vertex with the moved ones, and costs little)
+        bool collapse_folds_over_neighbours(int v, int other, ref Vector3d p)
+        {
+            foreach (int tid in mesh.VtxTrianglesFast(v)) {
+                Index3i t = mesh.GetTriangle(tid);
+                if (t.a == other || t.b == other || t.c == other)
+                    continue;
+                Triangle3d moved = triangle_after(ref t, v, other, ref p);
+                Vector3d n = (moved.V1 - moved.V0).Cross(moved.V2 - moved.V0);
+                for (int j = 0; j < 3; ++j) {
+                    foreach (int nbr in mesh.VtxTrianglesFast(t[j])) {
+                        Index3i u = mesh.GetTriangle(nbr);
+                        bool atV = u.a == v || u.b == v || u.c == v;
+                        if (atV && (nbr <= tid || u.a == other || u.b == other || u.c == other))
+                            continue;       // (this one, one that was tested with it, or one that the collapse removes)
+                        Triangle3d beside = triangle_after(ref u, v, other, ref p);
+                        // (triangles that face about the same way don't cross where they meet)
+                        Vector3d m = (beside.V1 - beside.V0).Cross(beside.V2 - beside.V0);
+                        double dot = n.Dot(m);
+                        if (dot > 0 && dot * dot > 0.8 * n.LengthSquared * m.LengthSquared)
+                            continue;
+                        if (pair_intersects(t, ref moved, u, ref beside))
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // the corners of t, with other at p in place of v (the ids too)
+        Triangle3d triangle_after(ref Index3i t, int v, int other, ref Vector3d p)
+        {
+            for (int j = 0; j < 3; ++j)
+                if (t[j] == v) t[j] = other;
+            return new Triangle3d(t.a == other ? p : mesh.GetVertex(t.a), t.b == other ? p : mesh.GetVertex(t.b), t.c == other ? p : mesh.GetVertex(t.c));
+        }
+
         // vid is on a knife edge, where the two sides of a part meet at less than about 26 degrees (the rim of a flat lens, a trailing edge): the sides around
         // it lie over each other, and the edge goes on at both ends, bent the same way. The second condition tells it from a vertex that was pushed over its neighbours, which
         // has the same ring, but whose neighbours lie in one sheet: smoothing has to move that one back
