@@ -43,11 +43,12 @@ static class Program
             foreach (var op in Ops) Run(m, args[2], op);
             return 0;
         }
-        if (args.Length == 3 && args[0] == "place") {
+        if (args.Length == 3 && args[0] == "defaults") {
             DMesh3 m = Load(args[1]);
             if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
-            foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r10", 0.1) })
-                foreach (string arm in new[] { "A", "B", "C", "D" }) Place(m, args[2], name, ratio, arm);
+            var warm = TwoBalls();
+            foreach (var op in DefaultOps) op.Apply(warm, ScaleOf(warm));
+            foreach (var op in DefaultOps) RunDefault(m, args[2], op);
             return 0;
         }
         Console.Error.WriteLine("usage: screen <mesh> | run <mesh> <id> | canary");
@@ -149,27 +150,106 @@ static class Program
         Console.Out.Flush();
     }
 
-    static void Place(DMesh3 input, string id, string op, double ratio, string arm)
+    static readonly Op[] DefaultOps = MakeDefaultOps();
+
+    static Op[] MakeDefaultOps()
     {
-        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op + "_" + arm, ["tris_in"] = input.TriangleCount };
-        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op + "_" + arm }));
+        var list = new List<Op>();
+        foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r10", 0.1) })
+            foreach (string arm in new[] { "def", "tgt", "on" }) {
+                double q = ratio; string how = arm;
+                list.Add(new Op { Name = name + "_" + arm, Limit = m => 0, Apply = (input, s) => {
+                    var m = new DMesh3(input);
+                    var r = new Reducer(m);
+                    if (how == "tgt") r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                    if (how == "on") r.PreventSelfIntersections = true;
+                    r.ReduceToTriangleCount(Math.Max(4, (int)(s.Target * q)));
+                    return new Outcome { Mesh = m };
+                } });
+            }
+        foreach (string arm in new[] { "def", "guide" }) {
+            string how = arm;
+            list.Add(new Op { Name = "remesh_" + arm, VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => {
+                var m = new DMesh3(input);
+                var r = new Remesher(m);
+                r.SetTargetEdgeLength(s.H);
+                if (how == "guide") {
+                    r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                    MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                }
+                for (int k = 0; k < 7; ++k) r.BasicRemeshPass();
+                return new Outcome { Mesh = m };
+            } });
+        }
+        list.Add(Ops[0]);
+        return list.ToArray();
+    }
+
+    static void RunDefault(DMesh3 input, string id, Op op)
+    {
+        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op.Name, ["tris_in"] = input.TriangleCount };
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op.Name }));
         Console.Out.Flush();
         try {
-            Reducer.TrialPerpendicularPlanes = arm == "C" || arm == "D";
-            var m = new DMesh3(input);
+            Scale s = ScaleOf(input);
             var sw = Stopwatch.StartNew();
-            var r = new Reducer(m) { PreventSelfIntersections = true, MinimizeQuadricPositionError = arm != "B", AreaWeightedQuadrics = arm != "D" };
-            r.ReduceToTriangleCount(Math.Max(4, (int)(input.TriangleCount * ratio)));
+            Outcome a = op.Apply(input, s);
             row["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
-            row["tris_out"] = m.TriangleCount;
-            var faults = Judge(input, m, 0, false, row);
+            row["status"] = a.Status; row["flag"] = a.Flag;
+            row["tris_out"] = a.Mesh.TriangleCount;
+            // what a check without a change would cost: crossings of input and result, and the nesting of the parts
+            sw.Restart();
+            int before = MeshRepairMetrics.SelfIntersections(input), after = MeshRepairMetrics.SelfIntersections(a.Mesh);
+            row["check_crossings_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+            sw.Restart();
+            bool same = ShellNesting.Of(a.Mesh).SameAs(ShellNesting.Of(input), null);
+            row["check_parts_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+            row["new_crossings"] = after - before; row["library_nesting_same"] = same;
+            var faults = Judge(input, a.Mesh, op.Limit(input), op.VolumeRule, row);
+            if (SideChanged(input, a.Mesh)) faults.Add("side");
             row["faults"] = faults;
-            row["verdict"] = faults.Count == 0 ? "good" : "bad";
+            row["verdict"] = faults.Count == 0 ? "good" : a.Flag != "" ? "flagged" : "silent_wrong";
         } catch (Exception e) {
-            row["verdict"] = "exception"; row["error"] = e.GetType().Name;
+            string msg = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            row["verdict"] = "exception"; row["error"] = msg.Length > 200 ? msg.Substring(0, 200) : msg;
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         Console.Out.Flush();
+    }
+
+    /// <summary> did a part move into or out of a closed one? By winding numbers of up to 50 vertices; parts matched as in Judge </summary>
+    static bool SideChanged(DMesh3 input, DMesh3 res)
+    {
+        DMesh3[] a = MeshConnectedComponents.Separate(input), b = MeshConnectedComponents.Separate(res);
+        if (a.Length != b.Length || a.Length < 2) return false;      // (another number of parts is its own fault)
+        (Vector3d, double) Key(DMesh3 m) => (m.GetBounds().Center, m.GetBounds().DiagonalLength);
+        var left = b.ToList(); var match = new DMesh3[a.Length];
+        foreach (int i in Enumerable.Range(0, a.Length).OrderByDescending(i => a[i].GetBounds().DiagonalLength)) {
+            var (c, d) = Key(a[i]);
+            match[i] = left.OrderBy(q => c.Distance(Key(q).Item1) + Math.Abs(d - Key(q).Item2)).First();
+            left.Remove(match[i]);
+        }
+        int State(DMeshAABBTree3 tree, AxisAlignedBox3d box, DMesh3 part) {
+            int n = 0, inside = 0, step = Math.Max(1, part.VertexCount / 50), k = 0;
+            foreach (int v in part.VertexIndices()) {
+                if (k++ % step != 0) continue;
+                Vector3d p = part.GetVertex(v); ++n;
+                if (box.Contains(p) && Math.Abs(tree.WindingNumber(p)) > 0.5) ++inside;
+            }
+            return inside == 0 ? 0 : inside == n ? 1 : 2;
+        }
+        for (int i = 0; i < a.Length; ++i) {
+            if (!a[i].IsClosed() || !match[i].IsClosed()) continue;
+            DMeshAABBTree3 ta = null, tb = null;
+            AxisAlignedBox3d ba = a[i].GetBounds(), bb = match[i].GetBounds();
+            for (int j = 0; j < a.Length; ++j) {
+                if (j == i || (!ba.Intersects(a[j].GetBounds()) && !bb.Intersects(match[j].GetBounds()))) continue;
+                ta = ta ?? new DMeshAABBTree3(a[i], true); tb = tb ?? new DMeshAABBTree3(match[i], true);
+                int was = State(ta, ba, a[j]);
+                if (was != 2 && State(tb, bb, match[j]) != was) return true;
+            }
+        }
+        return false;
     }
 
     static bool SameBits(DMesh3 a, DMesh3 b, double factor)
@@ -385,6 +465,13 @@ static class Program
             var f = Judge(cap, fault, 0.05, true, new Dictionary<string, object>());
             if (!f.Any(x => x == want || x.StartsWith(want + ":"))) bad.Add(name + " not rejected: " + string.Join(",", f));
         }
+        var outer = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 9 }.Generate().MakeDMesh();
+        DMesh3 held = new DMesh3(outer), gone = new DMesh3(outer), tiny = new DMesh3(outer), away = new DMesh3(outer);
+        foreach (int v in tiny.VertexIndices()) tiny.SetVertex(v, tiny.GetVertex(v) * 0.05 + new Vector3d(0.7, 0, 0));
+        foreach (int v in away.VertexIndices()) away.SetVertex(v, away.GetVertex(v) * 0.05 + new Vector3d(1.3, 0, 0));
+        MeshEditor.Append(held, tiny); MeshEditor.Append(gone, away);
+        if (SideChanged(held, held)) bad.Add("side change on a copy");
+        if (!SideChanged(held, gone)) bad.Add("part moved outside not seen");
         if (!SameBits(m, new DMesh3(m), 1)) bad.Add("SameBits false on a copy");
         if (SameBits(m, moved, 1)) bad.Add("SameBits true on a changed mesh");
         Console.WriteLine(bad.Count == 0 ? "canary ok" : "CANARY WRONG: " + string.Join(" | ", bad));

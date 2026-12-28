@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229, criteria in comments 8077620718 and 8081244951), dispatched with ref=claude/release-rr-run.
+# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229; this run: plain defaults, comment 8143817899), dispatched with ref=claude/release-rr-run.
 # Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canary, then the placement rules A to D on every fifth model of ids_place.txt (#4153)
+      - name: Canary, then the plain defaults and the safe paths on every fifth model of ids_place.txt (#2229)
         env:
           PART: ${{ matrix.part }}
         run: |

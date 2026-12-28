@@ -80,7 +80,7 @@ def main():
             env = dict(os.environ, G3_WELD="1" if weld else "0")
             ss.download(url, path, 200_000_000)
             try:
-                p = subprocess.run(dll + ["place", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
+                p = subprocess.run(dll + ["defaults", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
                 text, code = p.stdout, p.returncode
             except subprocess.TimeoutExpired as e:
                 text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
