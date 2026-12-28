@@ -194,7 +194,7 @@ namespace g3
             if (!flipFree(pm, u, v))
                 return Result = InitialUV != null
                     ? ParameterizationResult.Failure(ParameterizationStatus.InvalidConstraints, "initial UVs have flipped or degenerate triangles")
-                    : ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, "the start map has flipped or degenerate triangles in floating point");
+                    : ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, "the start map has flipped or degenerate triangles: boundary points at one place (a boundary edge of length zero), or rounding where triangles shrink to almost nothing");
 
             int iter;
             double energy;
