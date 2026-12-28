@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229; this run: plain defaults, comment 8143817899), dispatched with ref=claude/release-rr-run.
+# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229; this run: shape measures and check-and-repeat, comment 8147413344), dispatched with ref=claude/release-rr-run.
 # Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
@@ -65,13 +65,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Canary, then the plain defaults and the safe paths on every fifth model of ids_place.txt (#2229)
+      - name: Canary, then defaults, check-and-repeat and shape measures on every fifth model of ids_place.txt (#2229)
         env:
           PART: ${{ matrix.part }}
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/ReleaseRemeshReduce -c Release
-          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll" --shard "$PART" --shards 5 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 1800
+          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll" --shard "$PART" --shards 5 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 900
       - uses: actions/upload-artifact@v4
         if: always()
         with:

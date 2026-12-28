@@ -47,7 +47,7 @@ static class Program
             DMesh3 m = Load(args[1]);
             if (m == null) { Console.WriteLine("{\"error\":\"load-failed\"}"); return 1; }
             var warm = TwoBalls();
-            foreach (var op in DefaultOps) op.Apply(warm, ScaleOf(warm));
+            foreach (var op in DefaultOps) { Scale w = ScaleOf(warm); w.Row = new Dictionary<string, object>(); op.Apply(warm, w); }
             foreach (var op in DefaultOps) RunDefault(m, args[2], op);
             return 0;
         }
@@ -85,7 +85,7 @@ static class Program
         public bool VolumeRule;
     }
 
-    struct Scale { public double H, Dev; public int Target; }
+    struct Scale { public double H, Dev; public int Target; public Dictionary<string, object> Row; }
 
     static Scale ScaleOf(DMesh3 m)
     {
@@ -152,19 +152,52 @@ static class Program
 
     static readonly Op[] DefaultOps = MakeDefaultOps();
 
+    static DMesh3 Reduced(DMesh3 input, int triangles, bool target, bool guard)
+    {
+        var m = new DMesh3(input);
+        var r = new Reducer(m) { PreventSelfIntersections = guard };
+        if (target) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+        r.ReduceToTriangleCount(triangles);
+        return m;
+    }
+
+    // "check, repeat only if needed": the plain run, the crossing check, and the guarded run only where the result has more
+    // crossing pairs than the input
+    static Outcome CheckAndRepeat(DMesh3 input, int triangles, bool target, Dictionary<string, object> row)
+    {
+        var sw = Stopwatch.StartNew();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var keep = new DMesh3(input);
+        row["copy_mb"] = Math.Round((GC.GetAllocatedBytesForCurrentThread() - before) / 1048576.0, 2);
+        row["copy_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+        sw.Restart();
+        DMesh3 first = Reduced(keep, triangles, target, false);
+        row["plain_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+        sw.Restart();
+        bool crossing = MeshRepairMetrics.HasSelfIntersections(first);
+        int found = 0, had = 0;
+        if (crossing) { found = MeshRepairMetrics.SelfIntersections(first); had = MeshRepairMetrics.SelfIntersections(input); }
+        row["check_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+        row["crossings_first"] = found; row["crossings_input"] = had;
+        bool repeat = found > had;
+        row["repeated"] = repeat;
+        if (!repeat) return new Outcome { Mesh = first, Status = crossing ? "CrossingsLeft" : "Clean" };
+        sw.Restart();
+        DMesh3 again = Reduced(keep, triangles, target, true);
+        row["repeat_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
+        return new Outcome { Mesh = again, Status = MeshRepairMetrics.HasSelfIntersections(again) ? "CrossingsLeft" : "Repeated" };
+    }
+
     static Op[] MakeDefaultOps()
     {
         var list = new List<Op>();
-        foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r10", 0.1) })
-            foreach (string arm in new[] { "def", "tgt", "on" }) {
+        foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r25", 0.25), ("r10", 0.1) })
+            foreach (string arm in new[] { "def", "tgt", "on", "chk", "chk_tgt" }) {
                 double q = ratio; string how = arm;
                 list.Add(new Op { Name = name + "_" + arm, Limit = m => 0, Apply = (input, s) => {
-                    var m = new DMesh3(input);
-                    var r = new Reducer(m);
-                    if (how == "tgt") r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
-                    if (how == "on") r.PreventSelfIntersections = true;
-                    r.ReduceToTriangleCount(Math.Max(4, (int)(s.Target * q)));
-                    return new Outcome { Mesh = m };
+                    int n = Math.Max(4, (int)(s.Target * q));
+                    if (how.StartsWith("chk")) return CheckAndRepeat(input, n, how == "chk_tgt", s.Row);
+                    return new Outcome { Mesh = Reduced(input, n, how == "tgt", how == "on") };
                 } });
             }
         foreach (string arm in new[] { "def", "guide" }) {
@@ -185,6 +218,51 @@ static class Program
         return list.ToArray();
     }
 
+    // the wider quality measures (bars on #2229, comment 8147413344): library classes only
+    static void Measures(DMesh3 input, DMesh3 res, double h, Dictionary<string, object> row)
+    {
+        double diag = input.GetBounds().DiagonalLength;
+        var f = new MeshFidelityMetrics(input, res) { SurfaceSamples = 20000, EdgeSamples = 5000, VolumeSamples = 0, Curvature = false, OuterSurface = false };
+        // shares within these distances; the size is about the diagonal, so they are set from the diagonal
+        double probe = new MeshFidelityMetrics(input, input) { SurfaceSamples = 1, EdgeSamples = 1, VolumeSamples = 0, Curvature = false, OuterSurface = false } is var g && g.Compute() ? g.Size : diag;
+        f.RelativeThresholds = new[] { 0.002 * diag / probe, 0.004 * diag / probe, 0.01 * diag / probe, 0.25 * h / probe };
+        if (f.Compute()) {
+            double k = f.Size / diag;
+            row["mean_mr"] = f.DistanceMeshToReference * k; row["mean_rm"] = f.DistanceReferenceToMesh * k;
+            row["max_mr"] = f.MaxDistanceMeshToReference * k; row["max_rm"] = f.MaxDistanceReferenceToMesh * k;
+            row["within_mr"] = f.Precision.Select(x => Math.Round(x, 4)).ToArray();     // 0.2 %, 0.4 %, 1 % of the diagonal, H / 4
+            row["within_rm"] = f.Recall.Select(x => Math.Round(x, 4)).ToArray();
+            row["normals"] = Math.Round(f.NormalConsistency, 4);
+            if (f.EdgeRecall != null && f.SharpEdgeLengthReference > 0) {
+                row["sharp_len_over_diag"] = f.SharpEdgeLengthReference * k;
+                row["sharp_found"] = f.EdgeRecall.Select(x => double.IsNaN(x) ? 0 : Math.Round(x, 4)).ToArray();
+            }
+        }
+        Vector2d va = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex), vb = MeshMeasurements.VolumeArea(res, res.TriangleIndices(), res.GetVertex);
+        if (input.IsClosed() && va.x != 0) row["volume_change"] = vb.x / va.x - 1;
+        if (va.y != 0) row["area_change"] = vb.y / va.y - 1;
+        var angles = new List<double>();
+        foreach (int t in res.TriangleIndices()) {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            res.GetTriVertices(t, ref a, ref b, ref c);
+            TriangleQualityStatistics.Measure(a, b, c, out double min, out double _, out double _, out double _, out double _);
+            angles.Add(min);
+        }
+        angles.Sort();
+        if (angles.Count > 0) {
+            row["min_angle_median"] = Math.Round(angles[angles.Count / 2], 2);
+            row["min_angle_p1"] = Math.Round(angles[angles.Count / 100], 2);
+        }
+        var lengths = res.EdgeIndices().Select(e => { Index2i v = res.GetEdgeV(e); return res.GetVertex(v.a).Distance(res.GetVertex(v.b)) / h; }).ToList();
+        lengths.Sort();
+        if (lengths.Count > 0) {
+            row["edge_over_h_median"] = Math.Round(lengths[lengths.Count / 2], 3);
+            row["edge_in_half_to_1_5"] = Math.Round(lengths.Count(x => x >= 0.5 && x <= 1.5) / (double)lengths.Count, 4);
+        }
+    }
+
+    static readonly Dictionary<string, DMesh3> Kept = new Dictionary<string, DMesh3>();
+
     static void RunDefault(DMesh3 input, string id, Op op)
     {
         var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op.Name, ["tris_in"] = input.TriangleCount };
@@ -192,28 +270,34 @@ static class Program
         Console.Out.Flush();
         try {
             Scale s = ScaleOf(input);
+            s.Row = row;
             var sw = Stopwatch.StartNew();
             Outcome a = op.Apply(input, s);
             row["seconds"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
             row["status"] = a.Status; row["flag"] = a.Flag;
             row["tris_out"] = a.Mesh.TriangleCount;
-            // what a check without a change would cost: crossings of input and result, and the nesting of the parts
+            Kept[op.Name] = a.Mesh;
+            // a check-and-repeat result must be the plain one (not repeated) or the guarded one (repeated), bit for bit
+            if (op.Name.Contains("_chk")) {
+                bool repeated = (bool)row["repeated"];
+                string twin = op.Name.Replace("chk_tgt", repeated ? "" : "tgt").Replace("chk", repeated ? "on" : "def");
+                if (Kept.TryGetValue(twin, out DMesh3 other)) {
+                    row["same_as"] = twin; row["same_bits"] = SameBits(a.Mesh, other, 1);
+                    if ((bool)row["same_bits"]) { Console.WriteLine(JsonSerializer.Serialize(row)); Console.Out.Flush(); return; }
+                }
+            }
             sw.Restart();
-            int before = MeshRepairMetrics.SelfIntersections(input), after = MeshRepairMetrics.SelfIntersections(a.Mesh);
-            row["check_crossings_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
-            sw.Restart();
-            bool same = ShellNesting.Of(a.Mesh).SameAs(ShellNesting.Of(input), null);
-            row["check_parts_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
-            row["new_crossings"] = after - before; row["library_nesting_same"] = same;
             var faults = Judge(input, a.Mesh, op.Limit(input), op.VolumeRule, row);
             if (SideChanged(input, a.Mesh)) faults.Add("side");
             row["faults"] = faults;
             row["verdict"] = faults.Count == 0 ? "good" : a.Flag != "" ? "flagged" : "silent_wrong";
+            if (a.Mesh.TriangleCount > 0 && !faults.Contains("not_finite")) Measures(input, a.Mesh, s.H, row);
+            row["judge_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
         } catch (Exception e) {
             string msg = e.GetType().Name + ": " + e.Message.Split('\n')[0];
             row["verdict"] = "exception"; row["error"] = msg.Length > 200 ? msg.Substring(0, 200) : msg;
         }
-        Console.WriteLine(JsonSerializer.Serialize(row));
+        Console.WriteLine(JsonSerializer.Serialize(row, new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals }));
         Console.Out.Flush();
     }
 
@@ -429,6 +513,15 @@ static class Program
         foreach (var (name, fault, want) in new[] { ("crossing", crossed, "not_clean:self-intersections"), ("hole", hole, "not_clean"), ("lost part", lost, "parts"), ("moved vertex", moved, "distance") }) {
             var f = Judge(m, fault, limit, true, new Dictionary<string, object>());
             if (!f.Any(x => x.StartsWith(want))) bad.Add(name + " not rejected: " + string.Join(",", f));
+        }
+        {   // the measures see a known distance: two spheres 0.01 apart
+            var one = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 40 }.Generate().MakeDMesh();
+            var two = new DMesh3(one);
+            foreach (int v in two.VertexIndices()) two.SetVertex(v, two.GetVertex(v) * 1.01);
+            var row = new Dictionary<string, object>();
+            Measures(one, two, 0.1, row);
+            double d = one.GetBounds().DiagonalLength, mr = (double)row["max_mr"] * d, rm = (double)row["max_rm"] * d;
+            if (!(Math.Abs(mr - 0.01) < 0.001 && Math.Abs(rm - 0.01) < 0.001)) bad.Add($"measured distance of the spheres: {mr} {rm}");
         }
         // parts with one centre (a ball inside a ball), listed the other way round in the copy
         var sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 9 }.Generate().MakeDMesh();
