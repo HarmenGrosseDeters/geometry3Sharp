@@ -54,6 +54,59 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // the copies of the hollow wall lie a little apart, so no single copy is counted as a filled shell; the only counted one is a body
+        // stored inside of the solid, which is solid without doubt and says nothing about the hollow
+        [Theory]
+        [InlineData(2, 3, 1e-6)] [InlineData(2, 3, 1e-5)] [InlineData(2, 3, 1e-3)] [InlineData(3, 4, 1e-6)] [InlineData(3, 4, 1e-3)]
+        public void AFilledHollow_OfWallsApart_IsMarked_BesideAShellThatIsSolid(int solid, int hollow, double apart)
+        {
+            DMesh3 at(DMesh3 mesh, int copy)
+            {
+                MeshTransforms.Translate(mesh, copy * apart * new Vector3d(1, 0.7, 0.3));
+                return mesh;
+            }
+            DMesh3 file = Together(Enumerable.Range(0, solid).Select(i => at(Cube(0, 6), i))
+                .Concat(Enumerable.Range(0, hollow).Select(i => at(Inverted(Cube(2, 4)), i))).Append(Cube(0.5, 1)));
+            SolidBooleanPipeline p = Run(file, Cube(8, 9));
+            Assert.InRange(ResultChecks.Volume(p.Result), 216.9, 217.3);
+            Assert.True(p.Report.RepairedInputs.Single().UnclearShellsFilled > 0);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            // (in every frame, and in a run that takes the repair of an earlier one)
+            foreach (Similarity frame in Similarity.All()) {
+                var cache = new SolidBooleanRepairCache();
+                DMesh3 moved = Invariance.Transformed(file, frame), other = Invariance.Transformed(Cube(8, 9), frame);
+                for (int run = 0; run < 2; ++run) {
+                    var q = new SolidBooleanPipeline(new List<DMesh3> { moved, other }, Ops.Union) { RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalCache = cache };
+                    Assert.True(q.Compute(), frame.Name + ": " + q.Error);
+                    Assert.Equal(run == 1, q.Report.RepairedInputs.Single().Reused);
+                    Assert.True(q.Report.RepairVolumeNotConfirmed, frame.Name + " " + run);
+                }
+            }
+        }
+
+        // a body in such a hollow: the winding number is 0 in the body and -1 beside it, so the result is empty where the body is and solid in the rest of the hollow, both wrong.
+        // Most of the hollow being empty in the result settles nothing. (Small, so that the check of the result by points does not see it)
+        [Theory]
+        [InlineData(0.356)] [InlineData(0.345)]
+        public void AHollowFilledOnlyBesideABody_IsMarked_BesideAShellThatIsSolid(double half)
+        {
+            DMesh3 Ball(int copy)
+            {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 0.46, EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (ResultChecks.Volume(ball) > 0)
+                    ball.ReverseOrientation();
+                MeshTransforms.Translate(ball, new Vector3d(3, 3, 3) + copy * 1e-3 * new Vector3d(0.23, 0.63, 0.74));
+                return ball;
+            }
+            DMesh3 body = Moved(Cube(-half, half), 0);
+            MeshTransforms.Translate(body, new Vector3d(2.991, 2.886, 2.838));
+            DMesh3 file = Together(Enumerable.Range(0, 3).Select(i => Moved(Cube(0, 6), i * 2e-5)).Concat(Enumerable.Range(0, 4).Select(Ball)).Append(body).Append(Cube(0.5, 1)));
+            SolidBooleanPipeline p = Run(file, Cube(8, 9));
+            Assert.InRange(ResultChecks.Volume(p.Result), 217 - 8.1 * half * half * half, 217 - 7.9 * half * half * half);
+            Assert.True(p.Report.RepairedInputs.Single().UnclearShellsFilled > 0);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
         // with the default such a result is refused: the refusal says why
         [Fact]
         public void AFilledHollow_IsRefusedByDefault_AndNamed()
