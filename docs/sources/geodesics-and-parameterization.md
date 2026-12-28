@@ -174,3 +174,13 @@ The [annulus study](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f3
 | A. I. Bobenko, U. Pinkall and B. A. Springborn, [*Discrete Conformal Maps and Ideal Hyperbolic Polyhedra*](https://doi.org/10.2140/gt.2015.19.2155), Geometry & Topology 19, 2015 | Hyperbolic Delaunay criterion, Ptolemy flip invariance and $C^2$ convexity |
 | M. Gillespie, B. Springborn and K. Crane, [*Discrete Conformal Equivalence of Polyhedral Surfaces*](https://doi.org/10.1145/3450626.3459763), ACM TOG 40(4), 2021 | Vertex scaling, Ptolemy flips and boundary conditions (its normal-coordinate correspondence is cited, not implemented in the probe) |
 | M. Campen, R. Capouellez, H. Shen, L. Zhu, D. Panozzo and D. Zorin, [*Efficient and Robust Discrete Conformal Equivalence with Boundary*](https://arxiv.org/abs/2104.04614), 2021 | Prescribed boundary curvature (the probe's `turn` and `turn-len` modes); its stable flips in the symmetric double cover are not implemented |
+
+## Real-time PBR helpers (`MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`)
+
+Clean-room implementations from the published papers and public-domain algorithms; no external GPL or third-party code copied.
+
+| Part | Source |
+|---|---|
+| Per-corner tangent-space generation, bitangent handedness, equivalence groups across UV/normal/orientation seams, and angle-weighted accumulation (`MeshTangents`) | M. S. Mortensen, *Simulation of Wrinkled Surfaces Revisited*, M.Sc. thesis, University of Copenhagen, 2008 (paper/thesis formulation of MikkTSpace) |
+| Linear-speed post-transform LRU vertex cache optimization scoring (`t^1.5`, `v^-0.5`, last-triangle score `0.75`) and sequential vertex-fetch remap (`MeshLayoutOptimizer`) | T. Forsyth, *Linear-Speed Vertex Cache Optimisation*, 2006 (public technical article) |
+| Cosine-weighted Fibonacci hemisphere sampling for ambient occlusion and dihedral-edge discrete mean curvature (`MeshAttributeBaker`) | Low-discrepancy golden-ratio spiral hemisphere parameterization; D. Cohen-Steiner and J.-M. Morvan, *Restricted Delaunay Triangulations and Normal Cycle*, SoCG 2003 (dihedral mean curvature integral) |

@@ -16,12 +16,12 @@ static class Program
         string mode = args[0], status;
         DMesh3 result;
         if (mode == "check") {          // the library's own verdict on a mesh
-            DMesh3 m = StandardMeshReader.ReadMesh(args[1]);
+            DMesh3 m = StandardMeshReader.ReadMergedMesh(args[1]);
             Console.WriteLine(MeshRobustRepair.NotCleanReason(m) is { Length: > 0 } why ? why : "clean");
             return 0;
         }
         if (mode == "selfint") {
-            Console.WriteLine(MeshRepairMetrics.SelfIntersections(StandardMeshReader.ReadMesh(args[1])));
+            Console.WriteLine(MeshRepairMetrics.SelfIntersections(StandardMeshReader.ReadMergedMesh(args[1])));
             return 0;
         }
         if (mode == "why") {
@@ -34,7 +34,7 @@ static class Program
         }
         var timer = new Stopwatch();
         if (mode == "fill" || mode == "repair") {
-            DMesh3 mesh = StandardMeshReader.ReadMesh(args[1]);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(args[1]);
             timer.Start();
             result = Repair(mesh, mode == "repair", out status);
         } else {
