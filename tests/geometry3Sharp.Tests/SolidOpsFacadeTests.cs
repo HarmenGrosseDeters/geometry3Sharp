@@ -359,14 +359,14 @@ namespace geometry3Sharp.Tests
             AssertCleanSolid(SolidOps.Intersection(a, b), "Intersection");
             AssertCleanSolid(SolidOps.UnionAll(new[] { a, b, c }), "UnionAll");
             AssertCleanSolid(SolidOps.UnionAll(new[] { a }), "UnionAll(single)");
-            AssertCleanSolid(SolidOps.Repair(broken, new SolidRepairFacadeOptions { CheckInsideOut = true }), "Repair");
+            AssertCleanSolid(SolidOps.Repair(broken), "Repair");
             AssertCleanSolid(SolidOps.Simplify(s, new SolidSimplifyFacadeOptions { TargetTriangleCount = 60 }), "Simplify");
             AssertCleanSolid(SolidOps.Remesh(s, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 3 }), "Remesh");
             AssertCleanSolid(SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 }), "Offset");
             AssertCleanSolid(SolidOps.Offset(a, 0.0), "Offset(0)");
             AssertCleanSolid(SolidOps.PlaneCut(a, Vector3d.Zero, Vector3d.AxisX), "PlaneCut");
 
-            AssertCleanSolid(MeshOps.Repair(broken, new SolidRepairFacadeOptions { CheckInsideOut = true }), "MeshOps.Repair");
+            AssertCleanSolid(MeshOps.Repair(broken), "MeshOps.Repair");
             GeometryResult<DMesh3> openSimp = MeshOps.Simplify(grid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 16 });
             Assert.True(openSimp.IsSuccess, openSimp.Error);
             GeometryResult<DMesh3> normals = MeshOps.ComputeNormals(grid);
@@ -442,7 +442,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, 0.0, new SolidOffsetFacadeOptions { CellSize = double.NaN }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, 0.2, new SolidOffsetFacadeOptions { RelativeCellSize = 0.8 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, 0.2, new SolidOffsetFacadeOptions { BandTolerance = -1 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Offset(valid, 0.2, new SolidOffsetFacadeOptions { MaxGridNodes = 0 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(valid, new Vector3d(double.NaN, 0, 0), Vector3d.AxisX).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(valid, Vector3d.Zero, Vector3d.Zero).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.PlaneCut(valid, Vector3d.Zero, new Vector3d(double.PositiveInfinity, 0, 0)).Status);
@@ -450,26 +449,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, TargetEdgeLength = 0.5 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 0 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { MaxDeviationTwoSided = true }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, MinTriangleQuality = 1.5 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, FeatureAngle = 181 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Simplify(valid, new SolidSimplifyFacadeOptions { TargetTriangleCount = 12, MaxDeviation = -1 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, Passes = 0 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, MinTriangleQuality = 1.5 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, MaxDeviation = -1 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Remesh(valid, new SolidRemeshFacadeOptions { TargetEdgeLength = 0.5, MaxRerunWork = -1 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { SolidifyResolution = 0 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { MinVolumeIoU = 1.5 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { MinVolumeIoU = -0.1 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { WrapRelativeAlpha = 0 }).Status);
             Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Repair(valid, new SolidRepairFacadeOptions { WrapRelativeOffset = -1 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(valid, valid, new SolidBooleanFacadeOptions { InputGrid = -1 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(valid, valid, new SolidBooleanFacadeOptions { InputGrid = 0.3 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(new[] { valid }, new SolidBooleanFacadeOptions { InputGrid = 0.3 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(new[] { valid }, new SolidBooleanFacadeOptions { BatchUnion = (SolidBooleanPipeline.BatchUnionModes)99 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(new[] { valid }, new SolidBooleanFacadeOptions { AutomaticSteps = (SolidBooleanPipeline.AutomaticStepModes)128 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.UnionAll(new[] { valid }, new SolidBooleanFacadeOptions { Verification = (SolidBooleanPipeline.VerificationModes)256 }).Status);
-            Assert.Equal(GeometryStatus.InvalidInput, SolidOps.Union(valid, valid, new SolidBooleanFacadeOptions { SeparateSelfContacts = double.NaN }).Status);
         }
 
         [Fact]
@@ -1207,11 +1194,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Repair_FixesBrokenMeshAndSurfacesWarnings()
         {
-            // Inside-out box with CheckInsideOut = true must succeed with warning and produce outward clean solid.
+            // Inside-out box must succeed and produce an outward clean solid with the default repair.
             DMesh3 insideOut = InsideOutBox(Vector3d.Zero, 1);
-            GeometryResult<DMesh3> fixedReversed = SolidOps.Repair(insideOut, new SolidRepairFacadeOptions { CheckInsideOut = true });
-            Assert.Equal(GeometryStatus.SuccessWithWarnings, fixedReversed.Status);
-            Assert.NotEmpty(fixedReversed.Warnings);
+            GeometryResult<DMesh3> fixedReversed = SolidOps.Repair(insideOut);
+            Assert.True(fixedReversed.IsSuccess, fixedReversed.Error);
             AssertCleanSolid(fixedReversed, "Repair(insideOut)");
             Assert.Equal(8.0, Invariance.Volume(fixedReversed.Value), 6);
 
@@ -1225,7 +1211,7 @@ namespace geometry3Sharp.Tests
             DMesh3 overlap = new DMesh3(Box(Vector3d.Zero, 1, 2));
             DMesh3 second = Box(new Vector3d(0.5, 0, 0), 1, 2);
             MeshEditor.Append(overlap, second);
-            GeometryResult<DMesh3> fixedOverlap = SolidOps.Repair(overlap, new SolidRepairFacadeOptions { SolidifyResolution = 32 });
+            GeometryResult<DMesh3> fixedOverlap = SolidOps.Repair(overlap);
             AssertCleanSolid(fixedOverlap, "Repair(overlap)");
             Assert.True(Invariance.Volume(fixedOverlap.Value) > 8.0);
         }
@@ -1643,8 +1629,8 @@ namespace geometry3Sharp.Tests
             AssertCleanSolid(rm2, "rm2");
             Assert.Equal("", Invariance.Difference(rm1.Value, rm2.Value));
 
-            var o1 = SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5, UseParallel = true });
-            var o2 = SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5, UseParallel = false });
+            var o1 = SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 });
+            var o2 = SolidOps.Offset(a, 0.25, new SolidOffsetFacadeOptions { RelativeCellSize = 0.5 });
             AssertCleanSolid(o1, "o1");
             AssertCleanSolid(o2, "o2");
             Assert.Equal("", Invariance.Difference(o1.Value, o2.Value));

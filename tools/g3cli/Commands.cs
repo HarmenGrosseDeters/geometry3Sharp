@@ -1218,6 +1218,7 @@ namespace g3cli
                 if (targets[0] == "triangles" && mesh.TriangleCount > args.Integer("triangles"))
                     warnings.Add($"the triangle target {args.Integer("triangles")} was not reached: {mesh.TriangleCount} triangles remain");
                 if (partitioned) o["used_partition"] = usedPartition;
+                else o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);
                 o["warnings"] = Warnings(warnings);

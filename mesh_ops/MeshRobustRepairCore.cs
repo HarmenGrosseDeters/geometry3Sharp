@@ -112,7 +112,7 @@ namespace gs
         // the repair stage on mesh, in place, with the lengths of this attempt
         DMesh3 repair_stage(DMesh3 mesh, double partDiagonal, bool keepFills)
         {
-            var repair = new MeshAutoRepair(mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, CheckSelfIntersections = false, KeepIntersectingFills = keepFills, InvertedCache = applyCache?.Inverted };
+            var repair = new MeshAutoRepair(mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, KeepThinVolume = false, CheckSelfIntersections = false, KeepIntersectingFills = keepFills, InvertedCache = applyCache?.Inverted };
             ConfigureRepair?.Invoke(repair);
             if (frameScale != 1) {
                 // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)

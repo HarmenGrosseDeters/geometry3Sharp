@@ -23,7 +23,7 @@ converted() {     # <id> <file>: what the input is, and one file that every meth
   timeout 600 dotnet "$DLL" facts "$2" "$DIR/$1.g3mesh" "$1" 2> "$DIR/err" < /dev/null | say; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$1 | facts | EXIT $rc" | say
   [ -s "$DIR/$1.g3mesh" ] && judged "$1" "$DIR/$1.g3mesh"
 }
-[ "$SHARD" = 0 ] && { thingi 218730 && judged 218730 "$DIR/218730.stl" || echo "218730 | - | MISSING" | say; }
+if [ "$SHARD" = 0 ]; then if thingi 218730; then judged 218730 "$DIR/218730.stl"; else echo "218730 | - | MISSING" | say; fi; fi
 if [ "$SAMPLE" = parts ]; then
   # (CC BY 3.0; the names of all files, the content of one when it is asked for)
   C="$DIR/library"; git init -q "$C" && git -C "$C" remote add origin https://github.com/FreeCAD/FreeCAD-library.git && git -C "$C" fetch -q --depth 1 --filter=blob:none origin 398e28462638aa1ce4d234d187b169a271d557bf && git -C "$C" update-ref HEAD FETCH_HEAD || exit 1

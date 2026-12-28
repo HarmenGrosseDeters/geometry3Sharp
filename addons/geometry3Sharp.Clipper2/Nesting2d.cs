@@ -75,7 +75,10 @@ namespace g3.Clipper2
         /// <summary>Maximum Clipper-tested candidate positions evaluated per (part, sheet, orientation) pair (must be &gt;= 1; default <c>256</c>). Free box-corner placements do not count against this limit.</summary>
         public int MaxCandidatesPerOrientation { get; set; } = 256;
 
-        /// <summary>Global deterministic limit on Clipper-tested placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>). Free box-corner placements do not count against this limit, so it does not bound the time: about 500 parts are fine, 2,000 take from half a minute to over a minute.</summary>
+        /// <summary>
+        /// Global deterministic limit on Clipper-tested placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>).
+        /// Free box-corner placements (Stage A) do not count against this limit, so it does not bound total runtime; they use incrementally maintained per-sheet corner lists and a box grid, and check <see cref="Cancel"/> throughout.
+        /// </summary>
         public int MaxPlacementAttempts { get; set; } = 100000;
 
         /// <summary>Optional cooperative cancellation source.</summary>
@@ -196,6 +199,316 @@ namespace g3.Clipper2
     {
         private const int MaxKeyVerticesPerPoly = 24;
         private const int MaxRotationAngles = 3600;
+        private const int MaxCachedCornerKeys = 32;
+        private const int MaxGridCells = 4096;
+        private const int MaxGridDim = 256;
+        private const int MaxCellsPerItem = 64;
+
+        private readonly struct CornerOffsetKey : IEquatable<CornerOffsetKey>
+        {
+            public readonly long OffMinXBits;
+            public readonly long OffMinYBits;
+
+            public CornerOffsetKey(double offMinX, double offMinY)
+            {
+                OffMinXBits = BitConverter.DoubleToInt64Bits(offMinX);
+                OffMinYBits = BitConverter.DoubleToInt64Bits(offMinY);
+            }
+
+            public bool Equals(CornerOffsetKey other) => OffMinXBits == other.OffMinXBits && OffMinYBits == other.OffMinYBits;
+            public override bool Equals(object? obj) => obj is CornerOffsetKey other && Equals(other);
+            public override int GetHashCode()
+            {
+                unchecked {
+                    int h = OffMinXBits.GetHashCode();
+                    return (h * 397) ^ OffMinYBits.GetHashCode();
+                }
+            }
+        }
+
+        private sealed class BoxGrid2d
+        {
+            private readonly double originX;
+            private readonly double originY;
+            private readonly double invCellX;
+            private readonly double invCellY;
+            private readonly int nx;
+            private readonly int ny;
+            private readonly int[] heads;
+            private readonly List<int> next = new List<int>();
+            private readonly List<int> itemIds = new List<int>();
+            private readonly List<int> overflow = new List<int>();
+            private int[] queryStamps = Array.Empty<int>();
+            private int currentStamp;
+
+            public BoxGrid2d(double minX, double minY, double maxX, double maxY)
+            {
+                originX = minX;
+                originY = minY;
+                double spanX = maxX - minX;
+                double spanY = maxY - minY;
+                if (!(spanX > 0.0) || !(spanY > 0.0)) {
+                    nx = 1;
+                    ny = 1;
+                } else {
+                    double ratio = spanX / spanY;
+                    int tx = (int)Math.Round(Math.Sqrt(MaxGridCells * ratio));
+                    int ty = (int)Math.Round(Math.Sqrt(MaxGridCells / ratio));
+                    nx = Math.Max(1, Math.Min(MaxGridDim, tx));
+                    ny = Math.Max(1, Math.Min(MaxGridDim, ty));
+                    while ((long)nx * ny > MaxGridCells) {
+                        if (nx >= ny && nx > 1) nx--;
+                        else if (ny > 1) ny--;
+                        else break;
+                    }
+                }
+                invCellX = spanX > 0.0 ? nx / spanX : 0.0;
+                invCellY = spanY > 0.0 ? ny / spanY : 0.0;
+                heads = new int[nx * ny];
+                for (int i = 0; i < heads.Length; ++i)
+                    heads[i] = -1;
+            }
+
+            // Monotonically non-decreasing mapping into [0, maxIdx], ensuring overlapping boxes always share at least one cell.
+            private static int ToCell(double v, double origin, double invCell, int maxIdx)
+            {
+                if (invCell == 0.0)
+                    return 0;
+                double f = Math.Floor((v - origin) * invCell);
+                if (f <= 0.0) return 0;
+                if (f >= maxIdx) return maxIdx;
+                return (int)f;
+            }
+
+            public void Add(int itemIdx, AxisAlignedBox2d box)
+            {
+                int ix0 = ToCell(box.Min.x, originX, invCellX, nx - 1);
+                int ix1 = ToCell(box.Max.x, originX, invCellX, nx - 1);
+                int iy0 = ToCell(box.Min.y, originY, invCellY, ny - 1);
+                int iy1 = ToCell(box.Max.y, originY, invCellY, ny - 1);
+
+                long span = (long)(ix1 - ix0 + 1) * (iy1 - iy0 + 1);
+                if (span > MaxCellsPerItem) {
+                    overflow.Add(itemIdx);
+                    return;
+                }
+
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    int row = iy * nx;
+                    for (int ix = ix0; ix <= ix1; ++ix) {
+                        int cell = row + ix;
+                        int node = itemIds.Count;
+                        itemIds.Add(itemIdx);
+                        next.Add(heads[cell]);
+                        heads[cell] = node;
+                    }
+                }
+            }
+
+            public bool IsBlocked(AxisAlignedBox2d query, List<PlacedItem> items)
+            {
+                for (int i = 0; i < overflow.Count; ++i) {
+                    if (BoxesStrictlyOverlap(query, items[overflow[i]].ClearanceBoundsS))
+                        return true;
+                }
+                int ix0 = ToCell(query.Min.x, originX, invCellX, nx - 1);
+                int ix1 = ToCell(query.Max.x, originX, invCellX, nx - 1);
+                int iy0 = ToCell(query.Min.y, originY, invCellY, ny - 1);
+                int iy1 = ToCell(query.Max.y, originY, invCellY, ny - 1);
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    int row = iy * nx;
+                    for (int ix = ix0; ix <= ix1; ++ix) {
+                        for (int node = heads[row + ix]; node != -1; node = next[node]) {
+                            if (BoxesStrictlyOverlap(query, items[itemIds[node]].ClearanceBoundsS))
+                                return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            public bool IsPointCovered(double px, double py, List<PlacedItem> items)
+            {
+                for (int i = 0; i < overflow.Count; ++i) {
+                    if (PointCoversCorner(items[overflow[i]].ClearanceBoundsS, px, py))
+                        return true;
+                }
+                int ix = ToCell(px, originX, invCellX, nx - 1);
+                int iy = ToCell(py, originY, invCellY, ny - 1);
+                for (int node = heads[iy * nx + ix]; node != -1; node = next[node]) {
+                    if (PointCoversCorner(items[itemIds[node]].ClearanceBoundsS, px, py))
+                        return true;
+                }
+                return false;
+            }
+
+            public bool QueryOverlaps(
+                AxisAlignedBox2d query,
+                List<PlacedItem> items,
+                bool candIsBox,
+                List<int> hitIndices,
+                out bool boxOverlapBlocked)
+            {
+                hitIndices.Clear();
+                boxOverlapBlocked = false;
+
+                if (queryStamps.Length < items.Count) {
+                    int newLen = Math.Max(items.Count, queryStamps.Length == 0 ? 64 : queryStamps.Length * 2);
+                    queryStamps = new int[newLen];
+                }
+                int stamp = ++currentStamp;
+                if (stamp == 0) {
+                    Array.Clear(queryStamps, 0, queryStamps.Length);
+                    stamp = ++currentStamp;
+                }
+
+                for (int i = 0; i < overflow.Count; ++i) {
+                    int idx = overflow[i];
+                    if (queryStamps[idx] == stamp)
+                        continue;
+                    queryStamps[idx] = stamp;
+                    PlacedItem other = items[idx];
+                    if (BoxesStrictlyOverlap(query, other.ClearanceBoundsS)) {
+                        if (candIsBox && other.ClearanceIsBox) {
+                            boxOverlapBlocked = true;
+                            return false;
+                        }
+                        hitIndices.Add(idx);
+                    }
+                }
+
+                int ix0 = ToCell(query.Min.x, originX, invCellX, nx - 1);
+                int ix1 = ToCell(query.Max.x, originX, invCellX, nx - 1);
+                int iy0 = ToCell(query.Min.y, originY, invCellY, ny - 1);
+                int iy1 = ToCell(query.Max.y, originY, invCellY, ny - 1);
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    int row = iy * nx;
+                    for (int ix = ix0; ix <= ix1; ++ix) {
+                        for (int node = heads[row + ix]; node != -1; node = next[node]) {
+                            int idx = itemIds[node];
+                            if (queryStamps[idx] == stamp)
+                                continue;
+                            queryStamps[idx] = stamp;
+                            PlacedItem other = items[idx];
+                            if (BoxesStrictlyOverlap(query, other.ClearanceBoundsS)) {
+                                if (candIsBox && other.ClearanceIsBox) {
+                                    boxOverlapBlocked = true;
+                                    return false;
+                                }
+                                hitIndices.Add(idx);
+                            }
+                        }
+                    }
+                }
+
+                if (hitIndices.Count > 1)
+                    hitIndices.Sort();
+                return true;
+            }
+        }
+
+        private sealed class CornerCache
+        {
+            public readonly double OffMinX;
+            public readonly double OffMinY;
+            public List<Vector2d> Sorted = new List<Vector2d>();
+            private readonly List<Vector2d> pending = new List<Vector2d>();
+            private List<Vector2d> mergeBuf = new List<Vector2d>();
+            private int lastItemCount;
+
+            public CornerCache(double offMinX, double offMinY, double minX, double minY, double maxX, double maxY, double snapMinX, double snapMinY, double gridScale)
+            {
+                OffMinX = offMinX;
+                OffMinY = offMinY;
+                AddIfInRange(Sorted, snapMinX, snapMinY, minX, minY, maxX, maxY, gridScale);
+                if (snapMinX != minX || snapMinY != minY)
+                    AddIfInRange(Sorted, minX, minY, minX, minY, maxX, maxY, gridScale);
+                SortAndDeduplicate(Sorted);
+            }
+
+            public bool Sync(
+                SheetState sheet,
+                double minX,
+                double minY,
+                double maxX,
+                double maxY,
+                double snapMinX,
+                double snapMinY,
+                double gridScale,
+                ProgressCancel? cancel)
+            {
+                int count = sheet.Items.Count;
+                if (lastItemCount == count)
+                    return true;
+
+                int prevCount = lastItemCount;
+                pending.Clear();
+                for (int i = prevCount; i < count; ++i) {
+                    if (cancel != null && ((i - prevCount) & 63) == 0 && cancel.Cancelled())
+                        return false;
+                    PlacedItem p = sheet.Items[i];
+                    AddItemCornersFiltered(p, OffMinX, OffMinY, minX, minY, maxX, maxY, snapMinX, snapMinY, gridScale, sheet.Grid, sheet.Items, pending);
+                }
+                lastItemCount = count;
+
+                if (pending.Count > 0)
+                    SortAndDeduplicate(pending);
+
+                // Merge pending into Sorted while permanently pruning corners covered by newly placed boxes.
+                mergeBuf.Clear();
+                int newRange = count - prevCount;
+                int ia = 0, ib = 0;
+                while (ia < Sorted.Count || ib < pending.Count) {
+                    Vector2d c;
+                    bool fromExisting;
+                    if (ia >= Sorted.Count) {
+                        c = pending[ib++];
+                        fromExisting = false;
+                    } else if (ib >= pending.Count) {
+                        c = Sorted[ia++];
+                        fromExisting = true;
+                    } else {
+                        int cmp = CompareCorners(Sorted[ia], pending[ib]);
+                        if (cmp < 0) {
+                            c = Sorted[ia++];
+                            fromExisting = true;
+                        } else if (cmp > 0) {
+                            c = pending[ib++];
+                            fromExisting = false;
+                        } else {
+                            c = Sorted[ia++];
+                            ib++;
+                            fromExisting = true;
+                        }
+                    }
+
+                    if (fromExisting) {
+                        double px = c.x + OffMinX;
+                        double py = c.y + OffMinY;
+                        bool dead = false;
+                        if (newRange <= 8) {
+                            for (int k = prevCount; k < count; ++k) {
+                                if (PointCoversCorner(sheet.Items[k].ClearanceBoundsS, px, py)) {
+                                    dead = true;
+                                    break;
+                                }
+                            }
+                        } else {
+                            dead = sheet.Grid.IsPointCovered(px, py, sheet.Items);
+                        }
+                        if (dead)
+                            continue;
+                    }
+                    mergeBuf.Add(c);
+                }
+
+                List<Vector2d> tmp = Sorted;
+                Sorted = mergeBuf;
+                mergeBuf = tmp;
+                pending.Clear();
+                return true;
+            }
+        }
 
         private sealed class OrientationData
         {
@@ -295,11 +608,15 @@ namespace g3.Clipper2
         {
             public readonly int SheetIndex;
             public readonly List<PlacedItem> Items = new List<PlacedItem>();
+            public readonly BoxGrid2d Grid;
+            public readonly Dictionary<CornerOffsetKey, CornerCache> CornerCaches = new Dictionary<CornerOffsetKey, CornerCache>();
+            public bool AllPlacedAreBoxes = true;
             public double UsedAreaS;
 
-            public SheetState(int sheetIndex)
+            public SheetState(int sheetIndex, double gridMinX, double gridMinY, double gridMaxX, double gridMaxY)
             {
                 SheetIndex = sheetIndex;
+                Grid = new BoxGrid2d(gridMinX, gridMinY, gridMaxX, gridMaxY);
             }
         }
 
@@ -537,6 +854,12 @@ namespace g3.Clipper2
             var unplaced = new List<int>();
             var candidates = new List<Vector2d>();
             var overlaps = new List<GeneralPolygon2d>();
+            var hitIndices = new List<int>();
+            double gridPad = Math.Max(0.0, offsetDelta * 2.0);
+            double gridMinX = usableMinX - gridPad;
+            double gridMinY = usableMinY - gridPad;
+            double gridMaxX = usableMaxX + gridPad;
+            double gridMaxY = usableMaxY + gridPad;
             int attempts = 0;
             bool budgetHit = false;
 
@@ -553,7 +876,7 @@ namespace g3.Clipper2
                 bool placed = false;
                 for (int si = 0; si < sheets.Count; ++si) {
                     if (TryPlaceOnSheet(sheets[si], part, usableMinX, usableMinY, usableMaxX, usableMaxY,
-                        sharedFrame, clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
+                        sharedFrame, clipOpts, options, candidates, overlaps, hitIndices, ref attempts, ref budgetHit, out bool cancelled)) {
                         placed = true;
                         break;
                     }
@@ -562,9 +885,9 @@ namespace g3.Clipper2
                 }
 
                 if (!placed && sheets.Count < options.MaxSheets) {
-                    var newSheet = new SheetState(sheets.Count);
+                    var newSheet = new SheetState(sheets.Count, gridMinX, gridMinY, gridMaxX, gridMaxY);
                     if (TryPlaceOnSheet(newSheet, part, usableMinX, usableMinY, usableMaxX, usableMaxY,
-                        sharedFrame, clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
+                        sharedFrame, clipOpts, options, candidates, overlaps, hitIndices, ref attempts, ref budgetHit, out bool cancelled)) {
                         sheets.Add(newSheet);
                         placed = true;
                     } else if (cancelled) {
@@ -644,6 +967,7 @@ namespace g3.Clipper2
             Nesting2dOptions options,
             List<Vector2d> candidates,
             List<GeneralPolygon2d> overlaps,
+            List<int> hitIndices,
             ref int attempts,
             ref bool budgetHit,
             out bool cancelled)
@@ -654,9 +978,11 @@ namespace g3.Clipper2
             double bestMaxY = double.PositiveInfinity;
             double bestMaxX = double.PositiveInfinity;
             double gridScale = sharedFrame.Scale;
+            double snapMinX = Math.Ceiling(usableMinX * gridScale) / gridScale;
+            double snapMinY = Math.Ceiling(usableMinY * gridScale) / gridScale;
 
             // Stage A: free placed-box corner pass (zero Clipper calls, never consumes budget or candidate caps).
-            // Guarantees at least a row packing whenever bounding boxes fit on the sheet.
+            // Uses per-sheet incrementally maintained corner lists (pruning permanently covered interior corners) and BoxGrid2d.
             for (int oi = 0; oi < part.Orientations.Count; ++oi) {
                 OrientationData od = part.Orientations[oi];
                 double maxPosX = usableMaxX - od.Width;
@@ -664,15 +990,52 @@ namespace g3.Clipper2
                 if (maxPosX < usableMinX || maxPosY < usableMinY)
                     continue;
 
-                GenerateBoxCornerCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, candidates);
+                bool canPrune = od.ClearanceBounds.Max.x > od.ClearanceBounds.Min.x &&
+                                od.ClearanceBounds.Max.y > od.ClearanceBounds.Min.y;
+                List<Vector2d> cornerList;
+                if (canPrune) {
+                    var key = new CornerOffsetKey(od.ClearanceBounds.Min.x, od.ClearanceBounds.Min.y);
+                    if (sheet.CornerCaches.TryGetValue(key, out CornerCache? cache)) {
+                        if (!cache.Sync(sheet, usableMinX, usableMinY, usableMaxX, usableMaxY, snapMinX, snapMinY, gridScale, options.Cancel)) {
+                            cancelled = true;
+                            return false;
+                        }
+                        cornerList = cache.Sorted;
+                    } else if (sheet.CornerCaches.Count < MaxCachedCornerKeys) {
+                        cache = new CornerCache(od.ClearanceBounds.Min.x, od.ClearanceBounds.Min.y, usableMinX, usableMinY, usableMaxX, usableMaxY, snapMinX, snapMinY, gridScale);
+                        if (!cache.Sync(sheet, usableMinX, usableMinY, usableMaxX, usableMaxY, snapMinX, snapMinY, gridScale, options.Cancel)) {
+                            cancelled = true;
+                            return false;
+                        }
+                        sheet.CornerCaches.Add(key, cache);
+                        cornerList = cache.Sorted;
+                    } else {
+                        if (!GenerateBoxCornerCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, snapMinX, snapMinY, gridScale, true, options.Cancel, candidates)) {
+                            cancelled = true;
+                            return false;
+                        }
+                        cornerList = candidates;
+                    }
+                } else {
+                    if (!GenerateBoxCornerCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, snapMinX, snapMinY, gridScale, false, options.Cancel, candidates)) {
+                        cancelled = true;
+                        return false;
+                    }
+                    cornerList = candidates;
+                }
 
-                for (int ci = 0; ci < candidates.Count; ++ci) {
+                for (int ci = 0; ci < cornerList.Count; ++ci) {
                     if (options.Cancel != null && options.Cancel.Cancelled()) {
                         cancelled = true;
                         return false;
                     }
 
-                    Vector2d pos = candidates[ci];
+                    Vector2d pos = cornerList[ci];
+                    if (pos.y > maxPosY)
+                        break;
+                    if (pos.x > maxPosX)
+                        continue;
+
                     double candMaxY = pos.y + od.Height;
                     double candMaxX = pos.x + od.Width;
 
@@ -685,14 +1048,7 @@ namespace g3.Clipper2
                         od.ClearanceBounds.Min + pos,
                         od.ClearanceBounds.Max + pos);
 
-                    bool boxBlocked = false;
-                    for (int pi = 0; pi < sheet.Items.Count; ++pi) {
-                        if (BoxesStrictlyOverlap(candClearBounds, sheet.Items[pi].ClearanceBoundsS)) {
-                            boxBlocked = true;
-                            break;
-                        }
-                    }
-                    if (boxBlocked)
+                    if (sheet.Grid.IsBlocked(candClearBounds, sheet.Items))
                         continue;
 
                     if (IsBetterPlacement(od, pos, candMaxX, candMaxY, bestOrient, bestPos, bestMaxX, bestMaxY)) {
@@ -707,13 +1063,7 @@ namespace g3.Clipper2
 
             // Stage B: NFP vertex-alignment refinement pass (only positions strictly needing Clipper checks count against caps).
             if (!budgetHit && sheet.Items.Count > 0) {
-                bool allPlacedAreBoxes = true;
-                for (int pi = 0; pi < sheet.Items.Count; ++pi) {
-                    if (!sheet.Items[pi].ClearanceIsBox) {
-                        allPlacedAreBoxes = false;
-                        break;
-                    }
-                }
+                bool allPlacedAreBoxes = sheet.AllPlacedAreBoxes;
                 for (int oi = 0; oi < part.Orientations.Count && !budgetHit; ++oi) {
                     OrientationData od = part.Orientations[oi];
                     if (od.ClearanceIsBox && allPlacedAreBoxes)
@@ -723,7 +1073,10 @@ namespace g3.Clipper2
                     if (maxPosX < usableMinX || maxPosY < usableMinY)
                         continue;
 
-                    GenerateVertexCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, bestOrient != null ? bestMaxY : double.PositiveInfinity, candidates);
+                    if (!GenerateVertexCandidates(sheet, od, usableMinX, usableMinY, maxPosX, maxPosY, gridScale, bestOrient != null ? bestMaxY : double.PositiveInfinity, options.Cancel, candidates)) {
+                        cancelled = true;
+                        return false;
+                    }
 
                     int clipperTested = 0;
                     for (int ci = 0; ci < candidates.Count; ++ci) {
@@ -748,20 +1101,12 @@ namespace g3.Clipper2
                             od.ClearanceBounds.Min + pos,
                             od.ClearanceBounds.Max + pos);
 
-                        overlaps.Clear();
-                        bool boxOverlapBlocked = false;
-                        for (int pi = 0; pi < sheet.Items.Count; ++pi) {
-                            PlacedItem other = sheet.Items[pi];
-                            if (BoxesStrictlyOverlap(candClearBounds, other.ClearanceBoundsS)) {
-                                if (od.ClearanceIsBox && other.ClearanceIsBox) {
-                                    boxOverlapBlocked = true;
-                                    break;
-                                }
-                                overlaps.AddRange(other.PlacedClearancePolysS);
-                            }
-                        }
-                        if (boxOverlapBlocked)
+                        if (!sheet.Grid.QueryOverlaps(candClearBounds, sheet.Items, od.ClearanceIsBox, hitIndices, out bool boxOverlapBlocked) && boxOverlapBlocked)
                             continue;
+
+                        overlaps.Clear();
+                        for (int hi = 0; hi < hitIndices.Count; ++hi)
+                            overlaps.AddRange(sheet.Items[hitIndices[hi]].PlacedClearancePolysS);
 
                         bool fits;
                         if (overlaps.Count == 0) {
@@ -849,6 +1194,7 @@ namespace g3.Clipper2
             for (int k = 0; k < bestOrient.KeyVertices.Count; ++k)
                 placedKeyVerts.Add(bestOrient.KeyVertices[k] + bestPos);
 
+            int itemIdx = sheet.Items.Count;
             sheet.Items.Add(new PlacedItem(
                 part.OriginalIndex,
                 bestOrient.AngleDegrees,
@@ -860,23 +1206,27 @@ namespace g3.Clipper2
                 placedKeyVerts,
                 part.AreaS,
                 bestOrient.ClearanceIsBox));
+            sheet.Grid.Add(itemIdx, placedClearBounds);
+            sheet.AllPlacedAreBoxes &= bestOrient.ClearanceIsBox;
             sheet.UsedAreaS += part.AreaS;
             return true;
         }
 
-        private static void GenerateBoxCornerCandidates(
+        private static bool GenerateBoxCornerCandidates(
             SheetState sheet,
             OrientationData od,
             double minX,
             double minY,
             double maxX,
             double maxY,
+            double snapMinX,
+            double snapMinY,
             double gridScale,
+            bool filterCovered,
+            ProgressCancel? cancel,
             List<Vector2d> candidates)
         {
             candidates.Clear();
-            double snapMinX = Math.Ceiling(minX * gridScale) / gridScale;
-            double snapMinY = Math.Ceiling(minY * gridScale) / gridScale;
             AddIfInRange(candidates, snapMinX, snapMinY, minX, minY, maxX, maxY, gridScale);
             if (snapMinX != minX || snapMinY != minY)
                 AddIfInRange(candidates, minX, minY, minX, minY, maxX, maxY, gridScale);
@@ -886,26 +1236,95 @@ namespace g3.Clipper2
                 double offMinY = od.ClearanceBounds.Min.y;
 
                 for (int i = 0; i < sheet.Items.Count; ++i) {
+                    if (cancel != null && (i & 63) == 0 && cancel.Cancelled())
+                        return false;
                     PlacedItem p = sheet.Items[i];
-                    double rightX = p.ClearanceBoundsS.Max.x - offMinX;
-                    double topY = p.ClearanceBoundsS.Max.y - offMinY;
-                    double alignY = p.ClearanceBoundsS.Min.y - offMinY;
-                    double alignX = p.ClearanceBoundsS.Min.x - offMinX;
+                    if (filterCovered) {
+                        AddItemCornersFiltered(p, offMinX, offMinY, minX, minY, maxX, maxY, snapMinX, snapMinY, gridScale, sheet.Grid, sheet.Items, candidates);
+                    } else {
+                        double rightX = p.ClearanceBoundsS.Max.x - offMinX;
+                        double topY = p.ClearanceBoundsS.Max.y - offMinY;
+                        double alignY = p.ClearanceBoundsS.Min.y - offMinY;
+                        double alignX = p.ClearanceBoundsS.Min.x - offMinX;
 
-                    AddIfInRange(candidates, rightX, snapMinY, minX, minY, maxX, maxY, gridScale);
-                    AddIfInRange(candidates, snapMinX, topY, minX, minY, maxX, maxY, gridScale);
-                    AddIfInRange(candidates, rightX, alignY, minX, minY, maxX, maxY, gridScale);
-                    AddIfInRange(candidates, alignX, topY, minX, minY, maxX, maxY, gridScale);
-                    AddIfInRange(candidates, rightX, p.BaseBoundsS.Min.y, minX, minY, maxX, maxY, gridScale);
-                    AddIfInRange(candidates, p.BaseBoundsS.Min.x, topY, minX, minY, maxX, maxY, gridScale);
-                    AddIfInRange(candidates, rightX, topY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, rightX, snapMinY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, snapMinX, topY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, rightX, alignY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, alignX, topY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, rightX, p.BaseBoundsS.Min.y, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, p.BaseBoundsS.Min.x, topY, minX, minY, maxX, maxY, gridScale);
+                        AddIfInRange(candidates, rightX, topY, minX, minY, maxX, maxY, gridScale);
+                    }
                 }
             }
 
             SortAndDeduplicate(candidates);
+            return true;
         }
 
-        private static void GenerateVertexCandidates(
+        private static void AddItemCornersFiltered(
+            PlacedItem p,
+            double offMinX,
+            double offMinY,
+            double minX,
+            double minY,
+            double maxX,
+            double maxY,
+            double snapMinX,
+            double snapMinY,
+            double gridScale,
+            BoxGrid2d grid,
+            List<PlacedItem> items,
+            List<Vector2d> dst)
+        {
+            double rightX = p.ClearanceBoundsS.Max.x - offMinX;
+            double topY = p.ClearanceBoundsS.Max.y - offMinY;
+            double alignY = p.ClearanceBoundsS.Min.y - offMinY;
+            double alignX = p.ClearanceBoundsS.Min.x - offMinX;
+
+            AddIfInRangeUncovered(dst, rightX, snapMinY, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+            AddIfInRangeUncovered(dst, snapMinX, topY, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+            AddIfInRangeUncovered(dst, rightX, alignY, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+            AddIfInRangeUncovered(dst, alignX, topY, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+            AddIfInRangeUncovered(dst, rightX, p.BaseBoundsS.Min.y, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+            AddIfInRangeUncovered(dst, p.BaseBoundsS.Min.x, topY, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+            AddIfInRangeUncovered(dst, rightX, topY, offMinX, offMinY, minX, minY, maxX, maxY, gridScale, grid, items);
+        }
+
+        private static void AddIfInRangeUncovered(
+            List<Vector2d> list,
+            double x,
+            double y,
+            double offMinX,
+            double offMinY,
+            double minX,
+            double minY,
+            double maxX,
+            double maxY,
+            double gridScale,
+            BoxGrid2d grid,
+            List<PlacedItem> items)
+        {
+            double sx = Math.Round(x * gridScale) / gridScale;
+            double sy = Math.Round(y * gridScale) / gridScale;
+            if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+                if (!grid.IsPointCovered(sx + offMinX, sy + offMinY, items))
+                    list.Add(new Vector2d(sx, sy));
+            }
+        }
+
+        private static bool PointCoversCorner(AxisAlignedBox2d box, double px, double py)
+        {
+            return box.Min.x <= px && px < box.Max.x && box.Min.y <= py && py < box.Max.y;
+        }
+
+        private static int CompareCorners(Vector2d a, Vector2d b)
+        {
+            int cy = a.y.CompareTo(b.y);
+            return cy != 0 ? cy : a.x.CompareTo(b.x);
+        }
+
+        private static bool GenerateVertexCandidates(
             SheetState sheet,
             OrientationData od,
             double minX,
@@ -914,6 +1333,7 @@ namespace g3.Clipper2
             double maxY,
             double gridScale,
             double yCutoff,
+            ProgressCancel? cancel,
             List<Vector2d> candidates)
         {
             candidates.Clear();
@@ -923,9 +1343,11 @@ namespace g3.Clipper2
             double snapMinX = Math.Ceiling(minX * gridScale) / gridScale;
             double effMaxY = double.IsInfinity(yCutoff) ? maxY : Math.Min(maxY, yCutoff - od.Height);
             if (effMaxY < minY)
-                return;
+                return true;
 
             for (int i = 0; i < sheet.Items.Count; ++i) {
+                if (cancel != null && (i & 31) == 0 && cancel.Cancelled())
+                    return false;
                 PlacedItem p = sheet.Items[i];
                 // Skip items whose entire clearance box lies strictly above effMaxY + od.ClearanceBounds.Max.y.
                 if (p.ClearanceBoundsS.Min.y > effMaxY + od.ClearanceBounds.Max.y)
@@ -947,14 +1369,12 @@ namespace g3.Clipper2
             }
 
             SortAndDeduplicate(candidates);
+            return true;
         }
 
         private static void SortAndDeduplicate(List<Vector2d> candidates)
         {
-            candidates.Sort((a, b) => {
-                int cy = a.y.CompareTo(b.y);
-                return cy != 0 ? cy : a.x.CompareTo(b.x);
-            });
+            candidates.Sort(CompareCorners);
 
             int write = 0;
             for (int i = 0; i < candidates.Count; ++i) {
