@@ -225,6 +225,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal("filled", marks(Join(Cube, hollow), Cube));
             Assert.Equal("filled", marks(Join(Cube, slit), Cube));
             Assert.Equal("", marks(Join(Cube, crack), Cube));
+            // (two halves that nearly touch, much closer than such a ball is wide: it would lie inside the other one)
+            DMesh3 halves = Join(Box(new Vector3d(0, 0, -0.50025), new Vector3d(1, 1, 0.5)), Box(new Vector3d(0, 0, 0.50025), new Vector3d(1, 1, 0.5)));
+            Assert.Equal("", marks(halves, Cube));
             // (an open sheet bounds no solid)
             var sheet = new DMesh3(Cube);
             int a = sheet.AppendVertex(new Vector3d(1.5, 0, 0)), b = sheet.AppendVertex(new Vector3d(2, 0, 0)), c = sheet.AppendVertex(new Vector3d(2, 0.5, 0));
@@ -247,6 +250,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Marks(places, bar(0.16, 0.035)));
             // two short ones far from each other are no long one
             Assert.Equal("", Marks(Look(Join(Cube, Box(new Vector3d(1.035, -0.5, 0), new Vector3d(0.004, 0.03, 0.004)), Box(new Vector3d(1.035, 0.5, 0), new Vector3d(0.004, 0.03, 0.004))), Cube), Cube));
+        }
+
+        // the second grid is for what would need a mark, and not for a small body or hollow space that later steps put back as the file has it
+        [Fact]
+        public void WhatTheSecondGridIsFor()
+        {
+            DMesh3 bar = Box(new Vector3d(1.2, 0, 0), new Vector3d(0.3, 0.02, 0.02)), body = Box(new Vector3d(2, 0, 0), new Vector3d(0.3, 0.02, 0.02)), hollow = Box(new Vector3d(0.1, 0.2, 0), new Vector3d(0.2, 0.2, 0.2)),
+                pimple = Box(new Vector3d(1, 0, 0.5), new Vector3d(0.06, 0.02, 0.02));
+            hollow.ReverseOrientation();
+            MeshRobustRepairGridPlaces of(params DMesh3[] parts) => Look(Join(new[] { Cube }.Concat(parts).ToArray()), Cube);
+            MeshRobustRepairGridPlaces places = of(bar);
+            Assert.Equal(places.Points.Count, places.Sought.Count);
+            Assert.Empty(places.Points.Except(places.Sought));
+            foreach (DMesh3 whole in new[] { body, hollow, pimple }) {
+                places = of(whole);
+                Assert.NotEmpty(places.Points);
+                Assert.Empty(places.Sought);
+                Assert.Equal(of(bar).Sought.Count, of(bar, whole).Sought.Count);
+            }
+            // (what is not closed is no body that could be put back)
+            var open = new DMesh3(body);
+            open.RemoveTriangle(3);
+            Assert.NotEmpty(of(open).Sought);
+            // (gone with the first result, it does not count against the second)
+            DMesh3 file = Join(Cube, bar, body), kept = new DMesh3(Cube);
+            places = Look(file, kept);
+            var second = new MeshRobustRepairGridPlaces(places);
+            Assert.True(second.Look(Join(Cube, bar), () => false));
+            Assert.NotEmpty(second.Points);
+            Assert.Empty(second.Sought);
         }
 
         [Fact]

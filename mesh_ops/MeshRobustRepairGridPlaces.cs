@@ -109,6 +109,11 @@ namespace gs
                 return true;
             if (noSecondGrid || places.Sought.Count == 0)
                 return true;
+            // (the first run refined its whole grid as far as the second would)
+            if (Solidify.RefinedCells == 0 && Solidify.UsedCellSize <= 1.001 * places.Cell * Math.Pow(0.5, Solidify.MaxRefineLevels)) {
+                GridSecondReason = "refined everywhere";
+                return true;
+            }
             // (KeepExactOnLoss chooses between an exact result and that of the grid by what the latter lost: decided on the first one)
             if (KeepExactOnLoss && asGivenCandidates.Count > 0)
                 return true;
@@ -195,6 +200,7 @@ namespace gs
         DMesh3 file;
         DMeshAABBTree3 tree;
         readonly double cell;
+        internal double Cell { get { return cell; } }
         // of each triangle with a sample far from a result, what the file is beside each of its samples (0: not asked): the second result asks much the same ones, and a file of loose triangles answers slowly
         sbyte[][] beside;
         // the triangles of such shells, found for the first result
@@ -355,9 +361,12 @@ namespace gs
                         continue;
                     }
                     bool inside = solid(made, x);
-                    // (a crack or slit where no ball of that width fits is closed on purpose. The ball touches the sample, so a little less is asked)
-                    if (inside && tree.FindNearestTriangle(x + (known[at] == solidBehind ? 0.5 * far : -0.5 * far) * normal, 0.45 * far) != DMesh3.InvalidID)
-                        continue;
+                    // (a crack or slit where no ball of that width fits is closed on purpose. The ball touches the sample, so a little less is asked; a body that lies closer than that little has the whole ball inside)
+                    if (inside) {
+                        Vector3d middle = x + (known[at] == solidBehind ? 0.5 * far : -0.5 * far) * normal;
+                        if (tree.FindNearestTriangle(middle, 0.45 * far) != DMesh3.InvalidID || solid(tree, middle))
+                            continue;
+                    }
                     found = found ?? new Found();
                     found.Points.Add(x);
                     found.Filled.Add(inside);
