@@ -154,7 +154,7 @@ namespace gs
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
-                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, underHole = 0, underHoleSolid = 0;
+                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, solidCovered = 0, underHole = 0, underHoleSolid = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
                 Func<bool> twoSides = () => {
@@ -200,6 +200,7 @@ namespace gs
                     } else if (asGiven > 0.75 && twoSides()) {
                         // (the weld has turned a part, joined two sides that both run inward, or kept the inward one of two sides only)
                         ++solidAsGiven;
+                        if (Math.Abs(asGiven - all) <= 0.5) ++solidCovered;
                     }
                 };
                 // (more than a quarter of Points outside: it is neither a hollow space nor a shell in the solid, whatever the result has there; twice Points outside: hollow + same stays below)
@@ -215,6 +216,7 @@ namespace gs
                 // (one in several pieces that reaches out of them is a part that crosses them)
                 if (k >= inOne && (outside > 0 || reaches_out(own, tree)))
                     return;
+                if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven > hollow && solidAsGiven - solidCovered <= hollow) System.Threading.Interlocked.Increment(ref MeshRobustRepair.CoveredWallsJudged);
                 if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
                 else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)

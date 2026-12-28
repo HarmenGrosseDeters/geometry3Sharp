@@ -257,6 +257,14 @@ static class Program
 
     static double SignedVolume(DMesh3 m) { return m.TriangleCount == 0 ? 0 : MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x; }
 
+    // #4576, only counted: walls of hollow spaces under another body that its cure would turn, and those that its check would see (the older library has no such count)
+    static string Covered()
+    {
+        int count(string name) => (int)(typeof(MeshRobustRepair).GetField(name, System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)?.GetValue(null) ?? 0);
+        int turned = count("CoveredWallsTurned"), judged = count("CoveredWallsJudged");
+        return turned + judged == 0 ? "" : " | covered " + turned + " " + judged;
+    }
+
     // was the repair with the other fills made? (taken: the reason to fall back is another one than the older library's)
     static string SecondFills(MeshRobustRepair r) { return r.PhaseMilliseconds.ContainsKey("other_fills") ? "tried" : "none"; }
 
@@ -514,7 +522,7 @@ static class Program
                     shares.Add((name, get(name) is double d ? FmtDouble(d) : get(name) is int n ? n.ToString(CultureInfo.InvariantCulture) : "null"));
                 reason = Sanitize(robust.ResultReason);
                 fills = SecondFills(robust);
-                phases = string.Join(", ", robust.PhaseMilliseconds.Where(p => p.Value >= 500).OrderByDescending(p => p.Value).Select(p => p.Key + " " + (p.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture))) + (get("GridSecondReason") is string why && why != "" ? " | second grid: " + Sanitize(why) : "");
+                phases = string.Join(", ", robust.PhaseMilliseconds.Where(p => p.Value >= 500).OrderByDescending(p => p.Value).Select(p => p.Key + " " + (p.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture))) + (get("GridSecondReason") is string why && why != "" ? " | second grid: " + Sanitize(why) : "") + Covered();
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
             } else {

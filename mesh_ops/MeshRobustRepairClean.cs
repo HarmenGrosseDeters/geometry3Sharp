@@ -26,6 +26,7 @@ namespace gs
             return oriented_by_reference(mesh, reference, out flipped);
         }
         // flipped: components reversed against WindingContouring.OrientedCopy
+        internal static int CoveredWallsTurned, CoveredWallsJudged;
         static DMesh3 oriented_by_reference(DMesh3 mesh, DMesh3 reference, out int flipped)
         {
             return oriented_by_reference(mesh, reference, null, null, out flipped);
@@ -74,7 +75,7 @@ namespace gs
                 int[] tris = closedComps[ci];
                 // area of the sampled triangles with the reference solid only on the inner side, only on the
                 // outer side, on both
-                double inner = 0, outer = 0, both = 0, total = 0;
+                double inner = 0, outer = 0, both = 0, total = 0, outerOfBoth = 0;
                 // (a sample further inside than the body is thick is beyond it, eg in the solid that a thin plate lies on or in the empty space behind the plate. Of a slab this is the thickness)
                 Vector2d volumeArea = MeshMeasurements.VolumeArea(m, tris, m.GetVertex);
                 double thickness = 2 * Math.Abs(volumeArea.x) / volumeArea.y;
@@ -112,10 +113,16 @@ namespace gs
                         sIn = tree.FastWindingFor(c - far * n, 0.5) > 0.5; sOut = tree.FastWindingFor(c + far * n, 0.5) > 0.5;
                     }
                     total += area;
-                    if (sIn && sOut) both += area;
+                    if (sIn && sOut) {
+                        both += area;
+                        double near = 1e-4 * Math.Sqrt(area);
+                        if (tree.FastWindingNumber(c + near * n) - tree.FastWindingNumber(c - near * n) > 0.5) outerOfBoth += area;
+                    }
                     else if (sIn) inner += area;
                     else if (sOut) outer += area;
                 }
+                // (run branch, #4576: only counted)
+                if (outer > inner && outer <= 0.5 * total && outer + outerOfBoth > 0.5 * total) System.Threading.Interlocked.Increment(ref CoveredWallsTurned);
                 if (outer > inner && outer > 0.5 * total)
                     flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
