@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
             set?.Invoke(r);
             for (int k = 0; k < 7; ++k)
                 r.BasicRemeshPass();
-            Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
             return m;
         }
 
@@ -224,6 +224,193 @@ namespace geometry3Sharp.Tests
             DMesh3 serial = Remeshed(Wave(), 0.6, r => r.EnableParallelSmooth = false);
             for (int k = 0; k < 2; ++k)
                 Assert.Equal("", Invariance.Difference(serial, Remeshed(Wave(), 0.6, r => r.EnableParallelSmooth = true)));
+        }
+
+        // a sheet of side 1 with many holes: missing cells (0), a checkerboard of them (1) or a winding slit (2)
+        static DMesh3 Holed(int seed, int kind, out double edge)
+        {
+            var random = new Random(seed);
+            int n = 12 + random.Next(12), size = 1 + random.Next(3);
+            double jitter = 0.3 * random.NextDouble();
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i) for (int j = 0; j <= n; ++j)
+                m.AppendVertex(new Vector3d(i + jitter * (random.NextDouble() - 0.5), j + jitter * (random.NextDouble() - 0.5), 0) / n);
+            var gone = new bool[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i) for (int j = 0; j <= n; ++j)
+                gone[i, j] = random.NextDouble() < 0.3;
+            for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) {
+                if (kind == 0 ? gone[i / size, j / size] : kind == 1 ? (i / size + j / size) % 2 == 1 && (i / size) % 3 != 0
+                        : Math.Abs(j - n / 2 - n / 3.0 * PortableMath.Sin(i * 0.6)) < 0.6 + 0.4 * size)
+                    continue;
+                int a = i * (n + 1) + j, b = a + n + 1;
+                m.AppendTriangle(a, b, b + 1);
+                m.AppendTriangle(a, b + 1, a + 1);
+            }
+            foreach (int v in m.VertexIndices().Where(v => m.GetVtxEdgeCount(v) == 0).ToArray())
+                m.RemoveVertex(v);
+            edge = (1 + 4 * random.NextDouble()) / n;
+            return new DMesh3(m, true);
+        }
+
+        // a border cut short across a corner must not run through the next piece of border
+        [Theory]
+        [InlineData("defaults")]
+        [InlineData("one sweep")]
+        [InlineData("collapses only")]      // (with border edges far above MaxEdgeLength)
+        [InlineData("projected")]
+        [InlineData("pro")]
+        [InlineData("pro projected")]
+        public void BordersDoNotCrossEachOther(string how)
+        {
+            var crossed = new List<string>();
+            for (int seed = 0; seed < 40; ++seed) for (int kind = 0; kind < 3; ++kind) {
+                DMesh3 input = Holed(seed, kind, out double edge), m = new DMesh3(input);
+                Remesher r = how.StartsWith("pro ") || how == "pro" ? new RemesherPro(m) : new Remesher(m);
+                r.SetTargetEdgeLength(edge);
+                if (how.EndsWith("projected")) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                if (how == "one sweep") r.SeparateSweeps = r.KeepNarrowGaps = false;
+                if (how == "collapses only") {
+                    r.SeparateSweeps = r.KeepNarrowGaps = r.EnableSplits = false;
+                    r.MaxEdgeLength = 0.01 * edge;
+                }
+                if (r is RemesherPro pro) pro.FastestRemesh();
+                else for (int k = 0; k < 8; ++k) r.BasicRemeshPass();
+                if (MeshRepairMetrics.HasSelfIntersections(m)) crossed.Add($"{kind}/{seed}");
+            }
+            Assert.True(crossed.Count == 0, string.Join(" ", crossed));
+        }
+
+        // the borders of another sheet, half an edge above, are no obstacle: the two come out about as fine as each alone
+        [Fact]
+        public void AnotherSheetAboveIsNoObstacle()
+        {
+            int alone = 0, both = 0;
+            for (int seed = 0; seed < 10; ++seed) {
+                DMesh3 one = Holed(seed, 0, out double edge), two = new DMesh3(one);
+                MeshTransforms.Translate(two, 0.3 * edge, 0.2 * edge, 0.5 * edge);
+                alone += 2 * Remeshed(one, edge).TriangleCount;
+                MeshEditor.Append(two, one);
+                both += Remeshed(two, edge).TriangleCount;
+            }
+            Assert.InRange(both / (double)alone, 0.98, 1.02);
+        }
+
+        // a corner is one also where a fixed vertex beside it would take it; the plain border beside a fixed vertex is coarsened as elsewhere
+        [Fact]
+        public void AFixedVertexOnTheBorderTakesItsNeighboursButNoCorner()
+        {
+            foreach (int at in new[] { 1, 12, 23 }) {
+                DMesh3 m = Remeshed(Sheet(0), 4.5, r => {
+                    var c = new MeshConstraints();
+                    c.SetOrUpdateVertexConstraint(at, VertexConstraint.Pinned);
+                    r.SetExternalConstraints(c);
+                });
+                var held = new Vector3d(0, at, 0);
+                Assert.Contains(held, m.Vertices());
+                foreach (Vector3d corner in new[] { new Vector3d(0, 0, 0), new Vector3d(0, 24, 0) })
+                    Assert.Contains(corner, m.Vertices());
+                if (at == 12)
+                    Assert.True(m.VertexIndices().Where(m.IsBoundaryVertex).Select(m.GetVertex).Where(p => p != held).Min(p => p.Distance(held)) > 2);
+            }
+        }
+
+        // borders that the caller holds are the caller's: the option changes nothing there
+        [Theory]
+        [InlineData("on their curve")]
+        [InlineData("fixed")]
+        [InlineData("fixed as one set")]        // (its vertices may be joined with each other)
+        public void HeldBordersAreLeftToTheirConstraints(string how)
+        {
+            foreach (DMesh3 input in new[] { Ring(), Sheet(0) }) foreach (double edge in new[] { 0.6, 2.5 }) {
+                DMesh3 with = Held(true), without = Held(false);
+                Assert.Equal("", Invariance.Difference(without, with));
+                DMesh3 Held(bool keep) => Remeshed(input, edge, r => {
+                    r.KeepOpenBorders = keep;
+                    if (how == "fixed") MeshConstraintUtil.FixAllBoundaryEdges(r);
+                    else if (how == "fixed as one set") {
+                        var c = new MeshConstraints();
+                        foreach (int v in r.Mesh.VertexIndices().Where(r.Mesh.IsBoundaryVertex))
+                            c.SetOrUpdateVertexConstraint(v, new VertexConstraint(true, 5));
+                        r.SetExternalConstraints(c);
+                        r.EnableSplits = false;     // (a new vertex on an edge without a constraint is free)
+                    }
+                    else MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                });
+            }
+        }
+
+        [Fact]
+        public void ABorderThatPassesAVertexTwiceHasACornerThere()
+        {
+            // two pairs of squares that touch at the middle vertex; each border runs straight on there
+            DMesh3 m = Sheet(0, 4);
+            var r = new Remesher(m);
+            Assert.Equal(0, r.border_rank(12));
+            Assert.Equal(1, r.border_rank(2));
+            Assert.Equal(2, r.border_rank(0));
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).x > 2 && m.GetTriCentroid(t).y < 2).ToArray())
+                m.RemoveTriangle(t);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).x < 2 && m.GetTriCentroid(t).y > 2).ToArray())
+                m.RemoveTriangle(t);
+            for (int seed = 0; seed < 10; ++seed) {        // (in any order of its edges)
+                DMesh3 p = Invariance.Permuted(m, seed);
+                int middle = p.VertexIndices().Single(v => p.GetVertex(v) == new Vector3d(2, 2, 0));
+                Assert.True(p.IsBowtieVertex(middle));
+                Assert.Equal(2, new Remesher(p).border_rank(middle));
+            }
+        }
+
+        // a border on a bent surface is refined on that surface
+        [Fact]
+        public void NewBorderPointsAreProjected()
+        {
+            DMesh3 ball = Ball(), m = new DMesh3(ball);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).z > 2.5).ToArray())
+                m.RemoveTriangle(t);
+            var r = new RemesherPro(m);
+            r.SetTargetEdgeLength(0.15);
+            r.SetProjectionTarget(new SphereTarget());
+            r.FastestRemesh(6);
+            Assert.True(m.VertexIndices().Count(m.IsBoundaryVertex) > 100);
+            Assert.All(m.VertexIndices().Where(m.IsBoundaryVertex), v => Assert.InRange(m.GetVertex(v).Length, 3.9995, 4.0005));
+        }
+
+        sealed class SphereTarget : IProjectionTarget
+        {
+            public Vector3d Project(Vector3d p, int identifier = -1) => p * (4 / p.Length);
+        }
+
+        // the caller may move the mesh between two passes: the places of the border are found again
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AMeshMovedBetweenPassesIsReadAgain(bool usePro)
+        {
+            int changed = 0;
+            for (int seed = 0; seed < 10; ++seed) {
+                DMesh3 m = Holed(seed, 1, out double edge);
+                Remesher r = Make(m);
+                Pass(r);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, new Vector3d(m.GetVertex(v).y + 8, m.GetVertex(v).x, 0));
+                var copy = new DMesh3(m);
+                Remesher fresh = Make(copy);
+                Pass(r); Pass(fresh);
+                Assert.Equal("", Invariance.Difference(copy, m));
+                if (r.ModifiedEdgesLastPass > 0) changed++;
+
+                Remesher Make(DMesh3 x)
+                {
+                    Remesher n = usePro ? new RemesherPro(x) : new Remesher(x);
+                    n.SetTargetEdgeLength(edge);
+                    return n;
+                }
+                void Pass(Remesher x)
+                {
+                    if (x is RemesherPro pro) { pro.ResetQueue(); pro.RemeshIteration(); } else x.BasicRemeshPass();
+                }
+            }
+            Assert.True(changed > 5);
         }
     }
 }

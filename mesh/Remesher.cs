@@ -69,7 +69,7 @@ namespace g3 {
 		/// <summary>
 		/// Keep the open borders of the mesh where they are: a border vertex without a constraint is not smoothed (unless by a CustomSmoothF), and a collapse keeps it before a
 		/// vertex inside. On by default, also in RegionRemesher and RemesherPro. Border edges are still split and collapsed to the asked length, so a bent border is cut a little
-		/// between its vertices; MeshConstraintUtil.PreserveBoundaryAndFeatures follows the old curve. Set it to false only to let a border shrink: every pass then moves it inwards.
+		/// between its vertices, but not where that would run it through another piece of border (a narrow slit, a hole beside it); MeshConstraintUtil.PreserveBoundaryAndFeatures follows the old curve. Set it to false only to let a border shrink: every pass then moves it inwards.
 		/// </summary>
 		public bool KeepOpenBorders = true;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
