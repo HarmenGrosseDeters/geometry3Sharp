@@ -389,6 +389,9 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 1;
             try {
                 ExactMeshBoolean one = Run(BooleanManySolidsCases.Make("near", 1485, out _), "odd");
+                Assert.True(one.RoundingClean && one.Rounding.RemainingCrossedContacts == 0);     // (the step for what the stage leaves, #3379)
+                one.RoundingConflictSearch = false;
+                Assert.True(one.Compute());
                 Assert.True(one.RoundingClean == false && one.Rounding.RemainingCrossedContacts > 0);
             } finally {
                 MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 0;
