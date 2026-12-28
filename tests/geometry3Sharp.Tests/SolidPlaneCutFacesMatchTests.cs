@@ -113,6 +113,39 @@ namespace geometry3Sharp.Tests
             Assert.False(exact.CutFacesMatch);
         }
 
+        // two balls and a bar that cross: only the exact way gives halves. They were cut with a box each, and their cut faces had no triangle in common (#4407)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ExactWay_NearlyTheSameCutFace(string frame)
+        {
+            Similarity f = Similarity.ByName(frame);
+            DMesh3 solid = SolidPlaneCutSeamTests.Box(3.4, 0.6, 0.8, new Vector3d(0.3, 0.2, 0.1), 40);
+            foreach ((double radius, Vector3d center) in new[] { (1, Vector3d.Zero), (0.8, new Vector3d(0.7, 0.3, -0.2)) }) {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+                MeshTransforms.Translate(ball, center);
+                MeshEditor.Append(solid, ball);
+            }
+            DMesh3 moved = Invariance.Transformed(solid, f);
+            Vector3d[] normals = { new Vector3d(0.3, -0.5, 0.8), new Vector3d(-0.6, 0.1, 0.35), new Vector3d(0.2, 0.9, 0.1) };
+            foreach (Vector3d normal in normals) {
+                Vector3d on = new Vector3d(0.21, 0.12, 0.07);
+                var cut = new SolidPlaneCut(moved, f.Apply(on), f.ApplyDirection(normal)) { TagCutFaces = true };
+                Assert.True(cut.Compute(), cut.Error);
+                Assert.True(cut.IsExact);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Kept));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
+                double face = cut.Removed.TriangleIndices().Where(t => cut.Removed.GetTriangleGroup(t) == cut.CutGroupID).Sum(cut.Removed.GetTriArea);
+                Assert.True(face > 0.1 * SolidPlaneCutSeamTests.Area(cut.Removed), "no cut face");
+                Assert.InRange(SolidPlaneCutSeamTests.SharedArea(cut.Kept, cut.Removed) / face, 0.9, 1 + 1e-9);
+                if (!f.IsExact)
+                    continue;
+                // (the same bits at a scale of 2^k)
+                var plain = new SolidPlaneCut(solid, on, normal) { TagCutFaces = true };
+                Assert.True(plain.Compute(), plain.Error);
+                Assert.True(Invariance.Transformed(plain.Removed, f).IsSameMesh(cut.Removed, true, true));
+            }
+        }
+
         [Fact]
         public void CutFacesHaveTheirGroupOnBothSides()
         {
