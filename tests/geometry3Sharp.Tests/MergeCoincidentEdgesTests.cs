@@ -849,6 +849,30 @@ namespace geometry3Sharp.Tests
             Assert.True(finerCellsGiveAnotherOrder);
         }
 
+        // (where the points were taken as the finer cells give them, the first of these meshes was welded differently)
+        [Fact]
+        public void PlacesWithVeryManyEdgesWeldAsWithoutRefinement()
+        {
+            for (int seed = 0; seed < 6; ++seed) {
+                var r = new Random(seed);
+                DMesh3 m = SmallDetailInLargeScene(1, true), sheet = SmallDetailInLargeScene(6, false);
+                double border = 1000001.0 / 64;         // (of the cells asked for)
+                for (int copy = 0; copy < 36; ++copy)
+                    foreach (int t in sheet.TriangleIndices()) {
+                        var c = new int[3];
+                        for (int j = 0; j < 3; ++j)
+                            c[j] = m.AppendVertex(sheet.GetVertex(sheet.GetTriangle(t)[j]) + new Vector3d(border - 3, 100, 0) + 0.04 * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                        m.AppendTriangle(c[0], c[1], c[2]);
+                    }
+                var plain = new DMesh3(m);
+                var weld = new MergeCoincidentEdges(m) { MergeDistance = 0.05 };
+                weld.Apply();
+                new MergeCoincidentEdges(plain) { MergeDistance = 0.05, RefineSearch = false }.Apply();
+                Assert.True(weld.SearchRefinements > 0);
+                Assert.Equal("", Invariance.Difference(plain, m));
+            }
+        }
+
         sealed class CountingPoints : IPointSet
         {
             public DMesh3 Mesh;

@@ -53,6 +53,7 @@ namespace gs
 		}
 
 		internal const int MaxRankedCandidatesPerEdge = 64;
+		internal bool RefineSearch = true;	// (tests) false: the cells as wide as asked for; the same result, slower where one is crowded
 		internal int SearchRefinements;		// (tests) how many times the cells of the search were made finer
 		internal const int MaxRankedPairs = 65536;
 		internal long LastRankedPairs { get; private set; }
@@ -140,7 +141,10 @@ namespace gs
 				AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
 				double cellSize = bounds.MaxDim / hashN;
 				if (absDist > cellSize) cellSize = absDist;
-				hash.BuildForBalls(cellSize, bounds.Min, absDist);
+				if (RefineSearch)
+					hash.BuildForBalls(cellSize, bounds.Min, absDist);
+				else
+					hash.Build(cellSize, bounds.Min);
 				SearchRefinements = hash.Refinements;
 
 				int[] buffer = new int[1024];
