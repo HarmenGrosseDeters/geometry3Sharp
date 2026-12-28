@@ -53,7 +53,7 @@ namespace g3
             // the pairs of triangles compared, and how many may be (0: from the number of triangles)
             internal long Pairs, MaxPairs;
 
-            // whether the complex given passes all audits, and only has contacts along a side that the rounding made (SidesMade, #4397)
+            // whether the complex given passes all audits, and only has contacts along a side that the rounding made (#4397); Places are these sides (AllSidesMade)
             public bool OnlySides;
 
             // whether the steps under way are all there are, not only the ones that draw places together
@@ -70,7 +70,7 @@ namespace g3
                 TinySpots start = state(), first = null;
                 if (!OnlySides) {
                     bool drawn = try_steps();
-                    if (drawn && !Fans.AnySideMade(Tris, Sheets, SheetKeys)) return true;
+                    if (drawn && Fans.AllSidesMade(Tris, Sheets, SheetKeys).Count == 0) return true;
                     if (is_cancelled() || WithoutMoreStepsForTest) return drawn;
                     if (drawn) first = state();
                     set_state(start);
@@ -115,7 +115,7 @@ namespace g3
                 Shift = new double[Pos.Length];
                 Fans.CopyOf = null;
                 if (MaxPairs == 0) MaxPairs = MaxSpotPairs + MaxSpotPairsPerTriangle * Tris.Length;
-                if (more && Audit()) return keeps_all();
+                if (more && !OnlySides && Audit()) return keeps_all();
                 for (int round = 0; round < MaxSpotRounds; ++round) {
                     int filled = fill_flat_pieces();
                     var spots = new SpotCollapse {

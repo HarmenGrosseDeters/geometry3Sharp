@@ -287,10 +287,10 @@ namespace g3
             }
 
             /// <summary>
-            /// Whether a material of the rounded complex has a side that SidesMade finds: two of its walls meet along it, and not in the exact complex. Only triangles at
-            /// a side with four or more of them can have one.
+            /// The sides that SidesMade finds for the materials of the rounded complex, as the audit lists them: two walls of a material meet along each, and not in the
+            /// exact complex. Only triangles at a side with four or more of them can have one.
             /// </summary>
-            internal bool AnySideMade(Index3i[] roundedTris, int[] roundedSheets, List<Index2i> roundedKeys)
+            internal List<(int[] Vertices, bool Shell)> AllSidesMade(Index3i[] roundedTris, int[] roundedSheets, List<Index2i> roundedKeys)
             {
                 ExactMeshEdgeGroups.GroupEdges(roundedTris.Length, (t) => roundedTris[t], out long[] edgeKeys, out int[] edgeTri);
                 var at = new bool[roundedTris.Length];
@@ -303,6 +303,7 @@ namespace g3
                 var near = new List<int>();
                 for (int t = 0; t < at.Length; ++t)
                     if (at[t]) near.Add(t);
+                var places = new List<(int[] Vertices, bool Shell)>();
                 var materials = new List<int>();
                 foreach (int t in near) {
                     add_sorted_unique(materials, roundedKeys[roundedSheets[t]].a);
@@ -317,9 +318,9 @@ namespace g3
                         if (key.a == m) matTris.Add(t);
                         else if (key.b == m) matTris.Add(new Index3i(t.a, t.c, t.b));
                     }
-                    if (SidesMade(m, matTris).Count > 0) return true;
+                    foreach (Index2i side in SidesMade(m, matTris)) places.Add((new[] { side.a, side.b }, false));
                 }
-                return false;
+                return places;
             }
 
             // a vertex and those merged into it
