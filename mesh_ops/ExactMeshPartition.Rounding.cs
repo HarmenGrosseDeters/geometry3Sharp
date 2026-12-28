@@ -95,6 +95,21 @@ namespace g3
             public void Add(SheetRepair repair) { now.Add(repair); }
         }
 
+        // The triangles of a repaired sheet with the vertices of the complex. The sheet has a copy of a contact vertex for each of its fans there, and the repair can
+        // join two copies by an edge. They are one vertex again here, so the triangles at that edge have no area and no boundary, and they go.
+        internal static void add_sheet(DMesh3 mesh, int[] toFinal, int sheet, TriangleProvenance[] prov, List<Index3i> tris, List<int> sheets, List<TriangleProvenance> provs)
+        {
+            for (int tid = 0; tid < mesh.MaxTriangleID; ++tid) {
+                if (!mesh.IsTriangle(tid)) continue;
+                Index3i t = mesh.GetTriangle(tid);
+                t = new Index3i(toFinal[t.a], toFinal[t.b], toFinal[t.c]);
+                if (t.a == t.b || t.b == t.c || t.c == t.a) continue;
+                tris.Add(t);
+                sheets.Add(sheet);
+                if (prov != null) provs.Add(prov[tid]);
+            }
+        }
+
         // Per-sheet simplification, Stage 1 manifold split + MeshRoundingRepair, global exact audit, and Stage 2 Policy R2.
         bool run_rounding_pipeline(
             ExactMeshArrangement arr,
@@ -493,11 +508,8 @@ namespace g3
                                     localToFinal[lv] = ngv;
                                 }
                             }
-                            allTris.Add(new Index3i(localToFinal[t.a], localToFinal[t.b], localToFinal[t.c]));
-                            allSheets.Add(s);
-                            if (TrackFaceProvenance)
-                                allProv.Add(sheetProv[tid]);
                         }
+                        add_sheet(sheetMesh, localToFinal, s, sheetProv, allTris, allSheets, allProv);
                     }
                     if (sheetHadUnclean && (lastStage1FailureReason is null))
                         Counts["partition_stage1_unclean_sheets"] = Counts.TryGetValue("partition_stage1_unclean_sheets", out long curUnclean) ? curUnclean + 1 : 1;
