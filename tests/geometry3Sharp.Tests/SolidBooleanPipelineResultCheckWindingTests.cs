@@ -195,6 +195,38 @@ namespace geometry3Sharp.Tests
             Assert.False(new Number(new DMesh3()).IsAtLeast(Vector3d.Zero, 0.75));
         }
 
+        // in the plane of a large triangle, close beside its edge: the two sums round its term differently, by up to ten times the bound of the fast one
+        [Fact]
+        public void IsAtLeast_InThePlaneOfATriangle()
+        {
+            var random = new Random(5);
+            const int size = 1 << 22;
+            Func<double, Vector3d> any = r => new Vector3d(Math.Round(r * (2 * random.NextDouble() - 1)), Math.Round(r * (2 * random.NextDouble() - 1)), Math.Round(r * (2 * random.NextDouble() - 1)));
+            int asked = 0;
+            for (int k = 0; k < 40; ++k) {
+                Vector3d a = any(1 << 26), u = any(1000), v = any(1000), far = (1 << 30) * u.Cross(v).Normalized;
+                var m = new DMesh3();
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(a + size * u), m.AppendVertex(a + size * v));
+                // (the fast sum is asked from 65 triangles on: small ones, far away)
+                for (int t = 0; t < 70; ++t) {
+                    Vector3d at = a + random.Next(1, size) * u + random.Next(1, size) * v + far;
+                    m.AppendTriangle(m.AppendVertex(at), m.AppendVertex(at + 8 * u), m.AppendVertex(at + 8 * v));
+                }
+                var w = new Number(m, 1);
+                Assert.True(w.Fast);
+                for (int q = 0; q < 250; ++q) {
+                    Vector3d p = a + random.Next(1, size) * u - random.Next(1, 20) * v;
+                    double full = Math.Abs(w.Exact(p));
+                    if (full == 0)
+                        continue;
+                    ++asked;
+                    Assert.True(w.IsAtLeast(p, full), $"{k} {q} {full:R}");
+                    Assert.False(w.IsAtLeast(p, full * (1 + 1e-15)), $"{k} {q} {full:R}");
+                }
+            }
+            Assert.True(asked > 5000, asked.ToString());
+        }
+
         [Fact]
         public void SideNextToALimit_IsTheOneOfTheFullSum()
         {

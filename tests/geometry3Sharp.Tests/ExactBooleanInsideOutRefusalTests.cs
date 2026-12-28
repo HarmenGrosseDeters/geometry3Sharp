@@ -347,6 +347,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Status.InsideOutInput, within.Status);
         }
 
+        // A turned crumb that hangs on the surface by an edge (two real models have one of 4 or 6 triangles) is not worth a refusal; one that stands alone is, and a larger one too
+        [Fact]
+        public void ATurnedCrumbThatHangsOnTheSurface_IsNotRefused()
+        {
+            DMesh3 A = Box(0, 0, 0, 4, 4, 4), B = Box(2, 2, 2, 3, 3, 6);
+            foreach (var (size, away, refused) in new[] { (5e-3, 0.0, false), (5e-3, 1.0, true), (5e-2, 0.0, true) }) {
+                // (on the edge from (4, 4, 0) to (4, 4, 4))
+                double x = 4 + away;
+                DMesh3 crumb = Turned(Tetrahedron(new Vector3d(x, 4, 0), new Vector3d(x + size, 4, 2), new Vector3d(x, 4, 4), new Vector3d(x, 4 + size, 2)));
+                foreach (DMesh3 a in new[] { Join(A, crumb), Loose(Join(A, crumb)) }) {
+                    var op = new ExactMeshBoolean(a, B, Ops.Union);
+                    Assert.True(op.Compute() != refused, "size " + size + ", away " + away + ": " + op.Error);
+                    Assert.Equal(refused ? Status.InsideOutInput : Status.Success, op.Status);
+                }
+            }
+        }
+
         [Fact]
         public void InputsThatLoseTheResultOnlyTogether_AreAllNamed()
         {
