@@ -12,7 +12,7 @@ namespace gs
     {
         /// <summary>
         /// MarkLostSurface: the number of separate parts of the input (components whose boxes meet are one part) of which the result has only a remnant, eg a small box beside a far larger body that came
-        /// out flat: less than ShrunkPartShare of the part's volume, and of the points in the middle of its walls that are solid in the input. Above 0, ResultLosses has Body. -1 if not measured.
+        /// out flat: less than ShrunkPartShare of the part's volume, and of the points in the middle of its walls that are solid in the input. Above 0, ResultLosses has Body, unless it names lost surface already. -1 if not measured.
         /// Sheets and open bowls are no such parts, and a part whose box meets another part of the result is not asked
         /// </summary>
         public int PartsShrunk { get; private set; } = -1;
@@ -27,7 +27,8 @@ namespace gs
         void mark_shrunk_parts(DMesh3 given)
         {
             PartsShrunk = shrunk_parts(given, Mesh, CancelF);
-            if (PartsShrunk > 0)
+            // (where surface is named as lost the result is marked, and the part is most often what lost it)
+            if (PartsShrunk > 0 && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
                 ResultLosses |= Losses.Body;
             end_phase("shrunk_parts");
         }

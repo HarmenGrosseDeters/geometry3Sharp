@@ -71,8 +71,9 @@ namespace geometry3Sharp.Tests
                 int shrunk = Solid(repair.Mesh, new Vector3d(distance, 0, 0), size) < 200 ? 1 : 0;
                 flat += shrunk;
                 Assert.Equal(shrunk, repair.PartsShrunk);
-                // (a larger part is seen by the other marks too)
-                Assert.Equal(shrunk == 1 ? MeshRobustRepair.Losses.Body : MeshRobustRepair.Losses.None, repair.ResultLosses & ~MeshRobustRepair.Losses.OuterSurface);
+                // (a larger part is seen by the marks for lost surface too: one mark is enough)
+                bool surface = (repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0;
+                Assert.Equal(shrunk == 1 && surface == false ? MeshRobustRepair.Losses.Body : MeshRobustRepair.Losses.None, repair.ResultLosses & ~MeshRobustRepair.Losses.OuterSurface);
             }
             Assert.Equal(some, flat > 0);
         }

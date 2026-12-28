@@ -285,6 +285,8 @@ namespace geometry3Sharp.Tests
             // (without the questions of the marks: they come when the result stands)
             calls -= MeshRobustRepairDividedSpaceTests.Questions(input, all);
             calls -= MeshRobustRepairLostPiecesTests.Questions(input, all);
+            --calls;    // (whether to look for shrunk parts)
+            MeshRobustRepair.shrunk_parts(input, all.Mesh, () => { --calls; return false; });
             for (int k = 1; k < 8; ++k) {
                 int left = calls * k / 8;
                 var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0 };
