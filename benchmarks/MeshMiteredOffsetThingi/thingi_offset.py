@@ -346,6 +346,14 @@ def summary(paths):
         cu = len(x) - ct - cf
         max_ms = f"{max(ms):.0f}" if ms else "0"
         print(f"| {m} | {f} | {non_ref_pct} | {slow} | {max_ms} | {ct} | {cf} | {cu} |")
+    spiky = [r for r in rs if r.get("spike")]
+    if any("spike" in r for r in rs):
+        print(f"\n### Spikes (#3134; not part of the verdict)\n\n{len(spiky)} of {sum('spike' in r for r in rs)} clean results have a vertex that no piece of the offset reaches (`spike`, in units of the distance).\n")
+        if spiky:
+            print("| id | tris | mode | fraction | spike |")
+            print("|---|---|---|---|---|")
+            for r in sorted(spiky, key=lambda r: -r["spike"]):
+                print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {r['spike']} |")
     unknown = [r for r in rs if r["verdict"] not in OK + WRONG + REFUSED + BROKEN]
     if unknown:
         print(f"\n{len(unknown)} rows with an unknown verdict: {Counter(r['verdict'] for r in unknown)}")
