@@ -574,8 +574,9 @@ namespace geometry3Sharp.Tests
                 if (name != "flat")
                     return;
                 ++made;
+                Vector3d center = part.GetBounds().Center;      // (the part is in the working frame of the repair)
                 foreach (int v in part.VertexIndices())
-                    part.SetVertex(v, new Vector3d(100, 0, 0) + scale * (part.GetVertex(v) - new Vector3d(100, 0, 0)));
+                    part.SetVertex(v, center + scale * (part.GetVertex(v) - center));
             };
             Assert.True(repair.Apply(), repair.ResultReason);
             Assert.True(made > 0);
