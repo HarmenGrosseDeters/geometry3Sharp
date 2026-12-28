@@ -83,5 +83,69 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // the drop comes before the tolerances: the same result as with the bad triangles taken out by hand, bit for bit,
+        // on small open and cracked parts
+        [Theory]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(double.NaN)]
+        public void AutoRepair_AsIfTheBadTrianglesWereNeverThere(double bad)
+        {
+            for (int seed = 0; seed < 40; ++seed) {
+                var random = new Random(seed);
+                DMesh3 given = CrackedPatch(random);
+                int vid = given.AppendVertex(new Vector3d(bad, 0, 0));
+                int b = given.AppendVertex(new Vector3d(3, 0, 0)), c = given.AppendVertex(new Vector3d(3, 1, 0));
+                given.AppendTriangle(vid, b, c);
+                DMesh3 byHand = new DMesh3(given);
+                foreach (int tid in byHand.VtxTrianglesItr(vid).ToList())
+                    byHand.RemoveTriangle(tid, true, false);
+                if (byHand.IsVertex(vid))
+                    byHand.RemoveVertex(vid);
+
+                var repair = new MeshAutoRepair(given);
+                var reference = new MeshAutoRepair(byHand);
+                Assert.Equal(reference.Apply(), repair.Apply());
+                Assert.Equal(reference.EffectiveRepairTolerance, repair.EffectiveRepairTolerance);
+                Assert.Equal(reference.EffectiveMinEdgeLength, repair.EffectiveMinEdgeLength);
+                Assert.Equal(reference.Mesh.Vertices(), repair.Mesh.Vertices());
+                Assert.Equal(reference.Mesh.Triangles(), repair.Mesh.Triangles());
+            }
+        }
+
+        // a small wavy sheet with cracks (vertices doubled a little off) and a hole
+        static DMesh3 CrackedPatch(Random random)
+        {
+            const int n = 5;
+            var mesh = new DMesh3();
+            var at = new Vector3d[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    at[i, j] = new Vector3d(i * 0.2, j * 0.2, 0.05 * random.NextDouble());
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    if (i == 2 && j == 2)
+                        continue;
+                    double off = random.NextDouble() < 0.3 ? 1e-5 * random.NextDouble() : 0;
+                    int a = mesh.AppendVertex(at[i, j] + off * Vector3d.AxisX), b = mesh.AppendVertex(at[i + 1, j] + off * Vector3d.AxisX);
+                    int c = mesh.AppendVertex(at[i + 1, j + 1] + off * Vector3d.AxisY), d = mesh.AppendVertex(at[i, j + 1] + off * Vector3d.AxisY);
+                    mesh.AppendTriangle(a, b, c);
+                    mesh.AppendTriangle(a, c, d);
+                }
+            }
+            return mesh;
+        }
+
+        [Fact]
+        public void Reducer_CountIsNotLeftFromTheCallBefore()
+        {
+            var reducer = new Reducer(Ball(7, double.NaN));
+            reducer.ReduceToTriangleCount(60);
+            Assert.Equal(1, reducer.NonFiniteVertices);
+            foreach (int tid in reducer.Mesh.TriangleIndices().ToList())
+                reducer.Mesh.RemoveTriangle(tid);
+            reducer.ReduceToTriangleCount(10);
+            Assert.Equal(0, reducer.NonFiniteVertices);
+        }
     }
 }

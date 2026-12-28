@@ -14,6 +14,7 @@ namespace g3
         /// </summary>
         public virtual void DoReduce()
         {
+            NonFiniteVertices = 0;
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
@@ -257,6 +258,7 @@ namespace g3
         /// </summary>
         public virtual void FastCollapsePass(double fMinEdgeLength, int nRounds = 1, bool MeshIsClosedHint = false)
         {
+            NonFiniteVertices = 0;
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
