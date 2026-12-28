@@ -358,18 +358,17 @@ namespace geometry3Sharp.Tests
             string one = said(1, false, out TetMesh3 first); foreach (int threads in new[] { 2, 4, 0 }) { Assert.Equal(one, said(threads, threads == 4, out TetMesh3 tets)); AssertSame(first, tets); }
         }
 
-        // a stop at any moment while the solids of the input and the volumes are found beside the rest: the call ends, and nothing it started goes on reading the input, which is changed right after
+        // a stop at any moment while the solids of the input and the volumes are found beside the rest: the call ends, nothing that it started goes on, and the next run is whole
         [Fact]
-        public void CancelledBesideOtherWork_NothingGoesOnReadingTheInput()
+        public void CancelledBesideOtherWork_NothingGoesOn()
         {
-            DMesh3 input = And(Ball(5, 12), Box(3, 3, 3, 9, 9, 9)), kept = new DMesh3(input, true); int calls = 0, at = int.MaxValue;
-            var t = new MeshEnvelopeTetrahedralization(input) { EdgeLength = 0.15, MaxThreads = 4, CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= at };
-            Assert.True(t.Compute(), t.Error); int all = calls; TetMesh3 whole = t.Result;
-            foreach (int part in new[] { 1, 2, 5, all / 8, all / 3, all * 9 / 10 }) {
-                calls = 0; at = part; Assert.False(t.Compute()); Assert.Equal(TetStatus.Cancelled, t.Status); Assert.Null(t.Result);
-                foreach (int v in input.VertexIndices()) input.SetVertex(v, new Vector3d(double.NaN, 0, 0)); System.Threading.Thread.Sleep(20); foreach (int v in input.VertexIndices()) input.SetVertex(v, kept.GetVertex(v));
+            DMesh3 input = And(Ball(5, 12), Box(3, 3, 3, 9, 9, 9)); int calls = 0, at = int.MaxValue, cut = 0; var beside = new List<ISideWork>();
+            var t = new MeshEnvelopeTetrahedralization(input) { EdgeLength = 0.15, MaxThreads = 4, BesideForTest = beside.Add, CancelF = () => System.Threading.Interlocked.Increment(ref calls) >= at };
+            Assert.True(t.Compute(), t.Error); int all = calls; TetMesh3 whole = t.Result; Assert.True(Environment.ProcessorCount == 1 || beside.Count >= 3, beside.Count.ToString()); Assert.All(beside, w => Assert.True(w.Ended));
+            foreach (int part in new[] { 1, 2, 3, 5, 9, all / 8, all / 3, all * 9 / 10 }) {
+                calls = 0; at = part; beside.Clear(); Assert.False(t.Compute()); Assert.Equal(TetStatus.Cancelled, t.Status); Assert.Null(t.Result); Assert.All(beside, w => Assert.True(w.Ended)); cut += beside.Count;
             }
-            at = int.MaxValue; Assert.True(t.Compute()); AssertSame(whole, t.Result);
+            Assert.True(Environment.ProcessorCount == 1 || cut > 3, cut.ToString()); at = int.MaxValue; Assert.True(t.Compute()); AssertSame(whole, t.Result);
         }
 
         [Fact]
@@ -377,7 +376,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.True(new SideWork<int>(_ => 7).Wait(null, out int seven)); Assert.Equal(7, seven); Assert.True(new SideWork<int>(_ => 7).Wait(() => false, out seven)); Assert.Equal(7, seven);
             var fails = new SideWork<int>(_ => throw new TimeoutException()); Assert.Throws<TimeoutException>(() => fails.Wait(null, out _)); fails.Stop();
-            bool ended = false; var waits = new SideWork<int>(stopped => { while (!stopped()) System.Threading.Thread.Sleep(1); System.Threading.Thread.Sleep(30); ended = true; return 1; });
+            bool ended = false; var waits = new SideWork<int>(stopped => { for (int i = 0; i < 3000 && !stopped(); ++i) System.Threading.Thread.Sleep(1); System.Threading.Thread.Sleep(30); ended = true; return 1; });
             Assert.False(waits.Wait(() => true, out _)); waits.Stop(); Assert.True(ended); waits.Stop();
         }
 
@@ -386,7 +385,9 @@ namespace geometry3Sharp.Tests
         public void FarTriangles_AreThoseOfThePlainDistances(double eps)
         {
             DMesh3 a = Ball(5, 14), b = new DMesh3(a); var random = new Random(5); foreach (int v in b.VertexIndices()) if (random.Next(4) == 0) b.SetVertex(v, b.GetVertex(v) * (1 + 0.06 * random.NextDouble())); int found = 0;
-            foreach ((DMesh3 from, DMesh3 to) in new[] { (a, b), (b, a) }) foreach (bool ofTo in new[] { false, true }) {
+            // (a dent in the middle of some triangles, that no corner and no edge sees)
+            var dents = new DMesh3(a); foreach (int t in a.TriangleIndices()) if (t % 50 == 0) { Assert.Equal(MeshResult.Ok, dents.PokeTriangle(t, out DMesh3.PokeTriangleInfo poke)); dents.SetVertex(poke.new_vid, dents.GetVertex(poke.new_vid) * 0.8); }
+            foreach ((DMesh3 from, DMesh3 to) in new[] { (a, b), (b, a), (a, dents) }) foreach (bool ofTo in new[] { false, true }) {
                 var tree = new DMeshAABBTree3(to, true); var plain = new SortedSet<int>(); var far = new HashSet<int>();
                 foreach (int t in from.TriangleIndices()) {
                     Vector3d p = Vector3d.Zero, q = p, r = p; from.GetTriVertices(t, ref p, ref q, ref r); double most = 0; int at = -1;
@@ -396,7 +397,7 @@ namespace geometry3Sharp.Tests
                 foreach (int threads in new[] { 1, 4 }) { far.Clear(); MeshEnvelopeTetrahedralization.far_triangles(from, tree, eps, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = threads }, far, ofTo); Assert.Equal(plain, new SortedSet<int>(far)); }
                 found += plain.Count;
             }
-            Assert.True(found > 0 || eps == 3.0, found.ToString());
+            Assert.True(found > 0, found.ToString());
         }
 
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it

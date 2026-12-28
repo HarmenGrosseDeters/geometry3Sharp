@@ -29,8 +29,10 @@ namespace gs
             result = run.GetAwaiter().GetResult(); return true;
         }
 
+        public bool Ended { get { return run.IsCompleted; } }
+
         /// <summary> tells the work to stop and waits until it has. Never throws what the work threw </summary>
         public void Stop() { stop.Cancel(); ((IAsyncResult)run).AsyncWaitHandle.WaitOne(); if (run.IsFaulted) { Exception seen = run.Exception; } }
     }
-    internal interface ISideWork { void Stop(); }
+    internal interface ISideWork { void Stop(); bool Ended { get; } }
 }

@@ -142,7 +142,8 @@ namespace gs
         }
         bool solidsTaken;
         // runs beside what follows if there are several threads; stopped at the end of Compute at the latest
-        SideWork<T> Beside<T>(Func<Func<bool>, T> f) { var w = new SideWork<T>(f); beside.Add(w); return w; }
+        SideWork<T> Beside<T>(Func<Func<bool>, T> f) { var w = new SideWork<T>(f); beside.Add(w); BesideForTest?.Invoke(w); return w; }
+        internal Action<ISideWork> BesideForTest;
 
         string NotSupported()
         {
