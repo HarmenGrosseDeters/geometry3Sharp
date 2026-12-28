@@ -133,6 +133,8 @@ namespace geometry3Sharp.Tests
             yield return ("A turned, stored twice", Join(Turned(A), Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
             // (every edge has four triangles, and no triangle has a neighbour by its vertices)
             yield return ("A turned, stored as loose triangles", Loose(Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
+            // (the two boxes of the first input have an edge in common, so that edge has four triangles)
+            yield return ("A and a smaller turned box at its edge, stored as loose triangles", Join(Loose(A), Loose(Turned(Box(4, 4, 0, 6, 6, 4)))), B, new[] { 128.0, 16, 64 }, "UID");
             yield return ("A turned, stored twice as loose triangles", Join(Loose(Turned(A)), Loose(Turned(A))), B, new[] { 120.0, 8, 56 }, "UID");
             yield return ("wall of a hollow", Join(A, hollow), B, new[] { 119.0, 8, 55 }, "");
             yield return ("body in a hollow", Join(A, hollow, inHollow), B, new[] { 119 + body, 8, 55 + body }, "");
@@ -335,6 +337,14 @@ namespace geometry3Sharp.Tests
                 Assert.True(op.Compute() != refused, "overlap " + overlap + ", thickness " + thickness + ": " + op.Error);
                 Assert.Equal(refused ? Status.InsideOutInput : Status.Success, op.Status);
             }
+            // (what lies within the region doesn't make it thinner: the other input is ten plates that overlap each other)
+            const double h = 4e-4;
+            var plates = new DMesh3[10];
+            for (int i = 0; i < plates.Length; ++i)
+                plates[i] = Box(-1, -1, (i - 0.25) * h / 10, 5, 5, (i + 1.25) * h / 10);
+            var within = new ExactMeshBoolean(Join(Box(10, 0, 0, 14, 4, 4), Turned(Box(0, 0, 0, 4, 4, h))), Join(plates), Ops.Intersection);
+            Assert.False(within.Compute());
+            Assert.Equal(Status.InsideOutInput, within.Status);
         }
 
         [Fact]
