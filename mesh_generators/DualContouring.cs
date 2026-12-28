@@ -1108,12 +1108,20 @@ namespace g3
             return new Vector3d(w.x * inv, w.y * inv, w.z * inv);
         }
 
-        // MathUtil.Normal with edges of any length: the unit edge vectors come from unit_normal, so an edge below the absolute
+        // The triangle normal with edges of any length: the unit edge vectors come from unit_normal, so an edge below the absolute
         // threshold of Vector3d.Normalize (2.2e-16, a contour of very small geometry) still has a direction. The cross product of the
         // two unit vectors is normalized as there, so the normal of every other triangle keeps its bits.
         internal static Vector3d triangle_normal(Vector3d v1, Vector3d v2, Vector3d v3)
         {
             Vector3d n = unit_normal(v2 - v1).Cross(unit_normal(v3 - v2));
+            n.Normalize();
+            return n;
+        }
+
+        // The same with the absolute threshold for the edges, as MathUtil.Normal had it before #4412: for ExactHermite = false
+        static Vector3d triangle_normal_before(Vector3d v1, Vector3d v2, Vector3d v3)
+        {
+            Vector3d n = (v2 - v1).Normalized.Cross((v3 - v2).Normalized);
             n.Normalize();
             return n;
         }
@@ -2036,9 +2044,9 @@ namespace g3
             // splits degenerate (or neither) the agreement decides, as before
             bool degA = degenerate(p0, p1, p2) || degenerate(p0, p2, p3) || below_floor(p0, p1, p2) || below_floor(p0, p2, p3),
                 degB = degenerate(p1, p2, p3) || degenerate(p1, p3, p0) || below_floor(p1, p2, p3) || below_floor(p1, p3, p0);
-            // (ExactHermite = false keeps MathUtil.Normal, whose edge vectors below 2.2e-16 are zero: its output from before 2026-11)
-            double splitA = ExactHermite ? triangle_normal(p0, p1, p2).Dot(triangle_normal(p0, p2, p3)) : MathUtil.Normal(p0, p1, p2).Dot(MathUtil.Normal(p0, p2, p3));
-            double splitB = ExactHermite ? triangle_normal(p1, p2, p3).Dot(triangle_normal(p1, p3, p0)) : MathUtil.Normal(p1, p2, p3).Dot(MathUtil.Normal(p1, p3, p0));
+            // (ExactHermite = false keeps its output from before 2026-11: edge vectors below 2.2e-16 are zero)
+            double splitA = ExactHermite ? triangle_normal(p0, p1, p2).Dot(triangle_normal(p0, p2, p3)) : triangle_normal_before(p0, p1, p2).Dot(triangle_normal_before(p0, p2, p3));
+            double splitB = ExactHermite ? triangle_normal(p1, p2, p3).Dot(triangle_normal(p1, p3, p0)) : triangle_normal_before(p1, p2, p3).Dot(triangle_normal_before(p1, p3, p0));
             bool byAgreement = splitA >= splitB;
             bool preferA = (degA != degB) ? degB : byAgreement;
             return new QuadSplit() { Made = true, PreferA = preferA, ByAgreement = byAgreement };

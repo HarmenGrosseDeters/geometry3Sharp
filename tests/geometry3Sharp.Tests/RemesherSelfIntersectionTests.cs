@@ -33,7 +33,7 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < teeth; ++k) {
                 double a0 = 2 * Math.PI * k / teeth, da = 2 * Math.PI / teeth;
                 foreach (var (f, r) in new[] { (0.0, 0.8), (0.2, 1.0), (0.5, 1.0), (0.7, 0.8) })
-                    poly.Add(r * new Vector2d(Math.Cos(a0 + f * da), Math.Sin(a0 + f * da)));
+                    poly.Add(r * new Vector2d(PortableMath.Cos(a0 + f * da), PortableMath.Sin(a0 + f * da)));
             }
             var outline = new List<Vector2d>();
             for (int i = 0; i < poly.Count; ++i)
@@ -438,6 +438,39 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(back.TriangleCount - m0.TriangleCount) <= 0.03 * m0.TriangleCount, $"{s.Name}: {back.TriangleCount} vs {m0.TriangleCount} triangles");
             Assert.True(Invariance.VertexDistance(m0, back) < 0.25 * edge, s.Name);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(back));
+        }
+
+        // with the default settings neither the last digits of the input nor its place and size change the result much. (Gear_SameResultUnderSimilarity takes the
+        // old order without a quality limit; there the last digits alone move the number of triangles between 806 and 856, so its input is the same on every platform)
+        static DMesh3 DefaultRemesh(DMesh3 input, double edge) => Remesh(input, edge, Remesher.DefaultMinTriangleQuality, true, sweeps: true);
+        static readonly Lazy<int> DefaultGearTriangles = new Lazy<int>(() => { DMesh3 gear = Gear(24, 0.2, 3); return DefaultRemesh(gear, MeanEdge(gear)).TriangleCount; });
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void Gear_WithDefaults_TheLastDigitsChangeNothing(int seed)
+        {
+            DMesh3 m = Gear(24, 0.2, 3);
+            double edge = MeanEdge(m);
+            var r = new Random(seed);
+            double Nudged(double x) { int k = x == 0 ? 0 : r.Next(3) - 1; return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + k); }
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                m.SetVertex(v, new Vector3d(Nudged(p.x), Nudged(p.y), p.z));
+            }
+            Assert.Equal(DefaultGearTriangles.Value, DefaultRemesh(m, edge).TriangleCount);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Gear_WithDefaults_SimilarInEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 input = Gear(24, 0.2, 3);
+            DMesh3 result = DefaultRemesh(Invariance.Transformed(input, s), s.ApplyLength(MeanEdge(input)));
+            Assert.True(result.IsClosed() && MeshRepairMetrics.SelfIntersections(result) == 0, name);
+            Assert.InRange(result.TriangleCount / (double)DefaultGearTriangles.Value, s.IsExact ? 1 : 0.98, s.IsExact ? 1 : 1.02);
         }
 
         [Trait("Category", "Slow")]

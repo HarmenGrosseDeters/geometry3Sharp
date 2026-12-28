@@ -20,13 +20,14 @@ namespace gs
         internal const int MaxShells = 1000;
         const int Points = 32, MinPoints = 8, Tries = 2048;
 
-        /// <summary> false if no component of mesh lies in the box of another: Count is then 0 and 0. Cheap (components and boxes) </summary>
+        /// <summary> false if no component of mesh lies in the box of another, and no closed one in a shell cut into open pieces: Count is then 0 and 0. Cheap (components and boxes; a tree only for the pieces) </summary>
         public static bool HasInnerShell(DMesh3 mesh)
         {
-            return mesh.TriangleCount > 0 && inner_shells(mesh, out _, out _).Count > 0;
+            return mesh.TriangleCount > 0 && inner_shells(mesh, out _, out _, out _).Count > 0;
         }
 
-        static List<int> inner_shells(DMesh3 mesh, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes)
+        // (inOne: the first so many lie in the box of one other, the rest in a shell cut into open pieces)
+        static List<int> inner_shells(DMesh3 mesh, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes, out int inOne)
         {
             comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
@@ -36,7 +37,15 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     boxes[i].Contain(mesh.GetTriBounds(t));
             }
-            return inside_another(boxes);
+            List<int> found = inside_another(boxes);
+            // (and those in a shell that is cut into open pieces, none of which has them in its box)
+            List<int> inPieces = MeshPostRepairCleanup.enclosed_by_open_together(mesh, comps.Components.Select(c => c.Indices).ToList(), boxes).Except(found).ToList();
+            larger_first(inPieces, boxes);
+            inOne = found.Count;
+            found.AddRange(inPieces);
+            if (found.Count > MaxShells)
+                found.RemoveRange(MaxShells, found.Count - MaxShells);
+            return found;
         }
 
         internal static void larger_first(List<int> found, AxisAlignedBox3d[] boxes)
@@ -127,7 +136,7 @@ namespace gs
         {
             if (reading.TriangleCount == 0 || result.TriangleCount == 0)
                 return new Shell[0];
-            List<int> inner = inner_shells(reading, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes);
+            List<int> inner = inner_shells(reading, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes, out int inOne);
             var shells = new Shell[inner.Count];
             if (inner.Count == 0)
                 return shells;
@@ -203,6 +212,9 @@ namespace gs
                         look(p);
                 }
                 shells[k].Outward = 2 * hollowOutward > hollow;
+                // (one in several pieces that reaches out of them is a part that crosses them)
+                if (k >= inOne && (outside > 0 || reaches_out(own, tree)))
+                    return;
                 if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
                 else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)
@@ -226,6 +238,20 @@ namespace gs
                     shells[k].Kind = Kinds.None;
             mark_thin(shells, reading, result);
             return shells;
+        }
+
+        // does more than a hundredth of the shell (which runs inward) lie outside the other shells? The points in its box can miss a corner
+        static bool reaches_out(DMeshAABBTree3 shell, DMeshAABBTree3 tree)
+        {
+            DMesh3 m = shell.Mesh;
+            double all = 0, outside = 0;
+            foreach (var (area, p) in MeshPostRepairCleanup.spread_points(m, m.TriangleIndices().ToArray(), true, 1e-4 * MeshRobustRepairLostParts.diagonal(m.CachedBounds))) {
+                all += area;
+                double w = shell.FastWindingNumber(p);
+                if (w < -0.5 && Math.Abs(tree.FastWindingNumber(p) - w) < 0.5)
+                    outside += area;
+            }
+            return outside > 0.01 * all;
         }
 
         // is the result solid all around the shell (which runs inward): just outside it, at up to 2 * Points of its triangles, nine of ten?

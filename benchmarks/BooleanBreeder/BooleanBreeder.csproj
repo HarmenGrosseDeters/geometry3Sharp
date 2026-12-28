@@ -13,6 +13,7 @@
     <ProjectReference Include="$(G3Project)" />
     <Compile Include="..\..\tests\geometry3Sharp.Tests\Harness\BooleanFuzzExact.cs" Link="Harness\BooleanFuzzExact.cs" />
     <Compile Include="..\..\tests\geometry3Sharp.Tests\Harness\BooleanManySolidsCases.cs" Link="Harness\BooleanManySolidsCases.cs" />
+    <Compile Include="..\..\tests\geometry3Sharp.Tests\Harness\PortableMath.cs" Link="Harness\PortableMath.cs" />
     <Compile Include="..\..\tests\geometry3Sharp.Tests\Harness\ThinPartCases.cs" Link="Harness\ThinPartCases.cs" />
   </ItemGroup>
 </Project>

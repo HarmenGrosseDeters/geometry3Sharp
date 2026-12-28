@@ -157,6 +157,8 @@ Here "watertight" verifies closed, oriented 2-manifold topology only (`NotCleanR
 
 ![Site Model: 1:200 Cellular Plinth and Subsurface TetMesh](assets/site-model-plinth-and-tets.png)
 
+Experimental: `MeshMiteredOffset` needs `#pragma warning disable G3EXP005` (see the README).
+
 <!-- snippet: SiteModelShowcaseExample.cs#site_printable_plinth_io -->
 ```csharp
 // Scale 1:200 to compact architectural model (~0.40 x 0.30 x 0.12) anchored near origin.
