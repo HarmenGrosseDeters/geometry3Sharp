@@ -212,21 +212,7 @@ namespace gs
                     double scale = relativeScale ? MeshRepairMetrics.LargestComponentDiagonal(res) : MeshRepairMetrics.TriangleBounds(res).DiagonalLength;
                     // (how far the cleanups may move the surface: a fraction of the largest part)
                     double moveScale = partShare < 1 ? partShare * MeshRepairMetrics.TriangleBounds(res).DiagonalLength : double.NaN;
-                    var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, DisplacementDiagonal = moveScale, InvertedCache = applyCache?.Inverted };
-                    // (above the part's own limit only what NotCleanReason calls degenerate is edited: a needle of a thin plate has a real area)
-                    if (partShareRaised)
-                        cleanup.MaxAspectRatio = double.PositiveInfinity;
-                    cleanup.Apply();
-                    bool seedClean = applyCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && res.IsCompact;
-                    res = new DMesh3(res, true);
-                    if (seedClean)
-                        applyCache.Inverted.SeedEmpty(res);
-                    // the cleanup keeps slivers whose collapse would distort or fold a neighbour: collapsed anyway,
-                    // the self-intersections that can create are found below and resolved by the next round (so
-                    // only when they are checked)
-                    if (CheckSelfIntersections && not_clean_before_orientation(res) == "degenerate triangles"
-                        && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength, moveScale) > 0)
-                        res = new DMesh3(res, true);
+                    res = without_degenerate(res, relativeScale, scale, moveScale);
                 }
                 // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
                 // vertices, which touch: separate them minimally
@@ -350,6 +336,35 @@ namespace gs
                 return res;
             }
             return null;
+        }
+
+        // The result of an exact resolve without its degenerate triangles; moveScale: how far that may move the surface is relative to it (NaN: to the whole mesh). First only what NotCleanReason calls
+        // degenerate: a needle has a real area, and to clean all needles because of one such triangle somewhere flattened walls and plates about as thin as the cleanup may move the surface.
+        // The needles too, where that is not enough, but not above the part's own limit
+        internal DMesh3 without_degenerate(DMesh3 res, bool relativeScale, double scale, double moveScale)
+        {
+            DMesh3 only = without_degenerate(new DMesh3(res), false, relativeScale, scale, moveScale);
+            return partShareRaised || not_clean_before_orientation(only) != "degenerate triangles" ? only : without_degenerate(res, true, relativeScale, scale, moveScale);
+        }
+
+        // needles: the cleanup also removes the long thin ones
+        DMesh3 without_degenerate(DMesh3 res, bool needles, bool relativeScale, double scale, double moveScale)
+        {
+            var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, DisplacementDiagonal = moveScale, InvertedCache = applyCache?.Inverted };
+            if (needles == false)
+                cleanup.MaxAspectRatio = double.PositiveInfinity;
+            cleanup.Apply();
+            bool seedClean = applyCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && res.IsCompact;
+            res = new DMesh3(res, true);
+            if (seedClean)
+                applyCache.Inverted.SeedEmpty(res);
+            // the cleanup keeps slivers whose collapse would distort or fold a neighbour: collapsed anyway,
+            // the self-intersections that can create are found below and resolved by the next round (so
+            // only when they are checked)
+            if (CheckSelfIntersections && not_clean_before_orientation(res) == "degenerate triangles"
+                && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength, moveScale) > 0)
+                res = new DMesh3(res, true);
+            return res;
         }
 
         // the area of the working frame in the caller's units (the frame scales lengths by frameScale)
