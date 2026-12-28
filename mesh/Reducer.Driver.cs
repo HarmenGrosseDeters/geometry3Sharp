@@ -14,12 +14,23 @@ namespace g3
         /// </summary>
         public virtual void DoReduce()
         {
+            CheckStatus = ReducerCheckStatus.NotChecked;
+            CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            if (check_applies())
+                reduce_and_check();
+            else
+                reduce_once(true);
+        }
+
+        // one reduction, as DoReduce before the check; report: the stages go to Progress
+        void reduce_once(bool report)
+        {
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             StageProgressReporter prevProgress = activeProgress;
-            activeProgress = prevProgress ?? CreateProgressReporter();
+            activeProgress = report ? prevProgress ?? CreateProgressReporter() : null;
             try {
             begin_pass();
             start_collapse_log();
@@ -358,6 +369,14 @@ namespace g3
         }
 
         /// <summary> (internal) has a MaxDeviation reference been set (SetDeviationReference)? </summary>
+        // as before the first reduction with MaxDeviation on a mesh without a reference of its own (the check's repeat)
+        void drop_deviation_reference()
+        {
+            deviationTarget = null;
+            deviationBounds = null;
+            reverseCoverage = null;
+        }
+
         internal bool HasDeviationReference => deviationTarget != null;
 
         /// <summary>

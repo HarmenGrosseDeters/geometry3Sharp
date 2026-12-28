@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
         public void AsGoodAsTheWholeAgain_AndTheFirstPassElsewhere(int n, double inner)
         {
             DMesh3 input = Scene(n, inner), first = new DMesh3(input), whole = new DMesh3(input), log = new DMesh3(input);
-            var pass = new Reducer(first);
+            var pass = new Reducer(first) { CheckSelfIntersections = false };
             Settings()(pass);
             pass.ReduceToMaxQuadricError(Tolerance * Tolerance);
             Assert.True(MeshRepairMetrics.SelfIntersections(first) > 0);
