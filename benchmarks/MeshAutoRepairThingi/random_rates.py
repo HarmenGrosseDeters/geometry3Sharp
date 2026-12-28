@@ -25,7 +25,7 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-MODES = ["robust"] + ra.MODES
+MODES = ["robust", "default", "cleanup"]     # (branch run: cleanup off, the default, and on)
 REPAIR_TIMEOUT_S = 60.0     # (branch run: as run_autorepair.py)
 JUDGE_TIMEOUT_S = 120.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep

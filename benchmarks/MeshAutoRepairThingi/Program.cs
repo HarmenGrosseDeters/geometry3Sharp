@@ -138,6 +138,7 @@ static class Program
         double effMinEdge = 0.0;
         bool outIsClosed = false;
 
+        var given = new DMesh3(mesh, true);     // (branch run: for the largest distances)
         var sw = Stopwatch.StartNew();
         try {
             if (modeName == "robust") {
@@ -151,7 +152,9 @@ static class Program
                     outIsClosed = mesh.IsClosed();
             } else {
                 var repair = new MeshAutoRepair(mesh);
-                if (modeName == "default") {
+                if (modeName == "off") {
+                    repair.PostRepairCleanup = false;
+                } else if (modeName == "default") {
                     // Library defaults: ToleranceMode = Relative, PostRepairCleanup = true,
                     // HoleFillMode = Minimal, CutOrientationSeams = true, ErosionIterations = 5, RemoveMode = None.
                 } else if (modeName == "cleanup") {
@@ -186,6 +189,11 @@ static class Program
         if (mesh != null)
             WriteG3ar(outPath, mesh);
 
+        if (mesh != null && mesh.TriangleCount > 0 && given.TriangleCount > 0) {
+            signals.Add(("sig_far_out", FmtDouble(LargestDistance(mesh, given))));
+            signals.Add(("sig_far_in", FmtDouble(LargestDistance(given, mesh))));
+        }
+
         Console.WriteLine(JsonObj(signals.Concat(new (string, string)[] {
             ("mode", JsonStr(modeName)),
             ("apply_ok", applyOk ? "true" : "false"),
@@ -204,6 +212,27 @@ static class Program
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }).ToArray()));
         return exceptionStr == null ? 0 : 1;
+    }
+
+    // the largest distance of the corners, edge midpoints and centres of 'from' to the surface 'to', relative to the diagonal of 'to'
+    static double LargestDistance(DMesh3 from, DMesh3 to)
+    {
+        var tree = new DMeshAABBTree3(to, true);
+        double far = 0;
+        void Ask(Vector3d p) {
+            if (p.IsFinite == false) return;
+            int near = tree.FindNearestTriangle(p);
+            if (near != DMesh3.InvalidID)
+                far = Math.Max(far, MeshQueries.TriangleDistance(to, near, p).DistanceSquared);
+        }
+        foreach (int t in from.TriangleIndices()) {
+            var T = new Triangle3d();
+            from.GetTriVertices(t, ref T.V0, ref T.V1, ref T.V2);
+            Ask(T.V0); Ask(T.V1); Ask(T.V2);
+            Ask((T.V0 + T.V1) / 2); Ask((T.V1 + T.V2) / 2); Ask((T.V2 + T.V0) / 2);
+            Ask((T.V0 + T.V1 + T.V2) / 3);
+        }
+        return Math.Sqrt(far) / to.CachedBounds.DiagonalLength;
     }
 
     static void WriteG3ar(string path, DMesh3 mesh)
