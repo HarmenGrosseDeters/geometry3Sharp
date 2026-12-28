@@ -3,6 +3,7 @@
 //   run <mesh> <id> -> one JSON row per operation (flushed), judged from the meshes
 //   canary          -> a known good case must pass, three planted faults must fail
 // G3_WELD=1 joins coincident edges first (web GLB files keep a vertex per texture seam).
+using System.IO;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -222,7 +223,69 @@ static class Program
             } });
         }
         list.Add(Ops[0]);
+        // reference tools as black boxes (MIT), if their drivers are given: meshoptimizer at our triangle count, PMP at our edge length
+        string mo = Environment.GetEnvironmentVariable("RR_MESHOPT"), pmp = Environment.GetEnvironmentVariable("RR_PMP");
+        if (!string.IsNullOrEmpty(mo))
+            foreach (var name in new[] { "r50", "r25", "r10" }) {
+                string ours = name + "_def";
+                list.Add(new Op { Name = name + "_mo", Limit = m => 0, Apply = (input, s) =>
+                    Reference(mo, input, "simplify", (Kept.TryGetValue(ours, out DMesh3 k) ? k.TriangleCount : input.TriangleCount / 2) / (double)input.TriangleCount, s.Row) });
+            }
+        if (!string.IsNullOrEmpty(pmp))
+            foreach (var (name, mode) in new[] { ("remesh_def_pmp", "remesh"), ("remesh_pmp", "remesh_features") }) {
+                string how = mode;
+                list.Add(new Op { Name = name, VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => Reference(pmp, input, how, s.H, s.Row) });
+            }
+        string only = Environment.GetEnvironmentVariable("RR_ARMS");
+        if (!string.IsNullOrEmpty(only)) list.RemoveAll(o => !System.Text.RegularExpressions.Regex.IsMatch(o.Name, only));
         return list.ToArray();
+    }
+
+    static Outcome Reference(string driver, DMesh3 input, string mode, double value, Dictionary<string, object> row)
+    {
+        string dir = Directory.CreateTempSubdirectory("rrref").FullName;
+        try {
+            string inFile = Path.Combine(dir, "in.obj"), outFile = Path.Combine(dir, "out.obj");
+            var written = StandardMeshWriter.WriteMesh(inFile, new DMesh3(input, true), new WriteOptions { RealPrecisionDigits = 17 });
+            if (written.code != IOCode.Ok) throw new IOException("write: " + written.code);
+            var info = new ProcessStartInfo(driver) { RedirectStandardOutput = true };
+            foreach (string a in new[] { inFile, outFile, mode, value.ToString("R", CultureInfo.InvariantCulture) }) info.ArgumentList.Add(a);
+            using var p = Process.Start(info);
+            var said = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(120_000)) {      // (a tool that does not end: no result, said in the row)
+                p.Kill(); p.WaitForExit();
+                return new Outcome { Mesh = new DMesh3(), Status = "timeout", Flag = "reference timeout 120 s" };
+            }
+            string line = said.Result.Trim();
+            if (p.ExitCode != 0 || !File.Exists(outFile)) return new Outcome { Mesh = new DMesh3(), Status = "failed", Flag = line.Length > 150 ? line.Substring(0, 150) : line };
+            if (row != null) {
+                using var doc = JsonDocument.Parse(line);
+                if (doc.RootElement.TryGetProperty("ms", out var ms)) row["tool_s"] = ms.GetDouble() / 1000;
+            }
+            var builder = new DMesh3Builder();
+            var read = new StandardMeshReader() { MeshBuilder = builder }.Read(outFile, ReadOptions.Defaults);
+            if (read.code != IOCode.Ok) throw new IOException("read: " + read.code);
+            DMesh3 result = builder.Meshes[0];
+            if (mode == "simplify") RestoreDoubles(input, result);
+            return new Outcome { Mesh = result, Status = "ok" };
+        } finally {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    /// <summary>meshoptimizer keeps a subset of the input's vertices but holds them as float; put the double coordinates back,
+    /// as a caller that uses its indices on its own vertices would have them.</summary>
+    static void RestoreDoubles(DMesh3 input, DMesh3 result)
+    {
+        var at = new Dictionary<(float, float, float), Vector3d>();
+        foreach (int v in input.VertexIndices()) {
+            Vector3d p = input.GetVertex(v);
+            at[((float)p.x, (float)p.y, (float)p.z)] = p;
+        }
+        foreach (int v in result.VertexIndices()) {
+            Vector3d p = result.GetVertex(v);
+            if (at.TryGetValue(((float)p.x, (float)p.y, (float)p.z), out Vector3d q)) result.SetVertex(v, q);
+        }
     }
 
     // the wider quality measures (bars on #2229, comment 8147413344): library classes only
@@ -536,6 +599,23 @@ static class Program
             Measures(one, two, 0.1, row);
             double d = one.GetBounds().DiagonalLength, mr = (double)row["max_mr"] * d, rm = (double)row["max_rm"] * d;
             if (!(Math.Abs(mr - 0.01) < 0.001 && Math.Abs(rm - 0.01) < 0.001)) bad.Add($"measured distance of the spheres: {mr} {rm}");
+        }
+        {   // the reference tools give a known result on a sphere (and a spike is refused like any surface too far away)
+            var globe = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 40 }.Generate().MakeDMesh();
+            string mo = Environment.GetEnvironmentVariable("RR_MESHOPT"), pmp = Environment.GetEnvironmentVariable("RR_PMP");
+            var runs = new List<(string Name, string Driver, string Mode, double Value, int Low, int High)>();
+            int n = globe.TriangleCount;
+            if (!string.IsNullOrEmpty(mo)) runs.Add(("meshoptimizer", mo, "simplify", 0.5, n * 48 / 100, n * 52 / 100));
+            if (!string.IsNullOrEmpty(pmp)) { runs.Add(("pmp", pmp, "remesh", 0.1, 1000, 8000)); runs.Add(("pmp features", pmp, "remesh_features", 0.1, 1000, 8000)); }
+            foreach (var r in runs) {
+                var o = Reference(r.Driver, globe, r.Mode, r.Value, null);
+                var f = o.Mesh.TriangleCount < r.Low || o.Mesh.TriangleCount > r.High ? new List<string> { "count " + o.Mesh.TriangleCount }
+                    : Judge(globe, o.Mesh, 0.02, false, new Dictionary<string, object>());
+                if (f.Count > 0) bad.Add(r.Name + " on the sphere: " + o.Status + " " + string.Join(",", f));
+            }
+            var spike = new DMesh3(globe); int at = spike.VertexIndices().First();
+            spike.SetVertex(at, spike.GetVertex(at) * 1.3);
+            if (!Judge(globe, spike, 0.02, false, new Dictionary<string, object>()).Any(x => x.StartsWith("distance"))) bad.Add("spike not rejected");
         }
         // parts with one centre (a ball inside a ball), listed the other way round in the copy
         var sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 9 }.Generate().MakeDMesh();

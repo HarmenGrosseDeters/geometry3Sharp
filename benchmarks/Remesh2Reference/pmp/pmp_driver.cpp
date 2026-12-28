@@ -7,6 +7,7 @@
 //        pmp_driver in.obj out.obj decimate <vertex count>   decimation to that number of vertices (no further constraints)
 // Prints one JSON line: tool, mode, status (ok, failed), ms (the call alone), triangles.
 #include <pmp/algorithms/decimation.h>
+#include <pmp/algorithms/features.h>
 #include <pmp/algorithms/remeshing.h>
 #include <pmp/io/io.h>
 #include <pmp/surface_mesh.h>
@@ -25,8 +26,13 @@ int main(int argc, char** argv) {
         pmp::SurfaceMesh mesh;
         pmp::read(mesh, argv[1]);
         auto t0 = std::chrono::steady_clock::now();
-        if (mode == "remesh")
+        if (mode == "remesh" || mode == "remesh_features") {
+            if (mode == "remesh_features") {      // borders and edges sharper than 30 degrees kept, as our recipes keep them
+                pmp::detect_boundary(mesh);
+                pmp::detect_features(mesh, 30);
+            }
             pmp::uniform_remeshing(mesh, (pmp::Scalar)value);
+        }
         else
             pmp::decimate(mesh, (size_t)value);
         auto t1 = std::chrono::steady_clock::now();
