@@ -853,7 +853,7 @@ namespace g3
         // chains, far clusters by their chord and dipole, used only where its certified interval decides the threshold of
         // the full sum (the same result, bit for bit); its opening angle, and the smallest boundary that gets a tree; for tests
         internal bool AntipodalHierarchical = true;
-        internal double AntipodalTheta = 0.25;
+        internal double AntipodalTheta = 0.35;
         internal int AntipodalTreeMinSegments = 1000;
         /// <summary>
         /// #2409 lever 2: exit the 20-ray retry loop of antipodal_front_winding early where antipodal_min_bound

@@ -147,7 +147,8 @@ The margin ε:
   sets the expected fallback share.
 
 **Accepting a node.** A node is accepted if both:
-- r/d < θ, with θ = 0.25 as the starting value (the probe's error at 0.25 was at most 3.4e-4 on 117959);
+- r/d < θ, with θ = 0.25 as the starting value (the probe's error at 0.25 was at most 3.4e-4 on 117959); since #4548 θ = 0.35 with a limit on
+  the remainder, section 4c);
 - the cone test passes.
 
 Otherwise the traversal descends into the node's children. A leaf is today's term with today's error.
@@ -499,6 +500,60 @@ The total is today's: err + 2.3e-16 · terms · abs, divided by 4π, plus 2.3e-1
 
 `tree_decides` accepts when |w − h| > bound + 2e-6 and fullBound ≤ 0.999e-6. Today's limit is 1e-6, so the full sum
 gives a value with this ray, and section 2 applies.
+
+## 4c. Groups of loops and the limit on the remainder (#4548)
+
+A mesh of loose patches has thousands of closed boundary loops. With one tree per loop every evaluation visits every
+loop, and the remainders of all loops add up, so the error is often larger than the distance to the threshold and the
+full sum runs. Two changes cure both; the value is still used only through `tree_decides`, so the results stay the same
+bit for bit.
+
+**A group node** stands for a set of closed loops L_1 .. L_m. Open chains stay roots of their own.
+
+- *Order:* the loops are halved at the median of their centres along the longest side of the box of the centres. Equal
+  centres are ordered by the loop's id, so the groups do not depend on what a sort does with ties.
+- *Surface:* the union of the loops' own fans, each about its own stored centre c_l. No fan about the common centre c is
+  needed: the flux of a union is the sum of the fluxes, and any surface that spans the loop and misses p serves.
+- *Ball:* centre c = the mean of all points, and r = the largest distance of a point or of a c_l from c. The ball is
+  convex, so it holds every fan (a triangle lies in the convex hull of its corners).
+- *Dipole:* va = Σ va_l, where va_l does not depend on the centre of the fan because the loop is closed.
+- *No chord:* a closed loop has A_0 = A_k, whose term is zero.
+- *Remainder:* with far_l = max |v − c| over the points and the centre of loop l, every point q of the fan of l has
+  |q − c| ≤ far_l, and |f(q) − f(c)| ≤ 2 |q − c| / (d − r)³ as in section 3. So
+
+    |Ω − Ω_1| ≤ 2 Mom / (d − r)³,   Mom = Σ_l AAbs_l · far_l.
+
+  This is never above AAbs · 2r / (d − r)³. A node of a single chain stores Mom = AAbs · r, so its bound is the old one.
+- *Displacement:* Len = Σ Len_l, M1 = max M1_l: the Biot-Savart bound holds for each loop and adds up.
+
+| quantity of a group | computed as | why it is a bound |
+|---|---|---|
+| AAbs, Len, Mom | sum · (1 + (m + 8) · 4.5e-16) | m additions of upper bounds, all positive: within m u of the sum. |
+| Mom, R | also · (1 + 1e-14) | the distances, as R in section 4b |
+| VaErr | (Σ VaErr_l + AAbs · (m + 8) · 2.3e-16) · (1 + (m + 8) · 4.5e-16) | the errors of the parts, plus m additions of values with \|va_l\| ≤ AAbs_l per component |
+
+**The cone test and fullBound** use only the ball and M1, and the number of segments below the node (stored in `Hi`), so
+they hold for a group as they stand. The gate stays the full sum's own bound.
+
+**The limit on the remainder.** A node is taken whole only if also 2 Mom / (d − r)³ < 1e-3 steradian
+(`MaxRemainder`). Without it a group of large loops at r/d just below θ brings an error of 0.01 to 0.1 winding units. With
+it the error depends on the size of the terms and not on θ, so θ may be larger: small groups far away are taken early
+(0.35 instead of 0.25). A rejected node descends into its children, as with the other tests; correctness does not depend on
+the limit or on θ.
+
+**Measured** (union with a turned copy, 4 cores, on top of the loop order of #4537; the same bits everywhere):
+
+| model | loops in the file | boolean | classification |
+|---|---|---|---|
+| 8fc07a8d, 16,072 triangles | 7,693 (2,493 after the weld) | 53.0 to 29.4 s | 43.8 to 21.4 s |
+| 1aa346a0, 6,922 triangles | 3,230 | 9.5 to 5.4 s | 5.5 to 3.3 s |
+
+On 1 and 2 cores 1aa346a0 takes 18.5 instead of 23.5 s and 9.9 instead of 11.8 s. Meshes with fewer than
+`AntipodalTreeMinSegments` boundary segments and closed meshes build no tree and run the same code as before.
+
+**Tried and dropped:** a second pass before the full sum, with a remainder limit of 1e-5 or 1e-6 and θ of 0.2 or 0.35.
+It decides 32,000 of the 55,000 evaluations left on 8fc07a8d, but costs about what the full sum costs: 30.8 to 35.2 s
+against 34.4 s in the same series. Of the rest, 19,000 have a term that no tree can bound (the ray passes a segment).
 
 ## 5. Tests and checks (for the PR)
 
