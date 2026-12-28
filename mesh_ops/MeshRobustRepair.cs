@@ -1238,8 +1238,8 @@ namespace gs
         /// (then, if that fails, the union is returned with ScaleDisparity). An input that is clean as a whole is returned as it is (the needle cleanup of the
         /// repair would move its corners, #1337), unless ConfigureRepair is set: then all parts go through the stages. Clean parts beside a broken one pass through
         /// with ConfigureRepair too. Off: the whole input goes through the stages, as before.
-        /// A very thin clean part that does go through the stages (this option off, or its box meets another's) can lose a little of its volume without a mark, about
-        /// 1 % for a closed plate 1e-4 as thick as it is long.
+        /// Switched off, a very thin clean part beside other parts can lose some of its volume without a mark (in made scenes up to 3 % for a closed plate
+        /// 1e-4 as thick as it is long, 10 % for one 3e-5 as thick).
         /// </summary>
         public bool PassThroughCleanParts = true;
         /// <summary> triangles of the clean parts the last Apply() passed through untouched (PassThroughCleanParts; 0 if none) </summary>
