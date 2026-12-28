@@ -28,7 +28,7 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `remesh` | Isotropic remeshing preserving boundaries, creases, sharp vertices (`--safe`) | `Remesher`, `MeshConstraintUtil` | [Mesh](docs/mesh-commands.md#remesh) |
 | `simplify` | QEM simplification by count, ratio, error, or edge length (`--partitioned`) | `Reducer`, `PartitionedReducer` | [Mesh](docs/mesh-commands.md#simplify) |
 | `offset` | Signed distance offset surface (`sdf_mc` or certified `--method mesh_offset`) | `MeshSignedDistanceGrid`, `MarchingCubes`, `MeshOffset` | [Mesh](docs/mesh-commands.md#offset) |
-| `wrap` | Closed, 2-manifold alpha wrap around any mesh or triangle soup (opt-in `--snap-to-input`, `--pull-pinch-points`, `--max-estimated-triangles`) | `MeshAlphaWrap` | [Mesh](docs/mesh-commands.md#wrap) |
+| `wrap` | Closed, 2-manifold alpha wrap around any mesh or triangle soup (opt-in `--snap-to-input`, `--fit-to-input`, `--pull-pinch-points`, `--max-estimated-triangles`) | `MeshAlphaWrap` | [Mesh](docs/mesh-commands.md#wrap) |
 | `passage_wrap` | Clearance-certified alpha wrap keeping specified test-pin bores/channels open | `PassageWrap`, `PassagePin` | [Mesh](docs/mesh-commands.md#passage_wrap) |
 | `sweep` | Exact translational swept volume (`M ⊕ polyline`) or direct unrounded subtraction (`--subtract`) | `ExactMeshSweptVolume` | [Mesh](docs/mesh-commands.md#sweep) |
 | `partition` | Exact multi-material conformal partition of 2+ closed solids | `ExactMeshPartition` | [Mesh](docs/mesh-commands.md#partition) |

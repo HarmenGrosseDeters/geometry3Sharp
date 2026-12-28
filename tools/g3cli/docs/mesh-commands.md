@@ -167,6 +167,7 @@ g3cli simplify big.ply big_small.ply --max-error 1e-6 --partitioned --threads 4
 ```
 
 - `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; does not preserve boundary shape).
+- **Self-intersection check:** if the reduced mesh has more crossings than the input, the input is reduced again with the guard (`Reducer.CheckSelfIntersections`); `self_intersection_check` says `Clean`, `Repeated`, `CrossingsLeft` or `NotChecked`. Not with `--partitioned`.
 - **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above a `--triangles` target, `warnings` says so (exit code unchanged, 0).
 
 ---
@@ -198,15 +199,17 @@ g3cli wrap scan.obj wrapped.stl                                          # libra
 g3cli wrap assembly.off wrapped.stl --relative-alpha 40 --relative-offset 1000
 g3cli wrap scan.obj wrapped.stl --alpha 0.5 --offset 0.02 --max-steiner-points 500000
 g3cli wrap part.stl snapped.stl --snap-to-input --pull-pinch-points
+g3cli wrap part.stl fitted.stl --relative-alpha 40 --fit-to-input
 g3cli wrap dense.stl budgeted.stl --relative-alpha 100 --max-estimated-triangles 50000 --max-alpha-coarsening 2.0
 ```
 
 - **Opt-in options (library defaults off / `0`):**
   - `--snap-to-input`: moves result vertices onto the nearest input triangles under exact validity checks, returning `snap_report` with vertex movement counts, refused-move counters, angle metrics, and a certified two-sided Hausdorff interval (`hausdorff_lower`, `hausdorff_upper`, `hausdorff_converged`). If `point_limit_reached` occurs, snapping does not run and an explicit warning is emitted.
+  - `--fit-to-input` (with `--fit-tolerance <d>`, default half the used offset): moves the vertices onto the input and refines the surface where it still lies away from it (inner corners, curves). Returns `fit_report` with the mean and largest distances in both directions before and after, the triangle counts and `kept_plain_wrap` (with a warning) if the plain wrap was nearer to the input. The result no longer encloses the input; gaps the wrap closed stay closed. At `point_limit_reached` it does not run (warning).
   - `--pull-pinch-points`: resolves pinch points by pulling projected circumcenters back to separation depth (at most `2 * offset`).
   - `--max-estimated-triangles <n>` & `--max-alpha-coarsening <f>`: raw-size triangle budget coarsening `alpha` and `offset` together (`max_alpha_coarsening` is `0` or `>= 1`, requires `max_estimated_triangles > 0`).
   - `--timeout-ms <ms>`: cooperative cancellation limit wired to `MeshAlphaWrap.CancelF` (`0` = no extra limit; over MCP the server's `--timeout-ms` also applies, shorter wins); expiry returns `cancelled` (exit `5`) without writing `output`.
-- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `snap_report`, counts, and phase timings.
+- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `snap_report` and `fit_report`, counts, and phase timings.
 
 ---
 
@@ -385,7 +388,7 @@ g3cli mitered_offset part.stl part_offset.stl --distance 1.0 --mode outward --mi
 g3cli mitered_offset sheet.obj thick.stl --distance 0.5 --mode double_sided
 ```
 
-- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--outward-octree-drop` (default `false`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
+- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
 - **JSON fields:** `input`, `output`, `mode`, `distance`, `miter_limit`, `offset_status`, `polyhedra_count`, `contacts`, `rounding_clean`, `input_mesh`, `mesh`, `warnings`.
 - **Errors:** returns `empty_mesh` (with `offset_status` and `polyhedra_count`) when an inward offset consumes the entire solid; `cancelled` on cancellation; `operation_failed` for other non-success statuses.
 

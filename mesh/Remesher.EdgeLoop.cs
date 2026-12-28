@@ -408,7 +408,7 @@ namespace g3 {
         /// and the split leaves a zero-length interior edge and two triangles of zero area that no later pass removes. The refused
         /// edge is tried again in the next pass, after flips and collapses. TerrainSafetyLines sets it.
         /// </summary>
-        public bool PreventCoincidentSplits = false;
+        internal bool PreventCoincidentSplits = false;
 
         // (#1921) the midpoint of the edge, in doubles (as DMesh3.SplitEdge), is the position of a vertex that the split would put an edge to:
         // an end of the edge or an opposite vertex. Near a cap (the opposite vertex c within rounding of the midpoint, eg 1e-3 long edges at
