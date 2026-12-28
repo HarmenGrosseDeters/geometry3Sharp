@@ -256,5 +256,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.InvalidInput, openDs.Status);
             Assert.Contains("open sheet contains uncancelled degenerate or sliver triangles", openDs.Error);
         }
+
+        [Fact]
+        public void DegenerateAreaDiagonal_DoesNotRefreshToFinalDiagonal()
+        {
+            // With DegenerateAreaDiagonal explicitly set to the initial diagonal sqrt(3), the borderline sliver
+            // (area 3.000005e-12 > 1e-12 * 3) stays clean even after pBump expands the mesh's own diagonal.
+            var mesh = MakeDiagonalGrowthCube(out int[] sliverV, out int[] fixedV, out int[] bumpV);
+            double initDiag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+            var fixSet = new HashSet<int>(fixedV);
+            foreach (int v in sliverV) fixSet.Add(v);
+
+            var repair = new MeshRoundingRepair(mesh) {
+                FixedVertexF = v => fixSet.Contains(v),
+                FixedHard = true,
+                LockedEdgeF = TriEdgeLock(bumpV, sliverV),
+                RemoveTinyComponents = false,
+                MaxDisplacement = 1e-5,
+                DegenerateAreaDiagonal = initDiag
+            };
+            bool ok = repair.Apply();
+            double finalDiag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+            Assert.True(finalDiag > initDiag, $"expected diagonal growth: init={initDiag:R} final={finalDiag:R}");
+            Assert.True(ok, repair.NotCleanReason);
+            Assert.Equal(0, repair.RemainingDegenerate);
+        }
     }
 }

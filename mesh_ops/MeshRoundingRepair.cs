@@ -1673,7 +1673,7 @@ namespace g3
                 bad = degenerate_triangles();
                 if (MaxPasses <= 0 || bad.Count == 0 || stopped)
                     break;
-                long editsBefore = (long)Collapses + Flips + Moves + Zips + StripZips + VertexRemovals + PositionSearchMoves + JointMoves + JointSampleMoves + ConflictMoves;
+                long editsBefore = (long)Collapses + Flips + Moves + Zips + StripZips + ZeroLengthEdgesMerged + VertexRemovals + PositionSearchMoves + JointMoves + JointSampleMoves + ConflictMoves;
                 repair_passes(ref pairs, ref bad);
                 for (int round = 0; round < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
                     bad = degenerate_triangles();
@@ -1682,18 +1682,27 @@ namespace g3
                 }
                 if (JointSearch && NoJointSearchOnThisThread == false && bad.Count > 0 && stopped == false)
                     joint_stage(ref pairs, ref bad);
-                if (NoCornerRemovalOnThisThread == false && SearchWithoutPasses == false && bad.Count > 0)
+                if (NoCornerRemovalOnThisThread == false && SearchWithoutPasses == false && bad.Count > 0) {
+                    bool cornerStoppedBefore = CornerStageStopped;
                     corner_stage(ref pairs, ref bad);
+                    CornerStageStopped |= cornerStoppedBefore;
+                }
                 if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && stopped == false
                     && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                     joint_sample_stage(ref pairs, ref bad);
-                long editsAfter = (long)Collapses + Flips + Moves + Zips + StripZips + VertexRemovals + PositionSearchMoves + JointMoves + JointSampleMoves + ConflictMoves;
+                long editsAfter = (long)Collapses + Flips + Moves + Zips + StripZips + ZeroLengthEdgesMerged + VertexRemovals + PositionSearchMoves + JointMoves + JointSampleMoves + ConflictMoves;
                 if (editsAfter > editsBefore)
                     anyEdited = true;
                 else
                     break;
             }
-            // Final sync so RemainingDegenerate / IsClean never lag behind the final triangle bounds.
+            if (anyEdited && PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0) {
+                int initialCrossedBefore = InitialCrossedContacts;
+                contact_order_stage(bad.Count == 0);
+                InitialCrossedContacts = initialCrossedBefore;
+            }
+            // Final sync runs after any edits (including contact_order_stage) so RemainingDegenerate / IsClean never
+            // lag behind the final triangle bounds.
             double endDiag = triangle_bounds().DiagonalLength;
             if (endDiag > degenerateAreaSize && endDiag <= FarApart * largestDiagonal) {
                 degenerateAreaSize = endDiag;
@@ -1702,8 +1711,6 @@ namespace g3
                     areaEpsC[c] = eps;
                 bad = degenerate_triangles();
             }
-            if (anyEdited && PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
-                contact_order_stage(bad.Count == 0);
         }
 
 
