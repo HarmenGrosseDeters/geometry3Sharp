@@ -7,8 +7,8 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // #4081: a fine fill with KeepSurroundings = false beside triangles that are far larger than the asked length. The remeshing never settled beside their long
-    // edges (up to 1.7 million triangles where 250,000 are enough), and the fill was then thrown away
+    // #4081: a fine fill with KeepSurroundings = false beside triangles that are far larger than the asked length. The surroundings were remeshed first, for up to
+    // minutes (1.7 million triangles where 250,000 are enough), and that fill was then nearly always thrown away for the one inside the hole
     public class SmoothedHoleFillLargeAroundTests
     {
         // a sphere of n x rings large triangles without its uppermost 'open' rings. inner: a box of its own just below the hole
@@ -40,161 +40,124 @@ namespace geometry3Sharp.Tests
         static SmoothedHoleFill Fill(DMesh3 m, double length, double limit = 1000, bool keep = false)
             => new SmoothedHoleFill(m, Assert.Single(new MeshBoundaryLoops(m))) { TargetEdgeLength = length, KeepSurroundings = keep, LargeAroundTriangles = limit };
 
-        static double Quality(DMesh3 m, int t)
-        {
-            Vector3d a = m.GetTriVertex(t, 0), b = m.GetTriVertex(t, 1), c = m.GetTriVertex(t, 2);
-            return MeshRefinerBase.TriangleQuality(ref a, ref b, ref c);
-        }
-
         static void AssertSameBits(DMesh3 a, DMesh3 b)
         {
             Assert.Equal(a.TriangleIndices().Select(t => (t, a.GetTriangle(t))), b.TriangleIndices().Select(t => (t, b.GetTriangle(t))));
             Assert.Equal(a.VertexIndices().Select(v => (v, a.GetVertex(v))), b.VertexIndices().Select(v => (v, b.GetVertex(v))));
         }
 
+        // the same triangles in the same places, whatever their ids: the hole was filled for a moment before, so free ids are used in another order
+        static void AssertSameSurface(DMesh3 a, DMesh3 b)
+        {
+            Assert.True(a.IsClosed() && b.IsClosed());
+            Assert.Equal(Places(a), Places(b));
+        }
+
+        static List<string> Places(DMesh3 m) => m.TriangleIndices().Select(t => {
+            string[] p = Enumerable.Range(0, 3).Select(j => m.GetTriVertex(t, j)).Select(v => $"{BitConverter.DoubleToInt64Bits(v.x)} {BitConverter.DoubleToInt64Bits(v.y)} {BitConverter.DoubleToInt64Bits(v.z)}").ToArray();
+            int first = Enumerable.Range(0, 3).OrderBy(j => p[j], StringComparer.Ordinal).First();
+            return $"{p[first]} | {p[(first + 1) % 3]} | {p[(first + 2) % 3]}";
+        }).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
         [Theory]
         [InlineData(16, 8, 2, 0.035)]       // (with the limit as it is)
         [InlineData(14, 7, 2, 0.035)]
-        public void AFineFillBesideLargeTriangles_IsMadeWithTheSurroundings(int n, int rings, int open, double length)
+        public void AFineFillBesideLargeTriangles_IsTheOneOfTheDefaultSetting(int n, int rings, int open, double length)
         {
-            DMesh3 m = Sphere(n, rings, open);
-            double around = m.TriangleIndices().Sum(m.GetTriArea);
+            DMesh3 m = Sphere(n, rings, open), inside = new DMesh3(m);
             var f = new SmoothedHoleFill(m, new MeshBoundaryLoops(m)[0]) { TargetEdgeLength = length, KeepSurroundings = false };
-            Assert.True(f.Apply());
+            var fi = new SmoothedHoleFill(inside, new MeshBoundaryLoops(inside)[0]) { TargetEdgeLength = length };
+            Assert.True(f.Apply() && fi.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
-            Assert.True(f.SurroundingsRemeshed);            // (before: thrown away, and a fill that stays inside the hole taken instead)
-            Assert.False(f.ConstrainedFallbackUsed || f.VolumeGuardRetried);
-            Assert.InRange(f.SurroundingsTrialSize, 1, 2000);
+            Assert.True(f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed && !f.VolumeGuardRetried);
+            Assert.False(fi.ConstrainedFallbackUsed);
+            AssertSameSurface(inside, m);
+            // no remeshing of the surroundings was made and thrown away (before: 3 to 6 times as many triangles)
+            Assert.Equal(fi.MostTriangles, f.MostTriangles);
+            Assert.Equal(fi.AttemptCount, f.AttemptCount);
             Assert.InRange(f.FillEdgeLength / length, 0.8, 1.1);
-            Assert.All(f.FillTriangles, t => Assert.True(Quality(m, t) > 1e-3));
-            Assert.InRange(f.FillTriangles.Sum(m.GetTriArea), 1, 4 * Math.PI);
-            Assert.All(f.FillTriangles, t => Assert.InRange(m.GetTriCentroid(t).Length, 0.4, 1.3));
-            Assert.InRange(m.TriangleIndices().Sum(m.GetTriArea), around, 4.4 * Math.PI);
+        }
+
+        static void AssertMadeAsBefore(SmoothedHoleFill f, SmoothedHoleFill old)
+        {
+            Assert.Equal(old.Apply(), f.Apply());
+            Assert.Equal((old.MostTriangles, old.AttemptCount, old.RemeshWork), (f.MostTriangles, f.AttemptCount, f.RemeshWork));
+            Assert.Equal((old.SurroundingsRemeshed, old.ConstrainedFallbackUsed), (f.SurroundingsRemeshed, f.ConstrainedFallbackUsed));
+            AssertSameBits(old.Mesh, f.Mesh);
         }
 
         [Theory]
         [InlineData(0.05, 1e300, false)]    // needs fewer triangles than the limit
         [InlineData(0.1, 100, false)]       // no edge of the surroundings is 8 times as long
-        [InlineData(0.05, 1000, true)]      // the surroundings stay
+        [InlineData(0.05, 1000, true)]      // the default setting
         public void OtherFills_AreMadeAsBefore(double length, double limit, bool keep)
-        {
-            DMesh3 m = Sphere(), old = Sphere();
-            SmoothedHoleFill f = Fill(m, length, limit, keep), fo = Fill(old, length, double.PositiveInfinity, keep);
-            Assert.True(f.Apply() && fo.Apply());
-            Assert.Equal(0, f.SurroundingsTrialSize);
-            AssertSameBits(old, m);
-        }
+            => AssertMadeAsBefore(Fill(Sphere(), length, limit, keep), Fill(Sphere(), length, double.PositiveInfinity, keep));
 
-        // settings that leave out a step which the trial or the fine fill needs. (Without the fallback nothing would follow where the trial declines a fill)
+        // settings that leave out a step, or change it. (Without the fallback the caller wants no fill inside the hole)
         [Theory]
         [InlineData("fallback")]
         [InlineData("remesh before")]
         [InlineData("remesh after")]
         [InlineData("smooth")]
         [InlineData("no passes")]
-        public void WithoutAStepItNeeds_ItIsMadeAsBefore(string without)
+        [InlineData("own remesher settings")]
+        [InlineData("offset")]
+        public void WithOtherSteps_ItIsMadeAsBefore(string with)
         {
-            DMesh3 m = Sphere(12, 4), old = Sphere(12, 4);
-            SmoothedHoleFill f = Fill(m, 0.06), fo = Fill(old, 0.06, double.PositiveInfinity);
+            SmoothedHoleFill f = Fill(Sphere(12, 4), 0.06), fo = Fill(Sphere(12, 4), 0.06, double.PositiveInfinity);
             foreach (SmoothedHoleFill x in new[] { f, fo }) {
-                if (without == "fallback") x.FallBackToConstrained = false;
-                if (without == "remesh before") x.RemeshBeforeSmooth = false;
-                if (without == "remesh after") x.RemeshAfterSmooth = false;
-                if (without == "smooth") x.EnableLaplacianSmooth = false;
-                if (without == "no passes") x.InitialRemeshPasses = 0;
+                if (with == "fallback") x.FallBackToConstrained = false;
+                if (with == "remesh before") x.RemeshBeforeSmooth = false;
+                if (with == "remesh after") x.RemeshAfterSmooth = false;
+                if (with == "smooth") x.EnableLaplacianSmooth = false;
+                if (with == "no passes") x.InitialRemeshPasses = 0;
+                if (with == "own remesher settings") x.ConfigureRemesherF = (r, first) => { };
+                if (with == "offset") { x.OffsetDistance = 0.1; x.OffsetDirection = Vector3d.AxisZ; }
             }
-            Assert.True(fo.Apply() && f.Apply());
-            Assert.Equal(0, f.SurroundingsTrialSize);
-            Assert.True(m.IsClosed());
-            AssertSameBits(old, m);
+            AssertMadeAsBefore(f, fo);
         }
 
-        // the last way of the default setting, where no fill inside the hole is sound
+        // no fill inside the hole is possible: the surroundings are remeshed, as the default setting does then
         [Fact]
-        public void WhereTheFillInsideTheHoleIsDeclined_TheDefaultSettingIsAsBefore()
+        public void WhereNoFillInsideTheHoleIsPossible_TheSurroundingsAreRemeshed()
         {
-            DMesh3 m = Sphere(12, 6, 1), old = Sphere(12, 6, 1);
-            SmoothedHoleFill f = Fill(m, 0.06, keep: true), fo = Fill(old, 0.06, double.PositiveInfinity, keep: true);
-            f.DeclineConstrainedForTests = fo.DeclineConstrainedForTests = true;
-            f.VolumeGuard = fo.VolumeGuard = 0;
-            Assert.True(fo.Apply() && f.Apply());
-            Assert.True(fo.SurroundingsRemeshed);
-            AssertSameBits(old, m);
+            SmoothedHoleFill f = Fill(Sphere(12, 6, 1), 0.06), keep = Fill(Sphere(12, 6, 1), 0.06, keep: true);
+            f.DeclineConstrainedForTests = keep.DeclineConstrainedForTests = true;
+            Assert.True(f.Apply() && keep.Apply());
+            Assert.True(f.SurroundingsRemeshed && !f.ConstrainedFallbackUsed);
+            Assert.True(f.Mesh.IsClosed());
+            AssertSameSurface(keep.Mesh, f.Mesh);
         }
 
+        // and where that is not possible either, because it runs into the box
         [Fact]
-        public void TheTrial_HasALimit()
+        public void WhereNoFillIsPossible_TheMeshIsAsBefore()
         {
-            DMesh3 a = Sphere(), b = Sphere();
-            SmoothedHoleFill f = Fill(a, 0.05), small = Fill(b, 0.05);
-            small.BesideLargeTrial = 100;
-            Assert.True(f.Apply() && small.Apply());
-            Assert.InRange(small.SurroundingsTrialSize, 1, 0.75 * f.SurroundingsTrialSize);
-        }
-
-        [Fact]
-        public void WithOwnRemesherSettings_ItIsMadeAsBefore()
-        {
-            DMesh3 m = Sphere(), old = Sphere();
-            SmoothedHoleFill f = Fill(m, 0.05), fo = Fill(old, 0.05, double.PositiveInfinity);
-            f.ConfigureRemesherF = fo.ConfigureRemesherF = (r, first) => { };
-            Assert.Equal(fo.Apply(), f.Apply());
-            Assert.Equal(0, f.SurroundingsTrialSize);
-            AssertSameBits(old, m);
+            SmoothedHoleFill f = Fill(Sphere(inner: true), 0.05);
+            f.DeclineConstrainedForTests = true;
+            Assert.False(f.Apply());
+            Assert.True(f.FillTriangles.Length == 0 && !f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed);
+            DMesh3 was = Sphere(inner: true);
+            Assert.Equal(was.TriangleIndices().Select(t => was.GetTriangle(t)), f.Mesh.TriangleIndices().Select(t => f.Mesh.GetTriangle(t)));
+            Assert.Equal(was.VertexIndices().Select(v => was.GetVertex(v)), f.Mesh.VertexIndices().Select(v => f.Mesh.GetVertex(v)));
         }
 
         [Fact]
-        public void WhereTheCoarseTrialRunsIntoTheMesh_TheFineOneIsNotMade()
+        public void TheSameInstance_Again()
         {
-            DMesh3 m = Sphere(inner: true), old = Sphere(inner: true);
-            SmoothedHoleFill f = Fill(m, 0.05), fo = Fill(old, 0.05, double.PositiveInfinity);
-            Assert.True(f.Apply() && fo.Apply());
-            Assert.InRange(f.SurroundingsTrialSize, 1, 2000);
-            Assert.True(f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed);
-            Assert.True(f.MostTriangles < 0.5 * fo.MostTriangles, $"{f.MostTriangles} {fo.MostTriangles}");
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
-            // the same fill as before
-            Assert.Equal(fo.FillTriangles.Length, f.FillTriangles.Length);
-        }
-
-        // the smoothing pulled the triangles to needles (here: any that are not nearly regular count as such; only far longer edges give real needles)
-        [Theory]
-        [InlineData(0.999, 0, 0.25)]        // the coarse trial has them too
-        [InlineData(0.8, 0.25, 0.6)]        // only the fine fill has them: it is not remeshed again
-        public void WhereTheSmoothingSquashesTheTriangles_TheFillStaysInsideTheHole(double quality, double least, double most)
-        {
-            DMesh3 m = Sphere(), inside = Sphere();
-            SmoothedHoleFill f = Fill(m, 0.05), fi = Fill(inside, 0.05, double.PositiveInfinity);
-            f.SquashedQuality = quality;
-            Assert.True(f.Apply() && fi.Apply());
-            Assert.True(f.ConstrainedFallbackUsed && !f.SurroundingsRemeshed);
-            Assert.InRange(f.MostTriangles / (double)fi.MostTriangles, least, most);
-            Assert.Equal(fi.FillTriangles.Length, f.FillTriangles.Length);
-        }
-
-        // the remeshing settles, so more passes are not made
-        [Fact]
-        public void MorePasses_ChangeNothing()
-        {
-            DMesh3 a = Sphere(12, 6), b = Sphere(12, 6);
-            SmoothedHoleFill f = Fill(a, 0.06), more = Fill(b, 0.06);
-            f.InitialRemeshPasses = 5;
-            more.InitialRemeshPasses = 20;
-            Assert.True(f.Apply() && more.Apply() && f.SurroundingsRemeshed);
-            AssertSameBits(a, b);
-        }
-
-        [Fact]
-        public void TheSameInstance_Twice()
-        {
-            DMesh3 m = Sphere(), copy = new DMesh3(m);
-            SmoothedHoleFill f = Fill(m, 0.05);
+            DMesh3 m = Sphere(24, 6, 1), start = new DMesh3(m);
+            SmoothedHoleFill f = Fill(m, 0.05), other = Fill(new DMesh3(m), 0.05, double.PositiveInfinity);
             Assert.True(f.Apply());
             var first = new DMesh3(m);
-            m.Copy(copy);
+            m.Copy(start);
             Assert.True(f.Apply());
             AssertSameBits(first, m);
-            Assert.True(f.SurroundingsRemeshed);
+            Assert.True(f.ConstrainedFallbackUsed);
+            // one after it that is not large is made with the surroundings again
+            m.Copy(start);
+            f.LargeAroundTriangles = double.PositiveInfinity;
+            Assert.True(other.Apply() && other.SurroundingsRemeshed);
+            AssertMadeAsBefore(f, Fill(new DMesh3(start), 0.05, double.PositiveInfinity));
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
@@ -207,7 +170,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Sphere(12, 6), b = Invariance.Transformed(a, s);
             SmoothedHoleFill fa = Fill(a, 0.06), fb = Fill(b, 0.06 * s.Scale);
             Assert.True(fa.Apply() && fb.Apply());
-            Assert.True(fa.SurroundingsRemeshed && fb.SurroundingsRemeshed);
+            Assert.True(fa.ConstrainedFallbackUsed && fb.ConstrainedFallbackUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
             if (s.IsExact) {
                 Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), b.TriangleIndices().Select(t => b.GetTriangle(t)));
