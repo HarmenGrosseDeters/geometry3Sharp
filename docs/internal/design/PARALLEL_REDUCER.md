@@ -22,7 +22,7 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 6. The next round cuts elsewhere. With less than a factor of 4 to go, a round does all of it inside the patches, and the last round works only on strips of 3
    steps along the borders. With more to go, a round takes a share (0.75 in the logarithm of the count, at most about a factor of 8), so that the borders
    stay below a third of a patch.
-7. No round goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
+7. No round, and no patch of it, goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
    the rest.
 8. A mesh that has become small, and the last few collapses, go to the common queue.
 
@@ -37,6 +37,11 @@ With `PreventSelfIntersections` each patch checks itself, and the whole result i
 - A constraint target is compared by reference. A wrapper that passed on the vertex id made two vertices on one target strangers; the patch now keeps the ids.
 - Each patch checked only its own sum at a border vertex, so `ReduceToMaxQuadricError` went up to 1.29 times over its limit at the default patch size.
 - A border vertex next to an open border counted as two boundary vertices, and the wrong one could go.
+- A patch did a collapse that the whole mesh refuses, because the triangle or open border in the way was in another patch: a tetrahedron cut by a border, or a
+  vertex where two parts meet. The reduction ended with an error (a web model of 1,840 parts). Now the patch refuses both.
+- The lowest count held for the whole mesh only. A patch inside a dense part of a mixed model has nothing else to give and was taken down to its border. At a tenth, two
+  web models had 1.14 (4 moved copies) and 1.05 times (7 copies; 1.24 unmoved) the mean distance of one core. Now each patch has its own lowest count, and what it can't give is not asked of the others: 0.96 to
+  1.06 times on average of 6 and 7 slightly moved copies.
 
 ## Limits
 

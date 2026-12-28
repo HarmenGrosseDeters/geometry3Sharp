@@ -212,6 +212,8 @@ namespace g3
 			int c = IndexUtil.find_tri_other_vtx(a, b, T0tv);
 			Index3i T1tv = (bIsBoundaryEdge) ? DMesh3.InvalidTriangle : mesh.GetTriangle(t1);
 			int d = (bIsBoundaryEdge) ? DMesh3.InvalidID : IndexUtil.find_tri_other_vtx( a, b, T1tv );
+            if (seamVertices > 0 && collapse_fails_in_whole_mesh(a, b, c, d))
+                return ProcessResult.Ignored_Constrained;
 
 			Vector3d vA = mesh.GetVertex(a);
 			Vector3d vB = mesh.GetVertex(b);
