@@ -1,18 +1,19 @@
 using System; using System.Collections.Generic; using System.Diagnostics; using System.Linq; using g3; using gs;
 static class Real {
   static ExactMeshBoolean Run(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool on, bool count=false){ var x=new ExactMeshBoolean(a,b,op){RefuseInsideOutInputs=on,CountInsideOutCells=count}; x.Compute(); return x; }
+  static readonly bool Verbose=Environment.GetEnvironmentVariable("VERBOSE")!=null;
   static bool Refused(ExactMeshBoolean x)=>x.Status==ExactMeshBoolean.BooleanStatus.InsideOutInput;
   static DMesh3 Box(AxisAlignedBox3d b){ var g=new TrivialBox3Generator{Box=new Box3d(b),NoSharedVertices=false}; g.Generate(); return g.MakeDMesh(); }
   static double Area(DMesh3 m)=>MeshMeasurements.VolumeArea(m,m.TriangleIndices(),m.GetVertex).y;
   // the parts by position, those of negative volume with a negative winding number in front of their first triangles turned
   public static DMesh3 Turned(DMesh3 m, out int turned, out double lost){
-    turned=0; lost=0; var w=new DMesh3(m,false,MeshComponents.None); var one=new ExactMeshBoolean(new List<DMesh3>{m},ExactMeshBoolean.Operations.Union){CountInsideOutCells=true,SkipMeshOutput=true,ReadOneSide=false}; one.Compute(); if(one.InsideOutCells==0) return m;
+    turned=0; lost=0; var w=new DMesh3(m,false,MeshComponents.None); var one=new ExactMeshBoolean(new List<DMesh3>{m},ExactMeshBoolean.Operations.Union){CountInsideOutCells=true,ReadOneSide=false,RefuseInsideOutInputs=false,SafeRounding=false}; if(!one.Compute()||one.InsideOutCells==0) return m;
     var id=new Dictionary<Vector3d,int>(); int W(int v){ var p=m.GetVertex(v); if(!id.TryGetValue(p,out int k)) id[p]=k=id.Count; return k; }
     var E=new Dictionary<(int,int),List<int>>(); foreach(int t in m.TriangleIndices()){ var f=m.GetTriangle(t); for(int j=0;j<3;++j){ int a=W(f[j]),b=W(f[(j+1)%3]); var k=(Math.Min(a,b),Math.Max(a,b)); if(!E.TryGetValue(k,out var l)) E[k]=l=new List<int>(); l.Add(t);} }
     var P=m.TriangleIndices().ToDictionary(t=>t,t=>t); int F(int x){ while(P[x]!=x) x=P[x]=P[P[x]]; return x; } foreach(var l in E.Values) foreach(int t in l) P[F(t)]=F(l[0]);
     var tree=new DMeshAABBTree3(m,true); foreach(var g in m.TriangleIndices().GroupBy(F)){ var L=g.ToList(); var o=m.GetTriCentroid(L[0]); double v=MeshMeasurements.VolumeArea(m,L,q=>m.GetVertex(q)-o).x; if(v>=0) continue;
       int neg=0,all=0; foreach(int t in L.OrderByDescending(t=>m.GetTriArea(t)).Take(9)){ var c=m.GetTriCentroid(t); var n=m.GetTriNormal(t); double e=Math.Sqrt(m.GetTriArea(t))*1e-3; all++; if(tree.WindingNumber(c+n*e)<-0.5) neg++; }
-      if(2*neg>all){ turned++; lost+=v; foreach(int t in L) w.ReverseTriOrientation(t); } }
+      if(Verbose) Console.WriteLine($"PART t{L.Count} V {v:G4} neg {neg}/{all}"); if(2*neg>all){ turned++; lost+=v; foreach(int t in L) w.ReverseTriOrientation(t); } }
     return w; }
   static DMesh3 Plant(DMesh3 m,Random r,bool all){ var w=new DMesh3(m,false,MeshComponents.None); if(all){ w.ReverseOrientation(); return w; }
     var cc=new MeshConnectedComponents(m); cc.FindConnectedT(); if(cc.Count<2) return null; var c=cc[r.Next(cc.Count)]; if(MeshMeasurements.VolumeArea(m,c.Indices,m.GetVertex).x<=0) return null; foreach(int t in c.Indices) w.ReverseTriOrientation(t); return w; }

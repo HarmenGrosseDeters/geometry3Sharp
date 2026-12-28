@@ -72,7 +72,7 @@ namespace g3
     /// solid where it is above 0.5, evaluated at every output piece (it varies within a patch: see Performance of open
     /// inputs below); then the result is generally not closed, also along edges where an open boundary
     /// of an input meets other pieces and the kept pieces run the edge the same way (ConflictEdges). An inside-out mesh (winding
-    /// number -1) has an empty solid. A mesh with inconsistently oriented triangles (flipped faces) that is closed once
+    /// number -1) has an empty solid, so an operation whose result would lack it is refused by default (RefuseInsideOutInputs, Status InsideOutInput). A mesh with inconsistently oriented triangles (flipped faces) that is closed once
     /// they are oriented consistently is refused by default (Orientation = Refuse, Status InconsistentOrientation): which
     /// side is inside is not in the data, and the earlier rule (keep the orientation of the larger part by area) turned eg
     /// a cube tool with three of its six faces flipped into an empty tool, silently (#1210). With Orientation =
@@ -261,7 +261,7 @@ namespace g3
             /// <summary>
             /// a mesh with a component that is closed by itself only after flipping some of its triangles fails with Status
             /// InconsistentOrientation (default). A consistently oriented mesh is used as given (an inside-out one has an empty
-            /// solid); a component that stays open is oriented by AreaMajority (its rim does not close a side either way)
+            /// solid: see RefuseInsideOutInputs); a component that stays open is oriented by AreaMajority (its rim does not close a side either way)
             /// </summary>
             Refuse = 0,
             /// <summary>
@@ -1629,6 +1629,7 @@ namespace g3
             if (insideOutError is null == false) {
                 if (CountInsideOutCells)
                     InsideOutCells = count_inside_out(prepared);
+                StacksPerPiece = null;
                 Result = null;
                 arr.Trees = null;
                 return fail(BooleanStatus.InsideOutInput, insideOutError);
