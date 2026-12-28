@@ -52,11 +52,11 @@ def load_times(path=TIMES):
         return json.load(f)
 
 
-def split(names, times):
-    """the classes of each job: largest first into the job with the least time"""
+def split(names, times, count=None):
+    """the classes of each job: largest first into the job with the least time; `count` jobs, or about TARGET seconds a job"""
     weight = {n: times.get(n, DEFAULT) for n in names}
     total = sum(weight.values())
-    count = max(1, min(MAX_LEGS, -(-int(total) // TARGET), len(names)))
+    count = max(1, min(count or min(MAX_LEGS, -(-int(total) // TARGET)), len(names)))
     bins = [[] for _ in range(count)]
     load = [0] * count
     for name in sorted(names, key=lambda n: (-weight[n], n)):
@@ -79,16 +79,16 @@ def _join(terms, op):
     return "(" + _join(terms[:half], op) + op + _join(terms[half:], op) + ")"
 
 
-def leg_filter(bins, i):
-    """the dotnet test filter of job i (0-based): its classes by name, the last job everything else; without Nightly"""
+def leg_filter(bins, i, tail=ci_scope.NET48_FILTER_TAIL):
+    """the dotnet test filter of job i (0-based): its classes by name, the last job everything else; then `tail` (without Nightly)"""
     if i < len(bins) - 1:
         terms = _join([t for n in bins[i] for t in _term("~", n)], "|")
     else:
         others = [t for b in bins[:-1] for n in b for t in _term("!~", n)]
         if not others:
-            return ci_scope.NET48_FILTER_TAIL
+            return tail
         terms = _join(others, "&")
-    return terms + "&" + ci_scope.NET48_FILTER_TAIL
+    return terms + "&" + tail
 
 
 def legs(bins):

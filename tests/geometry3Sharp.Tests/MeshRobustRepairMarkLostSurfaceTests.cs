@@ -570,6 +570,35 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LooseTriangles_AreSortedWithoutTheFullSum()
+        {
+            // two balls and an open square, every triangle by itself: the full winding number has a term for each of them (#4425, 83 of 177 s of a repair). One ball stays, and one is gone
+            Func<DMesh3, DMesh3> loose = m => {
+                var r = new DMesh3();
+                foreach (int t in m.TriangleIndices())
+                    r.AppendTriangle(r.AppendVertex(m.GetTriVertex(t, 0)), r.AppendVertex(m.GetTriVertex(t, 1)), r.AppendVertex(m.GetTriVertex(t, 2)));
+                return r;
+            };
+            DMesh3 kept = Sphere(1, 14), gone = Sphere(1, 14), input = loose(kept);
+            MeshTransforms.Translate(gone, new Vector3d(4, 0, 0));
+            MeshEditor.Append(input, loose(gone));
+            DMesh3 square = new GriddedRectGenerator() { Width = 3, Height = 3, EdgeVertices = 9 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(square, new Vector3d(-4, 0, 0.3));
+            MeshEditor.Append(input, loose(square));
+            SolidBooleanPipeline.ResultCheck.WindingNumber.FullSumsOfSide = 0;
+            MeshRobustRepairLostArea.Report r1 = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, null, true, 1e-3);
+            long full = SolidBooleanPipeline.ResultCheck.WindingNumber.FullSumsOfSide;
+            o.WriteLine($"triangles {input.TriangleCount} samples {r1.Samples} lost {r1.LostOutsideArea} open {r1.LostOpenArea} moved {r1.MovedArea} full sums {full}");
+            Assert.True(input.TriangleCount >= SolidBooleanPipeline.ResultCheck.WindingNumber.FastTerms);
+            Assert.Equal(9.0, r1.LostOpenArea, 6);
+            Assert.InRange(r1.LostOutsideArea, 9 + 12, 9 + 4 * Math.PI);
+            Assert.Equal(0.0, r1.MovedArea);
+            Assert.True(full < 0.05 * r1.Samples, full + " full sums");
+            MeshRobustRepairLostArea.Report parallel = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, true, null, true, 1e-3);
+            Assert.Equal(new[] { r1.LostOutsideArea, r1.LostOpenArea, r1.MovedArea, r1.LayerArea }, new[] { parallel.LostOutsideArea, parallel.LostOpenArea, parallel.MovedArea, parallel.LayerArea });
+        }
+
+        [Fact]
         public void ALostPartBetweenCornersThatAreKept_IsMeasured()
         {
             // a wedge between two boxes with all its corners at corners of the boxes: the corners are in the result, its triangles are not

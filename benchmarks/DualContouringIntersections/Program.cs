@@ -101,7 +101,7 @@ class Program
     static void RunWinding(string input, int res, Dictionary<string, object> r)
     {
         // mesh:rotbox is the box of ContouringQualityTests.RotatedBox_SharpCornersAndExactVolume at its cell 0.25
-        DMesh3 mesh = input == "mesh:rotbox" ? RotatedBox() : input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMesh(input);
+        DMesh3 mesh = input == "mesh:rotbox" ? RotatedBox() : input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMergedMesh(input);
         if (mesh == null || mesh.TriangleCount == 0) { r["status"] = "load_failed"; return; }
         r["in_tris"] = mesh.TriangleCount;
         double cell = input == "mesh:rotbox" ? 0.25 : mesh.CachedBounds.DiagonalLength / res;

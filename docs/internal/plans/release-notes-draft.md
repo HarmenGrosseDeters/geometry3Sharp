@@ -11,7 +11,9 @@ A maintained fork of [gradientspace/geometry3Sharp](https://github.com/gradients
 against upstream `1.0.324` keeps compiling: the public API is checked against that package when this one is built. The
 exceptions: `Util.ParseInt` returns `int` instead of `float`, the fields `DMeshAABBTree3.box_centers`, `box_extents` and
 `Remesher.vModifiedV` (all `protected`) have other types, and there is no .NET Framework 4.5 build (`netstandard2.0` needs
-4.6.1 or later). Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/UPSTREAM_CHANGES.md)
+4.6.1 or later). One break in behaviour: `StandardMeshReader.ReadMesh` now throws for 3MF, glTF and GLB files and for
+files with several meshes, where it returned the first mesh and dropped the rest; call `ReadMeshes` (one mesh per object)
+or `ReadMergedMesh` (all as one) instead. Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/UPSTREAM_CHANGES.md)
 before you upgrade. Remove a reference to upstream's
 `geometry3Sharp` package first: both contain `geometry3Sharp.dll`.
 
@@ -19,7 +21,7 @@ before you upgrade. Remove a reference to upstream's
 
 - Exact mesh booleans (`ExactMeshBoolean`) and a pipeline for imperfect inputs (`SolidBooleanPipeline`).
 - Mesh repair with a checked result (`MeshRobustRepair`) and alpha wrapping (`MeshAlphaWrap`).
-- Reading and writing PLY, 3MF and glTF/GLB, and `ReadMergedMesh` for files with several parts.
+- Reading and writing PLY, 3MF and glTF/GLB, and `ReadMeshes` / `ReadMergedMesh` for files with several objects.
 - Exact 2D Delaunay, constrained and quality triangulation.
 - Certified offsets, tetrahedral meshing, exact geodesics, UV atlases.
 - Terrain tools: surfaces from scattered points, contours and profiles, slope design, and a LAS point reader.

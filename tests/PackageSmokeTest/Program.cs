@@ -46,7 +46,7 @@ static class Program
             foreach (string ext in new[] { "obj", "stl", "off", "g3mesh", "ply", "3mf", "glb", "gltf" }) {
                 string path = Path.Combine(dir, "sphere." + ext);
                 IOWriteResult w = StandardMeshWriter.WriteMesh(path, mesh, WriteOptions.Defaults);
-                DMesh3 read = w.code == IOCode.Ok ? StandardMeshReader.ReadMesh(path) : null;
+                DMesh3 read = w.code == IOCode.Ok ? StandardMeshReader.ReadMergedMesh(path) : null;
                 check(read != null && read.TriangleCount == mesh.TriangleCount, "write + read ." + ext);
             }
         } finally {
