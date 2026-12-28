@@ -117,7 +117,7 @@ More: [tetrahedral meshing](#3d-tetrahedral-meshing-meshtetrahedralization).
 
     Every step keeps every bound refinement met (angle, maximum angle, area, Delaunay, the snap grid) and is deterministic and scale-free. On inputs that grade over many octaves, 100 rounds give 113 / 209 / 321 triangles on f-11/a at 20 / 30 / 33° (215 / 697 / 1673 without; reference 108 at 20°), 159 on f-11/b and 140 on f-40 at 33.75° (reference 205 and 130).
 
-    The 200k `p/area-130000` case takes 7.4 to 7.7 s at 20 / 30 / 33° with 100 requested rounds (before #1990: 37 / 39 / 71 s); each round visits every vertex in the global path.
+    The 200k `p/area-130000` case takes 7.4 to 7.7 s at 20 / 30 / 33° with 100 requested rounds; each round visits every vertex in the global path.
 
     **Opt-in `CoarseningLocalSmoothing`** (default `false`): after the first round the smoothing runs only near removals and (2,1) moves, and each pass tries only vertices whose neighbourhood changed: on 200k triangles about 30 to 40 % less time (5.4 to 5.8 s instead of 8.1 to 9.0 s in one run) for 0.7 to 0.8 % more triangles; on small meshes 2 % more triangles and no gain; ignored on the snap grid.
 
