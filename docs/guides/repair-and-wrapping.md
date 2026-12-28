@@ -106,7 +106,7 @@ if (robust.Apply()) {
 
 ### Sharp Features on the Wrap (`AlphaWrapSharpFeatures`, `AlphaWrapSharpFeaturesOnSoups`)
 
-When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by default) snaps wrap vertices onto offset planes, creases, and 3+ plane corners before simplification (with one bounded retry round), preserving every wrap guarantee (closed, manifold, self-intersection-free, strictly enclosing; [ALPHA_WRAP_FEATURE_VALIDITY.md](../internal/design/ALPHA_WRAP_FEATURE_VALIDITY.md)).
+Both options are experimental (#4500): the pass was last measured on real models in November 2026, before the corner step was added, and the soup mode has no run on real models. When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by default) snaps wrap vertices onto offset planes, creases, and 3+ plane corners before simplification (with one bounded retry round), preserving every wrap guarantee (closed, manifold, self-intersection-free, strictly enclosing; [ALPHA_WRAP_FEATURE_VALIDITY.md](../internal/design/ALPHA_WRAP_FEATURE_VALIDITY.md)).
 
 - **Soup mode (`AlphaWrapSharpFeaturesOnSoups = true`):** Dihedral edge angles find nothing on unwelded/flipped triangle soups. Enabling soup mode extracts creases from an unoriented varifold (no connectivity needed; [VARIFOLD_CREASE_INPUT.md](../internal/design/VARIFOLD_CREASE_INPUT.md), ~7–21% extra wrap time, raising 100k-triangle CAD soup crease recall from 0.84–0.90 to 0.98–1.00). Example: `MeshRepairExample.RobustRepairKeepingCreases`.
 - **Noisy soups:** On jittered soups, vertices automatically use denoised varifold planes (decided by measured noise vs. curvature, zero cost on clean meshes).
