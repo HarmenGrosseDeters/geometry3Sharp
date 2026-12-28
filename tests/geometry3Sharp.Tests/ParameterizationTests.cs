@@ -804,6 +804,30 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Energy < 100, "energy " + r.Energy);
         }
 
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void StronglyDistortedMap_IsMarked_AtEveryScale(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            // a tube 150 long and 1 in radius flattened onto a disc: flip-free, far from the surface's shape
+            DMesh3 tube = Invariance.Transformed(LongTube(300, 8), sim), cap = Invariance.Transformed(Hemisphere(0.8), sim);
+            foreach (bool toArea in new[] { true, false }) {
+                var bad = new TutteEmbedding(tube) { ScaleToSurfaceArea = toArea }.Compute();
+                Assert.True(bad.Succeeded, bad.Error);
+                Assert.True(bad.StronglyDistorted);
+                Assert.Contains("strongly distorted", bad.Warning);
+                Assert.Null(bad.Error);
+                var good = new TutteEmbedding(cap) { ScaleToSurfaceArea = toArea }.Compute();
+                Assert.True(good.Succeeded, good.Error);
+                Assert.False(good.StronglyDistorted);
+                Assert.Null(good.Warning);
+            }
+            // a map that failed is not marked: its status says more
+            var failed = new TutteEmbedding(Invariance.Transformed(LongTube(2000, 3), sim)).Compute();
+            Assert.False(failed.Succeeded);
+            Assert.False(failed.StronglyDistorted);
+        }
+
         // Guide claim: geodesics-and-uv#parameterisation
         [Fact]
         public void SLIM_Hemisphere_FlipFree_LowEnergy()
