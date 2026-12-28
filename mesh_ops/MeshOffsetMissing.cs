@@ -547,7 +547,7 @@ namespace gs
         internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512, long thinLimit = -1, long mostPatches = MaxCoverPatches, Func<DMeshAABBTree3, CrossingProof> crossing = null)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
-            var resultTree = new DMeshAABBTree3(result, true);
+            var resultTree = flat_nearest(new DMeshAABBTree3(result, true));
             var tids = new List<int>(input.TriangleIndices());
             var eids = new List<int>(input.EdgeIndices());
             var vids = new List<int>(input.VertexIndices());
