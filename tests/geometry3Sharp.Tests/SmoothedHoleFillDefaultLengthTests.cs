@@ -96,6 +96,15 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed());
         }
 
+        [Fact]
+        public void AThrowingApply_LeavesTheFieldAtZero()
+        {
+            DMesh3 m = Cap(false);
+            var f = new SmoothedHoleFill(m, Hole(m)) { ConfigureRemesherF = (r, before) => throw new InvalidOperationException("stop") };
+            Assert.Throws<InvalidOperationException>(() => f.Apply());
+            Assert.Equal(0, f.TargetEdgeLength);
+        }
+
         // (no length to take: every corner of the rim at one place)
         [Fact]
         public void ARimWithoutLength_IsRefused()

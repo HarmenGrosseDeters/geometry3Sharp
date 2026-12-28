@@ -137,7 +137,7 @@ namespace gs
         public bool SmoothingFailed { get; private set; }
 
         /// <summary>
-        /// output: the mean length of the edges inside the fill of the last Apply(), without those of the rim. Well above <see cref="TargetEdgeLength"/>: no fill
+        /// output: the mean length of the edges inside the fill of the last Apply(), without those of the rim. Well above <see cref="TargetEdgeLength"/> (at its default 0: above the mean edge of the rim): no fill
         /// with edges that short passed the checks, and a coarser one was made. NaN after a failed Apply(), and for a fill without such edges (one triangle)
         /// </summary>
         public double FillEdgeLength { get; private set; } = double.NaN;
