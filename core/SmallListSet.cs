@@ -79,14 +79,28 @@ namespace g3
             }
         }
 
-        internal void Reserve(int listCapacity)
+        internal void Reserve(int listCapacity, bool reserveBlocks = true)
         {
             if (listCapacity <= 0)
                 return;
             list_heads.Reserve(listCapacity);
-            long blockNeed = (long)listCapacity * (BLOCKSIZE + 2);
-            if (blockNeed <= DVector<int>.MaxArrayLength)
-                block_store.Reserve((int)blockNeed);
+            if (reserveBlocks) {
+                long blockNeed = (long)listCapacity * (BLOCKSIZE + 2);
+                if (blockNeed <= DVector<int>.MaxArrayLength)
+                    block_store.Reserve((int)blockNeed);
+            }
+        }
+
+        internal void EnsureCapacity(int listCapacity, bool reserveBlocks = true)
+        {
+            if (listCapacity <= 0)
+                return;
+            list_heads.EnsureCapacity(listCapacity);
+            if (reserveBlocks) {
+                long blockNeed = (long)listCapacity * (BLOCKSIZE + 2);
+                if (blockNeed <= DVector<int>.MaxArrayLength)
+                    block_store.EnsureCapacity((int)blockNeed);
+            }
         }
 
 

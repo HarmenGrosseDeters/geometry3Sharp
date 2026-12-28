@@ -256,40 +256,61 @@ namespace g3
         }
 
 
-        internal void ReserveCapacity(int vertexCap, int triangleCap, int edgeCap = -1)
+        internal void ReserveCapacity(int vertexCap, int triangleCap, int edgeCap = -1, bool exact = true)
         {
-            if (vertexCap > 0) {
-                long v3 = (long)vertexCap * 3;
-                if (v3 <= DVector<double>.MaxArrayLength) {
-                    vertices.Reserve((int)v3);
-                    if (normals != null) normals.Reserve((int)v3);
-                    if (colors != null) colors.Reserve((int)v3);
-                }
-                long v2 = (long)vertexCap * 2;
-                if (uv != null && v2 <= DVector<float>.MaxArrayLength)
-                    uv.Reserve((int)v2);
-                vertices_refcount.Reserve(vertexCap);
-                vertex_edges.Reserve(vertexCap);
-            }
-            if (triangleCap > 0) {
-                long t3 = (long)triangleCap * 3;
-                if (t3 <= DVector<int>.MaxArrayLength) {
-                    triangles.Reserve((int)t3);
-                    triangle_edges.Reserve((int)t3);
-                }
-                triangles_refcount.Reserve(triangleCap);
-                if (triangle_groups != null)
-                    triangle_groups.Reserve(triangleCap);
-            }
             if (edgeCap < 0 && triangleCap > 0) {
                 long est = ((long)triangleCap * 3 + 1) / 2 + 16;
                 edgeCap = (int)Math.Min(DVector<int>.MaxArrayLength / 4, est);
             }
+            bool expectEdges = triangleCap > 0 || edgeCap > 0;
+
+            if (vertexCap > 0) {
+                long v3 = (long)vertexCap * 3;
+                if (v3 <= DVector<double>.MaxArrayLength) {
+                    if (exact) {
+                        vertices.Reserve((int)v3);
+                        if (normals != null) normals.Reserve((int)v3);
+                        if (colors != null) colors.Reserve((int)v3);
+                        if (uv != null) uv.Reserve(vertexCap * 2);
+                        vertices_refcount.Reserve(vertexCap);
+                        vertex_edges.Reserve(vertexCap, reserveBlocks: expectEdges);
+                    } else {
+                        vertices.EnsureCapacity((int)v3);
+                        if (normals != null) normals.EnsureCapacity((int)v3);
+                        if (colors != null) colors.EnsureCapacity((int)v3);
+                        if (uv != null) uv.EnsureCapacity(vertexCap * 2);
+                        vertices_refcount.EnsureCapacity(vertexCap);
+                        vertex_edges.EnsureCapacity(vertexCap, reserveBlocks: expectEdges);
+                    }
+                }
+            }
+            if (triangleCap > 0) {
+                long t3 = (long)triangleCap * 3;
+                if (t3 <= DVector<int>.MaxArrayLength) {
+                    if (exact) {
+                        triangles.Reserve((int)t3);
+                        triangle_edges.Reserve((int)t3);
+                        triangles_refcount.Reserve(triangleCap);
+                        if (triangle_groups != null) triangle_groups.Reserve(triangleCap);
+                    } else {
+                        triangles.EnsureCapacity((int)t3);
+                        triangle_edges.EnsureCapacity((int)t3);
+                        triangles_refcount.EnsureCapacity(triangleCap);
+                        if (triangle_groups != null) triangle_groups.EnsureCapacity(triangleCap);
+                    }
+                }
+            }
             if (edgeCap > 0) {
                 long e4 = (long)edgeCap * 4;
-                if (e4 <= DVector<int>.MaxArrayLength)
-                    edges.Reserve((int)e4);
-                edges_refcount.Reserve(edgeCap);
+                if (e4 <= DVector<int>.MaxArrayLength) {
+                    if (exact) {
+                        edges.Reserve((int)e4);
+                        edges_refcount.Reserve(edgeCap);
+                    } else {
+                        edges.EnsureCapacity((int)e4);
+                        edges_refcount.EnsureCapacity(edgeCap);
+                    }
+                }
             }
         }
 

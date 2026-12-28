@@ -702,7 +702,15 @@ namespace g3
                 while (remaining > 0) {
                     int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
                     int byteCount = n * sizeof(double);
-                    Buffer.BlockCopy(block.data, offset * sizeof(double), buffer, 0, byteCount);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (double* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
                     writer.Write(buffer, 0, byteCount);
                     offset += n;
                     remaining -= n;
@@ -735,7 +743,15 @@ namespace g3
                 while (remaining > 0) {
                     int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
                     int byteCount = n * sizeof(float);
-                    Buffer.BlockCopy(block.data, offset * sizeof(float), buffer, 0, byteCount);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (float* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
                     writer.Write(buffer, 0, byteCount);
                     offset += n;
                     remaining -= n;
@@ -768,7 +784,15 @@ namespace g3
                 while (remaining > 0) {
                     int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
                     int byteCount = n * sizeof(int);
-                    Buffer.BlockCopy(block.data, offset * sizeof(int), buffer, 0, byteCount);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (int* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
                     writer.Write(buffer, 0, byteCount);
                     offset += n;
                     remaining -= n;
@@ -801,7 +825,15 @@ namespace g3
                 while (remaining > 0) {
                     int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
                     int byteCount = n * sizeof(short);
-                    Buffer.BlockCopy(block.data, offset * sizeof(short), buffer, 0, byteCount);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (short* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
                     writer.Write(buffer, 0, byteCount);
                     offset += n;
                     remaining -= n;

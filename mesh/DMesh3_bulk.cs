@@ -43,8 +43,7 @@ namespace g3
             short[] vrefs = new short[nv];
             for (int v = 0; v < nv; ++v)
                 vrefs[v] = (short)(1 + corners[v]);
-            mesh.vertices_refcount.AllocateBulk(nv);
-            mesh.vertices_refcount.RawRefCounts.AdoptExact(vrefs);
+            mesh.vertices_refcount.AdoptBulk(vrefs);
             // (triangles: corners and edge ids, one count each)
             mesh.triangles.ResizeLikePushBack(3 * nt);
             mesh.triangles.SetFirst(tris, 3 * nt);

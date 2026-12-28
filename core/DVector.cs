@@ -34,18 +34,132 @@ namespace g3
 #if NET5_0_OR_GREATER
             return Math.Max(1, Unsafe.SizeOf<T>());
 #else
-            if (!typeof(T).IsValueType)
-                return IntPtr.Size;
-            if (typeof(T) == typeof(bool))
-                return 1;
-            if (typeof(T) == typeof(char))
-                return 2;
-            try {
-                return Math.Max(1, Marshal.SizeOf(typeof(T)));
-            } catch {
-                return IntPtr.Size;
-            }
+            return ComputeManagedSize(typeof(T));
 #endif
+        }
+
+        /// <summary>
+        /// Pure managed-size computation used on netstandard2.0 / .NET Framework 4.8 where
+        /// <c>Unsafe.SizeOf&lt;T&gt;()</c> is unavailable. Handles reference types, enums, primitives,
+        /// generic structs, auto/sequential/explicit layouts, and <c>bool</c>-containing structs
+        /// without Reflection.Emit or Marshal.SizeOf failures.
+        /// </summary>
+        internal static int ComputeManagedSize(Type type)
+        {
+            ComputeManagedLayout(type, out int size, out _);
+            return Math.Max(1, size);
+        }
+
+#if NET5_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Runtime path on NET5_0_OR_GREATER uses Unsafe.SizeOf<T>(); ComputeManagedLayout is used on netstandard2.0 and unit tests.")]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Runtime path on NET5_0_OR_GREATER uses Unsafe.SizeOf<T>(); ComputeManagedLayout is used on netstandard2.0 and unit tests.")]
+        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Runtime path on NET5_0_OR_GREATER uses Unsafe.SizeOf<T>(); ComputeManagedLayout is used on netstandard2.0 and unit tests.")]
+#endif
+        static void ComputeManagedLayout(Type type, out int size, out int alignment)
+        {
+            int ptrSize = IntPtr.Size;
+            if (!type.IsValueType) {
+                size = ptrSize;
+                alignment = ptrSize;
+                return;
+            }
+            if (type.IsEnum)
+                type = Enum.GetUnderlyingType(type);
+
+            if (type == typeof(bool) || type == typeof(byte) || type == typeof(sbyte)) {
+                size = 1; alignment = 1; return;
+            }
+            if (type == typeof(char) || type == typeof(short) || type == typeof(ushort)) {
+                size = 2; alignment = 2; return;
+            }
+            if (type == typeof(int) || type == typeof(uint) || type == typeof(float)) {
+                size = 4; alignment = 4; return;
+            }
+            if (type == typeof(long) || type == typeof(ulong) || type == typeof(double)) {
+                size = 8; alignment = Math.Min(8, ptrSize); return;
+            }
+            if (type == typeof(decimal)) {
+                size = 16; alignment = Math.Min(8, ptrSize); return;
+            }
+            if (type == typeof(IntPtr) || type == typeof(UIntPtr)) {
+                size = ptrSize; alignment = ptrSize; return;
+            }
+
+            var layout = type.StructLayoutAttribute;
+            int pack = (layout != null && layout.Pack > 0) ? layout.Pack : 0;
+            var fields = type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+            if (fields.Length == 0) {
+                int explicitSize = (layout != null && layout.Size > 0) ? layout.Size : 1;
+                size = explicitSize;
+                alignment = 1;
+                return;
+            }
+
+            if (layout != null && layout.Value == LayoutKind.Explicit) {
+                int maxEnd = 0;
+                int structAlign = 1;
+                for (int i = 0; i < fields.Length; ++i) {
+                    ComputeManagedLayout(fields[i].FieldType, out int fSize, out int fAlign);
+                    if (pack > 0 && fAlign > pack)
+                        fAlign = pack;
+                    if (fAlign > structAlign)
+                        structAlign = fAlign;
+                    int fOffset = 0;
+                    var offsetAttrs = fields[i].GetCustomAttributes(typeof(FieldOffsetAttribute), false);
+                    if (offsetAttrs != null && offsetAttrs.Length > 0)
+                        fOffset = ((FieldOffsetAttribute)offsetAttrs[0]).Value;
+                    int end = fOffset + fSize;
+                    if (end > maxEnd)
+                        maxEnd = end;
+                }
+                int aligned = AlignUp(Math.Max(maxEnd, layout.Size), structAlign);
+                size = Math.Max(1, aligned);
+                alignment = structAlign;
+                return;
+            }
+
+            int[] fSizes = new int[fields.Length];
+            int[] fAligns = new int[fields.Length];
+            int[] order = new int[fields.Length];
+            int maxAlign = 1;
+            for (int i = 0; i < fields.Length; ++i) {
+                ComputeManagedLayout(fields[i].FieldType, out int fSize, out int fAlign);
+                if (pack > 0 && fAlign > pack)
+                    fAlign = pack;
+                fSizes[i] = fSize;
+                fAligns[i] = fAlign;
+                order[i] = i;
+                if (fAlign > maxAlign)
+                    maxAlign = fAlign;
+            }
+
+            // CLR Auto layout packs larger-alignment fields first.
+            if (layout == null || layout.Value == LayoutKind.Auto) {
+                Array.Sort(order, (a, b) => {
+                    int cmp = fAligns[b].CompareTo(fAligns[a]);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+            }
+
+            int offset = 0;
+            for (int k = 0; k < order.Length; ++k) {
+                int idx = order[k];
+                offset = AlignUp(offset, fAligns[idx]);
+                offset += fSizes[idx];
+            }
+            int total = AlignUp(offset, maxAlign);
+            if (layout != null && layout.Size > total)
+                total = layout.Size;
+            size = Math.Max(1, total);
+            alignment = maxAlign;
+        }
+
+        static int AlignUp(int value, int align)
+        {
+            if (align <= 1)
+                return value;
+            int rem = value % align;
+            return rem == 0 ? value : value + (align - rem);
         }
 
         static bool DetectNetFramework()
@@ -91,6 +205,21 @@ namespace g3
                 typeName, requestedElements, maxElements);
         }
 
+        internal static string FormatByteLimitExceededMessage(string typeName, long requestedBytes, bool twoGbObjectLimit)
+        {
+            int maxBytes = MaxElementsFor(1, twoGbObjectLimit);
+            if (twoGbObjectLimit) {
+                return string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "DVector<{0}>.GetBytes() cannot allocate {1} bytes: exceeds the 2 GB single-array byte limit ({2} bytes). On 64-bit .NET Framework 4.8, enable <gcAllowVeryLargeObjects enabled=\"true\"/> in App.config, or use 64-bit .NET.",
+                    typeName, requestedBytes, maxBytes);
+            }
+            return string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "DVector<{0}>.GetBytes() cannot allocate {1} bytes: exceeds the CLR single-array byte limit ({2} bytes).",
+                typeName, requestedBytes, maxBytes);
+        }
+
         internal static int ValidateExactCapacity(long requestedCapacity, int elementSizeBytes, bool twoGbObjectLimit)
         {
             if (requestedCapacity < 0)
@@ -109,7 +238,7 @@ namespace g3
         internal static int ComputeNextCapacity(int currentCapacity, long minCapacity, int elementSizeBytes, bool twoGbObjectLimit, bool clampGeometricAtTwoGb = false)
         {
             if (minCapacity < 0)
-                throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, minCapacity, elementSizeBytes, twoGbObjectLimit));
+                throw new ArgumentOutOfRangeException(nameof(minCapacity), "DVector capacity cannot be negative.");
             int hardMax = MaxElementsFor(elementSizeBytes, twoGbObjectLimit);
             if (minCapacity > hardMax)
                 throw new OutOfMemoryException(FormatLimitExceededMessage(typeof(T).Name, minCapacity, elementSizeBytes, twoGbObjectLimit));
@@ -270,6 +399,15 @@ namespace g3
         }
 
         /// <summary>
+        /// Ensure backing capacity is at least minCapacity using 1.5x geometric growth so repeated appends stay O(N).
+        /// </summary>
+        internal void EnsureCapacity(int minCapacity)
+        {
+            if (minCapacity > Data.Length)
+                grow(minCapacity);
+        }
+
+        /// <summary>
         /// Adopt an owned exact-length array directly without copying.
         /// </summary>
         internal void AdoptExact(T[] exactArray)
@@ -280,20 +418,6 @@ namespace g3
             } else {
                 Data = exactArray;
                 nCount = exactArray.Length;
-            }
-        }
-
-        /// <summary>
-        /// Release unused tail capacity if Data.Length exceeds nCount.
-        /// </summary>
-        internal void TrimExcess()
-        {
-            if (nCount == 0) {
-                Data = Array.Empty<T>();
-            } else if (Data.Length > nCount) {
-                T[] trimmed = AllocExactForCopy(nCount);
-                Array.Copy(Data, 0, trimmed, 0, nCount);
-                Data = trimmed;
             }
         }
 
@@ -376,12 +500,7 @@ namespace g3
         {
             if (nCount > 0) {
                 nCount--;
-#if NET5_0_OR_GREATER
-                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                    Data[nCount] = default(T);
-#else
                 Data[nCount] = default(T);
-#endif
             }
         }
 
@@ -462,13 +581,15 @@ namespace g3
 
         public void copy(DVector<T> copyIn)
         {
+            if (ReferenceEquals(this, copyIn))
+                return;
             int len = copyIn.nCount;
             if (len == 0) {
                 Data = Array.Empty<T>();
                 nCount = 0;
                 return;
             }
-            if (Data == null || Data.Length < len || (Data.Length > CompatBlockSize && Data.Length > len * 2)) {
+            if (Data == null || Data.Length < len || (Data.Length > CompatBlockSize && (long)Data.Length > (long)len * 2)) {
                 Data = AllocExactForCopy(len);
             } else if (len < nCount) {
                 Array.Clear(Data, len, nCount - len);
@@ -531,7 +652,10 @@ namespace g3
         {
             int n = Marshal.SizeOf<T>();
             long totalBytes = (long)nCount * n;
-            int len = ValidateExactCapacity(totalBytes, 1, HasHardTwoGbLimit);
+            int maxBytes = MaxElementsFor(1, HasHardTwoGbLimit);
+            if (totalBytes > maxBytes)
+                throw new OutOfMemoryException(FormatByteLimitExceededMessage(typeof(T).Name, totalBytes, HasHardTwoGbLimit));
+            int len = (int)totalBytes;
             byte[] buffer = len == 0 ? Array.Empty<byte>() : new byte[len];
             if (nCount > 0)
                 Buffer.BlockCopy(Data, 0, buffer, 0, len);
@@ -638,7 +762,8 @@ namespace g3
         /// <summary>
         /// Yields the live backing storage array as a single <see cref="DBlock"/> with <see cref="DBlock.usedCount"/>
         /// equal to <see cref="Length"/>. Writes through <see cref="DBlock.data"/> modify the vector directly;
-        /// however, a block taken before the vector grows (or is resized/trimmed/copied into a new array)
+        /// however, a block taken before the vector grows or replaces its backing array
+        /// (<c>Add</c>, <c>push_back</c>, <c>insert</c>, <c>insertAt</c>, <c>resize</c>, <c>copy</c>, <c>Initialize</c>)
         /// is no longer the live storage.
         /// </summary>
         public IEnumerable<DBlock> BlockIterator()

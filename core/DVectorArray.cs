@@ -41,7 +41,11 @@ namespace g3
         }
 
         internal void Reserve(int count) {
-            vector.Reserve(3 * count);
+            if (count <= 0)
+                return;
+            long need = (long)count * 3;
+            int cap = DVector<T>.ValidateExactCapacity(need, DVector<T>.ElementSizeBytes, DVector<T>.HasHardTwoGbLimit);
+            vector.Reserve(cap);
         }
 
         public void Set(int i, T a, T b, T c) {

@@ -329,9 +329,9 @@ namespace g3 {
         protected virtual void InitializeVertexBufferForPass()
         {
             if (vBufferV.size < mesh.MaxVertexID)
-                vBufferV.resize(mesh.MaxVertexID);
+                vBufferV.resize(mesh.MaxVertexID + mesh.MaxVertexID / 5);
             if (vModifiedV.Length < mesh.MaxVertexID) {
-                vModifiedV = new bool[mesh.MaxVertexID];
+                vModifiedV = new bool[2 * mesh.MaxVertexID];
             } else {
                 Array.Clear(vModifiedV, 0, vModifiedV.Length);
             }

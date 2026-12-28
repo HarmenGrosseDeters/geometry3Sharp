@@ -274,22 +274,27 @@ namespace g3
                 doubleVertices.Clear();
 
                 DVector<short> tri_attribs = new DVector<short>();
-                Stream baseStream = reader.BaseStream;
-                int safeTris = totalTris;
-                if (baseStream.CanSeek) {
-                    long maxFromStream = Math.Max(0L, (baseStream.Length - baseStream.Position) / 50L);
-                    if (safeTris > maxFromStream)
-                        safeTris = (int)Math.Min(int.MaxValue / 3, maxFromStream);
-                } else if (safeTris > 1000000) {
-                    safeTris = 1000000;
-                }
-                if (safeTris > 0) {
-                    Objects[0].Vertices.Reserve(safeTris * 3);
-                    tri_attribs.Reserve(safeTris);
-                }
-
                 int nRead = 0;
                 try {
+                    Stream baseStream = reader.BaseStream;
+                    long safeTris = totalTris;
+                    if (baseStream.CanSeek) {
+                        long maxFromStream = Math.Max(0L, (baseStream.Length - baseStream.Position) / 50L);
+                        if (safeTris > maxFromStream)
+                            safeTris = maxFromStream;
+                    } else {
+                        const long NonSeekableReserveCap = 4096L;
+                        if (safeTris > NonSeekableReserveCap)
+                            safeTris = NonSeekableReserveCap;
+                    }
+                    long maxTrisForBuffers = DVector<float>.MaxElementsFor(DVector<float>.ElementSizeBytes, DVector<float>.HasHardTwoGbLimit) / 9L;
+                    if (safeTris > maxTrisForBuffers)
+                        safeTris = maxTrisForBuffers;
+                    if (safeTris > 0) {
+                        Objects[0].Vertices.Reserve((int)(safeTris * 3L));
+                        tri_attribs.Reserve((int)safeTris);
+                    }
+
                     for (int i = 0; i < totalTris; ++i) {
                         if (activeLimits != null && (i & 255) == 0 && activeLimits.Cancel.IsCancellationRequested)
                             return activeLimits.CancelRead();
@@ -423,19 +428,25 @@ namespace g3
                 if (reader is StreamReader sr && sr.BaseStream.CanSeek) {
                     long remBytes = Math.Max(0L, sr.BaseStream.Length - sr.BaseStream.Position);
                     long est = remBytes / 240L;
-                    if (activeLimits != null && activeLimits.HasTrianglesLimit && est > activeLimits.EffectiveTrianglesCap)
-                        est = activeLimits.EffectiveTrianglesCap;
-                    if (est > 10000000L)
-                        est = 10000000L;
+                    if (activeLimits != null) {
+                        if (activeLimits.HasTrianglesLimit && est > activeLimits.EffectiveTrianglesCap)
+                            est = activeLimits.EffectiveTrianglesCap;
+                        if (activeLimits.MaxElements > 0 && est > activeLimits.MaxElements)
+                            est = activeLimits.MaxElements;
+                        if (activeLimits.HasVerticesLimit) {
+                            long vCap = RebuildStrategy == Strategy.NoProcessing
+                                ? activeLimits.EffectiveVerticesCap / 3L
+                                : activeLimits.EffectiveVerticesCap;
+                            if (est > vCap)
+                                est = vCap;
+                        }
+                    }
+                    const long MaxAsciiInitialReserveTris = 65536L;
+                    if (est > MaxAsciiInitialReserveTris)
+                        est = MaxAsciiInitialReserveTris;
                     estAsciiTris = (int)est;
                 }
                 Action<STLSolid> addSolid = (STLSolid s) => {
-                    if (Objects.Count == 0 && estAsciiTris > 0) {
-                        s.Vertices.Reserve(estAsciiTris * 3);
-                        var d = new DVectorArray3d();
-                        d.Reserve(estAsciiTris * 3);
-                        doubleVertices[s] = d;
-                    }
                     Objects.Add(s);
                 };
 
@@ -474,6 +485,16 @@ namespace g3
                         if (Objects.Count == 0) {       // handle bad STL: a vertex before any solid / facet
                             addSolid(new STLSolid() { Name = "unknown_solid" });
                             in_solid = true;
+                        }
+                        if (estAsciiTris > 0) {
+                            STLSolid cur = Objects[Objects.Count - 1];
+                            cur.Vertices.Reserve(estAsciiTris * 3);
+                            if (!doubleVertices.TryGetValue(cur, out DVectorArray3d d)) {
+                                d = new DVectorArray3d();
+                                doubleVertices[cur] = d;
+                            }
+                            d.Reserve(estAsciiTris * 3);
+                            estAsciiTris = 0;
                         }
                         append_vertex(x, y, z);
 

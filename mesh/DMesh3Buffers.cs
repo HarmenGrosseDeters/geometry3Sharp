@@ -958,12 +958,11 @@ namespace g3
                 return;
             }
 
-            // Note: DVector block size (2048) is not divisible by 3, so index directly when flipping.
             for (int t = 0; t < nt; ++t) {
                 int si = 3 * t;
-                dst[si] = tris[si];
-                dst[si + 1] = tris[si + 2];
-                dst[si + 2] = tris[si + 1];
+                dst[si] = src[si];
+                dst[si + 1] = src[si + 2];
+                dst[si + 2] = src[si + 1];
             }
         }
 #endif

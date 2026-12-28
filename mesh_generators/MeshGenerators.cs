@@ -90,7 +90,12 @@ namespace g3
             bool bWantGroups = WantGroups && groups != null && groups.Length == nT;
             if (bWantGroups)
                 m.EnableTriangleGroups();
-            m.ReserveCapacity(m.VertexCount + nV, m.TriangleCount + nT);
+            long totalV = (long)m.VertexCount + nV;
+            long totalT = (long)m.TriangleCount + nT;
+            if (totalV <= int.MaxValue && totalT <= int.MaxValue) {
+                bool exact = m.VertexCount == 0 && m.TriangleCount == 0;
+                m.ReserveCapacity((int)totalV, (int)totalT, exact: exact);
+            }
             for (int i = 0; i < nV; ++i) {
 				NewVertexInfo ni = new NewVertexInfo() { v = vertices[i] };
 				if (bWantNormals) {

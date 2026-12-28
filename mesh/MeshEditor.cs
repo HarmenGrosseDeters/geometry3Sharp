@@ -916,7 +916,12 @@ namespace g3
         /// <summary> as AppendMesh(appendMesh, appendGID); mapV maps appendMesh vertex ids to new ids in Mesh </summary>
         public bool AppendMesh(IMesh appendMesh, out int[] mapV, int appendGID = -1)
         {
-            Mesh.ReserveCapacity(Mesh.VertexCount + appendMesh.VertexCount, Mesh.TriangleCount + appendMesh.TriangleCount);
+            long totalV = (long)Mesh.VertexCount + appendMesh.VertexCount;
+            long totalT = (long)Mesh.TriangleCount + appendMesh.TriangleCount;
+            if (totalV <= int.MaxValue && totalT <= int.MaxValue) {
+                bool exact = Mesh.VertexCount == 0 && Mesh.TriangleCount == 0;
+                Mesh.ReserveCapacity((int)totalV, (int)totalT, exact: exact);
+            }
             mapV = new int[appendMesh.MaxVertexID];
             foreach (int vid in appendMesh.VertexIndices() ) {
                 

@@ -123,6 +123,17 @@ namespace g3
             used_count = count;
         }
 
+        /// <summary>
+        /// As AllocateBulk, adopting an owned exact-length ref-count array without allocating a throwaway buffer.
+        /// </summary>
+        internal void AdoptBulk(short[] exactRefCounts)
+        {
+            if (ref_counts.size != 0 || free_indices.size != 0 || used_count != 0)
+                throw new InvalidOperationException("RefCountVector.AdoptBulk: the vector is not empty");
+            ref_counts.AdoptExact(exactRefCounts);
+            used_count = exactRefCounts != null ? exactRefCounts.Length : 0;
+        }
+
         public int increment(int index, short increment = 1) {
             Util.gDevAssert( isValid(index)  );
             // debug check for overflow...
@@ -239,6 +250,11 @@ namespace g3
         internal void Reserve(int minCapacity)
         {
             ref_counts.Reserve(minCapacity);
+        }
+
+        internal void EnsureCapacity(int minCapacity)
+        {
+            ref_counts.EnsureCapacity(minCapacity);
         }
 
         public void trim(int maxIndex)

@@ -299,24 +299,56 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshCopyCompactAndReaders_ProduceExactExpectedTopology()
+        public void MeshCopyCompactAndReaders_ProduceExactExpectedTopologyAndGeometry()
         {
             var gen = new Sphere3Generator_NormalizedCube { EdgeVertices = 16 };
             DMesh3 src = gen.Generate().MakeDMesh();
             DMesh3 copy = new DMesh3(src);
-            DMesh3 compact = new DMesh3(src, bCompact: true);
 
+            // Create a genuinely non-compact manifold source so CompactCopy executes its non-compact path
+            DMesh3 nonCompact = new DMesh3(src);
+            int removed = 0;
+            foreach (int tid in new List<int>(nonCompact.TriangleIndices())) {
+                if (nonCompact.GetTriCentroid(tid).z > 0.5) {
+                    nonCompact.RemoveTriangle(tid, bRemoveIsolatedVertices: true);
+                    removed++;
+                }
+            }
+            Assert.True(removed > 0);
+            Assert.False(nonCompact.IsCompact);
+            Assert.True(nonCompact.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            DMesh3 compact = new DMesh3(nonCompact, bCompact: true);
+
+            Assert.True(copy.IsClosed());
+            Assert.True(copy.CheckValidity(eFailMode: FailMode.ReturnOnly));
             Assert.Equal(src.VertexCount, copy.VertexCount);
             Assert.Equal(src.TriangleCount, copy.TriangleCount);
             Assert.Equal(src.VerticesBuffer.Length, copy.VerticesBuffer.Capacity);
-            Assert.Equal(src.TrianglesBuffer.Length, compact.TrianglesBuffer.Capacity);
+            foreach (int vid in src.VertexIndices()) {
+                Vector3d v = copy.GetVertex(vid);
+                Assert.True(!double.IsNaN(v.x) && !double.IsInfinity(v.x)
+                         && !double.IsNaN(v.y) && !double.IsInfinity(v.y)
+                         && !double.IsNaN(v.z) && !double.IsInfinity(v.z));
+                Assert.Equal(src.GetVertex(vid), v);
+            }
+
+            Assert.True(compact.IsCompact);
+            Assert.True(compact.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.Equal(nonCompact.VertexCount, compact.VertexCount);
+            Assert.Equal(nonCompact.TriangleCount, compact.TriangleCount);
+            Assert.Equal(src.TriangleCount - removed, compact.TriangleCount);
+            Assert.Equal(compact.TrianglesBuffer.Length, compact.TrianglesBuffer.Capacity);
+            Assert.Equal(nonCompact.CachedBounds.Min.x, compact.CachedBounds.Min.x, 12);
+            Assert.Equal(nonCompact.CachedBounds.Max.z, compact.CachedBounds.Max.z, 12);
 
             // Binary STL round-trip through pre-sized STLReader
             using var ms = new MemoryStream();
             var writer = new STLWriter();
             var meshes = new List<WriteMesh> { new WriteMesh(src) };
-            var writeRes = writer.Write(new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true), meshes, WriteOptions.Defaults);
-            Assert.Equal(IOCode.Ok, writeRes.code);
+            using (var bw = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true)) {
+                var writeRes = writer.Write(bw, meshes, WriteOptions.Defaults);
+                Assert.Equal(IOCode.Ok, writeRes.code);
+            }
             ms.Position = 0;
 
             var builder = new DMesh3Builder();
@@ -325,8 +357,213 @@ namespace geometry3Sharp.Tests
             var readRes = reader.Read(br, ReadOptions.Defaults, builder);
             Assert.Equal(IOCode.Ok, readRes.code);
             Assert.Single(builder.Meshes);
-            Assert.Equal(src.TriangleCount, builder.Meshes[0].TriangleCount);
-            Assert.Equal(src.VertexCount, builder.Meshes[0].VertexCount);
+            DMesh3 readMesh = builder.Meshes[0];
+            Assert.True(readMesh.IsClosed());
+            Assert.True(readMesh.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.Equal(src.TriangleCount, readMesh.TriangleCount);
+            Assert.Equal(src.VertexCount, readMesh.VertexCount);
+            Assert.Equal(src.CachedBounds.Volume, readMesh.CachedBounds.Volume, 3);
+        }
+
+        [Fact]
+        public void SelfCopy_WhenOversized_PreservesAllElements()
+        {
+            var v = new DVector<int>();
+            v.Reserve(5000);
+            for (int i = 0; i < 100; ++i)
+                v.Add(i + 1);
+
+            v.copy(v);
+
+            Assert.Equal(100, v.Length);
+            for (int i = 0; i < 100; ++i)
+                Assert.Equal(i + 1, v[i]);
+        }
+
+        [Fact]
+        public void PopBack_ClearsSlot_SoSubsequentResizeOrInsertAtHasNoStaleValue()
+        {
+            var v = new DVector<int>();
+            v.Add(10);
+            v.Add(20);
+            v.pop_back();
+            v.insertAt(99, 3);
+            Assert.Equal(10, v[0]);
+            Assert.Equal(0, v[1]);
+            Assert.Equal(0, v[2]);
+            Assert.Equal(99, v[3]);
+
+            var v2 = new DVector<double>();
+            v2.Add(1.5);
+            v2.Add(2.5);
+            v2.pop_back();
+            v2.resize(5);
+            Assert.Equal(1.5, v2[0]);
+            Assert.Equal(0.0, v2[1]);
+            Assert.Equal(0.0, v2[4]);
+        }
+
+        [Fact]
+        public void MeshEditor_RepeatedAppendMesh_StaysLinearInAllocations()
+        {
+            DMesh3 box = new TrivialBox3Generator().Generate().MakeDMesh();
+            DMesh3 target = new DMesh3();
+            var editor = new MeshEditor(target);
+
+            const int count = 1500;
+#if NET5_0_OR_GREATER
+            long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            for (int i = 0; i < count; ++i)
+                editor.AppendMesh(box);
+#if NET5_0_OR_GREATER
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            // Quadratic exact-reserve reallocation for 1500 boxes allocates > 1 GB; linear 1.5x growth stays < 64 MB.
+            Assert.True(allocated < 64L * 1024L * 1024L, $"Expected linear allocation (< 64 MB), got {allocated:N0} bytes");
+#endif
+
+            Assert.Equal(box.VertexCount * count, target.VertexCount);
+            Assert.Equal(box.TriangleCount * count, target.TriangleCount);
+            Assert.True(target.CheckValidity(eFailMode: FailMode.ReturnOnly));
+        }
+
+        enum SampleByteEnum : byte { A = 1, B = 2 }
+        enum SampleLongEnum : long { X = 1, Y = 2 }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct SeqStructWithBool
+        {
+            public double X;
+            public bool Flag;
+        }
+
+        struct AutoMixedStruct
+        {
+            public byte A;
+            public double B;
+            public byte C;
+        }
+
+        struct EmptyTestStruct { }
+
+        [Fact]
+        public void ComputeManagedSize_MatchesClrUnsafeSizeOf_AcrossEnumsAndStructs()
+        {
+            Assert.Equal(1, DVector<SampleByteEnum>.ElementSizeBytes);
+            Assert.Equal(8, DVector<SampleLongEnum>.ElementSizeBytes);
+            Assert.Equal(24, DVector<Vector3d>.ElementSizeBytes);
+            Assert.Equal(48, DVector<(Vector3d, Vector3d)>.ElementSizeBytes);
+            Assert.Equal(32, DVector<Vector3d?>.ElementSizeBytes);
+            Assert.Equal(16, DVector<KeyValuePair<double, double>>.ElementSizeBytes);
+            Assert.Equal(8, DVector<DateTime>.ElementSizeBytes);
+            Assert.Equal(1, DVector<EmptyTestStruct>.ElementSizeBytes);
+
+#if NET5_0_OR_GREATER
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<bool>(), DVector<bool>.ComputeManagedSize(typeof(bool)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<byte>(), DVector<byte>.ComputeManagedSize(typeof(byte)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<char>(), DVector<char>.ComputeManagedSize(typeof(char)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<int>(), DVector<int>.ComputeManagedSize(typeof(int)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<double>(), DVector<double>.ComputeManagedSize(typeof(double)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<decimal>(), DVector<decimal>.ComputeManagedSize(typeof(decimal)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<string>(), DVector<string>.ComputeManagedSize(typeof(string)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<SampleByteEnum>(), DVector<SampleByteEnum>.ComputeManagedSize(typeof(SampleByteEnum)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<SampleLongEnum>(), DVector<SampleLongEnum>.ComputeManagedSize(typeof(SampleLongEnum)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3d>(), DVector<Vector3d>.ComputeManagedSize(typeof(Vector3d)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3f>(), DVector<Vector3f>.ComputeManagedSize(typeof(Vector3f)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Index3i>(), DVector<Index3i>.ComputeManagedSize(typeof(Index3i)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<DateTime>(), DVector<DateTime>.ComputeManagedSize(typeof(DateTime)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<(Vector3d, Vector3d)>(), DVector<(Vector3d, Vector3d)>.ComputeManagedSize(typeof((Vector3d, Vector3d))));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3d?>(), DVector<Vector3d?>.ComputeManagedSize(typeof(Vector3d?)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<KeyValuePair<double, double>>(), DVector<KeyValuePair<double, double>>.ComputeManagedSize(typeof(KeyValuePair<double, double>)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<SeqStructWithBool>(), DVector<SeqStructWithBool>.ComputeManagedSize(typeof(SeqStructWithBool)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<AutoMixedStruct>(), DVector<AutoMixedStruct>.ComputeManagedSize(typeof(AutoMixedStruct)));
+            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<EmptyTestStruct>(), DVector<EmptyTestStruct>.ComputeManagedSize(typeof(EmptyTestStruct)));
+#endif
+        }
+
+        [Fact]
+        public void DVectorArray3_ReserveOverflow_ThrowsOutOfMemoryInsteadOfWrapping()
+        {
+            var arr = new DVectorArray3f();
+            Assert.Throws<OutOfMemoryException>(() => arr.Reserve(int.MaxValue));
+            Assert.Throws<OutOfMemoryException>(() => arr.Reserve((DVector<float>.MaxArrayLength / 3) + 1));
+        }
+
+        sealed class NonSeekableMemoryStream : Stream
+        {
+            readonly MemoryStream inner;
+            public NonSeekableMemoryStream(byte[] data) { inner = new MemoryStream(data); }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+        }
+
+        [Fact]
+        public void HostileSTLHeaders_DoNotOverAllocate()
+        {
+            // 1. Non-seekable 84-byte binary STL claiming int.MaxValue triangles
+            byte[] binHeader = new byte[84];
+            BitConverter.GetBytes(int.MaxValue).CopyTo(binHeader, 80);
+#if NET5_0_OR_GREATER
+            long beforeBin = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            using (var ns = new NonSeekableMemoryStream(binHeader))
+            using (var br = new BinaryReader(ns)) {
+                var reader = new STLReader();
+                var res = reader.Read(br, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.NotEqual(IOCode.Ok, res.code);
+            }
+#if NET5_0_OR_GREATER
+            long binAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeBin;
+            Assert.True(binAlloc < 2L * 1024L * 1024L, $"Non-seekable hostile binary STL allocated {binAlloc:N0} bytes");
+#endif
+
+            // 2. Seekable ASCII STL with "solid x\nvertex bad\n" + 24 MB trailing padding (fails on line 2;
+            //    upfront reserve on "solid" would allocate ~10.8 MB before reading line 2, deferred reserve allocates 0)
+            byte[] asciiPayload = new byte[24 * 1024 * 1024];
+            byte[] prefix = System.Text.Encoding.ASCII.GetBytes("solid x\nvertex bad\n");
+            Array.Copy(prefix, asciiPayload, prefix.Length);
+
+#if NET5_0_OR_GREATER
+            long beforeAscii = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            using (var ms = new MemoryStream(asciiPayload))
+            using (var sr = new StreamReader(ms)) {
+                var reader = new STLReader();
+                var res = reader.Read(sr, ReadOptions.Defaults, new DMesh3Builder());
+                Assert.NotEqual(IOCode.Ok, res.code);
+            }
+#if NET5_0_OR_GREATER
+            long asciiAlloc = GC.GetAllocatedBytesForCurrentThread() - beforeAscii;
+            Assert.True(asciiAlloc < 2L * 1024L * 1024L, $"Hostile ASCII STL allocated {asciiAlloc:N0} bytes");
+#endif
+        }
+
+        [Fact]
+        public void PointCloudReserveCapacity_DoesNotAllocateEdgeBlockStore()
+        {
+            var mesh = new DMesh3();
+            mesh.ReserveCapacity(10000, 0, 0);
+            Assert.Equal(30000, mesh.VerticesBuffer.Capacity);
+            Assert.Equal(0, mesh.EdgesBuffer.Capacity);
+        }
+
+        [Fact]
+        public void ComputeNextCapacity_NegativeMinCapacity_ThrowsArgumentOutOfRange()
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => DVector<int>.ComputeNextCapacity(0, -1, 4, twoGbObjectLimit: false));
+            Assert.Throws<ArgumentOutOfRangeException>(() => DVector<int>.ComputeNextCapacity(0, -1, 4, twoGbObjectLimit: true));
+            string byteMsg = DVector<double>.FormatByteLimitExceededMessage("Double", 3_000_000_000L, twoGbObjectLimit: true);
+            Assert.Contains("GetBytes()", byteMsg);
+            Assert.Contains("gcAllowVeryLargeObjects", byteMsg);
         }
     }
 }
