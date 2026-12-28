@@ -50,11 +50,18 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 LIGHT = ["b7ae104b195c487bb91d2972f2d62c99", "49ad7548d68945ef9d434482ea06ea00", "26c436491e4b49048d593314c84dd0a8", "a2747d83682a45ae9fb54b8b4ae99f50", "6335b852a0c5433ca5c718f59d6c3e82",
          "15d62f67c705440a9580d40e48288d13", "c55b4c94519443509d7739c1439f7419", "4e591228353042f2a42ca8f350788506", "f4cd4c63624f4642b0e9cbb5f521894e", "aca943b2846e42a7a64a182f1df8b4cb",
          "d4cfe553f7d24427bf9d97c9f20d7acf", "a3b8c8377cfb41ff91eea849789c4274", "79d9a3307f5847f9811b6c631cd29e74", "d23a3ce48b4e4fc9aa33340c3634330d"]
+# (and those it calls right without a mark although the solids or the seen surface differ a little; the last one is known by its cuts)
+UNEVEN = ["43e1f66bd3cd43f584aea788d7151bc5", "1f03128bb10e4bb49d4ca6f0200db935", "5f427163af9f4c3dbb613fbc964e5e33", "6189b6ecd71648a4bb1310e4ad61ab36",
+          "e87e4439d16c4ce2ba91970037ef3a98", "c57f52ed54f942e2a693a8749baa516c", "e3a4a00f399844529d8b3f340f9a069e", "812cc3c359624b3398d314192972e586",
+          "f8dcb90e3cce4d0382102c1d36c2741a", "27d59c5196d44ed08eaa161b35bad112", "fa1f46a1c4bd4c5fbda306ca9cec5557", "86d8ec557cd74f2d99f80f263afb943e",
+          "aca943b2846e42a7a64a182f1df8b4cb"]
 
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
     if source == "web" and first == 1999 and count == len(LIGHT):
         ids = LIGHT
+    if source == "web" and first == 1998 and count == len(UNEVEN):
+        ids = UNEVEN
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
@@ -165,6 +172,9 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         row.update({k: drv.get(k) for k in ("path", "marks", "reason", *SHARES) if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
+    if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
+        d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
+        row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row

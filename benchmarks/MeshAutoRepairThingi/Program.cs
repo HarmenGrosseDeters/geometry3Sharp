@@ -48,6 +48,8 @@ static class Program
                     return RunRepair(args);
                 case "damage":
                     return RunDamage(args);
+                case "differ":
+                    return RunDiffer(args);
                 default:
                     Console.Error.WriteLine("unknown command: " + args[0]);
                     return 2;
@@ -151,6 +153,92 @@ static class Program
             ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
             ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
             ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
+        return 0;
+    }
+
+    /// <summary>Where the solid of the file and the solid of the result differ (run branch): numbers only. Lengths are shares of the file's diagonal, amounts of solid are shares of the common solid.</summary>
+    static int RunDiffer(string[] args)
+    {
+        DMesh3 file = ReadG3ar(args[1], out int rejected), result = ReadG3ar(args[2], out _);
+        AxisAlignedBox3d box = file.GetBounds();
+        double diagonal = box.DiagonalLength;
+        var ofFile = new DMeshAABBTree3(file, true);
+        var ofResult = new DMeshAABBTree3(result, true);
+        ofFile.FastWindingNumber(Vector3d.Zero);
+        ofResult.FastWindingNumber(Vector3d.Zero);
+        // (cells of 1/90 of the longest side: is the middle solid by the winding number of the file, and of the result?)
+        double h = Math.Max(box.Width, Math.Max(box.Height, box.Depth)) / 90;
+        int nx = (int)(box.Width / h) + 1, ny = (int)(box.Height / h) + 1, nz = (int)(box.Depth / h) + 1;
+        var differ = new System.Collections.Concurrent.ConcurrentDictionary<Vector3i, (double w, bool added)>();
+        long common = 0;
+        System.Threading.Tasks.Parallel.For(0, nx, x => {
+            for (int y = 0; y < ny; ++y)
+                for (int z = 0; z < nz; ++z) {
+                    Vector3d p = box.Min + h * new Vector3d(x + 0.503, y + 0.507, z + 0.499);
+                    double w = ofFile.FastWindingNumber(p);
+                    bool a = w > 0.5, b = ofResult.FastWindingNumber(p) > 0.5;
+                    if (a && b)
+                        System.Threading.Interlocked.Increment(ref common);
+                    if (a != b)
+                        differ[new Vector3i(x, y, z)] = (w, b);
+                }
+        });
+        var seen = new HashSet<Vector3i>();
+        var groups = new List<(bool added, int n, double w, int side)>();
+        foreach (Vector3i c in differ.Keys.OrderBy(c => c.x).ThenBy(c => c.y).ThenBy(c => c.z)) {
+            if (!seen.Add(c))
+                continue;
+            bool added = differ[c].added;
+            var stack = new Stack<Vector3i>();
+            stack.Push(c);
+            var ws = new List<double>();
+            Vector3i lo = c, hi = c;
+            while (stack.Count > 0) {
+                Vector3i q = stack.Pop();
+                ws.Add(differ[q].w);
+                lo = new Vector3i(Math.Min(lo.x, q.x), Math.Min(lo.y, q.y), Math.Min(lo.z, q.z));
+                hi = new Vector3i(Math.Max(hi.x, q.x), Math.Max(hi.y, q.y), Math.Max(hi.z, q.z));
+                for (int k = 0; k < 27; ++k) {
+                    var next = new Vector3i(q.x + k % 3 - 1, q.y + k / 3 % 3 - 1, q.z + k / 9 - 1);
+                    if (differ.TryGetValue(next, out var d) && d.added == added && seen.Add(next))
+                        stack.Push(next);
+                }
+            }
+            ws.Sort();
+            groups.Add((added, ws.Count, ws[ws.Count / 2], Math.Max(hi.x - lo.x, Math.Max(hi.y - lo.y, hi.z - lo.z)) + 1));
+        }
+        // (the file's surface that lies outside the result)
+        int[] ids = file.TriangleIndices().ToArray();
+        var sum = new double[ids.Length];
+        double area = 0;
+        for (int i = 0; i < ids.Length; ++i)
+            sum[i] = area += file.GetTriArea(ids[i]);
+        const int N = 100000;
+        var r = new Random(2);
+        var points = new Vector3d[N];
+        for (int i = 0; i < N; ++i) {
+            int j = Array.BinarySearch(sum, r.NextDouble() * area);
+            double u = r.NextDouble(), v = r.NextDouble();
+            if (u + v > 1) {
+                u = 1 - u;
+                v = 1 - v;
+            }
+            points[i] = file.GetTriBaryPoint(ids[Math.Min(j < 0 ? ~j : j, ids.Length - 1)], 1 - u - v, u, v);
+        }
+        var far = new double[N];
+        System.Threading.Tasks.Parallel.For(0, N, i => {
+            ofResult.FindNearestTriangle(points[i], out double d);
+            far[i] = Math.Sqrt(d) / diagonal > 0.0015 && ofResult.FastWindingNumber(points[i]) < 0.5 ? Math.Sqrt(d) / diagonal : 0;
+        });
+        string list(bool added) => string.Join("; ", groups.Where(g => g.added == added).OrderByDescending(g => g.n).Take(4)
+            .Select(g => string.Format(CultureInfo.InvariantCulture, "{0:0.#####} of the solid, side {1:0.###}, file's winding {2:0.00}", (double)g.n / Math.Max(1, common), g.side * h / diagonal, g.w)));
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("df_cells", common.ToString(CultureInfo.InvariantCulture)),
+            ("df_rejected", rejected.ToString(CultureInfo.InvariantCulture)),
+            ("df_outside", FmtDouble(far.Count(d => d > 0) / (double)N)),
+            ("df_outside_far", FmtDouble(far.Max())),
+            ("df_added", JsonStr(list(true))),
+            ("df_lost", JsonStr(list(false))) }));
         return 0;
     }
 
