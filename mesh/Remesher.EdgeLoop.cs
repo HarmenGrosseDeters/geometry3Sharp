@@ -199,7 +199,7 @@ namespace g3 {
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
                     goto abort_collapse;
 
-                if (KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
+                if (FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
                     goto abort_collapse;
 
                 if (PreventSelfIntersections && collapse_creates_intersection(a, b, iKeep, vNewPos)) {
