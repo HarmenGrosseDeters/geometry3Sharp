@@ -208,9 +208,13 @@ static class Program
                     return new Outcome { Mesh = Reduced(input, n, how == "tgt", how == "on") };
                 } });
             }
-        foreach (string arm in new[] { "def", "guide" }) {
-            string how = arm;
-            list.Add(new Op { Name = "remesh_" + arm, VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => {
+        foreach (string end in new[] { "", "new", "eq" })
+        foreach (string arm in new[] { "def", "guide", "guarded" }) {
+            string how = arm; string which = end;
+            list.Add(new Op { Name = "remesh_" + arm + end, VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => {
+                Remesher.FixedEnd = which == "";
+                if (which == "eq") s.H *= 0.945;
+                if (how == "guarded") return Ops[0].Apply(input, s);
                 var m = new DMesh3(input);
                 var r = new Remesher(m);
                 r.SetTargetEdgeLength(s.H);
@@ -333,6 +337,9 @@ static class Program
 
     static readonly Dictionary<string, DMesh3> Kept = new Dictionary<string, DMesh3>();
 
+    static int inputCrossings = -1;
+    static int InputCrossings(DMesh3 input) { if (inputCrossings < 0) inputCrossings = MeshRepairMetrics.SelfIntersections(input); return inputCrossings; }
+
     static void RunDefault(DMesh3 input, string id, Op op)
     {
         var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op.Name, ["tris_in"] = input.TriangleCount };
@@ -364,6 +371,7 @@ static class Program
                 }
             }
             sw.Restart();
+            row["crossings"] = MeshRepairMetrics.SelfIntersections(a.Mesh); row["crossings_input"] = InputCrossings(input);
             var faults = Judge(input, a.Mesh, op.Limit(input), op.VolumeRule, row);
             if (SideChanged(input, a.Mesh)) faults.Add("side");
             row["faults"] = faults;

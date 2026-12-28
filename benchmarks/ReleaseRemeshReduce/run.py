@@ -55,12 +55,24 @@ def main():
     a.add_argument("--min-tris", type=int, default=0); a.add_argument("--max-tris", type=int, default=150000)
     a.add_argument("--kinds", default="closed", help="closed, or closed,open: the quota per source and shard is for each")
     a.add_argument("--screen-minutes", type=int, default=120)
+    a.add_argument("--minutes", type=float, default=1e9, help="--ids: no new model after this time, each model gets at most what is left")
+    a.add_argument("--write-fresh", type=int, help="write that many unused models per source to ids_end.txt, after ids_place.txt")
     a.add_argument("--ids", help="placement comparison (#4153): a file of 'source id' lines, shard I takes every S-th")
     args = a.parse_args()
     d = os.path.realpath(args.out)
     if not tm.outside_repository(d):
         sys.exit("--out must be outside the repository")
     os.makedirs(os.path.join(d, "meshes"), exist_ok=True)
+    if args.write_fresh:
+        known = open(os.path.join(HERE, "ids_place.txt")).read()
+        seen = set(known.split())
+        with open(os.path.join(HERE, "ids_end.txt"), "w") as f:
+            f.write(known if known.endswith("\n") else known + "\n")
+            for source, pool, _ in sources(d, args.min_tris, args.max_tris):
+                for k in [k for k in pool if k not in seen][:args.write_fresh]:
+                    f.write(f"{source} {k}\n")
+        return
+    end = time.time() + args.minutes * 60
     out = open(os.path.join(d, f"rows-{args.shard}.jsonl"), "w")
     def emit(row):
         out.write(json.dumps(row) + "\n"); out.flush()
@@ -75,12 +87,17 @@ def main():
         wanted = [l.split() for l in open(args.ids) if l.strip()]
         table = {source: where for source, _, where in sources_all(d)}
         for source, k in wanted[args.shard::args.shards]:
+            if time.time() > end:
+                emit({"id": k, "source": source, "not_run": "time"}); continue
             url, ext, weld = table[source](k)
             path = os.path.join(d, "meshes", "model" + ext)
             env = dict(os.environ, G3_WELD="1" if weld else "0")
-            ss.download(url, path, 200_000_000)
             try:
-                p = subprocess.run(dll + ["defaults", path, k], capture_output=True, text=True, timeout=args.timeout, env=env)
+                ss.download(url, path, 200_000_000)
+            except Exception as e:
+                emit({"id": k, "source": source, "not_run": type(e).__name__}); continue
+            try:
+                p = subprocess.run(dll + ["defaults", path, k], capture_output=True, text=True, timeout=max(60, min(args.timeout, end + 90 - time.time())), env=env)
                 text, code = p.stdout, p.returncode
             except subprocess.TimeoutExpired as e:
                 text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"

@@ -137,6 +137,17 @@ namespace g3 {
                 } else if (KeepNarrowGaps) {
                     // either end may go. Where both collapses are allowed, the end stays whose edges come out shorter. (With one fixed end to stay, a short edge
                     // would be left wherever that collapse is refused, although the other one is allowed)
+                    if (FixedEnd) {     // RUN BRANCH ONLY: as before
+                        vNewPos = vB;
+                        nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
+                        if (nearTested == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                            goto abort_collapse;
+                        if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
+                            iKeep = a; iCollapse = b;
+                            vNewPos = vA; nearTested = false;
+                        }
+                        goto end_chosen;
+                    }
                     bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
                     if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
@@ -154,6 +165,7 @@ namespace g3 {
                     nearTested = keepA ? bCanGo : aCanGo;
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
+                end_chosen:
 
                 if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
@@ -393,6 +405,7 @@ namespace g3 {
         const int GradeDepth = 32;
 
         // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
+        public static bool FixedEnd;
         double longest_edge_after(int v, int other, ref Vector3d p)
         {
             double longest = 0;

@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: release gate of Remesher and Reducer (#2229; this run: against PMP and meshoptimizer), dispatched with ref=claude/release-rr-run.
+# RUN BRANCH ONLY, not for merge: Remesher, a short edge goes at the better end, old and new in one binary (#2229), dispatched with ref=claude/remesher-better-end-run.
 # Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
@@ -44,8 +44,8 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: '137'
-          G_SHARDS: '5'
+          G_MODELS: '218'
+          G_SHARDS: '12'
           G_SEC_PER_CASE: '60'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
@@ -56,8 +56,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
-        part: [0, 1, 2, 3, 4]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,21 +66,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build the reference drivers (meshoptimizer v1.3 and pmp-library 3.0.0, both MIT, black box)
-        run: |
-          git clone -q --depth 1 --branch v1.3 https://github.com/zeux/meshoptimizer "$RUNNER_TEMP/meshoptimizer"
-          git clone -q --depth 1 --branch 3.0.0 --recurse-submodules https://github.com/pmp-library/pmp-library "$RUNNER_TEMP/pmp"
-          cmake -S benchmarks/Remesh2Reference -B "$RUNNER_TEMP/drivers" -DMESHOPT_DIR="$RUNNER_TEMP/meshoptimizer" -DPMP_DIR="$RUNNER_TEMP/pmp" -DPMP_SCALAR_TYPE=64
-          cmake --build "$RUNNER_TEMP/drivers" --target meshopt_driver pmp_driver -j 4
-      - name: Canary, then ours and the reference tools on every fifth model of ids_place.txt (#2229)
+      - name: Canary, then old and new rule on the 137 known and 80 unseen models (#2229)
         env:
           PART: ${{ matrix.part }}
-          RR_ARMS: '^(r(50|25|10)_(def|mo)|remesh(_def|_guide|_def_pmp|_pmp)?)$'
+          RR_ARMS: '^remesh_(def|guide|guarded)(new|eq)?$'
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
-          export RR_MESHOPT="$RUNNER_TEMP/drivers/meshopt_driver" RR_PMP="$RUNNER_TEMP/drivers/pmp_driver"
-          dotnet build benchmarks/ReleaseRemeshReduce -c Release
-          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll" --shard "$PART" --shards 5 --ids benchmarks/ReleaseRemeshReduce/ids_place.txt --timeout 900
+          dotnet build benchmarks/ReleaseRemeshReduce -c Release -p:RunAnalyzers=false
+          python3 -I benchmarks/ReleaseRemeshReduce/run.py --out "$RUNNER_TEMP/run" --tool "$PWD/benchmarks/ReleaseRemeshReduce/bin/Release/net10.0/ReducerBenchmark.dll" --shard "$PART" --shards 12 --ids benchmarks/ReleaseRemeshReduce/ids_end.txt --timeout 600 --minutes 25
       - uses: actions/upload-artifact@v4
         if: always()
         with:
