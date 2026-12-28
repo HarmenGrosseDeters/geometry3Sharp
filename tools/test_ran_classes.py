@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import re
 import tempfile
 import unittest
 
@@ -11,8 +12,10 @@ NS = 'xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"'
 
 
 def trx(*classes):
-    methods = "".join(f'<UnitTest><TestMethod className="{c}" name="M"/></UnitTest>' for c in classes)
-    return f"<TestRun {NS}><TestDefinitions>{methods}</TestDefinitions></TestRun>"
+    """one result per entry; a class named twice has two results"""
+    defs = "".join(f'<UnitTest id="{i}"><TestMethod className="{c}" name="M"/></UnitTest>' for i, c in enumerate(classes))
+    results = "".join(f'<UnitTestResult testId="{i}"/>' for i in range(len(classes)))
+    return f"<TestRun {NS}><Results>{results}</Results><TestDefinitions>{defs}</TestDefinitions></TestRun>"
 
 
 class RanClassesTests(unittest.TestCase):
@@ -35,6 +38,11 @@ class RanClassesTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("did not run: B", out)
 
+    def test_a_class_that_ran_only_a_part_fails(self):
+        code, out = self.run_main(["A.M", "A.N", "A.O"], trx("A"), trx("A"))
+        self.assertEqual(code, 1)
+        self.assertIn("ran only 2 of 3 listed tests: A", out)
+
     def test_an_unlisted_class_fails(self):
         self.assertEqual(self.run_main(["A.M"], trx("A", "B"))[0], 1)
 
@@ -47,6 +55,16 @@ class RanClassesTests(unittest.TestCase):
     def test_a_name_without_a_class_is_an_error(self):
         with self.assertRaises(ValueError):
             r.listed_classes(HEADER + "    some display name\n")
+
+    def test_piping_steps_of_the_workflow_run_with_pipefail(self):
+        # without `shell: bash` GitHub runs `bash -e`, and a step ends with the exit code of the last command of a pipe
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, ".github", "workflows", "windows-full.yml")
+        with open(path, encoding="utf-8") as f:
+            steps = re.split(r"^      - ", f.read(), flags=re.M)[1:]
+        piping = [s for s in steps if "run:" in s and re.search(r"(?<![|])\|(?![|])", s.split("run:", 1)[1].lstrip(" |"))]
+        self.assertGreaterEqual(len(piping), 2)
+        for step in piping:
+            self.assertIn("shell: bash", step, step[:80])
 
 
 if __name__ == "__main__":

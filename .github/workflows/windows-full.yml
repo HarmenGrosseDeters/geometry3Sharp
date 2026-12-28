@@ -64,6 +64,7 @@ jobs:
           pattern: windows-full-*
           path: results
       - name: Every listed test class ran
+        shell: bash   # pipefail: the step must end with the exit code of ran_classes.py, not of tee
         run: |
           list=$(find results -name list.txt)
           [ -n "$list" ] || { echo "::error::no test list"; exit 1; }
