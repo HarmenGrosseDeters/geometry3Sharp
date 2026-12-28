@@ -20,7 +20,7 @@ using System.Collections.Generic;
 using g3;
 
 // One mesh per object of the file; the handler gets the warnings
-List<DMesh3> objects = StandardMeshReader.ReadMeshes("scene.glb", (msg, _) => Console.WriteLine("warning: " + msg));
+List<DMesh3> objects = StandardMeshReader.ReadMeshes("scene.glb", (msg, _) => Console.WriteLine(msg));
 
 // Or everything as one mesh
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
