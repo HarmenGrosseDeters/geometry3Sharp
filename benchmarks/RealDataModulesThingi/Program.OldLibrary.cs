@@ -35,6 +35,12 @@ static partial class Program
         }
         foreach (old::g3.Index3i t in repair.Mesh.Triangles())
             before.AppendTriangle(ids[t.a], ids[t.b], ids[t.c]);
+        // (#4386: the mark on the result of master, and that it changes neither mesh)
+        int givenStamp = mesh.ShapeTimestamp, beforeStamp = before.ShapeTimestamp;
+        var clock = Stopwatch.StartNew();
+        row["old_parts_shrunk"] = MeshRobustRepair.shrunk_parts(mesh, before, () => false);
+        row["mark_s"] = clock.Elapsed.TotalSeconds;
+        row["mark_changed"] = mesh.ShapeTimestamp != givenStamp || before.ShapeTimestamp != beforeStamp;
         bool same = before.TriangleCount == result.TriangleCount && before.VertexCount == result.VertexCount
             && before.Vertices().SequenceEqual(result.Vertices());
         row["same"] = same;
