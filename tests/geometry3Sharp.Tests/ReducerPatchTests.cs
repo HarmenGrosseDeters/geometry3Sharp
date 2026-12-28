@@ -45,6 +45,8 @@ namespace geometry3Sharp.Tests
             return new DMesh3(compact, true);
         }
 
+        static Vector3d Direction(Random r) { return new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized; }
+
         static Reducer Make(DMesh3 m, ReducerPatchMode mode = ReducerPatchMode.On)
         {
             return new Reducer(m) { PatchMode = mode, PatchTriangles = Patch };
@@ -280,6 +282,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 2, 1, 0, 2, 0, 1, 0 }, PatchCuts.Seam(m, new[] { 0, 0, 1, 1, -1, -1 }));      // (-1: in no patch, stays as it is)
         }
 
+        /// <summary>
+        /// Dense balls of which few triangles remain, among many small parts that keep theirs. A patch inside a ball has a dense border that it can't touch: without a
+        /// lowest count of its own it was reduced far too much (a web model of 1,840 parts)
+        /// </summary>
+        [Fact]
+        public void DensePartsAmongManySmallOnesStayRound()
+        {
+            double on = 0, off = 0;
+            for (int k = 0; k < 4; ++k) {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube { EdgeVertices = 36, Radius = 2 + 0.01 * k }.Generate().MakeDMesh(), m = new DMesh3(ball);
+                int ballVertices = m.MaxVertexID;
+                var random = new Random(k);
+                for (int i = 0; i < 700; ++i) {
+                    DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(10 + i % 30, i / 30, 0), 0.4 * Vector3d.One) }.Generate().MakeDMesh();
+                    new MeshEditor(m).AppendMesh(box);
+                }
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, m.GetVertex(v) + 1e-4 * Direction(random));
+                int count = 700 * 12 + 120;
+                foreach (bool patches in new[] { true, false }) {
+                    Reducer used = null;
+                    DMesh3 r = patches ? Reduced(m, count, x => used = x) : OnOneCore(m, count);
+                    Assert.True(!patches || (used.FewestPerBorderVertex > 3.9 && used.FewestPerBorderVertex < 100), $"{used?.FewestPerBorderVertex} triangles for a held vertex");      // (a collapse takes 2 triangles)
+                    var tree = new DMeshAABBTree3(r, true);
+                    double sum = 0;
+                    for (int v = 0; v < ballVertices; ++v) {
+                        tree.FindNearestTriangle(m.GetVertex(v), out double d2);
+                        sum += Math.Sqrt(d2) / ballVertices;
+                    }
+                    if (patches) on += sum; else off += sum;
+                }
+            }
+            Assert.True(on < 1.15 * off, $"mean distance of the balls {on / 4}, on one core {off / 4}");
+        }
+
         [Theory]
         [InlineData(60, 0.3)]
         [InlineData(100, 0.1)]
@@ -335,6 +372,37 @@ namespace geometry3Sharp.Tests
             Reduced(m, m.TriangleCount / 2, r => { r.PatchTriangles = 1000; r.CheckSelfIntersections = false; });
         }
 
+        /// <summary>
+        /// The mesh refuses some collapses by triangles that another patch may have: in a tetrahedron, and between two vertices of open borders. A patch must refuse
+        /// them too, else the collapse does not fit the whole mesh (a web model ended with an error)
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SmallPartsCutBetweenPatches(bool open)
+        {
+            DMesh3 m = Bumpy();
+            var rand = new Random(31);
+            for (int i = 0; i < 1500; ++i) {
+                double size = open ? 0.02 : 0.1;
+                Vector3d at = 14 * new Vector3d(rand.NextDouble() - 0.5, rand.NextDouble() - 0.5, rand.NextDouble() - 0.5), x = size * Direction(rand), y = size * x.Cross(Direction(rand)).Normalized, z = x.Cross(y) / size;
+                int v = m.AppendVertex(at);
+                if (open) {         // a closed fan around v, and one more triangle that has v as a corner of its open border
+                    var rim = new int[6];
+                    for (int k = 0; k < 6; ++k) rim[k] = m.AppendVertex(at - 0.3 * z + PortableMath.Cos(k * Math.PI / 3) * x + PortableMath.Sin(k * Math.PI / 3) * y);
+                    for (int k = 0; k < 6; ++k) m.AppendTriangle(v, rim[k], rim[(k + 1) % 6]);
+                    m.AppendTriangle(v, m.AppendVertex(at + 2 * z), m.AppendVertex(at + 2 * z + x));
+                } else {
+                    // (nearly flat, v in the middle: no collapse turns a triangle over)
+                    int p = m.AppendVertex(at + x - 0.05 * z), q = m.AppendVertex(at + y - 0.05 * z), r = m.AppendVertex(at - x - y - 0.05 * z);
+                    m.AppendTriangle(v, q, p); m.AppendTriangle(v, p, r); m.AppendTriangle(v, r, q); m.AppendTriangle(p, q, r);
+                }
+            }
+            int count = m.TriangleCount - 14000;
+            DMesh3 result = Reduced(m, count, r => { r.PatchTriangles = 300; r.PreventPartJumps = false; });
+            Assert.True(result.TriangleCount <= m.TriangleCount - 5000 && result.CheckValidity(true, FailMode.ReturnOnly), $"{result.TriangleCount} of {m.TriangleCount}");
+        }
+
         [Fact]
         public void IrregularMeshesInManySmallPatches()
         {
@@ -349,7 +417,8 @@ namespace geometry3Sharp.Tests
                         m.FlipEdge(e, out DMesh3.EdgeFlipInfo info);
                 }
                 DMesh3 r = Reduced(m, m.TriangleCount / 3, x => { x.PatchTriangles = 60 + 40 * k; x.CheckSelfIntersections = false; });
-                Assert.InRange(r.TriangleCount, m.TriangleCount / 3 - 1, m.TriangleCount / 3);
+                // (some of these meshes can't go down to a third, on one core neither)
+                Assert.InRange(r.TriangleCount, m.TriangleCount / 3 - 1, Math.Max(m.TriangleCount / 3, OnOneCore(m, m.TriangleCount / 3, x => x.CheckSelfIntersections = false).TriangleCount));
                 Assert.True(r.IsClosed());
                 Assert.True(r.CheckValidity(eFailMode: FailMode.ReturnOnly));
             }

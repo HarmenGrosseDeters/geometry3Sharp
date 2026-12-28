@@ -66,6 +66,8 @@ namespace g3
         internal Action<DMesh3> AfterPatches;
         /// <summary> (tests) how many patches the last round had </summary>
         internal int PatchCount;
+        /// <summary> (tests) the fewest triangles for each held vertex that a patch of a whole round was reduced to </summary>
+        internal double FewestPerBorderVertex;
         /// <summary> (tests) the vertices on the borders of the last round's patches </summary>
         internal List<int> PatchBorder;
         /// <summary> (tests) if set: where the borders of all rounds were </summary>
@@ -90,6 +92,27 @@ namespace g3
             foreach (int v in mesh.VtxVerticesFast(gone))
                 if (v < seamVertices && v != keep && mesh.FindEdge(v, keep) == DMesh3.InvalidID)
                     return true;
+            return false;
+        }
+
+        // a patch: which of its border vertices are on an open border of the whole mesh
+        bool[] seamOpen;
+
+        // DMesh3.CollapseEdge refuses two kinds of collapse by triangles that may be in another patch: one that leaves a triangle with all three corners on
+        // the border (the whole mesh may have that triangle, eg in a tetrahedron), and one of an inner edge between two vertices of open borders
+        bool collapse_fails_in_whole_mesh(int a, int b, int c, int d)
+        {
+            if (d == DMesh3.InvalidID || (a >= seamVertices && b >= seamVertices))
+                return false;
+            int keep = a < seamVertices ? a : b, gone = a < seamVertices ? b : a;
+            if (seamOpen[keep] && mesh.IsBoundaryVertex(gone))
+                return true;
+            if (c >= seamVertices || d >= seamVertices)
+                return false;
+            int ecd = mesh.FindEdge(c, d);
+            if (ecd != DMesh3.InvalidID)
+                foreach (int v in mesh.GetEdgeOpposingV(ecd).array)
+                    if (v == gone) return true;
             return false;
         }
 
@@ -133,6 +156,7 @@ namespace g3
             PatchStatus = ReducerPatchStatus.NotUsed;
             PatchesNotUsedBecause = "";
             PatchCount = 0;
+            FewestPerBorderVertex = double.MaxValue;
             PatchBorder = null;
         }
 
@@ -241,8 +265,10 @@ namespace g3
                 PreserveBoundaryShape = true;
                 seamParts = new int[seamVertices];
                 seamError = new double[seamVertices];
+                seamOpen = new bool[seamVertices];
                 for (int v = 0; v < seamVertices; ++v) {
                     seamParts[v] = seam[vertexOf[v]];
+                    seamOpen[v] = m.IsBoundaryVertex(vertexOf[v]);
                     seamError[v] = evaluate(ref vertQuadrics[v], mesh.GetVertex(v));
                 }
 
@@ -435,7 +461,7 @@ namespace g3
             // the last round, near the borders: how many steps from them it goes, and how much of the surplus at a border it is counted on to take
             const int BorderSteps = 3;
             const double BorderShare = 0.8;
-            // no patch round goes below this many triangles for each held vertex
+            // no patch round goes below this many triangles for each held vertex, neither the whole mesh nor a patch
             const int TrianglesPerBorderVertex = 4;
             const double StallFactor = 1 << 12;
             // a patch of n triangles has about 4 sqrt(n / 2) vertices on its border: they stay below about a third of the patch
@@ -504,15 +530,29 @@ namespace g3
                     goal = Math.Max(1, goal);
                     double factor = 4, levelError = error;
                     int beforeLimit = total, level = total;
-                    var cheap = new int[K]; var held = new bool[K];
+                    var cheap = new int[K]; var held = new bool[K]; var full = new bool[K];
                     for (int step = 0; step < 200 && total > goal; ++step) {
                         double limit = error;
                         // each patch may take a part of what is left to do that goes by its number of edges below the limit, so the sum never passes the goal
                         for_each_patch(K, k => { cheap[k] = patches[k].EdgesBelow(limit); });
-                        long sum = 0;
-                        for (int k = 0; k < K; ++k) sum += cheap[k];
-                        double each = sum == 0 ? 0 : (total - goal) / (double)sum;
-                        for_each_patch(K, k => { held[k] = patches[k].Continue(limit, patches[k].Triangles - (int)(each * cheap[k])); });
+                        // A patch that has reached its own lowest count (a dense part of which the whole mesh would keep few triangles) waits for the next round, with
+                        // other cuts. What it would still give up to this limit counts as done, else the others would have to give it
+                        long sum = 0, waiting = 0;
+                        for (int k = 0; k < K; ++k) {
+                            full[k] = !nearBorders && patches[k].Triangles <= TrianglesPerBorderVertex * patches[k].seamVertices;
+                            if (full[k]) waiting += 2L * cheap[k] / 3;      // (a collapse takes 2 triangles and 3 edges)
+                            else sum += cheap[k];
+                        }
+                        if (waiting > 0) {
+                            wholeWay = false;
+                            if (total - waiting <= 1.01 * goal)
+                                break;
+                        }
+                        double each = sum == 0 ? 0 : (total - waiting - goal) / (double)sum;
+                        for_each_patch(K, k => {
+                            int n = patches[k].Triangles;
+                            held[k] = !full[k] && patches[k].Continue(limit, Math.Max(n - (int)(each * cheap[k]), nearBorders ? 0 : TrianglesPerBorderVertex * patches[k].seamVertices));
+                        });
                         int beforeStep = total;
                         total = 0;
                         bool anyHeld = false;
@@ -521,10 +561,10 @@ namespace g3
                             return false;
                         if (rep != null)
                             rep.ReportUnits("collapse in patches", Math.Min(units, start - total - others), units);
-                        double need = total / (double)goal;
+                        double need = (total - waiting) / (double)goal;
                         if (need <= 1.01)
                             break;
-                        if (anyHeld && beforeStep - total > (total - goal) / 8)
+                        if (anyHeld && beforeStep - total > (total - waiting - goal) / 8)
                             continue;           // (others had less to do than their part: the same limit again)
                         // the next limit, from how far the last one went
                         double went = log2_about(beforeLimit / (double)total);
@@ -550,6 +590,8 @@ namespace g3
                 if (Cancelled())
                     return false;
                 for (int k = 0; k < K; ++k) {
+                    if (!nearBorders && toCount && patches[k].collapseLog.Count > 0)
+                        FewestPerBorderVertex = Math.Min(FewestPerBorderVertex, patches[k].Triangles / (double)patches[k].seamVertices);
                     patches[k].ApplyTo(this);
                     patches[k] = null;
                 }
