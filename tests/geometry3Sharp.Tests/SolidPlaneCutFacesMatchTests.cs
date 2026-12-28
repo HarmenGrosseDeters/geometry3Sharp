@@ -113,7 +113,8 @@ namespace geometry3Sharp.Tests
             Assert.False(exact.CutFacesMatch);
         }
 
-        // two balls and a bar that cross: only the exact way gives halves. They were cut with a box each, and their cut faces had no triangle in common (#4407)
+        // two balls and a bar that cross: only the exact way gives halves. They were cut with a box each, and in most frames
+        // some planes gave cut faces without a triangle in common (#4407)
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void ExactWay_NearlyTheSameCutFace(string frame)
@@ -126,9 +127,9 @@ namespace geometry3Sharp.Tests
                 MeshEditor.Append(solid, ball);
             }
             DMesh3 moved = Invariance.Transformed(solid, f);
-            Vector3d[] normals = { new Vector3d(0.3, -0.5, 0.8), new Vector3d(-0.6, 0.1, 0.35), new Vector3d(0.2, 0.9, 0.1) };
-            foreach (Vector3d normal in normals) {
-                Vector3d on = new Vector3d(0.21, 0.12, 0.07);
+            var random = new Random(4407);
+            for (int i = 0; i < 10; ++i) {
+                Vector3d normal = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5), on = new Vector3d(0.21, 0.12, 0.07);
                 var cut = new SolidPlaneCut(moved, f.Apply(on), f.ApplyDirection(normal)) { TagCutFaces = true };
                 Assert.True(cut.Compute(), cut.Error);
                 Assert.True(cut.IsExact);
@@ -136,7 +137,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
                 double face = cut.Removed.TriangleIndices().Where(t => cut.Removed.GetTriangleGroup(t) == cut.CutGroupID).Sum(cut.Removed.GetTriArea);
                 Assert.True(face > 0.1 * SolidPlaneCutSeamTests.Area(cut.Removed), "no cut face");
-                Assert.InRange(SolidPlaneCutSeamTests.SharedArea(cut.Kept, cut.Removed) / face, 0.9, 1 + 1e-9);
+                Assert.InRange(SolidPlaneCutSeamTests.SharedArea(cut.Kept, cut.Removed) / face, 0.99, 1 + 1e-9);
                 if (!f.IsExact)
                     continue;
                 // (the same bits at a scale of 2^k)
