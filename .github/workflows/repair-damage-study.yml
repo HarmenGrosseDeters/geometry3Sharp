@@ -116,23 +116,25 @@ jobs:
             n="${a%%:*}"
             git worktree add -q --detach "$RUNNER_TEMP/lib-$n" "${a#*:}"
             echo "arm $n: $(git -C "$RUNNER_TEMP/lib-$n" rev-parse HEAD)"
-            cp -r "$RUNNER_TEMP/harness/tools/DamageHarness" "$RUNNER_TEMP/src-$n"
-            dotnet build "$RUNNER_TEMP/src-$n/DamageHarness.csproj" -c Release -p:G3Proj="$RUNNER_TEMP/lib-$n/geometry3Sharp_netstandard.csproj" -o "$RUNNER_TEMP/bin-$n"
+            mkdir -p "$RUNNER_TEMP/src-$n"
+            cp -r "$RUNNER_TEMP/harness/tools/DamageHarness" "$RUNNER_TEMP/harness/tools/BooleanDamageHarness" "$RUNNER_TEMP/src-$n/"
+            dotnet build "$RUNNER_TEMP/src-$n/BooleanDamageHarness/BooleanDamageHarness.csproj" -c Release -p:G3Proj="$RUNNER_TEMP/lib-$n/geometry3Sharp_netstandard.csproj" -o "$RUNNER_TEMP/bin-$n"
           done
-      - name: The judge on good pairs and planted faults
-        run: for a in ${ARMS//,/ }; do dotnet "$RUNNER_TEMP/bin-${a%%:*}/DamageHarness.dll" --gate; done
-      - name: Fetch the models of this shard and run the versions in turn (every row is printed to the log)
+      - name: The judge on good results and planted faults
+        run: for a in ${ARMS//,/ }; do dotnet "$RUNNER_TEMP/bin-${a%%:*}/BooleanDamageHarness.dll" --gate; done
+      - name: Fetch the models, build the pairs, run the versions in turn (every row is printed to the log)
         run: |
           mkdir -p "$RUNNER_TEMP/stl" rows
-          S=benchmarks/RepairDamageStudy/damage_study.py
-          read -r FIRST N < <(python3 -I $S plan "$RUNNER_TEMP/harness/tests/geometry3Sharp.Tests/BugHuntG5/Damage/results.csv" "$RUNNER_TEMP/models.json" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS")
-          echo "models $FIRST to $((FIRST + N - 1)) of the list"
-          for id in $(python3 -I $S ids "$RUNNER_TEMP/models.json" --first "$FIRST" --number "$N"); do
+          for id in $(tr -d '[],' < benchmarks/BooleanDamageRun/ids.json); do
             curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$RUNNER_TEMP/stl/$id.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl"
           done
+          FIRSTARM="${ARMS%%:*}"
+          dotnet "$RUNNER_TEMP/bin-$FIRSTARM/BooleanDamageHarness.dll" --build-pairs benchmarks/BooleanDamageRun/ids.json "$RUNNER_TEMP/stl" "$RUNNER_TEMP/pairs.json" 40
+          dotnet "$RUNNER_TEMP/bin-$FIRSTARM/BooleanDamageHarness.dll" --pilot5 "$RUNNER_TEMP/pairs.json" "$RUNNER_TEMP/stl"
+          FIRST=$((SHARD * COUNT / SHARDS)); N=$(((SHARD + 1) * COUNT / SHARDS - FIRST))
           for a in ${ARMS//,/ }; do
             n="${a%%:*}"
-            dotnet "$RUNNER_TEMP/bin-$n/DamageHarness.dll" --run "$RUNNER_TEMP/models.json" "$RUNNER_TEMP/stl" "rows/$n-$SHARD.csv" "$N" "$FIRST"
+            dotnet "$RUNNER_TEMP/bin-$n/BooleanDamageHarness.dll" --run "$RUNNER_TEMP/pairs.json" "$RUNNER_TEMP/stl" "rows/$n-$SHARD.csv" "$N" "$FIRST" 60
             sed "s/^/row|$n|/" "rows/$n-$SHARD.csv"
           done
       - uses: actions/upload-artifact@v4
@@ -162,7 +164,7 @@ jobs:
           COUNT: ${{ inputs.count }}
         run: |
           set -o pipefail
-          python3 -I benchmarks/RepairDamageStudy/damage_study.py summary art --arms "$ARMS" --count "$COUNT" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I benchmarks/BooleanDamageRun/summary.py art benchmarks/BooleanDamageRun/g5.csv "$ARMS" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
