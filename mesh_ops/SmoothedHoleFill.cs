@@ -671,18 +671,21 @@ namespace gs
             return trial_strikes(useLoop, length, null);
         }
 
-        // the trial inside the hole, or, where the mesh has a first fill already, with the surroundings and without that fill
-        bool trial_strikes(EdgeLoop useLoop, double length, int[] first)
+        // the trial inside the hole, or, where the mesh has a first fill already, with the surroundings and without that fill. needed: the triangles of a fine fill beside
+        // large triangles. Its trial gets at most BesideLargeTrial triangles, and strikes also where it only cuts the mesh: 21 of 21 such fills on real models were not
+        // sound, as a large smoothed fill that cuts the mesh never is
+        bool trial_strikes(EdgeLoop useLoop, double length, int[] first, double needed = 0)
         {
+            double edges = Math.Max(TrialEdges, Math.Sqrt(needed / BesideLargeTrial));
             var copy = new DMesh3(Mesh, false, MeshComponents.None);
             if (first != null)
                 foreach (int tid in first) copy.RemoveTriangle(tid, true, false);
             EdgeLoop loop = EdgeLoop.FromVertices(copy, useLoop.Vertices);
             var trial = new SmoothedHoleFill(copy, loop) {
-                TargetEdgeLength = TrialEdges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses,
+                trialBesideLarge = needed > 0, TargetEdgeLength = edges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses, SquashedQuality = SquashedQuality,
                 ConstrainToHoleInterior = first == null, isTrial = true, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles
             };
-            bool filled = trial.fill_once(loop, TrialEdges * length) == 1;
+            bool filled = trial.fill_once(loop, edges * length) == 1;
             if (first == null) TrialSize = trial.TrialSize; else SurroundingsTrialSize = trial.TrialSize;
             return filled && trial.trialCuts;
         }
@@ -690,7 +693,8 @@ namespace gs
         internal double FarSwollenTriangles = BlownUpTriangles;   // (a field for the tests)
         internal double TrialTriangles = 2000;      // (a field for the tests)
         internal double StruckTriangles = 100000;   // (a field for the tests)
-        bool isTrial, trialCuts;
+        internal double BesideLargeTrial = 20000;   // (a field for the tests)
+        bool isTrial, trialCuts, trialBesideLarge;
         bool struck, insideStruck;                  // the trial of this Apply(), of its fill inside the hole, cut the mesh or swelled far
         internal int TrialSize { get; private set; }                // triangles of the trial fill (for the tests)
         internal int SurroundingsTrialSize { get; private set; }    // and of the one with the surroundings
@@ -1392,6 +1396,12 @@ namespace gs
                 FillTriangles = tris.ToArray();
                 return 1;
             }
+            fineBesideLarge = ConstrainToHoleInterior == false && !insideDeclined && fine_beside_large(tris, targetEdgeLength);
+            if (fineBesideLarge && !isTrial && trial_strikes(useLoop, targetEdgeLength, first, triangles_needed(tris, targetEdgeLength))) {
+                blownUp = true;
+                FillTriangles = tris.ToArray();
+                return 1;
+            }
 
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
@@ -1402,7 +1412,8 @@ namespace gs
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
-                for (int k = 0; k < InitialRemeshPasses; ++k) {
+                if (fineBesideLarge) grade_and_split_first(remesh, targetEdgeLength);
+                for (int k = 0; k < (fineBesideLarge ? Math.Min(StepPasses, InitialRemeshPasses) : InitialRemeshPasses); ++k) {
                     remesh.BasicRemeshPass();
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
@@ -1799,9 +1810,12 @@ namespace gs
             if (isTrial) {
                 TrialSize = tris.Count;
                 trialCuts = (area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(targetEdgeLength / TrialEdges))
-                    || (area >= TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray()));
+                    || (trialBesideLarge && squashed(tris))
+                    || ((trialBesideLarge || area >= TrialGrowth * areaBefore) && fill_cuts_mesh(tris.ToArray()));
                 return true;
             }
+            if (fineBesideLarge && squashed(tris))
+                return true;
             // the coarse trial struck, the flat triangulation was no way out, and this very large fill swells as far: its remeshing took up to 2.4 million
             // triangles for nothing. (Smaller ones are made: a balloon of 52,000 triangles in an open horn was sound.
             // Only what this remeshing makes counts: a coarse fill is refined to the asked length after the check, so there is nothing to save.)
@@ -1943,6 +1957,54 @@ namespace gs
 
 
 
+        // KeepSurroundings = false: the triangles around the hole are remeshed too, and some are far larger than the asked length (#4081)
+        bool fineBesideLarge;
+        internal double LargeAroundTriangles = BlownUpTriangles;    // (a field for the tests)
+        bool fine_beside_large(MeshFaceSelection tris, double targetEdgeLength)
+        {
+            if (isTrial) return trialBesideLarge;
+            if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early) || !(triangles_needed(tris, targetEdgeLength) > LargeAroundTriangles)) return false;
+            foreach (int tid in tris) {
+                Index3i t = Mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j)
+                    if (Mesh.GetVertex(t[j]).Distance(Mesh.GetVertex(t[(j + 1) % 3])) > FirstStep * targetEdgeLength) return true;
+            }
+            return false;
+        }
+
+        // The smoothing gives all edges the same weight, so beside edges that are far longer it can pull the triangles to needles: 8 of 10 in a fill whose remeshing then
+        // took more than 400 s, as finding the nearest place on such a surface is 30 times slower. On real models such fills were never sound. The sound ones had no needles
+        internal double SquashedQuality = 0.1;      // (a field for the tests)
+        const double SquashedShare = 0.25;
+        bool squashed(MeshFaceSelection tris)
+        {
+            int thin = 0;
+            foreach (int tid in tris) {
+                Vector3d a = Mesh.GetTriVertex(tid, 0), b = Mesh.GetTriVertex(tid, 1), c = Mesh.GetTriVertex(tid, 2);
+                if (!(MeshRefinerBase.TriangleQuality(ref a, ref b, ref c) >= SquashedQuality)) ++thin;
+            }
+            return thin > SquashedShare * tris.Count;
+        }
+
+        double triangles_needed(IEnumerable<int> tris, double edgeLength) => area_of(tris) / triangle_area(edgeLength);
+
+        // The border of such a region has long edges, which are fixed. With MinTriangleQuality = 0 every pass flattens more triangles beside them: after 20 passes a
+        // third of 695,000 were flat where 250,000 are enough, half of the edges still changed, and the surface had moved by up to 30 edge lengths. So the edges
+        // grow towards the fixed ones here, as in refine_to_length. And longer edges first, without smoothing, which would round the surface off: it settles in 5 passes then
+        void grade_and_split_first(RegionRemesher remesh, double targetEdgeLength)
+        {
+            remesh.MinTriangleQuality = Remesher.DefaultMinTriangleQuality;
+            remesh.SeparateSweeps = remesh.GradeFromFixedEdges = true;
+            bool smoothing = remesh.EnableSmoothing;
+            remesh.EnableSmoothing = false;
+            for (int step = FirstStep; step > 1; step /= 2) {
+                remesh.SetTargetEdgeLength(step * targetEdgeLength);
+                for (int k = 0; k < StepPasses; ++k) remesh.BasicRemeshPass();
+            }
+            remesh.EnableSmoothing = smoothing;
+            remesh.SetTargetEdgeLength(targetEdgeLength);
+        }
+
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (smooth(tris, false, targetEdgeLength) == false)
@@ -1961,7 +2023,8 @@ namespace gs
                 remesh2.SetProjectionTarget(target);
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
-                for (int k = 0; k < 10; ++k)
+                if (fineBesideLarge) grade_and_split_first(remesh2, targetEdgeLength);
+                for (int k = 0; k < (fineBesideLarge ? StepPasses : 10); ++k)
                     remesh2.BasicRemeshPass();
                 torn |= !put_back(remesh2);
 
