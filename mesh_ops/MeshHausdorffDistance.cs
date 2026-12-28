@@ -357,7 +357,7 @@ namespace gs
                 this.from = from; this.to = spatialTo.Mesh; spatial = spatialTo;
                 certified = owner.CertifiedUpper;
                 // (with CertifiedUpper the patch bound is the certified one, TriangleDeviationBounds.certified_patch_bound, #848)
-                bounds = new TriangleDeviationBounds(to) { PatchBound = owner.PatchBound ?? !certified, Certified = certified, PointDistance = true };
+                bounds = new TriangleDeviationBounds(to) { PatchBound = owner.PatchBound ?? !certified, PatchSlack = (owner.PatchBound == null) ? tol : 0, Certified = certified, PointDistance = true };
                 this.tol = tol; this.prune = prune; this.pruneCertified = pruneCertified; this.owner = owner; this.limit = limit;
                 this.stopRaw = stopRaw; this.scaleE = scaleE;
                 stopScaled = (stopRaw > 0) ? Math.Max(0, ExactInterval.Down(pow2(stopRaw, -scaleE))) : 0;
