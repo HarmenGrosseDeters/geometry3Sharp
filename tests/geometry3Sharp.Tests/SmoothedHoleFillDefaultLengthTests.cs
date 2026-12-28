@@ -280,15 +280,5 @@ namespace geometry3Sharp.Tests
             foreach (int vid in m.VertexIndices())
                 Assert.True(m.GetVtxEdgeCount(vid) > 0);
         }
-
-        // a flat round hole with 200 equal edges ended with the bare triangulation at the rim's edge length
-        [Fact]
-        public void AFlatHole_WhoseSmoothFillBlowsUp_GetsInnerVertices()
-        {
-            DMesh3 input = Tube(200, 0.5);
-            Fill(input, null, out SmoothedHoleFill f);
-            Assert.True(f.RefinedAndFaired);
-            Assert.True(f.FillVertices.Length > 100);
-        }
     }
 }

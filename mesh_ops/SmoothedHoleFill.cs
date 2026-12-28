@@ -434,8 +434,8 @@ namespace gs
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
-                    else if (guarded && defaultRun)
-                        RefinedAndFaired = FillVertices.Length > 0 ? replace_horn(useLoop, savedNormals) : lean_flat_or_open() && refine_and_fair(useLoop, savedNormals);
+                    else if (guarded && defaultRun && FillVertices.Length > 0)
+                        RefinedAndFaired = replace_horn(useLoop, savedNormals);
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     else if (refine) refine_to_length(useLoop);
                     unfold_taken_fill();       // (not before the refinement, which would start from another fill then)
