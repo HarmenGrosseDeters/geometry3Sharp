@@ -105,22 +105,25 @@ namespace geometry3Sharp.Tests
 
         // The tool is wide open and no surface by its own triangles, so no repair of the workpiece can help: it is not repaired (web models: up to 65 s before the same refusal)
         [Theory]
-        [InlineData("fin", "NotSurface")] [InlineData("flipped", "OrientationInconsistent")]
-        public void AWideOpenToolThatIsNoSurface_IsRefused_BeforeTheWorkpieceIsRepaired(string defect, string reason)
+        [InlineData("fin", "NotSurface", false)] [InlineData("flipped", "OrientationInconsistent", false)] [InlineData("fin", "NotSurface", true)] [InlineData("flipped", "OrientationInconsistent", true)]
+        public void AWideOpenToolThatIsNoSurface_IsRefused_BeforeTheWorkpieceIsRepaired(string defect, string reason, bool mayBeClosed)
         {
-            DMesh3 tool = WideOpen(Tool());
+            // (may be closed: OpenShare between the two limits. Then the caller gets a marked result without RepairOnRefusalRefuseNotConfirmed, above both never)
+            DMesh3 tool = mayBeClosed ? WithoutASideAndAHalf(Tool()) : WideOpen(Tool());
             if (defect == "fin")
                 AddFin(tool);
             else
                 tool.ReverseTriOrientation(tool.TriangleIndices().First());
+            Assert.InRange(SolidBooleanPipeline.OpenShare(tool), mayBeClosed ? 0.26 : 0.46, mayBeClosed ? 0.45 : 2);
             foreach (Similarity s in Similarity.All()) {
                 int repairs = 0;
                 var p = new SolidBooleanPipeline(Invariance.Transformed(Defective(Workpiece(), "missing"), s), Invariance.Transformed(tool, s), Ops.Difference) { RobustRepairSetupForTests = r => ++repairs };
                 for (int run = 0; run < 2; ++run) {
                     Assert.False(p.Compute());
                     Assert.Equal(PS.OpenInput, p.Status);
-                    Assert.True(p.Result == null && p.Report.RepairResultRefused && p.Report.RepairedInputs.Count == 0);
+                    Assert.True(p.Result == null && p.Report.RepairResultRefused == mayBeClosed && p.Report.RepairedInputs.Count == 0);
                     Assert.Contains("no cutting surface either (" + reason, p.Report.Route.Last().Change);
+                    Assert.Equal(mayBeClosed, p.Report.Route.Last().Change.Contains("RepairOnRefusalRefuseNotConfirmed"));
                     Assert.Equal(0, repairs);
                 }
                 // reuse: a wide open tool that is a surface in its place, then a closed one, and nothing of the refusal stays
@@ -133,15 +136,16 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // ... but where InputRepair may close the tool, the workpiece is repaired and the answer comes as before
+        // ... but where InputRepair may close the tool, the workpiece is repaired as before
         [Fact]
-        public void AWideOpenToolThatIsNoSurface_IsStillClosed_WhereInputRepairMayDoIt()
+        public void AWideOpenToolThatIsNoSurface_DoesNotStopTheRepair_WhereInputRepairMayCloseIt()
         {
             DMesh3 tool = WideOpen(Tool());
             tool.ReverseTriOrientation(tool.TriangleIndices().First());
             int repairs = 0;
             var p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), tool, Ops.Difference) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, RobustRepairSetupForTests = r => ++repairs };
             p.Compute();
+            Assert.True(repairs > 0);
             Assert.DoesNotContain(p.Report.Route, r => r.Change.Contains("no cutting surface either"));
         }
 
@@ -158,13 +162,19 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AToolWithASmallHole_ThatIsNoSurface_IsStillRepaired()
         {
-            DMesh3 tool = new GridBox3Generator { Box = new Box3d(new Vector3d(2, 2, 4), new Vector3d(1, 1, 2)), EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
-            tool = new DMesh3(tool, true, false, false, false);
-            tool.RemoveTriangle(0);
-            tool.ReverseTriOrientation(tool.TriangleIndices().Last());
-            var p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), tool, Ops.Difference);
+            var p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), SmallHole(), Ops.Difference);
             Assert.True(p.Compute(), p.Error);
             AssertSolid(p.Result, 56, 1e-9);
+        }
+
+        // ... and beside a cutting surface (z = 1), a second tool that is no surface but a solid with a small hole
+        [Fact]
+        public void ACuttingSurface_BesideAToolWithASmallHole_ThatIsNoSurface_StillCuts()
+        {
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Defective(Workpiece(), "missing"), Cut(), SmallHole() }, Ops.Difference);
+            Assert.True(p.Compute(), p.Error);
+            // (above the plane 48, and the second tool takes 2 x 2 x 2 of it)
+            AssertSolid(p.Result, 40, 1e-9);
         }
 
         // the plane z = 1 across the workpiece
@@ -175,6 +185,23 @@ namespace geometry3Sharp.Tests
             cut.AppendTriangle(a, b, c);
             cut.AppendTriangle(a, c, d);
             return cut;
+        }
+
+        // the tool with one of 300 triangles missing and one turned
+        static DMesh3 SmallHole()
+        {
+            DMesh3 tool = new GridBox3Generator { Box = new Box3d(new Vector3d(2, 2, 4), new Vector3d(1, 1, 2)), EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+            tool = new DMesh3(tool, true, false, false, false);
+            tool.RemoveTriangle(0);
+            tool.ReverseTriOrientation(tool.TriangleIndices().Last());
+            return tool;
+        }
+
+        static DMesh3 WithoutASideAndAHalf(DMesh3 m)
+        {
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriNormal(t).x > 0.5).Append(m.TriangleIndices().First(t => m.GetTriNormal(t).z > 0.5)).ToArray())
+                m.RemoveTriangle(t);
+            return m;
         }
 
         static DMesh3 WideOpen(DMesh3 m)

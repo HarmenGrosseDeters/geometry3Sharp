@@ -117,9 +117,11 @@ namespace gs
                 || readTurned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !repairs.Exists(r => r.Index == u.Index)));
         }
 
-        // why a result with repaired copies of these inputs would be marked whatever the repair does (then it need not run), else null
-        string neverConfirmed(List<DMesh3> given)
+        // why a result with repaired copies of these inputs would be marked whatever the repair does (then it need not run), else null. noAnswer: there would be no result at all, also without
+        // RepairOnRefusalRefuseNotConfirmed
+        string neverConfirmed(List<DMesh3> given, out bool noAnswer)
         {
+            noAnswer = false;
             const string end = ": a result with repaired copies cannot be confirmed (RepairOnRefusalRefuseNotConfirmed)";
             if (DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides) || readTurned.Exists(u => u.PartsBetween > 0))
                 return "a part of an input can be read in two ways" + end;
@@ -131,8 +133,12 @@ namespace gs
                 if (statedSheet(i) || (tool && !noSurface))
                     continue;
                 double open = OpenShare(given[i]);
-                if (open > RepairOnRefusalMarkOpenShare)
-                    return "input " + i + " is wide open (OpenShare " + open.ToString("G3", CultureInfo.InvariantCulture) + ")" + (noSurface ? " and no cutting surface either (" + noSurfaceText + ")" : "") + end;
+                if (open > RepairOnRefusalMarkOpenShare) {
+                    // (above RepairOnRefusalMaxOpenShare a tool is never closed)
+                    noAnswer = noSurface && open > RepairOnRefusalMaxOpenShare;
+                    return "input " + i + " is wide open (OpenShare " + open.ToString("G3", CultureInfo.InvariantCulture) + ")" + (noSurface ? " and no cutting surface either (" + noSurfaceText + ")" : "")
+                        + (noAnswer ? ": no repair of the other inputs can give a result" : end);
+                }
             }
             return null;
         }
@@ -405,7 +411,8 @@ namespace gs
             List<DMesh3> given = Inputs;
             var repairs = new List<SolidBooleanInputRepair>();
             var surfaces = new List<int>();
-            string refused = RepairOnRefusalRefuseNotConfirmed ? neverConfirmed(given) : null;
+            bool noAnswer = false;
+            string refused = RepairOnRefusalRefuseNotConfirmed ? neverConfirmed(given, out noAnswer) : null;
             bool hopeless = refused != null;
             List<DMesh3> copies = hopeless ? null : repairSolids(given, repairs, surfaces, out refused);
             if (copies != null && repairs.Count == 0) {
@@ -420,7 +427,7 @@ namespace gs
             }
             if (copies == null) {
                 s.Change = refused + ", so " + kept;
-                firstReport.RepairResultRefused = hopeless;
+                firstReport.RepairResultRefused = hopeless && !noAnswer;
                 firstReport.RepairMilliseconds += repairMs;
                 firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
                 return false;
