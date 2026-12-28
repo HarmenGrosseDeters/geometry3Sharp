@@ -738,6 +738,20 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ---
 
+## `SolidOps` / `MeshOps` options removed (fork-only)
+
+These repeated a setting of the class behind the call and were added after 1.0.324. Set them on that class instead; the defaults are unchanged.
+
+| Options class | Removed | Use instead |
+|---|---|---|
+| `SolidBooleanFacadeOptions` | `SeparateSelfContacts`, `InputGrid`, `BatchUnion`, `AutomaticSteps`, `Verification` | the same property of `SolidBooleanPipeline` |
+| `SolidRepairFacadeOptions` | `SolidifyResolution`, `CheckSelfIntersections`, `MinVolumeIoU`, `ExactResolve`, `SafeRounding`, `StrictRounding`, `SimplifyAlphaWrap`, `CheckInsideOut`, `CheckLostComponents`, `ResolveOpenInputs`, `MeasureAddedSurface`, `MeasureFilledSpace` | the same property of `MeshRobustRepair` |
+| `SolidSimplifyFacadeOptions` | `PreventFoldOver`, `MinTriangleQuality` | `Reducer.PreventFoldOver`, `Reducer.MinCollapseTriangleQuality` |
+| `SolidRemeshFacadeOptions` | `MinTriangleQuality`, `MaxRerunTriangles`, `MaxRerunWork` | `Remesher.MinTriangleQuality`; the limits of `GuardedRemesh.Run` |
+| `SolidOffsetFacadeOptions` | `MaxBandSplitDepth`, `MaxGridNodes`, `MaxStoredNodes`, `MaxCellRefinements`, `MaxRefinementNodes`, `RetryAtSuggestedCell`, `UseParallel` | the same property of `MeshOffset` |
+
+---
+
 ## Performance Notes
 
 - `TerrainBasins` (new in this fork, #2704) treats a connected set of equal-height vertices as one unit: a flat floor is one leaf (`LeafCount` counts flats, not vertices without a lower neighbour) and a rim shelf is no spill; before this fix a shelf could lower a lake's `SpillLevel`.
