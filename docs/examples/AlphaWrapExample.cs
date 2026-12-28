@@ -49,6 +49,26 @@ namespace g3.Examples
         }
 
         /// <summary>
+        /// Wraps an L-shaped solid and lets the wrap follow it (FitToInput, opt-in): the inner corner, which the alpha ball rounds off, is recovered
+        /// and the surface lies on the input (it no longer encloses it). FitReport has the distances before and after.
+        /// </summary>
+        public static MeshAlphaWrap.FitToInputReport WrapAndFit(out DMesh3 input, out DMesh3 result)
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 0.5)) }.Generate().MakeDMesh();
+            DMesh3 corner = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(2, 2, 0), new Vector3d(2, 2, 1)) }.Generate().MakeDMesh();
+            var cut = new ExactMeshBoolean(box, corner, ExactMeshBoolean.Operations.Difference);
+            if (!cut.Compute())
+                throw new InvalidOperationException($"ExactMeshBoolean difference failed: {cut.Status}");
+            input = cut.Result;
+            var wrap = new MeshAlphaWrap(input) { RelativeAlpha = 20, FitToInput = true };
+            if (!wrap.Compute())
+                throw new InvalidOperationException($"MeshAlphaWrap failed: {wrap.Status}");
+            result = wrap.Result;
+            // FitReport.KeptPlainWrap: the fit was no nearer to the input, so the result is the plain wrap
+            return wrap.FitReport;
+        }
+
+        /// <summary>
         /// Wraps a hollow tube while certifying that a cylindrical passage pin of radius 0.35 fits cleanly
         /// through the bore. PassageWrap selects the coarsest certified alpha and verifies clearance afterwards.
         /// </summary>
