@@ -31,6 +31,8 @@ check        the same limits on volume, parts, holes and distance as the default
 
 **4. Improve.** The AMIPS energy of a tet is 3 if it is regular and grows without limit as it gets flat. Passes of splits, collapses, swaps and Newton smoothing lower it, for at most 80 rounds. A step at the border is done only if the new border faces are *certified* within `eps` (`TriangleDeviationBounds`: a bound, not samples) and the border keeps its topology. Tets outside only have to exist.
 
+The steps are those of one thread, whatever the number of threads. Nearly all collapses are refused, so several threads ask about those of a block ahead. They are then taken in order, and an answer is asked again if a step before it changed something at its two points. A vertex moves as soon as its neighbours with smaller numbers have moved.
+
 **5. Thin walls.** The envelope is asked from the border to the input. In a wall thinner than about 2 `eps` every point is close to the input, so its rim could move inwards without leaving the envelope. Points on the creases of thin places are therefore attached to border faces, and a step that takes the border away from one is refused.
 
 **6. Check.** Every triangle of the finished border is certified within `eps` once more, also those that no step of the improvement made. The tets are then judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.
