@@ -194,7 +194,7 @@ class Script(unittest.TestCase):
             parts = [r for s in range(3) for r in rr.plan(f, "web", 1600, 10, s, 3)]
             self.assertEqual(sorted(r["id"] for r in parts), sorted(r["id"] for r in whole))
             with self.assertRaises(SystemExit):
-                rr.plan(f, "web", 1995, 10)
+                rr.plan(f, "web", 3055, 10)
             with self.assertRaises(SystemExit):
                 rr.plan(f, "web", 0, 1, ids=["nothing"])
 
@@ -210,7 +210,7 @@ class Script(unittest.TestCase):
                                                   for t in box(0, 0, 0, 1, 1, 1)[1]) + "endsolid a\n")
                 return True
             real = rr.repair_and_judge
-            late = lambda src, mode, d: {"mode": mode, "verdict": "timeout", "detail": "", "ms": 9} if os.path.getsize(src) < 600 else real(src, mode, d)
+            late = lambda src, mode, d, *_: {"mode": mode, "verdict": "timeout", "detail": "", "ms": 9} if os.path.getsize(src) < 600 else real(src, mode, d)
             with unittest.mock.patch.object(ra, "_download_one", fetch), unittest.mock.patch.object(rr, "repair_and_judge", late), unittest.mock.patch.object(rr, "canary_ok", lambda r: True):
                 self.assertEqual(rr.run(c, out, os.path.join(td, "d"), ["robust"]), 0)
             with open(out) as f:
@@ -266,6 +266,144 @@ class Script(unittest.TestCase):
                      "measure 4 (the other 1 ", "was not compared because the directions of the faces in the file contradict each other or enclose too little: 1 of 1 (a)",
                      "missing are 1 of 6 files", "missing are 1 of 2 shards", "right, all files: 0 of 4"):
             self.assertIn(part, t)
+
+
+class Pairs(unittest.TestCase):
+    """the paired comparison on made rows with known answers, and on the real programs"""
+    def test_mcnemar(self):
+        for won, lost, p in ((6, 0, 0.03125), (5, 0, 0.0625), (9, 1, 0.021484375), (3, 3, 1), (0, 0, 1)):
+            self.assertAlmostEqual(rr.mcnemar(won, lost), p)
+            self.assertAlmostEqual(rr.mcnemar(lost, won), p)
+
+    def table(self, won, lost, files=300, source="web"):
+        rows = []
+        for i in range(files):
+            new, old = ("right", "lost_surface") if i < won else ("lost_surface", "right") if i < won + lost else ("right", "right") if i % 2 else ("refused", "lost_body")
+            for m, v in zip(rr.PAIR, (new, old)):
+                rows.append({"source": source, "id": f"f{i}", "mode": m, "verdict": v, "plain": v, "ms": 10})
+        with tempfile.TemporaryDirectory() as td:
+            f = os.path.join(td, "r")
+            with open(f, "w") as w:
+                w.writelines(json.dumps(r) + "\n" for r in rows)
+            with contextlib.redirect_stdout(io.StringIO()) as o:
+                rr.pairs([f])
+        return o.getvalue()
+
+    def test_the_bar(self):
+        self.assertIn(": CLEARLY BETTER", self.table(9, 0))
+        self.assertIn("net +9 of 300", self.table(9, 0))
+        for won, lost in ((8, 0), (0, 9), (24, 15), (0, 0)):         # (net 8; the wrong way round; net 9, but p = 0.2)
+            self.assertIn("not clearly better", self.table(won, lost), (won, lost))
+        self.assertNotIn("better", self.table(9, 0, source="thingi"))
+        self.assertNotIn("better", self.table(9, 0, files=200))
+        self.assertIn("won 2: f0, f1\nlost 1: f2", self.table(2, 1))
+
+    def test_a_mark_changes_nothing(self):
+        big = box(0, 0, 0, 10, 10, 10)
+        plate = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0)], [(0, 1, 2), (0, 2, 3)]
+        for given, result, plain in ((big, big, "right"), (plate, box(0, 0, -0.05, 10, 10, 0.05), "look_sheets"), (merge(*big, *box(10, 4, 4, 13, 4.05, 6)), big, "lost_surface")):
+            j = judged(*given, *result)
+            self.assertEqual({rr.verdict_without_marks({"apply_ok": True, "marks": m}, j) for m in ("None", "ThickenedSurface", "OuterSurface")}, {plain})
+        self.assertEqual(rr.verdict_without_marks({"apply_ok": False, "marks": "None"}, judged(*big, *big)), "refused")
+
+    def test_near_the_limit_it_is_made_three_times(self):
+        def times(ms):
+            left = list(ms)
+            def runs(cmd, limit):
+                if cmd[0] != "dotnet" or cmd[2] == "differ":
+                    return {}, 0, False, False, ""
+                x = left.pop(0)
+                open(cmd[-1], "w").close()
+                return ({"apply_ok": True, "elapsed_ms": x}, x, False, False, "") if x < 1000 * rr.STOP_S else (None, x, True, False, "")
+            with tempfile.TemporaryDirectory() as td, unittest.mock.patch.object(ra, "_run_subprocess_json", runs):
+                r = rr.repair_and_judge("in", "robust_old", td, True)
+            return r["verdict"] == "timeout", len(ms) - len(left), r["plain"] == "timeout"
+        self.assertEqual(times([90000, 1, 1]), (False, 1, False))
+        self.assertEqual(times([130000, 110000, 115000]), (False, 3, False))
+        self.assertEqual(times([110000, 125000, 130000]), (True, 3, True))
+        self.assertEqual(times([119000, 200000, 200000]), (True, 3, True))
+        self.assertEqual(times([150000, 1, 1]), (True, 1, True))
+        self.assertEqual(times([200000, 1, 1]), (True, 1, True))
+
+
+def damage(v, t):
+    with tempfile.TemporaryDirectory() as td:
+        a = os.path.join(td, "a")
+        ra.write_g3ar(a, v, t)
+        d, _, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", a], 60)
+    assert d and not late and not crashed and "crash" not in d, (d, err)
+    return {k[4:]: x for k, x in d.items()}
+
+
+class Damage(unittest.TestCase):
+    """the damage of a file before the repair, on files with a known one"""
+    def test_a_closed_box_also_without_shared_corners(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        loose = [v[i] for x in t for i in x], [(3 * i, 3 * i + 1, 3 * i + 2) for i in range(len(t))]
+        for m in ((v, t), loose):
+            d = damage(*m)
+            self.assertEqual({k: x for k, x in d.items() if x}, {"parts": 1})
+
+    def test_open_box(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        top = [x for x in t if not all(v[i][2] == 1 for i in x)]
+        self.assertEqual(len(top), len(t) - 2)
+        d = damage(v, top)
+        self.assertAlmostEqual(d["open_edges"], 4 / 17)
+        self.assertAlmostEqual(d["open_length"], 4 / 5 ** 0.5)
+        self.assertAlmostEqual(d["lid_area"], 0.2)
+        self.assertAlmostEqual(d["largest_lid"], 0.2)
+        self.assertEqual((d["rims"], d["turned_edges"], d["crossing_pairs"]), (1, 0, 0))
+
+    def test_a_turned_triangle_a_copy_and_a_second_box(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        a, b, c = t[0]
+        d = damage(v, [(a, c, b), *t[1:]])
+        self.assertAlmostEqual(d["turned_edges"], 3 / 18)
+        self.assertEqual(d["open_edges"], 0)
+        d = damage(*merge(v, t, [v[a], v[b], v[c]], [(0, 1, 2)]))
+        self.assertAlmostEqual(d["copies"], 1 / 13)
+        self.assertEqual(d["open_edges"], 0)
+        d = damage(*merge(v, t, *box(0.5, 0.2, 0.2, 1.5, 0.8, 0.8)))
+        self.assertEqual(d["parts"], 2)
+        self.assertGreater(d["crossing_pairs"], 3)
+
+    def test_three_walls_at_one_edge(self):
+        v, t = box(0, 0, 0, 1, 1, 1)
+        fin = [v[t[0][0]], v[t[0][1]], (3, 3, 3)]
+        d = damage(*merge(v, t, fin, [(0, 1, 2)]))
+        self.assertAlmostEqual(d["many_edges"], 1 / 20)
+        self.assertAlmostEqual(d["open_edges"], 2 / 20)
+
+
+class LightDamage(unittest.TestCase):
+    """run branch: the groups and the rule which results are looked at"""
+    CLEAN = {"verdict": "right", "df_lost": [0] * 4, "df_added": [0] * 4, "df_unclear": [0] * 4, "df_outside": 0, "df_parts_gone": 0, "hd_out_to_in_rel": 0}
+
+    def test_groups(self):
+        d = {"dmg_largest_lid": 0, "dmg_turned_edges": 0, "dmg_open_edges": 0, "dmg_crossings": 0}
+        self.assertEqual(rr.group(d), "none")
+        self.assertEqual(rr.group({**d, "dmg_crossings": 0.1}), "overlaps")
+        self.assertEqual(rr.group({**d, "dmg_open_edges": 0.1, "dmg_largest_lid": 0.001}), "small_holes")
+        self.assertEqual(rr.group({**d, "dmg_open_edges": 0.1, "dmg_largest_lid": 0.0011}), "large_hole")
+        self.assertEqual(rr.group({**d, "dmg_turned_edges": 0.1}), "turned_small")
+        self.assertEqual(rr.group({**d, "dmg_turned_edges": 0.1, "dmg_largest_lid": 0.1}), "turned")
+        self.assertEqual(rr.group({"dmg_error": "timeout"}), "unknown")
+
+    def test_what_is_looked_at(self):
+        c = self.CLEAN
+        self.assertEqual(rr.to_look(c), [])
+        self.assertEqual(rr.to_look({**c, "df_lost": [0.002, 0.002, 0, 0]}), [])       # (a layer thinner than a cell lights up a row in some positions only)
+        self.assertEqual(rr.to_look({**c, "df_lost": [0.002, 0.002, 0, 0.001]}), ["lost"])
+        self.assertEqual(rr.to_look({**c, "df_added": [0.002] * 4}), ["added"])
+        self.assertEqual(rr.to_look({**c, "df_unclear": [0.009] * 4}), [])
+        self.assertEqual(rr.to_look({**c, "df_unclear": [0.01] * 4}), ["unclear"])
+        self.assertEqual(rr.to_look({**c, "df_outside": 0.0011}), ["outside"])
+        self.assertEqual(rr.to_look({**c, "df_parts_gone": 1}), ["part gone"])
+        self.assertEqual(rr.to_look({**c, "hd_out_to_in_rel": 0.011}), ["added surface"])
+        self.assertEqual(rr.to_look({**c, "verdict": "look_hollow"}), ["judge look_hollow"])
+        self.assertEqual(rr.to_look({"verdict": "timeout"}), ["judge timeout", "not measured"])
+        self.assertEqual(rr.to_look({"verdict": "refused"}), [])
 
 
 if __name__ == "__main__":
