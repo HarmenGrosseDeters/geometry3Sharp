@@ -34,6 +34,9 @@ def run(a):
         ids = sorted(r["file_id"] for r in csv.DictReader(open(p)) if 100 <= int(float(r["num_faces"] or 0)) <= 100000 and float(r["num_boundary_edges"] or 1) == 0)
         random.Random(a.seed).shuffle(ids)
         jobs = ids[a.skip:a.skip + a.count][a.shard::a.shards]
+        if a.shard == 0:                                    # the models that run 52336815491 (1267a370) refused as stored, on top of the draw
+            known = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "refused.txt")).read().split()
+            jobs = known + [m for m in jobs if m not in known]
         print("draw: seed %d, %d of %d models, %d in this shard" % (a.seed, a.count, len(ids), len(jobs)), flush=True)
         out = open(a.out, "w")
         for m in jobs:
