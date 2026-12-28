@@ -149,6 +149,8 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(-0.1, map), 1.0));
             // near the origin the crossing is left alone
             Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(2e-9, Vector3d.Zero), 1.0));
+            // ... and at 100,000 cells from it: below the limit of a million
+            Assert.False(MeshWindingNumberSolidify.part_touching_sheets(TipInFace(2e-9, new Vector3d(1e5, 0, 0)), 1.0));
         }
     }
 }

@@ -163,6 +163,8 @@ namespace gs
         /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
         /// false with ResultReason SelfIntersectingResult and no Result. If the grid was padded in front of an opening and the one at
         /// half the cell would have more than 64 million nodes (several GB), there is no second run. False: the contour is not checked (the earlier behaviour, bit for bit).
+        /// With coordinates beyond a million cells, corners of crossing triangles are first moved by at most 1/1000 of the cell, up to
+        /// three times, before a result is refused; if that leaves no crossing, the result is returned.
         /// Not with StopIfSelfIntersecting, whose caller handles the intersections.
         /// </summary>
         public bool RetryOnSelfIntersections = true;
@@ -295,7 +297,7 @@ namespace gs
         /// <returns>
         /// false if the input is empty, CellSize is NaN or infinite, the cell size is not positive, the grid (or
         /// octree depth) would be too large for the cell size, the nesting of the input is ambiguous (MinVolumeIoU, ResultReason
-        /// NestingAmbiguous), the result self-intersects at the cell and at half of it (SelfIntersectingResult), or the computation was cancelled, with Result null
+        /// NestingAmbiguous), the result self-intersects at the cell and at half of it, also after the small move far from the origin (see RetryOnSelfIntersections; SelfIntersectingResult), or the computation was cancelled, with Result null
         /// (also after an earlier success); true otherwise.
         /// </returns>
         public bool Compute()
