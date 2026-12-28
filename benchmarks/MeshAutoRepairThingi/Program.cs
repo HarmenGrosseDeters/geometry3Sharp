@@ -1,3 +1,4 @@
+using System.Linq;
 // C# driver for MeshAutoRepair real-data benchmark (#3423, G2).
 // ONLY loads meshes to raw IEEE-754 float64/int32 binary ("G3AR"), optionally applies a
 // deterministic coordinate/scale transform (utm or tiny), invokes gs.MeshAutoRepair in the
@@ -133,6 +134,7 @@ static class Program
         string exceptionStr = null;
         string path = null, marks = null, reason = null;   // (robust only)
         double effRepairTol = 0.0;
+        var signals = new List<(string, string)>();   // (what the caller can read after Apply(); MeshAutoRepair only)
         double effMinEdge = 0.0;
         bool outIsClosed = false;
 
@@ -159,7 +161,17 @@ static class Program
                     repair.PostRepairCleanup = true;
                     repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa;
                 }
+                repair.CheckSelfIntersections = true;     // (report only: neither changes the result nor the return value)
+                repair.ResultVolumeSamples = 100000;
                 applyOk = repair.Apply();
+                signals.Add(("sig_errors", repair.Errors.Count.ToString(CultureInfo.InvariantCulture)));
+                signals.Add(("sig_unsmoothed", repair.UnsmoothedFillCount.ToString(CultureInfo.InvariantCulture)));
+                signals.Add(("sig_kept_hollow", repair.KeptHollowSpaces.ToString(CultureInfo.InvariantCulture)));
+                signals.Add(("sig_doubtful_hollow", repair.DoubtfulHollowSpaces.ToString(CultureInfo.InvariantCulture)));
+                signals.Add(("sig_unclear_hollow", repair.UnclearHollowSpaces.ToString(CultureInfo.InvariantCulture)));
+                signals.Add(("sig_self_intersects", JsonStr(repair.ResultSelfIntersects?.ToString() ?? "null")));
+                signals.Add(("sig_vol_missing", JsonStr(repair.ResultVolumeMissing.ToString("R", CultureInfo.InvariantCulture))));
+                signals.Add(("sig_vol_extra", JsonStr(repair.ResultVolumeExtra.ToString("R", CultureInfo.InvariantCulture))));
                 effRepairTol = repair.EffectiveRepairTolerance;
                 effMinEdge = repair.EffectiveMinEdgeLength;
                 mesh = repair.Mesh;
@@ -174,7 +186,7 @@ static class Program
         if (mesh != null)
             WriteG3ar(outPath, mesh);
 
-        Console.WriteLine(JsonObj(new (string, string)[] {
+        Console.WriteLine(JsonObj(signals.Concat(new (string, string)[] {
             ("mode", JsonStr(modeName)),
             ("apply_ok", applyOk ? "true" : "false"),
             ("elapsed_ms", FmtDouble(sw.Elapsed.TotalMilliseconds)),
@@ -190,7 +202,7 @@ static class Program
             ("marks", JsonStr(marks)),
             ("reason", JsonStr(reason)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
-        }));
+        }).ToArray()));
         return exceptionStr == null ? 0 : 1;
     }
 
