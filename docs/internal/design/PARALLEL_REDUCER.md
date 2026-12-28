@@ -22,7 +22,9 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 6. The next round cuts elsewhere. With less than a factor of 4 to go, a round does all of it inside the patches, and the last round works only on strips of 3
    steps along the borders. With more to go, a round takes a share (0.75 in the logarithm of the count, at most about a factor of 8), so that the borders
    stay below a third of a patch.
-7. A mesh that has become small, and the last few collapses, go to the common queue.
+7. No round goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
+   the rest.
+8. A mesh that has become small, and the last few collapses, go to the common queue.
 
 With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
 
@@ -30,6 +32,8 @@ With `PreventSelfIntersections` each patch checks itself, and the whole result i
 
 - One round with fixed borders left them dense: mean distance 1.35 times that of one core at a tenth of the triangles.
 - The last 2 % taken from the strips alone gave the largest distances there. Now the shared limit decides there too.
+- A web model of thin rings and coarse parts had 3,766 held vertices in 4 patches. The count could not be reached there, the limit rose without end, and the
+  coarse parts were ruined: 17 % of the diagonal in one of four copies. Hence the two stops of step 7.
 - A constraint target is compared by reference. A wrapper that passed on the vertex id made two vertices on one target strangers; the patch now keeps the ids.
 - Each patch checked only its own sum at a border vertex, so `ReduceToMaxQuadricError` went up to 1.29 times over its limit at the default patch size.
 - A border vertex next to an open border counted as two boundary vertices, and the wrong one could go.

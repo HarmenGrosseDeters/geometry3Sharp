@@ -435,6 +435,9 @@ namespace g3
             // the last round, near the borders: how many steps from them it goes, and how much of the surplus at a border it is counted on to take
             const int BorderSteps = 3;
             const double BorderShare = 0.8;
+            // no patch round goes below this many triangles for each held vertex
+            const int TrianglesPerBorderVertex = 4;
+            const double StallFactor = 1 << 12;
             // a patch of n triangles has about 4 sqrt(n / 2) vertices on its border: they stay below about a third of the patch
             double mostPerRound = Math.Max(2, Math.Sqrt(PatchTriangles / 2.0) / 11);
             double[] CutAt = { 0.5, 0.37, 0.44, 0.6 };
@@ -457,7 +460,7 @@ namespace g3
                 if (!last && round > 0 && toCount && mesh.TriangleCount <= 2 * PatchTriangles)
                     break;
                 int before = mesh.TriangleCount;
-                bool wholeWay = !toCount || mesh.TriangleCount < 4L * TargetCount;
+                bool wholeWay = !toCount || mesh.TriangleCount < 4L * TargetCount, stalled = false;
                 int[] all;
                 if (nearBorders)
                     all = PatchCuts.Near(mesh, PatchBorder, BorderSteps);
@@ -493,9 +496,14 @@ namespace g3
                         goal = (int)Math.Min(total, goal + 2 * BorderShare * PatchBorder.Count * (1 - goal / (double)total));     // (what the last round will take at the borders)
                     else                                                                    // a share of the way, in the logarithm of the count, and no more than the borders allow
                         goal = Math.Max(goal, (int)(total / Math.Min(mostPerRound, exp2_about(PatchFirstRoundShare * log2_about(total / (double)goal)))));
+                    // (long borders, eg of thin or folded parts: what the held vertices leave can't be reached without ruining the rest)
+                    if (goal < TrianglesPerBorderVertex * PatchBorder.Count) {
+                        goal = TrianglesPerBorderVertex * PatchBorder.Count;
+                        wholeWay = false;
+                    }
                     goal = Math.Max(1, goal);
-                    double factor = 4;
-                    int beforeLimit = total;
+                    double factor = 4, levelError = error;
+                    int beforeLimit = total, level = total;
                     var cheap = new int[K]; var held = new bool[K];
                     for (int step = 0; step < 200 && total > goal; ++step) {
                         double limit = error;
@@ -523,10 +531,19 @@ namespace g3
                         beforeLimit = total;
                         factor = went > 1e-4 ? Math.Min(8, Math.Max(1.05, exp2_about(log2_about(factor) * 0.7 * log2_about(need) / went))) : 8;
                         error *= factor;
+                        // a limit that rises by far for almost nothing: the collapses that one core would make next are held by the borders. The common queue goes on
+                        if (total < 0.98 * level) {
+                            level = total;
+                            levelError = error;
+                        } else if (levelError > 0 && error > StallFactor * levelError) {
+                            error = levelError;
+                            stalled = true;
+                            break;
+                        }
                         if (!(error <= double.MaxValue))
                             break;
                     }
-                    if (nearBorders)
+                    if (nearBorders && !stalled)
                         finish_in_patches(patches, total, TargetCount - others, 2 * error);
                 } else
                     for_each_patch(K, k => { patches[k].Continue(maxError, 0); });
@@ -536,6 +553,8 @@ namespace g3
                     patches[k].ApplyTo(this);
                     patches[k] = null;
                 }
+                if (stalled)
+                    break;
                 nearBorders = wholeWay;
                 if (!wholeWay && mesh.TriangleCount > 0.9 * before)
                     break;              // (what is left is held by constraints or tests)
