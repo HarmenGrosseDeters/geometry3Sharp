@@ -211,23 +211,39 @@ namespace g3
                 double la = a.LengthSquared, lb = b.LengthSquared, lc = c.LengthSquared;
                 edges[k] = la >= lb && la >= lc ? a : (lb >= lc ? b : c);
             }
+            var longest = (Vector3d[])edges.Clone();
             Vector3d az = main_direction(normals);
             if (!(az.Normalize() > 0))
                 return false;
             for (int k = 0; k < m; ++k)
                 if (!(Math.Abs(normals[k].Dot(az)) > 0.99 * normals[k].Length))
                     edges[k] = Vector3d.Zero;
-            Vector3d ax = main_direction(edges);
+            if (!frame_around(az, main_direction(edges), corners, sample, out frame))
+                return false;
+            if (force || overlapping(sample, corners) <= world - world / 4)
+                return true;
+            // A turned tube beside a part with flat faces: its own wall spreads over many directions, so a small face of the other part is
+            // the fullest one (#2230). Its long edges are all one direction: a second frame with that as the third axis
+            az = main_direction(longest);
+            if (!(az.Normalize() > 0) || !frame_around(az, main_direction(normals), corners, sample, out frame))
+                return false;
+            return overlapping(sample, corners) <= world - world / 4;
+        }
+
+        // the frame with the third axis az and the first one along ax as far as it is across az; sample: the boxes there of the sampled corners
+        static bool frame_around(Vector3d az, Vector3d ax, Vector3d[] corners, AxisAlignedBox3d[] sample, out Matrix3d frame)
+        {
+            frame = Matrix3d.Identity;
             ax -= ax.Dot(az) * az;
             if (!(ax.Normalize() > 0)) {
                 ax = Math.Abs(az.x) < 0.7 ? new Vector3d(0, az.z, -az.y) : new Vector3d(-az.z, 0, az.x);
                 ax.Normalize();
             }
             frame = new Matrix3d(ax, az.Cross(ax), az, true);
-            for (int i = 0; i < n; ++i)
+            for (int i = 0; i < sample.Length; ++i)
                 if (Box(ref frame, corners[3 * i], corners[3 * i + 1], corners[3 * i + 2], out sample[i]) == false)
                     return false;
-            return force || overlapping(sample, corners) <= world - world / 4;
+            return true;
         }
 
         // the k-th of n samples from count: one of each of n equal ranges, at a place in it that changes from range to range, so that a

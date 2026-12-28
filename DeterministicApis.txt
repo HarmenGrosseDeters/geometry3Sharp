@@ -1238,7 +1238,8 @@ F:g3.ExactMeshAlignedBoxes.LeastFan ; [body:a8a9e512c8da44e7] constant 128; deci
 M:g3.ExactMeshAlignedBoxes.Corner(g3.Matrix3d@,g3.Vector3d) ; [body:6cd97e304cccc3d4] Box of one point, infinite where a value is not finite
 M:g3.ExactMeshAlignedBoxes.AxesOf(g3.AxisAlignedBox3d@,g3.AxisAlignedBox3d@,g3.AxisAlignedBox3d@,System.Double[]) ; [body:c4077872fbd24277] IEEE 754 binary64 arithmetic without FMA (T1); writes 20 doubles into caller buffer, each interval that of the three boxes with the margin of TriangleSeparatingAxes.Interval
 M:g3.ExactMeshAlignedBoxes.box_interval(g3.Vector3d@,g3.AxisAlignedBox3d@,System.Double@,System.Double@) ; [body:848005a9a481aed9] Interval of the two corners of the box with the extreme projections (comparisons with 0 only)
-M:g3.ExactMeshAlignedBoxes.choose_frame(System.Collections.Generic.IList{g3.AxisAlignedBox3d},g3.OutlierBoxPartition.GetTriangleDelegate,System.Boolean,g3.Matrix3d@) ; [body:f9ef108030169c8f] serial, from fixed samples; decides speed only, any frame gives the same pairs
+M:g3.ExactMeshAlignedBoxes.choose_frame(System.Collections.Generic.IList{g3.AxisAlignedBox3d},g3.OutlierBoxPartition.GetTriangleDelegate,System.Boolean,g3.Matrix3d@) ; [body:d6db08257055cacf] serial, from fixed samples; decides speed only, any frame gives the same pairs; a second frame along the long edges where the first one does not pay (#2230)
+M:g3.ExactMeshAlignedBoxes.frame_around(g3.Vector3d,g3.Vector3d,g3.Vector3d[],g3.AxisAlignedBox3d[],g3.Matrix3d@) ; [body:7697f5658fc16cc0] the frame of two directions and the boxes of the sampled corners in it, serial; decides speed only
 F:g3.Matrix3d.Row0 ; [body:7a735cdf6b233015] field of a value type
 F:g3.Matrix3d.Row1 ; [body:7a76dcdf6b263f6c] field of a value type
 F:g3.Matrix3d.Row2 ; [body:7a7a54df6b29412b] field of a value type
