@@ -135,7 +135,9 @@ namespace g3
             // boundary vertices, use the one with lower error; CollapseEdge() keeps the same one.
             if (HaveBoundary && PreserveBoundaryShape) {
                 bool ba = IsBoundaryV(ea), bb = IsBoundaryV(eb);
-                if (ba && bb) {
+                if (ba && bb && (ea < seamVertices || eb < seamVertices)) {
+                    return mesh.GetVertex(ea < seamVertices ? ea : eb);     // (a patch: its border stays)
+                } else if (ba && bb) {
                     Vector3d pa = mesh.GetVertex(ea), pb = mesh.GetVertex(eb);
                     return (evaluate(ref q, pa) <= evaluate(ref q, pb)) ? pa : pb;
                 } else if (ba) {

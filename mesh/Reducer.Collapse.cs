@@ -204,6 +204,8 @@ namespace g3
 			bool bIsBoundaryEdge = (t1 == DMesh3.InvalidID);
             if (is_flat_triangle(t0) || is_flat_triangle(t1))
                 return ProcessResult.Ignored_Constrained;
+            if (seamVertices > 0 && collapse_touches_seam(a, b))
+                return ProcessResult.Ignored_Constrained;
 
 			// look up 'other' verts c (from t0) and d (from t1, if it exists)
 			Index3i T0tv = mesh.GetTriangle(t0);
@@ -236,7 +238,9 @@ namespace g3
                         return ProcessResult.Ignored_Constrained;
                 }
                 bool ba = IsBoundaryV(a), bb = IsBoundaryV(b);
-                if (ba && bb)
+                if (ba && bb && (a < seamVertices || b < seamVertices))
+                    collapse_to = a < seamVertices ? a : b;     // (a patch: its border stays)
+                else if (ba && bb)
                     collapse_to = (vNewPos.DistanceSquared(vA) < vNewPos.DistanceSquared(vB)) ? a : b;  // as chosen in OptimalPoint()
                 else if (bb)
                     collapse_to = b;
@@ -591,7 +595,7 @@ skip_to_end:
             if (constraints != null) {
                 VertexConstraint vc = constraints.GetVertexConstraint(vid);
                 if (vc.Target != null) 
-                    return vc.Target.Project(vNewPos, vid);
+                    return vc.Target.Project(vNewPos, vertexOf == null ? vid : vertexOf[vid]);
                 if (vc.Fixed)
                     return vNewPos;
             }
