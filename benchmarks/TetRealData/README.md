@@ -7,10 +7,10 @@ How often the tet meshers give a right result on real models, and the tools that
 ```
 dotnet build benchmarks/TetRealData -c Release
 benchmarks/TetRealData/run.sh <sample> <shard> <shards> <rows file> [most models]
-python3 benchmarks/TetRealData/evaluate.py <rows files>
+python3 benchmarks/TetRealData/evaluate.py [--class=<arm>] <rows files>
 dotnet run -c Release --project benchmarks/TetRealData -- judge <library | finished | default> <files> [-sides]
 dotnet run -c Release --project benchmarks/TetRealData -- judge-faults
-python3 -m unittest discover -s benchmarks/TetRealData -p 'test_*.py'
+python3 -m unittest discover -s benchmarks/TetRealData -p 'test_*.py'      # by hand: no CI job runs them
 ```
 
 The methods: `library` is `MeshEnvelopeTetrahedralization`, `finished` is `MeshTetrahedralization` with `SurfaceTolerance` = 0.001 and `FinishSurfaceTolerance`, `default` is
@@ -21,7 +21,8 @@ hours, most of them for the second check.
 
 ## What counts as right
 
-The method says `Success` within 900 s, and two checks agree.
+The method says `Success` within 900 s, and two checks agree. A model with no result, with a crash or with a second check that was cut off is not right; `evaluate.py` names these, and the models of which it
+is not known whether they are closed.
 
 **The judge** (`Judge.cs`):
 - valid tets, a border without crossings, no angle below 1 degree, 1st percentile of the smallest angles at least 5 degrees;
@@ -34,8 +35,8 @@ The method says `Success` within 900 s, and two checks agree.
 It passes if they agree everywhere except within 0.5 % of the diagonal from a surface. The default has the judge only: the second check would take minutes on its hundreds of thousands of tets.
 
 `judge-faults` runs both checks on right and wrong results with known answers: added spikes, filled pockets, slits and holes, lost or joined parts, also where bodies cross. Reviews planted most of
-them, after earlier versions of the judge had accepted them. The second check alone reads two of them otherwise: a right
-result with one cell between two places that touch in the input, and a filled hole in a thin flange, which is no deeper than 0.38 % of the diagonal. Accepted by intent: what changes the shape by less than 2 % of the diagonal without changing a count.
+them, after earlier versions of the judge had accepted them. The second check alone reads three of them otherwise: two right results
+with a cell between places that touch in the input, and a filled hole in a thin flange, which is no deeper than 0.38 % of the diagonal. Accepted by intent: what changes the shape by less than 2 % of the diagonal without changing a count.
 
 ## The samples
 
@@ -64,7 +65,8 @@ Runs on GitHub runners, 27 and 28 December 2026, one process at a time. Right of
 
 On #2964: [`thingi`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964#issuecomment-8126971673), [`parts`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964#issuecomment-8139488852),
 [`web-1`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964#issuecomment-8131577492), [`web-2`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964#issuecomment-8142443387).
-`evaluate.py` gives these numbers from the logs of those runs. The successes that a check refuses in the default count the judge only.
+`evaluate.py` gives these numbers from the logs of those runs, for `web-2` with `--class=library-own`: in that run `library` was the class with a change that was left out, and `library-own` the class as it is.
+One of the 425 files of `web-1` (7a91219e53e840f0a641e597fa70cb0b) is in no rate: `facts` did not finish within 600 s, so it is not known whether it is closed. The successes that a check refuses in the default count the judge only.
 
 ## Limits
 

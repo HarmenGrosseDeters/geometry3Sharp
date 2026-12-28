@@ -72,6 +72,8 @@ namespace TetRealData
             test(false, "inward body lost", Joined(Surface(Cube), Turned(Surface(Box(30, 0, 0, 35, 5, 5)))), Cube, "parts");
             test(false, "hollow space of an inside-out body lost", Turned(Surface(Less(Cube, room))), Cube, "hollows");
             test(false, "antenna lost", Surface(Or(Cube, spike)), Cube, "lost or filled");
+            // (2.4 % of the diagonal: just over the limit of 2 %)
+            test(false, "rib lost", Surface(Or(Cube, rib)), Cube, "lost or filled");
             test(false, "nothing", Surface(Cube), Nothing);
             // from the second review: more than 64 parts (the library compares no more), and what is added to an open input
             Solid many = (x, y, z) => x >= 30 && x < 46 && y >= 26 && y < 42 && x % 2 == 0 && y % 2 == 0 && z == 0, flanged = Or(Cube, Box(24, 0, 0, 36, N, 1)), small = Box(28, 10, 0, 29, 11, 1); DMesh3 open = Opened(Surface(Cube));
@@ -92,8 +94,6 @@ namespace TetRealData
                 TetMesh3 t = Tets(Cube); for (int v = 0; v < t.Vertices.Count; ++v) if (t.Vertices[v].y >= 12) t.Vertices[v] = new Vector3d(t.Vertices[v].x, t.Vertices[v].y - 1 + w, t.Vertices[v].z);
                 Console.WriteLine($"slit {w / filled.GetBounds().DiagonalLength:P2} filled, second check: {SideCheck.Run(t, narrow, 1000).Line()}"); }
             Console.WriteLine($"second check disagrees in {other} cases");
-            // known limit, said in the README: what sticks out by less than 2 % of the diagonal
-            Console.WriteLine($"limit      rib of 2.4 % of the diagonal lost: {Judge.Line(Tets(Cube), Surface(Or(Cube, rib)), out _)}");
             Console.WriteLine(bad == 0 ? "all cases judged right" : $"{bad} cases judged WRONG"); return bad;
         }
 

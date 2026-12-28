@@ -19,7 +19,8 @@ judged() {     # <id> <file>
   done
 }
 converted() {     # <id> <file>: what the input is, and one file that every method then reads
-  timeout 600 dotnet "$DLL" facts "$2" "$DIR/$1.g3mesh" "$1" 2> "$DIR/err" < /dev/null | say; [ "${PIPESTATUS[0]}" -eq 0 ] || echo "$1 | facts | EXIT" | say
+  local rc
+  timeout 600 dotnet "$DLL" facts "$2" "$DIR/$1.g3mesh" "$1" 2> "$DIR/err" < /dev/null | say; rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] || echo "$1 | facts | EXIT $rc" | say
   [ -s "$DIR/$1.g3mesh" ] && judged "$1" "$DIR/$1.g3mesh"
 }
 [ "$SHARD" = 0 ] && { thingi 218730 && judged 218730 "$DIR/218730.stl" || echo "218730 | - | MISSING" | say; }
