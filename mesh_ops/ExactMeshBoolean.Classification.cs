@@ -276,31 +276,8 @@ namespace g3
             bool[] outsideZeroOne = new bool[nm];
             // (RetainClassification: only the pieces with a coplanar stack, for the contact regions of BooleanVolumeGradient)
             int[][] front = (RecordCertificate || RetainClassification) ? new int[n][] : null;
-            // (RefuseInsideOutInputs: the closed inputs with a negative winding number, where the decision about a piece is another one with the absolute values of
-            // all negative ones, and the input triangles with a negative one on a side)
-            bool[] insideOut = WindingPredicate is null ? new bool[nm] : null;
-            changedVolume = new double[2 * nm];
-            changedArea = new double[nm];
-            negativeSource = insideOut == null ? null : new bool[arr.Triangles.Count];
             bool[] isTouched = new bool[nm];
             var touched = new List<int>();
-            var negative = new HashSet<int>();
-            // the operation with the absolute values of the negative winding numbers
-            var turned = new List<int>();
-            Func<bool, bool> insideTurned = (given) => {
-                turned.Clear();
-                foreach (int m in touched)
-                    if (ExactWinding[m] && winding[m] < 0)
-                        turned.Add(m);
-                if (turned.Count == 0)
-                    return given;
-                foreach (int m in turned)
-                    winding[m] = -winding[m];
-                bool result = inside(winding, touched);
-                foreach (int m in turned)
-                    winding[m] = -winding[m];
-                return result;
-            };
             Action<int, int> add = (m, d) => {
                 if (isTouched[m] == false) {
                     isTouched[m] = true;
@@ -327,6 +304,21 @@ namespace g3
                 winding[m] = saved;
                 return result;
             };
+            // (RefuseInsideOutInputs: the closed inputs with a negative winding number on a side of the piece, and the operation with the absolute values of those)
+            bool askInsideOut = RefuseInsideOutInputs && WindingPredicate is null && TriangleWeights == null;
+            insideOutEffect = null;
+            var negative = new List<int>();
+            int[] given = new int[nm];
+            Func<bool> insideTurned = () => {
+                foreach (int m in negative) {
+                    given[m] = winding[m];
+                    winding[m] = Math.Abs(winding[m]);
+                }
+                bool result = inside(winding, touched);
+                foreach (int m in negative)
+                    winding[m] = given[m];
+                return result;
+            };
             for (int i = 0; i < n; ++i) {
                 if (representative[i] == false)
                     continue;
@@ -346,17 +338,13 @@ namespace g3
                 if (front != null && (RecordCertificate || stack[i] != null))
                     front[i] = (int[])winding.Clone();
                 foreach (int m in touched)
-                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1))
+                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
                         outsideZeroOne[m] = true;
-                bool inFront = inside(winding, touched);
-                bool frontTurned = false, anyNegative = false;
-                if (insideOut != null) {
-                    frontTurned = insideTurned(inFront);
-                    foreach (int m in turned) {
-                        negative.Add(m);
-                        anyNegative = true;
+                        if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                            negative.Add(m);
                     }
-                }
+                bool inFront = inside(winding, touched);
+                bool frontTurned = negative.Count > 0 ? insideTurned() : inFront;
                 foreach (int m in openInputs) {
                     mine[m] = ot.Mesh == m;
                     if (stack[i] != null)
@@ -389,31 +377,19 @@ namespace g3
                         if (sheetFront[m] != null && sheetFront[m][i] != sheetBack[m][i])
                             add(m, sheetBack[m][i] - sheetFront[m][i]);
                 foreach (int m in touched)
-                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1))
+                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
                         outsideZeroOne[m] = true;
+                        if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                            negative.Add(m);
+                    }
                 bool inBack = inside(winding, touched);
                 keep[i] = inFront != inBack;
                 flip[i] = inFront;
-                if (insideOut != null) {
-                    bool backTurned = insideTurned(inBack);
-                    foreach (int m in turned) {
-                        negative.Add(m);
-                        anyNegative = true;
-                    }
-                    if (anyNegative) {
-                        if ((frontTurned != backTurned) != keep[i] || (keep[i] && frontTurned != flip[i])) {
-                            add_changed_region(ot, (frontTurned ? 1 : 0) - (inFront ? 1 : 0), (backTurned ? 1 : 0) - (inBack ? 1 : 0), negative);
-                            foreach (int m in negative)
-                                insideOut[m] = true;
-                            if (negative.Contains(ot.Mesh))
-                                negativeSource[ot.Source] = true;
-                            if (stack[i] != null)
-                                foreach (int ti in stack[i])
-                                    if (negative.Contains(arr.Triangles[ti].Mesh))
-                                        negativeSource[ti] = true;
-                        }
-                        negative.Clear();
-                    }
+                if (negative.Count > 0) {
+                    bool backTurned = insideTurned();
+                    if (frontTurned != inFront || backTurned != inBack)
+                        add_inside_out_effect(ot, stack[i], (frontTurned ? 1 : 0) - (inFront ? 1 : 0), (backTurned ? 1 : 0) - (inBack ? 1 : 0), negative);
+                    negative.Clear();
                 }
                 foreach (int m in openInputs) {
                     bool zeroBack = winding[m] > 0 ? insideWith(m, 0) : inBack;
@@ -438,7 +414,6 @@ namespace g3
                     classifiedWithoutEffect.Add(m);
             CertificateFront = front;
             WindingOutsideZeroOneOfInput = outsideZeroOne;
-            InsideOutMattersOfInput = insideOut;
             steps.LapMicroseconds("classification.decisions");
         }
 

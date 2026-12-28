@@ -182,7 +182,12 @@ namespace g3
             /// an input with the role Sheet cannot be used as stated (see SheetReason, Error and the Sheet witness fields); Result is null.
             /// A sheet is never repaired, reoriented or classified by generalized winding numbers: it is an exact tool or it is refused
             /// </summary>
-            SheetRefused = 9
+            SheetRefused = 9,
+            /// <summary>
+            /// RefuseInsideOutInputs: a closed input, or a closed part of it, is stored inside out and the result would lack its solid; Error names the input and the
+            /// ways out. Result is null
+            /// </summary>
+            InsideOutInput = 10
         }
 
         /// <summary> the role of an input mesh (see Roles) </summary>
@@ -463,10 +468,6 @@ namespace g3
         // is outside {0, 1} on a side of some classified piece (it overlaps itself: 2 or more, or it is inside out: -1); null before the classification
         // ran (also after a failure before it)
         internal bool[] WindingOutsideZeroOneOfInput;
-        internal bool[] InsideOutMattersOfInput;
-        bool[] negativeSource;
-        public bool RefuseInsideOutInputs = false;
-        internal int InsideOutRefused;
         internal int[] NestingSelfIntersectingPairsOfInput;
         // tests: called with the input triangle of each component's ray before it is shot (it may throw InvalidOperationException,
         // as a ray that finds no direction does)
@@ -1322,7 +1323,6 @@ namespace g3
             ReorientedTriangles = Contacts = InsideOutCells = InsideOutUndecided = 0;
             InsideOutCellsOfInput = null;
             WindingOutsideZeroOneOfInput = null;
-            InsideOutMattersOfInput = null;
             NestingSelfIntersectingPairsOfInput = null;
             ExactWindingA = ExactWindingB = false;
             ExactWinding = null;
@@ -1623,6 +1623,16 @@ namespace g3
                     return fail(BooleanStatus.OpenInput, unresolved_error());
                 }
             }
+            // (before the certificate takes the classification, so a refused run keeps none)
+            string insideOutError = Cancellation.IsCancellationRequested ? null : inside_out_refusal(prepared);
+            insideOutEffect = null;
+            if (insideOutError is null == false) {
+                if (CountInsideOutCells)
+                    InsideOutCells = count_inside_out(prepared);
+                Result = null;
+                arr.Trees = null;
+                return fail(BooleanStatus.InsideOutInput, insideOutError);
+            }
             if (RecordCertificate || RetainClassification) {
                 CertificateKeep = (bool[])keep.Clone();
                 CertificateFlip = (bool[])flip.Clone();
@@ -1632,7 +1642,6 @@ namespace g3
                 return cancelled();
             if (CountInsideOutCells)
                 InsideOutCells = count_inside_out(prepared);
-            InsideOutRefused = RefuseInsideOutInputs && InsideOutMattersOfInput != null && Array.IndexOf(InsideOutMattersOfInput, true) >= 0 ? inside_out_parts(prepared) : 0;
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             // (the box trees are read by the winding queries of the classification only: about 80 bytes per input
@@ -1881,7 +1890,7 @@ namespace g3
         /// </summary>
         internal bool SameBeforeRounding(ExactMeshBoolean asked)
         {
-            return asked.TrackSources == false && Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
+            return asked.TrackSources == false && Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells && RefuseInsideOutInputs == asked.RefuseInsideOutInputs
                 && MaxPieces == asked.MaxPieces && CellGraphMinMeshes == asked.CellGraphMinMeshes && CellGraphMinPatches == asked.CellGraphMinPatches && CullOutsideA == asked.CullOutsideA
                 && OnlyAskCovers == asked.OnlyAskCovers && CoverMinCrossings == asked.CoverMinCrossings && CoverMaxCrossings == asked.CoverMaxCrossings && CoversMayBeNegative == asked.CoversMayBeNegative
                 && (CoverCore is null) == (asked.CoverCore is null) && (CoreAgrees is null) == (asked.CoreAgrees is null)

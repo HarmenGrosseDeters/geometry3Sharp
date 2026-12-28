@@ -642,7 +642,7 @@ namespace g3
             // 2. Input preparation, exact arrangement, and 4A-1 cell-graph classification via ExactMeshBoolean.
             var ebInputs = new List<DMesh3>(nm);
             for (int m = 0; m < nm; ++m) ebInputs.Add(Inputs[m]);
-            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 Orientation = Orientation,
                 AllowOpenMeshes = false,
                 MaxPieces = MaxPieces,

@@ -27,22 +27,4 @@ static class Scenes {
     return parts; }
   static DMesh3 Join(List<Part> ps,bool given){ var m=new DMesh3(); foreach(var p in ps){ var q=new DMesh3(p.M); if(given&&p.Turned) q.ReverseOrientation(); MeshEditor.Append(m,q);} return m; }
   static void Rotate(DMesh3 m, Quaterniond q, Vector3d o){ foreach(int v in m.VertexIndices().ToArray()) m.SetVertex(v,q*m.GetVertex(v)+o); }
-  public static void Show(int seed){ var r=new Random(seed); bool grid=r.Next(2)==0; bool plain=r.Next(5)==0; var A=Input(r,grid,!plain); var B=Input(r,grid,!plain&&r.Next(2)==0);
-    Console.WriteLine($"-- {seed} grid {grid}"); foreach(var (n,P) in new[]{("A",A),("B",B)}) foreach(var q in P) Console.WriteLine($"  {n} t{q.M.TriangleCount} {q.B.Min} {q.B.Max} vol {Vol(q.M):G3} hollow {q.Hollow} turned {q.Turned}");
-    foreach(var op in new[]{ExactMeshBoolean.Operations.Union,ExactMeshBoolean.Operations.Intersection,ExactMeshBoolean.Operations.Difference}) foreach(bool g in new[]{true,false}){ var x=new ExactMeshBoolean(Join(A,g),Join(B,g),op){RefuseInsideOutInputs=true,CountInsideOutCells=true}; x.Compute(); Console.WriteLine($"  {op} given {g} vol {Vol(x.Result):G6} count {x.InsideOutCells} "+(x.InsideOutPartsForTests==null?"":string.Join(" ",x.InsideOutPartsForTests.Take(5).Select(p=>$"[{p.Mesh} t{p.Triangles} V{p.Volume:G3} {p.Why}]")))); } }
-  public static void Run(int from,int count,bool show){
-    int[] c=new int[16]; var o=new object(); long same=0;
-    Parallel.For(from,from+count,new ParallelOptions{MaxDegreeOfParallelism=4},seed=>{ var r=new Random(seed); bool grid=r.Next(2)==0; bool plain=r.Next(5)==0; var A=Input(r,grid,!plain); var B=Input(r,grid,!plain&&r.Next(2)==0);
-      DMesh3 ga=Join(A,true),gb=Join(B,true),ta=Join(A,false),tb=Join(B,false); if(r.Next(3)==0){ var q=new Quaterniond(new Vector3d(r.NextDouble(),r.NextDouble(),1).Normalized,r.NextDouble()*360); var t=new Vector3d(r.NextDouble(),r.NextDouble(),0)*1000; foreach(var m in new[]{ga,gb,ta,tb}) Rotate(m,q,t); }
-      bool any=A.Concat(B).Any(p=>p.Turned);
-      foreach(var op in new[]{ExactMeshBoolean.Operations.Union,ExactMeshBoolean.Operations.Intersection,ExactMeshBoolean.Operations.Difference}){
-        var x=new ExactMeshBoolean(ga,gb,op){RefuseInsideOutInputs=true,CountInsideOutCells=true}; bool ok=x.Compute(); var y=new ExactMeshBoolean(ta,tb,op){RefuseInsideOutInputs=true}; bool ok2=y.Compute();
-        if(!ok||!ok2){ lock(o) c[0]++; continue; }
-        double s=Vol(y.Result), a=Area(y.Result), scale=Math.Max(1,Math.Abs(Vol(ta))+Math.Abs(Vol(tb)));
-        double dv=Math.Abs(Vol(x.Result)-s)/scale, da=Math.Abs(Area(x.Result)-a)/scale; bool right=dv<1e-13&&da<1e-6; bool refuse=x.InsideOutRefused>0;
-        lock(o){ c[1]++; if(y.InsideOutRefused>0){ c[2]++; Console.WriteLine($"UNTURNED REFUSED {seed} {op} {y.ChangedForTests} "+string.Join(" ",y.InsideOutPartsForTests.Take(4).Select(p=>$"[{p.Mesh} t{p.Triangles} V{p.Volume:G3} {p.Why}]"))); }
-          if(!any) c[3]++; else if(right&&!refuse) c[4]++; else if(!right&&refuse) c[5]++; else if(right&&refuse){ c[6]++; if(show) Console.WriteLine($"RIGHT REFUSED {seed} {op} count {x.InsideOutCells} {x.ChangedForTests} "+string.Join(" ",x.InsideOutPartsForTests.Take(4).Select(p=>$"[{p.Mesh} t{p.Triangles} V{p.Volume:G3} {p.Why}]"))); }
-          else { c[7]++; if(show) Console.WriteLine($"WRONG NOT REFUSED {seed} {op} dv {dv:G3} da {da:G3} count {x.InsideOutCells} {x.ChangedForTests} matters {string.Join("",x.InsideOutMattersOfInput.Select(q=>q?1:0))} "+(x.InsideOutPartsForTests==null?"":string.Join(" ",x.InsideOutPartsForTests.Take(4).Select(p=>$"[{p.Mesh} t{p.Triangles} V{p.Volume:G3} {p.Why}]")))); }
-          if(right&&x.InsideOutCells>0) c[8]++; if(!right&&x.InsideOutCells==0) c[9]++; } } });
-    Console.WriteLine($"results {c[1]} (failed {c[0]}); no part turned {c[3]}, refused although nothing is turned {c[2]}; right kept {c[4]}, wrong refused {c[5]}, RIGHT REFUSED {c[6]}, WRONG KEPT {c[7]} | plain count: right refused {c[8]}, wrong kept {c[9]}");
-  } }
+}
