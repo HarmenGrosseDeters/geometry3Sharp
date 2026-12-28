@@ -26,12 +26,10 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(plain.GetTriangle(tid), flat.GetTriangle(tid));
             foreach (int vid in plain.VertexIndices())
                 Assert.Equal(plain.GetVertex(vid), flat.GetVertex(vid));      // (exact)
-            Assert.True(flatTrees.Count >= 2);      // the input's tree and that of the check for missing surface
+            Assert.NotEmpty(flatTrees);      // the trees of the input
             Assert.All(plainTrees, t => Assert.Equal(0, t.FlatNearestBuildCount));
             Assert.All(flatTrees, t => Assert.True(t.UseFlatNearest));
-            Assert.Equal(1, flatTrees[0].FlatNearestBuildCount);
-            if (!largerCells)      // (the check of the larger cells' result asks too little here to pay for a copy)
-                Assert.All(flatTrees, t => Assert.Equal(1, t.FlatNearestBuildCount));
+            Assert.All(flatTrees, t => Assert.Equal(1, t.FlatNearestBuildCount));
         }
 
         static DMesh3 Offset(DMesh3 input, bool largerCells, bool plain, out List<DMeshAABBTree3> trees)

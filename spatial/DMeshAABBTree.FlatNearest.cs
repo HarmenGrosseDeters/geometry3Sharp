@@ -19,7 +19,7 @@ namespace g3
         /// <see cref="FindNearestTriangle(Vector3d, out double, double)"/> build and query a flat contiguous
         /// box array plus leaf-ordered triangle ID array once enough queries have run to amortize the copy
         /// without exceeding 5% worst-case overhead on runs stopping right after the copy. Off by default;
-        /// MeshOffset switches it on for its own trees.
+        /// MeshOffset switches it on for the tree of its input.
         /// </summary>
         internal bool UseFlatNearest = UseFlatNearestDefault;
 

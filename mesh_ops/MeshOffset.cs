@@ -1265,8 +1265,9 @@ namespace gs
             return deviation <= tolerance && !double.IsInfinity(deviation);      // (no bound: not within an infinite tolerance either)
         }
 
-        // The offset asks its trees for the nearest triangle millions of times: from a flat copy of the boxes, which the tree makes
-        // after enough questions (DMeshAABBTree3.UseFlatNearest, #3369). Same answers, about a quarter less time for the whole call.
+        // The offset asks the input's tree for the nearest triangle millions of times: from a flat copy of the boxes, which the tree
+        // makes after enough questions (DMeshAABBTree3.UseFlatNearest, #3369; about 53 bytes for each input triangle). Same answers.
+        // Not for the trees of the result: they are many times larger, and the copy cost up to 60 MB there for a few percent of time.
         static DMeshAABBTree3 flat_nearest(DMeshAABBTree3 tree)
         {
             tree.UseFlatNearest = !PlainNearestForTests;
