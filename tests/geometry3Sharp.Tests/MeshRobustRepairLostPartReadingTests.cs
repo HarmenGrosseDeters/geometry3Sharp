@@ -61,7 +61,7 @@ namespace geometry3Sharp.Tests
         public void AResultWithAnotherVolume_StaysRefused()
         {
             // cells of a tenth of the body: every part is there, 990 of 996 of the volume
-            var r = new MeshRobustRepair(Hollow(2.5, true)) { ExactResolve = false, NoClusterRepair = true, AlphaWrapFallback = false, SolidifyResolution = 10, MinVolumeIoU = 0.999 };
+            var r = new MeshRobustRepair(Hollow(2.5, true)) { ExactResolve = false, NoClusterRepair = true, AlphaWrapFallback = false, SolidifyResolution = 10, MinVolumeIoU = 0.999, RefineLostPlaces = false };
             Assert.False(r.Apply(), "V " + Invariance.Volume(r.Mesh));
             Assert.Contains("is lost", r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
