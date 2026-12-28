@@ -119,6 +119,27 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(unmarked.GridLostLength));
         }
 
+        // refused with the second grid: the repair asks with the first one too, so that nothing is refused for the second one alone
+        [Fact]
+        public void ARefusalWithTheSecondGrid_AsksTheFirstOne()
+        {
+            // (a hollow space much smaller than a cell, whose wall is not put back: refused with both)
+            DMesh3 hollow = Box(new Vector3d(-0.2, -0.2, -0.2), new Vector3d(0.01, 0.01, 0.01));
+            hollow.ReverseOrientation();
+            DMesh3 given = Join(hollow, WithBar(0.03));
+            MeshRobustRepair r = Repair(given), without = Repair(given, false);
+            r.NoHollowsPutBack = without.NoHollowsPutBack = true;
+            Assert.False(r.Apply());
+            Assert.False(without.Apply());
+            Assert.Equal(MeshRobustRepair.HollowFilled, without.ResultReason);
+            Assert.Equal(without.ResultReason, r.ResultReason);
+            Assert.Equal(r.ResultReason, r.GridSecondReason);
+            // (the numbers are those of the first grid)
+            Assert.True(r.GridPlacesBefore > 30, r.GridPlacesBefore.ToString());
+            Assert.Equal(-1, r.GridPlacesAfter);
+            Assert.Equal("", Invariance.Difference(without.Mesh, r.Mesh));
+        }
+
         [Fact]
         public void NothingLost_NoSecondGrid()
         {
@@ -233,6 +254,19 @@ namespace geometry3Sharp.Tests
             int a = sheet.AppendVertex(new Vector3d(1.5, 0, 0)), b = sheet.AppendVertex(new Vector3d(2, 0, 0)), c = sheet.AppendVertex(new Vector3d(2, 0.5, 0));
             sheet.AppendTriangle(a, b, c);
             Assert.Equal("", marks(sheet, Cube));
+        }
+
+        // Look asks every fourth sample first where the surface runs inside the solid: a plate through a small hollow space in the middle of it bounds the solid for a cell and a half only
+        [Fact]
+        public void AShortPieceBetweenTheSamplesThatAreAskedFirst()
+        {
+            DMesh3 hollow = Box(Vector3d.Zero, new Vector3d(0.08, 0.08, 0.08));
+            hollow.ReverseOrientation();
+            MeshRobustRepairGridPlaces places = Look(Join(Cube, hollow, Box(Vector3d.Zero, new Vector3d(0.8, 0.8, 0.03))), Cube);
+            // (cells of 0.1, so samples about every 0.025 on both faces of the plate)
+            int ofPlate = places.Points.Count(p => Math.Abs(Math.Abs(p.z) - 0.03) < 1e-9 && Math.Abs(p.x) < 0.079 && Math.Abs(p.y) < 0.079);
+            Assert.InRange(ofPlate, 44, 52);
+            Assert.DoesNotContain(places.Points, p => p.MaxAbs > 0.0801);
         }
 
         // a mark asks for a cell of depth or length; and the result as it is at the end is asked
