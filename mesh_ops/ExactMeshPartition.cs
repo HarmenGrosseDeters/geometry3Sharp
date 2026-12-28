@@ -229,7 +229,7 @@ namespace g3
         /// <summary>Test hook (#2203): the rounding pass after an absorption of a touching cavity is taken as not clean, to test the fallback.</summary>
         internal bool ForceNotCleanAfterTouchingAbsorptionForTest { get; set; } = false;
 
-        /// <summary> for tests: the round after the absorption of cells that the last step could not keep counts as not clean, with defects of each kind </summary>
+        /// <summary> for tests: the round after the absorption of cells that the last step could not keep counts as not clean, with other defects than before </summary>
         internal bool ForceNotCleanAfterLostAbsorptionForTest { get; set; } = false;
         internal bool ForceViolationAfterTouchingAbsorptionForTest { get; set; } = false;
 
@@ -834,7 +834,7 @@ namespace g3
                     clean = false; lastSpots = null; lastEscSnap = null;
                     MaxRoundingBound = double.PositiveInfinity;
                     sharedThreeHits = new List<SharedThreeHit> { default(SharedThreeHit), default(SharedThreeHit), default(SharedThreeHit) };
-                    lastInvertedMaterials = new List<int> { 1 };
+                    lastInvertedMaterials = new List<int>();
                     lastInvertedShellBoxes = new List<AxisAlignedBox3d> { default(AxisAlignedBox3d) };
                     lastPinchBoxes = new List<AxisAlignedBox3d> { default(AxisAlignedBox3d) };
                     lastStage1FailureReason = "for a test";

@@ -212,6 +212,7 @@ namespace geometry3Sharp.Tests
             AssertSame(before, after);
             Assert.Single(after.AbsorbedCells);
             Assert.NotEqual(p.UnroundedPieceBackMat, after.UnroundedPieceBackMat);
+            Assert.Contains(p.MaterialIds, m => p.ExactMaterialVolumes[m].Lo != before.ExactMaterialVolumes[m].Lo);
             if (rule == PartitionMaterialRule.HighestIndexWins) Assert.NotEqual(p.UnroundedPieceFlipped, after.UnroundedPieceFlipped);
 
             // and beside other bodies with two shells turned over
