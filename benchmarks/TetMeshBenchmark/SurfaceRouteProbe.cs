@@ -20,7 +20,7 @@ static class SurfaceRouteProbe
         string file = args[1], id = args[2];
         double hDiv = double.Parse(args[3], inv), wrapAlpha = args.Length > 4 ? double.Parse(args[4], inv) : 0;
         string F(double x) => x.ToString("G6", inv);
-        DMesh3 input = file == "cube" || file == "slot" ? Procedural(file) : Weld(StandardMeshReader.ReadMesh(file));
+        DMesh3 input = file == "cube" || file == "slot" ? Procedural(file) : Weld(StandardMeshReader.ReadMergedMesh(file));
         double diag = input.CachedBounds.DiagonalLength;
         string arm = wrapAlpha > 0 ? "A" + F(wrapAlpha) : "C";
         var sw = Stopwatch.StartNew();
@@ -73,7 +73,7 @@ static class SurfaceRouteProbe
         var inv = CultureInfo.InvariantCulture;
         string F(double x) => x.ToString("G6", inv);
         string id = args[3];
-        DMesh3 input = Weld(StandardMeshReader.ReadMesh(args[2]));
+        DMesh3 input = Weld(StandardMeshReader.ReadMergedMesh(args[2]));
         double diag = input.CachedBounds.DiagonalLength;
         var m = new TetMesh3();
         foreach (string line in System.IO.File.ReadLines(args[1])) {

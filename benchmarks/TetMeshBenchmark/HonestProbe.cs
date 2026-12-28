@@ -20,7 +20,7 @@ static class HonestProbe
         if (args[1] == "slab") input = Box(3000, 3000, 35);
         else if (args[1] == "cube") input = Box(1, 1, 1);
         else if (args[1] == "sphere") { var s = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 12 }; s.Generate(); input = s.MakeDMesh(); MergeOf(input); }
-        else { input = StandardMeshReader.ReadMesh(args[1]); MergeOf(input); }
+        else { input = StandardMeshReader.ReadMergedMesh(args[1]); MergeOf(input); }
         double diag = input.CachedBounds.DiagonalLength;
         var sw = Stopwatch.StartNew();
         bool asShipped = args.Length > 3 && args[3] == "default";        // the library as it is, with its volume limit and finer tries
