@@ -372,6 +372,7 @@ sealed class Judge
     public readonly int PairsBetween;                            // pairs of triangles of two inputs that meet in more than a common corner or edge
     public readonly int PairsFirstTwo;                           // of the first two inputs
     public readonly int MinWinding, MaxWinding;                  // seen on the lines
+    public readonly double[] InsideOut;                          // of each input: the longest piece of a line where it goes round the wrong way, in diagonals
     readonly bool[] simple;                                      // the input has winding numbers 0 and 1 only, as far as seen
     readonly (P3 o, P3 d, List<(double t, int tri, int sign)> hits)[] lines = { };
 
@@ -393,6 +394,7 @@ sealed class Judge
         Diagonal = (tree.Hi - tree.Lo).Length;
         Closed = Inputs.All(s => s.Closed());
         simple = Inputs.Select(_ => true).ToArray();
+        InsideOut = new double[Inputs.Length];
         for (int i = 0; i < Inputs.Length; ++i) {
             int n = Inputs[i].Count == 0 ? 0 : new Tree(Inputs[i]).Crossings(10, out _).Count;
             InputCrossings += n;
@@ -428,13 +430,16 @@ sealed class Judge
                 hits.Sort();
                 made[a] = (aims[a], d, hits);
                 int lo = 0, hi = 0;
+                var negative = new double[w.Length];
                 for (int i = 0; i < hits.Count; ++i) {
                     int m = owner[hits[i].tri];
                     w[m] -= hits[i].sign;
                     if (i + 1 < hits.Count && hits[i + 1].t - hits[i].t < 1e-9 * Diagonal) continue;      // (faces in one place come in any order)
                     for (int j = 0; j < w.Length; ++j) { lo = Math.Min(lo, w[j]); hi = Math.Max(hi, w[j]); if (w[j] < 0 || w[j] > 1) simple[j] = false; }
+                    if (i + 1 == hits.Count) continue;
+                    for (int j = 0; j < w.Length; ++j) if (w[j] < 0) negative[j] = Math.Max(negative[j], (hits[i + 1].t - hits[i].t) / Diagonal);
                 }
-                lock (gate) { low = Math.Min(low, lo); high = Math.Max(high, hi); }
+                lock (gate) { low = Math.Min(low, lo); high = Math.Max(high, hi); for (int j = 0; j < w.Length; ++j) InsideOut[j] = Math.Max(InsideOut[j], negative[j]); }
                 break;
             }
         });

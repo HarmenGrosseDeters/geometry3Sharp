@@ -21,6 +21,8 @@ namespace gs
         /// </summary>
         public double FilledPieceLength { get; private set; } = double.NaN;
 
+        // (for a boolean: its own check of the result finds what matters to it, and the search took up to 10 s for a file of 5,000 triangles)
+        internal bool NoLostPieces;
         // ResultLosses without what mark_lost_pieces adds
         Losses lossesOfAll;
 

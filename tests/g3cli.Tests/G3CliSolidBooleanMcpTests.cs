@@ -232,12 +232,41 @@ namespace g3cli.Tests
         public void Report_SaysWhatTheRepairDidWithInnerShells()
         {
             var report = new SolidBooleanReport();
-            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshRobustRepair", UnclearHollowSpaces = 3, UnclearShellsFilled = 2, HollowSpacesPutBack = true });
+            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshRobustRepair", UnclearHollowSpaces = 3, UnclearShellsFilled = 2, WallsAcrossBodies = 4, WallsUnderAHole = 5, HollowSpacesPutBack = true });
             JsonNode r = Assert.Single(Commands.SerializeSolidBooleanReport(report)["repaired_inputs"].AsArray());
             Assert.Equal(1, I(r["index"]));
             Assert.Equal(3, I(r["unclear_hollow_spaces"]));
             Assert.Equal(2, I(r["unclear_shells_filled"]));
+            Assert.Equal(4, I(r["walls_across_bodies"]));
+            Assert.Equal(5, I(r["walls_under_a_hole"]));
             Assert.True(B(r["hollow_spaces_put_back"]));
+        }
+
+        [Fact]
+        public void Report_SaysWhatTheRepairLost()
+        {
+            var report = new SolidBooleanReport();
+            var hollow = new SolidBooleanInputRepair { Index = 0, Method = "MeshRobustRepair", RepairLosses = MeshRobustRepair.Losses.EnclosedSpace | MeshRobustRepair.Losses.DividedSpace | MeshRobustRepair.Losses.OpenSurface, DividedSpaceShare = 0.12, LostSurfaceShare = 0.04, LostOpenSurfaceShare = 0.03, WrapMissingVolumeShare = 0.66 };
+            report.RepairedInputs.Add(hollow);
+            report.RepairedInputs.Add(new SolidBooleanInputRepair { Index = 1, Method = "MeshAutoRepair" });
+            JsonArray r = Commands.SerializeSolidBooleanReport(report)["repaired_inputs"].AsArray();
+            Assert.Equal("open_surface,divided_space,enclosed_space", string.Join(",", r[0]["result_losses"].AsArray().Select(x => (string)x)));
+            Assert.Equal(0.04, (double)r[0]["lost_surface_share"], 1e-12);
+            Assert.Equal(0.03, (double)r[0]["lost_open_surface_share"], 1e-12);
+            Assert.Equal(0.66, (double)r[0]["wrap_missing_volume_share"], 1e-12);
+            Assert.Equal(0.12, (double)r[0]["divided_space_share"], 1e-12);
+            Assert.Null(r[0]["thickened_surface_share"]);
+            Assert.Empty(r[1]["result_losses"].AsArray());
+            string text = Commands.LossWarning(Commands.LossesOf(hollow));
+            Assert.Contains("66 %", text);
+            Assert.Contains("12 %", text);
+            Assert.Contains("open surface", text);
+            Assert.Equal("", Commands.LossWarning(Commands.LossesOf(report.RepairedInputs[1])));
+            Assert.Contains("a closed body", Commands.LossWarning(Commands.LossesOf(new SolidBooleanInputRepair { RepairLosses = MeshRobustRepair.Losses.Body })));
+            var walls = new SolidBooleanInputRepair { RepairLosses = MeshRobustRepair.Losses.UnclearHollowSpace, WallsAcrossBodies = 21, WallsUnderAHole = 34 };
+            text = Commands.LossWarning(Commands.LossesOf(walls));
+            Assert.Contains("several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: 21", text);
+            Assert.Contains("under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: 34", text);
         }
 
         [Fact]

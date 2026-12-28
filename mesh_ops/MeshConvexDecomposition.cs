@@ -181,6 +181,18 @@ namespace gs
         /// <summary>Optional cooperative cancellation predicate.</summary>
         public Func<bool> CancelF { get; set; }
 
+        /// <summary>Optional progress receiver notified per decomposition stage.</summary>
+        public IProgress<OperationProgress> Progress { get; set; }
+
+        internal StageProgressReporter activeProgress;
+        string progressStageSuffix = string.Empty;
+        int splitProgressCount;
+
+        internal string ProgressStageName(string baseName)
+        {
+            return string.IsNullOrEmpty(progressStageSuffix) ? baseName : baseName + progressStageSuffix;
+        }
+
         /// <summary>Outcome status of the most recent <see cref="Compute()"/> call.</summary>
         public ConvexDecompositionStatus Status { get; private set; } = ConvexDecompositionStatus.NotComputed;
 
@@ -292,22 +304,33 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
-            cutPastFilms = filmsCut = false;
-            if (Decompose())
-                return true;
-            if (Status != ConvexDecompositionStatus.CutFailed || !filmsCut)
-                return false;
-            // The cuts left films, whose rounded hulls may be what overlaps: once more with cuts past them. That can also cost hulls, so it is not the default.
-            var first = (MeshConvexDecomposition)MemberwiseClone();
-            cutPastFilms = true;
-            bool ok = Decompose();
-            var times = new Dictionary<string, long>(PhaseMilliseconds);
-            foreach (var phase in first.PhaseMilliseconds)
-                times[phase.Key] = phase.Value + (times.TryGetValue(phase.Key, out long ms) ? ms : 0);
-            if (!ok && Status != ConvexDecompositionStatus.Cancelled)
-                CopyResult(first);
-            PhaseMilliseconds = times;
-            return ok;
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = StageProgressReporter.Create(Progress);
+            progressStageSuffix = string.Empty;
+            splitProgressCount = 0;
+            try {
+                cutPastFilms = filmsCut = false;
+                if (Decompose())
+                    return true;
+                if (Status != ConvexDecompositionStatus.CutFailed || !filmsCut)
+                    return false;
+                // The cuts left films, whose rounded hulls may be what overlaps: once more with cuts past them. That can also cost hulls, so it is not the default.
+                var first = (MeshConvexDecomposition)MemberwiseClone();
+                cutPastFilms = true;
+                progressStageSuffix = "_retry";
+                splitProgressCount = 0;
+                bool ok = Decompose();
+                var times = new Dictionary<string, long>(PhaseMilliseconds);
+                foreach (var phase in first.PhaseMilliseconds)
+                    times[phase.Key] = phase.Value + (times.TryGetValue(phase.Key, out long ms) ? ms : 0);
+                if (!ok && Status != ConvexDecompositionStatus.Cancelled)
+                    CopyResult(first);
+                PhaseMilliseconds = times;
+                return ok;
+            } finally {
+                activeProgress = prevProgress;
+                progressStageSuffix = string.Empty;
+            }
         }
 
         // cutPastFilms: this run cuts past films (see TryCommitExactCutAnyCrossing); filmsCut: a cut of this run left a film.
@@ -348,6 +371,14 @@ namespace gs
                     return Fail(ConvexDecompositionStatus.InvalidInput, "input mesh contains non-finite vertex coordinates");
             }
 
+            StageProgressReporter rep = activeProgress;
+            string validateStage = rep != null ? ProgressStageName("validate") : null;
+            if (rep != null) {
+                rep.BeginStage(validateStage, 2);
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+            }
+
             // Decision 4B: strict clean-solid-only precondition (no silent auto-repair).
             var sw = Stopwatch.StartNew();
             string cleanReason = MeshRobustRepair.NotCleanReason(Mesh, checkSelfIntersections: true);
@@ -355,6 +386,12 @@ namespace gs
             PhaseMilliseconds["validate_input"] = sw.ElapsedMilliseconds;
             if (!string.IsNullOrEmpty(cleanReason))
                 return Fail(ConvexDecompositionStatus.NotCleanInput, "input mesh is not a clean closed solid: " + cleanReason);
+
+            if (rep != null) {
+                rep.ReportUnits(validateStage, 1, 2);
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+            }
 
             // Build exact centered power-of-two working frame over triangle-referenced vertices only.
             AxisAlignedBox3d bounds = UsedBounds(Mesh);
@@ -403,6 +440,12 @@ namespace gs
             var initialSolids = SplitCavityAwareSolids(workMesh);
             if (initialSolids.Count == 0)
                 return Fail(ConvexDecompositionStatus.NotCleanInput, "no positive-volume solid components found");
+
+            if (rep != null) {
+                rep.CompleteStage(validateStage, 2);
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+            }
 
             // Compute per-piece deterministic PCA frame (matches global PCA at root and adapts to local orientation on children).
             var leaves = new List<WorkingPiece>();
@@ -489,7 +532,16 @@ namespace gs
             double tauWorld = ExactPoint3.ScaleB(tauWork, frameExp);
             var swSimp = new Stopwatch();
 
+            string finalizeStage = rep != null ? ProgressStageName("finalize") : null;
+            if (rep != null) {
+                rep.BeginStage(finalizeStage, finalLeaves.Count);
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+            }
+
             for (int i = 0; i < finalLeaves.Count; ++i) {
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
                 WorkingPiece wp = finalLeaves[i];
                 DMesh3 partOut = FromWorkingFrame(wp.Part, center, frameExp);
                 if (CallerPartTestHook != null)
@@ -597,6 +649,18 @@ namespace gs
                     ConcavityCertified = certified,
                     Depth = wp.Depth
                 });
+
+                if (rep != null) {
+                    rep.ReportUnits(finalizeStage, i + 1, finalLeaves.Count);
+                    if (IsCancelled())
+                        return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                }
+            }
+
+            if (rep != null) {
+                rep.CompleteStage(finalizeStage, finalLeaves.Count);
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
             }
 
             if (MaxVerticesPerHull >= 4)
@@ -607,6 +671,8 @@ namespace gs
             if (PreventHullOverlap && outHullObjs.Length > 1) {
                 double contactTol = 1e-8 * ReferenceScale;
                 for (int i = 0; i < outHullObjs.Length && !overlapFinal; ++i) {
+                    if (IsCancelled())
+                        return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
                     for (int j = i + 1; j < outHullObjs.Length; ++j) {
                         // (caller frame, not centred: far from the origin the two tests can differ, so the edge loop alone decides here)
                         if (HullsOverlapInterior(outHullObjs[i], outHullObjs[j], contactTol, commonPointShortcut: false)) {
@@ -733,11 +799,24 @@ namespace gs
         {
             List<WorkingPiece> leaves = run.Leaves;
             var queue = run.Queue;
+            StageProgressReporter rep = activeProgress;
+            string splitStage = rep != null ? ProgressStageName("split") : null;
+            if (rep != null && queue.Count > 0) {
+                rep.BeginStage(splitStage, 0);
+                if (IsCancelled())
+                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+            }
 
             try {
                 while (queue.Count > 0) {
                     if (IsCancelled())
                         return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                    if (rep != null) {
+                        int count = Interlocked.Increment(ref splitProgressCount);
+                        rep.ReportIndeterminate(splitStage, count);
+                        if (IsCancelled())
+                            return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                    }
 
                     // Deterministic pop: highest estimated concavity first, tie-break by Depth then canonical mesh key.
                     int bestQi = 0;
