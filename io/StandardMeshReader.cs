@@ -548,11 +548,11 @@ namespace g3
 
         /// <summary>
         /// Everything in the file as one mesh, with default options. A file with one mesh gives that mesh, unchanged. Several
-        /// meshes are appended in file order without welding; the triangle groups are
-        /// renumbered from 0 so that no two parts share one (a part without groups becomes one group, a triangle without a group
-        /// stays without). Vertex normals, colors and UVs are kept where any part has them: the vertices of a part without normals
-        /// get normals computed from its triangles (zero for a vertex without one), those of a part without colors or UVs get
-        /// white or UV (0,0); materials and metadata of the parts are not kept.
+        /// meshes are appended in file order without welding; the triangle groups are renumbered from 0 so that no two parts
+        /// share one (a part without groups becomes one group, a triangle without a group stays without). Vertex normals, colors
+        /// and UVs are kept where any part has them: the vertices of a part without normals get normals computed from its
+        /// triangles (zero for a vertex without one), those of a part without colors or UVs get white or UV (0,0); materials and
+        /// metadata of the parts are not kept.
         /// Returns null if the read failed or the file holds no mesh.
         /// </summary>
         static public DMesh3 ReadMergedMesh(string sFilename)
