@@ -339,13 +339,17 @@ namespace g3
         {
             if (VertexCount == 0)
                 return AxisAlignedBox3d.Empty;
-            double x = 0, y = 0, z = 0;
-            foreach ( int vi in vertices_refcount ) {
-                x = vertices[3*vi]; y = vertices[3*vi + 1]; z = vertices[3*vi + 2];
-                break;
-            }
+            int n = vertices_refcount.max_index;
+            int first = 0;
+            while (first < n && !vertices_refcount.isValidUnsafe(first))
+                ++first;
+            if (first >= n)
+                return AxisAlignedBox3d.Empty;
+            double x = vertices[3*first], y = vertices[3*first + 1], z = vertices[3*first + 2];
             double minx = x, maxx = x, miny = y, maxy = y, minz = z, maxz = z;
-            foreach ( int vi in vertices_refcount ) {
+            for (int vi = first + 1; vi < n; ++vi) {
+                if (!vertices_refcount.isValidUnsafe(vi))
+                    continue;
                 x = vertices[3*vi]; y = vertices[3*vi + 1]; z = vertices[3*vi + 2];
                 if (x < minx) minx = x; else if (x > maxx) maxx = x;
                 if (y < miny) miny = y; else if (y > maxy) maxy = y;
@@ -440,8 +444,10 @@ namespace g3
         public double WindingNumber(Vector3d v)
         {
             double sum = 0;
-            foreach ( int tid in triangles_refcount )
-                sum += GetTriSolidAngle(tid, ref v);
+            int n = triangles_refcount.max_index;
+            for (int tid = 0; tid < n; ++tid)
+                if (triangles_refcount.isValidUnsafe(tid))
+                    sum += GetTriSolidAngle(tid, ref v);
             return sum / (4.0 * Math.PI);
         }
 

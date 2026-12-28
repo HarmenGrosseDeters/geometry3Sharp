@@ -13,11 +13,14 @@ namespace g3
             HaveBoundary = false;
             IsBoundaryVtxCache = new bool[mesh.MaxVertexID];
             if (bMeshIsClosed == false) {
-                foreach (int eid in mesh.BoundaryEdgeIndices()) {
-                    Index2i ev = mesh.GetEdgeV(eid);
-                    IsBoundaryVtxCache[ev.a] = true;
-                    IsBoundaryVtxCache[ev.b] = true;
-                    HaveBoundary = true;
+                int maxE = mesh.MaxEdgeID;
+                for (int eid = 0; eid < maxE; ++eid) {
+                    if (mesh.IsEdge(eid) && mesh.IsBoundaryEdge(eid)) {
+                        Index2i ev = mesh.GetEdgeV(eid);
+                        IsBoundaryVtxCache[ev.a] = true;
+                        IsBoundaryVtxCache[ev.b] = true;
+                        HaveBoundary = true;
+                    }
                 }
             }
         }

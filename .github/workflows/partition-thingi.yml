@@ -1,4 +1,4 @@
-name: Multi-material partitions of Thingi10K solids
+name: Multi-material partitions of real solids
 
 # ExactMeshPartition on scenes of several real solids that share space: overlapping, touching, nested, the parts of one file, cut pieces
 # (benchmarks/PartitionRealData, #3982). Every result is judged by separate code: walls, materials along lines, volumes. The canary runs first: scenes with
@@ -20,6 +20,11 @@ on:
       ref:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
+      source:
+        description: 'Where the models come from: thingi (Thingi10K), web (Objaverse, the committed list of CC BY and CC0 files, about 350 scenes) or cad (FreeCAD parts library, CC BY)'
+        type: choice
+        options: [thingi, web, cad]
+        default: thingi
       count:
         description: 'Scenes (1 to 1200) in the seeded order, five kinds in turn'
         default: '5'
@@ -124,9 +129,10 @@ jobs:
           COUNT: ${{ inputs.count }}
           MAX_TRIS: ${{ inputs.max_tris }}
           FIRST: ${{ inputs.first }}
+          SOURCE: ${{ inputs.source }}
         run: |
           S=benchmarks/PartitionRealData/partition.py
-          python3 -I $S plan "$RUNNER_TEMP/data" cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --first "$FIRST" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan "$RUNNER_TEMP/data" cases.jsonl --source "$SOURCE" --count "$COUNT" --max-tris "$MAX_TRIS" --first "$FIRST" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:
@@ -157,9 +163,11 @@ jobs:
           pattern: rows-*
           merge-multiple: true
       - name: Summary
+        env:
+          COUNT: ${{ inputs.count }}
         run: |
           set -o pipefail
-          python3 -I benchmarks/PartitionRealData/partition.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I benchmarks/PartitionRealData/partition.py summary art/rows-*.jsonl --expected "$COUNT" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: report
