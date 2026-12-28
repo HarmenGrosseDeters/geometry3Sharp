@@ -11,7 +11,7 @@ ANCHORS = [
     ('internal static int FloorToIntSaturating', 'internal static int ToIntSaturating', '2a792b81d4d689875033089f555adcd5b07f2d7a434d0f1b20479286df1ec75b'),
     ('internal static long FloorToLongSaturating', 'public static bool IsFinite(double', '2d6b99af710f421b0bbc21821fea00c0fce76aee26c90b652d4d77ded846829a'),
 ]
-CELL = 'implicit/TrilinearCell.cs'
+CELL = 'implicit/GridImplicits3d.cs'
 CELL_ANCHORS = [
     ('public static bool Find(', '/// False if the coordinate p', 'b46c8a8384a626c931343d35c70c233928cf76717622ba070d3b5dd0443fc4d6'),
     ('static bool OnAxis(', '/// <summary> The interpolant from the corner values', 'ec642d2f3a169a54ae5696bfa21f50f30bebce511385cfe775d9096fdfebd6f5'),
