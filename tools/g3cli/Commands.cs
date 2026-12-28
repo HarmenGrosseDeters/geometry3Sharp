@@ -222,6 +222,7 @@ namespace g3cli
             c.Params.Add(new Param("reject_topology_change", ParamType.Boolean, "robust: reject an exact resolve whose genus differs from the mesh it resolved (the fallbacks run instead)") { Default = false });
             c.Params.Add(new Param("refuse_filled_hollows", ParamType.Boolean, "robust: refuse a result that fills a hollow space of the input whose wall could not be put back (false: only count it in hollow_spaces_filled, " +
                 "eg for a print where only the outside counts)") { Default = true });
+            c.Params.Add(new Param("wrap_input", ParamType.String, "robust: which files get the alpha wrap of the file as it is in place of a repair (MeshRobustRepair.WrapInput): none, filled_spaces (the grid step filled a large open space, eg an attic), surface_files (these, and files that are mostly surfaces without thickness), surface_files_and_failures (these, and files whose repair is refused or loses surface). The wrap is an outer shape around the surfaces, not a repair") { Default = "filled_spaces", Enum = WrapInputs });
             c.Params.Add(new Param("max_lost_surface_share", ParamType.Number, "robust: refuse a result that lost more than this share of the input's surface (MeshRobustRepair.MaxLostSurfaceShare; 1: never)") { Default = 0.1 });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -318,6 +319,7 @@ namespace g3cli
                         RejectTopologyChange = args.Bool("reject_topology_change"),
                         RefuseFilledHollows = args.Bool("refuse_filled_hollows"),
                         MaxLostSurfaceShare = args.Number("max_lost_surface_share"),
+                        WrapInput = WrapInputOf(args.String("wrap_input")),
                         RoundingMaxDisplacement = rounding.MaxDisplacement, RoundingUlpFactor = rounding.UlpFactor,
                         RoundingAbsoluteTolerance = rounding.AbsoluteTolerance, StrictRounding = rounding.Strict,
                         RoundingMaxPairTests = rounding.MaxPairTests, RoundingPairTestsDefectScale = rounding.DefectScale,
@@ -497,7 +499,7 @@ namespace g3cli
             o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
-            o["next_step"] = repair.NextStep == "" ? null : repair.NextStep;
+            o["next_step"] = repair.NextStep == "" ? null : NextStepText(repair);
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
@@ -522,10 +524,24 @@ namespace g3cli
             o["divided_space_share"] = MeshReport.Num(repair.Divided);
         }
 
-        /// <summary> what the user can try next (MeshRobustRepair.NextStep), and that this tool has no switch for it </summary>
+        // the values of wrap_input, in the order of WrapInputOf
+        internal static readonly string[] WrapInputs = { "none", "filled_spaces", "surface_files", "surface_files_and_failures" };
+
+        internal static MeshRobustRepair.InputWraps WrapInputOf(string name)
+        {
+            return name switch {
+                "none" => MeshRobustRepair.InputWraps.None,
+                "filled_spaces" => MeshRobustRepair.InputWraps.GridFilledSpaces,
+                "surface_files" => MeshRobustRepair.InputWraps.SurfaceFiles,
+                "surface_files_and_failures" => MeshRobustRepair.InputWraps.SurfaceFilesAndFailures,
+                _ => throw new CommandException(ResultCodes.InvalidArguments, "'wrap_input' must be one of " + string.Join(", ", WrapInputs))
+            };
+        }
+
+        /// <summary> what the user can try next (MeshRobustRepair.NextStep), with the switch of this tool in place of the option of the library </summary>
         internal static string NextStepText(MeshRobustRepair repair)
         {
-            return repair.NextStep + " (an option of the library, not of this tool)";
+            return repair.NextStep.Replace("MeshRobustRepair.WrapInput = InputWraps.SurfaceFilesAndFailures", "--wrap-input surface_files_and_failures");
         }
 
         /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
