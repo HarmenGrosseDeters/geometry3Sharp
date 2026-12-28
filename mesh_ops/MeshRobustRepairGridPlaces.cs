@@ -22,7 +22,8 @@ namespace gs
         public double GridFilledLength { get; private set; } = double.NaN;
         /// <summary>
         /// MarkLostSurface: as GridLostLength, of any result but a wrap, against the file as given: a step before the grid step can lose a piece too, eg a hole fill that runs through a corner. Where the file is open only surface
-        /// that clearly bounds a solid counts (winding numbers above 3/4 and below 1/4 beside it). A piece that is 1 / SolidifyResolution of the diagonal long or deep sets Losses.OuterSurface. NaN if not measured
+        /// that clearly bounds a solid counts (winding numbers above 3/4 and below 1/4 beside it). A piece that is 1 / SolidifyResolution of the diagonal long or deep sets Losses.OuterSurface, or Losses.OpenSurface if all such pieces
+        /// lie on open sheets that only read like the wall of a solid because of a hole or turned triangles of a body near them. NaN if not measured
         /// </summary>
         public double LostSolidLength { get; private set; } = double.NaN;
         /// <summary> (tests, benchmarks) the largest distance of such a place from the result, as a share of the diagonal of the input </summary>
@@ -197,8 +198,18 @@ namespace gs
             var places = new MeshRobustRepairGridPlaces(given, diagonal / SolidifyResolution, 0.75);
             if (diagonal > 0 && places.Look(Mesh, CancelF)) {
                 double depth, length;
-                if (places.Largest(Mesh, new DMeshAABBTree3(Mesh, true), false, out depth, out length))
-                    ResultLosses |= Losses.OuterSurface;
+                var tree = new DMeshAABBTree3(Mesh, true);
+                if (places.Largest(Mesh, tree, false, out depth, out length)) {
+                    double depthOfSolid, lengthOfSolid;
+                    if (places.LeaveOutSheets(CancelF) == false)
+                        ResultLosses |= Losses.OuterSurface;
+                    else if (places.Largest(Mesh, tree, false, out depthOfSolid, out lengthOfSolid)) {
+                        ResultLosses |= Losses.OuterSurface;
+                        depth = depthOfSolid;
+                        length = lengthOfSolid;
+                    } else
+                        ResultLosses |= Losses.OpenSurface;
+                }
                 LostSolidLength = length / diagonal;
                 LostSolidDepth = depth / diagonal;
             }
@@ -243,6 +254,7 @@ namespace gs
         /// <summary> the samples that count, and which of them lie inside the result </summary>
         public readonly List<Vector3d> Points = new List<Vector3d>();
         readonly List<bool> filled = new List<bool>(), ofGoneShell = new List<bool>();
+        readonly List<int> ofTriangle = new List<int>();
         /// <summary>
         /// the Points in groups that are large enough for a mark, without those of a closed shell that is gone as a whole: a small body, or the wall of a small hollow space. Later steps put it back as the file has it,
         /// which is better than what cells make of it
@@ -259,6 +271,8 @@ namespace gs
         sbyte[][] beside;
         // the triangles of such shells, found for the first result
         HashSet<int> goneShells;
+        // (LeaveOutSheets) the Points left out
+        bool[] onSheet;
         const sbyte noBound = 1, solidBehind = 2, solidBefore = 3;
 
         /// <summary> sure: surface bounds a solid if the winding number is above it on one side and not above 1 - sure on the other </summary>
@@ -335,8 +349,10 @@ namespace gs
                 lost += found[i].Area;
                 Points.AddRange(found[i].Points);
                 filled.AddRange(found[i].Filled);
-                foreach (Vector3d _ in found[i].Points)
+                foreach (Vector3d _ in found[i].Points) {
                     ofGoneShell.Add(goneShells.Contains(ids[i]));
+                    ofTriangle.Add(ids[i]);
+                }
             }
             Share = all > 0 ? lost / all : 0;
             foreach (bool ofFilled in new[] { false, true })
@@ -452,13 +468,11 @@ namespace gs
         Found look_at(int t, List<Sample> away, DMeshAABBTree3 made, ref bool gone)
         {
             Vector3d normal = file.GetTriNormal(t);
-            double far = Far * cell, step = 0.01 * far;
+            double far = Far * cell;
             sbyte[] known = beside[t];
             Func<Sample, sbyte> ask = s => {
-                if (known[s.At] == 0) {
-                    double behind = tree.FastWindingFor(s.X - step * normal, sure, 1 - sure), before = tree.FastWindingFor(s.X + step * normal, sure, 1 - sure);
-                    known[s.At] = behind > sure && !(before > 1 - sure) ? solidBehind : before > sure && !(behind > 1 - sure) ? solidBefore : noBound;
-                }
+                if (known[s.At] == 0)
+                    known[s.At] = beside_of(tree, s.X, normal);
                 return known[s.At];
             };
             // Surface deep inside the solid is far from the result too, and winding numbers take most of the time: every fourth sample first, then those between where one of the two bounds the solid. (A piece between two of them
@@ -530,7 +544,7 @@ namespace gs
             var order = new List<Vector3i>();
             double wide = 2 * Spacing * cell;
             for (int i = 0; i < Points.Count; ++i) {
-                if (filled[i] != ofFilled || (shells == false && ofGoneShell[i]))
+                if (filled[i] != ofFilled || (shells == false && ofGoneShell[i]) || (onSheet != null && onSheet[i]))
                     continue;
                 Vector3d p = Points[i];
                 double d = MeshQueries.NearestPointDistance(result, ofResult, p);
@@ -587,6 +601,106 @@ namespace gs
                 large |= g.IsLarge(cell);
             }
             return large;
+        }
+
+        /// <summary>
+        /// from now on Largest passes over the lost samples on open sheets. The winding number always differs by 1 between the two sides of a sheet; next to holes or turned triangles of a body beside it the two values can be those
+        /// of a solid and of free space. So it is asked again of the sample's own part alone: triangles that meet at their edges (by position), and a part of whose border at least half lies next to others with those, eg the loose walls of a body.
+        /// false if there are none, or cancelled
+        /// </summary>
+        public bool LeaveOutSheets(Func<bool> cancelF, bool parallel = true)
+        {
+            var ids = new List<int>(file.TriangleIndices());
+            var part = new int[file.MaxTriangleID];
+            for (int t = 0; t < part.Length; ++t)
+                part[t] = t;
+            int root(int t) { while (part[t] != t) t = part[t] = part[part[t]]; return t; }
+            // (the first triangle at each edge, -1 - it once there is a second one)
+            var at = new Dictionary<(Vector3d, Vector3d), int>();
+            foreach (int t in ids)
+                for (int k = 0; k < 3; ++k) {
+                    (Vector3d, Vector3d) edge = edge_of(t, k);
+                    int first;
+                    if (at.TryGetValue(edge, out first) == false)
+                        at[edge] = t;
+                    else {
+                        part[root(t)] = root(first < 0 ? -1 - first : first);
+                        at[edge] = first < 0 ? first : -1 - first;
+                    }
+                }
+            Func<int, bool> before = tree.TriangleFilterF;
+            try {
+                int own = -1, asked = 0;
+                var edges = new int[part.Length];
+                foreach (int t in ids)
+                    edges[t] = root(t);
+                var border = new double[part.Length];
+                var beside = new double[part.Length];
+                var next = new List<Index2i>();
+                tree.TriangleFilterF = t => edges[t] != own;
+                foreach (int t in ids)
+                    for (int k = 0; k < 3; ++k) {
+                        (Vector3d a, Vector3d b) = edge_of(t, k);
+                        if (at[(a, b)] < 0)
+                            continue;
+                        if ((++asked & 255) == 0 && cancelF())
+                            return false;
+                        own = edges[t];
+                        border[own] += a.Distance(b);
+                        int near = tree.FindNearestTriangle(0.5 * (a + b), Far * cell);
+                        if (near != DMesh3.InvalidID) {
+                            beside[own] += a.Distance(b);
+                            next.Add(new Index2i(own, near));
+                        }
+                    }
+                foreach (Index2i n in next)
+                    if (2 * beside[n.a] >= border[n.a])
+                        part[root(n.a)] = root(n.b);
+            } finally {
+                tree.TriangleFilterF = before;
+            }
+            var partsAsked = new Dictionary<int, DMesh3>();
+            for (int i = 0; i < Points.Count; ++i)
+                if (filled[i] == false)
+                    partsAsked[root(ofTriangle[i])] = null;
+            foreach (int t in ids) {
+                int p = root(t);
+                DMesh3 m;
+                if (partsAsked.TryGetValue(p, out m) == false)
+                    continue;
+                if (m == null)
+                    partsAsked[p] = m = new DMesh3();
+                m.AppendTriangle(m.AppendVertex(file.GetTriVertex(t, 0)), m.AppendVertex(file.GetTriVertex(t, 1)), m.AppendVertex(file.GetTriVertex(t, 2)));
+            }
+            var trees = new Dictionary<int, DMeshAABBTree3>();
+            foreach (var p in partsAsked)
+                if (p.Value.TriangleCount < ids.Count) {
+                    trees[p.Key] = new DMeshAABBTree3(p.Value, true);
+                    trees[p.Key].FastWindingNumber(Vector3d.Zero);
+                }
+            var of = new DMeshAABBTree3[Points.Count];
+            for (int i = 0; i < of.Length; ++i)
+                if (filled[i] == false)
+                    trees.TryGetValue(root(ofTriangle[i]), out of[i]);
+            onSheet = new bool[Points.Count];
+            if (for_each(of.Length, i => { onSheet[i] = of[i] != null && beside_of(of[i], Points[i], file.GetTriNormal(ofTriangle[i])) == noBound; }, cancelF, parallel) == false)
+                return false;
+            return Array.IndexOf(onSheet, true) >= 0;
+        }
+
+        // Does the surface at x bound a solid? The winding number is asked a little beside it
+        sbyte beside_of(DMeshAABBTree3 surface, Vector3d x, Vector3d normal)
+        {
+            double step = 0.01 * Far * cell;
+            double behind = surface.FastWindingFor(x - step * normal, sure, 1 - sure), before = surface.FastWindingFor(x + step * normal, sure, 1 - sure);
+            return behind > sure && !(before > 1 - sure) ? solidBehind : before > sure && !(behind > 1 - sure) ? solidBefore : noBound;
+        }
+
+        // the ends of an edge, the smaller one first
+        (Vector3d, Vector3d) edge_of(int t, int k)
+        {
+            Vector3d a = file.GetTriVertex(t, k) + Vector3d.Zero, b = file.GetTriVertex(t, (k + 1) % 3) + Vector3d.Zero;     // (+ 0: the hash of -0 is another one)
+            return a.CompareTo(b) <= 0 ? (a, b) : (b, a);
         }
     }
 }

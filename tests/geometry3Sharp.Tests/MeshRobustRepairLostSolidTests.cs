@@ -108,6 +108,80 @@ namespace geometry3Sharp.Tests
             Assert.Equal(None, r.ResultLosses & Outer);
         }
 
+        // the side of a square hole in the middle of the side z = 0, about four cells
+        const double Hole = 0.055, Low = 0.5 - Hole / 2;
+
+        // the cube with that hole
+        static DMesh3 WithHole()
+        {
+            DMesh3 m = Open(Cube());
+            Vector3d[] unit = { Vector3d.Zero, Vector3d.AxisY, new Vector3d(1, 1, 0), Vector3d.AxisX };
+            int[] outer = unit.Select(u => m.VertexIndices().Single(v => m.GetVertex(v).Distance(u) < 1e-9)).ToArray();
+            int[] inner = unit.Select(u => m.AppendVertex(new Vector3d(Low, Low, 0) + Hole * u)).ToArray();
+            for (int k = 0; k < 4; ++k) {
+                int n = (k + 1) % 4;
+                Assert.True(m.AppendTriangle(outer[k], outer[n], inner[n]) >= 0 && m.AppendTriangle(outer[k], inner[n], inner[k]) >= 0);
+            }
+            return m;
+        }
+
+        // a square sheet before the hole, from its corner a along u and v
+        static DMesh3 WithSheet(DMesh3 m, Vector3d a, Vector3d u, Vector3d v)
+        {
+            m = new DMesh3(m);
+            int[] c = new[] { a, a + v, a + u + v, a + u }.Select(p => m.AppendVertex(p)).ToArray();
+            m.AppendTriangle(c[0], c[1], c[2]);
+            m.AppendTriangle(c[0], c[2], c[3]);
+            return m;
+        }
+        static DMesh3 WithSheet(DMesh3 m) { return WithSheet(m, new Vector3d(Low, Low, -0.006), Hole * Vector3d.AxisX, Hole * Vector3d.AxisY); }
+
+        // Before the hole the values beside the sheet are those of a solid and of free space. It is no wall of the cube: the cube is as it was
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ASheetBeforeAHole_IsNoSolid(string frame)
+        {
+            DMesh3 given = WithSheet(WithHole());
+            var at = new Vector3d(0.5, 0.49, -0.006);
+            var tree = new DMeshAABBTree3(given, true);
+            Assert.True(tree.WindingNumber(at + 1e-5 * Vector3d.AxisZ) > 0.8 && tree.WindingNumber(at - 1e-5 * Vector3d.AxisZ) < 0.2);
+            Similarity f = Similarity.ByName(frame);
+            MeshRobustRepair r = Run(given, Cube(), f);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, r.ResultLosses);
+            Assert.InRange(r.LostSolidLength, 2.0 / r.SolidifyResolution, Hole * Math.Sqrt(2) / Diagonal);
+            if (f == Similarity.Pow2Small || f == Similarity.Pow2Large)
+                Assert.Equal(Run(given, Cube()).LostSolidLength, r.LostSolidLength);
+        }
+
+        // a flap that touches the rim of the hole with one of its four sides is no wall either
+        [Fact]
+        public void AFlapAtTheRimOfAHole_IsNoSolid()
+        {
+            DMesh3 given = WithSheet(WithHole(), new Vector3d(Low, Low, -0.001), new Vector3d(Hole, 0, -0.012), Hole * Vector3d.AxisY);
+            Assert.Equal(MeshRobustRepair.Losses.OpenSurface, Run(given, Cube()).ResultLosses);
+        }
+
+        // a body of loose walls, a little apart: each alone is an open sheet, together they are a solid. Its lost corner counts, and is all that is measured, also with a sheet before its hole
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ACornerOfLooseWalls_IsMarked(bool withSheet)
+        {
+            var given = new DMesh3();
+            DMesh3 cube = WithHole();
+            foreach (IGrouping<Vector3d, int> wall in cube.TriangleIndices().GroupBy(t => { Vector3d n = cube.GetTriNormal(t); return new Vector3d(Math.Round(n.x), Math.Round(n.y), Math.Round(n.z)); }))
+                foreach (int t in wall) {
+                    Vector3d p = 0.001 * wall.Key;
+                    given.AppendTriangle(given.AppendVertex(cube.GetTriVertex(t, 0) + p), given.AppendVertex(cube.GetTriVertex(t, 1) + p), given.AppendVertex(cube.GetTriVertex(t, 2) + p));
+                }
+            if (withSheet)
+                given = WithSheet(given);
+            MeshRobustRepair r = Run(given, WithoutCorner(0.03));
+            Assert.Equal(Outer, r.ResultLosses & Outer);
+            // (the lost sheet is longer: 0.045)
+            Assert.InRange(r.LostSolidLength, 1.0 / r.SolidifyResolution, 0.033);
+        }
+
         [Fact]
         public void LeftOutForABoolean_AndNotKeptFromTheLastInput()
         {
