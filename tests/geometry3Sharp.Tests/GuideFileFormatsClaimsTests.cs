@@ -60,14 +60,14 @@ namespace geometry3Sharp.Tests
                 File.WriteAllText(bad, "OFF\n3 1 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 7\n");
                 Assert.Null(StandardMeshReader.ReadMesh(bad));
                 Assert.Null(StandardMeshReader.ReadMesh(new MemoryStream(Encoding.ASCII.GetBytes("OFF\n3 1 0\n0 0 0\n")), "off"));
-                // a glTF without meshes reads cleanly and gives no mesh
-                string empty = "{\"asset\":{\"version\":\"2.0\"}}";
-                File.WriteAllText(Path.Combine(dir, "empty.gltf"), empty);
+                // a .g3mesh written without meshes reads cleanly and gives no mesh
+                string none = Path.Combine(dir, "empty.g3mesh");
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMeshes(none, new List<DMesh3>(), WriteOptions.Defaults).code);
                 var builder = new DMesh3Builder();
-                Assert.Equal(IOCode.Ok, new StandardMeshReader() { MeshBuilder = builder }.Read(Path.Combine(dir, "empty.gltf"), ReadOptions.Defaults).code);
+                Assert.Equal(IOCode.Ok, new StandardMeshReader() { MeshBuilder = builder }.Read(none, ReadOptions.Defaults).code);
                 Assert.Empty(builder.Meshes);
-                Assert.Throws<ArgumentOutOfRangeException>(() => StandardMeshReader.ReadMesh(Path.Combine(dir, "empty.gltf")));
-                Assert.Throws<ArgumentOutOfRangeException>(() => StandardMeshReader.ReadMesh(new MemoryStream(Encoding.UTF8.GetBytes(empty)), "gltf"));
+                Assert.Throws<ArgumentOutOfRangeException>(() => StandardMeshReader.ReadMesh(none));
+                Assert.Throws<ArgumentOutOfRangeException>(() => StandardMeshReader.ReadMesh(new MemoryStream(File.ReadAllBytes(none)), "g3mesh"));
         
             });
         }
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
                 string ok = Path.Combine(dir, "tri.gltf"), nan = Path.Combine(dir, "nan.gltf");
                 File.WriteAllText(ok, GltfTriangle());
                 File.WriteAllText(nan, GltfTriangle(nanY: true));
-                DMesh3 m = StandardMeshReader.ReadMesh(ok);
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(ok);
                 Assert.Equal(new Vector3d(0, 1, 0), m.GetVertex(2));      // y stays y
                 var builder = new DMesh3Builder();
                 Assert.Equal(IOCode.FileParsingError, new StandardMeshReader() { MeshBuilder = builder }.Read(nan, ReadOptions.Defaults).code);

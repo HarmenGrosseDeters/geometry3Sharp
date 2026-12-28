@@ -103,7 +103,8 @@ namespace gs
             for (int k = 0; k < WeldDistances.Length && !lossyInputs.Contains(i) && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
                 if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
                     continue;
-                var auto = new MeshAutoRepair(new DMesh3(input)) { KeepIntersectingFills = true };
+                // (check off: the pipeline checks each copy itself, #3423)
+                var auto = new MeshAutoRepair(new DMesh3(input)) { KeepIntersectingFills = true, CheckSelfIntersections = false };
                 if (k > 0)
                     auto.RelativeRepairTolerance = WeldDistances[k];
                 auto.Apply();
@@ -837,9 +838,9 @@ namespace gs
                 invalidOptionTag = "reduction_out_of_range";
                 return fail(PipelineStatus.InvalidInput, "a reduction setting is out of range (TargetFraction in [0, 1), MinTriangleQuality in [0, 1], the others finite and not negative)", total);
             }
-            if ((PairContacts || PairContactsMode == PairContactsModes.On) && MaxDeviation > 0 && MaxDeviationTwoSided) {
+            if (PairContactsMode == PairContactsModes.On && MaxDeviation > 0 && MaxDeviationTwoSided) {
                 invalidOptionTag = "pair_contacts_two_sided";
-                return fail(PipelineStatus.InvalidInput, "PairContacts is not supported with MaxDeviationTwoSided", total);
+                return fail(PipelineStatus.InvalidInput, "PairContactsMode On is not supported with MaxDeviationTwoSided", total);
             }
             if (PairContactsMode < PairContactsModes.Off || PairContactsMode > PairContactsModes.Auto) {
                 invalidOptionTag = "PairContactsMode";

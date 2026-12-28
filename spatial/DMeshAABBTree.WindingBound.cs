@@ -16,6 +16,7 @@ namespace g3
         {
             public double RBound;
             public double M3Norm;
+            public double Drift;    // what rounding moves the triangles of the box (see eval_box_octupole_and_bound)
             public double S00, S01, S02, S03, S04, S05;
             public double S10, S11, S12, S13, S14, S15;
             public double S20, S21, S22, S23, S24, S25;
@@ -280,23 +281,24 @@ namespace g3
                 return info;
             }
             info.RBound = rBound;
-            Vector3d cenScaled = cen * invR;
 
-            double m3Norm = 0.0;
+            double m3Norm = 0.0, area = 0.0;
             for (int k = 0; k < triangles.Count; ++k) {
                 mesh.GetTriVertices(triangles[k], ref p0, ref p1, ref p2);
-                Vector3d d0 = p0 * invR - cenScaled;
-                Vector3d d1 = p1 * invR - cenScaled;
-                Vector3d d2 = p2 * invR - cenScaled;
+                // (the differences first: far from the origin they are exact, those of scaled points are not)
+                Vector3d d0 = (p0 - cen) * invR;
+                Vector3d d1 = (p1 - cen) * invR;
+                Vector3d d2 = (p2 - cen) * invR;
                 Vector3d dm = (1.0 / 3.0) * (d0 + d1 + d2);
 
-                Vector3d e1 = d1 - d0;
-                Vector3d e2 = d2 - d0;
+                Vector3d e1 = (p1 - p0) * invR;
+                Vector3d e2 = (p2 - p0) * invR;
                 Vector3d cr = e1.Cross(e2);
                 double crLen = safe_vec_length(cr);
                 double aNorm = 0.5 * crLen;
                 if (aNorm == 0.0)
                     continue;
+                area += aNorm;
                 Vector3d n = cr / crLen;
 
                 double c12 = aNorm / 12.0;
@@ -319,7 +321,8 @@ namespace g3
                 info.S23 += n.z * q11; info.S24 += n.z * q12; info.S25 += n.z * q22;
             }
 
-            if (!MathUtil.IsFinite(m3Norm)
+            info.Drift = Inv4Pi * DriftUnit * (safe_vec_length(cen) * invR + 1.0) * area;
+            if (!MathUtil.IsFinite(m3Norm) || !MathUtil.IsFinite(info.Drift)
                 || !MathUtil.IsFinite(info.S00) || !MathUtil.IsFinite(info.S03) || !MathUtil.IsFinite(info.S05)
                 || !MathUtil.IsFinite(info.S10) || !MathUtil.IsFinite(info.S13) || !MathUtil.IsFinite(info.S15)
                 || !MathUtil.IsFinite(info.S20) || !MathUtil.IsFinite(info.S23) || !MathUtil.IsFinite(info.S25)) {
@@ -343,6 +346,9 @@ namespace g3
 
         const double Inv8Pi3 = 3.0 / (8.0 * Math.PI);
         const double Inv4Pi = 1.0 / (4.0 * Math.PI);
+        // The expansion takes the centroids of the triangles against the centre of the box. Rounding moves a centroid by up to 6.4 units of 2^-53 of its distance from the origin, and the winding number of an area A at
+        // the distance r changes by at most 2 A / (4 pi r^3) for each unit of length: twice 8.1 units. Only a box smaller than about 1e-11 of its distance from the origin has anything of it
+        const double DriftUnit = 1.8e-15;
 
         void eval_box_octupole_and_bound(int iBox, double dx, double dy, double dz, double dist_qp, out double t3, out double b4)
         {
@@ -377,8 +383,9 @@ namespace g3
             double rho2 = rho * rho;
             double rho4 = rho2 * rho2;
             t3 = Inv8Pi3 * rho4 * inner;
-            double oneMinusRho = 1.0 - rho;
-            b4 = (bi.M3Norm * Inv4Pi) * (rho4 * rho) * ((4.0 - 3.0 * rho) / (oneMinusRho * oneMinusRho));
+            double oneMinusRho = 1.0 - rho, near = rho / oneMinusRho;
+            b4 = (bi.M3Norm * Inv4Pi) * (rho4 * rho) * ((4.0 - 3.0 * rho) / (oneMinusRho * oneMinusRho))
+                + bi.Drift * (near * near * near);
             if (!MathUtil.IsFinite(t3) || !MathUtil.IsFinite(b4)) {
                 t3 = 0.0;
                 b4 = double.PositiveInfinity;

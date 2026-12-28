@@ -72,15 +72,14 @@ namespace g3 {
         public bool EnableParallelProjection = true;
 
         /// <summary>
-        /// Enable parallel smoothing (default true). With EnableSmoothInPlace this produces slightly different
-        /// results across runs (order side-effects); with the default buffered smoothing the positions are
-        /// computed from the previous pass.
+        /// Enable parallel smoothing (default true): the positions are computed from the previous pass, so the result is
+        /// that of one thread. Not used with EnableSmoothInPlace, which always runs on one thread.
         /// </summary>
         public bool EnableParallelSmooth = true;
 
         /// <summary>
-        /// if smoothing is done in-place, we don't need an extra buffer, but also 
-        /// there will some randomness introduced in results. Probably worse. Default false
+        /// Smooth in place: no extra buffer, but every vertex already sees the moved neighbours with lower ids, and it runs on
+        /// one thread (also with EnableParallelSmooth), so that every run gives the same result. Default false
         /// </summary>
         public bool EnableSmoothInPlace = false;
 

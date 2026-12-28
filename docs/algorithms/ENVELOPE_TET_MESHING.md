@@ -35,7 +35,7 @@ check        the same limits on volume, parts, holes and distance as the default
 
 **6. Check.** Every triangle of the finished border is certified within `eps` once more, also those that no step of the improvement made. The tets are then judged by the code of the default mesher: exact volumes, parts, through holes and hollow spaces (on the exact solid where faces cross), and the distance of the whole surfaces both ways. Added to that are the angles: none below 1 degree and at most 1 % of the tets below 5.
 
-The comparison of parts and hollow spaces leaves out what is smaller than 1 % of the diagonal, parts thinner than 0.01 % and hollow spaces thinner than 0.2 %. A body or a bubble of about the tolerance can therefore disappear, and a slot narrower than the tolerance can close except for a bubble a few tolerances long. Neither is a failure; `Counts` has the numbers for the input and the result (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`). `RequireSameTopology` of the default mesher counts shells without a smallest size; here it goes by this comparison wherever that finds the same numbers of parts, holes and hollow spaces.
+The comparison of parts and hollow spaces leaves out what is smaller than 1 % of the diagonal, parts thinner than 0.01 % and hollow spaces thinner than 0.2 %. A body or a bubble of about the tolerance can therefore disappear, and a slot narrower than the tolerance can close except for a bubble a few tolerances long. Neither is a failure, nor is a small part that is joined to one it touches; `SmallPartsKept` is `false` then, and `Counts` has the numbers for the input and the result (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`). `RequireSameTopology` of the default mesher counts shells without a smallest size; here it goes by this comparison wherever that finds the same numbers of parts, holes and hollow spaces.
 
 ## What is guaranteed and what is not
 
@@ -80,10 +80,12 @@ On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 
 
 **CAD parts** (100 closed ones among 133 random files of the FreeCAD parts library, same method, registration 8128954882, run 52209044031): 94 right (95 % interval 88 to 97 %), `SurfaceTolerance` 85, default 75. No wrong success (2 for `SurfaceTolerance`), 0.7 times its time, 1st percentile of the angles 19.2 against 10.0 degrees. The six refusals cross themselves. It is one library of hobby parts, no sample of industrial CAD.
 
-**Web models** (random Objaverse files, same method, two samples of 102 closed ones among 425 and 394 files, registrations 8127436137 and 8137660394, runs 52159696252 and 52215463719): 79 and 80 right, together 78 % (72 to 83 %); `SurfaceTolerance` 70 and 67, together 67 %; default 57 of the first 102. `Success` although a check disagrees: 3 (one of them flush inserts that can be read both ways), `SurfaceTolerance` 10. The time is 1.9 times that of `SurfaceTolerance`. Of the 130 models that cross themselves 88 are right, of the 74 others 71:
+**Web models** (random Objaverse files, same method, two samples of 102 closed ones among 425 and 394 files, registrations 8127436137 and 8137660394, runs 52159696252 and 52215463719): 79 and 80 right, together 78 % (72 to 83 %); `SurfaceTolerance` 70 and 67, together 67 %; default 57 of the first 102. `Success` although a check disagrees: 3 (one of them flush inserts that can be read both ways), `SurfaceTolerance` 11. The time is 1.9 times that of `SurfaceTolerance`. Of the 130 models that cross themselves 88 are right, of the 74 others 71:
 
 - **Causes:** the planes of surfaces inside the solid, and of layers closer than the tolerance that cross each other, cut each other's tets again and again, up to `MaxTets`. Points that rounding put beside the plane of their flat face make tets that are flat up to rounding and cannot be cut.
 - **Tried and left out:** a last try from the boundary of the exact solid. On the second sample it lost nothing and solved 4 of 20 refused models that cross themselves; a quarter was the registered bar. Most of the others have a solid whose boundary touches itself in many edges and points, where that start does not help.
+
+The judges, their planted faults, the lists of models and the evaluation are in [benchmarks/TetRealData](../../benchmarks/TetRealData/README.md).
 
 ## Prior art
 

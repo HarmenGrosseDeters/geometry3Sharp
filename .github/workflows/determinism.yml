@@ -58,18 +58,29 @@ jobs:
           DOTNET_TieredCompilation=0 $H run --out out/linux-net10-jit-notiered --serial
           DOTNET_JITMinOpts=1 $H run --out out/linux-net10-jit-minopts --serial
           grep -H "^# machine" out/*/summary.txt
-      - name: Cost of the correctly rounded CoreMath (benchmarks/CoreMathBenchmark)
-        run: |
-          dotnet build benchmarks/CoreMathBenchmark -c Release
-          dotnet benchmarks/CoreMathBenchmark/bin/Release/net10.0/CoreMathBenchmark.dll
       - uses: actions/upload-artifact@v4
         with:
           name: traces-linux
           path: out
-      # (after the upload: a difference fails this job, and the traces are still there for the comparison's diagnosis)
+
+  # The checks of the Linux leg that produce no traces, a job of their own since 2026-12-28 (owner: merge builds of 20 minutes;
+  # the job `linux` took 16 minutes and `compare` waits for it).
+  linux-checks:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build tools/DeterminismHarness -c Release -f net10.0
+      - name: Cost of the correctly rounded CoreMath (benchmarks/CoreMathBenchmark)
+        run: |
+          dotnet build benchmarks/CoreMathBenchmark -c Release
+          dotnet benchmarks/CoreMathBenchmark/bin/Release/net10.0/CoreMathBenchmark.dll
       - name: Schedule adversary (gParallel's loops backwards and in seeded permutations)
         run: dotnet tools/DeterminismHarness/bin/Release/net10.0/DeterminismHarness.dll adversary --seeds 5
-      # (after the upload and the adversary: a failure here does not cost the traces)
       - name: Static reachability of the sources of differences (tools/DeterminismReach)
         run: |
           dotnet build tools/DeterminismReach -c Release

@@ -494,6 +494,8 @@ namespace g3
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();
             builder.AppendNewMesh(bNormals, bColors, bUVs, false);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(vertexInfos.Count, faces.Count);
             List<int> vertexMap = new List<int>(vertexInfos.Count);
             for (int vi = 0; vi < vertexInfos.Count; ++vi) {
                 if (limits != null && (vi & 1023) == 0 && limits.Cancel.IsCancellationRequested)

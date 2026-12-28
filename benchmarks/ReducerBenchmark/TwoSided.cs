@@ -69,7 +69,7 @@ static class TwoSided
         int rounds = args.Length > 1 && int.TryParse(args[1], out int r) ? r : 3;
         var cases = new List<(string, DMesh3)> { ("bumpy sphere 40", bumpy(40)), ("spiky sphere 60", SpikySphere(60)), ("terrain 80", terrain(80)), ("rough block 62", RoughBlock(62, 1)) };
         foreach (string f in args.Skip(1).Where(x => !int.TryParse(x, out int _))) {
-            DMesh3 m = StandardMeshReader.ReadMesh(f);
+            DMesh3 m = StandardMeshReader.ReadMergedMesh(f);
             if (m != null && m.TriangleCount > 0) cases.Add((System.IO.Path.GetFileNameWithoutExtension(f), m));
         }
         Console.WriteLine($"rounds: {rounds}, processors: {Environment.ProcessorCount}");

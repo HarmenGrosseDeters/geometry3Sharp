@@ -114,7 +114,7 @@ static class RescueCompoundProbe
 
         for (int i = 1; i < args.Length; ++i) {
             string path = args[i];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             Measure(Path.GetFileName(path), mesh, 40, 600, 10, 50, 150, 4);
         }
         return 0;
