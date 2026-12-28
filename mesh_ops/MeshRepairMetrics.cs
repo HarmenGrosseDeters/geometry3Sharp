@@ -296,12 +296,36 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
-                if (part == null) {
+                // (#4050) many long thin triangles in all directions, which no turned frame helps: several boxes for each
+                List<AxisAlignedBox3d> turned = part == null ? ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) : null;
+                SplitBoxPairs split = part == null && turned == null ? SplitBoxPairs.TryBuild(boxes, getTri) : null;
+                if (split != null) {
+                    List<Index2i> tasks = split.Tree.SelfPairTasks(4096);
+                    found = new List<Index2i>[tasks.Count];
+                    gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
+                        if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
+                        List<Index2i> local = null;
+                        long w = 0;
+                        split.Tree.SelfPairs(tasks[k], (i, j) => {
+                            if (cancel.IsCancellationRequested) return false;
+                            ++w;
+                            int a = split.Triangle[i], b = split.Triangle[j];
+                            if (a == b) return true;
+                            int ta = Math.Min(tids[a], tids[b]), tb = Math.Max(tids[a], tids[b]);
+                            if (decide(ta, tb) && split.First(i, j)) {
+                                (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                                if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;
+                            }
+                            return true;
+                        });
+                        found[k] = local;
+                        System.Threading.Interlocked.Add(ref work, w);
+                    });
+                } else if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes;
-                    var tree = new TriangleBoxTree(joinBoxes);
+                    var tree = new TriangleBoxTree(turned ?? boxes);
                     // (#4050) many layers close together: without the pairs that are apart along a normal
-                    CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, joinBoxes, getTri);
+                    CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, turned ?? boxes, getTri);
                     List<Index2i> tasks = layers != null ? layers.Tasks : tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
