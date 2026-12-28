@@ -143,6 +143,18 @@ namespace g3
         // held on it would keep it.) folded: one of its edges is nearly folded onto itself, as at a knife edge
         internal static bool on_crease(DMesh3 mesh, int vid, out bool folded)
         {
+            return creases_at(mesh, vid, out folded) >= 2;
+        }
+
+        // how many edges of vid bend by more than 45 degrees in the same direction: 2 on a crease, 3 (which stands for more) at a corner, 0 (for 1 too) elsewhere
+        static int creases_at(DMesh3 mesh, int vid)
+        {
+            int n = creases_at(mesh, vid, out _);
+            return n < 2 ? 0 : Math.Min(n, 3);
+        }
+
+        static int creases_at(DMesh3 mesh, int vid, out bool folded)
+        {
             int convex = 0, concave = 0;
             folded = false;
             foreach (int eid in mesh.VtxEdgesFast(vid)) {
@@ -150,7 +162,7 @@ namespace g3
                 folded |= isFolded;
                 if (bend > 0) convex++; else if (bend < 0) concave++;
             }
-            return convex >= 2 || concave >= 2;
+            return Math.Max(convex, concave);
         }
 
         // vid is on a knife edge, where the two sides of a part meet at less than about 26 degrees (the rim of a flat lens, a trailing edge): the sides around
