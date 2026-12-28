@@ -158,6 +158,26 @@ namespace g3 {
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
+                // a vertex on an open border stays before one inside, and a corner of the border before the rest of it
+                if (KeepOpenBorders && MeshIsClosed == false) {
+                    int borderA = border_rank(a), borderB = border_rank(b);
+                    if (collapse_to == a || collapse_to == b) {
+                        // (a constraint chose the end: it must not take the border away)
+                        if ((iCollapse == a ? borderA : borderB) > (mesh.IsBoundaryVertex(iKeep) ? 1 : 0))
+                            goto abort_collapse;
+                    } else if (borderA > borderB) {
+                        if (iKeep != a)
+                            nearTested = false;
+                        iKeep = a; iCollapse = b;
+                        vNewPos = vA;
+                    } else if (borderB > 0 && (borderB > borderA || KeepNarrowGaps == false)) {
+                        if (iKeep != b)
+                            nearTested = false;
+                        iKeep = b; iCollapse = a;
+                        vNewPos = vB;
+                    }
+                }
+
                 if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
 

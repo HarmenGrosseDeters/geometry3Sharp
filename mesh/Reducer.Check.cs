@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using gs;
 
 namespace g3
@@ -77,6 +79,8 @@ namespace g3
                 return;
             }
             int found = crossing_pairs(mesh);
+            if (Cancelled())
+                return;
             // (repeated only if the input has fewer pairs than the result; above the limit for both, nothing is known)
             if (crosses_at_least(original, found)) {
                 report_left(found);
@@ -142,14 +146,40 @@ namespace g3
 
         bool crosses(DMesh3 m)
         {
-            return PairCoincidentVertices ? MeshRepairMetrics.SelfIntersectionsByPosition(m, 1) > 0 : MeshRepairMetrics.HasSelfIntersections(m);
+            // (HasSelfIntersections: a count that stops at the first pair)
+            return crossing_pairs(m, 0) > 0;
         }
 
         // the crossing pairs, or CrossingPairsLimit + 1 if there are more (the count stops there)
         int crossing_pairs(DMesh3 m, int limit)
         {
-            int n = PairCoincidentVertices ? MeshRepairMetrics.SelfIntersectionsByPosition(m, limit) : MeshRepairMetrics.SelfIntersectionsAtMost(m, limit);
+            int n = count_cancellable(cancel => PairCoincidentVertices ? MeshRepairMetrics.SelfIntersectionsByPosition(m, limit, cancel)
+                : MeshRepairMetrics.SelfIntersectionPairsAtMost(m, limit, cancel).Count);
             return Math.Min(n, limit + 1);
+        }
+
+        // the count can take seconds (its pair tests can grow with the square of the triangles). With a ProgressCancel it runs on a
+        // thread of its own and this one asks: the caller's cancel function may belong to the caller's thread. A cancelled count
+        // is worth nothing, and Cancelled() stays true: the callers ask it before they use the number
+        int count_cancellable(Func<CancellationToken, int> count)
+        {
+            if (Progress == null)
+                return count(CancellationToken.None);
+            if (Cancelled())
+                return 0;
+            using (var source = new CancellationTokenSource()) {
+                bool serial = gParallel.SerialOnThisThread;
+                Task<int> run = Task.Factory.StartNew(() => { gParallel.SerialOnThisThread = serial; return count(source.Token); },
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                try {
+                    while (!((IAsyncResult)run).AsyncWaitHandle.WaitOne(20) && !Cancelled()) { }
+                } finally {
+                    // (also if the cancel function throws: the count must not go on reading the mesh)
+                    if (!run.IsCompleted) source.Cancel();
+                    ((IAsyncResult)run).AsyncWaitHandle.WaitOne();
+                }
+                return run.GetAwaiter().GetResult();
+            }
         }
 
         int crossing_pairs(DMesh3 m)
