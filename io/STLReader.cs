@@ -330,6 +330,17 @@ namespace g3
                 if (nRead < totalTris)
                     return fail("binary STL declares " + totalTris + " triangles but the file holds only " + nRead + " (the file is truncated or damaged)");
 
+                if (WantPerTriAttribs == false) {
+                    int nAttributed = 0;
+                    for (int i = 0; i < tri_attribs.Length; ++i) {
+                        if (tri_attribs[i] != 0)
+                            nAttributed++;
+                    }
+                    if (nAttributed > 0)
+                        emit_warning("binary STL: " + nAttributed + " triangles have attribute bytes (some writers store a colour there), "
+                            + "which are not read; STLReader.WantPerTriAttribs reads them");
+                }
+
                 if (Objects.Count == 1)
                     Objects[0].TriAttribs = tri_attribs;
 

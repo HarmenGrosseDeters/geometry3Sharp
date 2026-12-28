@@ -81,6 +81,16 @@ namespace g3
             if (header.Length > 1 && header[1] == "BINARY")
                 return new IOReadResult(IOCode.FormatNotSupportedError, "binary OFF is not supported");
 
+            string prefix = header[0].Substring(0, header[0].Length - 3);
+            var notRead = new List<string>();
+            if (prefix.Contains("C"))
+                notRead.Add("vertex colours");
+            if (prefix.Contains("N"))
+                notRead.Add("vertex normals");
+            if (prefix.Contains("ST"))
+                notRead.Add("texture coordinates");
+            bool faceColours = false;
+
             int nVertexCount = 0;
             int nTriangleCount = 0;
 
@@ -198,6 +208,10 @@ namespace g3
                         return limits.Exceed("OFF element count exceeds MaxElements ({0})", limits.MaxElements);
                 }
 
+                // values after the indices of a face are its colour
+                if (tokens.Length > nV + 1 && tokens[nV + 1].StartsWith("#") == false)
+                    faceColours = true;
+
                 // polygons with more than 3 vertices are triangulated as a fan, one with an inward corner by ears
                 int[] poly = new int[nV];
                 for (int j = 0; j < nV; ++j) {
@@ -247,6 +261,10 @@ namespace g3
 
             if (notFlat.Count > 0)
                 emit_warning("OFF: " + notFlat.Message);
+            if (faceColours)
+                notRead.Add("face colours");
+            if (notRead.Count > 0)
+                emit_warning("OFF: " + string.Join(", ", notRead) + " are not read");
 
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();
