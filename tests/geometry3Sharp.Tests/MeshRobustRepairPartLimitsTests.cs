@@ -558,7 +558,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains("part of the input is lost", repair.ResultReason);
 
             // (the small box is repaired by itself: MeshRobustRepairFlatPartsTests)
-            repair = new MeshRobustRepair(SceneWithTinyFarBox(12, 2, 1e-6, 100, 2, 0.05, 2e-6, split: true));
+            repair = new MeshRobustRepair(SceneWithTinyFarBox(13, 2, 1e-6, 100, 2, 0.05, 2e-6));
             Assert.True(repair.Apply(), repair.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
             Assert.Equal(1, repair.LostPartsPutBack);
