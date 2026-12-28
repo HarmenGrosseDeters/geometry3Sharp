@@ -14,7 +14,9 @@ namespace g3
         /// <summary> the first result had more crossing pairs than the input; the input was reduced again with
         /// PreventSelfIntersections, and that result has none </summary>
         Repeated,
-        /// <summary> the result has self-intersections (Reducer.CrossingPairsLeft), eg those of the input </summary>
+        /// <summary> the result has self-intersections (Reducer.CrossingPairsLeft). The result did not have more crossing pairs
+        /// than the input, the guarded repeat left some too, or both have more than the check counts. They need not be the
+        /// input's own: new crossings can be there where old ones vanished </summary>
         CrossingsLeft
     }
 
@@ -38,8 +40,12 @@ namespace g3
         /// <summary> what the check found about the result of the last reduction </summary>
         public ReducerCheckStatus CheckStatus { get; private set; }
 
-        /// <summary> the crossing triangle pairs of the result (CheckStatus = CrossingsLeft), else 0 </summary>
+        /// <summary> the crossing triangle pairs of the result (CheckStatus = CrossingsLeft), else 0. Pairs are counted up to
+        /// 100,000: the value 100,001 means more than that </summary>
         public int CrossingPairsLeft { get; private set; }
+
+        /// <summary> (tests) where the count of crossing pairs stops: their number can grow with the square of the triangles </summary>
+        internal int CrossingPairsLimit = 100000;
 
         /// <summary>
         /// May the check restore the mesh and reduce it a second time on this instance? True for Reducer itself. A subclass
@@ -71,7 +77,8 @@ namespace g3
                 return;
             }
             int found = crossing_pairs(mesh);
-            if (found <= crossing_pairs(original)) {
+            // (repeated only if the input has fewer pairs than the result; above the limit for both, nothing is known)
+            if (crosses_at_least(original, found)) {
                 report_left(found);
                 return;
             }
@@ -138,9 +145,21 @@ namespace g3
             return PairCoincidentVertices ? MeshRepairMetrics.SelfIntersectionsByPosition(m, 1) > 0 : MeshRepairMetrics.HasSelfIntersections(m);
         }
 
+        // the crossing pairs, or CrossingPairsLimit + 1 if there are more (the count stops there)
+        int crossing_pairs(DMesh3 m, int limit)
+        {
+            int n = PairCoincidentVertices ? MeshRepairMetrics.SelfIntersectionsByPosition(m, limit) : MeshRepairMetrics.SelfIntersectionsAtMost(m, limit);
+            return Math.Min(n, limit + 1);
+        }
+
         int crossing_pairs(DMesh3 m)
         {
-            return PairCoincidentVertices ? MeshRepairMetrics.SelfIntersectionsByPosition(m) : MeshRepairMetrics.SelfIntersections(m);
+            return crossing_pairs(m, CrossingPairsLimit);
+        }
+
+        bool crosses_at_least(DMesh3 m, int pairs)
+        {
+            return crossing_pairs(m, pairs - 1) >= pairs;
         }
     }
 }

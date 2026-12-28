@@ -190,8 +190,55 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(plain, m));
             Assert.Equal(rp.CollapseLog, r.CollapseLog);
             Assert.Equal(ConstrainedEdges(input, plainSet), ConstrainedEdges(input, constraints));
+            Assert.Equal(rp.CollapsePositions, r.CollapsePositions);
+            // the next reduction goes on as after a plain run: the deviation state is the first run's
             cancel = false;
-            r.ReduceToTriangleCount(target / 2);        // (the deviation state is the first run's: no throw)
+            r.Progress = null;              // (a ProgressCancel stays cancelled)
+            r.CheckSelfIntersections = false;
+            r.ReduceToTriangleCount(target / 2);
+            rp.ReduceToTriangleCount(target / 2);
+            Assert.Equal("", Invariance.Difference(plain, m));
+        }
+
+        // a reference of the caller's holds for the repeat too
+        [Fact]
+        public void Repeat_KeepsTheCallersDeviationReference()
+        {
+            DMesh3 input = ThinShell();
+            int target = input.TriangleCount / 6;
+            DMesh3 reference = ThinShell();
+            MeshTransforms.Scale(reference, 1.04);
+            void Limit(Reducer x) { x.MaxDeviation = 0.05; x.SetDeviationReference(reference); }
+            var (g, _) = Reduce(input, target, x => { Limit(x); x.PreventSelfIntersections = true; });
+            Assert.NotEqual("", Invariance.Difference(Reduce(input, target, x => { x.MaxDeviation = 0.05; x.PreventSelfIntersections = true; }).Item1, g));
+            var (m, r) = Reduce(input, target, Limit);
+            Assert.Equal(ReducerCheckStatus.Repeated, r.CheckStatus);
+            Assert.Equal("", Invariance.Difference(g, m));
+        }
+
+        // the count stops at the limit; a clean input is repeated whatever the limit, two meshes above it are not
+        [Fact]
+        public void CountOfCrossingPairs_StopsAtTheLimit()
+        {
+            DMesh3 clean = ThinShell();
+            int target = clean.TriangleCount / 6;
+            Assert.True(MeshRepairMetrics.SelfIntersections(Plain(clean, target)) > 2);
+            Assert.Equal(ReducerCheckStatus.Repeated, Reduce(clean, target, x => x.CrossingPairsLimit = 1).Item2.CheckStatus);
+
+            DMesh3 input = Sphere(12, 1);
+            for (int i = 0; i < 4; ++i) {
+                DMesh3 cross = WithCrossing(new DMesh3());
+                MeshTransforms.Translate(cross, new Vector3d(0, 0, 5 * i));
+                MeshEditor.Append(input, cross);
+            }
+            int pairs = MeshRepairMetrics.SelfIntersections(input);
+            Assert.True(pairs >= 4);
+            var stages = new Stages();
+            var (m, r) = Reduce(input, 200, x => { x.CrossingPairsLimit = 2; x.Progress = ProgressCancel.FromProgress(stages); });
+            Assert.DoesNotContain(RepeatStage, stages.Names);
+            Assert.Equal(ReducerCheckStatus.CrossingsLeft, r.CheckStatus);
+            Assert.Equal(3, r.CrossingPairsLeft);
+            Assert.Equal(pairs, Reduce(input, 200).Item2.CrossingPairsLeft);
         }
 
         [Fact]
@@ -222,6 +269,14 @@ namespace geometry3Sharp.Tests
             var fast = new Reducer(new DMesh3(input));
             fast.FastCollapsePass(0.3);
             Assert.Equal(ReducerCheckStatus.NotChecked, fast.CheckStatus);
+            // after a checked reduction: its answer does not stand for the pass
+            foreach (DMesh3 start in new[] { Sphere(12, 1), WithCrossing(Sphere(12, 1)) }) {
+                var (_, after) = Reduce(start, start.TriangleCount - 4);
+                Assert.NotEqual(ReducerCheckStatus.NotChecked, after.CheckStatus);
+                after.FastCollapsePass(0.3);
+                Assert.Equal(ReducerCheckStatus.NotChecked, after.CheckStatus);
+                Assert.Equal(0, after.CrossingPairsLeft);
+            }
         }
 
         // two sheets that touch in duplicated vertices are one vertex for PairCoincidentVertices, and a touch without it

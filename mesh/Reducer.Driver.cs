@@ -240,6 +240,9 @@ namespace g3
         /// </summary>
         public virtual void FastCollapsePass(double fMinEdgeLength, int nRounds = 1, bool MeshIsClosedHint = false)
         {
+            // (this pass is not checked: nothing of an earlier reduction is left standing)
+            CheckStatus = ReducerCheckStatus.NotChecked;
+            CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
 
@@ -368,7 +371,6 @@ namespace g3
             reverseCoverage = null;     // (the reverse direction refers to the mesh at its start: MaxDeviationTwoSided then refuses)
         }
 
-        /// <summary> (internal) has a MaxDeviation reference been set (SetDeviationReference)? </summary>
         // as before the first reduction with MaxDeviation on a mesh without a reference of its own (the check's repeat)
         void drop_deviation_reference()
         {
@@ -377,6 +379,7 @@ namespace g3
             reverseCoverage = null;
         }
 
+        /// <summary> (internal) has a MaxDeviation reference been set (SetDeviationReference)? </summary>
         internal bool HasDeviationReference => deviationTarget != null;
 
         /// <summary>
