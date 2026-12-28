@@ -22,6 +22,7 @@ namespace TetRealData
             foreach (string name in names.Skip(1)) {
                 string id = Path.GetFileNameWithoutExtension(name); DMesh3 mesh = StandardMeshReader.ReadMergedMesh(name);
                 Console.WriteLine($"{id} | {arm} | starts, {(Judge.IsClosed(mesh) ? "closed" : "open")}, {mesh.TriangleCount} triangles");       // (kept if the method is cut off)
+                Console.WriteLine($"{id} | {arm} | numbers | {mesh.MaxVertexID - mesh.VertexCount} gaps in the numbers of the vertices");       // (with gaps the default mesher can throw, #4549)
                 var sw = Stopwatch.StartNew(); TetMesh3 r = Judge.Run(arm, mesh, out string note); double s = sw.Elapsed.TotalSeconds; int tets = r == null ? 0 : r.Tets.Count; long peak = Peak();
                 Console.WriteLine($"{id} | {arm} | {s:F1} s | computed, {tets} tets");       // (kept if the judge is cut off)
                 Console.WriteLine($"{id} | {arm} | {s:F1} s | {Judge.Line(r, mesh, out _)} | {note}");
