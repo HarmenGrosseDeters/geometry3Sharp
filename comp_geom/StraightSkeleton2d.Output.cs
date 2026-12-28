@@ -953,11 +953,15 @@ namespace g3
                     int[] c = cycles[e];
                     work += c.Length;
                     int faults = 0;
+                    ExactDyadic area = ExactDyadic.Zero;
                     for (int k = 0; k < c.Length; ++k) {
                         Vector2d a = nodes2[c[k]].Position, b = nodes2[c[(k + 1) % c.Length]].Position;
                         if (a.x == b.x && a.y == b.y)
                             ++faults;
+                        area = area + (ExactDyadic.Of(a.x) * ExactDyadic.Of(b.y) - ExactDyadic.Of(a.y) * ExactDyadic.Of(b.x));
                     }
+                    if (area.Sign <= 0)     // (a triangle that turned over has no other fault)
+                        ++faults;
                     if (CycleSelfCrossesExact(nodes2, c))
                         ++faults;
                     return faults;
@@ -1024,7 +1028,7 @@ namespace g3
                     }
                     if (bad < 0)
                         break;
-                    // only the nodes of zero-length and crossing edges
+                    // only the nodes of zero-length and crossing edges; all of them if the face just has no area
                     var hits = new HashSet<int>();
                     int[] face = cycles[bad];
                     for (int k = 0; k < face.Length; ++k) {
@@ -1036,7 +1040,7 @@ namespace g3
                     }
                     CycleSelfCrossesExact(nodes2, face, hits);
                     work += face.Length;
-                    var candidates = new List<int>(hits).ToArray();
+                    var candidates = hits.Count > 0 ? new List<int>(hits).ToArray() : (int[])face.Clone();
                     Array.Sort(candidates, (i, j) => {
                         int c = nodes2[i].Time.CompareTo(nodes2[j].Time);
                         return c != 0 ? c : ComparePoints(nodes2[i].Position, nodes2[j].Position);
