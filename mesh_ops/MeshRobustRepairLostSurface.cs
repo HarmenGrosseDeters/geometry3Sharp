@@ -38,65 +38,19 @@ namespace gs
             // (what is gone is part of what is lost, and most results lost nothing. The share of the file can be far smaller than that of what one sees of it)
             if (!(LostSurfaceShare > Math.Min(MaxLostSurfaceShare, LostSurfaceMarkShare)) || MaxLostSurfaceShare >= 1 || CancelF())
                 return false;
-            double share = gone_share(given, stage_term());
+            double tol = Math.Max(GoneSurfaceTolerance * MeshRepairMetrics.LargestPartDiagonal(given), 0.5 * stage_term());     // (a cell of the grid)
+            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(without_copies(given), Mesh, tol, true, CancelF, true, Math.Max(tol, stage_term()), farthest: false, resultTree: kept_tree(Mesh));
             end_phase("gone_surface");
-            if (double.IsNaN(share))
+            if (rep == null)
                 return false;
-            GoneSurfaceShare = share;
+            // (surface deep in the result's solid, eg a body inside another one, is no part of what one sees)
+            double gone = rep.LostOutsideArea - rep.MovedArea, buried = rep.LostArea - rep.LostOutsideArea;
+            GoneSurfaceShare = gone > 0 ? gone / (rep.InputArea - buried) : 0;
             if (!(GoneSurfaceShare > MaxLostSurfaceShare))
                 return false;
             ResultReason = SurfaceLost;
             return true;
         }
-        // what of the input's surface is gone in Mesh; NaN for a cancel. term: stage_term of the step that made it
-        double gone_share(DMesh3 given, double term)
-        {
-            double tol = Math.Max(GoneSurfaceTolerance * MeshRepairMetrics.LargestPartDiagonal(given), 0.5 * term);     // (a cell of the grid)
-            // (the grid step asks for its result (refused_anyway), and the last question mostly for the same one, in copies)
-            int stamp = Mesh.ShapeTimestamp;
-            if (goneAsked != null && DisableApplyCacheOnThisThread == false && goneAsked.Term == term && goneAsked.Result.ShapeTimestamp == goneAsked.Stamp && goneAsked.Given.ShapeTimestamp == goneAsked.GivenStamp && same_triangles(goneAsked.Result, Mesh) && same_triangles(goneAsked.Given, given)) {
-                GoneSharesReused++;
-                return goneAsked.Share;
-            }
-            MeshRobustRepairLostArea.Report rep = MeshRobustRepairLostArea.Measure(without_copies(given), Mesh, tol, true, CancelF, true, Math.Max(tol, term), farthest: false, resultTree: kept_tree(Mesh));
-            if (rep == null)
-                return double.NaN;
-            // (surface deep in the result's solid, eg a body inside another one, is no part of what one sees)
-            double gone = rep.LostOutsideArea - rep.MovedArea, buried = rep.LostArea - rep.LostOutsideArea;
-            double share = gone > 0 ? gone / (rep.InputArea - buried) : 0;
-            goneAsked = new GoneAsked() { Given = given, Result = Mesh, Stamp = stamp, GivenStamp = given.ShapeTimestamp, Term = term, Share = share };
-            return share;
-        }
-
-        sealed class GoneAsked
-        {
-            public DMesh3 Given, Result;
-            public int Stamp, GivenStamp;
-            public double Term, Share;
-        }
-        GoneAsked goneAsked;
-        /// <summary> (tests) how often the share of the grid step was the answer to the last question too; counts over all Apply() </summary>
-        internal int GoneSharesReused;
-
-        // (positions and the order of the triangles)
-        internal static bool same_triangles(DMesh3 a, DMesh3 b)
-        {
-            if (ReferenceEquals(a, b))
-                return true;
-            if (a.TriangleCount != b.TriangleCount || a.MaxTriangleID != b.MaxTriangleID)
-                return false;
-            Vector3d a0 = Vector3d.Zero, a1 = a0, a2 = a0, b0 = a0, b1 = a0, b2 = a0;
-            foreach (int t in a.TriangleIndices()) {
-                if (b.IsTriangle(t) == false)
-                    return false;
-                a.GetTriVertices(t, ref a0, ref a1, ref a2);
-                b.GetTriVertices(t, ref b0, ref b1, ref b2);
-                if (a0 != b0 || a1 != b1 || a2 != b2)
-                    return false;
-            }
-            return true;
-        }
-
         // each place once: files hold sheets with both sides, and whole bodies several times. Triangles with the same three corners, in any order; m itself if there are none
         static DMesh3 without_copies(DMesh3 m)
         {

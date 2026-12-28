@@ -21,8 +21,12 @@ namespace geometry3Sharp.Tests
             if (double.IsNaN(r.LostSolidLength))
                 return 0;
             int n = 1;
-            var places = new MeshRobustRepairGridPlaces(given, MeshRepairMetrics.TriangleBounds(given).DiagonalLength / r.SolidifyResolution, 0.75);
+            var places = new MeshRobustRepairLostSolid(given, MeshRepairMetrics.TriangleBounds(given).DiagonalLength / r.SolidifyResolution);
             Assert.True(places.Look(r.Mesh, () => { System.Threading.Interlocked.Increment(ref n); return false; }));
+            if (places.Largest(r.Mesh, new DMeshAABBTree3(r.Mesh, true), out _, out _)) {
+                ++n;
+                places.LeaveOutSheets(() => { System.Threading.Interlocked.Increment(ref n); return false; });
+            }
             return n;
         }
 
@@ -180,6 +184,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Outer, r.ResultLosses & Outer);
             // (the lost sheet is longer: 0.045)
             Assert.InRange(r.LostSolidLength, 1.0 / r.SolidifyResolution, 0.033);
+        }
+
+        // cancelled at any question: the repair stands, without the mark or with the whole one
+        [Fact]
+        public void ACancel_EndsTheMarkOnly()
+        {
+            DMesh3 given = WithSheet(WithHole());
+            Func<int, (MeshRobustRepair, int)> stopped = at => {
+                int n = 0;
+                var r = new MeshRobustRepair(new DMesh3(given)) { RepairF = m => Cube(), ExactResolve = false, AlphaWrapFallback = false, CheckLostComponents = false, MinVolumeIoU = 0, CancelF = () => System.Threading.Interlocked.Increment(ref n) >= at };
+                bool ok = r.Apply();
+                Assert.True(ok || at < 5);
+                return (r, n);
+            };
+            (MeshRobustRepair whole, int all) = stopped(int.MaxValue);
+            Assert.True(all > 10);
+            int marked = 0;
+            for (int k = 1; k <= all; ++k) {
+                MeshRobustRepair r = stopped(k).Item1;
+                Assert.Equal(double.IsNaN(r.LostSolidLength) ? None : whole.ResultLosses, r.ResultLosses);
+                marked += double.IsNaN(r.LostSolidLength) ? 0 : 1;
+            }
+            Assert.InRange(marked, 0, 3);
         }
 
         [Fact]

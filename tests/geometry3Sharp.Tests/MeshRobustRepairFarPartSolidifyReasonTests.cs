@@ -75,7 +75,6 @@ namespace geometry3Sharp.Tests
             // the guard is one of the checks against the input: off with them (the blob of master)
             var rr = MeshRobustRepairFarPartSolidifyTests.Rr(MeshRobustRepairFarPartSolidifyTests.SphereAndCube(150), 128);
             rr.MinVolumeIoU = 0;
-            rr.RefineLostPlaces = false;        // (it would see the blob)
             Assert.True(rr.Apply());
             Assert.Equal("", rr.SolidifyReason);
             Assert.Equal(30, rr.Mesh.TriangleCount);
