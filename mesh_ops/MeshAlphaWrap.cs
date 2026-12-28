@@ -449,10 +449,12 @@ namespace gs
         /// smaller): the largest distance of a result vertex to the input plus the largest radius of the smallest circle enclosing a
         /// result triangle. NaN without a Result.
         /// Usual value: while all triangles are within Alpha, at most UsedOffset + UsedAlpha (2 UsedOffset + UsedAlpha with
-        /// PullPinchPoints). A value clearly above that, say above 1.1 (UsedOffset + UsedAlpha), means that the result has larger
+        /// PullPinchPoints). A value clearly above that, say above 1.1 (UsedOffset + UsedAlpha), with PullPinchPoints 1.1
+        /// (2 UsedOffset + UsedAlpha), means that the result has larger
         /// triangles (mostly from the step that makes it manifold, see the class comment) and may lie that far from the input. Then
         /// set PullPinchPoints, which leaves fewer spots to that step, or a smaller Alpha, which lowers the distance in absolute
-        /// terms (relative to UsedOffset + UsedAlpha it can stay above 1.1), and read this value again.
+        /// terms (relative to UsedOffset + UsedAlpha it can stay above 1.1), and read this value again. The value describes Result as
+        /// Compute() left it: it is not updated if the caller changes that mesh.
         /// </summary>
         public double ResultDistanceBound { get; private set; } = double.NaN;
         public Dictionary<string, long> Counts = new Dictionary<string, long>();

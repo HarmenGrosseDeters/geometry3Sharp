@@ -421,7 +421,7 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 - **Guarantees & limits:** Produces a closed, oriented, 2-manifold, self-intersection-free surface strictly enclosing the input at approximately `Offset`, capturing concavities down to `Alpha` (Portaneri et al. 2022, built on exact `Delaunay3`). Supports custom spatially varying `AlphaField` (clamped to `[3 * offset, alpha]`).
 - **How far the result lies from the input (`ResultDistanceBound`):** usually at most about `UsedOffset + UsedAlpha`. The step that makes the wrap manifold can leave triangles larger than alpha, so this is not guaranteed: a soup of random triangles reached 1.45 times that, and `Compute()` still returned `true`.
   - The property is an upper bound, up to rounding: the largest distance of a result vertex to the input plus the largest radius of a triangle's smallest enclosing circle.
-  - Above 1.1 times `UsedOffset + UsedAlpha`, set `PullPinchPoints` or a smaller alpha and read it again. A smaller alpha lowers the distance in absolute terms, not always relative to that sum.
+  - Above 1.1 times `UsedOffset + UsedAlpha` (with `PullPinchPoints`, 1.1 times `2 UsedOffset + UsedAlpha`), set `PullPinchPoints` or a smaller alpha and read it again. A smaller alpha lowers the distance in absolute terms, not always relative to that sum.
 - **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 - **Further reading:** [OpenSoupWrapBenchmark README](../../benchmarks/OpenSoupWrapBenchmark/README.md)
 
