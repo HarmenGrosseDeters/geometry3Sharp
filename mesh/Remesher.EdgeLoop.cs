@@ -156,7 +156,7 @@ namespace g3 {
                     if (GapRulesAtBends) {
                         // a corner stays before a crease, a crease before the faces beside it, and a vertex on a knife edge before the one beside it. (The turn of
                         // the triangles does not see it all: a tall triangle turns little when its short side moves off the crease)
-                        int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
+                        int creasesA = (Off & 1) != 0 ? 0 : creases_at(mesh, a), creasesB = (Off & 1) != 0 ? 0 : creases_at(mesh, b);
                         if (creasesA != creasesB)
                             keepA = creasesA > creasesB;
                         bool knifeA = on_knife_edge(mesh, a);
@@ -199,7 +199,7 @@ namespace g3 {
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
                     goto abort_collapse;
 
-                if (FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
+                if (FixedEnd == false && (Off & 2) == 0 && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
                     goto abort_collapse;
 
                 if (PreventSelfIntersections && collapse_creates_intersection(a, b, iKeep, vNewPos)) {
@@ -303,7 +303,7 @@ namespace g3 {
                 if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && flip_turns_triangle(a, b, c, d))
                     bTryFlip = false;
 
-                if (bTryFlip && FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && flip_folds_over_neighbours(a, b, c, d, t0, t1))
+                if (bTryFlip && (Off & 4) == 0 && FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && flip_folds_over_neighbours(a, b, c, d, t0, t1))
                     bTryFlip = false;
 
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
@@ -416,7 +416,7 @@ namespace g3 {
         const int GradeDepth = 32;
 
         // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
-        public static bool FixedEnd;
+        public static bool FixedEnd; public static int Off = int.Parse(Environment.GetEnvironmentVariable("OFF") ?? "0");
         double longest_edge_after(int v, int other, ref Vector3d p)
         {
             double longest = 0;
