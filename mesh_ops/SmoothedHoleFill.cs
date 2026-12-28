@@ -682,7 +682,7 @@ namespace gs
                 foreach (int tid in first) copy.RemoveTriangle(tid, true, false);
             EdgeLoop loop = EdgeLoop.FromVertices(copy, useLoop.Vertices);
             var trial = new SmoothedHoleFill(copy, loop) {
-                trialEdges = edges, trialBesideLarge = needed > 0, TargetEdgeLength = edges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses,
+                trialEdges = edges, trialBesideLarge = needed > 0, TargetEdgeLength = edges * length, SmoothAlpha = SmoothAlpha, InitialRemeshPasses = InitialRemeshPasses, SquashedQuality = SquashedQuality,
                 ConstrainToHoleInterior = first == null, isTrial = true, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles
             };
             bool filled = trial.fill_once(loop, edges * length) == 1;
@@ -1409,19 +1409,16 @@ namespace gs
             if (RemeshBeforeSmooth) {
                 RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
                 keep_other_openings(remesh);
-                // (more than about a million vertices have no direct solve in the smoothing, and conjugate gradients never got there: minutes for an unsmoothed fill.
-                // The shape hardly depends on the edge length, so such a fill is smoothed with longer edges and refined after it)
-                double firstLength = fineBesideLarge ? targetEdgeLength * Math.Max(1, Math.Sqrt(triangles_needed(tris, targetEdgeLength) / SmoothedTriangles)) : targetEdgeLength;
-                remesh.SetTargetEdgeLength(firstLength);
+                remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
                 remesh.SmoothSpeedT = SmoothAlpha;
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh, true);
-                if (fineBesideLarge) grade_and_split_first(remesh, firstLength);
+                if (fineBesideLarge) grade_and_split_first(remesh, targetEdgeLength);
                 for (int k = 0; k < (fineBesideLarge ? Math.Min(StepPasses, InitialRemeshPasses) : InitialRemeshPasses); ++k) {
                     remesh.BasicRemeshPass(); if (ZzLate()) { blownUp = true; FillTriangles = tris.ToArray(); return 1; }
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
-                    if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, firstLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
+                    if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
                         FillTriangles = tris.ToArray();         // (the mesh has the triangles from before the remeshing)
                         return 1;
@@ -1815,9 +1812,12 @@ namespace gs
             if (isTrial) {
                 TrialSize = tris.Count;
                 trialCuts = (area >= FarSwollen * areaBefore && area > FarSwollenTriangles * triangle_area(targetEdgeLength / trialEdges))
+                    || (trialBesideLarge && squashed(tris))
                     || ((trialBesideLarge || area >= TrialGrowth * areaBefore) && fill_cuts_mesh(tris.ToArray()));
                 return true;
             }
+            if (fineBesideLarge && squashed(tris))
+                return true;
             // the coarse trial struck, the flat triangulation was no way out, and this very large fill swells as far: its remeshing took up to 2.4 million
             // triangles for nothing. (Smaller ones are made: a balloon of 52,000 triangles in an open horn was sound.
             // Only what this remeshing makes counts: a coarse fill is refined to the asked length after the check, so there is nothing to save.)
@@ -1963,7 +1963,7 @@ namespace gs
         bool fineBesideLarge;
         public static bool ZzOld, ZzInside, ZzOver, ZzScope; public static System.Diagnostics.Stopwatch ZzClock = new System.Diagnostics.Stopwatch(); public static double ZzLimit = 1e9;      // measure only
         static bool ZzLate() { if (ZzClock.Elapsed.TotalSeconds > ZzLimit) ZzOver = true; return ZzOver; }
-        internal double LargeAroundTriangles = BlownUpTriangles, SmoothedTriangles = 500000;    // (fields for the tests)
+        internal double LargeAroundTriangles = BlownUpTriangles;    // (a field for the tests)
         bool fine_beside_large(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (ZzOld) return false;
@@ -1975,6 +1975,20 @@ namespace gs
                     if (Mesh.GetVertex(t[j]).Distance(Mesh.GetVertex(t[(j + 1) % 3])) > FirstStep * targetEdgeLength) return true;
             }
             return false;
+        }
+
+        // The smoothing gives all edges the same weight, so beside edges that are far longer it can pull the triangles to needles: 8 of 10 in a fill whose remeshing then
+        // took more than 400 s, as finding the nearest place on such a surface is 30 times slower. On real models such fills were never sound. The sound ones had no needles
+        internal double SquashedQuality = 0.1;      // (a field for the tests)
+        const double SquashedShare = 0.25;
+        bool squashed(MeshFaceSelection tris)
+        {
+            int thin = 0;
+            foreach (int tid in tris) {
+                Vector3d a = Mesh.GetTriVertex(tid, 0), b = Mesh.GetTriVertex(tid, 1), c = Mesh.GetTriVertex(tid, 2);
+                if (!(MeshRefinerBase.TriangleQuality(ref a, ref b, ref c) >= SquashedQuality)) ++thin;
+            }
+            return thin > SquashedShare * tris.Count;
         }
 
         double triangles_needed(IEnumerable<int> tris, double edgeLength) => area_of(tris) / triangle_area(edgeLength);
