@@ -230,6 +230,10 @@ namespace geometry3Sharp.Tests
         public void LeftOutForABoolean_AndNotKeptFromTheLastInput()
         {
             Assert.True(double.IsNaN(Run(Open(Cube()), WithoutCorner(0.05), null, true).LostSolidLength));
+            var unmarked = new MeshRobustRepair(Open(Cube())) { RepairF = m => WithoutCorner(0.05), ExactResolve = false, AlphaWrapFallback = false, CheckLostComponents = false, MinVolumeIoU = 0, MarkLostSurface = false };
+            Assert.True(unmarked.Apply());
+            Assert.True(double.IsNaN(unmarked.LostSolidLength));
+            Assert.Equal(None, unmarked.ResultLosses);
             MeshRobustRepair r = Run(Open(Cube()), WithoutCorner(0.05));
             Assert.True(r.LostSolidLength > 0);
             r.RepairF = null;

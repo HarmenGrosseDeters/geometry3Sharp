@@ -121,7 +121,7 @@ namespace gs
             public sbyte Is;
         }
 
-        // the samples of a triangle that are far from the result, null if there are none
+        // the samples of a triangle that are far from the result and outside it, null if there are none
         List<Sample> far_samples(int t, DMeshAABBTree3 made)
         {
             Vector3d a = file.GetTriVertex(t, 0), b = file.GetTriVertex(t, 1), c = file.GetTriVertex(t, 2), normal = file.GetTriNormal(t);
@@ -147,8 +147,9 @@ namespace gs
             // every second row backwards, so that samples that follow each other are neighbours
             int at = 0, near = DMesh3.InvalidID;
             List<Sample> away = null;
-            for (int r = 0; r < rows; ++r) {
-                double v = (r + 0.5) / rows;
+            // (the first row leaves out 1/2 / rows of the longest edge at its ends: many cells at the tip of a long thin spike. There a row close to the edge comes before it)
+            for (int r = 0.5 * ab / rows > 2 * spacing ? -1 : 0; r < rows; ++r) {
+                double v = r < 0 ? 0.5 * spacing / ab : (r + 0.5) / rows;
                 Vector3d p = a + v * (c - a), along = (1 - v) * (b - a);
                 int n = (int)Math.Min(maxRow, Math.Ceiling((1 - v) * ab / spacing));
                 for (int k = 0; k < n; ++k, ++at) {
@@ -156,8 +157,16 @@ namespace gs
                     // (mostly the triangle near the sample before is near this one too)
                     if (near == DMesh3.InvalidID || !(MeshQueries.TriDistanceSqr(made.Mesh, near, x) < far * far))
                         near = made.FindNearestTriangle(x, far);
-                    if (near == DMesh3.InvalidID)
+                    if (near != DMesh3.InvalidID)
+                        continue;
+                    if (made.FastWindingFor(x, 0.5) <= 0.5) {
                         (away = away ?? new List<Sample>()).Add(new Sample() { At = at, X = x });
+                        continue;
+                    }
+                    // (inside the result: surface there does not count, and neither do the samples that follow until the surface of the result can be near again)
+                    int inside = (int)Math.Min(n - 1 - k, Math.Max(0, Math.Floor((MeshQueries.NearestPointDistance(made.Mesh, made, x) - far) * n / along.Length)));
+                    k += inside;
+                    at += inside;
                 }
             }
             return away;
@@ -185,7 +194,7 @@ namespace gs
             }
             List<Vector3d> found = null;
             foreach (Sample s in away)
-                if (s.Is == bound && made.FastWindingFor(s.X, 0.5) <= 0.5)
+                if (s.Is == bound)
                     (found = found ?? new List<Vector3d>()).Add(s.X);
             return found;
         }

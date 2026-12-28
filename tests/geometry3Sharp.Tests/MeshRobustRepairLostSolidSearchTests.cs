@@ -91,6 +91,48 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(ofPlate, p => p.MaxAbs > 0.0801 && p.MaxAbs < 0.999);
         }
 
+        // the sides of a spike are long triangles that are thinner than the distance of the rows of samples: they reach its tip too
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TheTipOfAThinSpike_IsLost(string frame)
+        {
+            Similarity f = Similarity.ByName(frame);
+            // cells of 0.1: 20 cells long, 1/2 to 2 cells wide, and the result lacks the last 3
+            foreach (double radius in new[] { 0.025, 0.05, 0.1 }) {
+                DMesh3 file = Invariance.Transformed(Spike(radius, 2, 2), f), result = Invariance.Transformed(Spike(radius, 2, 1.7), f);
+                var places = new MeshRobustRepairLostSolid(file, 0.1 * f.Scale);
+                Assert.True(places.Look(result, () => false));
+                Assert.True(places.Largest(result, new DMeshAABBTree3(result, true), out double depth, out _));
+                Assert.InRange(depth / f.Scale, 0.25, 0.3001);
+            }
+        }
+
+        // a cone of 16 sides on z = 0, cut off at a height
+        static DMesh3 Spike(double radius, double height, double cut)
+        {
+            const int n = 16;
+            var m = new DMesh3();
+            Func<double, int> ring = z => {
+                int first = m.VertexCount;
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(radius * (1 - z / height) * Math.Cos(2 * Math.PI * i / n), radius * (1 - z / height) * Math.Sin(2 * Math.PI * i / n), z));
+                return first;
+            };
+            int low = ring(0), bottom = m.AppendVertex(Vector3d.Zero), high = cut < height ? ring(cut) : -1, top = m.AppendVertex(new Vector3d(0, 0, cut));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(low + j, low + i, bottom);
+                if (high < 0) {
+                    m.AppendTriangle(low + i, low + j, top);
+                    continue;
+                }
+                m.AppendTriangle(low + i, low + j, high + j);
+                m.AppendTriangle(low + i, high + j, high + i);
+                m.AppendTriangle(high + i, high + j, top);
+            }
+            return m;
+        }
+
         // a mark asks for a cell of depth or length
         [Fact]
         public void TheLimitsOfTheMark()
@@ -101,8 +143,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("lost", Marks(Look(bar(0.16, 0.035), Cube), Cube));
             Assert.Equal("lost", Marks(Look(bar(0.02, 0.11), Cube), Cube));
             Assert.Equal("", Marks(Look(bar(0.02, 0.09), Cube), Cube));
-            // two short ones far from each other are no long one
-            Assert.Equal("", Marks(Look(Join(Cube, Box(new Vector3d(1.035, -0.5, 0), new Vector3d(0.004, 0.03, 0.004)), Box(new Vector3d(1.035, 0.5, 0), new Vector3d(0.004, 0.03, 0.004))), Cube), Cube));
+            // two short ones that are more than a cell apart are no long one
+            Assert.Equal("", Marks(Look(Join(Cube, Box(new Vector3d(1.035, -0.09, 0), new Vector3d(0.004, 0.03, 0.004)), Box(new Vector3d(1.035, 0.09, 0), new Vector3d(0.004, 0.03, 0.004))), Cube), Cube));
         }
 
         [Fact]
