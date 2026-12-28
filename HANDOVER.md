@@ -1043,3 +1043,21 @@ R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boo
 - Harmen, 11:39: nothing is to wait because of the beta. Coordinator's reading: feature PRs merge as soon as they pass (review, `full-ci`; the owner-only list is unchanged).
 - PR 4393 closed (no gain on 400 web files); #4386 stays open.
 - Release list (`reports/release-gate-beta1.md`) updated.
+
+## 2026-12-28 18:00 (Berlin): decisions of the day, written for the coordinator by the thread "Clean up repo and documentation"
+
+Source: the coordinator's relay. PR and issue states checked on GitHub at about 18:00; the wording of Harmen's answers and their times were not re-read in the chat.
+
+Harmen:
+- Reducer checks its result and repeats with protection if needed (card, 12:16, as in the entry of 12:20; PR 4464, open).
+- Clean up all options and test the idea behind each (message in the afternoon, exact time not confirmed; issues #4491 to #4500, PR 4484 merged, PR 4507 open).
+- Cleanup in `MeshAutoRepair` stays off; PR 4462 closed, branch kept (thumbs-up on the coordinator's post, 17:53). The thin-part cures for master are PR 4489 (green, not merged).
+- Remesher and Reducer in parallel as the automatic choice by size, if the measures aren't clearly worse (time not confirmed).
+
+Coordinator:
+- PR 4512 waits for PR 4515 (same code, 4515 uses it); 4515 needs an answer on its missed memory bar.
+- #4467 (two repair readings side by side) waits until PRs 4357, 4419 and 4506 are decided.
+- #3147: probe (a) is killed; (b) goes on with a check of how much F=2 recovers.
+- #4386, the plate beside a damaged part: its own PR after 4357.
+- #2229: `GuardedRemesh`'s short edges come from pinned corners; prototype running.
+- The boolean and repair beta runs start after PRs 4357, 4419 and 4506.
