@@ -404,6 +404,8 @@ namespace g3cli
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
+                    o["walls_across_bodies"] = repair.WallsAcrossBodies;
+                    o["walls_under_a_hole"] = repair.WallsUnderAHole;
                     // (what completed a result that would have been refused)
                     o["solidify_resolved"] = repair.SolidifyResolved;
                     o["lost_parts_put_back"] = repair.LostPartsPutBack;
@@ -510,8 +512,20 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, or that has an unclear hollow space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair)
+        {
+            string lost = SurfaceWarning(repair);
+            if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace) == false)
+                return lost;
+            if (repair.WallsAcrossBodies > 0)
+                lost += (lost == "" ? "" : "; ") + "a wall that lies in several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.WallsAcrossBodies;
+            if (repair.WallsUnderAHole > 0)
+                lost += (lost == "" ? "" : "; ") + "a closed wall that runs inward under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.WallsUnderAHole;
+            return lost;
+        }
+
+        static string SurfaceWarning(MeshRobustRepair repair)
         {
             string lost = LostWarning(repair);
             if (repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.DividedSpace))

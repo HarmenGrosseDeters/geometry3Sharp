@@ -24,6 +24,7 @@ namespace gs
             public double VolumeIoU;
             public int UnclearShellsFilled;
             public List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints;
+            public int WallsAcrossBodies, WallsUnderAHole;
             public bool HollowSpacesPutBack;
             public int OpenPartsLost;
             public double OpenPartsLostAreaShare;

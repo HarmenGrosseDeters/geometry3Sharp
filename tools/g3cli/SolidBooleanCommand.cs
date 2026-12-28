@@ -988,6 +988,8 @@ namespace g3cli
                         ["milliseconds"] = r.Milliseconds,
                         ["unclear_hollow_spaces"] = r.UnclearHollowSpaces,
                         ["unclear_shells_filled"] = r.UnclearShellsFilled,
+                        ["walls_across_bodies"] = r.WallsAcrossBodies,
+                        ["walls_under_a_hole"] = r.WallsUnderAHole,
                         ["hollow_spaces_put_back"] = r.HollowSpacesPutBack,
                     });
                 }
