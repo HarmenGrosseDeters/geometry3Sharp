@@ -69,12 +69,26 @@ namespace geometry3Sharp.Tests
         [InlineData(new[] { 6, 11, 16, 27 })]
         [InlineData(new[] { 46, 53, 56, 90 })]
         [InlineData(new[] { 103, 151, 160, 182 })]
-        [InlineData(new[] { 166, 177, 226, 296 })]
+        [InlineData(new[] { 166, 226, 296 })]
         [InlineData(new[] { 269, 275, 310, 345 })]
         [InlineData(new[] { 285, 323, 362, 392 })]
         [InlineData(new[] { 388, 407, 412, 426 })]
         [InlineData(new[] { 418, 380, 276 })]
-        public void SharedRuns_GiveTheResultOfSeparateRuns(int[] seeds)
+        public void SharedRuns_GiveTheResultOfSeparateRuns(int[] seeds) => CheckSharedRuns(seeds);
+
+        // (seed 177 is a large scene: its three runs took 10 s in one test, so the two comparisons are one test each, about 7 s)
+        [Theory, InlineData(false), InlineData(true)]
+        [Trait("Category", "Slow")]
+        public void SharedRuns_GiveTheResultOfSeparateRuns_ALargeScene(bool severalThreads)
+        {
+            QuadRemesher separate = Random(177, false, false), shared = Random(177, true, severalThreads);
+            AssertSame(separate, shared, severalThreads ? "several threads" : "one thread");
+            Assert.True(separate.SharedSteps == 0 && separate.StepsAhead == 0);
+            if (!severalThreads) Assert.True(shared.StepsAhead == 0 && shared.SharedSteps >= 1);
+            else if (Environment.ProcessorCount > 1) Assert.True(shared.StepsAhead >= 4, "" + shared.StepsAhead);
+        }
+
+        static void CheckSharedRuns(int[] seeds)
         {
             int serial = 0, ahead = 0;
             foreach (int seed in seeds) {

@@ -131,6 +131,9 @@ namespace geometry3Sharp.Tests
             yield return ("both turned", Turned(A), Turned(B), new[] { 120.0, 8, 56 }, "UID");
             yield return ("the same box turned", A, Turned(A), new[] { 64.0, 64, 0 }, "ID");
             yield return ("A turned, stored twice", Join(Turned(A), Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
+            // (every edge has four triangles, and no triangle has a neighbour by its vertices)
+            yield return ("A turned, stored as loose triangles", Loose(Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
+            yield return ("A turned, stored twice as loose triangles", Join(Loose(Turned(A)), Loose(Turned(A))), B, new[] { 120.0, 8, 56 }, "UID");
             yield return ("wall of a hollow", Join(A, hollow), B, new[] { 119.0, 8, 55 }, "");
             yield return ("body in a hollow", Join(A, hollow, inHollow), B, new[] { 119 + body, 8, 55 + body }, "");
             yield return ("turned body in a hollow", Join(A, hollow, Turned(inHollow)), B, new[] { 119 + body, 8, 55 + body }, "UD");
@@ -220,6 +223,10 @@ namespace geometry3Sharp.Tests
             var away = new ExactMeshBoolean(plate, block, Ops.Union);
             Assert.True(away.Compute(), away.Error);
             Assert.Equal(1, Volume(away.Result), 6);
+            // (128 times that is a plate)
+            var resolved = new ExactMeshBoolean(Turned(Box(far, far, far, far + 1, far + 1, far + 128 * thin)), block, Ops.Union);
+            Assert.False(resolved.Compute());
+            Assert.Equal(Status.InsideOutInput, resolved.Status);
         }
 
         [Fact]
@@ -280,6 +287,53 @@ namespace geometry3Sharp.Tests
                     Assert.True(op.Compute(), "position " + i + ": " + op.Error);
                     Assert.True(Math.Abs(Volume(op.Result)) < 1e-10);
                 }
+            }
+        }
+
+        // Edges that touch but for the last digits: the region that both have is a needle, whose volume and area are both only rounding
+        [Fact]
+        public void ATurnedBoxThatTouchesTheOtherAlongAnEdge_IsNotRefused()
+        {
+            var r = new Random(4490);
+            for (int i = 0; i < 100; ++i) {
+                var turn = new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble()).Normalized, 360 * r.NextDouble());
+                DMesh3 a = Box(0, 0, 0, 2, 2, 2), b = Turned(Box(2, 2, 0, 4, 4, 3));
+                foreach (DMesh3 m in new[] { a, b })
+                    MeshTransforms.Rotate(m, Vector3d.Zero, turn);
+                foreach (Ops o in new[] { Ops.Intersection, Ops.Difference }) {
+                    var op = new ExactMeshBoolean(a, b, o);
+                    Assert.True(op.Compute(), "position " + i + ", " + o + ": " + op.Error);
+                    Assert.Equal(o == Ops.Difference ? 8 : 0, Volume(op.Result), 9);
+                }
+            }
+        }
+
+        // The region between two faces that touch but for the last digits is closed, but on a part of its boundary only the wall of the other input's hollow has a negative number
+        [Fact]
+        public void ATurnedPartThatTouchesTheOtherInputByAFace_IsNotRefused()
+        {
+            var r = new Random(4490);
+            for (int i = 0; i < 60; ++i) {
+                var turn = new Quaterniond(new Vector3d(r.NextDouble(), r.NextDouble(), 1).Normalized, 360 * r.NextDouble());
+                DMesh3 a = Join(Box(2, 2, 1, 9, 8, 8), Turned(Box(2, 3, 3, 8, 7, 7)));
+                DMesh3 b = Join(Loose(Box(2, 6, 1, 3, 7, 5)), Loose(Box(4, 6, 3, 8, 8, 5)), Loose(Turned(Box(0, 6, 4, 2, 9, 7))));
+                foreach (DMesh3 m in new[] { a, b })
+                    MeshTransforms.Rotate(m, Vector3d.Zero, turn);
+                var op = new ExactMeshBoolean(a, b, Ops.Difference);
+                Assert.True(op.Compute(), "position " + i + ": " + op.Error);
+                // (294 without the hollow of 96 and without what the right boxes take from the wall: 2 of the first, 8 of the second)
+                Assert.Equal(188, Volume(op.Result), 4);
+            }
+        }
+
+        // A region thinner than the rounding may move the surface (2e-6 of the size here) is no loss to speak of, unless the turned solid is about as thin
+        [Fact]
+        public void AThinOverlapWithATurnedPart_CountsOnlyBesideAThinSolid()
+        {
+            foreach (var (overlap, thickness, refused) in new[] { (1e-7, 4.0, false), (1e-3, 4.0, true), (1e-7, 1e-5, true) }) {
+                var op = new ExactMeshBoolean(Box(0, 0, 0, 4, 4, 4), Turned(Box(0, 0, 4 - overlap, 4, 4, 4 - overlap + thickness)), Ops.Intersection);
+                Assert.True(op.Compute() != refused, "overlap " + overlap + ", thickness " + thickness + ": " + op.Error);
+                Assert.Equal(refused ? Status.InsideOutInput : Status.Success, op.Status);
             }
         }
 
