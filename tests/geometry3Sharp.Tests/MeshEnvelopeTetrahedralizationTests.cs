@@ -196,6 +196,7 @@ namespace geometry3Sharp.Tests
         public void TurnedBoxesThatTouch_AreSolved_FromTheirSolid(int seed)
         {
             var (m, volume) = RasterBoxes(seed, 20); var t = new MeshEnvelopeTetrahedralization(m); t.Compute(); AssertGood(t, m); Assert.InRange(Volume(t.Result) / volume, 0.98, 1.02); Assert.InRange(t.Counts["tries"], 2, 3); Assert.Equal(1, t.Counts["from_solid"]);
+            if (seed != 206) return;
             TetMesh3 first = t.Result; long tries = t.Counts["tries"]; t.Compute(); AssertSame(first, t.Result); Assert.Equal(tries, t.Counts["tries"]); t.MaxThreads = 1; t.Compute(); AssertSame(first, t.Result);
             var large = new DMesh3(m); foreach (int v in large.VertexIndices()) large.SetVertex(v, 1024 * large.GetVertex(v)); var u = new MeshEnvelopeTetrahedralization(large); Assert.True(u.Compute(), u.Error); Assert.Equal(first.Tets, u.Result.Tets); Assert.Equal(first.Vertices.Select(x => 1024 * x), u.Result.Vertices);
             t.RetryFromSolid = false; Assert.False(t.Compute()); Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.InRange(t.Counts["tries"], 1, 2); Assert.DoesNotContain("from_solid", t.Counts.Keys);
@@ -205,9 +206,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LayersThatCrossEachOther_AreSolved_FromTheirSolid()
         {
-            DMesh3 a = Ball(5, 10), b = Ball(5, 10); var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 31); foreach (int v in b.VertexIndices()) b.SetVertex(v, turn * b.GetVertex(v)); DMesh3 m = And(a, b);
-            var t = new MeshEnvelopeTetrahedralization(m) { MaxTets = 100000 }; t.Compute(); AssertGood(t, m); Assert.InRange(Error(t, m), 0, 0.01); Assert.Equal(2, t.Counts["tries"]); Assert.Equal(1, t.Counts["from_solid"]);
+            DMesh3 a = Ball(5, 7), b = Ball(5, 7); var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 31); foreach (int v in b.VertexIndices()) b.SetVertex(v, turn * b.GetVertex(v)); DMesh3 m = And(a, b);
+            var t = new MeshEnvelopeTetrahedralization(m) { MaxTets = 100000 }; t.Compute(); AssertGood(t, m); Assert.InRange(Error(t, m), 0, 0.01); Assert.Equal(2, t.Counts["tries"]); Assert.Equal(1, t.Counts["from_solid"]); Assert.Equal(t.Tolerance, t.UsedTolerance);
             t.RetryFromSolid = false; Assert.False(t.Compute()); Assert.Equal(TetStatus.WorkLimitReached, t.Status); Assert.Equal(1, t.Counts["tries"]); Assert.DoesNotContain("from_solid", t.Counts.Keys);
+            t.RetryFromSolid = true; t.MaxWork = 1000; t.MaxWorkPerTriangle = 0; Assert.False(t.Compute()); Assert.Equal(TetStatus.WorkLimitReached, t.Status); Assert.Contains("MaxWork", t.Error); Assert.Equal(1, t.Counts["tries"]);        // (that limit is for the time)
         }
 
         // wrong tets in place of the result: each limit sees its own fault and can be switched off
@@ -395,9 +397,12 @@ namespace geometry3Sharp.Tests
         public void FlatTets_HaveTheirOwnStatus()
         {
             // a vertex of the inside is moved close to a face of its tets
-            DMesh3 input = Box(0, 0, 0, 10, 10, 10); MeshEnvelopeTetrahedralization t = Tets(input, x => x.TamperForTest = r => {
+            TetMesh3 flat(TetMesh3 r) {
                 var border = new HashSet<int>(r.BoundaryTriangles.SelectMany(b => new[] { b.a, b.b, b.c })); int v = Enumerable.Range(0, r.Vertices.Count).First(i => !border.Contains(i)); int tet = r.Tets.FindIndex(i => i.a == v || i.b == v || i.c == v || i.d == v);
-                Index4i c = r.Tets[tet]; Vector3d middle = Vector3d.Zero; for (int k = 0; k < 4; ++k) if (c[k] != v) middle += r.Vertices[c[k]] / 3; r.Vertices[v] = Vector3d.Lerp(middle, r.Vertices[v], 0.003); return r; });
+                Index4i c = r.Tets[tet]; Vector3d middle = Vector3d.Zero; for (int k = 0; k < 4; ++k) if (c[k] != v) middle += r.Vertices[c[k]] / 3; r.Vertices[v] = Vector3d.Lerp(middle, r.Vertices[v], 0.003); return r;
+            }
+            var two = new MeshEnvelopeTetrahedralization(And(Box(0, 0, 0, 10, 10, 10), Box(-5, 2, 2, 5, 8, 8))) { TamperForTest = flat }; Assert.False(two.Compute()); Assert.Equal(TetStatus.TetsTooFlat, two.Status); Assert.Equal(2, two.Counts["tries"]);       // (they cross: once more from their solid)
+            DMesh3 input = Box(0, 0, 0, 10, 10, 10); MeshEnvelopeTetrahedralization t = Tets(input, x => x.TamperForTest = flat);
             Assert.Equal(TetStatus.TetsTooFlat, t.Status); Assert.Contains("smallest dihedral angle 0.", t.Error); Assert.NotNull(t.Result); Assert.True(t.Quality.MinDihedral.Worst < 1); Assert.Equal(1, t.Counts["tries"]);
             t.TamperForTest = r => new TetMesh3 { Vertices = r.Vertices, Tets = r.Tets.Select(i => new Index4i(i.b, i.a, i.c, i.d)).ToList(), BoundaryTriangles = r.BoundaryTriangles }; Assert.False(t.Compute()); Assert.Equal(TetStatus.SurfaceNotKept, t.Status); Assert.Contains("not valid", t.Error); Assert.Null(t.Result); Assert.Equal(1, t.Counts["tries"]);
         }

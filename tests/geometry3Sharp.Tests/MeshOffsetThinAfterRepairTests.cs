@@ -102,15 +102,8 @@ namespace geometry3Sharp.Tests
             Assert.InRange(o.MissingThinDistance, away, o.MissingBound + o.UsedCellSize);
         }
 
-        // A round of the repair looks again only where it refined. A sheet of 0.004 cells far from there (nothing is refined for it) is known from the first check only, and stays counted whichever rounds are kept.
-        // The large block keeps the rounds local
-        [Theory]
-        [InlineData(0.1176739681827249, 0, 16)]         // (a slab along the axes: a round of finer cells, then the tips)
-        [InlineData(0.18479655465800154, 0, 32)]
-        [InlineData(0.2221590310205515, 86, 8)]         // (the wider round for the tips is the last one)
-        public void AThinSheetFarFromTheRepair_StaysCounted(double slope, int degrees, int factor)
+        static DMesh3 SheetFarAway(double slope, int degrees, double d, double h)
         {
-            const double d = 0.25, h = d / 4;
             DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(4, 1.2, 1));
             double across = degrees == 86 ? 0.04622696521050621 : 0;
             foreach (int v in m.VertexIndices()) {
@@ -121,10 +114,41 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, degrees));
             MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(-10, -10, 0), new Vector3d(-6, -6, 4)));
             MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(-10, 5, 0), new Vector3d(-8.5, 6.5, 2 * d + 0.004 * h)));
+            return m;
+        }
+
+        // A round of the repair looks again only where it refined. A sheet of 0.004 cells far from there (nothing is refined for it) is known from the first check only, and stays counted whichever rounds are kept.
+        // The large block keeps the rounds local
+        [Theory]
+        [InlineData(0.1176739681827249, 0, 16)]         // (a slab along the axes: a round of finer cells, then the tips)
+        [InlineData(0.18479655465800154, 0, 32)]
+        [InlineData(0.2221590310205515, 86, 8)]         // (the wider round for the tips is the last one)
+        public void AThinSheetFarFromTheRepair_StaysCounted(double slope, int degrees, int factor)
+        {
+            const double d = 0.25, h = d / 4;
+            DMesh3 m = SheetFarAway(slope, degrees, d, h);
             MeshOffset o = Run(m, -d);
             Assert.Equal(factor, o.MissingRefineFactor);
             Assert.True(o.MissingThinDistance > 5 && o.SurfaceComplete == false && o.BandCertified == false, $"{o.MissingThinDistance}");
             // (the library's own check of the whole surface, not only of what a round changed: each point is counted once)
+            MeshOffset.Cover all = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), o.Result, -d, h, 0.5 * h, true, () => false);
+            Assert.InRange(o.MissingThinPoints, 1, 1.05 * all.Thin.Count);
+        }
+
+        // The same with larger cells (LargerCells): its rounds hand their thin points on as well
+        [Theory]
+        [InlineData(0.1176739681827249, 0)]
+        [InlineData(0.18479655465800154, 0)]
+        [InlineData(0.2221590310205515, 86)]
+        public void AThinSheetFarFromTheRepair_StaysCounted_WithLargerCells(double slope, int degrees)
+        {
+            const double d = 0.25, h = d / 4;
+            DMesh3 m = SheetFarAway(slope, degrees, d, h);
+            var o = new MeshOffset(m, -d) { LargerCells = true, LargerDespiteThinParts = true };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            Assert.True(o.UsedLargerCells && o.MissingRefineFactor > 1, $"{o.LargerReason} {o.MissingRefineFactor}");
+            Assert.True(o.MissingThinDistance > 5 && o.SurfaceComplete == false && o.BandCertified == false, $"{o.MissingThinDistance}");
             MeshOffset.Cover all = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), o.Result, -d, h, 0.5 * h, true, () => false);
             Assert.InRange(o.MissingThinPoints, 1, 1.05 * all.Thin.Count);
         }

@@ -25,8 +25,9 @@ namespace gs
             // with the input's own faces the planes of two layers closer than the tolerance cut each other's tets again and again (4b6878: more than 5 million tets, 41,048 from the solid)
             if (fromSolid) {
                 if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 bare, out _)) throw new EnvelopeStop(true, "cancelled");
-                if (bare == null || MeshRepairMetrics.HasSelfIntersections(bare)) return "the boundary of its exact solid cannot be computed, or touches itself in edges or points";      // (touches: 0 of 5 real models were solved, the largest in 330 s more; 5 of 5 of the others)
-                input = new DMesh3(bare, true); crossing = false; counts["from_solid"] = 1; work.Ask();
+                // (0 of 10 real models that touch themselves at more places were solved, and the largest took up to 9 minutes more; 9 of the 10 others were)
+                if (bare == null || MeshRepairMetrics.HasMoreSelfIntersectionsThan(bare, 4 + bare.TriangleCount / 100)) return "the boundary of its exact solid cannot be computed, or touches itself at many places";
+                input = new DMesh3(bare, true); crossing = MeshRepairMetrics.HasSelfIntersections(input); counts["from_solid"] = 1; work.Ask();
             }
             // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
             // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
