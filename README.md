@@ -68,7 +68,8 @@ DMesh3 Sphere(double x)
     return mesh;
 }
 DMesh3 a = Sphere(0), b = Sphere(1);
-// From files instead: DMesh3 a = StandardMeshReader.ReadMergedMesh("a.stl");  (null if it cannot be read)
+// From files instead: StandardMeshReader.ReadMeshes("a.glb") gives one mesh per object, ReadMergedMesh all of them
+// as one mesh (both null if the file cannot be read)
 
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
