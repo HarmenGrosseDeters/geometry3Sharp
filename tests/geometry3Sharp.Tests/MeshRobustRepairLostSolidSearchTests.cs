@@ -63,10 +63,10 @@ namespace geometry3Sharp.Tests
             hollow.ReverseOrientation();
             Assert.Equal("", marks(Join(Cube, hollow), Cube));
             Assert.Equal("", marks(Join(Cube, hollow), Join(Cube, hollow)));
-            // (either side: a body that is inside out)
+            // (a body that is inside out)
             DMesh3 reversed = Box(new Vector3d(1.5, 0, 0), new Vector3d(0.2, 0.2, 0.2));
             reversed.ReverseOrientation();
-            Assert.Equal("", marks(Join(Cube, reversed), Cube));
+            Assert.Equal("lost", marks(Join(Cube, reversed), Cube));
             // (an open sheet bounds no solid)
             var sheet = new DMesh3(Cube);
             int a = sheet.AppendVertex(new Vector3d(1.5, 0, 0)), b = sheet.AppendVertex(new Vector3d(2, 0, 0)), c = sheet.AppendVertex(new Vector3d(2, 0.5, 0));

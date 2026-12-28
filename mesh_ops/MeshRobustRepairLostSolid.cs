@@ -57,7 +57,7 @@ namespace gs
         // (a long thin triangle has one row of samples; this is only for one that is huge beside the cell)
         const int maxRow = 2000, batch = 4096;
 
-        // surface bounds a solid if the winding number is above this on one side, and not above 1 - sure on the other: an open sheet alone has 1/2 and -1/2
+        // surface bounds a solid if the winding number is above this on one side in magnitude, and not above 1 - sure on the other: an open sheet alone has 1/2 and -1/2
         const double sure = 0.75;
 
         /// <summary> the samples that count </summary>
@@ -341,11 +341,11 @@ namespace gs
             return Array.IndexOf(onSheet, true) >= 0;
         }
 
-        // Does the surface at x bound a solid? The winding number is asked a little beside it
+        // Does the surface at x bound a solid? The winding number is asked a little beside it, in magnitude: a body that is inside out is a solid too
         sbyte beside_of(DMeshAABBTree3 surface, Vector3d x, Vector3d normal)
         {
             double step = 0.01 * Far * cell;
-            double behind = surface.FastWindingFor(x - step * normal, sure, 1 - sure), before = surface.FastWindingFor(x + step * normal, sure, 1 - sure);
+            double behind = Math.Abs(surface.FastWindingFor(x - step * normal, sure, 1 - sure)), before = Math.Abs(surface.FastWindingFor(x + step * normal, sure, 1 - sure));
             return (behind > sure && !(before > 1 - sure)) || (before > sure && !(behind > 1 - sure)) ? bound : noBound;
         }
 
