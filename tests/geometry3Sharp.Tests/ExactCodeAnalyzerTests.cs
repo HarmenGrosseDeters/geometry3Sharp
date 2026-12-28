@@ -222,10 +222,12 @@ namespace geometry3Sharp.Tests
                 Assert.True(s != null, "no member for " + e.Groups[3].Value);
                 // (TriangleBoxTree and OutlierBoxPartition: the box tree and outlier partition of ExactMeshArrangement.cs, an
                 // exact file; ContouringTopologyCertificate: the exact tests of the contouring's topology certificate, an exact
-                // file; ExactPlanarSimplify: exact planar triangulation simplification of mesh_ops/ExactPlanarSimplify.cs, an exact file)
+                // file; ExactPlanarSimplify: exact planar triangulation simplification of mesh_ops/ExactPlanarSimplify.cs, an exact file;
+                // CloseLayerPairs: a self-join with the error bound of TriangleSeparatingAxes, an exact file)
                 Assert.True(s.ContainingType.Name.StartsWith("ExactMesh") || s.ContainingType.Name == "TriangleBoxTree"
                     || s.ContainingType.Name == "OutlierBoxPartition"
                     || s.ContainingType.Name == "ContouringTopologyCertificate"
+                    || s.ContainingType.Name == "CloseLayerPairs"
                     || s.ContainingType.Name == "ExactPlanarSimplify", s.ContainingType.Name);
             }
         }
@@ -260,7 +262,7 @@ namespace geometry3Sharp.Tests
                 "comp_geom/ConvexHull3.cs", "comp_geom/ConvexHull3.ExactGrid.cs", "comp_geom/ConvexHull3.Input.cs", "comp_geom/ConvexHull3.Kernel.cs",
                 "comp_geom/ConvexHull3.Measures.cs", "comp_geom/ConvexHull3.Quickhull.cs",
                 "comp_geom/StraightSkeleton2d.cs", "comp_geom/StraightSkeleton2d.Input.cs", "comp_geom/StraightSkeleton2d.Output.cs", "comp_geom/StraightSkeleton2d.SplitEvents.cs", "comp_geom/StraightSkeleton2d.Wavefront.cs", "comp_geom/StraightSkeleton2dKernel.cs", "comp_geom/StraightSkeleton2dKernel.CutHits.cs", "comp_geom/StraightSkeleton2dKernel.Events.cs", "comp_geom/StraightSkeleton2dKernel.Radicals.cs",
-                "mesh_ops/HexMeshQuality.cs",
+                "mesh_ops/HexMeshQuality.cs", "mesh_ops/CloseLayerPairs.cs",
                 "mesh_ops/MeshConvexDecomposition.Cut.cs" });
             Assert.True(exact.Count >= 9);
             Assert.Contains("math/Generated/IndirectPredicates.cs", exact);

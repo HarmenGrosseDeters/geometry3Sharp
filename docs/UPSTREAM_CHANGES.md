@@ -107,6 +107,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `ConvexHull3.Result`, `TetMesh3.ToSurfaceMesh`, `NTMesh3.Deconstruct`, `MeshEditor.Combine` of parts without normals (#4360) | `HasVertexNormals` true, every normal (0, 1, 0) | No vertex normals |
 | `MeshEditor.Combine` of parts with and without normals (#4360) | The parts without got (0, 1, 0) at every vertex | Their normals are computed from their triangles |
 | `MeshRobustRepair` turning a part such as the walls of a hollow space (#4360) | Turned the triangles, not the vertex normals, which then pointed into the solid | Turns both |
+| `StandardMeshReader.ReadMergedMesh`, `BoundedMeshIO.ReadMergedMeshWithDiagnostics` on parts with and without normals (fork-only, #4438) | The parts without got (0, 1, 0) at every vertex | Their normals are computed from their triangles |
 | `MeshGenerator.MakeDMesh` with `WantNormals` false (#4360) | `HasVertexNormals` true, every normal (0, 1, 0) | No vertex normals |
 | `PLYWriter` with normals on, a result without normals beside a mesh with them (#4360) | Both stored, the result's all (0, 1, 0) | Both stored, the result's computed from its triangles, with a message |
 | `DMesh3.FindEdge(v, v)`, `NTMesh3.FindEdge(v, v)` | Returned some edge of `v`, so `EdgeSpan.FromVertices` and `EdgeLoop` accepted a repeated vertex | `InvalidID` |
@@ -184,6 +185,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | Mesh readers (OBJ, STL, OFF, PLY, 3MF, glTF/GLB, .g3mesh) on NaN/Inf vertices | Framework-dependent parsing or silent acceptance of NaN/Inf | Fails with `FileParsingError` by default across runtimes (checked after 3MF/glTF transforms); opt in with `ReadOptions.AllowNonFiniteCoordinates = true` |
 | `HeightGridReader` / `GeoTiffReader` | Did not exist (`HeightGrid` readers only covered XYZ / ESRI ASCII once added) | Clean-room `GeoTiffReader` and `HeightGridReader.ReadGeoTiff*` for single-band IEEE float32/float64 GeoTIFFs (uncompressed and zlib/Deflate, stripped and tiled), plus `HeightGridStatus.UnsupportedFormat` |
 | `HeightGridReadResult.Message` of `HeightGridReader` / `GeoTiffReader` | Always `""` for an Ok result | An Ok result can carry a note: no node has a height; (GeoTIFF) the GDAL scale / offset is not applied, or further images of full resolution are not read. Status and grid are unchanged; `g3cli dgm` and `dgm_tin` list the note as a warning |
+| `GeoTiffReader` (#4480): geographic positions | Read without a word: longitude and latitude in degrees beside heights in metres | Grid unchanged; `HeightGridReadResult.GeographicPositions` is true and `Message` says so |
 | `HeightGridReader.ReadXyz` (new in this fork, #3898): separators | `1;2;3,5` read as height 3, `1;2;;4` as height 4, both `Ok`; `1, 2, 3` was a `BadLine` | A comma that may be a decimal comma and an empty field are a `BadLine`; `1, 2, 3` is read. Further columns do not matter |
 | `HeightGridReader`, `GeoTiffReader` (#3898): cells that are nearly square | Spacings that differ by up to `GridTolerance` were taken as one: 0.9 cells off at the end of 1001 nodes, `Ok` | `GridTolerance` holds for every node of the grid, else `NonSquareCells`. A larger `GridTolerance` accepts such a file (`g3cli dgm --grid-tolerance`) |
 | `GeoTiffReader`, `GeoTiffWriter` (#3898) | A small grid written with `TileSize` 1024 was refused (`TooLarge`), and `MaxNodes` counted the padding of a tile; the tag `PhotometricInterpretation` was missing | It is read; the tag is written (12 bytes more). ESRI ASCII: `NODATA_value nan` is read |
@@ -743,6 +745,20 @@ Because storage is a single array, `MemoryUsageBytes` now returns `0` when empty
 
 ---
 
+## `SolidOps` / `MeshOps` options removed (fork-only)
+
+These repeated a setting of the class behind the call and were added after 1.0.324. Set them on that class instead; the defaults are unchanged.
+
+| Options class | Removed | Use instead |
+|---|---|---|
+| `SolidBooleanFacadeOptions` | `SeparateSelfContacts`, `InputGrid`, `BatchUnion`, `AutomaticSteps`, `Verification` | the same property of `SolidBooleanPipeline` |
+| `SolidRepairFacadeOptions` | `SolidifyResolution`, `CheckSelfIntersections`, `MinVolumeIoU`, `ExactResolve`, `SafeRounding`, `StrictRounding`, `SimplifyAlphaWrap`, `CheckInsideOut`, `CheckLostComponents`, `ResolveOpenInputs`, `MeasureAddedSurface`, `MeasureFilledSpace` | the same property of `MeshRobustRepair` |
+| `SolidSimplifyFacadeOptions` | `PreventFoldOver`, `MinTriangleQuality` | `Reducer.PreventFoldOver`, `Reducer.MinCollapseTriangleQuality` |
+| `SolidRemeshFacadeOptions` | `MinTriangleQuality`, `MaxRerunTriangles`, `MaxRerunWork` | `Remesher.MinTriangleQuality`; the limits of `GuardedRemesh.Run` |
+| `SolidOffsetFacadeOptions` | `MaxBandSplitDepth`, `MaxGridNodes`, `MaxStoredNodes`, `MaxCellRefinements`, `MaxRefinementNodes`, `RetryAtSuggestedCell`, `UseParallel` | the same property of `MeshOffset` |
+
+---
+
 ## Performance Notes
 
 - `DVector<T>` (#4351) uses one contiguous `T[]` with `1.5x` growth and exact pre-sizing in `DMesh3` copy/compact copy, readers, builders, and internal operations instead of 2048-element blocks. Output is bit-identical; on 10 Thingi10K models, wall time drops in the median by `26 %` on `Remesher`, `15 %` on `Reducer`, `14 %` (`21 %` on valid solids) on `MeshOffset`, `18 %` on `MeshRobustRepair`, and `26–41 %` on STL loading, `DMesh3` copy, and compact copy, at an accepted needed-memory cost (`DOTNET_GCHeapHardLimit` on the 5 largest-increase models) of `+10 %` median and `+16 %` at most.
@@ -1043,6 +1059,7 @@ Because storage is a single array, `MemoryUsageBytes` now returns `0` when empty
 - `GridBox3Generator` with shared vertices (#3930): told the corners apart by their signs in world axes, so most turned boxes lost corners (closed mesh, wrong volume) and a box without thickness kept unused vertices at the origin; corners are now told apart by their index. Upright boxes give the same result as before.
 - `GridBox3Generator` shared vertex normals on edges and corners (#3930): measured from the box center, not from the world origin; they change for every box that is not centered at the origin.
 - `Sphere3Generator_NormalizedCube` with a box without extent along an axis, eg `new Box3d(center)` (#3930): gave all vertices at the center, now the whole sphere.
+- `Remesher.EnableSmoothInPlace` with `EnableParallelSmooth` (the default): several threads read neighbours that others were moving, so every run gave another result. It now runs on one thread, with the result that `EnableParallelSmooth = false` always gave.
 - `Remesher`, `Reducer`: vertices that are not `Fixed` but have constraints with `FixedSetID` 0 (made without a constructor) are no longer merged as a fixed pair. With different targets, or one target and an edge not on it, they stay; a vertex with a target takes one without, instead of moving to the midpoint. `AllowCollapseFixedVertsWithSameSetID` now holds for fixed vertices only.
 - `Reducer`, `PartitionedReducer`, `RegionRemesher` (#3930): a collapse no longer removes a constrained edge when `PreserveBoundaryShape` or a bowtie vertex decides which end stays; `PreserveBoundaryAndFeatures` and `PreserveBoundaryLoops` on a `RegionRemesher` keep its border (before, `BackPropropagate()` could tear the mesh open); with `PreventSelfIntersections`, the projection after a reduction leaves a vertex in place if moving it would make triangles intersect; `PairCoincidentVertices` in `PartitionedReducer` runs serially instead of throwing.
 - `Reducer` with `PreventSelfIntersections` and a projection target (#4200): a vertex also stays where it is if moving it would carry the surface past a separate part, which before changed sides with no crossing.
@@ -1073,3 +1090,4 @@ Because storage is a single array, `MemoryUsageBytes` now returns `0` when empty
 - `ExactMeshMinkowskiSum` (fork-only; #3930): turned operands were often refused as `RoundingNotClean` (or came with `RoundingClean` false) where two corners of the sum had been rounded to one position, or where a union on the way was not clean. The last union now gets a stronger rounding repair and such corners are moved apart, so these sums are clean; some sums that were clean before are another clean mesh. A union on the way that loses more than slivers makes `RoundingClean` false (it was not reported without `StrictRounding`).
 - `ExactMeshMinkowskiSum` (fork-only; #4338): the fraction of the exact volume (`ExactVolumeNumerator`, `ExactVolumeDenominator`) is computed when it is first read, no longer in `Compute`. All values are the same. One turned real model (Thingi10K 110907) takes 13 to 15 s instead of 43 to 47 s.
 - `MeshRobustRepair.NotCleanReason`, `SolidPlaneCut`, `MeshRepairOrientation`, `MeshPostRepairCleanup` (and so `MeshAutoRepair`), `RemesherPro.SharpEdgeReprojectionRemesh` on models with edges below about 1e-8 (#4412): the same result as for the model at size 1. Before, small hollows that touch their wall were called inside-out, a cut of such a solid was refused, and parts were turned, flipped or remeshed differently, because their triangles had no area.
+- `MeshRobustRepair` (fork-only; #4425): the measures of lost surface are faster on files with more open edges than triangles, eg loose triangles (10 s instead of 83 s on a file of 46,000). Results, marks and all reported numbers are the same.

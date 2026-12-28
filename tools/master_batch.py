@@ -18,10 +18,15 @@ scheduled run first asks this script whether there is anything to test:
   audit of the job linux run on master's head;
 - otherwise, and whenever that run cannot be found or the diff fails: the full matrix runs on master's head.
 
+A full run does not repeat tests that already ran on exactly the same tree (owner 2026-12-28): when the merge that made master's head
+brought in a commit with the same tree, and the previous master head was already part of that commit, a successful full run of ci.yml on
+that commit tested these files; `reused=<its run id>` then skips the net10.0 test legs of `linux` and the tests of `windows-net10`
+(time-rule reads that run's trx). Everything else runs.
+
 A red batch is narrowed down to one merge with tools/master_bisect.py.
 
 Prints `full=true|false` and `reason=<text>` for $GITHUB_OUTPUT, and with a full run that follows from a diff the suites it needs
-(`library=`, `g3cli=`, `ps1=`, tools/ci_scope.py); --summary <file> appends a markdown line.
+(`library=`, `g3cli=`, `ps1=`, tools/ci_scope.py) and `reused=`; --summary <file> appends a markdown line.
 
 Exit code 1: skipped on a red result.
 
@@ -36,6 +41,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ci_scope  # noqa: E402
+import linux_split  # noqa: E402
 
 # how many completed master runs are searched for the last tested one (a day of 2-hourly runs plus dispatches)
 MAX_RUNS = 30
@@ -45,7 +51,7 @@ TESTED = ("success", "failure")
 # 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
 REQUIRED = ("linux", "linux-b", "linux-c", "netstandard")
 OPTIONAL = ("isolated", "time-rule")
-NEWER = ("tier-rule", "net11", "net11-b", "linux-tools")
+NEWER = ("tier-rule", "net11", "net11-b", "linux-tools", "linux-packages", "linux-harnesses")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
 MASTER_EVENTS = ("schedule", "workflow_dispatch", "push")
 # the third value of decide() for a skip over a red result: main() exits 1
@@ -62,8 +68,9 @@ def tested(jobs):
         if not by_name.get(name) or any(c not in TESTED for c in by_name[name]):
             return False
     # (the further legs of the net48 job: netstandard-b and -c before 2026-12-25, netstandard-2, ... of a manual run)
+    # (and the further legs of linux, linux-d ... since 2026-12-28)
     for name, conclusions in by_name.items():
-        if str(name).startswith("netstandard-") and any(c not in TESTED for c in conclusions):
+        if str(name).startswith(("netstandard-", "linux-")) and any(c not in TESTED for c in conclusions):
             return False
     for name in NEWER:
         if any(c not in TESTED for c in by_name.get(name, [])):
@@ -136,6 +143,62 @@ def decide(head, runs, jobs_of, diff, run_id=None, branch="master"):
     return True, f"{len(paths)} files changed since the last tested master head {sha[:10]} (run {last['id']}): {what}", suites
 
 
+# the event of the runs whose tests a batch may take over: a full run of a PR or a manual one, on the PR's or branch's head
+REUSE_EVENTS = ("pull_request", "workflow_dispatch")
+# the step of each job that shows that the library tests did run there (a job whose steps were skipped also ends in success)
+TEST_STEPS = {"linux": "Test (net10.0)", "windows-net10": "Test the platform-sensitive set"}
+
+
+def ran_the_tests(jobs):
+    """True if every leg of linux (linux_split.JOBS of them: time-rule needs each leg's trx) and of windows-net10 of the run succeeded
+    and ran its test step"""
+    found, linux_legs = set(), 0
+    for j in jobs:
+        name = str(j.get("name"))
+        kind = "windows-net10" if name.startswith("windows-net10") else "linux" if name == "linux" or (name.startswith("linux-") and name not in NEWER) else None
+        if kind is None:
+            continue
+        if j.get("conclusion") != "success" or not any(
+                str(t.get("name")).startswith(TEST_STEPS[kind]) and t.get("conclusion") == "success" for t in j.get("steps") or []):
+            return False
+        found.add(kind)
+        linux_legs += kind == "linux"
+    return found == set(TEST_STEPS) and linux_legs == linux_split.JOBS
+
+
+def git_line(*args):
+    p = subprocess.run(["git"] + list(args), capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def same_tree_parent(head, git=git_line):
+    """the commit that head merged in, if it holds exactly head's tree and the old master head was already part of it: a run on it,
+    also one that merged it into the master of its time (an ancestor of the old head), tested these files. Else None"""
+    first, merged = git("rev-parse", "--verify", "-q", head + "^1"), git("rev-parse", "--verify", "-q", head + "^2")
+    if not first or not merged:
+        return None
+    tree = git("rev-parse", "--verify", "-q", head + "^{tree}")
+    if not tree or tree != git("rev-parse", "--verify", "-q", merged + "^{tree}"):
+        return None
+    return merged if git("merge-base", "--is-ancestor", first, merged) is not None else None
+
+
+def reused_run(head, runs_of, jobs_of, git=git_line):
+    """the id of a successful full run of ci.yml that tested exactly the tree of head, or None. runs_of(sha) -> the runs of ci.yml
+    with that head commit"""
+    sha = same_tree_parent(head, git)
+    if sha is None:
+        return None
+    try:
+        for run in runs_of(sha):
+            if (run.get("conclusion") == "success" and run.get("head_sha") == sha and run.get("event") in REUSE_EVENTS
+                    and ran_the_tests(jobs_of(run))):
+                return run["id"]
+    except Exception as e:  # (an API error: nothing to take over, everything runs)
+        print(f"looking for a run of {sha}: {e}", file=sys.stderr)
+    return None
+
+
 def gh_json(path):
     out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout
     return json.loads(out)
@@ -159,10 +222,17 @@ def main(argv):
     except Exception as e:  # (no list: the full run is the safe answer)
         print(f"listing the runs failed: {e}", file=sys.stderr)
         runs = []
-    full, reason, suites = decide(head, runs, lambda r: gh_json(f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100")["jobs"],
-                          git_diff, run_id, branch)
+    jobs_of = lambda r: gh_json(f"repos/{repo}/actions/runs/{r['id']}/jobs?per_page=100")["jobs"]
+    full, reason, suites = decide(head, runs, jobs_of, git_diff, run_id, branch)
+    reused = None
+    if full:
+        reused = reused_run(head, lambda sha: gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page={MAX_RUNS}")["workflow_runs"], jobs_of)
+        if reused:
+            reason += f"; run {reused} tested the same tree, its net10.0 and Windows tests are not run again"
     print("full=" + ("true" if full else "false"))
     print("reason=" + reason.replace("\n", " "))
+    if reused:
+        print(f"reused={reused}")
     for k in ("library", "g3cli", "ps1"):
         if full and suites is not None:
             print(f"{k}={'true' if suites[k] else 'false'}")

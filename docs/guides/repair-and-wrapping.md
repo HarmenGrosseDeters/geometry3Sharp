@@ -6,6 +6,9 @@ This guide helps you choose between topology-preserving repair (`MeshAutoRepair`
 
 ## Decision Tree: Which Repair or Wrap Class?
 
+**A broken file? Start with `MeshRobustRepair`.** On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3; `MeshAutoRepair` with default settings got 27 right.
+Take `MeshAutoRepair` for a mesh that is mostly good and whose triangles should stay, and check its result.
+
 ```text
 Need to preserve original triangles?
 ├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair (PostRepairCleanup = true)
@@ -422,6 +425,9 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 - **Namespace & class:** `gs.MeshAlphaWrap`
 - **Input / mutability:** Accepts a `DMesh3` (triangles and/or vertices) or `IEnumerable<Vector3d>` (point cloud); writes a new `DMesh3` to `Result`.
 - **Guarantees & limits:** Produces a closed, oriented, 2-manifold, self-intersection-free surface strictly enclosing the input at approximately `Offset`, capturing concavities down to `Alpha` (Portaneri et al. 2022, built on exact `Delaunay3`). Supports custom spatially varying `AlphaField` (clamped to `[3 * offset, alpha]`).
+- **How far the result lies from the input (`ResultDistanceBound`):** usually at most about `UsedOffset + UsedAlpha`. The step that makes the wrap manifold can leave triangles larger than alpha, so this is not guaranteed: a soup of random triangles reached 1.45 times that, and `Compute()` still returned `true`.
+  - The property is an upper bound, up to rounding: the largest distance of a result vertex to the input plus the largest radius of a triangle's smallest enclosing circle.
+  - Above 1.1 times `UsedOffset + UsedAlpha` (with `PullPinchPoints`, 1.1 times `2 UsedOffset + UsedAlpha`), set `PullPinchPoints` or a smaller alpha and read it again. A smaller alpha lowers the distance in absolute terms, not always relative to that sum.
 - **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 - **Further reading:** [OpenSoupWrapBenchmark README](../../benchmarks/OpenSoupWrapBenchmark/README.md)
 
