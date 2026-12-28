@@ -66,7 +66,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 mesh = NoisySphere();
                 var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableFlips = false, EnableCollapses = false, EnableSplits = false,
                     EnableParallelSmooth = parallel, EnableSmoothInPlace = inPlace, SmoothSpeedT = 0.5 };
-                if (progress) r.Progress = new ProgressCancel(() => false);
+                if (progress) r.Progress = ProgressCancel.FromProgress(new Progress<OperationProgress>(_ => { }));
                 r.SetTargetEdgeLength(0.3);
                 for (int k = 0; k < 2; ++k)
                     r.BasicRemeshPass();
