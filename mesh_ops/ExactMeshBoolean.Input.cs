@@ -145,8 +145,7 @@ namespace g3
         // added (two non-negative bounds of independent error sources) and the sum rounds once more, far inside the margin of
         // 2 of the relative part. In the normal range (|x|_1 + 1) 2^-1066 is below u S unless S < about 2^-1010: nothing
         // changes there. A component that small is not refused: its volume is zero within the rounding of its own size.
-        // scale: a power of two for the coordinates (exact), where the volume of the component could leave the range of a double
-        internal static bool negative_volume(DMesh3 mesh, List<int> component, double scale = 1)
+        internal static bool negative_volume(DMesh3 mesh, List<int> component)
         {
             return negative_scaled_volume(mesh, component, 1);
         }
