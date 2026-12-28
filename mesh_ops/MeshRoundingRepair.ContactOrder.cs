@@ -39,6 +39,19 @@ namespace g3
             return r.contact_edges().Exists(e => r.has_flat_triangle(e) == false && r.is_crossed(e, none, none));
         }
 
+        /// <summary>
+        /// whether crossed contacts of closed parts that the moves of single positions leave (RemainingCrossedContacts) are removed by moving several points around them at
+        /// once, each its own way, within the bound of every edit: the search of MovePointsAtOpenEdges, small moves first, without the points at open edges. A result
+        /// without such an edge left is the same with it, bit for bit. Set by ExactMeshBoolean
+        /// </summary>
+        internal bool CureCrossedContacts = false;
+        // whether that also runs where degenerate triangles are left beside the crossed edges (else only counted). Not where another edit order may answer them (ExactMeshBoolean)
+        internal bool CureCrossedBesideDegenerate = false;
+        // the work limit of that cure: exact pair tests, as OpenEdgeMaxPairTests
+        internal long CrossedContactMaxPairTests = 2000000;
+        // whether the walk of points follows the sample there: ExactMeshBoolean first tries repairs that cross nothing, which cost less and move less
+        internal bool CrossedContactWalk = false;
+
         // the middle of the first crossed edge left
         Vector3d crossedContactAt;
 
@@ -146,7 +159,6 @@ namespace g3
             int n = e.Tris.Count;
             var far = new Vector3d[n];
             var direction = new int[n];
-            var order = new List<int>(n);
             for (int i = 0; i < n; ++i) {
                 int v;
                 around(e, e.Tris[i], out v, out direction[i]);
@@ -158,8 +170,17 @@ namespace g3
                 } else if (places.TryGetValue(key(far[i]), out q)) {
                     far[i] = q;
                 }
-                order.Add(i);
             }
+            return is_crossed(a, b, far, direction);
+        }
+
+        // the triangles around the edge a b by their far corners and directions
+        static bool is_crossed(Vector3d a, Vector3d b, Vector3d[] far, int[] direction)
+        {
+            int n = far.Length;
+            var order = new List<int>(n);
+            for (int i = 0; i < n; ++i)
+                order.Add(i);
             // (part 0: the half-plane of the first triangle, 1: the half turn after it, 2: opposite, 3: the half turn back)
             var part = new int[n];
             for (int i = 1; i < n; ++i) {
@@ -186,6 +207,102 @@ namespace g3
             return high - low > 1;
         }
 
+        /// <summary>
+        /// no edit that crosses the sheets in an edge where the solid touches itself. Off in the first repair, where such an edit can be a step to a clean result (and which
+        /// is as it was before); on where ExactMeshBoolean repairs again what the first one left crossed
+        /// </summary>
+        internal bool RefuseCrossingEdits = false;
+
+        // would the proposed edit leave more crossed contact edges than there are now, among the edges of the triangles that it removes and adds? One at a triangle without
+        // area is not counted, before and after
+        bool crosses_a_contact()
+        {
+            var before = new List<Triangle3d>();
+            var after = new List<Triangle3d>();
+            foreach (int t in removed)
+                before.Add(stored_triangle(t));
+            foreach (Index3i v in added)
+                after.Add(triangle_after(v));
+            var seen = new HashSet<int>(removed);
+            // per edge the triangles there that stay, those that go and those that come. Each point is visited once, so the work is that of the triangles around the edit, also at a hub
+            var edges = new Dictionary<(Vector3d, Vector3d), List<Triangle3d>[]>();
+            var ends = new List<Vector3d>();
+            foreach (List<Triangle3d> list in new[] { before, after })
+                foreach (Triangle3d t in list)
+                    for (int k = 0; k < 3; ++k) {
+                        (Vector3d, Vector3d) e = edge_key(t, k);
+                        if (e.Item1 == e.Item2)
+                            continue;
+                        List<Triangle3d>[] at;
+                        if (edges.TryGetValue(e, out at) == false) {
+                            edges[e] = at = new[] { new List<Triangle3d>(), new List<Triangle3d>(), new List<Triangle3d>() };
+                            ends.Add(e.Item1);
+                        }
+                        at[list == before ? 1 : 2].Add(t);
+                    }
+            var visited = new HashSet<Vector3d>();
+            foreach (Vector3d p in ends) {
+                List<int> there;
+                if (visited.Add(p) == false || atPosition.TryGetValue(p, out there) == false)
+                    continue;
+                foreach (int v in there)
+                    foreach (int t in Mesh.VtxTrianglesItr(v)) {
+                        if (seen.Add(t) == false)
+                            continue;
+                        Triangle3d T = stored_triangle(t);
+                        List<Triangle3d>[] at;
+                        for (int k = 0; k < 3; ++k)
+                            if (edges.TryGetValue(edge_key(T, k), out at))
+                                at[0].Add(T);
+                    }
+            }
+            int more = 0;
+            foreach (KeyValuePair<(Vector3d, Vector3d), List<Triangle3d>[]> e in edges)
+                more += (is_crossed(e.Key.Item1, e.Key.Item2, e.Value[0], e.Value[2]) ? 1 : 0) - (is_crossed(e.Key.Item1, e.Key.Item2, e.Value[0], e.Value[1]) ? 1 : 0);
+            return more > 0;
+        }
+
+        Triangle3d stored_triangle(int t)
+        {
+            Index3i v = Mesh.GetTriangle(t);
+            return new Triangle3d(Mesh.GetVertex(v.a), Mesh.GetVertex(v.b), Mesh.GetVertex(v.c));
+        }
+
+        // the edge k of t by its positions, the smaller one first
+        static (Vector3d, Vector3d) edge_key(Triangle3d t, int k)
+        {
+            Vector3d p = key(t[k]), q = key(t[(k + 1) % 3]);
+            return compare_positions(p, q) < 0 ? (p, q) : (q, p);
+        }
+
+        // the edge a b with those of the triangles of both lists that have it: more than two, as often in both directions, and none without area
+        internal static bool is_crossed(Vector3d a, Vector3d b, List<Triangle3d> kept, List<Triangle3d> others)
+        {
+            var far = new List<Vector3d>();
+            var direction = new List<int>();
+            int sum = 0;
+            foreach (List<Triangle3d> list in new[] { kept, others })
+                foreach (Triangle3d t in list)
+                    for (int k = 0; k < 3; ++k) {
+                        Vector3d p = key(t[k]), q = key(t[(k + 1) % 3]);
+                        bool forward = p == a && q == b;
+                        if (forward == false && (p != b || q != a))
+                            continue;
+                        far.Add(t[(k + 2) % 3]);
+                        direction.Add(forward ? 1 : -1);
+                        sum += forward ? 1 : -1;
+                    }
+            return far.Count > 2 && sum == 0 && far.Exists(p => on_line(a, b, p)) == false && is_crossed(a, b, far.ToArray(), direction.ToArray());
+        }
+
+        static bool on_line(Vector3d a, Vector3d b, Vector3d p)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (ExactPredicates.Orient2d(drop(a, k), drop(b, k), drop(p, k)) != 0)
+                    return false;
+            return true;
+        }
+
         // p and q in one plane with the line a b, neither on it: are they on the same side of it (in a projection that keeps them off the line)
         static bool same_side(Vector3d a, Vector3d b, Vector3d p, Vector3d q)
         {
@@ -203,11 +320,7 @@ namespace g3
             foreach (int t in e.Tris) {
                 int v, direction;
                 around(e, t, out v, out direction);
-                Vector3d p = Mesh.GetVertex(v);
-                bool flat = true;
-                for (int k = 0; k < 3 && flat; ++k)
-                    flat = ExactPredicates.Orient2d(drop(e.A, k), drop(e.B, k), drop(p, k)) == 0;
-                if (flat)
+                if (on_line(e.A, e.B, Mesh.GetVertex(v)))
                     return true;
             }
             return false;

@@ -42,7 +42,7 @@ static class EndpointFallback
         string only = Environment.GetEnvironmentVariable("FB_ONLY");
         var cases = new List<(string, DMesh3)> { ("bumpy sphere 40", bumpy(40)), ("spiky sphere 60", TwoSided.SpikySphere(60)), ("terrain 80", terrain(80)) };
         foreach (string f in args.Skip(1).Where(x => !int.TryParse(x, out int _))) {
-            DMesh3 m = StandardMeshReader.ReadMesh(f);
+            DMesh3 m = StandardMeshReader.ReadMergedMesh(f);
             if (m != null && m.TriangleCount > 0) cases.Add((System.IO.Path.GetFileNameWithoutExtension(f), m));
         }
         if (only != null) cases = cases.Where(c => only.Split(',').Any(o => c.Item1.Contains(o))).ToList();
