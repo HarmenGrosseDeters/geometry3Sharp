@@ -238,6 +238,41 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(on.Result), 7.95, 8.05);
         }
 
+        /// <summary> the points are measured where they were given, all of them (in groups of 4,096), against the wrap and the fitted surface as returned </summary>
+        [Fact]
+        public void ReportedPointDistances_EqualAPlainLoop_AtMapCoordinates()
+        {
+            var at = new Vector3d(632117.25, 5712043.5, 113.75);
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(at, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            // points beside the face at x = 1, the later ones farther from it
+            const int N = 5000;
+            var rnd = new Random(7);
+            List<Vector3d> points = Enumerable.Range(0, N).Select(i =>
+                at + new Vector3d(1 + (i % 2 == 0 ? 1 : -1) * 0.015 * i / N, 1.9 * rnd.NextDouble() - 0.95, 1.9 * rnd.NextDouble() - 0.95)).ToList();
+            Action<MeshAlphaWrap> set = x => { x.Alpha = 0.5; x.Offset = 0.02; x.Points = points; };
+            DMesh3 plain = Wrap(box, false, set).Result;
+            var w = Wrap(box, true, set);
+            Assert.NotEqual(Vector3d.Zero, w.plan_centering());
+            Assert.False(w.FitReport.KeptPlainWrap);
+            PlainLoop(plain, points, out double wrapMean, out double wrapMax);
+            PlainLoop(w.Result, points, out double fittedMean, out double fittedMax);
+            Assert.Equal(wrapMean, w.FitReport.PointsToWrapMean, 9);
+            Assert.Equal(wrapMax, w.FitReport.PointsToWrapMax, 9);
+            Assert.Equal(fittedMean, w.FitReport.PointsToFittedMean, 9);
+            Assert.Equal(fittedMax, w.FitReport.PointsToFittedMax, 9);
+            Assert.InRange(fittedMax, 0.014, 0.016);
+        }
+
+        static void PlainLoop(DMesh3 mesh, List<Vector3d> points, out double mean, out double max)
+        {
+            double sum = 0; max = 0;
+            foreach (Vector3d p in points) {
+                double d = Math.Sqrt(mesh.TriangleIndices().Min(t => MeshQueries.TriDistanceSqr(mesh, t, p)));
+                sum += d; max = Math.Max(max, d);
+            }
+            mean = sum / points.Count;
+        }
+
         /// <summary> each of the six distances alone makes the fitted surface the worse one: the means at once, the largest ones above one offset </summary>
         [Fact]
         public void EachDistance_DecidesAlone()
