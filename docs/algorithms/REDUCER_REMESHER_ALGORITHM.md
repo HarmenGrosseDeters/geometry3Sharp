@@ -177,11 +177,13 @@ Each has its own guards: with `MinTriangleQuality` above 0 (default 0.2) no oper
 
 **Keeping narrow gaps** (`KeepNarrowGaps`, default on) changes three things: a collapse moves onto one of its ends and not to the midpoint; a collapse may not turn a neighbouring triangle by more than 20 degrees; and smoothing moves vertices only along the surface. It also has rules at sharp bends: a flip may not turn a triangle by more than 30 degrees; at a knife edge (two sides meeting at less than about 26 degrees) a collapse keeps the edge's vertex and smoothing leaves it in place; and a vertex on a crease (a bend of 45 degrees or more) moves only along it.
 
+**Keeping open borders** (`KeepOpenBorders`, default on, also in `RegionRemesher` and `RemesherPro`): all neighbours of a border vertex lie on its inner side, so smoothing would move the border inwards in every pass, and a collapse could remove it. Border vertices without a constraint are therefore not smoothed, and a collapse keeps the end with the higher rank: corner of the border, border, inside. Border edges are still split and collapsed to the target length.
+
 Two further rules need separate sweeps and the quality bound. An edge beside a longer edge that may not be split is not split if that would give a flat triangle. And a move may not turn a flat triangle against its neighbours.
 
 `SeparateSweeps` and `KeepNarrowGaps` are off in `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro`. The quad mesher first makes its remeshed copy with both (without these rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
 
-**Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `collapse_creates_flat`, `collapse_stays_near`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_improves_poor`, `flip_turns_triangle`, `has_flat_neighbour`, `split_flattens_at_fixed_edge`, `split_creates_intersection_counted`, `update_after_split`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
+**Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `collapse_creates_flat`, `collapse_stays_near`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_improves_poor`, `flip_turns_triangle`, `border_rank`, `has_flat_neighbour`, `split_flattens_at_fixed_edge`, `split_creates_intersection_counted`, `update_after_split`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
 **Known weaknesses.** Collapses are refused next to fixed crease junctions, so slivers can remain there however many passes run. A split copies the orientation of its parent, so splitting a triangle that is already turned over keeps the fold.
 
