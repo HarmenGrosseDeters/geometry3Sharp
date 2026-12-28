@@ -1147,6 +1147,7 @@ namespace gs
             reset_outputs();
             ComponentsFlippedByNesting = 0;
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = 0;
+            UnclearShellPoints = OtherFilledShellPoints = null;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
             ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
@@ -1203,6 +1204,12 @@ namespace gs
             };
             foreach (LostPart part in LostParts)
                 part.Bounds = new AxisAlignedBox3d(s * part.Bounds.Min, s * part.Bounds.Max);
+            if (UnclearShellPoints != null)
+                foreach (MeshRobustRepairHollows.ShellPoints shell in UnclearShellPoints)
+                    shell.Scale(s);
+            if (OtherFilledShellPoints != null)
+                foreach (MeshRobustRepairHollows.ShellPoints shell in OtherFilledShellPoints)
+                    shell.Scale(s);
             back(callersMesh);          // (the mesh the caller handed over, which Mesh may no longer be: it was scaled into the frame)
             back(Mesh);
             if (Solidify != null) {
@@ -1692,6 +1699,8 @@ namespace gs
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;
                 UnclearShellsFilled = counts.Unclear;
+                UnclearShellPoints = counts.UnclearPoints;
+                OtherFilledShellPoints = counts.OtherFilledPoints;
                 // (a wrap has solid around every wall, wherever that stands)
                 WallsUnderAHole = UsedAlphaWrap ? 0 : counts.UnderHole;
                 if (counts.Filled > counts.Thin && RefuseFilledHollows) {
@@ -2498,6 +2507,8 @@ namespace gs
         /// also sees shells and bodies with holes, and looks at the result. Only reported
         /// </summary>
         public int UnclearShellsFilled { get; private set; }
+        // these shells, for the check of SolidBooleanPipeline
+        internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints, OtherFilledShellPoints;
         /// <summary>
         /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch. Each is that of a
         /// hollow space or a body stored inside out; the input does not say which, and Mesh has the one or the other. 0 without a result. Above 0 ResultLosses has UnclearHollowSpace

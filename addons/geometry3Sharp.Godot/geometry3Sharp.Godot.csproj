@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Optional package: Godot 4 C# interop adapter for geometry3Sharp (math structs, pure managed mesh/surface data,
+    collision hull/trimesh extraction, 2D polygon/path helpers, and thin Godot resource extensions).
+    Targets net10.0 only (GodotSharp 4.8.0 does not target net48 / netstandard2.0).
+  -->
+  <PropertyGroup>
+    <Version>1.0.0-beta.1</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>g3</RootNamespace>
+    <AssemblyName>geometry3Sharp.Godot</AssemblyName>
+    <PackageId>geometry3Sharp.Godot</PackageId>
+    <Title>geometry3Sharp.Godot</Title>
+    <Authors>geometry3Sharp.Robust contributors</Authors>
+    <Description>Godot 4 C# interop adapter for geometry3Sharp: math conversions, compact multi-surface DMesh3/DPolyMesh conversion with CW/CCW winding and UTM origin offsets, collision data helpers, 2D polygon/path interop, and thin ArrayMesh/Shape3D extensions.</Description>
+    <PackageLicenseExpression>BSL-1.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/HarmenGrosseDeters/geometry3Sharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageTags>geometry3;godot;godot4;mesh;collision;polygon;3d;2d;interop</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="GodotSharp" Version="4.8.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="geometry3Sharp.Godot.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

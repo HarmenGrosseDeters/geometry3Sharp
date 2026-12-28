@@ -568,6 +568,7 @@ namespace g3cli
         internal static MeshAutoRepair CreateQaAutoRepair(DMesh3 working, CancellationToken cancel)
         {
             return new MeshAutoRepair(working) {
+                CheckSelfIntersections = false,   // qa checks the result itself
                 Progress = new ProgressCancel(() => cancel.IsCancellationRequested),
             };
         }
