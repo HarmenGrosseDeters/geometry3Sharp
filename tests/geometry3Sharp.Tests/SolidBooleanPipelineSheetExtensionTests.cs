@@ -252,6 +252,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ARoutedShortSheet_AfterAStatedOne_IsNotExtendedInTheSameLoop()
+        {
+            // a stated short sheet, and a box without its lid near the surface that the pipeline routes itself: the run with the first strip names the box, whose extension
+            // would give an open pocket (volume 414.5) with Success instead of the closed box's 415.3
+            DMesh3 box = SheetGeometry.Box(3, 3, 7, 7, 7, 9.95);
+            foreach (int t in box.TriangleIndices().ToArray())
+                if (box.GetTriCentroid(t).z > 9.9) box.RemoveTriangle(t, true);
+            var p = Make(new[] { Cube(), Short(0.005), box }, Modes.StatedSheets, false, q => {
+                q.InputRoles = new Roles(new[] { Sol, S });
+                q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;
+            });
+            Assert.False(p.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, p.Status);
+            Assert.Equal(1, p.Report.SheetExtensions.Single().Input);
+        }
+
+        [Fact]
         public void ARoutedShortSheet_GoesToTheRepair_AsWithoutTheOption()
         {
             Action<SolidBooleanPipeline> repair = q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;
@@ -365,7 +382,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-[InlineData(true)]
+        [InlineData(true)]
         public void ASheetThatIsRefusedAgainAfterItsExtension_IsNotExtendedAgain(bool stated)
         {
             // ConfigureBoolean puts the sheet as given back into every boolean (a stand-in for a run that does not accept what the helper accepted)
