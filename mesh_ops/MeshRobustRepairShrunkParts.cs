@@ -20,6 +20,8 @@ namespace gs
         public const double ShrunkPartShare = 0.75;
         // (a part is asked if at least this share of the points on its surface has solid beside it: of a closed part nearly all have)
         internal const double SolidPartShare = 0.9;
+        // places in the box of the part, and how many of them have to be solid to count
+        const int PlacesInPart = 256, MinPlaces = 24;
 
         // After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only
         void mark_shrunk_parts(DMesh3 given)
@@ -61,15 +63,34 @@ namespace gs
             return cancelF() ? -1 : shrunk;
         }
 
-        // The volume alone can be wrong: bodies that overlap count twice in the file and once in the result, and a surface with a hole has a volume too
+        // The volume alone can be wrong: bodies that overlap count twice in the file and once in the result, and a surface with a hole has a volume too. So places are asked as well: in the middle of the
+        // walls, which finds thin ones too, and anywhere in the part. Between two copies of a surface that lie a crack apart the first places say nothing, and in thin walls there are few of the second
         static bool lacks_solid(DMesh3 given, List<int> part, DMesh3 result, IEnumerable<int> remnant, Vector3d center, Func<bool> cancelF)
         {
-            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(about(given, part, center), cancelF);
+            DMesh3 before = about(given, part, center), after = about(result, remnant, center);
+            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(before, cancelF);
             int points = samples == null ? 0 : samples.Count.Sum();
             if (points == 0 || points < SolidPartShare * samples.Asked)
                 return false;
-            int[] kept = samples.Kept(about(result, remnant, center), cancelF);
-            return kept != null && kept.Sum() < ShrunkPartShare * points;
+            int[] kept = samples.Kept(after, cancelF);
+            if (kept == null || kept.Sum() >= ShrunkPartShare * points)
+                return false;
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(before);
+            var solidBefore = MeshRobustRepairPartSamples.winding_of(new DMeshAABBTree3(before, true));
+            var solidAfter = after.TriangleCount == 0 ? null : MeshRobustRepairPartSamples.winding_of(new DMeshAABBTree3(after, true));
+            int solid = 0, left = 0;
+            for (int k = 1; k <= PlacesInPart; ++k) {
+                if (cancelF())
+                    return false;
+                // (the sequence of the plastic number in 3D)
+                var p = box.Min + box.Diagonal * new Vector3d((0.8191725133961645 * k) % 1, (0.6710436067037893 * k) % 1, (0.5497004779019703 * k) % 1);
+                if (MeshRobustRepairPartSamples.is_solid(solidBefore, p) == false)
+                    continue;
+                ++solid;
+                if (solidAfter != null && MeshRobustRepairPartSamples.is_solid(solidAfter, p))
+                    ++left;
+            }
+            return solid < MinPlaces || left < ShrunkPartShare * solid;
         }
 
         // these triangles, moved to the origin (the sample points start 1e-9 of the part beside its surface, which far from the origin is below the resolution of the coordinates)
@@ -82,7 +103,7 @@ namespace gs
         }
 
         // The parts whose boxes meet as one: the box and the triangles. The walls of a hollow space in a box of loose triangles are a part of their own, as they meet none of its sides
-        static List<KeyValuePair<AxisAlignedBox3d, List<int>>> nested_parts(List<MeshRobustRepairLostParts.Part> parts)
+        internal static List<KeyValuePair<AxisAlignedBox3d, List<int>>> nested_parts(List<MeshRobustRepairLostParts.Part> parts)
         {
             List<KeyValuePair<AxisAlignedBox3d, List<int>>> made = parts.ConvertAll(p => new KeyValuePair<AxisAlignedBox3d, List<int>>(p.Bounds, p.Triangles));
             while (true) {
