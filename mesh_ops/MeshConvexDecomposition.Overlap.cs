@@ -312,6 +312,8 @@ namespace gs
 
         // Test seam: the number of candidate cuts evaluated side by side (0: one per core). 1 is the serial loop.
         internal int OverlapBatchForTests;
+        internal Action<CuttingPlane> OverlapCutTestHook;
+        internal long OverlapCutsEvaluatedForTests;   // all evaluated cuts, the unused ones of a batch included
 
         // What one candidate plane of TryCommitOverlapSplit gives. Children is null if the pieces are no use.
         sealed class OverlapCandidate
@@ -329,6 +331,7 @@ namespace gs
         {
             var result = new OverlapCandidate();
             try {
+                OverlapCutTestHook?.Invoke(plane);
                 long attempts = 0;
                 bool cut = TryCommitExactCut(target.Part, new List<CuttingPlane>(1) { plane }, VolumeWeight,
                     out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref attempts, cutPastFilms);
@@ -448,10 +451,11 @@ namespace gs
                 if (ci == evaluated) {
                     // (the first plane alone: it often separates the hulls at once, and then the others are not needed)
                     int first = ci, batch = first == 0 && !leastExcess ? 1 : Math.Min(tryLimit - first,
-                        OverlapBatchForTests > 0 ? OverlapBatchForTests : Math.Max(1, Environment.ProcessorCount));
+                        OverlapBatchForTests > 0 ? OverlapBatchForTests : MaxThreads == 1 ? 1 : Math.Max(1, Environment.ProcessorCount));
                     gParallel.ForRange(batch, k => outcomes[first + k] =
                         EvaluateOverlapCut(target, otherHull, candidates[first + k], tauWork, contactTol));
                     evaluated = first + batch;
+                    OverlapCutsEvaluatedForTests += batch;
                 }
                 OverlapCandidate outcome = outcomes[ci];
                 outcomes[ci] = null;

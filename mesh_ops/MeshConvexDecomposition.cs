@@ -334,7 +334,8 @@ namespace gs
         }
 
         // cutPastFilms: this run cuts past films (see TryCommitExactCutAnyCrossing); filmsCut: a cut of this run left a film.
-        bool cutPastFilms, filmsCut;
+        bool cutPastFilms;
+        internal bool filmsCut;
 
         void CopyResult(MeshConvexDecomposition from)
         {
