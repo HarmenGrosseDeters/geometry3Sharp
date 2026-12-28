@@ -397,7 +397,7 @@ namespace geometry3Sharp.Tests
                 foreach (int threads in new[] { 1, 4 }) { far.Clear(); MeshEnvelopeTetrahedralization.far_triangles(from, tree, eps, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = threads }, far, ofTo); Assert.Equal(plain, new SortedSet<int>(far)); }
                 found += plain.Count;
             }
-            Assert.True(found > 0, found.ToString());
+            Assert.Equal(eps < 3, found > 0);       // (at 3 nothing is far)
         }
 
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it
