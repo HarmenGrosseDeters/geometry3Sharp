@@ -39,5 +39,5 @@ With `PreventSelfIntersections` each patch checks itself, and the whole result i
 - A result differs from that of one core, so switching the mode on changes output.
 - A reduction that gets stuck on one core, because a large area limit refuses most collapses, can go further in patches, as each round tries again.
 - The largest distance of one run is noisy. One place decides it, and random points miss it, so measure it with `MeshHausdorffDistance`. On one core, moving each
-  vertex by up to a thousandth of an edge changed it by up to 1.13 times on two web models, and a count 1 % smaller by up to 1.6 times. Another order of the
+  vertex by up to a thousandth of an edge changed it by up to 1.17 times on two web models, and a count 1 % smaller by up to 1.6 times. Another order of the
   triangles changes nothing on one core and so hides this. Averaged over eight moved copies the patches were at 1.00 to 1.05 times that of one core.
