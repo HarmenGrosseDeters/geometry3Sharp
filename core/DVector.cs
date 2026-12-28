@@ -38,6 +38,8 @@ namespace g3
 
         internal DVector(int initialCapacity)
         {
+            if (initialCapacity > MaxArrayLength)
+                throw new OutOfMemoryException("DVector capacity exceeds CLR single-array element limit (" + MaxArrayLength + ")");
             Data = initialCapacity > 0 ? new T[initialCapacity] : Array.Empty<T>();
             nCount = 0;
         }
@@ -275,6 +277,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public void resize(int count)
         {
+            if (count < 0)
+                throw new ArgumentOutOfRangeException(nameof(count));
             if (nCount == count)
                 return;
             if (count == 0) {
