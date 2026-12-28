@@ -53,7 +53,7 @@ namespace QuadJudging
 
         static void Run(string mode, string[] args, double rel, Dictionary<string, object> row)
         {
-            DMesh3 mesh = StandardMeshReader.ReadMesh(args[1]);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(args[1]);
             if (mesh == null || mesh.TriangleCount == 0) { row["q_status"] = "ReadFailed"; return; }
             double edge = rel * mesh.GetBounds().DiagonalLength;
             row["in_tris"] = mesh.TriangleCount;
