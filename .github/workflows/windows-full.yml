@@ -1,0 +1,73 @@
+# The whole net10.0 suite on Windows (without Nightly), started by hand only: no schedule, no trigger, no required check, no status.
+# CI runs only a selection on Windows, which can fall back to a small fixed set (docs/internal/qa/ci-and-gates.md).
+# Start: Actions tab, or `gh workflow run windows-full.yml --ref <branch>`.
+name: windows-full
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: windows-full-${{ matrix.shard }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [a, b, c]   # the complementary filters of tools/ci_scope.py --linux
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the library and the tests (net10.0)
+        run: dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0
+      # the list of every test class, without the shard filter: what the job `complete` expects the three shards to have run
+      - name: List the whole suite
+        if: matrix.shard == 'a'
+        shell: bash
+        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build --list-tests --filter "Category!=Nightly" > list.txt
+      - name: Test
+        shell: bash
+        run: |
+          python tools/ci_scope.py --linux "${{ matrix.shard }}" < /dev/null | sed -n 's/^filter=//p' | tr -d '\r\n' > filter.txt
+          [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --linux gave no filter"; exit 1; }
+          cat filter.txt; echo
+          dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build --filter "$(cat filter.txt)" --logger "trx;LogFileName=windows-${{ matrix.shard }}.trx" --results-directory test-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-full-${{ matrix.shard }}
+          path: |
+            test-results/windows-${{ matrix.shard }}.trx
+            list.txt
+          if-no-files-found: ignore
+
+  complete:
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Self-test of the class count
+        run: python3 -m unittest discover -s tools -p 'test_ran_classes.py'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-full-*
+          path: results
+      - name: Every listed test class ran
+        shell: bash   # pipefail: the step must end with the exit code of ran_classes.py, not of tee
+        run: |
+          list=$(find results -name list.txt)
+          [ -n "$list" ] || { echo "::error::no test list"; exit 1; }
+          mapfile -t trx < <(find results -name '*.trx' | sort)
+          [ "${#trx[@]}" -eq 3 ] || { echo "::error::expected 3 trx files, got ${#trx[@]}"; exit 1; }
+          python3 tools/ran_classes.py "$list" "${trx[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
