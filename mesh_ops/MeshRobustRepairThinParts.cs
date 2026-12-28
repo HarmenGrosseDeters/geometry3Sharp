@@ -90,14 +90,22 @@ namespace gs
             return true;
         }
 
-        // by how much the volumes in these boxes differ, in all
-        static double volume_changed(DMesh3 input, DMesh3 repaired, List<AxisAlignedBox3d> boxes)
+        // Is kept at least as near to the input as repaired, by the points in the middle of the thin parts that the repair stage changed? (volumes by component would call a part lost that was joined with
+        // the body it touches). False if cancelled
+        bool nearer_in_points(DMesh3 input, DMesh3 kept, DMesh3 repaired)
         {
-            Solids given = Solids.Of(input), there = Solids.Of(repaired);
-            double sum = 0;
-            foreach (AxisAlignedBox3d box in boxes)
-                sum += Math.Abs(there.VolumeIn(box) - given.VolumeIn(box));
-            return sum;
+            Solids given = Solids.Of(input);
+            var which = new HashSet<int>(changed_thin(given, repaired));
+            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(components(input, given, which.Contains), CancelF);
+            int[] before = samples?.Kept(input, CancelF), a = before == null ? null : samples.Kept(kept, CancelF), b = a == null ? null : samples.Kept(repaired, CancelF);
+            if (b == null)
+                return false;
+            int byKept = 0, byRepaired = 0;
+            for (int i = 0; i < before.Length; ++i) {
+                byKept += Math.Abs(a[i] - before[i]);
+                byRepaired += Math.Abs(b[i] - before[i]);
+            }
+            return byKept <= byRepaired;
         }
 
         // The repaired mesh with all components of the input in these boxes in the place of its own there. A box with an open one is left as it is: what the repair stage made of that would go too. Null if
@@ -220,7 +228,7 @@ namespace gs
             if (kept == null || (wholeScene.HasValue && has_degenerate_triangles(kept, wholeScene.Value)))
                 return null;
             // (a pin as given can lose more in the exact step than in the repair: its ends are too small for the whole scene)
-            if (volume_changed(reference, kept, changed) >= volume_changed(reference, repaired, changed))
+            if (nearer_in_points(reference, kept, repaired) == false)
                 return null;
             ofReference = asGiven == reference;
             return kept;
