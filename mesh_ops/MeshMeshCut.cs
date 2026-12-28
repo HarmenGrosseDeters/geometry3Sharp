@@ -88,8 +88,8 @@ namespace g3
         public int FailedSegmentInsertions = 0;
 
         /// <summary>
-        /// True if the last Compute() opened Target: it has open edges that the input did not have (before RemoveContained(), a cut only
-        /// splits triangles). The cut is then not usable as a split of the surface, although FailedSegmentInsertions can be 0.
+        /// True if the last Compute() opened Target: it has open edges off the input's border, or more border than the input (before
+        /// RemoveContained(), a cut only splits triangles). The cut is then not usable as a split of the surface, although FailedSegmentInsertions can be 0.
         /// </summary>
         public bool CutHasCracks { get; private set; }
 
@@ -115,7 +115,7 @@ namespace g3
                 }
             }
             cutTree = cutTree ?? new DMeshAABBTree3(CutMesh, true);
-            double openBefore = open_length(out int openEdgesBefore);
+            List<Segment3d> borderBefore = border_segments();
             flip_flat_triangles(cutTree);
             initialize();   // (after the flips: it keeps the normal of each triangle)
             CutTree = cutTree;
@@ -141,10 +141,7 @@ namespace g3
                 SegmentInsertVertices.Add(sv.vtx_id);
             CutTree = null;
 
-            // Splitting an open edge at a point within VertexSnapTol of it lengthens the border by at most 2 VertexSnapTol; a crack adds
-            // its length twice
-            double openAfter = open_length(out int openEdgesAfter);
-            CutHasCracks = openAfter - openBefore > 2 * VertexSnapTol * Math.Max(1, openEdgesAfter - openEdgesBefore) + 1e-12 * openBefore;
+            CutHasCracks = !is_within_border(borderBefore);
         }
 
 
@@ -240,16 +237,105 @@ namespace g3
 
         DMeshAABBTree3 CutTree;
 
-        double open_length(out int count)
+        List<Segment3d> border_segments()
         {
-            count = 0;
-            double length = 0;
+            var border = new List<Segment3d>();
             foreach (int eid in Target.BoundaryEdgeIndices()) {
                 Index2i ev = Target.GetEdgeV(eid);
-                length += Target.GetVertex(ev.a).Distance(Target.GetVertex(ev.b));
-                count++;
+                border.Add(new Segment3d(Target.GetVertex(ev.a), Target.GetVertex(ev.b)));
             }
-            return length;
+            return border;
+        }
+
+        // A cut only splits triangles, so each open edge of the result lies on an open edge of the input (within VertexSnapTol), and the
+        // open edges on one input edge together are not longer than it. A crack inside the surface fails the first, a crack along the
+        // border the second.
+        bool is_within_border(List<Segment3d> input)
+        {
+            List<Segment3d> output = border_segments();
+            if (output.Count == 0)
+                return true;
+            if (input.Count == 0)
+                return false;
+            double reach = 2 * VertexSnapTol;
+
+            // the input edges by grid cell; an edge over very many cells is looked at for every output edge
+            // (cells are counted from a corner of the border and no finer than 1/1024 of its size: map coordinates fit in an int)
+            double total = 0;
+            var box = new AxisAlignedBox3d(input[0].P0);
+            foreach (Segment3d e in input) {
+                total += 2 * e.Extent;
+                box.Contain(e.P0);
+                box.Contain(e.P1);
+            }
+            double cell = Math.Max(Math.Max(2 * total / input.Count, 4 * reach), box.MaxDim / 1024);
+            Vector3d origin = box.Min;
+            var grid = new Dictionary<Vector3i, List<int>>();
+            var long_edges = new List<int>();
+            for (int i = 0; i < input.Count; ++i) {
+                cell_range(input[i], 0, origin, cell, out Vector3i lo, out Vector3i hi);
+                if ((long)(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1) > 64) {
+                    long_edges.Add(i);
+                    continue;
+                }
+                for (int x = lo.x; x <= hi.x; ++x)
+                    for (int y = lo.y; y <= hi.y; ++y)
+                        for (int z = lo.z; z <= hi.z; ++z) {
+                            var key = new Vector3i(x, y, z);
+                            if (!grid.TryGetValue(key, out List<int> list))
+                                grid[key] = list = new List<int>();
+                            list.Add(i);
+                        }
+            }
+
+            var used = new double[input.Count];
+            var count = new int[input.Count];
+            var near = new List<int>();
+            foreach (Segment3d e in output) {
+                cell_range(e, reach, origin, cell, out Vector3i lo, out Vector3i hi);
+                near.Clear();
+                near.AddRange(long_edges);
+                if ((long)(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1) > 64) {
+                    for (int i = 0; i < input.Count; ++i)
+                        near.Add(i);
+                } else {
+                    for (int x = lo.x; x <= hi.x; ++x)
+                        for (int y = lo.y; y <= hi.y; ++y)
+                            for (int z = lo.z; z <= hi.z; ++z)
+                                if (grid.TryGetValue(new Vector3i(x, y, z), out List<int> list))
+                                    near.AddRange(list);
+                }
+                // of the input edges that hold it, the one with the most room left (edges can lie on each other)
+                int best = -1;
+                double room = double.MinValue;
+                foreach (int i in near) {
+                    Segment3d on = input[i];
+                    if (on.DistanceSquared(e.P0) > reach * reach || on.DistanceSquared(e.P1) > reach * reach)
+                        continue;
+                    double left = 2 * on.Extent - used[i];
+                    if (left > room) {
+                        room = left;
+                        best = i;
+                    }
+                }
+                if (best < 0)
+                    return false;
+                used[best] += 2 * e.Extent;
+                count[best]++;
+            }
+            for (int i = 0; i < input.Count; ++i)
+                if (used[i] > 2 * input[i].Extent + 2 * reach * count[i])
+                    return false;
+            return true;
+        }
+
+        static void cell_range(Segment3d e, double pad, Vector3d origin, double cell, out Vector3i lo, out Vector3i hi)
+        {
+            Vector3d a = e.P0 - origin, b = e.P1 - origin;
+            lo = new Vector3i((int)Math.Floor((Math.Min(a.x, b.x) - pad) / cell), (int)Math.Floor((Math.Min(a.y, b.y) - pad) / cell),
+                (int)Math.Floor((Math.Min(a.z, b.z) - pad) / cell));
+            hi = new Vector3i((int)Math.Floor((Math.Max(a.x, b.x) + pad) / cell), (int)Math.Floor((Math.Max(a.y, b.y) + pad) / cell),
+                (int)Math.Floor((Math.Max(a.z, b.z) + pad) / cell));
         }
 
         // A segment that ends on the long edge of a triangle without area is inserted into the triangles on one side of it only, which
@@ -259,7 +345,9 @@ namespace g3
         {
             if (CutMesh.TriangleCount == 0)
                 return;
-            // (a flip can leave a triangle without area again where several vertices lie on one edge, so look again)
+            // (a flip can leave a triangle without area again where several vertices lie on one edge, so look again; an edge that was
+            // flipped away is not made again, so that two needles cannot flip back and forth)
+            var removed = new HashSet<Index2i>();
             bool flipped = true;
             for (int pass = 0; flipped && pass < 8; ++pass) {
                 flipped = false;
@@ -270,8 +358,12 @@ namespace g3
                     Index2i et = Target.GetEdgeT(edge);
                     int other = et.a == tid ? et.b : et.a;
                     int group = Target.HasTriangleGroups ? Target.GetTriangleGroup(other) : 0;
-                    if (Target.FlipEdge(edge, out _) != MeshResult.Ok)
+                    Index2i ends = Target.GetEdgeV(edge);
+                    int c = IndexUtil.find_tri_other_vtx(ends.a, ends.b, Target.GetTriangle(tid).array);
+                    int d = IndexUtil.find_tri_other_vtx(ends.a, ends.b, Target.GetTriangle(other).array);
+                    if (removed.Contains(new Index2i(Math.Min(c, d), Math.Max(c, d))) || Target.FlipEdge(edge, out _) != MeshResult.Ok)
                         continue;
+                    removed.Add(new Index2i(Math.Min(ends.a, ends.b), Math.Max(ends.a, ends.b)));
                     flipped = true;
                     if (Target.HasTriangleGroups) {
                         Target.SetTriangleGroup(tid, group);
