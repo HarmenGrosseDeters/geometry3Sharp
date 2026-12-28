@@ -52,11 +52,16 @@ namespace geometry3Sharp.Tests
         readonly IReadOnlyList<IReadOnlyList<Vector2d>> holes;
         readonly double maxError, tolerance;
         int ex, ez;                             // the units: 2^ex in plan, 2^ez in height
-        readonly List<Vector2d> hull;           // of points and lines, CCW
+        /// <summary> places where lines and rings cross can lie right behind the hull; the border then goes through them too, and may leave out the whole strip </summary>
+        public bool CrossingsAtBorder;
+        readonly double leftOut;                // the area between the hull and the given border
+        readonly double strip;                  // how far the border may be off the given one; 0: it is the hull
+        readonly List<Vector2d> hull;           // of points and lines, CCW (or the border given instead)
         readonly List<IReadOnlyList<Vector2d>> rings = new List<IReadOnlyList<Vector2d>>();   // the hull, the outline (or null), the holes
 
+        /// <summary> border: that of the points where it is not their hull (see <see cref="BorderOf"/>) </summary>
         public TerrainLineChecker(IReadOnlyList<Vector3d> points, IReadOnlyList<TerrainBreakline> lines, IReadOnlyList<Vector2d> outline,
-                                  IReadOnlyList<IReadOnlyList<Vector2d>> holes, double maxError)
+                                  IReadOnlyList<IReadOnlyList<Vector2d>> holes, double maxError, List<Vector2d> border = null)
         {
             this.points = points;
             this.lines = lines ?? new TerrainBreakline[0];
@@ -71,10 +76,49 @@ namespace geometry3Sharp.Tests
             ex = Lowest(all.SelectMany(p => new[] { p.x, p.y })) - 60;
             ez = Lowest(points.Select(p => p.z).Concat(this.lines.SelectMany(l => l.Z)).Concat(new[] { maxError })) - 60;
             hull = Hull(plan);
+            if (border != null && !new HashSet<Vector2d>(border).SetEquals(hull)) {
+                // where the border goes through points behind the hull, a ring's crossings can make it another chain in the same strip
+                strip = Strip(hull, points.Count);
+                leftOut = Area(hull) - Area(border);
+                hull = border;
+            }
             rings.Add(hull);
             rings.Add(outline);
             rings.AddRange(this.holes);
         }
+
+        /// <summary>
+        /// The border of a result without outline and holes, after a check that it is right: one loop that holds every point (exactly) and leaves out less
+        /// of the hull than a strip of 3 % of the spacing.
+        /// </summary>
+        public static List<Vector2d> BorderOf(DMesh3 mesh, IReadOnlyList<Vector3d> points)
+        {
+            var loops = new MeshBoundaryLoops(mesh);
+            if (loops.Count != 1) throw new InvalidOperationException("the border is not one loop");
+            List<Vector2d> border = loops[0].Vertices.Select(v => mesh.GetVertex(v).xy).ToList();
+            double area = Area(border);
+            if (area < 0) { border.Reverse(); area = -area; }
+            foreach (Vector2d p in points.Select(q => q.xy)) {
+                int turns = 0;
+                bool on = false;
+                for (int i = 0; i < border.Count && !on; ++i) {
+                    Vector2d a = border[i], b = border[(i + 1) % border.Count];
+                    int side = ExactPredicates.Orient2d(a, b, p);
+                    on = side == 0 && (p - a).Dot(p - b) <= 0;
+                    if (a.y <= p.y && b.y > p.y && side > 0) turns++;
+                    if (a.y > p.y && b.y <= p.y && side < 0) turns--;
+                }
+                if (!on && turns != 1) throw new InvalidOperationException("a point is outside the border: " + p);
+            }
+            List<Vector2d> hull = Hull(points.Select(q => q.xy).Concat(border).ToList());
+            double all = Area(hull);
+            if (all - area > Strip(hull, points.Count) * Around(hull)) throw new InvalidOperationException("the border leaves out " + (all - area) + " of " + all);
+            return border;
+        }
+
+        static double Area(List<Vector2d> ring) => Enumerable.Range(1, ring.Count - 2).Sum(i => 0.5 * (ring[i] - ring[0]).DotPerp(ring[i + 1] - ring[0]));
+        static double Around(List<Vector2d> ring) => Enumerable.Range(0, ring.Count).Sum(i => ring[i].Distance(ring[(i + 1) % ring.Count]));
+        static double Strip(List<Vector2d> hull, int points) => 0.03 * Math.Sqrt(Area(hull) / points);
 
         // ------------------------------------------------- whole numbers
 
@@ -151,9 +195,9 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> closer than this to a ring, either side is right: a rounded crossing moves the ring by up to the tolerance </summary>
-        bool NearRing(Vector2d p, double d, int first = 0)
+        bool NearRing(Vector2d p, double d, int first = 0, int count = int.MaxValue)
         {
-            foreach (IReadOnlyList<Vector2d> ring in rings.Skip(first)) {
+            foreach (IReadOnlyList<Vector2d> ring in rings.Skip(first).Take(count)) {
                 if (ring == null) continue;
                 for (int i = 0; i < ring.Count; ++i)
                     if (Distance(ring[i], ring[(i + 1) % ring.Count], p) <= d) return true;
@@ -247,10 +291,10 @@ namespace geometry3Sharp.Tests
                 area += 0.5 * (b.x * c.y - b.y * c.x);
                 extent = Math.Max(extent, b.Length);
                 Vector2d m = a + (b + c) / 3;
-                if (!NearRing(m, 4 * tolerance) && !InDomain(m)) bad("domain", "a triangle lies outside the outline or in a hole");
+                if (!NearRing(m, 4 * tolerance) && !(strip > 0 && NearRing(m, strip, 0, 1)) && !InDomain(m)) bad("domain", "a triangle lies outside the outline or in a hole");
             }
             double perimeter = rings.Where(r => r != null).Sum(r => Enumerable.Range(0, r.Count).Sum(i => (r[(i + 1) % r.Count] - r[i]).Length));
-            if (Math.Abs(area - want) > 1e-9 * want + 4 * tolerance * perimeter) bad("area", area + " instead of " + want);
+            if (Math.Abs(area - want) > 1e-9 * want + 4 * tolerance * perimeter + (CrossingsAtBorder ? strip * Around(hull) : 2 * leftOut)) bad("area", area + " instead of " + want);
         }
 
         static Vector2d Plan(Vector3d p) => new Vector2d(p.x, p.y);
@@ -348,6 +392,12 @@ namespace geometry3Sharp.Tests
                     for (int k = 0; k < 3; ++k)
                         if (v[q[k]].X == w.X && v[q[k]].Y == w.Y && (lineVertices.Contains(q[k]) || OnInputLine(Plan(p)))) onLine = true;
                 }
+                if (!found && rings.Skip(1).Any(r => r != null) && OnInputLine(Plan(p), 2.5) && NearRing(Plan(p), 4 * tolerance, 0, 1)) {
+                    // a line along the border can run up to the tolerance inside of a point, which then counts as one on the line (and the plan moves a line that much)
+                    unsure += count;
+                    if (listed.Contains(first) && !OffInputLine(p)) bad("conflict", "point " + first + " is listed but within MaxError of its line");
+                    continue;
+                }
                 bool near = NearRing(Plan(p), 4 * tolerance);
                 if (!found && !near && InDomain(Plan(p))) bad("lost point", first + " in the domain is on no triangle");
                 if (found && !near && !InDomain(Plan(p))) bad("domain", "point " + first + " outside is on a triangle");
@@ -362,8 +412,14 @@ namespace geometry3Sharp.Tests
             if (s.Met != (s.Conflicts.Count == 0)) bad("conflict", "the bound is reported as " + (s.Met ? "met" : "not met"));
         }
 
+        bool OffInputLine(Vector3d p) => lines.Any(l => Enumerable.Range(0, l.Points.Count - 1).Any(j => {
+            Vector2d a = l.Points[j], d = l.Points[j + 1] - a;
+            double t = Math.Max(0, Math.Min(1, (Plan(p) - a).Dot(d) / d.LengthSquared));
+            return Distance(a, l.Points[j + 1], Plan(p)) <= 2.5 * tolerance && Math.Abs(l.Z[j] + t * (l.Z[j + 1] - l.Z[j]) - p.z) > maxError * (1 - 1e-9);
+        }));
+
         // (finds also a vertex whose line pieces all lie in holes)
-        bool OnInputLine(Vector2d p) => lines.Any(l => Enumerable.Range(0, l.Points.Count - 1).Any(j => Distance(l.Points[j], l.Points[j + 1], p) <= tolerance));
+        bool OnInputLine(Vector2d p, double times = 1) => lines.Any(l => Enumerable.Range(0, l.Points.Count - 1).Any(j => Distance(l.Points[j], l.Points[j + 1], p) <= times * tolerance));
 
         void CheckSteps(Snapshot s, Action<string, string> bad)
         {

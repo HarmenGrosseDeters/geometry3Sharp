@@ -56,6 +56,8 @@ sealed class FuncImplicit : ImplicitFunction3d
 
 `PointCloudNormals` estimates and propagates consistent outward orientation directly from `(x, y, z)` positions (`ConfidentFraction = 1.000`, `MeanNormalDot = 0.99962` against true ellipsoid normals). `PointCloudSurface` reconstructs a closed, self-intersection-free solid — and automatically bridges open holes where points are missing (`z > 0.72`) via an alpha-wrap patch:
 
+Experimental: `PointCloudNormals` and `PointCloudSurface` need `#pragma warning disable G3EXP001` (see the README).
+
 <!-- snippet: Tutorial08PointCloudsAndReconstructionExample.cs#t08_modern_normals_and_surface -->
 ```csharp
 var normalEst = new PointCloudNormals(pts) { Orient = true };
@@ -140,7 +142,7 @@ DMesh3 utmOffMesh = wrapUtmCenterOff.Compute() ? wrapUtmCenterOff.Result : null;
 | `MeshAlphaWrap(points)` Run (`Alpha = 0.45`, `Offset = 0.08`) | Triangles | Volume | Outside Input Pts | Max Drift vs. Origin Wrap |
 |---|---|---|---|---|
 | Origin (`CenterInput = true`) | `234` | `16.4845` | `0` | Reference |
-| UTM + `(632000, 5712000, 96)` (`CenterInput = true`) | `234` | `16.4845` | `0` | `3.096e-10` |
+| UTM + `(632000, 5712000, 96)` (`CenterInput = true`) | `234` | `16.4845` | `0` | below `1e-9` |
 | UTM + `(632000, 5712000, 96)` (`CenterInput = false`) | `234` | `—` | `—` | Not guaranteed without centering |
 
 ![PointCloudSurface reconstruction, alpha-wrap gap bridge, ClothSimulationFilter ground separation, and UTM-centered MeshAlphaWrap](assets/t08-point-clouds-and-reconstruction.png)

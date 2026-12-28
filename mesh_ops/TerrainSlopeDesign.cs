@@ -5,6 +5,10 @@ using System.Linq;
 using g3;
 using g3.CoreMathPort;
 
+// TerrainSlopeDesign: this file holds the settings and results, the exact check of the triangles and one realization with its check (realize_and_check). Further parts of this class are in the TerrainSlopeDesign*.cs files beside it:
+//   TerrainSlopeDesign.Compute.cs: the run (Compute), Direction Auto with its mixed composite, the checks of the outputs and the catch-line accuracy
+//   TerrainSlopeDesign.Attempts.cs: the attempts and reruns of a run (realization modes, toe band, flip scale)
+//   TerrainSlopeDesign.Build.cs: one build (frame, planes, domain, insertion) with the straight stretches, strips, fans and their reach
 namespace gs
 {
     /// <summary>
@@ -118,6 +122,19 @@ namespace gs
                 if (used.Contains(k) == false) walk(k, true);
             return result;
         }
+    }
+
+    /// <summary> a part of the terrain beyond the slope that a design leaves as it is (TerrainSlopeDesign.TerrainPockets) </summary>
+    public class TerrainPocket
+    {
+        /// <summary> a hollow below the fill's slope; false: a rise above the cut's slope </summary>
+        public bool Fill;
+        /// <summary> on the terrain, where it is furthest beyond the slope </summary>
+        public Vector3d Point;
+        /// <summary> between the slope surface and the terrain, and its area in plan (approximate) </summary>
+        public double Volume, PlanArea;
+        /// <summary> how far the terrain between the pocket and the design's work is short of the slope, at the best place (0 to Tolerance) </summary>
+        public double StripHeight;
     }
 
     /// <summary>
@@ -393,9 +410,22 @@ namespace gs
         /// only reaches at a point, or behind a strip at the toe's height, is not part of it (TERRAIN.md 5.5). One point
         /// per connected part that comes within Tolerance of the toe in XY and is more than Tolerance beyond the slope:
         /// on the terrain, where it is furthest beyond. Empty for most designs; not empty means the result has a step
-        /// steeper than specified there, although Status is Success
+        /// steeper than specified there, although Status is Success; Message says so too
         /// </summary>
         public List<Vector3d> TerrainLeftAtToe = new List<Vector3d>();
+        /// <summary>
+        /// with Terrain: hollows (fill) and rises (cut) further out that the design leaves as they are, although only a strip of terrain
+        /// at most Tolerance short of the slope separates them from its work, eg a hollow behind a ridge some mm above the slope. The slope
+        /// ends where it first meets the terrain, so the result is right, but a slope moved by its own Tolerance would work them. Only
+        /// pockets more than Tolerance beyond the slope, without those in TerrainLeftAtToe. Message says so too
+        /// </summary>
+        public List<TerrainPocket> TerrainPockets = new List<TerrainPocket>();
+        /// <summary>
+        /// several toes: (a, b) where the slope of toe a runs across the open toe b onto its design side; Message names them too.
+        /// An open toe does not say how far its design side goes, so the slope is built there as if toe b were not there. (A closed
+        /// toe stops every slope.) With Terrain only where that slope is worked, else wherever it lies
+        /// </summary>
+        public List<Index2i> SlopesAcrossToes = new List<Index2i>();
         /// <summary>
         /// the places (boxes in XY) where the slope surface and the terrain come within the band of the proven catch-line
         /// bound (TERRAIN.md 5.5) without a computed catch-line segment nearby: a possible contact away from the computed
@@ -484,221 +514,6 @@ namespace gs
         public int Realizations;
         public long PredicateCalls, ExactFallbacks, ExactConstructions;
 
-        // the design in the frame of its inputs (Compute; LocalFrame runs it on the translated inputs)
-        bool compute_here()
-        {
-            Status = Statuses.InvalidInput; Message = "";
-            SlopeSurface = null; SlopeRegion = null; Composite = null; IsComplete = false; CatchLines = new List<CatchLine>();
-            Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
-            Pieces = new List<SlopePiece>(); ToeProblems = new List<Index2i>(); ProblemTriangles = new List<int>();
-            AttemptFailures = new List<string>(); composeThrown = null;
-            CoordinateRatio = double.NaN;
-            RampProblems = new List<Index2i>(); UsedRoadMargin = 0; rampNominal = new List<RampNominal>(); rampsIn = new List<RampIn>();
-            MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
-            CatchMove = 0; CatchLineBandSlack = 0;
-            Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-            lastOverlay = null; lastPieces = null; TerrainLeftAtToe = new List<Vector3d>(); TargetHeightLines = new List<TargetHeightLine>(); AutoCut = AutoFill = null;
-            PhaseSeconds = new Dictionary<string, double>(); Attempts = 0; Realizations = 0; PredicateCalls = ExactFallbacks = ExactConstructions = 0;
-            MergedPositions = 0; MergeLambdaRequired = 0; NeedleFlips = 0; LastRealized = null; realizationMode = 0; crackAfterStrict = false;
-            MaxMergeDistance = 0; BandMerges = 0; RegionNeedles = RegionNeedleHits = 0; SkippedTerrainCopies = 0; CompositeBuilds = 0; UsedMergeRadius = UsedBandMergeRadius = 0; AttemptProblemAltitudes = new List<List<double>>();
-            // (a cancelled or failed run can leave them set)
-            reachedCap = capMayGrow = false;
-            undercutThroughDesign = false;
-            RayCount = 0; CanonicalProblem = ""; UndercutCauses = new List<SlopeMap.UndercutCause>();
-            ModeMapCacheHits = 0;
-            UsedKernelOrigin = Vector2d.Zero;
-            CapRounds = 0;
-            IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>(); CatchLineBandWithoutLine = new List<AxisAlignedBox2d>();
-            double givenTolerance = Tolerance;
-            UsedTolerance = Tolerance;
-            try {
-                // (a smaller Tolerance until RequiredCatchLineAccuracy is met, at most 3 times)
-                List<CatchLine> previous = null;
-                double previousTolerance = Tolerance;
-                for (int round = 0; ; ++round) {
-                    Status = compute_named();
-                    // (a smaller Tolerance refused for its cone facets (MaxFanDirections): the smallest that fits, if it is
-                    // still smaller than the previous round's, in the same round)
-                    if (round > 0 && Status == Statuses.InvalidInput && FanTolerance > 0 && FanTolerance < previousTolerance) {
-                        Tolerance = FanTolerance; UsedTolerance = FanTolerance; FanTolerance = 0;
-                        IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>();
-                        Status = compute_named();
-                    }
-                    if (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed) {
-                        // (a smaller Tolerance that fails, eg below the numerical margins: the accuracy is not reached;
-                        // the previous round's catch lines show where)
-                        if (round > 0 && Status != Statuses.Cancelled) {
-                            Message = FormattableString.Invariant($"the catch line's horizontal uncertainty exceeds RequiredCatchLineAccuracy; a smaller Tolerance ({Tolerance:G3}) failed: {Status}: {Message}");
-                            Status = Statuses.CatchLineAccuracyNotReached;
-                            CatchLines = previous;
-                        }
-                        break;
-                    }
-                    double next;
-                    int verdict = catch_line_accuracy(out next);
-                    if (verdict == 0) break;
-                    if (verdict == 2 || round == 3) {
-                        Status = fail(Statuses.CatchLineAccuracyNotReached, $"the catch line's horizontal uncertainty exceeds RequiredCatchLineAccuracy" +
-                                      (verdict == 2 ? " (the terrain's vertical uncertainty or a tangential contact alone exceeds it)" : ""));
-                        break;
-                    }
-                    previous = CatchLines; previousTolerance = Tolerance;
-                    Tolerance = next; UsedTolerance = next;
-                    IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>();
-                }
-            } catch (OperationCanceledException) {
-                Status = Statuses.Cancelled;
-            } catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is OverflowException) {
-                // (an internal inconsistency; never a result)
-                Status = Statuses.Failed;
-                Message = e.Message;
-            } finally {
-                Tolerance = givenTolerance;
-            }
-            check_outputs();
-            if (Status == Statuses.CatchLineAccuracyNotReached) {
-                // (the catch lines are kept, with their uncertainties: they show where the accuracy is not reached)
-                SlopeSurface = null; SlopeRegion = null; Composite = null; Pieces = new List<SlopePiece>();
-                Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-                Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
-            } else if (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed) {
-                SlopeSurface = null; SlopeRegion = null; Composite = null; CatchLines = new List<CatchLine>();
-                Volume = PlanArea = SlopeArea = 0; CutVolume = FillVolume = CutArea = FillArea = 0;
-                Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
-            }
-            if (Direction != Directions.Auto) {
-                bool fillRun = Direction == Directions.Fill;
-                CutVolume = fillRun ? 0 : Volume; CutArea = fillRun ? 0 : PlanArea;
-                FillVolume = fillRun ? Volume : 0; FillArea = fillRun ? PlanArea : 0;
-            }
-            if (TargetHeights != null && (Status == Statuses.Success || Status == Statuses.NoDaylight || Status == Statuses.CompositeFailed)) {
-                DMesh3 m = SlopeRegion ?? SlopeSurface;
-                if (m != null)
-                    foreach (double h in TargetHeights)
-                        TargetHeightLines.AddRange(TargetHeightLine.LevelLines(m, h));
-            }
-            // (the attempts that ended in an exception of the composite's build, on every path that ends without a result)
-            if (AttemptFailures.Count > 0 && Status != Statuses.Success && Status != Statuses.NoDaylight)
-                Message = (Message.Length > 0 ? Message + "; " : "") + "failed attempts: " + string.Join(" | ", AttemptFailures);
-            // (the resolution of the coordinates against the design: said where it cost attempts or the result; an explicit LocalFrame has priority)
-            if (Toes != null) {
-                CoordinateRatio = ComputeCoordinateRatio();
-                bool failed = Status == Statuses.SlopeViolation || Status == Statuses.CompositeFailed || Status == Statuses.Failed;
-                if (LocalFrame == false && Message.Contains("LocalFrame") == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
-                    Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
-                        $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
-            }
-            IsComplete = Status == Statuses.Success;
-            StatusKind = kind_of(Status, undercutThroughDesign);
-            return Status == Statuses.Success;
-        }
-
-        // (#3896: a mesh with a bowtie vertex away from the toes is never returned as a result: in the surface it is Failed,
-        // in the terrain with the slope in it CompositeFailed with the surface kept)
-        void check_outputs()
-        {
-            // (a run of Direction Auto: the mixed result is checked, and a NoDaylight of the run must reach it)
-            if (runOfAuto || (Status != Statuses.Success && Status != Statuses.NoDaylight && Status != Statuses.CompositeFailed))
-                return;
-            string problem = invalid_output(SlopeSurface, "SlopeSurface");
-            if (problem != null) {
-                Status = Statuses.Failed;
-                Message = problem;
-                return;
-            }
-            // (SlopeRegion and Replacement are parts of the terrain that may touch themselves in a point, eg where the ground only touches the
-            // slope or two replaced triangles share a corner; what counts is the terrain with the part in it)
-            problem = invalid_output(Composite, "Composite") ?? invalid_output(Replacement, "Replacement", bowtie_in_terrain());
-            if (problem == null)
-                return;
-            Status = Statuses.CompositeFailed;
-            Message = "composite: " + problem + (Message.Length > 0 ? "; " + Message : "");
-            SlopeRegion = null; Composite = null; Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
-        }
-
-        // null if m has no bowtie vertex away from the toes (DMesh3 refuses the other non-manifold cases itself; linear,
-        // about 3 % of Compute). Bowtie vertices that the given terrain already has are not the design's
-        internal string invalid_output(DMesh3 m, string name, Func<int, bool> stays = null)
-        {
-            if (m == null)
-                return null;
-            HashSet<Vector2d> given = null;     // (XY: the design may move such a vertex in height)
-            string at = null;
-            int count = 0;
-            foreach (int v in m.VertexIndices()) {
-                if (m.IsBowtieVertex(v) == false)
-                    continue;
-                Vector3d p = m.GetVertex(v);
-                if (on_toe(p.xy))
-                    continue;
-                if (given == null) {
-                    given = new HashSet<Vector2d>();
-                    if (Terrain != null)
-                        foreach (int tv in Terrain.VertexIndices())
-                            if (Terrain.IsBowtieVertex(tv)) given.Add(Terrain.GetVertex(tv).xy);
-                }
-                if (given.Contains(p.xy))
-                    continue;
-                if (stays != null && stays(v) == false)
-                    continue;
-                if (count++ == 0)
-                    at = FormattableString.Invariant($"({p.x + UsedOrigin.x:R}, {p.y + UsedOrigin.y:R}, {p.z:R})");
-            }
-            if (count == 0)
-                return null;
-            return FormattableString.Invariant($"{name} is not a valid mesh: {count} bowtie vertex(es), the first at {at}") +
-                (LocalFrame ? "" : "; LocalFrame = true computes in a local frame near the toes and can avoid this (TERRAIN.md 5.8.1)");
-        }
-
-        // whether a bowtie vertex of Replacement is still one when the terrain triangles that are not replaced are joined to it
-        Func<int, bool> bowtie_in_terrain()
-        {
-            HashSet<int> replaced = null;
-            ILookup<int, int> terrainOf = null;     // vertex of Replacement: the terrain vertices at its position
-            return v => {
-                if (replaced == null) {
-                    replaced = new HashSet<int>(ReplacedTerrainTriangles);
-                    terrainOf = Terrain.VertexIndices().Where(tv => TerrainCompositeVertices[tv] >= 0).ToLookup(tv => TerrainCompositeVertices[tv]);
-                }
-                // the triangles at v, each as its two other vertices (terrain vertices that are not in Replacement as -2 - id)
-                var fan = new List<Index2i>();
-                void add(Index3i t) { int k = t.a == v ? 0 : (t.b == v ? 1 : 2); fan.Add(new Index2i(t[(k + 1) % 3], t[(k + 2) % 3])); }
-                foreach (int t in Replacement.VtxTrianglesItr(v)) add(Replacement.GetTriangle(t));
-                foreach (int tv in terrainOf[v])
-                    foreach (int t in Terrain.VtxTrianglesItr(tv)) {
-                        if (replaced.Contains(t)) continue;
-                        Index3i q = Terrain.GetTriangle(t);
-                        for (int k = 0; k < 3; ++k) q[k] = TerrainCompositeVertices[q[k]] >= 0 ? TerrainCompositeVertices[q[k]] : -2 - q[k];
-                        add(q);
-                    }
-                // (one fan: every triangle is reached from the first over shared edges at v)
-                var reached = new HashSet<int> { fan[0].a, fan[0].b };
-                for (int left = fan.Count; ; left = fan.Count) {
-                    fan.RemoveAll(e => { if (reached.Contains(e.a) == false && reached.Contains(e.b) == false) return false; reached.Add(e.a); reached.Add(e.b); return true; });
-                    if (fan.Count == 0) return false;
-                    if (fan.Count == left) return true;
-                }
-            };
-        }
-
-        // where a toe meets the terrain, parts of a mesh may touch in a point; a bowtie within Tolerance of a toe (XY) is that
-        bool on_toe(Vector2d p)
-        {
-            foreach (SlopeToe t in Toes) {
-                int n = t.Points.Count;
-                for (int i = 0; i < (t.Closed ? n : n - 1); ++i)
-                    if (new Segment2d(t.Points[i].xy, t.Points[(i + 1) % n].xy).DistanceSquared(p) <= UsedTolerance * UsedTolerance)
-                        return true;
-            }
-            return false;
-        }
-
-        Statuses fail(Statuses s, string message)
-        {
-            Message = message;
-            return s;
-        }
-
         // ---------------------------------------------------------------- inputs
 
         internal sealed class InPiece
@@ -712,6 +527,11 @@ namespace gs
             public List<int> FanA = new List<int>(), FanB = new List<int>();
             public List<double> AngA = new List<double>(), AngB = new List<double>();
             public double Slb;             // lower bound of the gradient along any direction away from the piece
+            public Vector3d RunA, RunB;    // the ends of the straight stretch of the toe with this piece (else A and B), see straight_runs
+            public double DropA, DropB;    // the apexes A1, B1 below A, B: inside a stretch, so that none is above its strip planes
+            public double RunDrop;         // the largest of them in the stretch
+            public bool RunLowered;        // no side of another slope is next to the stretch, see make_strips
+            public int SlopeSide;          // 1: the slope is on the left of the toe, -1: on the right
             public AxisAlignedBox2d Reach;
             // ramps (TERRAIN_RAMPS.md): 0 a toe piece, 1 a ramp's road part, 2 its wall part (the next piece after its road)
             public int Kind;
@@ -760,1310 +580,24 @@ namespace gs
 
         // the last successful build's overlay and pieces (a mixed run builds its composite from those of its two runs)
         internal SlopeTerrainOverlay lastOverlay;
+        // the terrain part of this run's last overlay, for the next one
+        SlopeTerrainOverlay.TerrainUnder terrainUnder;
+        /// <summary> diagnostics: the overlays of the last Compute that took over the terrain part of the one before </summary>
+        internal int TerrainReuses;
+        /// <summary> diagnostics: the realizations of the last Compute whose catch lines and volumes were measured (not those whose region failed) </summary>
+        internal int Measured;
         List<InPiece> lastPieces;
-
-        /// <summary>
-        /// compute, and for a refusal of the facets the named Tolerance as a fixed point of the whole run up to the facet
-        /// check: with a cap from the terrain the cap's estimate (CapEstimateRounds) grows with the Tolerance by more than the
-        /// shift that build's search counts, so the run is repeated at the named Tolerance, only up to the check, until its
-        /// facets fit (Direction Auto: in compute_auto, over both runs)
-        /// </summary>
-        Statuses compute_named()
-        {
-            Statuses st = compute();
-            if (st != Statuses.InvalidInput || !(FanTolerance > 0) || fanCheckOnly || Direction == Directions.Auto)
-                return st;
-            string head = Message.Substring(0, Message.IndexOf(FacetsFitFrom));
-            double given = Tolerance, t = FanTolerance;
-            int attempts0 = Attempts, capRounds0 = CapRounds;
-            // (the runs of the search build again: the refused build's diagnostics are kept, the ramps' share among them)
-            double road = RampShareRoad, width = RampShareWidth, rounding = RampShareRounding, xyPart = RampShareXY, used = UsedRampShare;
-            double margin = UsedSlopeMargin, feature = UsedMinFeatureSize, lowering = UsedToeLowering, ez0 = lastEz, ratio = MaxSlopeRatio;
-            int tooSmall = RampGradeTooSmall, realizations = Realizations;
-            long predicates = PredicateCalls, fallbacks = ExactFallbacks, constructions = ExactConstructions;
-            var phases = new Dictionary<string, double>(PhaseSeconds);
-            bool fits = false;
-            fanCheckOnly = true;
-            try {
-                for (int k = 0; k < 16; ++k) {
-                    Tolerance = t; FanTolerance = 0;
-                    Statuses s = compute();
-                    if (s == Statuses.InvalidInput && Message == FacetsChecked) { fits = true; break; }
-                    if (!(s == Statuses.InvalidInput && FanTolerance > t)) break;
-                    t = FanTolerance;
-                }
-            } finally {
-                fanCheckOnly = false; Tolerance = given; Attempts = attempts0; CapRounds = capRounds0;
-                RampShareRoad = road; RampShareWidth = width; RampShareRounding = rounding; RampShareXY = xyPart; UsedRampShare = used;
-                RampGradeTooSmall = tooSmall;
-                UsedSlopeMargin = margin; UsedMinFeatureSize = feature; UsedToeLowering = lowering; lastEz = ez0; MaxSlopeRatio = ratio;
-                Realizations = realizations; PredicateCalls = predicates; ExactFallbacks = fallbacks; ExactConstructions = constructions;
-                PhaseSeconds = phases;
-            }
-            FanTolerance = fits ? t : 0;
-            ToeProblems = new List<Index2i>();
-            return fail(Statuses.InvalidInput, head + (fits ? FacetsFitFrom + t.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : NoFit));
-        }
-
-        bool runOfAuto;
-
-        // a run of one direction with this one's inputs (Direction Auto)
-        TerrainSlopeDesign run_of(Directions dir)
-        {
-            return new TerrainSlopeDesign() {
-                runOfAuto = true,
-                Toes = Toes, Terrain = Terrain, Direction = dir, HeightLimit = HeightLimit, Tolerance = Tolerance,
-                SlopeMargin = SlopeMargin, MaxFanDirections = MaxFanDirections, TerrainVerticalUncertainty = TerrainVerticalUncertainty,
-                CatchLineWarningThreshold = CatchLineWarningThreshold, CancelF = CancelF,
-                // (each run checks its own clipped region; the mixed composite is built and checked here)
-                BuildComposite = BuildComposite, CompositeKind = CompositeKinds.Replacement,
-                InsertionOrder = InsertionOrder, InsertionSeed = InsertionSeed, CheckCanonical = CheckCanonical,
-                CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
-                CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache,
-                EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero,
-                ForceToeBand = ForceToeBand, DisableToeBand = DisableToeBand
-            };
-        }
-
-        // (#3818: the mixed composite failed: both runs again with the toe band; if that fails too, the first failure and
-        // its results stay)
-        Statuses mixed_failed(Statuses st, string message)
-        {
-            if (ForceToeBand || DisableToeBand) return fail(st, message);
-            var problems = ProblemTriangles;
-            var results = keep_results();
-            var kept = new Diagnostics(this);
-            var runs = new[] { AutoCut, AutoFill };
-            ForceToeBand = true;
-            ProblemTriangles = new List<int>(); Message = "";
-            Statuses again;
-            try { again = compute_auto(); }
-            finally { ForceToeBand = false; }
-            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
-            results();
-            kept.Restore(this);
-            ProblemTriangles = problems; AutoCut = runs[0]; AutoFill = runs[1];
-            return fail(st, message);
-        }
-
-        /// <summary> tests: the two runs of the last Direction Auto (cut, fill) </summary>
-        internal TerrainSlopeDesign AutoCut, AutoFill;
-
-        // Direction Auto (TERRAIN_1C_PLAN.md, section 10): cut and fill on the terrain, each a run of its own (pieces,
-        // height limit, λ, checks); the final surface is the clamp max(S_fill, min(T, S_cut)): the cut region and the
-        // fill region, disjoint where neither run fails its toe check, with one composite of both
-        Statuses compute_auto()
-        {
-            if (Terrain == null)
-                return fail(Statuses.InvalidInput, "Direction Auto (mixed cut and fill) needs a Terrain");
-            if (double.IsNaN(HeightLimit) == false)
-                return fail(Statuses.InvalidInput, "Direction Auto takes the height limits of its two runs from the terrain: HeightLimit must be NaN");
-            TerrainSlopeDesign c = run_of(Directions.Cut), f = run_of(Directions.Fill);
-            AutoCut = c; AutoFill = f;
-            foreach (TerrainSlopeDesign r in new[] { c, f }) {
-                checkCancel();
-                r.Compute();
-                if (UsedKernelOrigin == Vector2d.Zero && r.UsedKernelOrigin != Vector2d.Zero)
-                    UsedKernelOrigin = r.UsedKernelOrigin;
-                foreach (var kv in r.PhaseSeconds) {
-                    double t0;
-                    PhaseSeconds.TryGetValue(kv.Key, out t0);
-                    PhaseSeconds[kv.Key] = t0 + kv.Value;
-                }
-                Attempts += r.Attempts; Realizations += r.Realizations; CapRounds += r.CapRounds; ModeMapCacheHits += r.ModeMapCacheHits;
-                PredicateCalls += r.PredicateCalls; ExactFallbacks += r.ExactFallbacks; ExactConstructions += r.ExactConstructions;
-                if (r.Status == Statuses.Cancelled) throw new OperationCanceledException();
-                // (a run's own composite that fails does not stop the mixed one, which is built from both overlays)
-                if (r.Status != Statuses.Success && r.Status != Statuses.NoDaylight && !(r.Status == Statuses.CompositeFailed && r.lastOverlay != null)) {
-                    ToeProblems = r.ToeProblems; ProblemTriangles = r.ProblemTriangles;
-                    undercutThroughDesign = r.undercutThroughDesign; UndercutCauses = r.UndercutCauses;
-                    FanTolerance = r.FanTolerance;
-                    if (r == f && r.Status == Statuses.ToeUndercut)
-                        return fail(Statuses.ToeOvertopped, FormattableString.Invariant($"fill: {r.ToeProblems.Count} toe segments are overtopped by the fill cones of other parts of the toe"));
-                    // (the cut's facets refused: the fill's at the cut's named Tolerance too, without building it, so the
-                    // Tolerance named fits both runs; a refusal of the fill comes after a cut that fits, and a larger
-                    // Tolerance has fewer facets)
-                    if (r == c && r.Status == Statuses.InvalidInput && r.FanTolerance > 0) {
-                        // (the cut's facets refused: the Tolerance named fits both runs, each checked only up to its facets,
-                        // the larger need taken until both fit; a refusal of the fill comes after a cut that fits)
-                        double t = r.FanTolerance;
-                        bool fits = false;
-                        for (int k = 0; k < 16 && !fits; ++k) {
-                            fits = true;
-                            foreach (Directions dir in new[] { Directions.Cut, Directions.Fill }) {
-                                var probe = run_of(dir);
-                                probe.Tolerance = t; probe.fanCheckOnly = true;
-                                probe.Compute();
-                                if (probe.Status == Statuses.InvalidInput && probe.Message == FacetsChecked) continue;
-                                fits = false;
-                                t = (probe.Status == Statuses.InvalidInput && probe.FanTolerance > t) ? probe.FanTolerance : double.NaN;
-                                break;
-                            }
-                            if (double.IsNaN(t)) break;
-                        }
-                        FanTolerance = fits ? t : 0;
-                        string head = r.Message.Substring(0, r.Message.IndexOf(FacetsFitFrom));
-                        return fail(r.Status, "cut: " + head + (fits ? FacetsFitFrom + t.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : NoFit));
-                    }
-                    return fail(r.Status, (r == c ? "cut: " : "fill: ") + r.Message);
-                }
-            }
-            int nc = c.Pieces.Count;
-            Pieces = c.Pieces.Concat(f.Pieces).ToList();
-            SlopeSurface = new DMesh3(false, false, false, true);
-            foreach (TerrainSlopeDesign r in new[] { c, f }) {
-                int off = r == c ? 0 : nc;
-                var map = new Dictionary<int, int>();
-                foreach (int v in r.SlopeSurface.VertexIndices()) map[v] = SlopeSurface.AppendVertex(r.SlopeSurface.GetVertex(v));
-                foreach (int t in r.SlopeSurface.TriangleIndices()) {
-                    Index3i tv = r.SlopeSurface.GetTriangle(t);
-                    SlopeSurface.AppendTriangle(map[tv.a], map[tv.b], map[tv.c], r.SlopeSurface.GetTriangleGroup(t) + off);
-                }
-            }
-            // (the overlays' own lines: each run's follow its own composite, the mixed one's are set with it below. Their
-            // reports, IllConditionedCatchLine and TangentialContact, are made of the final lines: catch_line_accuracy)
-            CatchLines = c.lastOverlay.CatchLines.Concat(f.lastOverlay.CatchLines).ToList();
-            CatchLineBandWithoutLine = c.CatchLineBandWithoutLine.Concat(f.CatchLineBandWithoutLine).ToList();
-            TerrainLeftAtToe = c.TerrainLeftAtToe.Concat(f.TerrainLeftAtToe).ToList();
-            CutVolume = c.Volume; CutArea = c.PlanArea; FillVolume = f.Volume; FillArea = f.PlanArea;
-            Volume = c.Volume + f.Volume; PlanArea = c.PlanArea + f.PlanArea; SlopeArea = c.SlopeArea + f.SlopeArea;
-            MaxSlopeRatio = MathUtil.MaxExact(c.MaxSlopeRatio, f.MaxSlopeRatio);
-            UsedSlopeMargin = MathUtil.MaxExact(c.UsedSlopeMargin, f.UsedSlopeMargin);
-            UsedToeLowering = MathUtil.MaxExact(c.UsedToeLowering, f.UsedToeLowering);
-            UsedMinFeatureSize = MathUtil.MaxExact(c.UsedMinFeatureSize, f.UsedMinFeatureSize);
-            CatchLineBandSlack = MathUtil.MaxExact(c.CatchLineBandSlack, f.CatchLineBandSlack);
-            FacetAngle = MathUtil.MaxExact(c.FacetAngle, f.FacetAngle);
-            MergedPositions = c.MergedPositions + f.MergedPositions; NeedleFlips = c.NeedleFlips + f.NeedleFlips; RegionNeedles = c.RegionNeedles + f.RegionNeedles; RegionNeedleHits = c.RegionNeedleHits + f.RegionNeedleHits;
-            MergeLambdaRequired = MathUtil.MaxExact(c.MergeLambdaRequired, f.MergeLambdaRequired);
-            RayCount = Math.Max(c.RayCount, f.RayCount);
-            if (CheckCanonical) CanonicalProblem = c.CanonicalProblem != "" ? c.CanonicalProblem : f.CanonicalProblem;
-            Statuses result = (c.Status == Statuses.NoDaylight || f.Status == Statuses.NoDaylight) ? Statuses.NoDaylight : Statuses.Success;
-            if (result == Statuses.NoDaylight) Message = c.Status == Statuses.NoDaylight ? "cut: " + c.Message : "fill: " + f.Message;
-            if (BuildComposite == false)
-                return result;
-
-            // the composite of both: the terrain triangles that both runs cut get one part (SlopeComposite.Partner)
-            checkCancel();
-            // (a toe crossing's two catch points: on one toe segment, within 1e-4 of the toes' size, each the other's nearest)
-            var toeBox = AxisAlignedBox2d.Empty;
-            foreach (var t in Toes) foreach (var p in t.Points) toeBox.Contain(p.xy);
-            var comp = new SlopeComposite(c.lastOverlay, Pieces.Count, c.UsedMinFeatureSize, CancelF) {
-                CopyTerrain = CompositeKind == CompositeKinds.Full,
-                Partner = new SlopeComposite(f.lastOverlay, Pieces.Count, f.UsedMinFeatureSize, CancelF) { GroupOffset = nc },
-                SegmentOfGroup = Pieces.Select(p => ((long)p.Toe << 20) + p.Segment).ToArray(),
-                PartnerSnapRadius = 1e-4 * toeBox.DiagonalLength,
-                JoinHeight = 4 * (c.UsedToeLowering + f.UsedToeLowering)
-            };
-            // (a slope triangle of the mixed composite against its run's piece, fill mirrored)
-            Action<int, Vector3d, Vector3d, Vector3d, bool[]> check_mixed = (g, a, b, cc, ok) => {
-                bool fillPiece = g >= nc;
-                if (fillPiece) { a.z = -a.z; b.z = -b.z; cc.z = -cc.z; }
-                check_piece(fillPiece ? f.lastPieces[g - nc] : c.lastPieces[g], a, b, cc, out ok[0], out ok[1]);
-            };
-            comp.JoinCheck = (g, a, b, cc) => { var ok = new bool[2]; check_mixed(g, a, b, cc, ok); return ok[0]; };
-            if (comp.Build() == false)
-                return mixed_failed(Statuses.CompositeFailed, "composite: " + comp.Problem);
-            // the clipped slope triangles of both get the exact check (O1), each with its run's piece (fill mirrored)
-            var bad = new List<int>();
-            foreach (int tid in comp.Region.TriangleIndices()) {
-                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, cc = Vector3d.Zero;
-                comp.Region.GetTriVertices(tid, ref a, ref b, ref cc);
-                var ok = new bool[2];
-                check_mixed(comp.Region.GetTriangleGroup(tid), a, b, cc, ok);
-                if (ok[0] == false || ok[1] == false) bad.Add(tid);
-            }
-            // (final: each run raised its margin and lowering for its own region; the mixed one does not build again)
-            if (bad.Count > 0) {
-                ProblemTriangles = bad;
-                return mixed_failed(Statuses.SlopeViolation, FormattableString.Invariant($"{bad.Count} triangles of the mixed composite's slope region failed the exact check"));
-            }
-            // the snap certificate of the mixed composite (TERRAIN.md 5.5): the larger of the two runs' budgets, which each
-            // reserved Tolerance / 4 for it
-            {
-                double budget = MathUtil.MaxExact(c.SnapBudget, f.SnapBudget);
-                double dev = comp.SnapDeviation();
-                // (and the heights joined at the toe crossings)
-                if (comp.MaxJoin > 0) dev = ExactInterval.Up(dev + comp.MaxJoin);
-                CatchMove = CatchLineMove(comp);
-                SnapBudget = budget; SnapCertificate = dev; SnapTriangles = comp.SnapTriangles; SnapTriangleBounds = comp.SnapTriangleBounds; SnapStep = comp.SnapStep; SnapMoves = comp.SnapMoves;
-                if (!(ExactInterval.Up(budget + dev) <= Tolerance))
-                    return mixed_failed(Statuses.SlopeViolation, cert_message(comp, dev, budget));
-            }
-            CatchLines = comp.PlacedCatchLines().Concat(comp.Partner.PlacedCatchLines()).ToList();
-            SlopeRegion = comp.Region;
-            Composite = CompositeKind == CompositeKinds.Full ? comp.Composite : null;
-            Replacement = CompositeKind == CompositeKinds.Replacement ? comp.Composite : null;
-            ReplacedTerrainTriangles = comp.Replaced.ToList();
-            CompositeTerrainVertices = comp.TerrainVertexOf;
-            TerrainCompositeVertices = comp.CompositeVertexOf;
-            return result;
-        }
-
-        Statuses compute()
-        {
-            if (Ramps != null && Ramps.Count > 0 && Direction != Directions.Cut)
-                return fail(Statuses.NotImplemented, "ramps are cut only in R1 (TERRAIN_RAMPS.md): Direction must be Cut");
-            if (Direction == Directions.Auto)
-                return compute_auto();
-            bool fill = Direction == Directions.Fill;
-            if (Toes == null || Toes.Count == 0)
-                return fail(Statuses.InvalidInput, "no toes");
-            if (!(Tolerance > 0) || double.IsInfinity(Tolerance))
-                return fail(Statuses.InvalidInput, "Tolerance must be positive and finite (no default)");
-            if (!(SlopeMargin > 0) || !(SlopeMargin <= 0.01))
-                return fail(Statuses.InvalidInput, "SlopeMargin must be in (0, 0.01]");
-            if (MaxFanDirections < 16 || MaxFanDirections > 4096)
-                return fail(Statuses.InvalidInput, "MaxFanDirections must be in [16, 4096]");
-            if (!(TerrainVerticalUncertainty >= 0) || double.IsInfinity(TerrainVerticalUncertainty))
-                return fail(Statuses.InvalidInput, "TerrainVerticalUncertainty must be >= 0 and finite");
-            if (double.IsNaN(RequiredCatchLineAccuracy) == false && !(RequiredCatchLineAccuracy > 0 && RequiredCatchLineAccuracy < double.PositiveInfinity))
-                return fail(Statuses.InvalidInput, "RequiredCatchLineAccuracy must be positive and finite (or NaN: none)");
-            if (double.IsNaN(CatchLineWarningThreshold) || !(CatchLineWarningThreshold > 0))
-                return fail(Statuses.InvalidInput, "CatchLineWarningThreshold must be positive (+infinity: none)");
-            double heightLimit = HeightLimit;
-            bool localLimit = Terrain != null && double.IsNaN(HeightLimit);
-            capShiftsWithTolerance = localLimit;
-            if (Terrain != null) {
-                var swt = System.Diagnostics.Stopwatch.StartNew();
-                Statuses ts = check_terrain();
-                PhaseSeconds["terrain"] = swt.Elapsed.TotalSeconds;
-                if (ts != Statuses.Success)
-                    return ts;
-            }
-            if (Terrain != null && double.IsNaN(heightLimit)) {
-                // above the highest terrain vertex (cut) and the toe, by Tolerance: the level line of the cap, at H - λ, is
-                // then above the terrain by Tolerance - λ > 0 (λ is at most its bound, which the budget keeps below
-                // Tolerance), also after rounding, so the region cannot reach it
-                double ext = fill ? terrainZMin : terrainZMax, toeExt = fill ? double.MaxValue : double.MinValue;
-                foreach (var toe in Toes)
-                    if (toe != null && toe.Points != null)
-                        foreach (var p in toe.Points) toeExt = fill ? Math.Min(toeExt, p.z) : Math.Max(toeExt, p.z);
-                heightLimit = fill ? Math.Min(ext, toeExt) - Tolerance : Math.Max(ext, toeExt) + Tolerance;
-            }
-            if (MathUtil.IsFinite(heightLimit) == false)
-                return fail(Statuses.InvalidInput, "HeightLimit must be finite (it may be NaN only with a Terrain)");
-
-            // pieces and their points, mirrored for fill (z -> -z, exact)
-            var pieces = new List<InPiece>();
-            var toePts = new List<List<Vector3d>>();
-            for (int t = 0; t < Toes.Count; ++t) {
-                SlopeToe toe = Toes[t];
-                if (toe == null || toe.Points == null)
-                    return problem(t, -1, "toe without points");
-                int n = toe.Points.Count;
-                if (toe.Closed ? n < 3 : n < 2)
-                    return problem(t, -1, "too few toe points");
-                bool sideOk = toe.Closed ? (toe.Side == SlopeToe.Sides.Inside || toe.Side == SlopeToe.Sides.Outside)
-                                         : (toe.Side == SlopeToe.Sides.Left || toe.Side == SlopeToe.Sides.Right);
-                if (sideOk == false)
-                    return problem(t, -1, toe.Closed ? "a closed toe needs Side Inside or Outside" : "an open toe needs Side Left or Right");
-                var pts = new List<Vector3d>();
-                for (int i = 0; i < n; ++i) {
-                    Vector3d p = toe.Points[i];
-                    if (MathUtil.IsFinite(p.x) == false || MathUtil.IsFinite(p.y) == false || MathUtil.IsFinite(p.z) == false)
-                        return problem(t, i, "toe point not finite");
-                    pts.Add(fill ? new Vector3d(p.x, p.y, -p.z) : p);
-                }
-                toePts.Add(pts);
-                SlopeSpec[] start = fill ? toe.FillStart : toe.CutStart, end = fill ? toe.FillEnd : toe.CutEnd;
-                int segs = toe.SegmentCount;
-                if (start == null || start.Length != segs || (end != null && end.Length != segs))
-                    return problem(t, -1, "one slope per segment start and end is needed for the direction");
-                for (int i = 0; i < segs; ++i) {
-                    Vector3d a = pts[i], b = pts[(i + 1) % n];
-                    if (a.x == b.x && a.y == b.y)
-                        return problem(t, i, "zero-length or vertical toe segment (in XY)");
-                    if (start[i].IsValid == false)
-                        return problem(t, i, "invalid slope");
-                    if (end != null && (end[i].Kind != start[i].Kind || end[i].Value != start[i].Value))
-                        return fail(Statuses.NotImplemented, FormattableString.Invariant($"toe {t} segment {i}: a slope that changes along a segment is not in phase 1a"));
-                    pieces.Add(new InPiece() { Toe = t, Segment = i, A = a, B = b, Spec = start[i], S = start[i].S });
-                }
-            }
-            if (Ramps != null && Ramps.Count > 0) {
-                // (the ramps' pieces; with a terrain's local limit the slope is built above the roads' tops too)
-                Statuses rs = prepare_ramps(pieces, toePts);
-                if (rs != Statuses.Success)
-                    return rs;
-                if (localLimit)
-                    heightLimit = Math.Max(heightLimit, pieces.Max(p => Math.Max(p.A.z, p.B.z)) + Tolerance);
-                else if (!(pieces.All(p => p.Kind == 0 || (p.A.z < heightLimit && p.B.z < heightLimit))))
-                    return ramp_problem(Statuses.InvalidInput, pieces.First(p => p.Kind != 0 && !(p.A.z < heightLimit && p.B.z < heightLimit)).Ramp, -1,
-                                        "HeightLimit must be above the ramp");
-            }
-            double H = fill ? -heightLimit : heightLimit;
-            foreach (var pc in pieces)
-                if (!(pc.A.z < H && pc.B.z < H))
-                    return problem(pc.Toe, pc.Segment, fill ? "HeightLimit must be below the toe" : "HeightLimit must be above the toe");
-
-            string why;
-            Index2i where;
-            if (ToeGeometry.Validate(toePts, Toes.Select(x => x.Closed).ToList(), out why, out where) == false)
-                return problem(where.a, where.b, why);
-
-            if (localLimit == false)
-                return attempts(pieces, toePts, H, fill);
-            // A local height limit (TERRAIN_1C_PLAN.md): the slope is built up to the highest terrain near the toe and
-            // raised while the region reaches it, at most to the global limit. A region that does not reach the cap
-            // is the region of any higher cap (it is bounded by the catch line and the toe), so the result is that of
-            // the global limit up to Tolerance (not bit for bit: facets, margins and λ depend on the cap through D_max),
-            // with a smaller slope surface.
-            double zMin = pieces.Min(p => Math.Min(p.A.z, p.B.z)), sMin = pieces.Min(p => p.S);
-            var toeBox = AxisAlignedBox2d.Empty;
-            foreach (var pts in toePts) foreach (var p in pts) toeBox.Contain(p.xy);
-            ramp_box(ref toeBox);
-            // (with the estimate, one pass over the terrain gives both: the class of reach 0 is the box itself; the reach
-            // from the specified toe, not from the ramps' built heights as the budget's D0 (#861): an estimate, the raise
-            // below decides)
-            Func<double, double> upTo = CapEstimateRounds > 0 ? terrain_max_by_reach(toeBox, (H - zMin) / sMin, fill) : null;
-            double hLocal = (upTo != null ? upTo(0) : local_terrain_max(toeBox, 0, fill)) + Tolerance;
-            double toeMax = pieces.Max(p => Math.Max(p.A.z, p.B.z)) + Tolerance;
-            hLocal = Math.Max(hLocal, toeMax);
-            // the start, without a build: a slope of the specified ratio reaches a height h within (h - zMin) / sMin of the
-            // toe, so where all terrain within that reach is below h - Tolerance (a fixed point of this iteration) such a
-            // slope cannot reach a cap at h. The built surface is a little flatter (the margin δ, the facets, the rise of
-            // sloped toe segments: its gradient bound Slb is below S), so this is an estimate that usually saves the
-            // raise, not a guarantee; the raise below decides
-            if (upTo != null) {
-                for (int k = 0; k < CapEstimateRounds && hLocal < H; ++k) {
-                    double next = upTo((hLocal - zMin) / sMin) + Tolerance;
-                    if (!(next > hLocal)) break;
-                    hLocal = next;
-                }
-            }
-            while (true) {
-                if (!(hLocal < H)) hLocal = H;
-                capMayGrow = hLocal < H;
-                CapRounds++;
-                Statuses st;
-                try { st = attempts(pieces, toePts, hLocal, fill); } finally { capMayGrow = false; }
-                if (st != Statuses.NoDaylight || reachedCap == false || hLocal >= H)
-                    return st;
-                // twice the reach of this cap, and at least twice the height range
-                double reach = 2 * (hLocal - zMin) / sMin;
-                double next = local_terrain_max(toeBox, reach, fill) + Tolerance;
-                hLocal = Math.Max(next, hLocal + (hLocal - zMin));
-            }
-        }
-
-        // in one pass over the terrain triangles: a function of reach (up to maxReach) that is at least the highest
-        // terrain point (fill: the lowest, mirrored) within that reach of the box. A triangle counts with its highest
-        // corner at the distance of its XY bounding box (a triangle that meets the expanded box has its bounding box
-        // meet it), its distance class rounded up: never below. (Vertices alone are not a bound: a triangle that
-        // reaches into the box from outside is higher inside it than any vertex there.)
-        Func<double, double> terrain_max_by_reach(AxisAlignedBox2d box, double maxReach, bool fill)
-        {
-            const int bins = 4096;
-            var top = new double[bins + 1];
-            for (int i = 0; i <= bins; ++i) top[i] = double.MinValue;
-            double w = maxReach / bins;
-            if (!(w > 0) || MathUtil.IsFinite(w) == false) return (r) => double.MaxValue;
-            foreach (int t in Terrain.TriangleIndices()) {
-                Index3i tv = Terrain.GetTriangle(t);
-                Vector3d a = Terrain.GetVertex(tv.a), b = Terrain.GetVertex(tv.b), c = Terrain.GetVertex(tv.c);
-                double minX = Math.Min(a.x, Math.Min(b.x, c.x)), maxX = Math.Max(a.x, Math.Max(b.x, c.x));
-                double minY = Math.Min(a.y, Math.Min(b.y, c.y)), maxY = Math.Max(a.y, Math.Max(b.y, c.y));
-                double d = Math.Max(Math.Max(box.Min.x - maxX, minX - box.Max.x), Math.Max(box.Min.y - maxY, minY - box.Max.y));
-                int i = BinOf(d, w, bins);
-                double z = fill ? -Math.Min(a.z, Math.Min(b.z, c.z)) : Math.Max(a.z, Math.Max(b.z, c.z));
-                top[i] = Math.Max(top[i], z);
-            }
-            for (int i = 1; i <= bins; ++i) top[i] = Math.Max(top[i], top[i - 1]);
-            return (r) => r >= maxReach ? top[bins] : top[BinOf(r, w, bins)];
-        }
-
-        /// <summary> the bin of a distance d >= 0 in bins of width w, 0..bins: 0 for d &lt;= 0 and for NaN, on every runtime </summary>
-        internal static int BinOf(double d, double w, int bins)
-        {
-            return !(d > 0) ? 0 : (int)Math.Min(bins, Math.Ceiling(d / w));
-        }
-
-        bool undercutThroughDesign;
-
-        // TERRAIN.md 5.5: each catch-line segment's horizontal uncertainty, (Tolerance + TerrainVerticalUncertainty) over the
-        // gradient of S - T on its face plus the move of the composite's snapping (MinFeatureSize); a local linearized
-        // estimate, for the warning threshold. RequiredCatchLineAccuracy is checked against the proven bound plus that move.
-        // Fills the reports; 0: fine, 1: RequiredCatchLineAccuracy needs a smaller Tolerance (next), 2: not reachable (the
-        // vertical uncertainty or a tangential contact alone exceeds it)
-        int catch_line_accuracy(out double next)
-        {
-            next = Tolerance;
-            bool required = double.IsNaN(RequiredCatchLineAccuracy) == false;
-            int verdict = 0;
-            double eps = Tolerance + Math.Max(0, TerrainVerticalUncertainty);
-            for (int li = 0; li < CatchLines.Count; ++li) {
-                CatchLine l = CatchLines[li];
-                l.Uncertainty.Clear(); l.ProvenUncertainty.Clear();
-                for (int i = 0; i < l.Gradient.Count; ++i) {
-                    double g = l.Gradient[i];
-                    double u = g > 0 ? eps / g + UsedMinFeatureSize : double.PositiveInfinity;
-                    l.Uncertainty.Add(u);
-                    if (u > CatchLineWarningThreshold) IllConditionedCatchLine.Add(new Index2i(li, i));
-                    if (l.Tangential[i]) TangentialContact.Add(new Index2i(li, i));
-                    // (the proven bound plus the snap's move, rounded up)
-                    // (the composite's largest move of a catch point, measured: its own snap and merge, which can add up to almost
-                    // 2 MinFeatureSize, the nudge, and in a mixed run the partner snap; 0 without a composite, which moves none)
-                    double move = CatchMove;
-                    // (rounded up; 0 stays 0, which scales with 2^k)
-                    double pu = i < l.ProvenBand.Count ? (l.ProvenBand[i] + move == 0 ? 0 : ExactInterval.Up(l.ProvenBand[i] + move)) : double.PositiveInfinity;
-                    l.ProvenUncertainty.Add(pu);
-                    if (required && !(pu <= RequiredCatchLineAccuracy)) {
-                        // the Tolerance that meets it here (with 10 % to spare), if any: the band, and so the bound, shrinks with
-                        // Tolerance + TerrainVerticalUncertainty (the estimate's 1 / gradient)
-                        double room = RequiredCatchLineAccuracy - UsedMinFeatureSize;
-                        double t = (g > 0 && room > 0 && pu > UsedMinFeatureSize) ? 0.9 * (room * eps / (pu - UsedMinFeatureSize) - Math.Max(0, TerrainVerticalUncertainty)) : 0;
-                        if (!(t > 0)) verdict = 2;
-                        else { next = Math.Min(next, t); if (verdict == 0) verdict = 1; }
-                    }
-                }
-            }
-            // (the band without a segment nearby: a possible contact the bound does not cover; a smaller Tolerance narrows it)
-            if (required && CatchLineBandWithoutLine.Count > 0) {
-                next = Math.Min(next, 0.5 * Tolerance);
-                if (verdict == 0) verdict = 1;
-            }
-            return verdict;
-        }
-
-        internal static StatusKinds kind_of(Statuses st, bool undercutThroughDesign)
-        {
-            switch (st) {
-                case Statuses.Success: case Statuses.NoDaylight: return StatusKinds.None;
-                case Statuses.InvalidInput: case Statuses.NotHeightField: return StatusKinds.InvalidInput;
-                case Statuses.NotImplemented: return StatusKinds.UnsupportedByMethod;
-                case Statuses.ToeSteeperThanSlope: case Statuses.RampNotOnWall: return StatusKinds.GeometricallyInfeasible;
-                case Statuses.ToeUndercut: case Statuses.ToeOvertopped:
-                    return undercutThroughDesign ? StatusKinds.UnsupportedByMethod : StatusKinds.GeometricallyInfeasible;
-                case Statuses.SlopeViolation: case Statuses.CatchLineAccuracyNotReached: return StatusKinds.NotCertified;
-                case Statuses.Cancelled: return StatusKinds.Cancelled;
-                default: return StatusKinds.Internal;
-            }
-        }
-
-        // The cone of piece c.Cause passes below toe segment c.Piece at c.At; its value there comes from the point p of
-        // the cause's segment nearest to At, along the straight path p -> At. Through the design area: the path leaves p
-        // or reaches At from the design side of its segment, or crosses a toe segment on the way (the method's cones pass
-        // through the design area; a surface restricted to the slope side need not undercut). Otherwise the path runs on
-        // the slope side, where every surface within the slope would undercut: infeasible.
-        bool through_design_area(List<InPiece> pieces, SlopeMap.UndercutCause c)
-        {
-            InPiece po = pieces[c.Cause], pk = pieces[c.Piece];
-            // (a ramp's road below a toe: the road is designed below the toe, which no surface within the slope fixes)
-            if (po.Kind != 0) return false;
-            Vector2d q = c.At;
-            Vector2d a = po.A.xy, b = po.B.xy, d = b - a;
-            double t = MathUtil.Clamp((q - a).Dot(d) / d.LengthSquared, 0, 1);
-            Vector2d p = a + t * d;
-            if (p.Distance(q) == 0) return false;
-            // the slope side of a piece: left of its direction or right
-            Func<InPiece, bool> slopeLeft = (pc) => {
-                SlopeToe toe = Toes[pc.Toe];
-                if (toe.Closed == false) return toe.Side == SlopeToe.Sides.Left;
-                // (the orientation of the simple polygon, exact: Orient2d at its lowest vertex, lexicographically)
-                var pts = toe.Points;
-                int m = 0;
-                for (int i = 1; i < pts.Count; ++i)
-                    if (pts[i].x < pts[m].x || (pts[i].x == pts[m].x && pts[i].y < pts[m].y)) m = i;
-                int ccw = ExactPredicates.Orient2d(pts[(m + pts.Count - 1) % pts.Count].xy, pts[m].xy, pts[(m + 1) % pts.Count].xy);
-                return (toe.Side == SlopeToe.Sides.Inside) == (ccw > 0);
-            };
-            // (exact: the side of the path's other end against the line of the segment it starts from; p is the rounded
-            // nearest point, the decisions are exact on these doubles)
-            Func<InPiece, Vector2d, bool> intoDesign = (pc, other) => {
-                int side = ExactPredicates.Orient2d(pc.A.xy, pc.B.xy, other);
-                return slopeLeft(pc) ? side < 0 : side > 0;
-            };
-            if (intoDesign(po, q) || intoDesign(pk, p)) return true;
-            // at an end of the cause's segment (a toe vertex) the slope side is a wedge: the path must stay on the slope
-            // side of the other segment there too (conservative: either one says design, it is the method's limit)
-            if (t == 0 || t == 1) {
-                Vector2d corner = t == 0 ? po.A.xy : po.B.xy;
-                foreach (InPiece pc in pieces)
-                    // (not the undercut segment itself: q lies on it, and its side is the test of p above)
-                    if (pc != po && pc != pk && pc.Toe == po.Toe && (pc.A.xy == corner || pc.B.xy == corner) && intoDesign(pc, q)) return true;
-            }
-            // a crossing or a touch of another toe segment on the way (a touch counts as through: conservative)
-            foreach (InPiece pc in pieces) {
-                if (pc == po || pc == pk) continue;
-                Vector2d u = pc.A.xy, w = pc.B.xy;
-                if (u == p || w == p || u == q || w == q) continue;     // (a segment that only meets the path at its ends)
-                int o1 = ExactPredicates.Orient2d(p, q, u), o2 = ExactPredicates.Orient2d(p, q, w);
-                int o3 = ExactPredicates.Orient2d(u, w, p), o4 = ExactPredicates.Orient2d(u, w, q);
-                if (o1 * o2 <= 0 && o3 * o4 <= 0 && (o1 != 0 || o2 != 0 || o3 != 0 || o4 != 0)) return true;
-                if (o1 == 0 && o2 == 0 && o3 == 0 && o4 == 0 && overlap_collinear(p, q, u, w)) return true;
-            }
-            // (open toes: a straight path on the slope side can leave the strip between the lateral limits, where nothing
-            // is specified; it still counts as infeasible here, as the method treats the slope side as unbounded)
-            return false;
-        }
-
-        // collinear segments pq and uw overlap (exact on the doubles: along the dominant axis)
-        static bool overlap_collinear(Vector2d p, Vector2d q, Vector2d u, Vector2d w)
-        {
-            bool xs = Math.Abs(q.x - p.x) >= Math.Abs(q.y - p.y);
-            double a0 = xs ? Math.Min(p.x, q.x) : Math.Min(p.y, q.y), a1 = xs ? Math.Max(p.x, q.x) : Math.Max(p.y, q.y);
-            double b0 = xs ? Math.Min(u.x, w.x) : Math.Min(u.y, w.y), b1 = xs ? Math.Max(u.x, w.x) : Math.Max(u.y, w.y);
-            return a0 <= b1 && b0 <= a1;
-        }
-
-        // the highest terrain vertex (fill: the lowest, mirrored) within 'reach' of the box
-        double local_terrain_max(AxisAlignedBox2d box, double reach, bool fill)
-        {
-            box.Expand(reach);
-            double m = double.MinValue;
-            foreach (Vector3d v in Terrain.Vertices())
-                if (box.Contains(v.xy)) m = Math.Max(m, fill ? -v.z : v.z);
-            return m;
-        }
-
-        bool reachedCap, capMayGrow;
-
-        // how far the realizations of this run go (#1539): 0 the plain ones, then strict ones (SlopeMap strict: slivers that the
-        // rounding turned over or laid over a neighbour are dropped and stitched), then zip ones (zip_strips) after a
-        // NonManifoldRealization; 1 and 2 start there, for the reruns of attempts()
-        int realizationMode;
-        // set by a realization with strict (not zip) rounding that left a crack
-        bool crackAfterStrict;
-
-        static bool turned_over(DMesh3 mesh, int t)
-        {
-            if (mesh.IsTriangle(t) == false) return false;
-            Index3i tv = mesh.GetTriangle(t);
-            return ExactPredicates.Orient2d(mesh.GetVertex(tv.a).xy, mesh.GetVertex(tv.b).xy, mesh.GetVertex(tv.c).xy) <= 0;
-        }
-
-        // (#1539: where the plain attempts end in SlopeViolation with a triangle that the rounding turned over, left in the realization
-        // (it fails every margin), the attempts run again from the strict realization on; where a strict realization left a crack,
-        // from the zip one on. Only after such a failure: a design that passes, also after raising the margin, gives the result it
-        // always gave. The counters of the run (Attempts, Realizations, PredicateCalls, ...) add up over the reruns: they count
-        // the work done; the problem lists (ProblemTriangles, AttemptProblemAltitudes) hold the last run's; a refused rerun leaves the plain run's diagnostics)
-        Statuses attempts(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
-        {
-            flipScale = 1; UsedFlipScale = 1; lastRefusedBound = 0;
-            useToeBand = ForceToeBand; regionViolation = false; UsedToeBand = 0;
-            try {
-                Statuses st = attempts_modes(pieces, toePts, H, fill);
-                st = rerun_with_toe_band(st, pieces, toePts, H, fill);
-                // (#1539, angle 301: a needle whose flip changes the surface by more than the reserved flip share, 2 sMax (r + e_xy),
-                // cannot be removed, and its plane fails every margin. Only after a final SlopeViolation whose last build refused such
-                // a flip, the attempts run again with the flip share scaled by F (FlipScaleFor: the power of two above 2 times the
-                // largest refused bound over the share, at least 2^10, at most 2^20 = MaxFlipScaleLog2), the budgets counting the
-                // scaled share (FlipExtra: mergeShare, fan directions, the lowering the flips need, the room of the band merges).
-                // At most MaxFlipReruns reruns (the second only if a flip is still refused, with a larger F). Where the scaled
-                // budgets no longer fit Tolerance (build: InvalidInput) or no flip is refused any more, the original SlopeViolation
-                // and its diagnostics stay. Every other design: unchanged)
-                if (st != Statuses.SlopeViolation || lastRefusedBound <= 0 || DisableFlipRerun) return st;
-                var kept = new Diagnostics(this);
-                for (int rerun = 0; rerun < MaxFlipReruns; ++rerun) {
-                    double next = FlipScaleFor(FlipRatioTestFactor * lastRefusedBound / lastBaseFlipShare, flipScale);
-                    if (rerun > 0 && !(next > flipScale)) break;
-                    flipScale = next;
-                    UsedFlipScale = flipScale;
-                    // (B, the largest refused bound, and the share are of the last realization and the last build; if that build
-                    // refused before it realized, they come from different builds, which the factor 2 of FlipScaleFor covers)
-                    lastRefusedBound = 0;
-                    Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
-                    Statuses again = attempts_modes(pieces, toePts, H, fill);
-                    if (again != Statuses.SlopeViolation && again != Statuses.Failed && again != Statuses.InvalidInput) return again;
-                    if (again != Statuses.SlopeViolation || lastRefusedBound <= 0 || flipScale >= MaxFlipScale) break;
-                }
-                kept.Restore(this);
-                return fail(Statuses.SlopeViolation, kept.Message);
-            } finally { flipScale = 1; }
-        }
-
-        // (#3818: where the terrain is within the lowering λ of the cut or the fill surface, the cut and the fill region
-        // are narrower than the rounding, and with Direction Auto they overlap (S_fill > S_cut by 2λ along the toe): the exact
-        // check refuses the slivers, or the composite cannot be built (Direction Auto: mixed_failed). Only after a refusal the attempts run again with
-        // the terrain within ToeBand of the slope counted as no work. Every design that passed before: unchanged)
-        Statuses rerun_with_toe_band(Statuses st, List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
-        {
-            if (useToeBand || toe_band_may_help(st) == false) return st;
-            var kept = new Diagnostics(this);
-            var results = keep_results();
-            double refused = lastRefusedBound;
-            useToeBand = true;
-            FanTolerance = 0;
-            Message = ""; ProblemTriangles = new List<int>(); AttemptProblemAltitudes = new List<List<double>>();
-            Statuses again = attempts_modes(pieces, toePts, H, fill);
-            if (again == Statuses.Success || again == Statuses.NoDaylight) return again;
-            // (the failure, its results and its diagnostics are those of the run without the band)
-            useToeBand = false;
-            UsedToeBand = 0;
-            lastRefusedBound = refused;
-            results();
-            kept.Restore(this);
-            return fail(st, kept.Message);
-        }
-
-        bool toe_band_may_help(Statuses st)
-        {
-            if (Terrain == null || BuildComposite == false || DisableToeBand) return false;
-            return st == Statuses.SlopeViolation && regionViolation;
-        }
-
-        // the results a failed run leaves (CompositeFailed keeps the slope surface and the catch lines); call to put them back
-        Action keep_results()
-        {
-            var surface = SlopeSurface; var lines = CatchLines; var band = CatchLineBandWithoutLine; var overlay = lastOverlay;
-            var inPieces = lastPieces; var pcs = Pieces; double v = Volume, pa = PlanArea, sa = SlopeArea;
-            var region = SlopeRegion; var composite = Composite; var replacement = Replacement; var replaced = ReplacedTerrainTriangles;
-            var tv = CompositeTerrainVertices; var cv = TerrainCompositeVertices;
-            double vc = CutVolume, vf = FillVolume, ac = CutArea, af = FillArea, slack = CatchLineBandSlack;
-            var ill = IllConditionedCatchLine; var tangential = TangentialContact; var toeProblems = ToeProblems; var left = TerrainLeftAtToe;
-            return () => {
-                CutVolume = vc; FillVolume = vf; CutArea = ac; FillArea = af; CatchLineBandSlack = slack;
-                IllConditionedCatchLine = ill; TangentialContact = tangential; ToeProblems = toeProblems; TerrainLeftAtToe = left;
-                SlopeSurface = surface; CatchLines = lines; CatchLineBandWithoutLine = band; lastOverlay = overlay;
-                lastPieces = inPieces; Pieces = pcs; Volume = v; PlanArea = pa; SlopeArea = sa;
-                SlopeRegion = region; Composite = composite; Replacement = replacement; ReplacedTerrainTriangles = replaced;
-                CompositeTerrainVertices = tv; TerrainCompositeVertices = cv;
-            };
-        }
-
-        // the diagnostics of a run that a rerun of attempts() overwrites, copied (the lists are rebuilt per run, never shared)
-        sealed class Diagnostics
-        {
-            readonly string message; readonly List<int> problems; readonly List<List<double>> altitudes;
-            readonly double mergeLambdaRequired, maxMergeDistance, usedMergeRadius, usedBandMergeRadius;
-            readonly double maxSlopeRatio, slopeMargin, toeLowering, minFeature, facetAngle, fanTolerance, rampShare;
-            readonly int merged, flips, bandMerges;
-            public string Message { get { return message; } }
-            public Diagnostics(TerrainSlopeDesign d)
-            {
-                message = d.Message;
-                problems = new List<int>(d.ProblemTriangles);
-                altitudes = d.AttemptProblemAltitudes.Select(l => new List<double>(l)).ToList();
-                mergeLambdaRequired = d.MergeLambdaRequired; maxMergeDistance = d.MaxMergeDistance;
-                usedMergeRadius = d.UsedMergeRadius; usedBandMergeRadius = d.UsedBandMergeRadius;
-                maxSlopeRatio = d.MaxSlopeRatio; slopeMargin = d.UsedSlopeMargin; toeLowering = d.UsedToeLowering; minFeature = d.UsedMinFeatureSize;
-                facetAngle = d.FacetAngle; fanTolerance = d.FanTolerance; rampShare = d.UsedRampShare;
-                merged = d.MergedPositions; flips = d.NeedleFlips; bandMerges = d.BandMerges;
-            }
-            public void Restore(TerrainSlopeDesign d)
-            {
-                d.ProblemTriangles = problems; d.AttemptProblemAltitudes = altitudes;
-                d.MergeLambdaRequired = mergeLambdaRequired; d.MaxMergeDistance = maxMergeDistance;
-                d.UsedMergeRadius = usedMergeRadius; d.UsedBandMergeRadius = usedBandMergeRadius;
-                d.MaxSlopeRatio = maxSlopeRatio; d.UsedSlopeMargin = slopeMargin; d.UsedToeLowering = toeLowering; d.UsedMinFeatureSize = minFeature;
-                d.FacetAngle = facetAngle; d.FanTolerance = fanTolerance; d.UsedRampShare = rampShare;
-                d.MergedPositions = merged; d.NeedleFlips = flips; d.BandMerges = bandMerges;
-            }
-        }
-
-        // the scale F of a rerun: a power of two with F >= 2 ratio (ratio: the largest refused bound over the base flip share, so the
-        // scaled share F * share covers it with room for the bound's growth in the rerun), above the last scale, within [2^10, 2^20]
-        internal static double FlipScaleFor(double ratio, double last)
-        {
-            int k = MinFlipScaleLog2;
-            while (k < MaxFlipScaleLog2 && CoreMath.Ldexp(1, k) < 2 * ratio) ++k;
-            double f = CoreMath.Ldexp(1, k);
-            while (f <= last && f < MaxFlipScale) f *= 2;
-            return f;
-        }
-        // the repair lowering of a build with a scaled flip share: the F - 1 further shares on top (0 extra: the lowering itself)
-        internal static double WithFlipExtra(double lowering, double flipExtra) { return flipExtra > 0 ? ExactInterval.Up(lowering + flipExtra) : lowering; }
-        // whether a build with a scaled flip share may merge and flip: both repairs and the F - 1 further shares fit under lambdaBound
-        internal static bool MayMerge(double repairLambda2, double flipExtra, double lambdaBound) { return WithFlipExtra(repairLambda2, flipExtra) <= lambdaBound; }
-        // the room of the band merges under lambdaBound with a scaled flip share
-        internal static double BandRoom(double lambdaBound, double flipExtra) { return flipExtra > 0 ? ExactInterval.Down(lambdaBound - flipExtra) : lambdaBound; }
 
         // the scale F of the flip share in a rerun of attempts() (1: the share of the realization), the largest bound of a flip that
         // the last build refused for exceeding the share (0: none), and the base share FlipShare of that build
         double flipScale = 1, lastRefusedBound, lastBaseFlipShare = 1;
-        // (rerun_with_toe_band: whether this run counts terrain within ToeBand of the slope as no work, and whether a
-        // triangle of the composite's region failed the exact check)
-        bool useToeBand, regionViolation;
-        // (the runs of Direction Auto, again with the band after the mixed composite failed)
-        internal bool ForceToeBand;
-        /// <summary> tests: the toe band of the last build (0: none) </summary>
-        internal double UsedToeBand;
-        /// <summary> tests: no rerun with the toe band (the behaviour before #3818) </summary>
-        internal bool DisableToeBand;
-        /// <summary> tests: the flip share FlipShare of the last build (the unit of the scale) </summary>
-        internal double BaseFlipShare { get { return lastBaseFlipShare; } }
         /// <summary> tests: the last flip share scale a rerun of attempts() tried (1: no rerun) </summary>
         internal double UsedFlipScale = 1;
         /// <summary> tests: multiplies the scale of a rerun in the budgets (not in its name), to make the budget refuse it </summary>
         internal double FlipScaleTestFactor = 1;
         /// <summary> tests: multiplies the refused bound over the share that sets the scale of a rerun (to reach the cap) </summary>
         internal double FlipRatioTestFactor = 1;
-        /// <summary> tests: no rerun with a scaled flip share (the behaviour before #1539 for angle 301) </summary>
-        internal bool DisableFlipRerun;
-        internal const int MinFlipScaleLog2 = 10, MaxFlipScaleLog2 = 20, MaxFlipReruns = 2;
         internal static readonly double MaxFlipScale = CoreMath.Ldexp(1, MaxFlipScaleLog2);
-
-        // cache key for the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (#2344):
-        // realizationMode is only read by realize_and_check, so the simplified map for a given (delta, flipScale) is identical
-        internal readonly struct MapCacheKey : IEquatable<MapCacheKey>
-        {
-            public readonly double Delta, FlipScale;
-            public MapCacheKey(double delta, double flipScale) { Delta = delta; FlipScale = flipScale; }
-            public bool Equals(MapCacheKey o) { return Delta == o.Delta && FlipScale == o.FlipScale; }
-            public override bool Equals(object obj) { return obj is MapCacheKey k && Equals(k); }
-            public override int GetHashCode() { unchecked { return Delta.GetHashCode() * 31 + FlipScale.GetHashCode(); } }
-        }
-
-        struct PieceBuildState
-        {
-            public Vector3d A, B, A1, B1;
-            public double Sb;
-            public Vector3d[] Support;
-        }
-
-        sealed class CachedBuild
-        {
-            public SlopeMap Map;
-            public ExactSlopeKernel Kernel;
-            public int Cap;
-            public long InsertSplits;
-            public double UsedRoadMargin;
-            public List<RampNominal> RampNominal;
-            public PieceBuildState[] PieceStates;
-        }
-
-        Dictionary<MapCacheKey, CachedBuild> modeMapCache;
-
-        // the plain, strict and zip realizations (see realizationMode)
-        Statuses attempts_modes(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
-        {
-            Statuses st;
-            var cache = new Dictionary<MapCacheKey, CachedBuild>();
-            modeMapCache = cache;
-            try {
-                realizationMode = 0;
-                for (; ; ) {
-                    sawTurnedOver = false; crackAfterStrict = false;
-                    st = attempts_once(pieces, toePts, H, fill);
-                    if (st != Statuses.SlopeViolation && st != Statuses.Failed) return st;
-                    if (realizationMode <= 1 && crackAfterStrict) { realizationMode = 2; AttemptProblemAltitudes = new List<List<double>>(); ProblemTriangles = new List<int>(); continue; }
-                    if (realizationMode == 0 && st == Statuses.SlopeViolation && sawTurnedOver) { realizationMode = 1; AttemptProblemAltitudes = new List<List<double>>(); ProblemTriangles = new List<int>(); continue; }
-                    return st;
-                }
-            } finally {
-                realizationMode = 0;
-                cache.Clear();
-                modeMapCache = null;
-            }
-        }
-
-        // (a triangle with Orient2d <= 0 counts: a collinear one as well as a clockwise one)
-        bool sawTurnedOver;
-
-        Statuses attempts_once(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
-        {
-            // margins (TERRAIN.md 5.4, plan "Departures" 1)
-            // the check decides (5.4): a support failure (ii) raises the toe lowering λ to what the realized output
-            // needs, measured; a slope or orientation failure raises the margin δ
-            double delta = SlopeMargin, lambdaReq = -1;
-            string certFail = null;
-            bool threw = false;
-            // (the region needles of this margin: a rebuild at the same margin, RebuildForEachLowering, keeps them)
-            var regionNeedles = new HashSet<XYEdge>();
-            for (int attempt = 0; ; ++attempt) {
-                checkCancel();
-                BuildResult br;
-                composeThrown = null;
-                bool prevThrew = threw; threw = false;
-                Statuses st = build(pieces, toePts, H, delta, lambdaReq, fill, out br, regionNeedles);
-                // (#2335: an exception of the composite's build in an attempt that has a larger margin left is a failed attempt, recorded: the margin
-                // is raised and the next attempt runs; the last attempt's failure is the result)
-                if (st == Statuses.CompositeFailed && composeThrown != null) {
-                    // (numbered over the whole run: the strict and zip reruns of attempts_modes start their margins again, but Attempts goes on)
-                    string mode = realizationMode == 1 ? " (strict realization)" : realizationMode == 2 ? " (zip realization)" : "";
-                    AttemptFailures.Add(FormattableString.Invariant($"attempt {Attempts}{mode}, margin {delta:G3}: {composeThrown}"));
-                    if (attempt < 7 && delta * 8 <= 1e-3) {
-                        threw = true;
-                        delta *= 8;
-                        regionNeedles = new HashSet<XYEdge>();
-                        lambdaReq = -1;
-                        continue;
-                    }
-                }
-                if (attempt > 0 && st == Statuses.InvalidInput && prevThrew) {
-                    // (the attempts before ended in exceptions of the composite's build, not in failed checks: that is what failed)
-                    string whyNot = FanTolerance > 0 ? FormattableString.Invariant($"a larger margin needs more than {MaxFanDirections} cone facets per turn (they fit from Tolerance {FanTolerance:R})") : "a larger margin does not fit into Tolerance";
-                    return fail(Statuses.CompositeFailed, "composite: the attempts ended in exceptions of the build; " + whyNot);
-                }
-                if (attempt > 0 && st == Statuses.InvalidInput) {
-                    // (a larger margin whose facets need more than MaxFanDirections: said so, with the Tolerance they fit from)
-                    string why = FanTolerance > 0 ? FormattableString.Invariant($"; a larger margin needs more than {MaxFanDirections} cone facets per turn (they fit from Tolerance {FanTolerance:R})")
-                                                  : "; a larger margin does not fit into Tolerance";
-                    return fail(Statuses.SlopeViolation, (certFail ?? FormattableString.Invariant($"{ProblemTriangles.Count} triangles failed the exact check")) + why);
-                }
-                if (st != Statuses.SlopeViolation) {
-                    if (st == Statuses.Success || st == Statuses.NoDaylight || st == Statuses.CompositeFailed) {
-                        SlopeSurface = br.Mesh;
-                        CatchLines = br.CatchLines;
-                        CatchLineBandWithoutLine = br.BandWithoutLine;
-                        TerrainLeftAtToe = br.LeftAtToe;
-                        lastOverlay = br.Overlay; lastPieces = pieces;
-                        SlopeRegion = br.Region;
-                        Composite = CompositeKind == CompositeKinds.Full ? br.Composite : null;
-                        Replacement = CompositeKind == CompositeKinds.Replacement ? br.Composite : null;
-                        ReplacedTerrainTriangles = br.Replaced ?? new List<int>();
-                        CompositeTerrainVertices = br.TerrainVertexOf;
-                        TerrainCompositeVertices = br.CompositeVertexOf;
-                        Pieces = pieces.Select(p => new SlopePiece() {
-                            Toe = p.Toe, Segment = p.Segment, Spec = p.Spec, Direction = fill ? Directions.Fill : Directions.Cut,
-                            Kind = p.Kind == 0 ? SlopePiece.Kinds.Slope : (p.Kind == 1 ? SlopePiece.Kinds.Road : SlopePiece.Kinds.RampWall),
-                            Ramp = p.Ramp, Bend = p.Bend,
-                            P0 = fill ? new Vector3d(p.A.x, p.A.y, -p.A.z) : p.A, P1 = fill ? new Vector3d(p.B.x, p.B.y, -p.B.z) : p.B
-                        }).ToList();
-                        // (assigned per build: a raised cap or another accuracy round builds again)
-                        Volume = PlanArea = SlopeArea = 0;
-                        if (br.Volumes != null)
-                            for (int i = 0; i < Pieces.Count; ++i) {
-                                Pieces[i].Volume = br.Volumes[i]; Pieces[i].PlanArea = br.PlanAreas[i]; Pieces[i].SlopeArea = br.SlopeAreas[i];
-                                Volume += br.Volumes[i]; PlanArea += br.PlanAreas[i]; SlopeArea += br.SlopeAreas[i];
-                            }
-                    }
-                    return st;
-                }
-                ProblemTriangles = br.Bad;
-                certFail = br.CertFail;
-                // (the altitudes on the mesh the ids are of: the realization, or the clipped region of the composite)
-                if (br.BadMesh != null)
-                    AttemptProblemAltitudes.Add(br.Bad.Select(t => SlopeMap.TriangleAltitude(br.BadMesh, t)).ToList());
-                if (br.BadMesh != null && br.Bad.Any(t => turned_over(br.BadMesh, t))) sawTurnedOver = true;
-                if (br.RebuildLambda > 0) {
-                    lambdaReq = br.RebuildLambda;
-                    continue;
-                }
-                // (the build raised λ itself, by realizing again; what is left needs a larger margin δ and a new build)
-                if (attempt >= 7 || delta * 8 > 1e-3)
-                    return fail(Statuses.SlopeViolation, br.CertFail ?? FormattableString.Invariant($"{br.Bad.Count} triangles failed the exact check"));
-                delta *= 8;
-                regionNeedles = new HashSet<XYEdge>();
-                // (the measured lowering is kept; the next build caps it at its own bound)
-                lambdaReq = Math.Max(br.Lambda, (br.MaxExcess > 0 && 4 * br.MaxExcess <= br.LambdaBound) ? Math.Max(2 * br.Lambda, 4 * br.MaxExcess) : -1);
-            }
-        }
-
-        // the collapses of a build's first realization, made again by the later ones (TERRAIN.md 5.4)
-        sealed class CollapseRecord
-        {
-            public List<Vector2d[]> Made;
-            // the short edges (their ends in XY, XYEdge) of the realized triangles whose clipped parts in the composite's region
-            // failed the exact check: the band merge takes a triangle with such an edge as failing on the later realizations
-            // at this margin (TERRAIN.md 5.5). Owned by the margin's attempts, so a rebuild at the same margin keeps them
-            public HashSet<XYEdge> RegionNeedles = new HashSet<XYEdge>();
-        }
-
-        // an edge in XY, independent of the order of its ends (-0 is +0)
-        internal struct XYEdge : IEquatable<XYEdge>
-        {
-            readonly Vector2d a, b;
-            public XYEdge(Vector2d p, Vector2d q)
-            {
-                p.x += 0.0; p.y += 0.0; q.x += 0.0; q.y += 0.0;
-                if (q.CompareTo(p) < 0) { Vector2d t = p; p = q; q = t; }
-                a = p; b = q;
-            }
-            public bool Equals(XYEdge o) { return a == o.a && b == o.b; }
-            public override bool Equals(object obj) { return obj is XYEdge k && Equals(k); }
-            public override int GetHashCode() { unchecked { return a.GetHashCode() * 31 + b.GetHashCode(); } }
-        }
-
-        sealed class BuildResult
-        {
-            public DMesh3 Mesh;
-            public List<int> Bad = new List<int>();
-            // the mesh Bad's triangle ids are of (the realization, or the composite's clipped region)
-            public DMesh3 BadMesh;
-            public int SlopeFailures;          // slope (i) or XY orientation
-            public double MaxExcess;           // largest height of a failing triangle's plane above its toe ends (ii)
-            public double Lambda, LambdaBound;
-            public double MergeLambda;
-            public int NewRegionNeedles;       // short edges of realized triangles newly taken as failing by the band merge (their region parts failed)
-            public double RebuildLambda;       // RebuildForEachLowering: build again with this lowering         // > 0: build again with at least this lowering (the realization merged)
-            public List<CatchLine> CatchLines = new List<CatchLine>();
-            public List<AxisAlignedBox2d> BandWithoutLine = new List<AxisAlignedBox2d>();
-            public List<Vector3d> LeftAtToe = new List<Vector3d>();
-            public DMesh3 Region, Composite;
-            public SlopeTerrainOverlay Overlay;
-            public List<int> Replaced;
-            public string CertFail;
-            public int[] TerrainVertexOf, CompositeVertexOf;
-            public double[] Volumes, PlanAreas, SlopeAreas;
-        }
-
-        double terrainZMin, terrainZMax;
-
-        Statuses check_terrain()
-        {
-            terrainZMin = double.MaxValue; terrainZMax = double.MinValue;
-            foreach (Vector3d v in Terrain.Vertices()) {
-                if (MathUtil.IsFinite(v.x) == false || MathUtil.IsFinite(v.y) == false || MathUtil.IsFinite(v.z) == false)
-                    return fail(Statuses.InvalidInput, "a terrain vertex is not finite");
-                terrainZMin = Math.Min(terrainZMin, v.z); terrainZMax = Math.Max(terrainZMax, v.z);
-            }
-            if (Terrain.TriangleCount == 0)
-                return fail(Statuses.InvalidInput, "the terrain has no triangles");
-            // (degenerate and overlapping triangles are found by the overlay, under the slope surface, where they matter)
-            return Statuses.Success;
-        }
-
-        Statuses problem(int toe, int segment, string message)
-        {
-            ToeProblems.Add(new Index2i(toe, segment));
-            return fail(Statuses.InvalidInput, FormattableString.Invariant($"toe {toe}") + (segment >= 0 ? FormattableString.Invariant($" at {segment}") : "") + ": " + message);
-        }
-
-        void checkCancel()
-        {
-            if (CancelF != null && CancelF())
-                throw new OperationCanceledException();
-        }
-
-        static double ulp(double x)
-        {
-            x = Math.Abs(x);
-            return ExactInterval.Up(x) - x;
-        }
-
-        // ---------------------------------------------------------------- one build
-
-        Statuses build(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, double delta, double lambdaReq, bool fill,
-                       out BuildResult br, HashSet<XYEdge> regionNeedles)
-        {
-            br = new BuildResult();
-            ToeProblems.Clear();
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            Action<string> phase = (name) => {
-                double t;
-                PhaseSeconds.TryGetValue(name, out t);
-                PhaseSeconds[name] = t + sw.Elapsed.TotalSeconds;
-                sw.Restart();
-            };
-
-            // extent and numerical resolution of the output
-            double sMin = pieces.Min(p => p.S), sMax = pieces.Max(p => p.S);
-            double zMin = pieces.Min(p => Math.Min(p.A.z, p.B.z));
-            var toeBox = AxisAlignedBox2d.Empty;
-            foreach (var pts in toePts) foreach (var p in pts) toeBox.Contain(p.xy);
-            ramp_box(ref toeBox);
-            // (the output coordinates and heights are rounded to nearest from the exact values, ExactSlopeKernel.Rounded /
-            // Height: half an ulp; one ulp is counted. Heights near the lowered toe can exceed maxZ a little: ulp(2 maxZ))
-            double D0, maxXY, exy, eeval, rampShare, reachLowered;
-            if (reach_and_resolution(pieces, toeBox, H, delta, out D0, out maxXY, out exy, out eeval, out rampShare, out reachLowered) == false)
-                return MathUtil.IsFinite(rampShare) ? fail(Statuses.Failed, "the reach of the lowered ramps does not converge")
-                                                    : fail(Statuses.InvalidInput, "the slopes are too gentle for the height: the reach is not finite");
-            double minFeature = 2 * (8 * exy + 4 * eeval / sMin) / delta;
-            double ez = 2 * sMax * exy + eeval;
-            // (the realization error of a stored height, TERRAIN.md 5.4: the slack of the catch-line bound's band, 5.5)
-            lastEz = ExactInterval.Up(ExactInterval.Up(2 * sMax * exy) + eeval);
-            if (MathUtil.IsFinite(D0) == false || MathUtil.IsFinite(maxXY + 4 * D0) == false)
-                return fail(Statuses.InvalidInput, "the slopes are too gentle for the height: the reach is not finite");
-            // the bound of the toe lowering for triangles with altitudes of at least MinFeatureSize (plan, departure 1);
-            // it is reserved in the tolerance budget, but the toe is lowered only by what the output needs (measured)
-            double lambdaBound = 2 * ez * (1 + 4 * 1.1 * D0 / minFeature);
-            double lambda = (lambdaReq >= 0) ? lambdaReq : 4 * ez;     // (the rounding of one vertex; raised by measurement)
-            if (lambda > lambdaBound) lambda = lambdaBound;
-            br.Lambda = lambda; br.LambdaBound = lambdaBound;
-            UsedSlopeMargin = delta; UsedMinFeatureSize = minFeature; UsedToeLowering = lambda;
-
-            // tolerance budget: lowering, slope margin, cone facets (TERRAIN.md 5.1)
-            // (and the vertices merged within 64 ulps by the realization: z, the lowest plane of all of them, is at most
-            // sMax times the distance below the surface at the kept position)
-            // (the triangles of a merged vertex leave their cells: below S̃ by at most 4 sMax (r + e_xy), above by at
-            // most 2 sMax (r + e_xy) plus the rounding of a vertex, which the toe lowering covers, see MergeLambda;
-            // r = 64 e_xy. Derivation, for a triangle whose vertex p moved to q with barycentric weight w at x: with
-            // y = x - w (q - p), a point of the unmoved triangle, z_tri(x) - S̃(x) = [l_f(y) - S̃(y)] + w (z_q - l_f(p))
-            // - (S̃(x) - S̃(y)), and |S̃(x) - S̃(y)| <= sMax w r; below, z_q - l_f(p) >= -3 sMax r - O(e_xy), above,
-            // z_q <= S̃(q) + O(e_xy) (TERRAIN_1B_PLAN.md, reviews))
-            double mergeRadius = MergeRadius(exy);
-            // (a rerun with the flip share scaled by F, #1539: the budget counts the F - 1 further shares: the same sum as the check below
-            // that the cone facets keep a positive share of Tolerance, so the total stays within Tolerance at every F, or the build refuses)
-            double flipExtra = FlipExtra(exy, sMax, flipScale > 1 ? flipScale * FlipScaleTestFactor : 1);
-            double mergeShare = WithFlipExtra(MergeShare(exy, sMax), flipExtra);
-            lastBaseFlipShare = FlipShare(exy, sMax);
-            // (on a terrain, Tolerance / 4 is reserved for the move of the composite's catch points, which its certificate
-            // checks (TERRAIN.md 5.4); also without a composite, so the slope surface does not depend on BuildComposite)
-            double snapShare = Terrain != null ? Tolerance / 4 : 0;
-            // (a ramp's road is built flatter than its grade and its outer edge wider than Width: the road and the wall above
-            // it lie below the specified ones by at most the ramp's share, TERRAIN_RAMPS.md, "Margins"; reach_and_resolution
-            // computed it, and D0 from the lowest built height, #861)
-            if (RampGradeTooSmall >= 0)
-                return ramp_problem(Statuses.InvalidInput, RampGradeTooSmall, -1, FormattableString.Invariant($"the grade is too small for the slope margin (below {2 * RoadMargin(delta, sMin):G3})"));
-            UsedRampShare = rampShare;
-            double withoutRamps = lambdaBound + delta * sMax * 1.1 * D0 + mergeShare + snapShare;
-            double facetShare = Tolerance - withoutRamps - rampShare;
-            if (!(facetShare > 0)) {
-                if (rampShare > 0 && Tolerance - withoutRamps > 0)
-                    return fail(Statuses.InvalidInput, FormattableString.Invariant($"the ramp is too long or too wide for Tolerance {Tolerance}: its share is {rampShare:G3} (the road's grade margin {RampShareRoad:G3}, the outer edge's widening {RampShareWidth:G3}; TERRAIN_RAMPS.md, \"Margins\"), the numerical margins without it {withoutRamps:G3}"));
-                return fail(Statuses.InvalidInput, FormattableString.Invariant($"Tolerance {Tolerance} is below the numerical margins ({withoutRamps + rampShare:G3})"));
-            }
-            // toe segments below the feature size at the largest margin (1e-3) cannot be realized
-            double minFeatureMax = 2 * (8 * exy + 4 * eeval / sMin) / 1e-3;
-            foreach (var pc in pieces)
-                if (pc.Kind == 0 && pc.A.xy.Distance(pc.B.xy) < minFeatureMax) {
-                    ToeProblems.Add(new Index2i(pc.Toe, pc.Segment));
-                    return fail(Statuses.InvalidInput, FormattableString.Invariant($"toe {pc.Toe} segment {pc.Segment} is shorter than the smallest feature that can be realized ({minFeatureMax:G3})"));
-                }
-            // a direction is at most 3/4 theta from its nearest tangent plane (the grid is theta, and a grid direction
-            // within theta / 2 of a strip direction is dropped), so the facet error is s D (1 - cos(3/4 theta))
-            int nTheta = FanDirections(facetShare, sMax * 1.1 * D0, MaxFanDirections);
-            // (the budget again, as the naming below computes it: the same expressions, so the same count)
-            if (fan_directions_at(pieces, toePts, H, delta, Tolerance) != nTheta)
-                throw new InvalidOperationException("the facet budget of the naming differs from the build's");
-            if (nTheta < 0) {
-                // (the facets need more than MaxFanDirections directions per cone: the insertion's time grows faster than
-                // linearly in their number (#808), so the design is refused, naming a Tolerance t whose facets fit at this
-                // margin. With a cap from the terrain (no HeightLimit) the cap is the terrain's height plus Tolerance, so
-                // D0 and the margins grow with t: the budget is evaluated at the cap shifted by t - Tolerance, a fixed point
-                // that the search reaches from the estimate at this build's D0. A later raise of the cap, where the region
-                // reaches it, may need more: that build names its own)
-                double margins = lambdaBound + delta * sMax * 1.1 * D0 + mergeShare + rampShare;
-                double t = (margins + sMax * 1.1 * D0 * (1 - CoreMath.Cos(0.75 * 2 * Math.PI / MaxFanDirections))) / (Terrain != null ? 0.75 : 1);
-                bool fits = false;
-                for (int i = 0; i < 400 && MathUtil.IsFinite(t); ++i) {
-                    if (fan_directions_at(pieces, toePts, capShiftsWithTolerance ? H - Tolerance + t : H, delta, t) >= 0) { fits = true; break; }
-                    // (the step 2^(i / 8 - 30), exact: a growth from about 1e-9 to 2^20)
-                    int e = i / 8 - 30;
-                    t *= 1 + (e >= 0 ? (double)(1L << e) : 1.0 / (1L << -e));
-                }
-                // (none: with a cap from the terrain the facet share over the facets' scale tends to about
-                // 0.75 sMin (1 - δ) / (1.1 sMax) - δ as t grows, which slopes far apart keep below what the bound needs)
-                FanTolerance = fits ? t : 0;
-                string head = FormattableString.Invariant($"Tolerance {Tolerance} needs more than {MaxFanDirections} cone facets per turn (the numerical margins are {margins + snapShare:G3})");
-                return fail(Statuses.InvalidInput, head + (fits ? FacetsFitFrom + t.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : NoFit));
-            }
-            if (fanCheckOnly)
-                return fail(Statuses.InvalidInput, FacetsChecked);
-            double theta = 2 * Math.PI / nTheta;
-            FacetAngle = theta;
-            // the band merge (TERRAIN.md 5.4, "Repair of the band") within the facet share's slack: the facets need
-            // s D (1 - cos(3/4 theta)) at the rounded angle, at most their share; the rest takes the band merge's part
-            // below S̃, 4 sMax (r + l + e_xy). A lower bound of the slack: 1 - cos is exact (Sterbenz, cos >= cos(3 pi / 32)
-            // > 1/2); the cosine is counted as off by up to 2^-49 (8 ulps of 1; CoreMath.Cos is correctly rounded, within
-            // 2^-54 here, the rest is margin, kept from the time of Math.Cos); each product and the difference are
-            // rounded outwards. It scales with 2^k bit for bit (scale-free factor, exact power-of-two scaling of the rest)
-            double oneMinusCos = ExactInterval.Up((1 - CoreMath.Cos(0.75 * theta)) + CoreMath.Ldexp(1, -49));
-            double facetNeed = ExactInterval.Up(ExactInterval.Up(ExactInterval.Up(sMax * 1.1) * D0) * oneMinusCos);
-            double facetSlack = ExactInterval.Down(facetShare - facetNeed);
-            {
-                double deltaTerm = ExactInterval.Up(ExactInterval.Up(ExactInterval.Up(delta * sMax) * 1.1) * D0);
-                snapBaseWithoutRamps = ExactInterval.Up(ExactInterval.Up(ExactInterval.Up(lambdaBound + deltaTerm) + mergeShare) + facetNeed);
-                snapBase = ExactInterval.Up(snapBaseWithoutRamps + rampShare);
-                snapSMax = sMax; snapExy = exy; snapMergeRadius = mergeRadius;
-            }
-            // (#3818: the depth of a region as wide as the smallest feature that can be realized, so what is deeper than the
-            // band is wide enough for the check; ulps and powers of two only, so it scales with 2^k)
-            UsedToeBand = useToeBand ? ToeBand(sMax, minFeatureMax) : 0;
-            double bandRadius = BandMergeRadius(exy, ez, sMax, minFeature, facetSlack, BandRoom(lambdaBound, flipExtra));
-            UsedMergeRadius = mergeRadius; UsedBandMergeRadius = bandRadius;
-            // (the reach does not depend on λ: the map is built once per margin δ)
-            double dMax = (H - zMin + reachLowered + lambdaBound) / (sMin * (1 - delta) * CoreMath.Cos(theta)) * 1.01;
-
-            // The toe lowering λ (TERRAIN_1C_PLAN.md, idea A). Lowering every plane by λ leaves the line of any two
-            // planes unchanged (Nz_a D_b - Nz_b D_a does not change when both D grow by λ Nz), so the map is built once
-            // from the specified toe and realized with z lowered by λ, exactly rounded; a larger λ costs a realization,
-            // not a build. The cap is lowered with the planes (else the map's lines with the cap would move), so the surface
-            // ends at H - λ, never above H. The checks at construction (slope, support of a plane at its piece's ends,
-            // undercut against Tolerance) compare plane and toe heights, so they do not depend on λ either.
-
-            ExactSlopeKernel kernel;
-            SlopeMap builtMap;
-            int cap;
-            bool useCache = EnableModeMapCache && modeMapCache != null && RebuildForEachLowering == false
-                            && AfterInsert == null && AfterSimplify == null && ReinsertAfterSimplify == false;
-            var cacheKey = new MapCacheKey(delta, flipScale);
-            CachedBuild cached = null;
-            if (useCache && modeMapCache.TryGetValue(cacheKey, out cached)) {
-                // (realizationMode == 2 is the final mode: evict on hit so no dead map lingers)
-                if (realizationMode == 2)
-                    modeMapCache.Remove(cacheKey);
-                kernel = cached.Kernel;
-                UsedKernelOrigin = kernel.Origin;
-                builtMap = cached.Map;
-                cap = cached.Cap;
-                UsedRoadMargin = cached.UsedRoadMargin;
-                rampNominal = cached.RampNominal != null ? new List<RampNominal>(cached.RampNominal) : null;
-                for (int k = 0; k < pieces.Count; ++k) {
-                    PieceBuildState ps = cached.PieceStates[k];
-                    pieces[k].A = ps.A; pieces[k].B = ps.B; pieces[k].A1 = ps.A1; pieces[k].B1 = ps.B1;
-                    pieces[k].Sb = ps.Sb; pieces[k].Support = ps.Support;
-                }
-                InsertSplits = cached.InsertSplits;
-                RayCount = Math.Max(RayCount, builtMap.RayCount);
-                UndercutCauses = new List<SlopeMap.UndercutCause>();
-                ModeMapCacheHits++;
-                sw.Restart();
-            } else {
-                var originBox = toeBox;
-                originBox.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-                Vector2d kernelOrigin = kernel_origin(toeBox, originBox, toePts);
-                UsedKernelOrigin = kernelOrigin;
-                kernel = new ExactSlopeKernel(kernelOrigin);
-                // planes of the pieces: the strips first, then the cone tangents, which know the strips at their apex
-                double rFan = 1;
-                while (rFan < dMax) rFan *= 2;
-                while (rFan > 2 * dMax) rFan *= 0.5;
-                var stripsAt = new Dictionary<Vector3d, List<StripRef>>();
-                foreach (var pc in pieces) {
-                    checkCancel();
-                    if (pc.Kind != 0) continue;
-                    // (a new build: no planes of an earlier attempt, whose kernel is gone)
-                    pc.Strip.Clear(); pc.FanA.Clear(); pc.FanB.Clear(); pc.AngA.Clear(); pc.AngB.Clear();
-                    pc.A1 = pc.A; pc.B1 = pc.B;
-                    pc.Sb = pc.S * (1 - delta);
-                    Statuses ps = make_strips(kernel, pc, stripsAt);
-                    if (ps != Statuses.Success)
-                        return ps;
-                }
-                if (rampNominal != null) rampNominal.Clear();
-                if (pieces.Any(p => p.Kind != 0)) {
-                    Statuses rs = build_ramps(kernel, pieces, delta, sMin, theta, nTheta, rFan, H, dMax, minFeatureMax);
-                    if (rs != Statuses.Success)
-                        return rs;
-                }
-                foreach (var pc in pieces) {
-                    if (pc.Kind != 0) continue;
-                    make_fans(kernel, pc, theta, nTheta, rFan, stripsAt);
-                    double r = (H - Math.Min(pc.A1.z, pc.B1.z)) / pc.Slb * 1.01 + 1e-9 * dMax;
-                    var box = new AxisAlignedBox2d(pc.A.xy, pc.A.xy);
-                    box.Contain(pc.B.xy);
-                    box.Expand(r);
-                    pc.Reach = box;
-                }
-
-                phase("planes");
-                // the domain, a planar map of convex faces
-                var box2 = toeBox;
-                box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-                var map = new SlopeMap(kernel);
-                string why;
-                Index2i where;
-                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where, Tolerance) == false) {
-                    ToeProblems.Add(where);
-                    return fail(Statuses.InvalidInput, why);
-                }
-                cap = kernel.AddHorizontalPlane(H);
-                map.LabelDomain(cap);
-                map.Compacting = CompactDuringInsert;
-                map.PartSectors = PartSectors;
-                map.NoPrefilters = NoPrefilters;
-
-                phase("domain");
-                // insert the pieces, in a random order (the expected work of an incremental envelope; the result does not
-                // depend on the order: ties go to the lower plane id, and Simplify makes the canonical partition)
-                int[] order = InsertionOrder != null ? InsertionOrder(pieces.Count) : shuffled(pieces.Count, InsertionSeed);
-                foreach (int k in order) {
-                    checkCancel();
-                    if (pieces[k].Kind == 2) continue;
-                    if (pieces[k].Kind == 1) {
-                        RampUnit u = pieces[k].Unit;
-                        map.InsertPolygonPiece(k, k + 1, u.RoadPlane, u.Walls, u.Apexes, u.Fans, u.Angles, u.Box, u.ZMin, u.Slb, u.Reach, theta, u.Apexes);
-                        if (CompactDuringInsert) map.Compact();
-                        if (AfterInsert != null) AfterInsert(map);
-                        continue;
-                    }
-                    map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                        pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta, pieces[k].Toe);
-                    if (CompactDuringInsert) map.Compact();
-                    if (AfterInsert != null) AfterInsert(map);
-                }
-
-                InsertSplits = map.SplitCalls;
-                phase("insert");
-                map.Simplify();
-                RayCount = Math.Max(RayCount, map.RayCount);
-                if (CheckCanonical && CanonicalProblem == "") CanonicalProblem = map.CanonicalProblem();
-                if (AfterSimplify != null) AfterSimplify(map);
-                if (ReinsertAfterSimplify) {
-                    // (the upper-bound probe of SLOPE_ENVELOPE_CANONICAL.md section 4: every piece again into the final map, the least
-                    // work an incremental construction can do; the labels do not change)
-                    long s0 = map.SplitCalls;
-                    var reSw = System.Diagnostics.Stopwatch.StartNew();
-                    foreach (int k in order) {
-                        if (pieces[k].Kind != 0) continue;
-                        map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                            pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta, pieces[k].Toe);
-                    }
-                    ReinsertSeconds = reSw.Elapsed.TotalSeconds; ReinsertSplits = map.SplitCalls - s0;
-                    map.Simplify();
-                }
-                phase("simplify");
-
-                // toe undercut: a face on a toe segment labelled by another piece, lower than the toe by more than Tolerance
-                List<SlopeMap.UndercutCause> causes;
-                var undercut = map.Undercuts(pieces.Select(p => new Vector3d[] { p.A1, p.B1 }).ToList(), Tolerance, out causes);
-                UndercutCauses = causes;
-                if (undercut.Count > 0) {
-                    foreach (int k in undercut) ToeProblems.Add(new Index2i(pieces[k].Toe, pieces[k].Segment));
-                    // (UnsupportedByMethod if any of them is caused through the design area)
-                    undercutThroughDesign = causes.Any(uc => through_design_area(pieces, uc));
-                    return fail(Statuses.ToeUndercut, FormattableString.Invariant($"{undercut.Count} toe segments are undercut by the cones of other parts of the toe"));
-                }
-
-                // (the kernel's work of the build itself; each realization counts its own below)
-                PredicateCalls += kernel.PredicateCalls; ExactFallbacks += kernel.ExactPredicates; ExactConstructions += kernel.ExactConstructions;
-                builtMap = map;
-            }
-
-            // (store only on retryable failures in modes 0 and 1: mode 2 is final and Success/NoDaylight never rerun)
-            bool saveCache = useCache && realizationMode < 2 && cached == null;
-            void save_cache()
-            {
-                if (!saveCache) return;
-                var states = new PieceBuildState[pieces.Count];
-                for (int k = 0; k < pieces.Count; ++k)
-                    states[k] = new PieceBuildState() {
-                        A = pieces[k].A, B = pieces[k].B, A1 = pieces[k].A1, B1 = pieces[k].B1,
-                        Sb = pieces[k].Sb, Support = pieces[k].Support
-                    };
-                modeMapCache[cacheKey] = new CachedBuild() {
-                    Map = builtMap, Kernel = kernel, Cap = cap, InsertSplits = InsertSplits, UsedRoadMargin = UsedRoadMargin,
-                    RampNominal = rampNominal != null ? new List<RampNominal>(rampNominal) : null,
-                    PieceStates = states
-                };
-            }
-
-            // realization and the exact check, raising λ by measurement without a new build
-            Attempts++;
-            var collapsesMade = new CollapseRecord() { RegionNeedles = regionNeedles };
-            for (int realization = 0; ; ++realization) {
-                br = new BuildResult() { Lambda = lambda, LambdaBound = lambdaBound };
-                UsedToeLowering = lambda;
-                Statuses st = realize_and_check(builtMap, kernel, cap, pieces, fill, lambda, lambdaBound, k => RepairLambda(ez, exy, sMax, k), WithFlipExtra(FlipShare(exy, sMax), flipExtra), minFeature, mergeRadius, bandRadius,
-                                                (l, k) => BandRepairLambda(ez, exy, sMax, l, k), br, phase, collapsesMade, flipExtra);
-                Realizations++;
-                if (st != Statuses.SlopeViolation) {
-                    if (st == Statuses.Failed || (st == Statuses.CompositeFailed && composeThrown != null))
-                        save_cache();
-                    return st;
-                }
-                double next = -1;
-                // (realized needles whose clipped parts failed: realized again, where the band merge takes them)
-                if (br.NewRegionNeedles > 0 && realization < 7)
-                    next = lambda;
-                // (a band merge's need stays under λ's bound by the band radius's caps; checked, so λ never passes it: a
-                // need above it goes back to the caller, which raises δ)
-                else if (br.MergeLambda > 0 && lambda < br.MergeLambda && (BandMerges == 0 || br.MergeLambda <= lambdaBound))
-                    next = br.MergeLambda;
-                // a support failure (ii) only: a larger lowering, measured on the output, while it fits under the bound;
-                // anything else goes back to the caller, which raises the margin δ and builds again
-                else if (realization < 7 && br.SlopeFailures == 0 && br.MaxExcess > 0 && 4 * br.MaxExcess <= lambdaBound && lambda < lambdaBound)
-                    next = Math.Min(lambdaBound, Math.Max(2 * lambda, 4 * br.MaxExcess));
-                if (next < 0) {
-                    save_cache();
-                    return st;
-                }
-                if (RebuildForEachLowering) {
-                    // (the reference of the tests: a new map built at the new lowering; the map does not depend on λ, so
-                    // the result must be the same bit for bit. Its builds count against the attempts of compute, and
-                    // each build starts its realizations from 0, so on hard inputs the two paths may stop differently.
-                    // Also, the realizations of one build replay the first one's collapses, which CollapseShortEdges
-                    // decides by 3D length; the rebuild decides them at the new λ. The two differ only where an edge's
-                    // 3D length lies within the rounding of z of MinFeatureSize, or where the order of two such
-                    // lengths flips)
-                    br.RebuildLambda = next;
-                    return st;
-                }
-                lambda = next;
-            }
-        }
 
         /// <summary> tests: build the map again for every new toe lowering instead of realizing it again </summary>
         internal bool RebuildForEachLowering;
@@ -2075,54 +609,6 @@ namespace gs
         internal bool EnableKernelOriginShift = true;
         /// <summary> tests: the internal exact XY origin used by ExactSlopeKernel on the last build ((0, 0) when unshifted) </summary>
         internal Vector2d UsedKernelOrigin;
-
-        // Internal exact XY origin for ExactSlopeKernel (docs/internal/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
-        // only when the entire domain box (and ramp corner reach, toe points, and ramp path points) lies in the Sterbenz
-        // band [0.5 o, 2 o] (or [2 o, 0.5 o] for o < 0) and passes ExactDifference; otherwise uses 0. Never shifts when
-        // LocalFrame is active so coordinates are never shifted twice.
-        Vector2d kernel_origin(AxisAlignedBox2d toeBox, AxisAlignedBox2d box2, List<List<Vector3d>> toePts)
-        {
-            if (EnableKernelOriginShift == false || LocalFrame || UsedOrigin != Vector2d.Zero)
-                return Vector2d.Zero;
-            Vector2d c = toeBox.Center;
-            double ox = axis_origin(c.x, box2.Min.x, box2.Max.x, toePts, true);
-            double oy = axis_origin(c.y, box2.Min.y, box2.Max.y, toePts, false);
-            return new Vector2d(ox, oy);
-        }
-
-        double axis_origin(double o, double lo, double hi, List<List<Vector3d>> toePts, bool isX)
-        {
-            if (o == 0 || MathUtil.IsFinite(o) == false || MathUtil.IsFinite(lo) == false || MathUtil.IsFinite(hi) == false)
-                return 0;
-            if (rampsIn != null) {
-                foreach (RampIn ri in rampsIn) {
-                    double grow = 1.1 * Math.Max(ri.R.Width * ri.MiterFactor, ri.Extend.Max());
-                    if (MathUtil.IsFinite(grow) == false) return 0;
-                    foreach (Vector2d p in ri.P) {
-                        double v = isX ? p.x : p.y;
-                        lo = Math.Min(lo, v - grow);
-                        hi = Math.Max(hi, v + grow);
-                    }
-                }
-                if (MathUtil.IsFinite(lo) == false || MathUtil.IsFinite(hi) == false)
-                    return 0;
-            }
-            if (o > 0) {
-                if (!(lo >= 0.5 * o && hi <= 2.0 * o)) return 0;
-            } else {
-                if (!(hi <= 0.5 * o && lo >= 2.0 * o)) return 0;
-            }
-            if (ExactSlopeKernel.ExactDifference(lo, o) == false || ExactSlopeKernel.ExactDifference(hi, o) == false)
-                return 0;
-            foreach (var pts in toePts)
-                foreach (var p in pts)
-                    if (ExactSlopeKernel.ExactDifference(isX ? p.x : p.y, o) == false) return 0;
-            if (rampsIn != null)
-                foreach (RampIn ri in rampsIn)
-                    foreach (Vector2d p in ri.P)
-                        if (ExactSlopeKernel.ExactDifference(isX ? p.x : p.y, o) == false) return 0;
-            return o;
-        }
         /// <summary> tests: the order in which the pieces are inserted (a permutation of 0 .. n-1), instead of the seeded shuffle </summary>
         internal Func<int, int[]> InsertionOrder;
         internal ulong InsertionSeed = 0x5EED5EEDUL;
@@ -2135,6 +621,8 @@ namespace gs
         internal bool PartSectors = true;
         /// <summary> tests: SlopeMap.NoPrefilters (the reference labels) </summary>
         internal bool NoPrefilters;
+        /// <summary> tests: every segment of a toe keeps its own planes (for designs whose needles the repairs are tested on) </summary>
+        internal bool NoStraightRuns;
         /// <summary> tests: called with each build's map after Simplify, and after each piece's insertion </summary>
         internal Action<SlopeMap> AfterSimplify, AfterInsert;
         /// <summary> tests: insert every piece again after Simplify (timed, ReinsertSeconds / ReinsertSplits), then Simplify again </summary>
@@ -2148,24 +636,6 @@ namespace gs
         internal string CanonicalProblem = "";
         /// <summary> tests: the undercut causes of the last build (one per undercut segment, the first in OrderedFaces) </summary>
         internal List<SlopeMap.UndercutCause> UndercutCauses = new List<SlopeMap.UndercutCause>();
-
-        // a permutation of 0 .. n-1 (Fisher-Yates with SplitMix64: the same on every platform)
-        internal static int[] shuffled(int n, ulong seed)
-        {
-            var p = new int[n];
-            for (int i = 0; i < n; ++i) p[i] = i;
-            ulong x = seed;
-            for (int i = n - 1; i > 0; --i) {
-                x += 0x9E3779B97F4A7C15UL;
-                ulong z = x;
-                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-                z ^= z >> 31;
-                int j = (int)(z % (ulong)(i + 1));
-                int t = p[i]; p[i] = p[j]; p[j] = t;
-            }
-            return p;
-        }
 
         // one realization at the lowering λ, its exact check, and (with a terrain) the overlay and the composite
         Statuses realize_and_check(SlopeMap map, ExactSlopeKernel kernel, int cap, List<InPiece> pieces, bool fill, double lambda,
@@ -2217,9 +687,9 @@ namespace gs
             // (the collapses decided on the build's first realization, made again on the later ones: TERRAIN.md 5.4)
             if (collapsesMade.Made == null) {
                 collapsesMade.Made = new List<Vector2d[]>();
-                SlopeMap.CollapseShortEdges(mesh, map.OutLabels, map.OnBarrier, minFeature, collapsesMade.Made);
+                SlopeMap.CollapseShortEdges(mesh, map.OutLabels, map.OnBarrier, minFeature, collapsesMade.Made, map.HeightOf(mesh, lambda, fill), map.BarriersAt, 1e-4 * Tolerance);
             } else {
-                SlopeMap.ReplayCollapses(mesh, collapsesMade.Made);
+                SlopeMap.ReplayCollapses(mesh, collapsesMade.Made, map.HeightOf(mesh, lambda, fill));
             }
             // (a kept end stands for the removed one: it is on the barriers of both, or the edge along a toe whose end went would be no toe edge)
             map.JoinBarriers(collapsesMade.Made);
@@ -2320,8 +790,10 @@ namespace gs
                 if (cs != Statuses.Success)
                     return cs;
             }
-            if (Terrain == null)
+            if (Terrain == null) {
+                br.AcrossToes = slopes_across_toes(map, mesh, pieces, null);
                 return Statuses.Success;
+            }
 
             // the overlay with the terrain (TERRAIN.md 5.5)
             checkCancel();
@@ -2332,38 +804,52 @@ namespace gs
                 int kind = SlopeTerrainOverlay.KindOther;
                 if (map.BarriersAt.TryGetValue(mesh.GetVertex(ev.a).xy, out b0) && map.BarriersAt.TryGetValue(mesh.GetVertex(ev.b).xy, out b1))
                     foreach (int bar in b0)
-                        if (b1.Contains(bar)) { kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral; break; }
+                        // (a toe on another toe's end line, joined by a merge: the edge is on both, and the toe counts)
+                        if (b1.Contains(bar)) {
+                            kind = bar < map.ToeBarrierCount ? SlopeTerrainOverlay.KindToe : SlopeTerrainOverlay.KindLateral;
+                            if (kind == SlopeTerrainOverlay.KindToe) break;
+                        }
                 kinds[e] = kind;
             }
-            var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand);
+            if (wideToeBand) UsedToeBand = MathUtil.MaxExact(UsedToeBand, 2 * UsedToeLowering);
+            var overlay = new SlopeTerrainOverlay(mesh, Terrain, fill, kinds, CancelF, UsedToeBand) { EarlierUnder = terrainUnder };
             reachedCap = false;
             bool overlayOk = overlay.Compute();
+            if (terrainUnder != null && overlay.Under == terrainUnder) TerrainReuses++;
+            terrainUnder = overlay.Under;
             reachedCap = overlay.ReachedHeightLimit;
             if (overlayOk == false)
                 return overlay.NotHeightField ? fail(Statuses.NotHeightField, overlay.Problem) : fail(Statuses.Failed, "overlay: " + overlay.Problem);
             br.CatchLines = overlay.CatchLines;
             br.Overlay = overlay;
             br.LeftAtToe = overlay.LeftNearToe(Tolerance);
-            // the gradient and the contact of each catch-line segment (its uncertainty when Compute ends)
-            for (int li = 0; li < overlay.CatchLines.Count; ++li) {
-                CatchLine l = overlay.CatchLines[li];
-                l.Gradient.Clear(); l.Tangential.Clear(); l.Uncertainty.Clear(); l.ProvenUncertainty.Clear(); l.ProvenBand.Clear();
-                foreach (int fi in overlay.CatchFaces[li]) {
-                    double g; bool coplanar;
-                    overlay.SegmentContact(fi, out g, out coplanar);
-                    l.Gradient.Add(g); l.Tangential.Add(coplanar);
+            br.AcrossToes = slopes_across_toes(map, mesh, pieces, overlay);
+            // (what only a result needs: not made for a region that fails the check below and is made again)
+            Action measure = () => {
+                Measured++;
+                // the gradient and the contact of each catch-line segment (its uncertainty when Compute ends)
+                for (int li = 0; li < overlay.CatchLines.Count; ++li) {
+                    CatchLine l = overlay.CatchLines[li];
+                    l.Gradient.Clear(); l.Tangential.Clear(); l.Uncertainty.Clear(); l.ProvenUncertainty.Clear(); l.ProvenBand.Clear();
+                    foreach (int fi in overlay.CatchFaces[li]) {
+                        double g; bool coplanar;
+                        overlay.SegmentContact(fi, out g, out coplanar);
+                        l.Gradient.Add(g); l.Tangential.Add(coplanar);
+                    }
                 }
-            }
-            // the proven bound of each segment (without the snap's move, added with the estimate's), TERRAIN.md 5.5
-            {
-                var proven = SlopeCatchLineBound.Compute(overlay, Tolerance, Math.Max(0, TerrainVerticalUncertainty), UsedToeBand > 0 ? ExactInterval.Up(lastEz + UsedToeBand) : lastEz, br.BandWithoutLine, out CatchLineBandSlack);
-                for (int li = 0; li < overlay.CatchLines.Count; ++li) overlay.CatchLines[li].ProvenBand.AddRange(proven[li]);
-            }
-            overlay.Integrate(pieces.Count, out br.Volumes, out br.PlanAreas, out br.SlopeAreas);
+                // the proven bound of each segment (without the snap's move, added with the estimate's), TERRAIN.md 5.5
+                {
+                    var proven = SlopeCatchLineBound.Compute(overlay, Tolerance, Math.Max(0, TerrainVerticalUncertainty), UsedToeBand > 0 ? ExactInterval.Up(lastEz + UsedToeBand) : lastEz, br.BandWithoutLine, out CatchLineBandSlack);
+                    for (int li = 0; li < overlay.CatchLines.Count; ++li) overlay.CatchLines[li].ProvenBand.AddRange(proven[li]);
+                }
+                overlay.Integrate(pieces.Count, out br.Volumes, out br.PlanAreas, out br.SlopeAreas);
+                phase("measure");
+            };
             phase("overlay");
             // (a local height limit that the region reaches is raised and everything built again: no composite now)
             if (reachedCap && capMayGrow)
                 return fail(Statuses.NoDaylight, "the region reaches the local height limit");
+            if (BuildComposite == false) measure();
             foreach (var kv in overlay.PhaseSeconds) {
                 double t0;
                 PhaseSeconds.TryGetValue("overlay-" + kv.Key, out t0);
@@ -2412,6 +898,8 @@ namespace gs
                 };
                 if (comp.Build() == false) {
                     composeThrown = comp.Thrown;
+                    phase("composite");
+                    measure();
                     return fail(Statuses.CompositeFailed, "composite: " + comp.Problem);
                 }
                 phase("composite");
@@ -2441,10 +929,11 @@ namespace gs
                     br.BadMesh = comp.Region;
                     return Statuses.SlopeViolation;
                 }
+                measure();
                 // the snap certificate (TERRAIN.md 5.5): the budget of the realized surface (its sum rounded up), plus the exact bound
                 // of the deviation that the catch points' moves made, within Tolerance; else a larger margin δ, whose
                 // smaller MinFeatureSize moves them less
-                double dev = comp.SnapDeviation();
+                double dev = comp.SnapDeviation(Tolerance - SnapBudget);
                 CatchMove = CatchLineMove(comp);
                 SnapCertificate = dev; SnapTriangles = comp.SnapTriangles; SnapTriangleBounds = comp.SnapTriangleBounds; SnapStep = comp.SnapStep; SnapMoves = comp.SnapMoves;
                 phase("certificate");
@@ -2493,6 +982,45 @@ namespace gs
 
         // every boundary edge of the realized surface lies on a toe or lateral limit (both ends on a barrier) or on the
         // level line of the cap (both ends on the cap's plane): no crack inside
+        // SlopesAcrossToes of one run: the triangles at a segment of an open toe, on its design side, of another toe's pieces; with a terrain
+        // those that the region has at that segment
+        List<Index2i> slopes_across_toes(SlopeMap map, DMesh3 mesh, List<InPiece> pieces, SlopeTerrainOverlay overlay)
+        {
+            var found = new HashSet<Index2i>();
+            if (Toes.Count > 1) {
+                var at = new Dictionary<Index2i, Index2i>();        // (edge, triangle) -> the pair
+                foreach (int e in mesh.EdgeIndices()) {
+                    Index2i ev = mesh.GetEdgeV(e), et = mesh.GetEdgeT(e);
+                    List<int> b0, b1;
+                    if (map.BarriersAt.TryGetValue(mesh.GetVertex(ev.a).xy, out b0) == false || map.BarriersAt.TryGetValue(mesh.GetVertex(ev.b).xy, out b1) == false) continue;
+                    foreach (int bar in b0) {
+                        // (a toe segment's barrier is its piece)
+                        if (bar >= map.ToeBarrierCount || b1.Contains(bar) == false || Toes[pieces[bar].Toe].Closed) continue;
+                        InPiece toe = pieces[bar];
+                        int design = Toes[toe.Toe].Side == SlopeToe.Sides.Left ? -1 : 1;
+                        foreach (int t in new[] { et.a, et.b }) {
+                            if (t < 0 || pieces[mesh.GetTriangleGroup(t)].Toe == toe.Toe) continue;
+                            Index3i tv = mesh.GetTriangle(t);
+                            int v = tv.a != ev.a && tv.a != ev.b ? tv.a : tv.b != ev.a && tv.b != ev.b ? tv.b : tv.c;
+                            if (ExactPredicates.Orient2d(toe.A.xy, toe.B.xy, mesh.GetVertex(v).xy) == design)
+                                at[new Index2i(e, t)] = new Index2i(pieces[mesh.GetTriangleGroup(t)].Toe, toe.Toe);
+                        }
+                    }
+                }
+                if (overlay == null) found.UnionWith(at.Values);
+                else if (at.Count > 0)
+                    foreach (SlopeTerrainOverlay.Face f in overlay.Faces) {
+                        if (f.Region == false) continue;
+                        foreach (SlopeTerrainOverlay.OEdge oe in f.Edges) {
+                            Index2i pair;
+                            if (SlopeTerrainOverlay.ekind(oe.Key) == 0 && at.TryGetValue(new Index2i(SlopeTerrainOverlay.eedge(oe.Key), f.TA), out pair)
+                                && (overlay.Sign[oe.P] < 0 || overlay.Sign[oe.Q] < 0)) found.Add(pair);
+                        }
+                    }
+            }
+            return found.OrderBy(p => p.a).ThenBy(p => p.b).ToList();
+        }
+
         static bool boundary_is_toe_limit_or_cap(DMesh3 mesh, SlopeMap map, int cap)
         {
             foreach (int e in mesh.BoundaryEdgeIndices()) {
@@ -2632,93 +1160,6 @@ namespace gs
         const string NoFit = "; no Tolerance fits within MaxFanDirections (slopes far apart need more facets): raise it";
         // (the cap of the builds is the terrain's height plus Tolerance: no HeightLimit)
         bool capShiftsWithTolerance;
-
-        /// <summary>
-        /// the facets per turn of a build at the cap H (internal frame: fill mirrored), margin delta and Tolerance t, by the
-        /// budget of build (TERRAIN.md 5.1; -1: more than MaxFanDirections, or no facet share). The same expressions as build,
-        /// which checks that both agree
-        /// </summary>
-        int fan_directions_at(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, double delta, double t)
-        {
-            double sMin = pieces.Min(p => p.S), sMax = pieces.Max(p => p.S);
-            var toeBox = AxisAlignedBox2d.Empty;
-            foreach (var pts in toePts) foreach (var p in pts) toeBox.Contain(p.xy);
-            ramp_box(ref toeBox);
-            // (the ramps' share writes the build's diagnostics, RampShare* and RampGradeTooSmall: kept as the build's own)
-            double road = RampShareRoad, width = RampShareWidth, rounding = RampShareRounding, xyPart = RampShareXY;
-            int tooSmall = RampGradeTooSmall;
-            double D0, maxXY, exy, eeval, rampShare, reachLowered;
-            bool converged;
-            try {
-                converged = reach_and_resolution(pieces, toeBox, H, delta, out D0, out maxXY, out exy, out eeval, out rampShare, out reachLowered);
-            } finally {
-                RampShareRoad = road; RampShareWidth = width; RampShareRounding = rounding; RampShareXY = xyPart; RampGradeTooSmall = tooSmall;
-            }
-            if (converged == false) return -1;
-            double minFeature = 2 * (8 * exy + 4 * eeval / sMin) / delta;
-            double ez = 2 * sMax * exy + eeval;
-            if (MathUtil.IsFinite(D0) == false || MathUtil.IsFinite(maxXY + 4 * D0) == false) return -1;
-            double lambdaBound = 2 * ez * (1 + 4 * 1.1 * D0 / minFeature);
-            double flipExtra = FlipExtra(exy, sMax, flipScale > 1 ? flipScale * FlipScaleTestFactor : 1);
-            double mergeShare = WithFlipExtra(MergeShare(exy, sMax), flipExtra);
-            double snapShare = Terrain != null ? t / 4 : 0;
-            double withoutRamps = lambdaBound + delta * sMax * 1.1 * D0 + mergeShare + snapShare;
-            double facetShare = t - withoutRamps - rampShare;
-            return FanDirections(facetShare, sMax * 1.1 * D0, MaxFanDirections);
-        }
-
-        /// <summary>
-        /// the reach D0 of the cones (TERRAIN.md 5.1) and the numerical resolution of a build at the cap H and margin delta:
-        /// the reach from the lowest built height. A ramp's road and the wall above it are built up to the ramp's share
-        /// below the specified heights (TERRAIN_RAMPS.md, "Margins"), so their cones reach up to share / (sMin (1 - delta))
-        /// further than from the specified toe; before #861 only the 1.1 of the budget's terms covered that (L up to about
-        /// 0.2 D0 / delta). The share depends on e_xy, which depends on D0: a fixed point, D0 counted with a share at least
-        /// the one computed at its e_xy (e_xy changes only at a power of 2 of maxXY, so it ends after one or two rounds).
-        /// Without ramps the share is 0 and all is as before, bit for bit. reachLowered: the share D0 counts; rampShare:
-        /// the share at the final e_xy (at most reachLowered; NaN with RampGradeTooSmall). Writes the RampShare*
-        /// diagnostics (ramp_share). False if it does not settle (not seen)
-        /// </summary>
-        bool reach_and_resolution(List<InPiece> pieces, AxisAlignedBox2d toeBox, double H, double delta, out double D0,
-                                  out double maxXY, out double exy, out double eeval, out double rampShare, out double reachLowered)
-        {
-            double sMin = pieces.Min(p => p.S);
-            double zMin = pieces.Min(p => Math.Min(p.A.z, p.B.z));
-            double maxZ0 = Math.Max(Math.Abs(H), pieces.Max(p => Math.Max(Math.Abs(p.A.z), Math.Abs(p.B.z))));
-            reachLowered = 0;
-            for (int k = 0; ; ++k) {
-                D0 = (H - zMin + reachLowered) / (sMin * (1 - delta));
-                maxXY = Math.Max(Math.Max(Math.Abs(toeBox.Min.x), Math.Abs(toeBox.Max.x)), Math.Max(Math.Abs(toeBox.Min.y), Math.Abs(toeBox.Max.y))) + 2 * D0;
-                // (the lowest built height, which the heights' resolution counts too)
-                double maxZ = reachLowered > 0 ? Math.Max(maxZ0, Math.Abs(zMin - reachLowered)) : maxZ0;
-                exy = ulp(maxXY); eeval = ulp(2 * maxZ);
-                rampShare = ramp_share(delta, sMin, exy);
-                if (!(rampShare > reachLowered)) return true;     // (NaN: a grade too small, reported by the caller)
-                if (k == 8 || MathUtil.IsFinite(rampShare) == false) return false;
-                reachLowered = rampShare;
-            }
-        }
-
-        /// <summary>
-        /// the angle of a strip's slope to the plan direction, acos of the clamped ratio: the correctly rounded CoreMath.Acos
-        /// (the same bits everywhere, monotone over neighbouring doubles; the composed AcosByAtan2 was neither exact nor monotone)
-        /// </summary>
-        internal static double FanAngle(double c) => CoreMath.Acos(c) / 0.75;
-
-        internal static double SlopeAngle(double ratio) => CoreMath.Acos(Math.Max(-1, Math.Min(1, ratio)));
-
-        /// <summary>
-        /// the number of cone facets per turn for a facet share and the facets' scale sMax 1.1 D0 (TERRAIN.md 5.1): a direction is
-        /// at most 3/4 theta from its nearest tangent plane, so the facet error is s D (1 - cos(3/4 theta)); -1 if more than
-        /// max are needed (also when theta rounds to 0, where 2 pi / theta is infinite: #808)
-        /// </summary>
-        internal static int FanDirections(double facetShare, double scale, int max)
-        {
-            if (!(facetShare > 0)) return -1;
-            double c = 1 - facetShare / scale;
-            double theta = (c > CoreMath.Cos(3 * Math.PI / 32)) ? FanAngle(c) : Math.PI / 8;
-            double n = Math.Ceiling(2 * Math.PI / theta);
-            return n <= max ? (int)n : -1;
-        }
         // the last build's realization error of a stored height, 2 sMax e_xy + e_eval rounded up (TERRAIN.md 5.4)
         double lastEz;
         /// <summary> diagnostics of the last overlay: the slack of the catch-line bound's band on each side (TERRAIN.md 5.5) </summary>
@@ -2739,6 +1180,8 @@ namespace gs
         internal int SkippedTerrainCopies;
         /// <summary> diagnostics: composite builds of this Compute, rebuilds included (after a successful Build) </summary>
         internal int CompositeBuilds;
+        /// <summary> diagnostics: the toe points of the last run inside straight stretches (straight_runs) </summary>
+        internal int StraightPointCount { get { return straightPoints.Count; } }
         /// <summary> diagnostics of the last realization: the targeted merges of the band (TERRAIN.md 5.4) </summary>
         internal int BandMerges;
         /// <summary> diagnostics: per failed build (attempt), the XY altitudes of its failing triangles </summary>
@@ -2757,121 +1200,8 @@ namespace gs
             return ExactInterval.Up(limit / s);
         }
 
-
-        sealed class StripRef
-        {
-            public InPiece Piece;
-            public Vector3d P, Q, R;      // the plane's points
-            public double Angle;          // direction of its gradient
-        }
-
-        // The strip planes through both lowered end points, both sides, checked exactly: not steeper than the built
-        // slope (they pass through both end points). Also ToeSteeperThanSlope.
-        Statuses make_strips(ExactSlopeKernel kernel, InPiece pc, Dictionary<Vector3d, List<StripRef>> stripsAt)
-        {
-            Vector3d A = pc.A1, B = pc.B1;
-            double dx = B.x - A.x, dy = B.y - A.y, L = Math.Sqrt(dx * dx + dy * dy);
-            var sb = SlopeSpec.Rise(pc.Sb);
-            // toe steeper than the built slope: dz^2 >= sb^2 (dx^2 + dy^2), exactly on the lowered points
-            ExactDyadic edx = ExactDyadic.Of(B.x) - ExactDyadic.Of(A.x), edy = ExactDyadic.Of(B.y) - ExactDyadic.Of(A.y),
-                edz = ExactDyadic.Of(B.z) - ExactDyadic.Of(A.z), es = ExactDyadic.Of(pc.Sb);
-            if ((edz * edz - es * es * (edx * edx + edy * edy)).Sign >= 0) {
-                ToeProblems.Add(new Index2i(pc.Toe, pc.Segment));
-                return fail(Statuses.ToeSteeperThanSlope, FormattableString.Invariant($"toe {pc.Toe} segment {pc.Segment} is at least as steep as its slope"));
-            }
-            Vector2d u = new Vector2d(dx / L, dy / L), n = new Vector2d(-u.y, u.x);
-            double g = (B.z - A.z) / L;
-            double gn = Math.Sqrt(Math.Max(0, pc.Sb * pc.Sb - g * g));
-            foreach (double sign in new[] { 1.0, -1.0 }) {
-                double rise = gn * L;
-                for (int tries = 0; ; ++tries) {
-                    Vector3d Q = new Vector3d(B.x + sign * n.x * L, B.y + sign * n.y * L, B.z + rise);
-                    if (Slope.IsNotSteeper(A, B, Q, sb)) {
-                        pc.Strip.Add(kernel.AddPlane(A, B, Q));
-                        Vector2d G = g * u + sign * gn * n;
-                        var sr = new StripRef() { Piece = pc, P = A, Q = B, R = Q, Angle = CoreMath.Atan2(G.y, G.x) };
-                        foreach (Vector3d apex in new[] { A, B }) {
-                            List<StripRef> l;
-                            if (stripsAt.TryGetValue(apex, out l) == false) { l = new List<StripRef>(); stripsAt[apex] = l; }
-                            l.Add(sr);
-                        }
-                        break;
-                    }
-                    rise *= 1 - 1e-12 * CoreMath.Ldexp(1, tries);     // (doubling steps: any rounding of Q is covered)
-                    if (tries > 60) throw new InvalidOperationException("TerrainSlopeDesign: strip plane");
-                }
-            }
-            // lower bound of the gradient away from the piece (prefilter of the insertion): at least
-            // s (1 - g^2 / s^2) cos(2 theta) along any direction (the strip plane's component, or a cone tangent)
-            pc.Slb = pc.Sb * (1 - g * g / (pc.Sb * pc.Sb));
-            return Statuses.Success;
-        }
-
-        // The cone tangent planes: at B the directions d with d.u >= g / sb, at A those with d.u <= g / sb, on the global
-        // angle grid, through the apex and two points at the distance rFan (the same points for the same apex,
-        // direction and slope, whatever the piece). Each checked exactly: not steeper than the built slope, on or below
-        // the other end point. A direction within theta / 2 of a strip plane at the same apex is replaced by a copy of
-        // that strip plane if it passes the checks for this piece (else dropped): nearly coplanar planes through one
-        // point would cross along arbitrary lines.
-        void make_fans(ExactSlopeKernel kernel, InPiece pc, double theta, int nTheta, double rFan, Dictionary<Vector3d, List<StripRef>> stripsAt)
-        {
-            Vector3d A = pc.A1, B = pc.B1;
-            double dx = B.x - A.x, dy = B.y - A.y, L = Math.Sqrt(dx * dx + dy * dy);
-            double g = (B.z - A.z) / L;
-            double phiU = CoreMath.Atan2(dy, dx);
-            double betaB = SlopeAngle(g / pc.Sb);
-            var sb = SlopeSpec.Rise(pc.Sb);
-            fans(kernel, pc, B, A, phiU, betaB, theta, nTheta, rFan, sb, stripsAt[B], pc.FanB, pc.AngB);
-            fans(kernel, pc, A, B, phiU + Math.PI, Math.PI - betaB, theta, nTheta, rFan, sb, stripsAt[A], pc.FanA, pc.AngA);
-            pc.Slb *= CoreMath.Cos(2 * theta) * (1 - 1e-6);
-        }
-
-        static void fans(ExactSlopeKernel kernel, InPiece pc, Vector3d apex, Vector3d other, double center, double half,
-                         double theta, int nTheta, double R, SlopeSpec sb, List<StripRef> strips, List<int> planes, List<double> angles)
-        {
-            // (saturating: a NaN half angle, from coordinates near the double range, gives the same steps on every runtime, #804)
-            int m0 = MathUtil.FloorToIntSaturating(Math.Ceiling((center - half) / theta)), m1 = MathUtil.FloorToIntSaturating((center + half) / theta);
-            var used = new HashSet<StripRef>();
-            for (int m = m0; m <= m1; ++m) {
-                // (the angle of grid step m, the same double for every piece)
-                int mm = ((m % nTheta) + nTheta) % nTheta;
-                double a = mm * (2 * Math.PI / nTheta);
-                StripRef near = null;
-                foreach (var sr in strips)
-                    if (Math.Abs(wrap(sr.Angle - a)) < 0.5 * theta) near = sr;
-                if (near != null) {
-                    if (near.Piece == pc || used.Contains(near)) continue;
-                    used.Add(near);
-                    if (Slope.IsNotSteeper(near.P, near.Q, near.R, sb) && Slope.IsPlaneOnOrBelow(near.P, near.Q, near.R, other)
-                        && Slope.IsPlaneOnOrBelow(near.P, near.Q, near.R, apex)) {
-                        planes.Add(kernel.AddPlane(near.P, near.Q, near.R));
-                        angles.Add(near.Angle);
-                    }
-                    continue;
-                }
-                Vector2d d = new Vector2d(CoreMath.Cos(a), CoreMath.Sin(a));
-                double rise = pc.Sb * R;
-                Vector3d p1 = new Vector3d(apex.x - d.y * R, apex.y + d.x * R, apex.z);
-                for (int tries = 0; tries < 60; ++tries) {
-                    Vector3d p2 = new Vector3d(apex.x + d.x * R, apex.y + d.y * R, apex.z + rise);
-                    if (Slope.IsNotSteeper(apex, p1, p2, sb)) {
-                        if (Slope.IsPlaneOnOrBelow(apex, p1, p2, other)) {
-                            planes.Add(kernel.AddPlane(apex, p1, p2));
-                            angles.Add(a);
-                        }
-                        break;
-                    }
-                    rise *= 1 - 1e-12 * CoreMath.Ldexp(1, tries);     // (doubling steps: any rounding of Q is covered)
-                }
-            }
-        }
-
-        static double wrap(double a)
-        {
-            while (a > Math.PI) a -= 2 * Math.PI;
-            while (a <= -Math.PI) a += 2 * Math.PI;
-            return a;
-        }
+        List<SlopeMap.StraightPoint> straightPoints = new List<SlopeMap.StraightPoint>();
+        Dictionary<Index2i, Vector2d> straightEnds = new Dictionary<Index2i, Vector2d>();     // (toe, end point): the stretch at the end of an open toe
     }
 
 

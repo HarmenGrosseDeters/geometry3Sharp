@@ -274,6 +274,7 @@ namespace g3cli
             args.Cancellation.ThrowIfCancellationRequested();
 
             var pipe = new SolidBooleanPipeline(meshes, op) {
+                RepairOnRefusal = false,      // (the command repairs only what input_repair asks for: its default refuses)
                 InputRoles = roles,
                 UncutSide = ParseEnumSnake<ExactMeshBoolean.SheetUncutSides>(args.String("uncut_side"), "uncut_side"),
                 InputRepair = ParseEnumSnake<SolidBooleanPipeline.InputRepairModes>(args.String("input_repair"), "input_repair"),
@@ -384,6 +385,11 @@ namespace g3cli
 
             args.Cancellation.ThrowIfCancellationRequested();
             MeshFiles.Write(outputPath, pipe.Result, args.Bool("binary"), groups: pipe.PreserveTriangleGroups, warnings: warnings);
+            foreach (SolidBooleanInputRepair r in pipe.Report.RepairedInputs ?? new List<SolidBooleanInputRepair>()) {
+                string lost = LossWarning(LossesOf(r));
+                if (lost != "")
+                    warnings.Add("the repaired copy of input " + r.Index + ": " + lost);
+            }
             var o = new JsonObject() {
                 ["a"] = args.String("a"),
                 ["b"] = args.String("b"),
@@ -979,7 +985,7 @@ namespace g3cli
             var repaired = new JsonArray();
             if (rep.RepairedInputs != null) {
                 foreach (SolidBooleanInputRepair r in rep.RepairedInputs) {
-                    repaired.Add(new JsonObject() {
+                    var o = new JsonObject() {
                         ["index"] = r.Index,
                         ["method"] = r.Method,
                         ["triangles_before"] = r.TrianglesBefore,
@@ -987,8 +993,13 @@ namespace g3cli
                         ["milliseconds"] = r.Milliseconds,
                         ["unclear_hollow_spaces"] = r.UnclearHollowSpaces,
                         ["unclear_shells_filled"] = r.UnclearShellsFilled,
+                        ["walls_across_bodies"] = r.WallsAcrossBodies,
+                        ["walls_under_a_hole"] = r.WallsUnderAHole,
                         ["hollow_spaces_put_back"] = r.HollowSpacesPutBack,
-                    });
+                    };
+                    AddLosses(o, LossesOf(r));
+                    o["wrap_missing_volume_share"] = MeshReport.Num(r.WrapMissingVolumeShare);
+                    repaired.Add(o);
                 }
             }
             var doubled = new JsonArray();
@@ -1009,6 +1020,7 @@ namespace g3cli
             return new JsonObject() {
                 ["result_kind"] = ToSnake(rep.ResultKind.ToString()),
                 ["repair_volume_not_confirmed"] = rep.RepairVolumeNotConfirmed,
+                ["inputs_with_filled_hollows"] = new JsonArray((rep.InputsWithFilledHollows ?? new List<int>()).Select(i => (JsonNode)i).ToArray()),
                 ["doubled_inputs"] = doubled,
                 ["clean"] = rep.Clean,
                 ["not_clean_reason"] = rep.NotCleanReason,

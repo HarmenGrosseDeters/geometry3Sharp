@@ -724,7 +724,7 @@ namespace gs
                     }
 
                     case PipelineStatus.DoubledInput: {
-                        SolidBooleanDoubledInput d = Report.DoubledInputs[0];
+                        SolidBooleanDoubledInput d = Report.DoubledInputs.Find(x => x.Parts > 0);
                         list.Add(makeRemediation("read_one_side", RemediationRiskClass.IntentDependent, true, d.Index,
                             "Assume the surface stored with both sides encloses a solid and use the side that faces out of it via DoubledPartsMode = ReadOneSide.",
                             delta: new Dictionary<string, string> { { "DoubledPartsMode", "ReadOneSide" } },

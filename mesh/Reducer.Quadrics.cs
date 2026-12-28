@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -147,9 +147,21 @@ namespace g3
             quadricScale = frame_scale_for(mesh.CachedBounds);
 
 			int NT = mesh.MaxTriangleID;
+			int NV = mesh.MaxVertexID;
 			QuadricError[] triQuadrics = new QuadricError[NT];
 			double[] triAreas = new double[NT];
+			StageProgressReporter rep = activeProgress;
+			int total = NT + NV;
+			int done = 0;
+			if (rep != null) {
+				rep.BeginStage("quadrics", total);
+				if (Cancelled())
+					return;
+			}
+
             gParallel.BlockStartEndSmall(0, mesh.MaxTriangleID-1, (start_tid, end_tid) => {
+                if (rep != null && Cancelled())
+                    return;
                 Vector3d c, n;
                 for (int tid = start_tid; tid <= end_tid; tid++) {
                     if (mesh.IsTriangle(tid)) {
@@ -157,12 +169,16 @@ namespace g3
                         triQuadrics[tid] = plane_quadric(n, c);
                     }
                 }
+                if (rep != null)
+                    rep.ReportParallelAdd("quadrics", ref done, end_tid - start_tid + 1, total);
 			});
+            if (rep != null && Cancelled())
+                return;
 
-
-			int NV = mesh.MaxVertexID;
 			vertQuadrics = new QuadricError[NV];
             gParallel.BlockStartEndSmall(0, mesh.MaxVertexID-1, (start_vid, end_vid) => {
+                if (rep != null && Cancelled())
+                    return;
                 for (int vid = start_vid; vid <= end_vid; vid++) {
                     vertQuadrics[vid] = QuadricError.Zero;
                     if (mesh.IsVertex(vid)) {
@@ -172,9 +188,15 @@ namespace g3
                         //Util.gDevAssert(MathUtil.EpsilonEqual(0, vertQuadrics[i].Evaluate(mesh.GetVertex(i)), MathUtil.Epsilon * 10));
                     }
                 }
+                if (rep != null)
+                    rep.ReportParallelAdd("quadrics", ref done, end_vid - start_vid + 1, total);
 			});
+            if (rep != null && Cancelled())
+                return;
 
             add_boundary_and_feature_quadrics(triAreas);
+            if (rep != null)
+                rep.CompleteStage("quadrics", total);
 		}
 
 

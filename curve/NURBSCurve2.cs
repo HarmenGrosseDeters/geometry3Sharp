@@ -413,16 +413,16 @@ namespace g3
 			set { is_closed = value; }
         }
 
-		// can call SampleT in range [0,ParamLength]
+		// can call SampleT in range [0,ParamLength]: t is measured from the start of the time interval, see SetTimeInterval
 		public double ParamLength {
             get { return mTMax - mTMin; }
         }
 		public Vector2d SampleT(double t) {
-            return GetPosition(t);
+            return GetPosition(mTMin + t);
         }
 
         public Vector2d TangentT(double t) {
-            return GetFirstDerivative(t).Normalized;
+            return GetFirstDerivative(mTMin + t).Normalized;
         }
 
 		public bool HasArcLength {
@@ -450,6 +450,8 @@ namespace g3
             c2.mBasis = this.mBasis.Clone();
             c2.mReplicate = this.mReplicate;
             c2.is_closed = this.is_closed;
+            c2.mTMin = this.mTMin;
+            c2.mTMax = this.mTMax;
             return c2;
         }
 
@@ -459,6 +461,12 @@ namespace g3
         {
             for (int k = 0; k < mCtrlPoint.Length; ++k)
                 mCtrlPoint[k] = xform.TransformP(mCtrlPoint[k]);
+        }
+
+
+        // the curve repeats with the period 1
+        internal bool IsPeriodic {
+            get { return mBasis.IsOpen() == false; }
         }
 
 
@@ -480,7 +488,7 @@ namespace g3
 
 
 		// similar to GetParamIntervals, but leaves out knots of
-		// multiplicity 1, where curve would be continuous. Idea is to
+		// multiplicity 1, where the curve is smooth (unless its degree is 1: then it has a corner at every knot). Idea is to
 		// get "smooth" intervals, for sampling/etc, because some real-world
 		// curves have crazy #'s of knots/CVs.
 		// [TODO] knot multiplicity does not mean non-smoothness. EG Bezier represnted
@@ -491,12 +499,13 @@ namespace g3
 			//l.Add(0);
 			double cur_knot = -1;
 			int cur_knot_count = 0;
+			int min_count = (mBasis.GetDegree() > 1) ? 2 : 1;
 			for ( int i = 0; i < mBasis.KnotCount; ++i ) {
 				double k = mBasis.GetKnot(i);
 				if ( k == cur_knot ) {
 					cur_knot_count++;
 				} else {
-					if ( cur_knot_count > 1 && cur_knot >= 0 && cur_knot < 1.0 )
+					if ( cur_knot_count >= min_count && cur_knot >= 0 && cur_knot < 1.0 )
 						l.Add(cur_knot);
 					cur_knot = k;
 					cur_knot_count = 1;

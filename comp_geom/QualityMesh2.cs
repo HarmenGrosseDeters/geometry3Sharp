@@ -35,7 +35,8 @@ namespace g3
     /// (default 10 x (points + segments) + 100 000, spec Q13). Pieces that are too short to split in doubles stay as they are.</para>
     /// <para>Locked segments and locked rings (<see cref="Mesh2Segment.Locked"/>, <see cref="Mesh2Ring.Locked"/>; spec O8, O9) are
     /// never split by refinement; crossing constraints are still split at their intersections when <see cref="ResolveCrossings"/> is on.
-    /// When a bad triangle's circumcentre or off-centre walks into or lands on a locked edge, refinement falls back to the triangle's
+    /// When a bad triangle's circumcentre or off-centre walks into or lands on a locked edge (also within rounding: a vertex there
+    /// would leave a triangle without area beside the edge), refinement falls back to the triangle's
     /// centroid (for area or size-function bounds) or to valid interior candidates with a strict insertion-radius floor (for angle bounds),
     /// leaving only triangles whose circumcentre is genuinely blocked behind a locked edge (listed in
     /// <see cref="ConstrainedMesh2.BadTriangles"/> when below the angle). Under both <see cref="MinAngle"/> and <see cref="MaxArea"/>,

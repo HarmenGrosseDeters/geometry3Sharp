@@ -662,8 +662,8 @@ namespace geometry3Sharp.Tests
             Assert.True(r1.SlopeSurface.CheckValidity(true, FailMode.ReturnOnly));
             Assert.True(Invariance.AllFinite(r1.SlopeSurface));
 
-            // 2. Open V-shaped toe whose converging end normals meet strictly inside box2 (tStop ~ 28.3 < reach ~ 63),
-            // actively exercising trim_ray's local barrier trimming
+            // 2. Open V-shaped toe whose converging end normals meet strictly inside box2 (at ~28.3 < reach ~63),
+            // so each limit ends at the other one
             TerrainSlopeDesign MakeOpenToeDesign()
             {
                 var toe = new List<Vector3d> {
@@ -691,8 +691,8 @@ namespace geometry3Sharp.Tests
         [InlineData(6e10)]
         public void Differential_OpenVToe_At9e9And6e10_MatchesLocalFrameAndSucceeds(double offset)
         {
-            // N1 repro: open V-toe whose converging lateral rays meet inside box2. With first_hit and trim_ray both in
-            // kernel-local coordinates, shifted matches LocalFrame and succeeds at both 9e9 and 6e10.
+            // N1 repro: open V-toe whose converging lateral rays meet inside box2. Where they meet is
+            // decided exactly, so shifted matches LocalFrame and succeeds at both 9e9 and 6e10.
             var off = new Vector2d(offset, 0.9 * offset);
             TerrainSlopeDesign MakeVToe(bool localFrame)
             {

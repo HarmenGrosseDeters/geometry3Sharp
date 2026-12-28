@@ -52,7 +52,7 @@ namespace g3
         /*
          * Error feedback
          */
-        /// <summary> true if some fill boundary vertices could not be merged with the hole loops </summary>
+        /// <summary> true if some fill boundary vertices could not be merged with the hole loops, or a hole loop was dropped </summary>
         public bool OutputHasCracks = false;
         /// <summary> number of polygons that do not bound the fill edge for edge, eg because they cross themselves </summary>
         public int FailedInsertions = 0;
@@ -60,7 +60,7 @@ namespace g3
         public int FailedMerges = 0;
         /// <summary>
         /// number of hole loops that are not cut out of the fill, so that the fill covers area it should not: they cross or
-        /// touch another hole of their outer loop (SolidRegionInfo.DroppedHoles), or they were filled as pieces of their own
+        /// touch another hole of their outer loop or lie in it (SolidRegionInfo.DroppedHoles), or they were filled as pieces of their own
         /// over area of another piece (HolesAsSolids, without the loops that only touch a piece from outside). Fill() returns
         /// false then. Not counted: hole loops that cross each other outside every outer loop
         /// </summary>
@@ -166,6 +166,8 @@ namespace g3
             PlanarComplex.SolidRegionInfo solids =
                 complex.FindSolidRegions(PlanarComplex.FindSolidsOptions.SortPolygons);
             DroppedHoleLoops = solids.DroppedHoles.Count;
+            if (DroppedHoleLoops > 0)
+                OutputHasCracks = true;      // a dropped loop belongs to no fill and stays open
             foreach (PlanarComplex.Element hole in solids.HolesAsSolids) {
                 Polygon2d p = Loops[ElemToLoopMap[hole]].poly;
                 for (int i = 0; i < solids.Polygons.Count; ++i) {
@@ -223,11 +225,16 @@ namespace g3
                 //Util.WriteDebugMesh(FillMesh, "c:\\scratch\\PLANAR_MESH_WITH_LOOPS.obj");
                 //Util.WriteDebugMesh(MeshEditor.Combine(FillMesh, Mesh), "c:\\scratch\\FILLED_MESH.obj");
 
+                if (MergeFillBoundary)
+                    split_pinches(FillMesh, polyVertices);
+
                 // figure out map between new mesh and original edge loops
                 // [TODO] should check that edges (ie sequential verts) are boundary edges on fill mesh
                 //    if not, can try to delete nbr tris to repair
+                // (without the merge the map only says how the rims run)
                 IndexMap mergeMapV = new IndexMap(true);
-                if (MergeFillBoundary) {
+                var mergedTo = new Dictionary<int, int>();
+                {
                     for (int pi = 0; pi < polys.Count; ++pi) {
                         if (polyVertices[pi] == null)
                             continue;
@@ -242,16 +249,29 @@ namespace g3
                         List<int> bad_indices = build_merge_map(FillMesh, fillLoopVerts, Mesh, sourceLoop.Vertices,
                             merge_tol, mergeMapV);
 
-                        bool errors = (bad_indices != null && bad_indices.Count > 0);
-                        if (errors) {
+                        // (one vertex of the fill for two of the loops, which split_pinches could not divide: the map holds one of them only, the other stays open)
+                        bool shared = false;
+                        for (int k = 0; k < NV && NV == sourceLoop.Vertices.Length; ++k) {
+                            int f = fillLoopVerts[k], to = sourceLoop.Vertices[k];
+                            if (mergedTo.TryGetValue(f, out int other) == false)
+                                mergedTo[f] = to;
+                            else
+                                shared |= other != to;
+                        }
+                        bool errors = shared || (bad_indices != null && bad_indices.Count > 0);
+                        if (errors && MergeFillBoundary) {
                             failed_merges.Add(new Index2i(fi, pi));
                             OutputHasCracks = true;
                         }
                     }
                 }
 
-                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV) == false);
-                flip_taken_diagonals(FillMesh, mergeMapV);
+                // (without the merge nothing is joined that could run the wrong way: no failure, as before)
+                rimsDisagree |= (orient_like_rim(FillMesh, mergeMapV) == false && MergeFillBoundary);
+                if (MergeFillBoundary)
+                    flip_taken_diagonals(FillMesh, mergeMapV);
+                else
+                    mergeMapV = new IndexMap(true);
                 fills.Add((FillMesh, mergeMapV));
 
                 // [TODO] should verify that we actually merged all the loops. If there are bad_indices
@@ -276,6 +296,50 @@ namespace g3
 
 
 
+
+        // Where the loops touch themselves or each other, the triangulation has one vertex for several loop vertices. If the fill has a fan of triangles of
+        // its own for each of them, each gets a vertex of its own, so that every fan can be merged with its loop vertex
+        static void split_pinches(DMesh3 fill, int[][] loops)
+        {
+            var seen = new HashSet<int>();
+            foreach (int[] loop in loops) {
+                for (int k = 0; loop != null && k < loop.Length; ++k) {
+                    int v = loop[k], next = loop[(k + 1) % loop.Length], prev = loop[(k + loop.Length - 1) % loop.Length];
+                    if (fill.IsVertex(v) == false || seen.Add(v) || fill.IsVertex(next) == false || fill.IsVertex(prev) == false)
+                        continue;
+                    int eid = fill.FindEdge(v, next), last = fill.FindEdge(prev, v);
+                    if (eid == DMesh3.InvalidID || last == DMesh3.InvalidID || eid == last
+                        || fill.IsBoundaryEdge(eid) == false || fill.IsBoundaryEdge(last) == false)
+                        continue;
+                    // the fan from the edge to the next vertex round to the one from the previous
+                    var fan = new List<int>();
+                    for (int tid = fill.GetEdgeT(eid).a; tid != DMesh3.InvalidID; ) {
+                        fan.Add(tid);
+                        Index3i te = fill.GetTriEdges(tid);
+                        int across = DMesh3.InvalidID;
+                        for (int j = 0; j < 3; ++j) {
+                            Index2i ev = fill.GetEdgeV(te[j]);
+                            if (te[j] != eid && (ev.a == v || ev.b == v))
+                                across = te[j];
+                        }
+                        eid = across;
+                        Index2i et = fill.GetEdgeT(eid);
+                        tid = et.a == tid ? et.b : et.a;
+                    }
+                    if (eid != last || fan.Count == fill.GetVtxTriangleCount(v))
+                        continue;
+                    int copy = fill.AppendVertex(fill, v);
+                    foreach (int tid in fan) {
+                        Index3i t = fill.GetTriangle(tid);
+                        for (int j = 0; j < 3; ++j)
+                            if (t[j] == v) t[j] = copy;
+                        fill.SetTriangle(tid, t);
+                    }
+                    loop[k] = copy;
+                    seen.Add(copy);
+                }
+            }
+        }
 
         // Turns the fill if it runs like the rim triangles (two neighbours run their shared edge in opposite
         // directions). False if some rim edges say turn and others do not.

@@ -131,6 +131,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TERRAIN_DISTANCE_METRICS.md](TERRAIN_DISTANCE_METRICS.md) | Honest terrain distance metrics |
 | [SLOPE_ENVELOPE_CANONICAL.md](SLOPE_ENVELOPE_CANONICAL.md) | A canonical slope envelope, independent of the construction (stage 1 design) |
 | [POINT_CLOUD_RECONSTRUCTION.md](POINT_CLOUD_RECONSTRUCTION.md) | Point cloud normals (`PointCloudNormals`) & surface (`PointCloudSurface`) |
+| [LAZ_DECOMPRESSION.md](LAZ_DECOMPRESSION.md) | Tier L Stage 0 license matrix, wire spec, memory caps, and mutant matrix for pure-C# chunked LAZ decoding (`ILazDecompressor` hook) |
 
 ---
 
@@ -148,6 +149,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET_ALGORITHM.md](../../algorithms/MESH_OFFSET_ALGORITHM.md) | Short paper on `MeshOffset`: the problem, the steps, what is proven and what is not, limits, measured results |
 | [MESH_OFFSET_NOTES.md](MESH_OFFSET_NOTES.md) | For maintainers of `MeshOffset`: traps, dead ends and open items |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
+| [MESH_OFFSET_LARGER_CELLS.md](MESH_OFFSET_LARGER_CELLS.md) | Proofs behind the larger cells of `MeshOffset` (`LargeCellContour`): cells without surface, the slab rule, sizes side by side, the check for missing surface |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
 | [CIVIL_CORRIDOR_DEMO.md](CIVIL_CORRIDOR_DEMO.md) | Civil engineering demo: road corridor earthworks (built), long profile (planned; the tunnel step was removed) |
@@ -195,7 +197,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ACCEPTANCE_STRATEGY.md](ACCEPTANCE_STRATEGY.md) | Acceptance strategy against independent references (oracles, differential, golden masters) |
 | [METAMORPHIC_RELATIONS.md](METAMORPHIC_RELATIONS.md) | Metamorphic relations catalogue beyond `Similarity.All()` |
 | [BOX3_EXACT_FILTER.md](BOX3_EXACT_FILTER.md) | Exact line, ray and segment against box: the certified double filter, its error bounds and the exact route |
-| [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, boxes aligned to the mesh for tilted long thin triangles, measurements |
+| [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, boxes aligned to the mesh for tilted long thin triangles, fans over faces with straight sides, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [LIGNITE_SURVEY_RECONCILIATION.md](LIGNITE_SURVEY_RECONCILIATION.md) | Survey reconciliation of the lignite demo: as-mined chunk solids against planned strips by exact Boolean, over/under-excavation per bench, checks, real-data result (#2958) |
 | [LIGNITE_CUT_AND_FLOW_CONCEPT.md](LIGNITE_CUT_AND_FLOW_CONCEPT.md) | Concept for the owner: undercuts and full belts in the lignite demo prevented by construction (planned cut blocks with a column cutter, flow-rate network with backpressure, dump plan with reserved room); three options, prior art, pre-registered checks (`NON-CERTIFIED`) |

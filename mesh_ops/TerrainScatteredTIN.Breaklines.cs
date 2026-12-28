@@ -44,10 +44,9 @@ namespace gs
         public IReadOnlyList<TerrainBreakline> Breaklines;
 
         /// <summary>
-        /// Closed ring in plan; no triangle is built outside it. A ring that crosses itself is read by the even-odd rule. Null: the convex hull.
-        /// The border gets vertices where it needs them to stay within <see cref="MaxError"/> of the surface that the points and lines give
-        /// without rings (as far as <see cref="MaxVertices"/> let that one be refined). Along the convex hull that surface can itself be far off
-        /// the points right behind it, see <see cref="MaxError"/>.
+        /// Closed ring in plan; no triangle is built outside it. A ring that crosses itself is read by the even-odd rule. Null: the border of
+        /// the points as without rings. The border gets vertices where it needs them to stay within <see cref="MaxError"/> of the surface that
+        /// the points and lines give without rings (as far as <see cref="MaxVertices"/> let that one be refined).
         /// </summary>
         public IReadOnlyList<Vector2d> Outline;
 
@@ -69,7 +68,7 @@ namespace gs
         public IReadOnlyList<TerrainLineContradiction> ContradictingPlaces { get; private set; } = Array.Empty<TerrainLineContradiction>();
         /// <summary>
         /// Input points (indices, ascending; of points at one position the first) in the domain that lie exactly on a breakline or at a
-        /// vertex of one and are more than <see cref="MaxError"/> off it. The line is kept, so these are the only points that can be over
+        /// vertex of one, or beside one on the border by less than a rounding (2^-41 of the coordinates), and are more than <see cref="MaxError"/> off it. The line is kept, so these are the only points that can be over
         /// the bound; <see cref="MaxErrorMet"/> is false if there are any.
         /// </summary>
         public IReadOnlyList<int> Conflicts { get; private set; } = Array.Empty<int>();
@@ -152,8 +151,11 @@ namespace gs
             return true;
         }
 
-        /// <summary> a scan point that is not inserted: exactly on the fixed line edge between kernel vertices A and B, or at vertex A == B </summary>
-        struct LinePoint { public int U, A, B; }
+        /// <summary>
+        /// a scan point that is not inserted: exactly on the fixed line edge between kernel vertices A and B, or at vertex A == B; or Beside that edge, outside a
+        /// border that runs along it, by at most the plan's tolerance
+        /// </summary>
+        struct LinePoint { public int U, A, B; public bool Beside; }
 
         static Vector2d NoNegativeZero(Vector2d p) => new Vector2d(p.x == 0 ? 0.0 : p.x, p.y == 0 ? 0.0 : p.y);
 
@@ -190,7 +192,7 @@ namespace gs
         /// </summary>
         sealed class LinePlan
         {
-            struct Segment
+            public struct Segment
             {
                 public Vector2d P, Q;
                 public double ZP, ZQ;
@@ -210,10 +212,6 @@ namespace gs
             public readonly List<Piece> LinePieces = new List<Piece>();
             /// <summary> the pieces of rings and hull with the domain on exactly one side </summary>
             public readonly List<Index2i> Border = new List<Index2i>();
-            /// <summary> which of <see cref="Border"/> run along the hull </summary>
-            public readonly HashSet<int> HullPieces = new HashSet<int>();
-            /// <summary> per vertex on the hull the other ends of the hull's pieces there (only with rings) </summary>
-            public readonly Dictionary<int, List<int>> HullNeighbours = new Dictionary<int, List<int>>();
             /// <summary> the places of all vertices of a breakline (plan vertices) </summary>
             public int[][] LineVertices;
             public readonly List<TerrainLineContradiction> Contradictions = new List<TerrainLineContradiction>();
@@ -224,6 +222,12 @@ namespace gs
             readonly List<Segment> segments = new List<Segment>();
             ConstrainedMesh2 mesh;
             Dictionary<Vector2d, int> index;
+            /// <summary> per edge of the plan the rings that run through it an odd number of times (0 the hull, 1 the outline, 2.. the holes) </summary>
+            Dictionary<Index2i, int[]> ringsOfEdge;
+            /// <summary> only of a plan made by <see cref="Within"/>: per vertex on a breakline the vertex of the plan it was made from, else -1 </summary>
+            public int[] LineVertexOf;
+            /// <summary> only of a plan made by <see cref="Within"/>: the height at each vertex on the border of the points </summary>
+            public readonly Dictionary<int, double> HullHeight = new Dictionary<int, double>();
 
             public string Build(TerrainScatteredTIN tin, List<Vector2d> scanHull)
             {
@@ -274,15 +278,7 @@ namespace gs
                 AddSorted(linePoints);
                 AddSorted(hull);
                 AddSorted(ringPoints);
-                double minX = input.Points.Min(p => p.x), maxX = input.Points.Max(p => p.x), minY = input.Points.Min(p => p.y), maxY = input.Points.Max(p => p.y);
-                // four corners outside, so that lines on one straight line have a triangulation too
-                double extent = Math.Max(maxX - minX, maxY - minY), largest = Math.Max(Math.Max(Math.Abs(minX), Math.Abs(maxX)), Math.Max(Math.Abs(minY), Math.Abs(maxY)));
-                double margin = Math.Max(extent / 16, largest / (1 << 30));   // (far above the mesher's tolerance, also for a line of some micrometres)
-                if (margin == 0) margin = 1;
-                foreach (Vector2d p in new[] { new Vector2d(minX - margin, minY - margin), new Vector2d(maxX + margin, minY - margin),
-                                               new Vector2d(maxX + margin, maxY + margin), new Vector2d(minX - margin, maxY + margin) })
-                    input.Points.Add(p);
-                Tolerance = ConstrainedDelaunayMesh2.AutoToleranceFactor * Math.Max(largest, extent);
+                Tolerance = ConstrainedDelaunayMesh2.AutoToleranceFactor * AddCorners(input);
 
                 void AddRing(IReadOnlyList<Vector2d> ring, int id)
                 {
@@ -314,7 +310,42 @@ namespace gs
                 for (int i = 0; i < lineCount; ++i)
                     LineVertices[i] = tin.Breaklines[i].Points.Select(p => mesh.InputToVertex[index[NoNegativeZero(p)]]).ToArray();
                 SetHeights(tin);
-                return tin.HasRings ? FindBorder(order.Select(i => ringOf[i]).ToArray(), tin.Outline != null) : null;
+                if (!tin.HasRings) return null;
+                Vector2d[] places = V.ToArray();
+                Dictionary<Vector2d, Vector2d> next = Enumerable.Range(0, hull.Count).ToDictionary(i => hull[i], i => hull[i + 1 < hull.Count ? i + 1 : 0]);
+                for (int k = 0; k < mesh.Subsegments.Count; ++k)
+                    foreach (int side in mesh.SubsegmentSources[k]) {
+                        if (side < segments.Count || ringOf[order[side - segments.Count]] != 0) continue;
+                        Mesh2Segment hullSide = input.Segments[side];
+                        Vector2d a = input.Points[hullSide.A], b = input.Points[hullSide.B];
+                        if (next[a] != b) (a, b) = (b, a);
+                        foreach (int v in new[] { mesh.Subsegments[k].A, mesh.Subsegments[k].B })
+                            if (double.IsNaN(Z[v]) && !index.ContainsKey(places[v])) places[v] = InFront(a, b, places[v]);
+                    }
+                V = places;
+                return FindBorder(order.Select(i => ringOf[i]).ToArray(), tin.Outline != null);
+            }
+
+            // Four corners outside, so that lines on one straight line have a triangulation too. Returns the largest coordinate or extent.
+            static double AddCorners(ConstrainedMesh2Input input)
+            {
+                double minX = input.Points.Min(p => p.x), maxX = input.Points.Max(p => p.x), minY = input.Points.Min(p => p.y), maxY = input.Points.Max(p => p.y);
+                double extent = Math.Max(maxX - minX, maxY - minY), largest = Math.Max(Math.Max(Math.Abs(minX), Math.Abs(maxX)), Math.Max(Math.Abs(minY), Math.Abs(maxY)));
+                double margin = Math.Max(extent / 16, largest / (1 << 30));   // (far above the mesher's tolerance, also for a line of some micrometres)
+                if (margin == 0) margin = 1;
+                foreach (Vector2d p in new[] { new Vector2d(minX - margin, minY - margin), new Vector2d(maxX + margin, minY - margin),
+                                               new Vector2d(maxX + margin, maxY + margin), new Vector2d(minX - margin, maxY + margin) })
+                    input.Points.Add(p);
+                return Math.Max(largest, extent);
+            }
+
+            // The crossing p of a ring with side a-b of the border of the points is rounded. Points can lie on that side or a rounding behind it, so a crossing
+            // that came out behind it goes to the front of it, by a few units. (The mesher keeps everything else much farther away.)
+            static Vector2d InFront(Vector2d a, Vector2d b, Vector2d p)
+            {
+                Vector2d d = b - a, r = p;
+                for (int n = 1; ExactPredicates.Orient2d(a, b, r) > 0 && n <= 16; n *= 2) r = p + n * Unit(a, b) / d.Length * new Vector2d(d.y, -d.x);
+                return r;
             }
 
             struct Claim
@@ -388,20 +419,12 @@ namespace gs
             // Which rings hold each cell of the plan (even-odd per ring, from the pieces each ring runs through), and from that the border.
             string FindBorder(int[] ringOf, bool hasOutline)
             {
-                var ringsOfEdge = new Dictionary<Index2i, int[]>();
+                ringsOfEdge = new Dictionary<Index2i, int[]>();
                 for (int k = 0; k < mesh.Subsegments.Count; ++k) {
                     int[] odd = mesh.SubsegmentSources[k].Where(s => s >= segments.Count).Select(s => ringOf[s - segments.Count])
                         .GroupBy(r => r).Where(g => g.Count() % 2 == 1).Select(g => g.Key).OrderBy(r => r).ToArray();
                     if (odd.Length > 0)
                         ringsOfEdge[new Index2i(Math.Min(mesh.Subsegments[k].A, mesh.Subsegments[k].B), Math.Max(mesh.Subsegments[k].A, mesh.Subsegments[k].B))] = odd;
-                }
-                var hullEdges = new HashSet<Index2i>();
-                for (int k = 0; k < mesh.Subsegments.Count; ++k) {
-                    if (!mesh.SubsegmentSources[k].Any(s => s >= segments.Count && ringOf[s - segments.Count] == 0)) continue;
-                    int a = mesh.Subsegments[k].A, b = mesh.Subsegments[k].B;
-                    hullEdges.Add(new Index2i(Math.Min(a, b), Math.Max(a, b)));
-                    AddTo(HullNeighbours, a, b);
-                    AddTo(HullNeighbours, b, a);
                 }
                 IReadOnlyList<Index3i> tris = mesh.Triangles, neighbours = mesh.Neighbours;
                 var inside = new int[tris.Count][];
@@ -433,11 +456,82 @@ namespace gs
                     for (int k = 0; k < 3; ++k) {
                         if (neighbours[t][k] >= 0 && Kept(neighbours[t][k])) continue;
                         int a = tris[t][(k + 1) % 3], b = tris[t][(k + 2) % 3];
-                        if (hullEdges.Contains(new Index2i(Math.Min(a, b), Math.Max(a, b)))) HullPieces.Add(Border.Count);
                         Border.Add(new Index2i(a, b));
                     }
                 }
                 return null;
+            }
+
+            /// <summary>
+            /// The same lines and rings, with the sides P-Q (the border of the points, heights ZP and ZQ) in place of the hull. Null if that would
+            /// split or move a breakline: a side then runs within the mesher's tolerance of the line without sharing a vertex with it.
+            /// </summary>
+            public LinePlan Within(List<Segment> sides, bool hasOutline)
+            {
+                var plan = new LinePlan { Tolerance = Tolerance, index = new Dictionary<Vector2d, int>() };
+                var input = new ConstrainedMesh2Input();
+                int At(Vector2d p)
+                {
+                    if (!plan.index.TryGetValue(p, out int i)) { plan.index.Add(p, i = input.Points.Count); input.Points.Add(p); }
+                    return i;
+                }
+                // (first come first kept: a line vertex wins over a point of the border, this over a vertex of a ring)
+                foreach (Piece piece in LinePieces) {
+                    plan.segments.Add(new Segment { P = V[piece.A], Q = V[piece.B] });
+                    input.Segments.Add(new Mesh2Segment(At(V[piece.A]), At(V[piece.B])));
+                }
+                foreach (Segment side in sides) { At(side.P); At(side.Q); }
+                var ringOf = new List<int>();
+                foreach (Segment side in sides) {
+                    input.Segments.Add(new Mesh2Segment(At(side.P), At(side.Q)));
+                    ringOf.Add(0);
+                }
+                foreach (Index2i e in ringsOfEdge.Keys.OrderBy(e => e.a).ThenBy(e => e.b))
+                    foreach (int ring in ringsOfEdge[e]) {
+                        if (ring == 0) continue;
+                        input.Segments.Add(new Mesh2Segment(At(V[e.a]), At(V[e.b])));
+                        ringOf.Add(ring);
+                    }
+                AddCorners(input);
+
+                ConstrainedTriangulation2Result result = new ConstrainedDelaunayMesh2().Compute(input);
+                plan.mesh = result.Mesh;
+                if (result.Status != Triangulation2Status.Success || plan.mesh == null || plan.mesh.SubsegmentSources == null) return null;
+                Vector2d[] places = plan.mesh.Vertices.ToArray();
+                plan.V = places;
+                plan.Z = new double[plan.V.Count];
+                plan.LineVertexOf = new int[plan.V.Count];
+                for (int v = 0; v < plan.Z.Length; ++v) { plan.Z[v] = double.NaN; plan.LineVertexOf[v] = -1; }
+                var given = new HashSet<Vector2d>(index.Keys);
+                foreach (Segment side in sides) given.Add(side.P);
+                foreach (Piece piece in LinePieces) { given.Add(V[piece.A]); given.Add(V[piece.B]); }
+                int same = 0;
+                for (int k = 0; k < plan.mesh.Subsegments.Count; ++k) {
+                    int a = plan.mesh.Subsegments[k].A, b = plan.mesh.Subsegments[k].B;
+                    foreach (int s in plan.mesh.SubsegmentSources[k]) {
+                        if (s < LinePieces.Count) {
+                            Piece piece = LinePieces[s];
+                            if (plan.V[a] != V[piece.A]) (a, b) = (b, a);
+                            if (plan.V[a] != V[piece.A] || plan.V[b] != V[piece.B]) return null;
+                            plan.LinePieces.Add(new Piece { A = a, B = b, Lines = piece.Lines });
+                            plan.LineVertexOf[a] = piece.A;
+                            plan.LineVertexOf[b] = piece.B;
+                            plan.Z[a] = Z[piece.A];
+                            plan.Z[b] = Z[piece.B];
+                            same++;
+                        } else if (s < LinePieces.Count + sides.Count) {
+                            Segment side = sides[s - LinePieces.Count];
+                            Vector2d d = side.Q - side.P;
+                            foreach (int v in new[] { a, b }) {
+                                if (!given.Contains(places[v]) && !plan.HullHeight.ContainsKey(v)) places[v] = InFront(side.P, side.Q, places[v]);
+                                double t = Math.Max(0, Math.Min(1, (plan.V[v] - side.P).Dot(d) / d.LengthSquared));
+                                if (!plan.HullHeight.ContainsKey(v)) plan.HullHeight[v] = side.ZP + t * (side.ZQ - side.ZP);
+                            }
+                        }
+                    }
+                }
+                if (same != LinePieces.Count) return null;
+                return plan.FindBorder(ringOf.ToArray(), hasOutline) == null ? plan : null;
             }
 
             /// <summary> per plan vertex the other ends of all line and border pieces there </summary>
@@ -446,6 +540,17 @@ namespace gs
                 var r = new Dictionary<int, List<int>>();
                 foreach (Piece p in LinePieces) { AddTo(r, p.A, p.B); AddTo(r, p.B, p.A); }
                 foreach (Index2i p in Border) { AddTo(r, p.a, p.b); AddTo(r, p.b, p.a); }
+                return r;
+            }
+
+            /// <summary> the vertices of the border that lie on no breakline </summary>
+            public List<int> RingVertices()
+            {
+                var seen = new HashSet<int>();
+                var r = new List<int>();
+                foreach (Index2i piece in Border)
+                    for (int end = 0; end < 2; ++end)
+                        if (double.IsNaN(Z[piece[end]]) && seen.Add(piece[end])) r.Add(piece[end]);
                 return r;
             }
 
@@ -548,13 +653,7 @@ namespace gs
             // the points: the scan in Hilbert order, then the vertices of the lines, then those of the rings (added in step 4)
             if (!Renumber(cloud, hull, cancel)) return false;
             int un = cloud.Count;
-            var ringVertices = new List<int>();
-            var ringVertexAt = new Dictionary<Vector2d, int>();
-            foreach (Index2i piece in plan.Border)
-                for (int end = 0; end < 2; ++end) {
-                    int v = piece[end];
-                    if (double.IsNaN(plan.Z[v]) && !ringVertexAt.ContainsKey(plan.V[v])) { ringVertexAt.Add(plan.V[v], v); ringVertices.Add(v); }
-                }
+            var ringVertexAt = new HashSet<Vector2d>(plan.RingVertices().Select(v => plan.V[v]));
             var lineVertices = new List<int>();
             var lineVertexAt = new Dictionary<Vector2d, int>();
             for (int v = 0; v < plan.Z.Length; ++v)
@@ -578,7 +677,7 @@ namespace gs
                 else lineRun.KernelVertex[lineVertices[seeds[i] - un]] = i;
             }
             var linePoints = new List<LinePoint>();
-            var scanAtRing = new Dictionary<int, int>();   // plan vertex of a ring -> the scan point there
+            var scanAtRing = new Dictionary<Vector2d, int>();   // place of a ring vertex -> the scan point there
             for (int u = 0; u < un; ++u) {
                 if ((u & 65535) == 0 && cancel()) return Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
                 var p = new Vector2d(cloud.X[u], cloud.Y[u]);
@@ -586,13 +685,14 @@ namespace gs
                     skip[u] = true;
                     int kv = lineRun.KernelVertex[lineVertices[at - un]];
                     linePoints.Add(new LinePoint { U = u, A = kv, B = kv });
-                } else if (ringVertexAt.Count > 0 && ringVertexAt.TryGetValue(p, out int ring)) {
-                    scanAtRing.Add(ring, u);
+                } else if (ringVertexAt.Count > 0 && ringVertexAt.Contains(p)) {
+                    scanAtRing.Add(p, u);
                 }
             }
 
             var run = new Refinement(cloud, cancel, MaxError, MaxVertices);
             var outside = new List<int>();
+            var nearLines = new List<LinePoint>();
             bool[] used;
             bool tooManyFixed;
             try {
@@ -604,9 +704,17 @@ namespace gs
 
                 // 4. the rings, at the height of the surface as it is now (a line's or a scan point's height where there is one)
                 int fixedCount = seeds.Length;
+                LinePlan ringPlan = plan;
+                HullBorder border = run.HitLimit ? null : FindHullBorder(run, MaxError, Width(cloud, hull), HasRings ? plan.Tolerance : 0);
+                if (border != null && HasRings) {
+                    ringPlan = plan.Within(run.SidesOf(border), Outline != null);
+                    if (ringPlan == null) { ringPlan = plan; border = null; }
+                }
+                if (border != null) nearLines.AddRange(border.NearLines.Values);
+                if (border != null && !FixHullBorder(run, border)) return Fail(run.FailStatus, run.FailMessage);
                 if (HasRings) {
                     int before = run.TotalVertices;
-                    if (!FixBorder(run, lineRun, ringVertices, scanAtRing, un + lineVertices.Count, MaxError, outside, cancel))
+                    if (!FixBorder(run, ringPlan, lineRun.KernelVertex, scanAtRing, un + lineVertices.Count, MaxError, outside, cancel))
                         return Fail(run.FailStatus, run.FailMessage);
                     fixedCount += run.TotalVertices - before;
                 }
@@ -618,7 +726,8 @@ namespace gs
                 return Fail(TerrainScatteredTINStatus.TriangulationFailed, ex.Message);
             }
 
-            PointsOutsideDomain = CountOutside(run, outside, used, un);
+            PointsOutsideDomain = CountOutside(run, outside, used, un, nearLines);
+            linePoints.AddRange(nearLines);
             var bound = new Bound();
             JudgeLinePoints(run, lineRun, linePoints, used, ref bound);
             if (!run.FinalBound(ref bound, used)) return Fail(run.FailStatus, run.FailMessage);
@@ -674,21 +783,25 @@ namespace gs
 
         // Step 4: inserts the ring vertices, fixes the border of the domain and takes the points outside it out of the refinement. The border
         // follows the surface of step 3: a piece gets vertices where that surface is more than MaxError off the straight edge.
-        static bool FixBorder(Refinement run, LineRun lineRun, List<int> ringVertices, Dictionary<int, int> scanAtRing, int firstIndex, double maxError, List<int> outside, Func<bool> cancel)
+        static bool FixBorder(Refinement run, LinePlan plan, int[] lineKernelVertex, Dictionary<Vector2d, int> scanAtRing, int firstIndex, double maxError, List<int> outside, Func<bool> cancel)
         {
-            LinePlan plan = lineRun.Plan;
             Cloud cloud = run.Cloud;
+            List<int> ringVertices = plan.RingVertices();
+            var kernelVertex = new int[plan.V.Count];
+            for (int v = 0; v < kernelVertex.Length; ++v) {
+                int line = plan.LineVertexOf == null ? v : plan.LineVertexOf[v];
+                kernelVertex[v] = line < 0 ? -1 : lineKernelVertex[line];
+            }
             // all heights first: they are those of the surface before any ring vertex changes it
             var height = (double[])plan.Z.Clone();
             int hint = -1;
             for (int i = 0; i < ringVertices.Count; ++i) {
                 int v = ringVertices[i];
-                height[v] = run.HeightAt(plan.V[v].x, plan.V[v].y, ref hint);
-                if (scanAtRing.TryGetValue(v, out int u)) height[v] = cloud.Z[u];
+                if (scanAtRing.TryGetValue(plan.V[v], out int u)) height[v] = cloud.Z[u];
+                else if (plan.HullHeight.TryGetValue(v, out double z)) height[v] = z;
+                else height[v] = run.HeightAt(plan.V[v].x, plan.V[v].y, ref hint);
             }
             Dictionary<int, List<int>> neighbours = plan.FixedNeighbours();
-            var walls = new Dictionary<Index2i, Vector2d>();
-            HeightsBehindHull(run, plan, ringVertices.Where(v => plan.HullNeighbours.ContainsKey(v) && !scanAtRing.ContainsKey(v)), height, maxError, walls, ref hint);
             var inside = new List<Refinement.Place>[plan.Border.Count];
             var places = new List<Refinement.Place>();
             int next = firstIndex + ringVertices.Count, total = next;
@@ -697,12 +810,11 @@ namespace gs
                 Index2i piece = plan.Border[i];
                 Vector2d a = plan.V[piece.a], b = plan.V[piece.b];
                 if (run.Profile(a, b, ref hint, places)) run.AddHullVertices(a, b, 4 * Unit(a, b), places);
-                LeaveWall(run, plan, piece, places, walls, maxError, ref hint);
-                LeaveWall(run, plan, new Index2i(piece.b, piece.a), places, walls, maxError, ref hint);
                 inside[i] = BorderPoints(plan, piece, height[piece.a], height[piece.b], places, neighbours, maxError);
                 foreach (Refinement.Place p in inside[i]) if (p.Vertex < 0) total++;
             }
 
+            run.ReleaseRings();
             run.Grow(total);
             void SetPoint(int u, Vector2d p, double z)
             {
@@ -712,11 +824,11 @@ namespace gs
             }
             for (int i = 0; i < ringVertices.Count; ++i) {
                 SetPoint(firstIndex + i, plan.V[ringVertices[i]], height[ringVertices[i]]);
-                lineRun.KernelVertex[ringVertices[i]] = run.InsertFixedVertex(firstIndex + i);
+                kernelVertex[ringVertices[i]] = run.InsertFixedVertex(firstIndex + i);
             }
             for (int i = 0; i < inside.Length; ++i) {
                 if ((i & 255) == 0 && cancel()) return run.Fail(TerrainScatteredTINStatus.Cancelled, "cancelled");
-                int from = lineRun.KernelVertex[plan.Border[i].a], to = lineRun.KernelVertex[plan.Border[i].b];
+                int from = kernelVertex[plan.Border[i].a], to = kernelVertex[plan.Border[i].b];
                 foreach (Refinement.Place p in inside[i]) {
                     int v = p.Vertex;
                     if (v < 0) {
@@ -735,40 +847,6 @@ namespace gs
 
         // at least one unit in the last place of the coordinates of the segment
         static double Unit(Vector2d a, Vector2d b) => Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y))) / (1L << 52);
-
-        // Scan points on one straight line are a few units off it after a turn, so the hull passes some of them by, and the surface has a wall
-        // there, too thin for a vertex of the border behind it. A ring vertex on the hull would have the height at the top of the wall and
-        // spread the jump over the whole piece that leads inwards. So it takes the height behind the wall, 16 units straight inside the hull.
-        // Walls: that step inwards, per piece (from the hull vertex a) that starts with a wall.
-        static void HeightsBehindHull(Refinement run, LinePlan plan, IEnumerable<int> onHull, double[] height, double maxError, Dictionary<Index2i, Vector2d> walls, ref int hint)
-        {
-            var top = onHull.ToDictionary(v => v, v => height[v]);
-            for (int i = 0; i < plan.Border.Count && top.Count > 0; ++i) {
-                if (plan.HullPieces.Contains(i)) continue;
-                Index2i piece = plan.Border[i];
-                foreach (Index2i way in new[] { piece, new Index2i(piece.b, piece.a) }) {
-                    if (!top.TryGetValue(way.a, out double z0)) continue;
-                    Vector2d end = plan.V[way.a], d = plan.V[way.b] - end, side = plan.V[plan.HullNeighbours[way.a][0]] - end;
-                    Vector2d step = 16 * Unit(end, plan.V[way.b]) / side.Length * new Vector2d(-side.y, side.x);
-                    if (d.Dot(step) < 0) step = -step;
-                    double z = run.HeightAt(end.x + step.x, end.y + step.y, ref hint);
-                    if (Math.Abs(z - z0) <= maxError) continue;
-                    height[way.a] = z;
-                    walls.Add(way, step);
-                }
-            }
-        }
-
-        // Takes the places out of a piece's profile that lie in the wall at its hull end: less than 16 units inside the hull, with another height
-        // than the surface behind the wall. (At a small angle to the hull rounding moves them along the piece, even behind the next place.)
-        static void LeaveWall(Refinement run, LinePlan plan, Index2i piece, List<Refinement.Place> places, Dictionary<Index2i, Vector2d> walls, double maxError, ref int hint)
-        {
-            if (!walls.TryGetValue(piece, out Vector2d step)) return;
-            int h = hint;
-            places.RemoveAll(q => q.Vertex < 0 && (q.P - plan.V[piece.a]).Dot(step) <= step.LengthSquared
-                                  && Math.Abs(run.HeightAt(q.P.x + step.x, q.P.y + step.y, ref h) - q.Z) > maxError);
-            hint = h;
-        }
 
         // A rounded place is off its piece by up to 4 units in the last place. Two pieces that share an end could meet when both are bent like
         // this, so a place must keep 16 units from the others at the end piece.a. Pieces without a common end are the mesher's business: it
@@ -838,15 +916,22 @@ namespace gs
             return line.Where((p, i) => keep[i] && i > 0 && i + 1 < keep.Length).ToList();
         }
 
-        // the input points (duplicates included) that are in no triangle of the domain
-        static int CountOutside(Refinement run, List<int> outside, bool[] used, int un)
+        // The input points (duplicates included) that are in no triangle of the domain. Those near a line are left to be judged there, and the others of
+        // that list (they are in the domain) are taken out of it.
+        static int CountOutside(Refinement run, List<int> outside, bool[] used, int un, List<LinePoint> nearLines)
         {
             int n = 0;
-            foreach (int u in outside) n += run.Cloud.GroupSize(u);
-            for (int kv = 0; kv < used.Length; ++kv) {
-                if (kv == run.Kernel.Infinite || used[kv] || run.State.KToU[kv] >= un) continue;
-                n += run.Cloud.GroupSize(run.State.KToU[kv]);
+            var near = new HashSet<int>(nearLines.Select(p => p.U));
+            var left = new HashSet<int>();
+            void Count(int u)
+            {
+                if (near.Contains(u)) left.Add(u);
+                else n += run.Cloud.GroupSize(u);
             }
+            foreach (int u in outside) Count(u);
+            for (int kv = 0; kv < used.Length; ++kv)
+                if (kv != run.Kernel.Infinite && !used[kv] && run.State.KToU[kv] < un) Count(run.State.KToU[kv]);
+            nearLines.RemoveAll(p => !left.Contains(p.U));
             return n;
         }
 
@@ -870,9 +955,20 @@ namespace gs
                     int e = k.FindEdge(p.A, p.B), t = e / 3;
                     if (!InDomain(k, t)) t = k.H[e] / 3;
                     if (!InDomain(k, t)) { PointsOutsideDomain += cloud.GroupSize(p.U); continue; }
-                    run.State.EvalError(t, p.U, out err, out margin);
-                    over = run.State.CheckExceeds(t, p.U, err, margin);
-                    rawOver = run.State.ExactExceedsAtZ(t, p.U, low) || run.State.ExactExceedsAtZ(t, p.U, high);
+                    if (p.Beside) {
+                        // up to the plan's tolerance outside the triangle, whose slope says nothing there: by the height of the line itself
+                        Vector2d a = k.Pts[p.A], d = k.Pts[p.B] - a;
+                        double s = Math.Max(0, Math.Min(1, (new Vector2d(cloud.X[p.U], cloud.Y[p.U]) - a).Dot(d) / d.LengthSquared));
+                        double za = cloud.Z[run.State.KToU[p.A]], z = za + s * (cloud.Z[run.State.KToU[p.B]] - za);
+                        err = Math.Abs(z - cloud.Z[p.U]);
+                        margin = 8 * UnitRoundoff * (Math.Abs(za) + Math.Abs(z) + Math.Abs(cloud.Z[p.U]));
+                        over = err > MaxError + margin;
+                        rawOver = Math.Max(Math.Abs(z - low), Math.Abs(z - high)) > MaxError + margin;
+                    } else {
+                        run.State.EvalError(t, p.U, out err, out margin);
+                        over = run.State.CheckExceeds(t, p.U, err, margin);
+                        rawOver = run.State.ExactExceedsAtZ(t, p.U, low) || run.State.ExactExceedsAtZ(t, p.U, high);
+                    }
                 }
                 double upper = err + margin, raw = upper + cloud.HalfSpread[p.U];
                 if (cloud.HalfSpread[p.U] > 0 && raw >= SubnormalSafeFloor) raw += 2 * UnitRoundoff * raw;
@@ -887,7 +983,7 @@ namespace gs
             }
             lineRun.Conflicts.Sort();
             if (lineRun.Conflicts.Count > 0)
-                lineRun.Note = lineRun.Conflicts.Count + " point(s) lie exactly on a breakline and are more than MaxError off it (Conflicts, at most " + MaxConflict + ").";
+                lineRun.Note = lineRun.Conflicts.Count + " point(s) lie on a breakline and are more than MaxError off it (Conflicts, at most " + MaxConflict + ").";
         }
 
         // ---------------------------------------------------------------- do the lines agree with the points?

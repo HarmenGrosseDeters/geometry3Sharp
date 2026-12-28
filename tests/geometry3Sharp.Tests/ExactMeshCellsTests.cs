@@ -147,6 +147,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void FreeEdges_InTheOrderOfThePieces_WhateverThePointIds()
+        {
+            // (point ids of an arrangement depend on the threads: the pages listed against the order of their points)
+            Fan f = MakeFan(new[] { 0.0, 90, 180, 270 }, new[] { true, false, true, false });
+            f.Tris.Reverse();
+            ExactMeshCells c = ExactMeshCells.Build(f.Arr, f.Tris, All(4, false), All(4, false));
+            Assert.Equal(new[] { 0, 0, 1, 1, 2, 2, 3, 3 }, c.FreeEdges.Select(e => e.Key));
+            Assert.Equal(new[] { 1, 2, 1, 2, 1, 2, 1, 2 }, c.FreeEdges.Select(e => e.Value));
+            var none = Enumerable.Repeat(-1, 8).ToArray();
+            ExactMeshCells.Labelling lab = ExactMeshCells.Label(c, All(8, true), none, none, Uncut.Refuse);
+            Assert.Equal((Refusal.RimInsideWorkpiece, 0, 1), (lab.Reason, lab.Piece, lab.Corner));
+        }
+
+        [Fact]
         public void ATransparentPageJoinsTheWedgesOnBothOfItsSides()
         {
             // three pages at 0, 120, 240 degrees: with the middle one a wall: three cells; transparent: the two wedges next to it are one

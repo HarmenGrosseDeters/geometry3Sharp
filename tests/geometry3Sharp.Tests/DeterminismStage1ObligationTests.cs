@@ -100,7 +100,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.Empty(writes);
             // (the exception exists, so that the scan is seen to find writes at all)
-            Assert.Contains(Parse("mesh_ops/ExactMeshArrangement.cs").GetRoot().DescendantNodes().OfType<ArgumentSyntax>(),
+            Assert.Contains(Parse("mesh_ops/ExactMeshArrangement.BoxTree.cs").GetRoot().DescendantNodes().OfType<ArgumentSyntax>(),
                 x => x.Expression.ToString() == "PermutedTrees" && atomic_increment(x));
         }
 

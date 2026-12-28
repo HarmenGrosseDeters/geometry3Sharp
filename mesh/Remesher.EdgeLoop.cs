@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -43,6 +43,11 @@ namespace g3 {
             int new_eid = (cur_eid + nPrime) % nMaxEdgeID;
             bDone = (new_eid == 0);
             return new_eid;
+        }
+
+        internal virtual int progress_edge_count()
+        {
+            return nMaxEdgeID;
         }
 
 
@@ -349,22 +354,35 @@ namespace g3 {
         // (SeparateSweeps) triangle t of edge ab has an edge that is longer than ab and may not be split (eg a coarse fixed border), and the midpoint of ab
         // is so close to it that the triangle over it is poor (MinTriangleQuality). The edges beside such an edge stay too long however often they are split,
         // and each split halves the distance to it, until the triangles over it are flat
-        internal bool split_flattens_at_fixed_edge(int a, int b, int t)
+        internal bool split_flattens_at_fixed_edge(int a, int b, int t, int depth = 0)
         {
             if (constraints == null || t == DMesh3.InvalidID)
                 return false;
             Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), mid = 0.5 * (vA + vB);
             Index3i edges = mesh.GetTriEdges(t);
             for (int k = 0; k < 3; ++k) {
-                if (constraints.GetEdgeConstraint(edges[k]).CanSplit)
+                bool canSplit = constraints.GetEdgeConstraint(edges[k]).CanSplit;
+                if (canSplit && !(GradeFromFixedEdges && depth < GradeDepth))
                     continue;       // (ab itself, too)
                 Index2i ev = mesh.GetEdgeV(edges[k]);
                 Vector3d p = mesh.GetVertex(ev.a), q = mesh.GetVertex(ev.b);
-                if (p.DistanceSquared(q) > vA.DistanceSquared(vB) && TriangleQuality(ref p, ref q, ref mid) < MinTriangleQuality)
-                    return true;
+                if (!(p.DistanceSquared(q) > vA.DistanceSquared(vB) && TriangleQuality(ref p, ref q, ref mid) < MinTriangleQuality))
+                    continue;       // (ab itself, too)
+                if (canSplit) {
+                    Index2i et = mesh.GetEdgeT(edges[k]);
+                    if (split_flattens_at_fixed_edge(ev.a, ev.b, et.a == t ? et.b : et.a, depth + 1) == false)
+                        continue;
+                }
+                return true;
             }
             return false;
         }
+
+        // An edge whose split is refused beside a fixed edge stays long too, and splits in the triangle on its other side only flatten that one, pass
+        // after pass. With this it counts as a fixed edge there, and so on for the next edges: the edges get longer towards the fixed one, and its
+        // neighbourhood keeps good triangles. The edges compared grow from step to step; GradeDepth bounds the steps
+        internal bool GradeFromFixedEdges = false;
+        const int GradeDepth = 32;
 
         // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)

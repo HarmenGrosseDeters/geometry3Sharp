@@ -766,12 +766,12 @@ namespace g3
         /// </summary>
         public int DisconnectAllBowties(int nMaxIters = 10)
         {
-            List<int> bowties = new List<int>(MeshIterators.BowtieVertices(Mesh));
+            List<int> bowties = MeshIterators.bowtie_vertices(Mesh);
             int iter = 0;
             while (bowties.Count > 0 && iter++ < nMaxIters) {
                 foreach (int vid in bowties) 
                     DisconnectBowtie(vid);
-                bowties = new List<int>(MeshIterators.BowtieVertices(Mesh));
+                bowties = MeshIterators.bowtie_vertices(Mesh);
             }
 			return bowties.Count;
         }
@@ -804,6 +804,14 @@ namespace g3
         // (which happens if triangle would result in non-manifold mesh)
         public bool ReinsertSubmesh(DSubmesh3 sub, ref int[] new_tris, out IndexMap SubToNewV,
             DuplicateTriBehavior eDuplicateBehavior = DuplicateTriBehavior.AssertAbort)
+        {
+            return ReinsertSubmesh(sub, ref new_tris, out SubToNewV, eDuplicateBehavior, null);
+        }
+
+        // keptVertices: vertices of Mesh at its openings, which the removal of the region left in the mesh (also those without a triangle now); they are
+        // used again where the submesh has them at the same place
+        internal bool ReinsertSubmesh(DSubmesh3 sub, ref int[] new_tris, out IndexMap SubToNewV,
+            DuplicateTriBehavior eDuplicateBehavior, HashSet<int> keptVertices)
         {
             if (sub.BaseBorderV == null)
                 throw new Exception("MeshEditor.ReinsertSubmesh: Submesh does not have required boundary info. Call ComputeBoundaryInfo()!");
@@ -839,6 +847,8 @@ namespace g3
                                     new_v = base_v;
                                 }
                             }
+                            if (new_v == -1 && keptVertices != null && keptVertices.Contains(base_v) && Mesh.GetVertex(base_v) == submesh.GetVertex(sub_v))
+                                new_v = base_v;
                         }
 
                         // if that didn't happen, append new vtx
@@ -928,13 +938,28 @@ namespace g3
             return true;
         }
         /// <summary> new mesh containing all the given meshes (not welded), the i-th as triangle group i.
-        /// Vertex colors and UVs are not kept. </summary>
+        /// Vertex colors and UVs are not kept. The result has vertex normals if any mesh has them; those of the other meshes
+        /// are then computed from their triangles. </summary>
         public static DMesh3 Combine(params IMesh[] appendMeshes )
         {
             DMesh3 m = new DMesh3(bWantTriGroups: true);
             MeshEditor editor = new MeshEditor(m);
+            var lacking = new List<Interval1i>();      // vertex ids of the meshes without normals
             foreach ( var mesh in appendMeshes ) {
+                int first = m.MaxVertexID;
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
+                if (!mesh.HasVertexNormals && m.MaxVertexID > first)
+                    lacking.Add(new Interval1i(first, m.MaxVertexID - 1));
+            }
+            // (none has normals: none are claimed, else none is the (0,1,0) a new vertex gets by default, #4360)
+            if (Array.TrueForAll(appendMeshes, (part) => !part.HasVertexNormals)) {
+                m.DiscardVertexNormals();
+            } else if (lacking.Count > 0) {
+                var computed = new MeshNormals(m);
+                computed.Compute();
+                foreach (Interval1i part in lacking)
+                    for (int vid = part.a; vid <= part.b; ++vid)
+                        m.SetVertexNormal(vid, (Vector3f)computed.Normals[vid]);
             }
             return m;
         }
@@ -944,6 +969,27 @@ namespace g3
         {
             MeshEditor editor = new MeshEditor(appendTo);
             editor.AppendMesh(append, appendTo.AllocateTriangleGroup());
+        }
+
+
+        // as Append, for a result put together from parts: it has vertex normals if any part has them, and those of the
+        // other parts are then computed, so that none is the (0,1,0) a new vertex gets by default (#4360). An empty appendTo takes
+        // over whether the first part has normals
+        internal static void AppendKeepingNormals(DMesh3 appendTo, DMesh3 append)
+        {
+            if (appendTo.VertexCount == 0) {
+                if (append.HasVertexNormals) appendTo.EnableVertexNormals(Vector3f.AxisY);
+                else {
+                    appendTo.DiscardVertexNormals();
+                    appendTo.NormalsLeftOut = append.NormalsLeftOut;
+                }
+            } else if (append.HasVertexNormals && !appendTo.HasVertexNormals) {
+                MeshNormals.QuickCompute(appendTo);
+            } else if (!append.HasVertexNormals && appendTo.HasVertexNormals) {
+                append = new DMesh3(append);
+                MeshNormals.QuickCompute(append);
+            }
+            Append(appendTo, append);
         }
 
 
@@ -992,8 +1038,13 @@ namespace g3
         }
         public void AppendBox(Frame3f frame, Vector3f size, Colorf color)
         {
+            append_box(new Box3d(frame, size), color);
+        }
+        // (the box in double: a float center is off by up to 0.25 at map coordinates)
+        void append_box(Box3d box, Colorf color)
+        {
             TrivialBox3Generator boxgen = new TrivialBox3Generator() {
-                Box = new Box3d(frame, size),
+                Box = box,
                 NoSharedVertices = false
             };
             boxgen.Generate();
@@ -1005,35 +1056,32 @@ namespace g3
         }
         public void AppendLine(Segment3d seg, float size)
         {
-            Frame3f f = new Frame3f(seg.Center);
-            f.AlignAxis(2, (Vector3f)seg.Direction);
-            AppendBox(f, new Vector3f(size, size, seg.Extent));
+            AppendLine(seg, size, Colorf.White);
         }
         public void AppendLine(Segment3d seg, float size, Colorf color)
         {
-            Frame3f f = new Frame3f(seg.Center);
-            f.AlignAxis(2, (Vector3f)seg.Direction);
-            AppendBox(f, new Vector3f(size, size, seg.Extent), color);
+            Quaterniond q = Quaterniond.FromTo(Vector3d.AxisZ, seg.Direction);
+            append_box(new Box3d(seg.Center, q * Vector3d.AxisX, q * Vector3d.AxisY, q * Vector3d.AxisZ, new Vector3d(size, size, seg.Extent)), color);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, float size)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos), size);
+            editor.append_box(new Box3d(pos, size * Vector3d.One), Colorf.White);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, float size, Colorf color)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos), size*Vector3f.One, color);
+            editor.append_box(new Box3d(pos, size * Vector3d.One), color);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, Vector3d normal, float size)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos, normal), size);
+            editor.append_box(new Box3d(new Frame3f(Vector3f.Zero, normal), size * Vector3d.One) { Center = pos }, Colorf.White);
         }
         public static void AppendBox(DMesh3 mesh, Vector3d pos, Vector3d normal, float size, Colorf color)
         {
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(new Frame3f(pos, normal), size*Vector3f.One, color);
+            editor.append_box(new Box3d(new Frame3f(Vector3f.Zero, normal), size * Vector3d.One) { Center = pos }, color);
         }
         public static void AppendBox(DMesh3 mesh, Frame3f frame, Vector3f size, Colorf color)
         {
@@ -1043,10 +1091,8 @@ namespace g3
 
         public static void AppendLine(DMesh3 mesh, Segment3d seg, float size)
         {
-            Frame3f f = new Frame3f(seg.Center);
-            f.AlignAxis(2, (Vector3f)seg.Direction);
             MeshEditor editor = new MeshEditor(mesh);
-            editor.AppendBox(f, new Vector3f(size, size, seg.Extent));
+            editor.AppendLine(seg, size);
         }
 
 
@@ -1054,12 +1100,16 @@ namespace g3
 
         public void AppendPathSolid(IEnumerable<Vector3d> vertices, double radius, Colorf color)
         {
+            // (around the first vertex: the frames of the tube are in float)
+            var path = new List<Vector3d>(vertices);
+            Vector3d origin = path.Count > 0 ? path[0] : Vector3d.Zero;
             TubeGenerator tubegen = new TubeGenerator() {
-                Vertices = new List<Vector3d>(vertices),
+                Vertices = path.ConvertAll(v => v - origin),
                 Polygon = Polygon2d.MakeCircle(radius, 6),
                 NoSharedVertices = false
             };
             DMesh3 mesh = tubegen.Generate().MakeDMesh();
+            MeshTransforms.Translate(mesh, origin);
             if (Mesh.HasVertexColors)
                 mesh.EnableVertexColors(color);
             AppendMesh(mesh, Mesh.AllocateTriangleGroup());

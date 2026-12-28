@@ -44,6 +44,17 @@ namespace gs
         public bool DepthAboveLimit;
         /// <summary> an exit angle of the run is not above the tilt plus the margin (<see cref="MeshSheetExtension.DeltaMin"/>, <see cref="MeshSheetExtension.AngleMargin"/>) </summary>
         public bool GrazingExit;
+        /// <summary>
+        /// the largest tilt that the sheet's curvature behind the rim gives over a sampled depth, radians: a quadratic fitted to the sheet's vertices within two
+        /// depth limits of a rim vertex, of which only what exceeds twice the fit's standard error counts, and never more than the turning seen there (0 for a flat
+        /// sheet and where there is too little to tell; lower than the truth on coarse noisy sheets, and no measurement on very rough ones, where it can read high). The refusals and <see cref="U"/> do not use it
+        /// </summary>
+        public double CurvedDelta;
+        /// <summary>
+        /// a warning, not a refusal: at some rim point the curvature tilts the continuation further than the grazing check takes into account
+        /// (<see cref="CurvedDelta"/>), and by so much that the exit angle is not above it plus <see cref="MeshSheetExtension.AngleMargin"/>
+        /// </summary>
+        public bool CurvedExitMayGraze;
         /// <summary> the area of the strip inside the workpiece (after Compute() only, NaN otherwise) </summary>
         public double StripAreaInside = double.NaN;
         /// <summary> the smallest exit angle alpha and the largest tilt delta of the run, radians (NaN / 0 if no ray) </summary>
@@ -54,11 +65,11 @@ namespace gs
         /// section 5). It is not a bound: it assumes a straight alternative and a locally flat surface
         /// </summary>
         public double U;
-        /// <summary> U relative to the workpiece's volume (always, NaN if the volume is 0) and relative to the smaller of the two parts of the cut (after a cut only, NaN otherwise) </summary>
+        /// <summary> U relative to the workpiece's volume (the volume of the solid: space that two shells share counts once; NaN if it is 0 or cannot be computed) and relative to the smaller of the two parts of the cut (after a cut only, NaN otherwise) </summary>
         public double URelativeToWorkpiece = double.NaN, URelative = double.NaN;
         /// <summary> after Compute(): the connected components of the strip's curve on the workpiece's surface (the curve rule needs 1) and the number of distinct curve ids; -1 before </summary>
         public int CurveComponents = -1, CurveIds = -1;
-        /// <summary> the status that refused this run, or Success </summary>
+        /// <summary> the status that refused this run, or Success. A refusal of the whole sheet (the cut's) is set on every run </summary>
         public MeshSheetExtension.ExtensionStatus Refusal;
         /// <summary> in words: why this run is refused, or (Diagnose()) where its rays have no exit or the depth is above the limit; empty if there is nothing to say </summary>
         public string Witness = "";
@@ -173,7 +184,7 @@ namespace gs
             SheetNotSurface = 4,
             /// <summary> a continued rim vertex is shared by more than two rim edges (a bowtie): refused, no per-wedge points </summary>
             BowtieVertex = 5,
-            /// <summary> the two outward normals of a rim vertex cancel, or a rim triangle is degenerate </summary>
+            /// <summary> the two outward normals of a rim vertex cancel, or a rim triangle is degenerate and none behind it has a normal </summary>
             NoDirection = 6,
             /// <summary> the ray of a rim point leaves the workpiece nowhere (defensive: a point inside a closed workpiece always has an exit; only a rounding failure of the ray query could give none, and no input is known that does) </summary>
             NoExit = 7,
@@ -222,7 +233,7 @@ namespace gs
         public DMesh3 Sheet;
         /// <summary> the closed workpiece the sheet cuts (not modified) </summary>
         public DMesh3 Workpiece;
-        /// <summary> the limit of the depth of the rim, as a share of the sheet's diagonal (owner decision 2026-11-23: 5 %); a deeper rim is refused </summary>
+        /// <summary> the limit of the depth of the rim, as a share of the sheet's diagonal (owner decision 2026-11-23: 5 %); a deeper rim is refused. Compute() looks at the points of the strip and, between them, at <see cref="DiagnosisSamples"/> points per inside stretch of a rim edge; there the shorter of the ways along the strip's direction and at a right angle to the rim counts </summary>
         public double MaxExtension = 0.05;
         /// <summary> the cap of the overshoot beyond the exit, as a share of the diagonal (default 1 %); the overshoot is half the distance to the next surface, at least a few rounding units </summary>
         public double MaxOvershoot = 0.01;
@@ -236,7 +247,7 @@ namespace gs
         public double MaxUOverSmallerPart = double.PositiveInfinity;
         /// <summary> the depth of the subdivision of an outer edge (at most 2^depth pieces of a rim edge; default 14) </summary>
         public int MaxSubdivisionDepth = 14;
-        /// <summary> Diagnose(): the number of sample points per stretch of a rim edge inside the workpiece (default 8) </summary>
+        /// <summary> the number of sample points per stretch of a rim edge inside the workpiece (default 8): the depths, MeanDepth and U of Diagnose() and Compute(), and Compute()'s depth limit between the points of the strip </summary>
         public int DiagnosisSamples = 8;
         /// <summary> the other tools of the Difference the extended sheet will be cut with (their roles in OtherRoles, Solid where missing); the strip may meet none of them </summary>
         public IList<DMesh3> OtherTools;
@@ -354,6 +365,7 @@ namespace gs
             public bool Inside, OnSurface, HasDir;
             public Vector3d Dir;
             public double G, Alpha, Delta, Kappa;
+            public double Curvature = -1, Turn;      // CurvatureBehind, on demand
             public Vector3d P;
             public int Pid = -1;
         }
@@ -373,6 +385,8 @@ namespace gs
             public double Len;
             public List<double[]> Inside = new List<double[]>();
             public List<OPoint> Outer;
+            public double Deepest;               // the largest depth of the sampled points of the edge, and that ray's exit
+            public Vector3d DeepestAt;
         }
 
         struct PKey : IEquatable<PKey>
@@ -407,7 +421,9 @@ namespace gs
             double lap;
             bool failed, quiet;
             ExtensionStatus pendRefusal; string pendWitness; Vector3d? pendPoint;
-            int ctxEdge = -1, ctxVertex = -1;
+            double pendDepth;                                    // the deepest rim point a trial ray refused as too deep (quiet mode)
+            int ctxEdge = -1, ctxVertex = -1, ctxRun = -1;
+            double solidVolume; bool hasSolidVolume, united;     // the workpiece's volume, once per run; united: from the mesh united with itself
 
             public Builder(MeshSheetExtension op, bool diagnose) { S = op.Sheet; W = op.Workpiece; O = op; this.diagnose = diagnose; Rep.Diagnosed = diagnose; }
 
@@ -422,7 +438,27 @@ namespace gs
                 Rep.WitnessEdge = ctxEdge;
                 Rep.WitnessVertex = ctxVertex;
                 if (p.HasValue) { Rep.WitnessPoint = p.Value; Rep.HasWitnessPoint = true; }
+                // the run it belongs to (by the edge, or the run itself); a refusal of the whole sheet (the cut's) refuses every run
+                foreach (SheetExtensionRun run in Rep.Runs)
+                    if (ctxRun >= 0 ? run.Id == ctxRun : ctxEdge < 0 || run.EdgeIds.Contains(ctxEdge)) {
+                        run.Refusal = r;
+                        run.Witness = witness;
+                        if (r == ExtensionStatus.GrazingExit) run.GrazingExit = true;
+                        if (r == ExtensionStatus.DepthAboveLimit) run.DepthAboveLimit = true;
+                    }
                 return false;
+            }
+
+            // the rim is at least this deep: into the report and into the run of the edge the refusal is about
+            void ReportDepth(double g)
+            {
+                Rep.MaxDepth = Math.Max(Rep.MaxDepth, g);
+                Rep.MaxDepthRelative = Rep.MaxDepth / D;
+                foreach (SheetExtensionRun run in Rep.Runs)
+                    if (run.EdgeIds.Contains(ctxEdge)) {
+                        run.MaxDepth = Math.Max(run.MaxDepth, g);
+                        run.MaxDepthRelative = run.MaxDepth / D;
+                    }
             }
 
             double Lap() { double now = clock.Elapsed.TotalMilliseconds, d = now - lap; lap = now; return d; }
@@ -548,23 +584,236 @@ namespace gs
                     if (!S.IsBoundaryEdge(e))
                         continue;
                     int t = S.GetEdgeT(e).a;
-                    Vector3d n = TriNormal(S, t), c = S.GetTriCentroid(t);
-                    Index3i nb = S.GetTriNeighbourTris(t);
-                    for (int i = 0; i < 3; ++i) {
-                        if (nb[i] < 0) continue;
-                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, nb[i])))));
-                        double dist = (S.GetTriCentroid(nb[i]) - c).Length;
+                    Vector3d n = RimNormal(t), c = S.GetTriCentroid(t);
+                    foreach (int o in NeighboursWithNormal(t)) {
+                        double ang = Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(TriNormal(S, o)))));
+                        double dist = (S.GetTriCentroid(o) - c).Length;
                         if (dist > 0) k = Math.Max(k, ang / dist);
                     }
                 }
                 return k;
             }
 
+            // the neighbours of t; in place of one without a usable normal (it closes a T-junction, say) the nearest ones behind it that have one
+            List<int> NeighboursWithNormal(int t)
+            {
+                var res = new List<int>();
+                Index3i near = S.GetTriNeighbourTris(t);
+                for (int i = 0; i < 3; ++i) {
+                    if (near[i] < 0) continue;
+                    if (NoNormal(near[i]) == false) {
+                        if (res.Contains(near[i]) == false) res.Add(near[i]);
+                        continue;
+                    }
+                    // ring by ring, up to the first ring with a normal
+                    var seen = new HashSet<int> { t, near[i] };
+                    var front = new List<int> { near[i] };
+                    for (int ring = 0; ring < MaxRings && front.Count > 0; ++ring) {
+                        bool found = false;
+                        var next = new List<int>();
+                        foreach (int f in front) {
+                            Index3i nb = S.GetTriNeighbourTris(f);
+                            for (int j = 0; j < 3; ++j) {
+                                if (nb[j] < 0 || seen.Add(nb[j]) == false) continue;
+                                if (NoNormal(nb[j])) { next.Add(nb[j]); continue; }
+                                found = true;
+                                if (res.Contains(nb[j]) == false) res.Add(nb[j]);
+                            }
+                        }
+                        if (found)
+                            break;
+                        front = next;
+                    }
+                }
+                return res;
+            }
+
+            // (a sheet all of whose triangles are that low would be searched as a whole for each rim edge)
+            const int MaxRings = 16;
+
+            // the normal of the sheet at a rim triangle: its own, or if rounding can account for all that it differs by the one behind the middle of the triangle's longest edge
+            // (the mean, where several triangles meet there). Where it differs by more, the sheet bends there
+            Vector3d RimNormal(int t)
+            {
+                if (rim_normals.TryGetValue(t, out Vector3d known) == false)
+                    rim_normals[t] = known = ComputeRimNormal(t);
+                return known;
+            }
+
+            readonly Dictionary<int, Vector3d> rim_normals = new Dictionary<int, Vector3d>();
+
+            Vector3d ComputeRimNormal(int t)
+            {
+                Vector3d own = TriNormal(S, t);
+                double error = NormalError(t);
+                if (error < NoNormalError)
+                    return own;
+                Triangle3d tri = Tri(S, t);
+                double a = (tri.V1 - tri.V0).LengthSquared, b = (tri.V2 - tri.V1).LengthSquared, c = (tri.V0 - tri.V2).LengthSquared;
+                Vector3d mid = a >= b && a >= c ? (tri.V0 + tri.V1) / 2 : b >= c ? (tri.V1 + tri.V2) / 2 : (tri.V2 + tri.V0) / 2;
+                List<int> behind = NeighboursWithNormal(t);
+                var dist = behind.ConvertAll(o => {
+                    Triangle3d to = Tri(S, o);
+                    return new DistPoint3Triangle3(mid, to).Get();
+                });
+                Vector3d n = Vector3d.Zero;
+                for (int i = 0; i < behind.Count; ++i)
+                    if (dist.TrueForAll(d => dist[i] <= 2 * d))
+                        n += TriNormal(S, behind[i]);
+                double l = n.Length;
+                return l > 0 && (own.Dot(n) > 0 || error > 1) && own.Cross(n).Length <= error * l ? n / l : own;
+            }
+
+            // the triangle is so low that the rounding of its corners can turn its normal by some 1e-3
+            bool NoNormal(int t) { return NormalError(t) >= NoNormalError; }
+
+            const double NoNormalError = 8e-4;
+
+            // by how much the rounding of its corners can turn the normal of a triangle (radians, for small angles)
+            double NormalError(int t)
+            {
+                Triangle3d tri = Tri(S, t);
+                Vector3d e1 = tri.V1 - tri.V0, e2 = tri.V2 - tri.V0, e3 = tri.V2 - tri.V1;
+                double longest = Math.Max(e1.Length, Math.Max(e2.Length, e3.Length)), at = Math.Max(tri.V0.MaxAbs, Math.Max(tri.V1.MaxAbs, tri.V2.MaxAbs));
+                double height = longest > 0 ? (e1 / longest).Cross(e2).Length : 0;
+                return height > 0 ? 8 * MathUtil.Epsilon * at / height : double.MaxValue;
+            }
+
+            // the sheet's curvature behind the rim vertex, towards the rim, and the largest turning seen there (#4136). A quadratic in (x into the sheet, y along the rim)
+            // is fitted to the heights over the rim triangles' plane of all vertices within two depth limits, reached without crossing an edge that bends by more
+            // than 45 degrees. Only the part of its second derivative above two standard errors counts, so that noise is not read as curvature
+            void CurvatureBehind(VData vd)
+            {
+                vd.Curvature = 0;
+                // (along the rim a narrow strip is enough to average noise; it does not grow with a raised limit, or the work would grow with its square)
+                double window = 2 * maxDepthAbs, side = Math.Min(window / 4, 0.025 * D);
+                var n = Vector3d.Zero;
+                var front = new List<int>();
+                var seen = new HashSet<int>();
+                foreach (int e in S.VtxEdgesItr(vd.V)) {
+                    if (!S.IsBoundaryEdge(e))
+                        continue;
+                    n += RimNormal(S.GetEdgeT(e).a);
+                    Index2i ev = S.GetEdgeV(e);
+                    side = Math.Max(side, 2 * S.GetVertex(ev.a).Distance(S.GetVertex(ev.b)));      // (long triangles along the rim are not cut off)
+                }
+                n = n.Normalized;
+                Vector3d into = -(vd.Dir - n * vd.Dir.Dot(n)).Normalized, along = n.Cross(into);
+                if (n == Vector3d.Zero || into == Vector3d.Zero)
+                    return;
+                foreach (int t in S.VtxTrianglesItr(vd.V)) {
+                    front.Add(t);
+                    seen.Add(t);
+                }
+                var vertices = new List<int> { vd.V };
+                var taken = new HashSet<int> { vd.V };
+                double reach = 0;
+                // at least three rings, so that a coarse sheet has three rows to fit
+                for (int ring = 0; front.Count > 0 && (ring < 3 || reach < window); ++ring) {
+                    var next = new List<int>();
+                    foreach (int t in front) {
+                        Index3i tv = S.GetTriangle(t);
+                        Vector3d normal = TriNormal(S, t);
+                        vd.Turn = Math.Max(vd.Turn, Math.Acos(Math.Max(-1, Math.Min(1, n.Dot(normal)))));
+                        for (int k = 0; k < 3; ++k) {
+                            Vector3d q = S.GetVertex(tv[k]) - vd.Pos;
+                            if (ring >= 3 && (q.Dot(into) > window || Math.Abs(q.Dot(along)) > side))
+                                continue;
+                            if (taken.Add(tv[k])) {
+                                vertices.Add(tv[k]);
+                                reach = Math.Max(reach, q.Dot(into));
+                            }
+                        }
+                        Index3i nb = S.GetTriNeighbourTris(t);
+                        for (int k = 0; k < 3; ++k) {
+                            if (nb[k] < 0 || seen.Contains(nb[k]) || normal.Dot(TriNormal(S, nb[k])) < 0.7071067811865476)
+                                continue;
+                            Vector3d c = S.GetTriCentroid(nb[k]) - vd.Pos;
+                            if (ring >= 2 && (c.Dot(into) > window || Math.Abs(c.Dot(along)) > side))
+                                continue;
+                            seen.Add(nb[k]);
+                            next.Add(nb[k]);
+                        }
+                    }
+                    front = next;
+                }
+                if (!(reach > 0) || vertices.Count <= 6)
+                    return;
+
+                // least squares z = c0 + c1 x + c2 y + c3 x^2 + c4 x y + c5 y^2, in units of the reach; column 7 gives the variance factor of c3
+                var rows = new List<double[]>(vertices.Count);
+                var depths = new List<double>(vertices.Count);
+                var a = new double[6, 8];
+                foreach (int v in vertices) {
+                    Vector3d q = S.GetVertex(v) - vd.Pos;
+                    double x = q.Dot(into) / reach, y = q.Dot(along) / reach;
+                    var row = new[] { 1, x, y, x * x, x * y, y * y, q.Dot(n) / reach };
+                    rows.Add(row);
+                    depths.Add(x);
+                    for (int i = 0; i < 6; ++i) {
+                        for (int j = 0; j < 6; ++j)
+                            a[i, j] += row[i] * row[j];
+                        a[i, 6] += row[i] * row[6];
+                    }
+                }
+                // fewer than three distances from the rim give no curvature
+                depths.Sort();
+                int levels = 1;
+                double last = depths[0];
+                foreach (double x in depths)
+                    if (x - last > 0.05) {
+                        levels++;
+                        last = x;
+                    }
+                if (levels < 3)
+                    return;
+                a[3, 7] = 1;
+                for (int i = 1; i < 6; ++i)
+                    a[i, i] += 1e-9 * vertices.Count;          // (all vertices on one line along the rim leave y^2 open)
+                for (int c = 0; c < 6; ++c) {
+                    int p = c;
+                    for (int r = c + 1; r < 6; ++r)
+                        if (Math.Abs(a[r, c]) > Math.Abs(a[p, c])) p = r;
+                    if (!(Math.Abs(a[p, c]) > 0))
+                        return;
+                    for (int j = 0; j < 8; ++j) {
+                        double tmp = a[c, j]; a[c, j] = a[p, j]; a[p, j] = tmp;
+                    }
+                    for (int r = 0; r < 6; ++r) {
+                        if (r == c) continue;
+                        double f = a[r, c] / a[c, c];
+                        for (int j = c; j < 8; ++j)
+                            a[r, j] -= f * a[c, j];
+                    }
+                }
+                var fit = new double[6];
+                for (int i = 0; i < 6; ++i)
+                    fit[i] = a[i, 6] / a[i, i];
+                double rss = 0;
+                foreach (double[] row in rows) {
+                    double error = row[6];
+                    for (int i = 0; i < 6; ++i)
+                        error -= fit[i] * row[i];
+                    rss += error * error;
+                }
+                double se = Math.Sqrt(rss / (vertices.Count - 6) * Math.Max(0, a[3, 7] / a[3, 3]));
+                double slope = 1 + fit[1] * fit[1];
+                vd.Curvature = Math.Max(0, Math.Abs(2 * fit[3]) - 4 * se) / (slope * Math.Sqrt(slope)) / reach;
+            }
+
+            // the tilt the curvature behind the two ends of a rim edge gives over the depth g
+            double CurvedTilt(VData va, VData vb, double g)
+            {
+                if (va.Curvature < 0) CurvatureBehind(va);
+                if (vb.Curvature < 0) CurvatureBehind(vb);
+                return Math.Max(Math.Min(va.Curvature * g, va.Turn), Math.Min(vb.Curvature * g, vb.Turn));
+            }
+
             Vector3d OutwardNormal(int e, out bool ok)
             {
                 Index2i ab = S.GetOrientedBoundaryEdgeV(e);
                 Vector3d A = S.GetVertex(ab.a), B = S.GetVertex(ab.b);
-                Vector3d N = TriNormal(S, S.GetEdgeT(e).a);
+                Vector3d N = RimNormal(S.GetEdgeT(e).a);
                 Vector3d n = (B - A).Cross(N);
                 double l = n.Length;
                 ok = l > 0 && N.LengthSquared > 0.5;
@@ -616,14 +865,18 @@ namespace gs
                 return RayCore(p, d, kappa, out g, out alpha, out delta, out gap, out List<int> exitTris);
             }
 
-            // (also the triangles of the exit group)
-            bool RayCore(Vector3d p, Vector3d d, double kappa, out double g, out double alpha, out double delta, out double gap, out List<int> exitTris)
+            // (also the triangles of the exit group). toExit: where shells of the workpiece overlap or nest, the ray's first hit can lie inside the solid; the exit is then
+            // the first hit beyond which the ray is no longer inside (the construction takes the first hit and refuses a new point that is not outside)
+            bool RayCore(Vector3d p, Vector3d d, double kappa, out double g, out double alpha, out double delta, out double gap, out List<int> exitTris, bool toExit = false)
             {
                 g = alpha = delta = 0; gap = double.PositiveInfinity; exitTris = null;
                 var groups = RayGroups(p, d);
                 if (groups.Count == 0)
                     return false;
                 int gi = O.UseLastExit ? groups.Count - 1 : 0;
+                if (toExit)
+                    while (gi + 1 < groups.Count && IsInside(p + d * ((groups[gi].Key + groups[gi + 1].Key) / 2)))
+                        ++gi;
                 exitTris = groups[gi].Value;
                 g = groups[gi].Key;
                 gap = gi + 1 < groups.Count ? groups[gi + 1].Key - g : double.PositiveInfinity;
@@ -764,11 +1017,9 @@ namespace gs
                 if (!O.FixedOvershoot)
                     gap = NearPassGap(p, d, g, gap, exitTris);
                 if ((O.Verify & Rules.Depth) != 0 && g > maxDepthAbs) {
-                    if (!quiet) {
-                        Rep.MaxDepth = Math.Max(Rep.MaxDepth, g);
-                        Rep.MaxDepthRelative = Rep.MaxDepth / D;
-                    }
-                    return Fail(ExtensionStatus.DepthAboveLimit, "depth " + g.ToString("R") + " = " + (g / D).ToString("0.####") + " of the diagonal", p);
+                    if (quiet) pendDepth = Math.Max(pendDepth, g);
+                    else ReportDepth(g);
+                    return Fail(ExtensionStatus.DepthAboveLimit, DepthText(g), p);
                 }
                 if ((O.Verify & Rules.Grazing) != 0 && alpha <= delta + O.AngleMargin)
                     return Fail(ExtensionStatus.GrazingExit, "exit angle " + (alpha * 180 / Math.PI).ToString("0.##") + " deg, delta " + (delta * 180 / Math.PI).ToString("0.##") + " deg", p + d * g);
@@ -779,6 +1030,8 @@ namespace gs
                     return Fail(ExtensionStatus.NewPointNotOutside, "a new point is not strictly outside the workpiece (exit at depth " + g.ToString("R") + ", next surface " + gap.ToString("R") + " beyond; winding " + tree.WindingNumber(P).ToString("R") + ", distance " + Dist(P).ToString("R") + ")", P);
                 return true;
             }
+
+            string DepthText(double g) { return "depth " + g.ToString("R") + " = " + (g / D).ToString("0.####") + " of the diagonal"; }
 
             bool Prepare(VData vd)
             {
@@ -801,7 +1054,8 @@ namespace gs
 
             // the outer segment p-q touches the workpiece (exact). An end that lies on the surface (a rim vertex exactly on it, g = 0) is not a contact by itself: for a triangle that contains
             // that end the segment is a contact only if it also lies in that triangle's plane (a line meets a plane once; the segment is conservatively a contact then, also where it
-            // leaves the triangle at once). No window around the end is excluded
+            // leaves the triangle at once). No window around the end is excluded. If both ends lie on it, in different triangles, and it meets no other triangle, it runs inside or
+            // outside as a whole: inside it is a contact too
             bool OuterTouches(OPoint p, OPoint q)
             {
                 Vector3d a = p.P, b = q.P;
@@ -823,7 +1077,7 @@ namespace gs
                         if (ExactPredicates.Orient3d(tri.V0, tri.V1, tri.V2, other) == 0) hit = true;    // in the plane of the triangle that contains the end
                     }
                 });
-                return hit;
+                return hit || (p.OnSurface && q.OnSurface && IsInside((a + b) / 2));
             }
 
             static Vector3d InterpDir(VData va, VData vb, double s)
@@ -851,6 +1105,7 @@ namespace gs
                     return !strict || Fail(ExtensionStatus.OuterEdgeInside, "no inside part of rim edge " + e.Eid + " between the points of a failing outer segment", e.Outer[i].P);
                 OPoint pt = null;
                 pendRefusal = ExtensionStatus.Success;
+                pendDepth = 0;
                 foreach (double f in new[] { 0.5, 0.4142135623730951, 0.5857864376269049 }) {
                     double s = lo0 + (hi0 - lo0) * f;
                     Vector3d M = e.PA + (e.PB - e.PA) * s;
@@ -866,6 +1121,7 @@ namespace gs
                 if (pt == null) {
                     if (!strict) return true;
                     bool had = pendRefusal != ExtensionStatus.Success;
+                    if (pendRefusal == ExtensionStatus.DepthAboveLimit) ReportDepth(pendDepth);
                     return Fail(had ? pendRefusal : ExtensionStatus.OuterEdgeInside, had ? pendWitness : "no usable point of subdivision on rim edge " + e.Eid, pendPoint ?? e.Outer[i].P);
                 }
                 e.Outer.Insert(i + 1, pt);
@@ -1052,9 +1308,13 @@ namespace gs
                 if (diagnose)
                     return Diagnosis(edges);
                 if (edges.Count == 0) {
+                    FinishRuns(Rep.Runs, new double[Rep.Runs.Count]);
                     Rep.ConstructMs = Lap();
                     return RunCutOnly();
                 }
+
+                // the runs (chosen edges joined at a vertex that is inside, so that a refusal below names its run)
+                List<SheetExtensionRun> runs = BuildRuns(edges, v => GetV(v).Inside);
 
                 // 2./3. direction, ray, depth per rim vertex of a chosen edge
                 foreach (REdge e in edges) {
@@ -1063,7 +1323,6 @@ namespace gs
                         return Finish(null);
                 }
                 ctxEdge = -1; ctxVertex = -1;
-                List<SheetExtensionRun> runs = BuildRuns(edges, v => vdata[v].G > 0);
 
                 // 4. the outer polyline of each edge, subdivided where it passes through the workpiece
                 foreach (REdge e in edges) {
@@ -1088,7 +1347,7 @@ namespace gs
                 if ((O.Verify & Rules.InvertedQuad) != 0) {
                     // no strip triangle is turned against the sheet triangle it continues (a quad whose outer edge runs backwards folds over)
                     foreach (REdge e in edges) {
-                        Vector3d nSheet = TriNormal(S, e.Tri);
+                        Vector3d nSheet = RimNormal(e.Tri);
                         foreach (Index3i lt in StripLocal(e.Outer.Count - 1)) {
                             Vector3d a = LocalPos(e, lt.a), b = LocalPos(e, lt.b), c = LocalPos(e, lt.c);
                             if (a == b || b == c || a == c) continue;
@@ -1105,7 +1364,7 @@ namespace gs
 
                 // the strip
                 DMesh3 ext = new DMesh3(S);
-                var newTris = new HashSet<int>();      // the ids AppendTriangle returned: it reuses freed ids, so the strip is not "the ids above the sheet's"
+                var newTris = new Dictionary<int, int>();      // triangle -> run; the ids AppendTriangle returned: it reuses freed ids, so the strip is not "the ids above the sheet's"
                 if (ext.MaxVertexID != S.MaxVertexID || ext.MaxTriangleID != S.MaxTriangleID) {
                     Fail(ExtensionStatus.ConstructionFailed, "the copy of the sheet changed its ids");
                     return Finish(null);
@@ -1129,7 +1388,7 @@ namespace gs
                             continue;
                         Index3i tt = O.FlipQuads ? new Index3i(t.a, t.c, t.b) : t;
                         int newId = ext.AppendTriangle(tt, S.HasTriangleGroups ? S.GetTriangleGroup(e.Tri) : -1);
-                        if (newId >= 0) newTris.Add(newId);
+                        if (newId >= 0) newTris[newId] = e.Run;
                         if (newId < 0) {
                             ctxEdge = e.Eid;
                             Fail(ExtensionStatus.ConstructionFailed, "a strip triangle cannot be appended to a manifold mesh", ext.GetVertex(t.a));
@@ -1142,13 +1401,23 @@ namespace gs
                 Rep.NewVertices = ext.VertexCount - nv0;
                 Rep.NewTriangles = ext.TriangleCount - S.TriangleCount;
                 Rep.Candidate = ext;
-                RunStats(edges, runs);
+                RunStats(edges, runs, out double[] deepest, out Vector3d[] deepestAt);
                 Rep.ConstructMs += Lap();
+
+                // (the limit is on the rim, not only on the points of the strip: a rim can be deeper between two of them, where the outer edge needed no subdivision)
+                if ((O.Verify & Rules.Depth) != 0)
+                    for (int r = 0; r < runs.Count; ++r)
+                        if (deepest[r] > maxDepthAbs) {
+                            ctxRun = r;
+                            Fail(ExtensionStatus.DepthAboveLimit, DepthText(deepest[r]) + " between the points of the strip", deepestAt[r]);
+                            return Finish(null);
+                        }
 
                 // 5b. the curve rule per run (and the coplanar contact)
                 int totalCurves = 0;
                 for (int r = 0; r < runs.Count; ++r) {
-                    var strip = new DMesh3();
+                    ctxRun = r;
+                    var strip = DMesh3.WithoutNormals();
                     var map = new Dictionary<int, int>();
                     foreach (Index3i t in stripTris[r]) {
                         var l = new int[3];
@@ -1158,7 +1427,6 @@ namespace gs
                         strip.AppendTriangle(l[0], l[1], l[2]);
                     }
                     if ((O.Verify & Rules.CoplanarContact) != 0 && Coplanar(strip, out Vector3d at)) {
-                        runs[r].Refusal = ExtensionStatus.CoplanarContact;
                         Fail(ExtensionStatus.CoplanarContact, "run " + r + ": a strip triangle lies in the plane of a face of the workpiece and overlaps it", at);
                         Rep.VerifyMs += Lap();
                         return Finish(null);
@@ -1183,7 +1451,6 @@ namespace gs
                     }
                     runs[r].StripAreaInside = area;
                     if ((O.Verify & Rules.CurveRule) != 0 && comps != 1) {
-                        runs[r].Refusal = ExtensionStatus.CurveRule;
                         Fail(ExtensionStatus.CurveRule, "run " + r + ": the strip meets the workpiece's surface in " + comps + " separate curves where 1 was expected (" + (comps > 1 ? "the second one near " + second.ToString() : "no curve") + "): the strip pierces a part of the workpiece between its rim and its outer edge", comps > 1 ? second : (Vector3d?)null);
                         Rep.VerifyMs += Lap();
                         return Finish(null);
@@ -1191,12 +1458,14 @@ namespace gs
                     Rep.VerifyMs += Lap();
                 }
                 Rep.CurveCount = totalCurves;
+                ctxRun = -1;
 
                 // 5c. the strip meets neither the sheet, nor itself, nor another tool
                 if ((O.Verify & Rules.MeetsSheet) != 0) {
                     foreach (Index2i pr in MeshRepairMetrics.SelfIntersectionPairs(ext)) {
-                        bool n0 = newTris.Contains(pr.a), n1 = newTris.Contains(pr.b);
+                        bool n0 = newTris.ContainsKey(pr.a), n1 = newTris.ContainsKey(pr.b);
                         if (!n0 && !n1) continue;
+                        ctxRun = newTris[n0 ? pr.a : pr.b];
                         Fail(n0 && n1 ? ExtensionStatus.MeetsItself : ExtensionStatus.MeetsSheet, "triangles " + pr.a + " and " + pr.b + " of the extended sheet intersect", ext.GetTriCentroid(n0 ? pr.a : pr.b));
                         Rep.VerifyMs += Lap();
                         return Finish(null);
@@ -1205,9 +1474,9 @@ namespace gs
                 if ((O.Verify & Rules.MeetsOtherTool) != 0 && O.OtherTools != null) {
                     foreach (DMesh3 tool in O.OtherTools) {
                         var tt = new DMeshAABBTree3(tool, true);
-                        bool hit = false; Vector3d at = Vector3d.Zero;
+                        bool hit = false; Vector3d at = Vector3d.Zero; int hitRun = -1;
                         foreach (int t in ext.TriangleIndices()) {
-                            if (hit || !newTris.Contains(t)) continue;
+                            if (hit || !newTris.ContainsKey(t)) continue;
                             Triangle3d a = Tri(ext, t);
                             var box = TriBox(a);
                             tt.DoTraversal(new DMeshAABBTree3.TreeTraversal {
@@ -1215,11 +1484,12 @@ namespace gs
                                 NextTriangleF = tid => {
                                     if (hit) return;
                                     Triangle3d b = Tri(tool, tid);
-                                    if (ExactTriangleIntersection.Intersects(ref a, ref b)) { hit = true; at = ext.GetTriCentroid(t); }
+                                    if (ExactTriangleIntersection.Intersects(ref a, ref b)) { hit = true; at = ext.GetTriCentroid(t); hitRun = newTris[t]; }
                                 }
                             });
                         }
                         if (hit) {
+                            ctxRun = hitRun;
                             Fail(ExtensionStatus.MeetsOtherTool, "the strip meets another tool", at);
                             Rep.VerifyMs += Lap();
                             return Finish(null);
@@ -1294,6 +1564,8 @@ namespace gs
                         NextTriangleF = tid => {
                             if (found) return;
                             Triangle3d b = Tri(W, tid);
+                            if (ExactTriangleIntersection.IsDegenerate(ref b))
+                                return;         // (no face, and every point is in a plane with it)
                             if (ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V0) != 0 || ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V1) != 0 || ExactPredicates.Orient3d(b.V0, b.V1, b.V2, a.V2) != 0)
                                 return;
                             if (ExactTriangleIntersection.Intersects(ref a, ref b)) { found = true; where = (a.V0 + a.V1 + a.V2) / 3; }
@@ -1331,7 +1603,7 @@ namespace gs
 
             // the per-run depth, direction estimate and mean depth after the construction: the largest depth, the exit angle and the tilt of the strip's polyline points; the mean depth
             // and U from the same samples as the diagnosis (SampleRuns), over the part of the rim that is inside, as InsideLength is measured
-            void RunStats(List<REdge> edges, List<SheetExtensionRun> runs)
+            void RunStats(List<REdge> edges, List<SheetExtensionRun> runs, out double[] deepest, out Vector3d[] deepestAt)
             {
                 foreach (REdge e in edges) {
                     SheetExtensionRun r = runs[e.Run];
@@ -1346,22 +1618,96 @@ namespace gs
                 var gInt = new double[runs.Count];
                 SampleRuns(edges, runs, gInt, false);
                 FinishRuns(runs, gInt);
+                deepest = new double[runs.Count];
+                deepestAt = new Vector3d[runs.Count];
+                foreach (REdge e in edges)
+                    if (e.Deepest > deepest[e.Run]) { deepest[e.Run] = e.Deepest; deepestAt[e.Run] = e.DeepestAt; }
             }
 
             void FinishRuns(List<SheetExtensionRun> runs, double[] gInt)
             {
-                double vw = Math.Abs(Volume(W));
+                // (the volume takes a union where parts overlap: not asked for where nothing is compared with it)
+                Func<double, double> share = u => u == 0 ? 0 : WorkpieceVolume() > 0 ? u / WorkpieceVolume() : double.NaN;
                 for (int i = 0; i < runs.Count; ++i) {
                     SheetExtensionRun r = runs[i];
                     r.MeanDepth = r.InsideLength > 0 ? gInt[i] / r.InsideLength : 0;
                     r.MaxDepthRelative = D > 0 ? r.MaxDepth / D : 0;
                     r.MeanDepthRelative = D > 0 ? r.MeanDepth / D : 0;
-                    r.URelativeToWorkpiece = vw > 0 ? r.U / vw : double.NaN;
+                    r.URelativeToWorkpiece = share(r.U);
                     Rep.U += r.U;
                     Rep.MaxDepth = Math.Max(Rep.MaxDepth, r.MaxDepth);
                 }
                 Rep.MaxDepthRelative = D > 0 ? Rep.MaxDepth / D : 0;
-                Rep.URelativeToWorkpiece = vw > 0 ? Rep.U / vw : double.NaN;
+                Rep.URelativeToWorkpiece = share(Rep.U);
+            }
+
+            // the volume of the workpiece as the solid the boolean reads. The signed sum over its triangles counts a region inside two shells twice, so where two shells
+            // can share a region (their boxes overlap) the mesh is united with itself first; NaN if that fails
+            double WorkpieceVolume()
+            {
+                if (!hasSolidVolume) {
+                    if (ShellBoxesOverlap(W))
+                        Unite();
+                    else
+                        solidVolume = Math.Abs(Volume(W));
+                    hasSolidVolume = true;
+                }
+                return solidVolume;
+            }
+
+            void Unite()
+            {
+                // (only its volume is used: no safe rounding is needed)
+                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, SafeRounding = false };
+                union.Compute();
+                solidVolume = union.Status == ExactMeshBoolean.BooleanStatus.Success && union.Result != null ? Math.Abs(Volume(union.Result)) : double.NaN;
+                hasSolidVolume = united = true;
+            }
+
+            // whether the boxes of two edge-connected parts of the mesh overlap with a volume (a sweep along x)
+            static bool ShellBoxesOverlap(DMesh3 m)
+            {
+                // the parts, by union-find over the triangles that share an edge
+                var parent = new int[m.MaxTriangleID];
+                for (int i = 0; i < parent.Length; ++i) parent[i] = i;
+                foreach (int e in m.EdgeIndices()) {
+                    Index2i et = m.GetEdgeT(e);
+                    if (et.b >= 0) parent[Root(parent, et.a)] = Root(parent, et.b);
+                }
+                int first = -1;
+                bool more = false;
+                foreach (int t in m.TriangleIndices()) {
+                    int r = Root(parent, t);
+                    if (first < 0) first = r;
+                    else if (r != first) { more = true; break; }
+                }
+                if (!more)
+                    return false;                                  // one part: no boxes to compare
+                var partBox = new Dictionary<int, AxisAlignedBox3d>();
+                foreach (int t in m.TriangleIndices()) {
+                    int r = Root(parent, t);
+                    if (!partBox.TryGetValue(r, out AxisAlignedBox3d box)) box = AxisAlignedBox3d.Empty;
+                    Index3i tv = m.GetTriangle(t);
+                    for (int i = 0; i < 3; ++i) box.Contain(m.GetVertex(tv[i]));
+                    partBox[r] = box;
+                }
+                var boxes = partBox.Values.ToList();
+                boxes.Sort((a, b) => a.Min.x.CompareTo(b.Min.x));
+                var open = new List<AxisAlignedBox3d>();
+                foreach (AxisAlignedBox3d b in boxes) {
+                    open.RemoveAll(a => a.Max.x <= b.Min.x);
+                    foreach (AxisAlignedBox3d a in open)
+                        if (a.Min.y < b.Max.y && b.Min.y < a.Max.y && a.Min.z < b.Max.z && b.Min.z < a.Max.z)
+                            return true;
+                    open.Add(b);
+                }
+                return false;
+            }
+
+            static int Root(int[] parent, int x)
+            {
+                while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+                return x;
             }
 
             // the first-order estimate of the cut's change per unit of rim for a continuation tilted by delta (design section 5)
@@ -1401,7 +1747,16 @@ namespace gs
                     if (!string.IsNullOrEmpty(notClean))
                         return Fail(ExtensionStatus.CutNotClean, "the cut with the sheet is accepted by the sheet role but is not clean: " + notClean);
                 }
-                double vw = Volume(W), vk = Volume(op.Result);
+                // (the boolean saw a shell of the input cross itself: the signed sum counts that part twice)
+                if (op.SelfIntersectingPairs > 0 && !united) {
+                    Unite();
+                    double v = solidVolume;
+                    if (runs.Count > 0)
+                        Rep.URelativeToWorkpiece = v > 0 ? Rep.U / v : double.NaN;
+                    foreach (SheetExtensionRun r in runs)
+                        r.URelativeToWorkpiece = v > 0 ? r.U / v : double.NaN;
+                }
+                double vw = WorkpieceVolume(), vk = Volume(op.Result);
                 Rep.SmallerPart = Math.Min(vk, vw - vk);
                 if (Rep.SmallerPart > 0) {
                     Rep.URelative = Rep.U / Rep.SmallerPart;
@@ -1436,7 +1791,7 @@ namespace gs
                             double s = pt.Key, w = pt.Value;
                             Vector3d M = e.PA + (e.PB - e.PA) * s;
                             Vector3d d = InterpDir(va, vb, s);
-                            if (!RayCore(M, d, Math.Max(va.Kappa, vb.Kappa), out double g, out double alpha, out double delta, out double gap)) {
+                            if (!RayCore(M, d, Math.Max(va.Kappa, vb.Kappa), out double g, out double alpha, out double delta, out double gap, out List<int> exitTris, true)) {
                                 if (diagnosis) {
                                     if (!run.NoExit) run.Witness = "the ray of rim edge " + e.Eid + " at " + M + " leaves the workpiece nowhere";
                                     run.NoExit = true;
@@ -1444,10 +1799,24 @@ namespace gs
                                 continue;
                             }
                             run.MaxDepth = Math.Max(run.MaxDepth, g);
+                            double nearest = g; Vector3d nearestAt = M + d * g;
+                            // (between the points of the strip the direction is interpolated and can lean far along the rim, which makes the ray longer than the sheet
+                            // has to go: the limit holds where the ray at a right angle to the rim is too long as well)
+                            if (g > maxDepthAbs) {
+                                Vector3d across = OutwardNormal(e.Eid, out bool ok);
+                                if (ok && RayCore(M, across, 0, out double gAcross, out _, out _, out _, out _, true) && gAcross < nearest) {
+                                    nearest = gAcross;
+                                    nearestAt = M + across * gAcross;
+                                }
+                            }
+                            if (nearest > e.Deepest) { e.Deepest = nearest; e.DeepestAt = nearestAt; }
                             gInt[e.Run] += g * w;
                             run.U += UnitU(g, alpha, delta) * w;
+                            double curved = CurvedTilt(va, vb, g);
+                            run.CurvedDelta = Math.Max(run.CurvedDelta, curved);
+                            if (curved > delta && alpha <= curved + O.AngleMargin) run.CurvedExitMayGraze = true;
                             if (!diagnosis) continue;
-                            if (g > maxDepthAbs) run.DepthAboveLimit = true;
+                            if (nearest > maxDepthAbs) run.DepthAboveLimit = true;
                             if (alpha <= delta + O.AngleMargin) run.GrazingExit = true;
                             run.MinAlpha = double.IsNaN(run.MinAlpha) ? alpha : Math.Min(run.MinAlpha, alpha);
                             run.MaxDelta = Math.Max(run.MaxDelta, delta);

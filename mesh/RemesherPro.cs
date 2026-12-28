@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections;
@@ -178,8 +178,10 @@ namespace gs
                         bContinue = false;
                     if ((double)nSplits / (double)mesh.EdgeCount < 0.01)
                         bContinue = false;
-                    if (Cancelled())
+                    if (Cancelled()) {
+                        ResetQueue();
                         return;
+                    }
                 };
                 ResetQueue();
             }
@@ -241,8 +243,10 @@ namespace gs
                         bContinue = false;
                     if ((double)nSplits / (double)mesh.EdgeCount < 0.01)
                         bContinue = false;
-                    if (Cancelled())
+                    if (Cancelled()) {
+                        ResetQueue();
                         return;
+                    }
                 };
                 ResetQueue();
             }
@@ -338,12 +342,15 @@ namespace gs
             begin_ops();
 
             IEnumerable<int> edgesItr = EdgesIterator();
+            int totalEdges;
             if (modified_edges == null) {
                 modified_edges = new HashSet<int>();
+                totalEdges = mesh.MaxEdgeID;
             } else {
                 order_queued_edges();
                 edgesItr = edges_buffer;
                 modified_edges.Clear();
+                totalEdges = edges_buffer.Count;
             }
 
             int startEdges = Mesh.EdgeCount;
@@ -366,11 +373,27 @@ namespace gs
             };
 
 
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
+            if (activeProgress != null) {
+                activeProgress.BeginStage("fast_split", totalEdges);
+                if (Cancelled()) {
+                    ResetQueue();
+                    end_ops();
+                    goto abort_compute;
+                }
+            }
+
             ModifiedEdgesLastPass = 0;
             int processedLastPass = 0;
+            int visitedEdges = 0;
             foreach (int cur_eid in edgesItr) {
-                if (Cancelled())
+                if (Cancelled()) {
+                    ResetQueue();
+                    end_ops();
                     goto abort_compute;
+                }
 
                 if (mesh.IsEdge(cur_eid)) {
                     Index2i ev = mesh.GetEdgeV(cur_eid);
@@ -384,7 +407,18 @@ namespace gs
                         splitEdges++;
                     } 
                 }
+
+                if (activeProgress != null) {
+                    activeProgress.ReportUnits("fast_split", ++visitedEdges, totalEdges);
+                    if (Cancelled()) {
+                        ResetQueue();
+                        end_ops();
+                        goto abort_compute;
+                    }
+                }
             }
+            if (activeProgress != null)
+                activeProgress.CompleteStage("fast_split", totalEdges);
             end_ops();
 
             //System.Console.WriteLine("FastSplitIteration: start {0}  end {1}  processed: {2}   modified: {3}  queue: {4}",
@@ -397,6 +431,9 @@ namespace gs
             end_pass();
 
             return splitEdges;
+            } finally {
+                activeProgress = prevProgress;
+            }
         }
 
 
@@ -416,12 +453,16 @@ namespace gs
             if (has_non_finite_vertices())
                 return;
 
+            holdAttempts = 0;       // (a cancelled repeat leaves it above 0)
             while (remesh_iteration()) { }      // (RejectInvertingPasses: again without the parts that it turned inside out)
         }
 
         // one attempt of RemeshIteration; true: it was undone and has to be repeated
         bool remesh_iteration()
         {
+            StageProgressReporter prevProgress = activeProgress;
+            activeProgress = prevProgress ?? CreateProgressReporter();
+            try {
             begin_pass();
             object inversionGuard = begin_inversion_guard();
 
@@ -433,23 +474,43 @@ namespace gs
             begin_ops();
 
             IEnumerable<int> edgesItr = EdgesIterator();
+            int totalEdges;
             if (modified_edges == null) {
                 detect_closed_mesh();       // the full pass after construction or ResetQueue() (required after an external edit): detect the boundary again
                 modified_edges = new HashSet<int>();
+                totalEdges = mesh.MaxEdgeID;
             } else {
                 order_queued_edges();
                 edgesItr = edges_buffer;
                 modified_edges.Clear();
+                totalEdges = edges_buffer.Count;
             }
 
             int startEdges = Mesh.EdgeCount;
             int flips = 0, splits = 0, collapes = 0;
 
+            if (activeProgress != null) {
+                activeProgress.BeginStage("edges", totalEdges);
+                if (Cancelled()) {
+                    ResetQueue();
+                    cancel_inversion_guard();
+                    end_ops();
+                    end_pass();
+                    return false;
+                }
+            }
+
             ModifiedEdgesLastPass = 0;
             int processedLastPass = 0;
+            int visitedEdges = 0;
             foreach (int cur_eid in edgesItr) {
-                if (Cancelled())
+                if (Cancelled()) {
+                    ResetQueue();
+                    cancel_inversion_guard();
+                    end_ops();
+                    end_pass();
                     return false;
+                }
 
                 if (mesh.IsEdge(cur_eid)) {
                     Index2i ev = mesh.GetEdgeV(cur_eid);
@@ -477,15 +538,32 @@ namespace gs
                         flips++;
                     }
                 }
+
+                if (activeProgress != null) {
+                    activeProgress.ReportUnits("edges", ++visitedEdges, totalEdges);
+                    if (Cancelled()) {
+                        ResetQueue();
+                        cancel_inversion_guard();
+                        end_ops();
+                        end_pass();
+                        return false;
+                    }
+                }
             }
+            if (activeProgress != null)
+                activeProgress.CompleteStage("edges", totalEdges);
             end_ops();
 
             //System.Console.WriteLine("RemeshIteration: start {0}  end {1}  processed: {2}   modified: {3}  queue: {4}",
             //    startEdges, Mesh.EdgeCount, processedLastPass, ModifiedEdgesLastPass, modified_edges.Count);
             //System.Console.WriteLine("   flips {0}  splits {1}  collapses {2}", flips, splits, collapes);
 
-            if (Cancelled())
+            if (Cancelled()) {
+                ResetQueue();
+                cancel_inversion_guard();
+                end_pass();
                 return false;
+            }
 
             beforeSmoothing = null;
             begin_smooth();
@@ -495,8 +573,13 @@ namespace gs
             }
             end_smooth();
 
-            if (Cancelled())
+            if (Cancelled()) {
+                beforeSmoothing = null;
+                ResetQueue();
+                cancel_inversion_guard();
+                end_pass();
                 return false;
+            }
 
             begin_project();
             if (ProjectionTarget != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
@@ -515,6 +598,9 @@ namespace gs
             end_inversion_guard(inversionGuard);
             end_pass();
             return repeatPass;
+            } finally {
+                activeProgress = prevProgress;
+            }
         }
 
 
@@ -548,16 +634,14 @@ namespace gs
                 }
             };
 
-
-            if (bParallel) {
-                gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
-            } else {
-                foreach (int vID in smooth_vertices())
-                    smooth(vID);
-            }
+            StageProgressReporter rep = activeProgress;
+            if (!run_smooth_stage(rep, bParallel, smooth, out int total))
+                return;
 
             remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
+            if (rep != null)
+                rep.CompleteStage("smooth", total);
             //System.Console.WriteLine("Smooth Pass: queue: {0}", modified_edges.Count);
         }
 
@@ -602,15 +686,13 @@ namespace gs
                 }
             };
 
-
-            if (bParallel) {
-                gParallel.ForEachSmall<int>(project_vertices(), project);
-            } else {
-                foreach (int vID in project_vertices())
-                    project(vID);
-            }
+            StageProgressReporter rep = activeProgress;
+            if (!run_project_stage(rep, bParallel, project, out int total))
+                return;
 
             apply_projection_buffer(bParallel);
+            if (rep != null)
+                rep.CompleteStage("project", total);
             //System.Console.WriteLine("Projection Pass: queue: {0}", modified_edges.Count);
         }
 
@@ -719,8 +801,13 @@ namespace gs
             };
             
             // compute face-aligned vertex positions
-            gParallel.ForEachSmall(mesh.TriangleIndices(), process_triangle);
-            gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
+            gParallel.ForIndexSmall(mesh.MaxTriangleID, (tid) => {
+                if (mesh.IsTriangle(tid))
+                    process_triangle(tid);
+            });
+            gParallel.ForIndexSmall(mesh.MaxVertexID, (vID) => {
+                if (!mesh.IsVertex(vID))
+                    return;
                 Vector3d sum = Vector3d.Zero; double wsum = 0;
                 foreach (int tid in mesh.VtxTrianglesFast(vID)) {
                     Index3i tv = mesh.GetTriangle(tid);
@@ -736,7 +823,9 @@ namespace gs
             // ok now we filter out all the positions we can't change, as well as vertices that
             // did not actually move. We also queue any edges that moved far enough to fall
             // under min/max edge length thresholds
-            gParallel.ForEachSmall(mesh.VertexIndices(), (vID) => {
+            gParallel.ForIndexSmall(mesh.MaxVertexID, (vID) => {
+                if (!mesh.IsVertex(vID))
+                    return;
                 vModifiedV[vID] = false;
                 if (vertex_is_constrained(vID))
                     return;

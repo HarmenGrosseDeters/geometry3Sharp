@@ -104,12 +104,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TerrainSlopeDesign.Statuses.InvalidInput, d.Status);
         }
 
+        // another toe does not change where the U's own slope ends (#4045): each slope is that of its toe alone
+        static void AssertBuilt(TerrainSlopeDesign d)
+        {
+            Assert.True(d.Status == TerrainSlopeDesign.Statuses.Success, d.Status + " " + d.Message);
+            Assert.InRange(TerrainSlopeSeveralToesTests.AgainstEachAlone(d), 0, 0.05 + 0.01 * d.Volume);
+        }
+
         // a closed toe that reaches into the opening
         [Fact]
-        public void ClosedToeAcrossTheOpening_IsRefused()
+        public void ClosedToeAcrossTheOpening_IsBuilt()
         {
-            var d = Design(Similarity.Identity, Level, SlopeToe.Sides.Left, new double[] { 11, 19, 14, 19, 14, 17, 11, 15 }, closedSecond: true);
-            Assert.Equal(TerrainSlopeDesign.Statuses.InvalidInput, d.Status);
+            AssertBuilt(Design(Similarity.Identity, Level, SlopeToe.Sides.Left, new double[] { 11, 19, 14, 19, 14, 17, 11, 15 }, closedSecond: true));
         }
 
         // coordinates in millimetres, as they come from a file: the ends are level only to within their rounding
@@ -152,17 +158,10 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(new double[] { 10, 16, 14, 16 })]
         [InlineData(new double[] { 12, 19, 12, 16 })]
-        public void ToeOnTheOpening_IsRefused(double[] other)
-        {
-            Assert.Equal(TerrainSlopeDesign.Statuses.InvalidInput, Design(Similarity.Identity, Level, SlopeToe.Sides.Left, other).Status);
-        }
+        public void ToeOnTheOpening_IsBuilt(double[] other) { AssertBuilt(Design(Similarity.Identity, Level, SlopeToe.Sides.Left, other)); }
 
-        // another toe across the opening: the two ends are not one limit then
+        // another toe across the opening
         [Fact]
-        public void ToeAcrossTheOpening_IsRefused()
-        {
-            var d = Design(Similarity.Identity, Level, SlopeToe.Sides.Left, new double[] { 12, 19, 12, 13 });
-            Assert.Equal(TerrainSlopeDesign.Statuses.InvalidInput, d.Status);
-        }
+        public void ToeAcrossTheOpening_IsBuilt() { AssertBuilt(Design(Similarity.Identity, Level, SlopeToe.Sides.Left, new double[] { 12, 19, 12, 13 })); }
     }
 }

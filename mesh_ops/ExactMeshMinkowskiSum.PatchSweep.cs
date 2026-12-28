@@ -56,6 +56,8 @@ namespace g3
             public long Edits;
             public long RemovedComps;
             public long RemovedTris;
+            // (op removed a part that its coordinates resolve)
+            public bool LostPart;
             public double MaxDrift;
         }
 
@@ -68,6 +70,13 @@ namespace g3
             int scaleExp,
             Stopwatch sw)
         {
+            StageProgressReporter rep = activeProgress;
+            if (rep != null) {
+                rep.BeginStage("partition", 0);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled before partitioning patches");
+            }
+
             List<CoplanarPatch> patches = PartitionCoplanarConvexPatches(genOp);
             Counts["raw_triangles_g"] = genOp.Triangles.Length;
             Counts["coplanar_patch_count"] = patches.Count;
@@ -99,6 +108,9 @@ namespace g3
             PhaseMilliseconds["partition"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
+            if (Cancellation.IsCancellationRequested)
+                return fail(MinkowskiStatus.Cancelled, "cancelled after partitioning patches");
+
             // Canonical anchor b0 in convexHull minimizing exact squared distance to centerC (= 0 in local coords).
             ExactInt3 anchorB0 = convexHull.LocalVertices[0];
             BigInteger bestDist2 = anchorB0.LengthSquared;
@@ -121,9 +133,15 @@ namespace g3
                 return fail(MinkowskiStatus.InvalidInput, g0Error);
 
             // Build exact convex hull H_k = patch_k ⊕ C for every coplanar convex patch (parallel over k, reduced canonically).
+            if (rep != null) {
+                rep.BeginStage("patch_hulls", patches.Count);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during patch hull construction");
+            }
             ExactInt3[] toolVerts = convexHull.LocalVertices;
             var patchResults = new PatchHullWorkResult[patches.Count];
             System.Threading.CancellationToken ct = Cancellation;
+            int patchHullsDone = 0;
             gParallel.ForRange(patches.Count, (k) => {
                 bool prevSerial = gParallel.SerialOnThisThread;
                 gParallel.SerialOnThisThread = true;
@@ -197,6 +215,8 @@ namespace g3
                         HullTris = hm.TriangleCount,
                         Status = MinkowskiStatus.Success
                     };
+                    if (rep != null)
+                        rep.ReportParallelStep("patch_hulls", ref patchHullsDone, patches.Count);
                 } finally {
                     gParallel.SerialOnThisThread = prevSerial;
                 }
@@ -222,6 +242,12 @@ namespace g3
                 });
             }
 
+            if (rep != null) {
+                rep.CompleteStage("patch_hulls", patches.Count);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled after patch hull construction");
+            }
+
             ExactInputsToUnion = exactInputs;
             MaxInputSumRoundingError = maxInputErr;
             Counts["patch_hull_triangles"] = totalHullTris;
@@ -241,7 +267,31 @@ namespace g3
             long certifiedInputsPassed = 0;
             long certifiedSelfJoinSkipped = 0;
             double maxDrift = 0.0;
+            lostInTree = LostInTreeForTests;
+            RepairsForTests = null;
+            CuresForTests = 0;
             bool hullsUnionCertified = false;
+
+            int unionTotalSteps = 1;
+            unionProgressDone = 0;
+            unionProgressTotal = 1;
+            if (rep != null) {
+                if (useTree && patchHulls.Count > 1) {
+                    int gs = TreeGroupSize < 2 ? 2 : TreeGroupSize;
+                    int leafBatches = (patchHulls.Count + gs - 1) / gs;
+                    unionTotalSteps = leafBatches;
+                    int lvl = leafBatches;
+                    while (lvl > 1) {
+                        lvl = (lvl + 1) / 2;
+                        unionTotalSteps += lvl;
+                    }
+                    unionTotalSteps += 1; // root union G0 U hullsUnion
+                }
+                unionProgressTotal = unionTotalSteps;
+                rep.BeginStage("union", unionTotalSteps);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled before exact union");
+            }
 
             DMesh3 hullsUnion;
             if (!useTree || patchHulls.Count == 1) {
@@ -310,6 +360,12 @@ namespace g3
                 return fail(MapBooleanStatus(rootOp.Status), "root union failed: " + rootOp.Error);
             }
 
+            if (rep != null) {
+                rep.CompleteStage("union", unionTotalSteps);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled after exact union");
+            }
+
             if (rootOp.Result == null || rootOp.Result.TriangleCount == 0)
                 return fail(MinkowskiStatus.InvalidInput, "union produced an empty mesh");
 
@@ -327,6 +383,12 @@ namespace g3
             PhaseMilliseconds["union"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
+            if (rep != null) {
+                rep.BeginStage("finalize", 1);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during finalize");
+            }
+
             // Pre-rounding exact rational volume from CertificateAssembled + ResultExactVertices.
             if (rootOp.CertificateAssembled == null || rootOp.ResultExactVertices == null)
                 return fail(MinkowskiStatus.InvalidInput, "root union did not retain pre-rounding exact certificate");
@@ -334,13 +396,46 @@ namespace g3
                 return fail(MinkowskiStatus.InvalidInput, "pre-rounding certificate vertex ID exceeds exact vertex table");
 
             HasSingleExactVolume = ExactInputsToUnion && unionCalls == 1;
-            ExactRational preVol = ComputeExactVolumeFromPoints(rootOp.CertificateAssembled, rootOp.ResultExactVertices);
-            SetExactVolume(preVol);
+            SetExactVolume(rootOp.CertificateAssembled, rootOp.ResultExactVertices);
             PreRoundingTopology = rootOp.CertificateAssembled;
             ResultExactVertices = rootOp.ResultExactVertices;
 
             DMesh3 finalMesh = rootOp.Result;
-            bool clean = (!rootOp.SafeRounding || rootOp.RoundingClean) && IsRoundedMeshClean(finalMesh);
+            bool clean = !lostInTree && (!rootOp.SafeRounding || rootOp.RoundingClean) && IsRoundedMeshClean(finalMesh);
+            if (!clean && !lostInTree && rootOp.Rounding != null && within_reach(finalMesh, rootOp.Rounding) && !Cancellation.IsCancellationRequested) {
+                MeshRoundingRepair repair = repair_contacts(finalMesh, rootOp.Rounding);
+                Counts["contacts_separated"] = repair != null ? 1 : 0;
+                if (repair == null && LeftoverCure) {
+                    // the costly cure (seconds, if it fails) starts from the exact result, so the last union runs once more: only for the sums that nothing else cures
+                    ++CuresForTests;
+                    ExactMeshBoolean cured = RunBooleanUnion(
+                        g0, hullsUnion, captureExact: false, forceSafeRounding: false, maxPieces: rootPieceCap,
+                        certifiedLeft: false, certifiedRight: hullsUnionCertified, leftoverCure: true);
+                    if (cured.Status == ExactMeshBoolean.BooleanStatus.Cancelled)
+                        return fail(MinkowskiStatus.Cancelled, cured.Error);
+                    if (cured.Status == ExactMeshBoolean.BooleanStatus.Success && cured.RoundingClean) {
+                        if (IsRoundedMeshClean(cured.Result))
+                            clean = true;
+                        else
+                            repair = repair_contacts(cured.Result, cured.Rounding);
+                    }
+                    if (clean || repair != null) {
+                        finalMesh = cured.Result;
+                        rootOp = cured;
+                        maxDrift = Math.Max(maxDrift, cured.Rounding.MaxDrift);
+                    }
+                    Counts["leftover_cure"] = clean || repair != null ? 1 : 0;
+                }
+                if (repair != null) {
+                    clean = true;
+                    finalMesh = repair.Mesh;
+                    cumulativeEdits += repair.Collapses + repair.Flips + repair.Moves + repair.Zips + repair.VertexRemovals;
+                    cumulativeRemovedComps += repair.RemovedComponents;
+                    cumulativeRemovedTris += repair.RemovedTriangles;
+                    maxDrift = Math.Max(maxDrift, rootOp.Rounding.MaxDrift + repair.MaxDrift);
+                    RepairsForTests = new[] { rootOp.Rounding, repair };
+                }
+            }
             RoundingClean = clean;
             MaxRoundingDrift = maxDrift;
             if (!clean && StrictRounding)
@@ -362,8 +457,50 @@ namespace g3
             Counts["result_triangles"] = finalMesh.TriangleCount;
 
             PhaseMilliseconds["finalize"] = sw.ElapsedMilliseconds;
+            if (rep != null) {
+                rep.CompleteStage("finalize", 1);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during finalize");
+            }
             Status = MinkowskiStatus.Success;
             return true;
+        }
+
+        int unionProgressDone;
+        int unionProgressTotal;
+
+        // a union in between removed a part that its coordinates resolve (MeshRoundingRepair.RemovedResolvable): the sum can lack it, however clean the end is
+        bool lostInTree;
+        internal bool LostInTreeForTests;
+        // the repair of the last union and the second one, if that one made the sum clean
+        internal MeshRoundingRepair[] RepairsForTests;
+        internal int CuresForTests;        // (with those of the second try)
+
+        // at most one costly cure per sum: the second try with single patches does without
+        internal bool LeftoverCure = true;
+        internal long LeftoverCureMaxPairTests = 12500000;
+
+        // false if the bound is below the spacing of the doubles: no point can move
+        static bool within_reach(DMesh3 mesh, MeshRoundingRepair first)
+        {
+            AxisAlignedBox3d box = mesh.CachedBounds;
+            double most = Math.Max(box.Min.Abs.Max, box.Max.Abs.Max);
+            return most + first.MaxLength > most;
+        }
+
+        // The union keeps places where the surface touches itself in a point (its two sides have a corner each at one position) and calls them clean; the sum does
+        // not. A second repair moves the corners apart, within what the first one left of the bound. null: the mesh is still not clean
+        MeshRoundingRepair repair_contacts(DMesh3 mesh, MeshRoundingRepair first)
+        {
+            double left = first.MaxLength > 0 ? 1 - first.MaxDrift / first.MaxLength : 1;
+            // (a part that the first one lost is not in the mesh any more: the second one cannot see it)
+            if (!(left > 0) || first.RemovedResolvable > 0)
+                return null;
+            var repair = new MeshRoundingRepair(new DMesh3(mesh)) {
+                MaxDisplacement = left * RoundingMaxDisplacement, UlpFactor = first.UlpFactor, AbsoluteTolerance = first.AbsoluteTolerance, ConflictSearch = true
+            };
+            repair.Apply();
+            return repair.IsClean && IsRoundedMeshClean(repair.Mesh) ? repair : null;
         }
 
         DMesh3 ExecuteHierarchicalTreeUnion(
@@ -402,6 +539,8 @@ namespace g3
 
             var leafResults = new TreeUnionWorkResult[numLeafBatches];
             System.Threading.CancellationToken ct = Cancellation;
+            StageProgressReporter rep = activeProgress;
+            int unionTotalSteps = unionProgressTotal;
             gParallel.ForRange(numLeafBatches, (bi) => {
                 bool prevSerial = gParallel.SerialOnThisThread;
                 gParallel.SerialOnThisThread = true;
@@ -417,6 +556,8 @@ namespace g3
                             CertifiedClean = false,
                             Status = MinkowskiStatus.Success
                         };
+                        if (rep != null)
+                            rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                         return;
                     }
                     if (ct.IsCancellationRequested) {
@@ -441,6 +582,8 @@ namespace g3
                     ExactMeshBoolean op = RunBooleanUnion(left, right, captureExact: false, forceSafeRounding: true, maxPieces: leafLevelRemaining,
                         certifiedLeft: false, certifiedRight: false);
                     leafResults[bi] = CaptureTreeUnionResult(op, "tree leaf batch union failed: ");
+                    if (rep != null && leafResults[bi].Status == MinkowskiStatus.Success)
+                        rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                 } finally {
                     gParallel.SerialOnThisThread = prevSerial;
                 }
@@ -494,6 +637,8 @@ namespace g3
                                 CertifiedClean = prevClean[i],
                                 Status = MinkowskiStatus.Success
                             };
+                            if (rep != null)
+                                rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                             return;
                         }
                         if (ct.IsCancellationRequested) {
@@ -510,6 +655,8 @@ namespace g3
                         TreeUnionWorkResult tr = CaptureTreeUnionResult(op, "tree internal union failed: ");
                         tr.CertifiedInputsUsed = (prevClean[i] ? 1 : 0) + (prevClean[i + 1] ? 1 : 0);
                         pairResults[pi] = tr;
+                        if (rep != null && tr.Status == MinkowskiStatus.Success)
+                            rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                     } finally {
                         gParallel.SerialOnThisThread = prevSerial;
                     }
@@ -576,6 +723,7 @@ namespace g3
                 Edits = edits,
                 RemovedComps = removedComps,
                 RemovedTris = removedTris,
+                LostPart = op.Rounding != null && op.Rounding.RemovedResolvable > 0,
                 MaxDrift = drift
             };
         }
@@ -642,6 +790,7 @@ namespace g3
                 cumulativeEdits += r.Edits;
                 cumulativeRemovedComps += r.RemovedComps;
                 cumulativeRemovedTris += r.RemovedTris;
+                lostInTree |= r.LostPart;
                 if (r.MaxDrift > maxDrift)
                     maxDrift = r.MaxDrift;
                 nextLevel.Add(r.Mesh);
@@ -658,16 +807,18 @@ namespace g3
             bool forceSafeRounding,
             long maxPieces,
             bool certifiedLeft,
-            bool certifiedRight)
+            bool certifiedRight,
+            bool leftoverCure = false)
         {
             var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
                 SafeRounding = forceSafeRounding || SafeRounding,
-                StrictRounding = StrictRounding,
+                // (StrictRounding speaks of the sum: what a union in between leaves, the next one can cure, and the end is checked)
+                StrictRounding = false, RoundingUlpFactor = StrictRounding ? 0 : 256,
                 RoundingMaxDisplacement = RoundingMaxDisplacement,
                 // (an intermediate union that is not clean is continued from its exact vertices: a clean one would take another path)
-                RoundingConflictSearch = false,
+                RoundingConflictSearch = false, RoundingLeftoverCure = leftoverCure, RoundingLeftoverCureMaxPairTests = LeftoverCureMaxPairTests,
                 MaxPieces = maxPieces,
                 EnableEarlyPieceBudgetCheck = maxPieces > 0,
                 Cancellation = Cancellation,
@@ -755,7 +906,7 @@ namespace g3
             GridMesh gm, ExactInt3 shift, int scaleExp, ref bool exactInputs, ref double maxErr, out string error)
         {
             error = null;
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             int nv = gm.UniqueLocalVertices.Length;
             for (int u = 0; u < nv; ++u) {
                 ExactInt3 w = gm.UniqueLocalVertices[u] + shift;
@@ -789,7 +940,7 @@ namespace g3
         {
             center2 = ExactInt3.Zero;
             error = null;
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             ExactInt3[] lv = h.LocalVertices;
             BigInteger minX = lv[0].X, minY = lv[0].Y, minZ = lv[0].Z;
             BigInteger maxX = minX, maxY = minY, maxZ = minZ;
@@ -826,7 +977,7 @@ namespace g3
 
         static DMesh3 ConcatenateMeshes(List<PatchHullEntry> entries)
         {
-            var combined = new DMesh3();
+            var combined = DMesh3.WithoutNormals();
             for (int i = 0; i < entries.Count; ++i) {
                 if (!AppendDisconnected(combined, entries[i].Mesh))
                     return null;
@@ -836,7 +987,7 @@ namespace g3
 
         static DMesh3 ConcatenateRange(List<PatchHullEntry> entries, int[] order, int start, int end)
         {
-            var combined = new DMesh3();
+            var combined = DMesh3.WithoutNormals();
             for (int i = start; i < end; ++i) {
                 if (!AppendDisconnected(combined, entries[order[i]].Mesh))
                     return null;

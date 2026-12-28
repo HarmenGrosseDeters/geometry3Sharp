@@ -18,6 +18,32 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // Guide claim: repair-and-wrapping, a hole in a flat face and a missing lid with EnableLaplacianSmooth = false (#3930)
+        [Theory]
+        [InlineData(0.45)]      // a part of the top face
+        [InlineData(1.0)]       // the whole top face
+        public void SmoothedHoleFill_WithoutSmoothing_StaysInThePlaneOfAFlatHole(double part)
+        {
+            DMesh3 box = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = 4 }.Generate().MakeDMesh();
+            foreach (int tid in box.TriangleIndices().ToArray()) {
+                Vector3d c = box.GetTriCentroid(tid);
+                if (c.z > 0.499 && Math.Abs(c.x) < 0.5 * part && Math.Abs(c.y) < 0.5 * part) box.RemoveTriangle(tid);
+            }
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = new DMesh3(box);
+                foreach (int vid in m.VertexIndices().ToArray()) m.SetVertex(vid, s.Apply(m.GetVertex(vid)));
+                EdgeLoop loop = Assert.Single(new MeshBoundaryLoops(m).Loops);
+                var fill = new SmoothedHoleFill(m, loop) { TargetEdgeLength = 0.1 * s.Scale, EnableLaplacianSmooth = false };
+                Assert.True(fill.Apply(), s.ToString());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+                Assert.NotEmpty(fill.FillVertices);
+                Vector3d onTop = s.Apply(new Vector3d(0, 0, 0.5)), up = (s.Apply(new Vector3d(0, 0, 1.5)) - onTop).Normalized;
+                foreach (int tid in fill.FillTriangles)
+                    foreach (int vid in m.GetTriangle(tid).array)
+                        Assert.True(Math.Abs((m.GetVertex(vid) - onTop).Dot(up)) <= s.DistanceResolution(s.Scale) + 1e-9 * s.Scale, s + ", vertex " + vid);
+            }
+        }
+
         // Guide claim: analysis-and-queries#measure
         [Fact]
         public void VolumeArea_IsPositiveForOutwardClosedMeshes_NegativeWhenInsideOut_AndTheAreaIsUnsigned()

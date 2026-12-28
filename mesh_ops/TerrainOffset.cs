@@ -29,7 +29,7 @@ namespace gs
         public DMesh3 Terrain;
         public double Distance;
 
-        /// <summary> cell size of the result (0 = larger XY extent / GridResolution) </summary>
+        /// <summary> cell size of the result (0 or negative: larger XY extent / GridResolution; NaN or infinite: Compute fails) </summary>
         public double CellSize = 0;
         public int GridResolution = 256;
         /// <summary> RMS merge tolerance of the quadtree (0 = 0.05 * cell size), see TerrainDualContouring </summary>

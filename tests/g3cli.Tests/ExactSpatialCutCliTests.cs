@@ -155,6 +155,56 @@ namespace g3cli.Tests
             Assert.True(B(r["rounding_clean"]));
             Assert.Equal(2, I(r["material_count"]));
             Assert.True(Directory.Exists(outDir));
+            Assert.True(D(r["materials"][0]["volume"]["min"]) <= 8 && 8 <= D(r["materials"][0]["volume"]["max"]));
+            Assert.True(D(r["materials"][1]["volume"]["min"]) <= 4 && 4 <= D(r["materials"][1]["volume"]["max"]));
+            // the first box keeps the overlap: its wall to the second is x = 2
+            JsonArray walls = r["interfaces"].AsArray();
+            Assert.Equal(new[] { (1, 0, 20.0), (2, 0, 12.0), (2, 1, 4.0) }, walls.Select(w => (I(w["material_id"]), I(w["other_id"]), Math.Round(D(w["area"]), 12))));
+            Assert.True(walls.Sum(w => I(w["triangles"])) > 3 * 2);
+            Assert.Null(r["walls_output"]);
+        }
+
+        [Fact]
+        public void Partition_WallsOutput_HoldsAllMaterialsInOneFile()
+        {
+            string a = WriteBox("pw_a.obj", new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            string b = WriteBox("pw_b.obj", new Vector3d(1, 0, 0), new Vector3d(3, 2, 2));
+            string file = m.Path_("pw_walls.ply");
+            foreach (string binary in new[] { "true", "false" }) {
+                var (exit, r) = Run("partition", $"{a},{b}", "--walls-output", file, "--binary=" + binary);
+                Assert.Equal(0, exit);
+                Assert.Equal(file, S(r["walls_output"]));
+                Assert.Equal(binary == "false", System.IO.File.ReadAllText(file).StartsWith("ply\nformat ascii"));
+                Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadFile(file, ReadOptions.Defaults, out MaterialComplex walls).code);
+                Assert.Equal(new[] { 1, 2 }, walls.MaterialIds());
+                Assert.All(walls.MaterialIds(), id => Assert.True(walls.ExtractMaterial(id).IsClosed()));
+                Assert.Equal(r["interfaces"].AsArray().Select(w => I(w["triangles"])), walls.Interfaces().Select(w => w.TriangleCount));
+            }
+            Assert.Equal("unknown_format", S(Run("partition", $"{a},{b}", "--walls-output", m.Path_("pw_walls.obj")).result["code"]));
+            Assert.Equal("write_error", S(Run("partition", $"{a},{b}", "--walls-output", m.Path_("pw_none/walls.ply")).result["code"]));
+
+            // in the folder of the materials: made by the command, and no material's file is replaced
+            string dir = m.Path_("pw_out"), inDir = System.IO.Path.Combine(dir, "walls.ply");
+            Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", dir, "--output-ext", "ply", "--walls-output", inDir).exit);
+            Assert.Equal(new[] { "mat_1.ply", "mat_2.ply", "walls.ply" }, Directory.GetFiles(dir).Select(f => System.IO.Path.GetFileName(f)).OrderBy(f => f, StringComparer.Ordinal));
+            Assert.Equal(IOCode.Ok, MaterialComplexIO.ReadFile(inDir, ReadOptions.Defaults, out _).code);
+            string taken = m.Path_("pw_out2"), slash = taken + System.IO.Path.DirectorySeparatorChar;
+            foreach (string outDir in new[] { taken, slash, System.IO.Path.GetRelativePath(Directory.GetCurrentDirectory(), taken) })
+                foreach (string name in new[] { "mat_1.ply", "mat_12.ply", "MAT_1.PLY", System.IO.Path.Combine("..", "pw_out2", "mat_2.ply") }) {
+                    Assert.Equal("invalid_arguments", S(Run("partition", $"{a},{b}", "--output-dir", outDir, "--output-ext", "ply", "--walls-output", slash + name).result["code"]));
+                    Assert.False(Directory.Exists(taken));
+                }
+            // names that no material has: another ending of the materials, more before or behind the name, another folder
+            string free = m.Path_("pw_out3") + System.IO.Path.DirectorySeparatorChar;
+            Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", free, "--output-ext", "obj", "--walls-output", free + "mat_1.ply").exit);
+            Assert.Equal(new[] { "mat_1.obj", "mat_1.ply", "mat_2.obj" }, Directory.GetFiles(free).Select(f => System.IO.Path.GetFileName(f)).OrderBy(f => f, StringComparer.Ordinal));
+            foreach (string name in new[] { "x_mat_1.ply", "mat_1.ply.ply", "mat_.ply", "mat_1_ply.ply" })
+                Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", free, "--output-ext", "ply", "--walls-output", free + name).exit);
+            Assert.Equal(0, Run("partition", $"{a},{b}", "--output-dir", free, "--output-ext", "ply", "--walls-output", m.Path_("mat_1.ply")).exit);
+            // a write that fails after the check of the path
+            string blocked = m.Path_("pw_blocked.ply");
+            Directory.CreateDirectory(blocked);
+            Assert.Equal("write_error", S(Run("partition", $"{a},{b}", "--walls-output", blocked).result["code"]));
         }
 
         [Fact]

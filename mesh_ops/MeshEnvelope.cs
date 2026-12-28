@@ -186,6 +186,9 @@ namespace gs
             Vector3d d = v[(L + 2) % 3] - v[L];
             Vector3d perp = d - d.Dot(u1) * u1;
             if (perp.IsFinite == false) return EnvelopeStatus.OutOfRange;
+            // (a third vertex on the line of the longest edge leaves only rounding noise in perp, about 12 units of roundoff of |d| at most. Its direction can be
+            // along the edge, and the cross product with u1 is then noise that tilts the normal into the edge: below 64 units the triangle is a segment)
+            if (!(length(perp) > 64 * U * length(d))) perp = Vector3d.Zero;
             Vector3d nrm = u1.Cross(perp);
             Vector3d nh;
             if (unit(nrm, out nh) == false) {

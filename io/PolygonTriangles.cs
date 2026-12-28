@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace g3
 {
@@ -15,6 +16,77 @@ namespace g3
         // a fan triangle counts as facing against the polygon below this share of the polygon's area: less is rounding of
         // collinear corners, whose triangles stay those of the fan
         const double FlipTolerance = 1e-10;
+
+        // a face counts as not flat when a corner lies off the mean plane by more than FlatTolerance of the face's width (the
+        // smaller extent of a long face), and by more than FlatFloor of its radius (rounded coordinates of a thin face)
+        const double FlatTolerance = 1e-2;
+        const double FlatFloor = 1e-4;
+
+        /// <summary>
+        /// The faces of one read that are not flat: their number and the largest distance of a corner from the mean plane of
+        /// its face (through the corners' centre, normal to the area vector). The readers only report it, the triangles of
+        /// such a face depend on how it is split.
+        /// </summary>
+        public struct NotFlatFaces
+        {
+            public int Count;
+            public double MaxDistance;
+
+            public void Add(IReadOnlyList<Vector3d> corners)
+            {
+                double distance = OffPlane(corners);
+                if (distance > 0) {
+                    ++Count;
+                    MaxDistance = Math.Max(MaxDistance, distance);
+                }
+            }
+
+            /// <summary> the warning of a read, after the reader's name </summary>
+            public string Message => string.Format(CultureInfo.InvariantCulture,
+                "{0} faces with more than three corners are not flat (largest distance of a corner from its face's mean plane: {1:G3}); their triangles depend on how they are split",
+                Count, MaxDistance);
+        }
+
+        /// <summary>
+        /// The largest distance of a corner from the mean plane of the polygon if it is more than 1/100 of the polygon's
+        /// width (area over diameter) and 1/10,000 of its radius, else 0; also 0 for fewer than four corners and for a
+        /// polygon without area (it has no plane).
+        /// </summary>
+        public static double OffPlane(IReadOnlyList<Vector3d> corners)
+        {
+            int n = corners.Count;
+            if (n < 4)
+                return 0;
+            Vector3d p0 = corners[0], sum = Vector3d.Zero;
+            for (int k = 1; k < n; ++k)
+                sum += corners[k] - p0;
+            Vector3d center = p0 + sum / n;
+            // (in units of the largest coordinate difference: no overflow, and the same decision at every 2^k scale)
+            double size = 0;
+            for (int k = 0; k < n; ++k)
+                size = Math.Max(size, (corners[k] - center).MaxAbs);
+            if (!(size > 0 && size <= double.MaxValue))
+                return 0;
+            Vector3d normal = Vector3d.Zero;
+            double radius = 0;
+            Vector3d previous = (corners[n - 1] - center) / size;
+            for (int k = 0; k < n; ++k) {
+                Vector3d q = (corners[k] - center) / size;
+                normal += previous.Cross(q);
+                radius = Math.Max(radius, q.Length);
+                previous = q;
+            }
+            double length = normal.Length;
+            if (!(length > 1e-8 * radius * radius))
+                return 0;
+            normal /= length;
+            double largest = 0;
+            for (int k = 0; k < n; ++k)
+                largest = Math.Max(largest, Math.Abs(((corners[k] - center) / size).Dot(normal)));
+            // (length is twice the area: for a square the width is the radius, for a long face its short side)
+            double width = length / (4 * radius);
+            return largest > FlatTolerance * width && largest > FlatFloor * radius ? largest * size : 0;
+        }
 
         /// <summary>
         /// The triangles of the polygon with these corners, as indices into corners, in the orientation of the polygon;

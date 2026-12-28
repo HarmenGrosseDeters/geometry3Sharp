@@ -84,6 +84,8 @@ namespace g3
         public bool SortForCoherence = true;
         /// <summary> as the fMaxDist of the single queries: only hits strictly closer than this count </summary>
         public double MaxDistance = double.MaxValue;
+        /// <summary> NearestPointBatch: a triangle within this distance is as good as the nearest one, and the search stops at it (negative: only the nearest one is). Not with a TriangleFilterF, which is not asked then </summary>
+        internal double StopDistance = -1;
         /// <summary> checked before the call and once per block of queries (not during the sort); after Cancelled the results and statuses of the skipped blocks are not written </summary>
         public CancellationToken Cancel = default(CancellationToken);
     }
@@ -165,7 +167,7 @@ namespace g3
             if (bs != BatchStatus.Ok)
                 return bs;
             DMesh3 mesh = tree.Mesh;
-            double maxDist = options.MaxDistance;
+            double maxDist = options.MaxDistance, stop = tree.TriangleFilterF == null ? options.StopDistance : -1;
             int n = points.Length;
             var noResult = new NearestPointResult() { Triangle = DMesh3.InvalidID, Distance = double.MaxValue };
             Action<int> one = i => {
@@ -180,8 +182,12 @@ namespace g3
                     results[i] = noResult;
                     return;
                 }
-                double dSqr;
-                int tid = tree.FindNearestTriangle(p, out dSqr, maxDist);
+                double dSqr = DMeshAABBTree3.squared_limit(maxDist);
+                int tid;
+                if (stop < 0)
+                    tid = tree.FindNearestTriangle(p, out dSqr, maxDist);
+                else
+                    tree.FindTriangleWithin(p, stop, ref dSqr, out tid);
                 if (tid == DMesh3.InvalidID) {
                     results[i] = noResult;
                     return;

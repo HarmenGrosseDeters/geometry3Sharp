@@ -128,8 +128,10 @@ namespace gs
                         asked.AddRange(more);
                     }
                     if (mesh == null) return;
-                    Cover wide = cover_offset(input, tree, mesh, d, h, near, UseParallel, CancelF, nearby);
+                    Cover wide = cover_again(input, tree, mesh, d, h, near, nearby);
+                    if (grid.Unchecked) { wide.Add(grid.Owed(mesh, nearby)); grid.Unchecked = false; }
                     if (CancelF()) return;
+                    wide.AddThin(ofCoarse);
                     coarse = mesh; region = region2; finest = wider; fine = wider.Fine; coarseFree = free1; ofCoarse = wide;
                     inRegion.UnionWith(region);
                     if (wide.BetterThan(cover, h)) {
@@ -152,9 +154,10 @@ namespace gs
                     if (RefineRejectReason == "bound not lower" && again.Add(badCells, F, rejectedUnc, rejectedDev)) F /= 2;
                     continue;
                 }
-                Cover left = cover_offset(input, tree, refined, d, h, near, UseParallel, CancelF, nearby);
+                Cover left = cover_again(input, tree, refined, d, h, near, nearby);
                 if (CancelF()) break;
                 if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
+                left.AddThin(ofCoarse); left.AddThin(cover);
                 result = refined; cover = left; tips = tips2; dev = dev2; unc = unc2;
                 SelfIntersectionFree = coarseFree; MissingRefineFactor = FinestRound * F; RefineRejectReason = "";
             }

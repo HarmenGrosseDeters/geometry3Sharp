@@ -16,20 +16,25 @@ namespace gs
         {
             public readonly DMesh3 Input;
             public readonly int Timestamp;
+            public readonly bool NewSurface;        // (MeshRobustRepair.NewSurfaceFallback of the repair)
             // the repaired copy, or why the repair was refused. Booleans do not change their inputs; RepairedTimestamp guards the copy all the same
             public DMesh3 Repaired;
             public int RepairedTimestamp;
             public MeshRobustRepair.ResultPaths Path;
             public double VolumeIoU;
             public int UnclearShellsFilled;
+            public int WallsAcrossBodies, WallsUnderAHole;
             public bool HollowSpacesPutBack;
             public int OpenPartsLost;
             public double OpenPartsLostAreaShare;
+            public SolidBooleanInputRepair.LossesOfRepair Losses;
             public string Refused;
+            public SolidBooleanPipeline.CopyDifference Difference;
 
-            public Entry(DMesh3 input)
+            public Entry(DMesh3 input, bool newSurface = true)
             {
                 Input = input;
+                NewSurface = newSurface;
                 Timestamp = input.Timestamp;
             }
         }
@@ -85,10 +90,10 @@ namespace gs
         internal void AddReading(DMesh3 mesh, bool turn, bool oneSide, DMesh3 copy, SolidBooleanDoubledInput doubled, SolidBooleanTurnedInput turned)
         {
             lock (entries) {
-                readings.RemoveAll(x => ReferenceEquals(x.Input, mesh));
+                readings.RemoveAll(x => ReferenceEquals(x.Input, mesh) && ((x.Turn == turn && x.OneSide == oneSide) || x.Timestamp != mesh.Timestamp));
                 readings.Add(new Reading { Input = mesh, Timestamp = mesh.Timestamp, Copy = copy, CopyTimestamp = copy == null ? 0 : copy.Timestamp, Turn = turn, OneSide = oneSide,
                     Doubled = clone(doubled), Turned = clone(turned) });
-                if (readings.Count > Capacity)
+                if (readings.Count > 2 * Capacity)        // (a run can ask for one with its parts turned and one without)
                     readings.RemoveAt(0);
             }
         }
@@ -104,10 +109,10 @@ namespace gs
             return u == null ? null : new SolidBooleanTurnedInput { Index = u.Index, Parts = u.Parts, UnclearParts = u.UnclearParts, PartsBetween = u.PartsBetween, Triangles = u.Triangles, Volume = u.Volume };
         }
 
-        internal Entry Find(DMesh3 mesh)
+        internal Entry Find(DMesh3 mesh, bool newSurface = true)
         {
             lock (entries)
-                return entries.Find(e => ReferenceEquals(e.Input, mesh) && e.Timestamp == mesh.Timestamp && (e.Repaired == null || e.RepairedTimestamp == e.Repaired.Timestamp));
+                return entries.Find(e => ReferenceEquals(e.Input, mesh) && e.NewSurface == newSurface && e.Timestamp == mesh.Timestamp && (e.Repaired == null || e.RepairedTimestamp == e.Repaired.Timestamp));
         }
 
         internal void Add(Entry entry)

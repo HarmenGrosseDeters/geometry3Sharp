@@ -51,6 +51,10 @@
     <PackageId>geometry3Sharp.Robust</PackageId>
   </PropertyGroup>
 
+  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
   <ItemGroup>
     <Compile Remove="Properties\AssemblyInfo.cs" />
     <Compile Remove="tests\**" />
@@ -66,6 +70,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="geometry3Sharp.Tests" />
     <InternalsVisibleTo Include="ReaderFuzzPilot" />
+    <!-- it links the tests' scenes (BooleanManySolidsCases), whose rotations use the library's correctly rounded sine and cosine -->
+    <InternalsVisibleTo Include="BooleanBreeder" />
     <!-- profiling of the exact booleans (benchmarks/BooleanComparison profile) -->
     <InternalsVisibleTo Include="BooleanComparison" />
     <InternalsVisibleTo Include="MeshRepairBenchmark" />
@@ -127,6 +133,8 @@
     <InternalsVisibleTo Include="MeshMiteredOffsetProvenance" />
     <!-- ExactPlaneCut Milestone-0 probe and A/B benchmark (#3084) -->
     <InternalsVisibleTo Include="ConvexDecompositionBenchmark" />
+    <!-- Flat-array FindNearestTriangle experiment (#3369) -->
+    <InternalsVisibleTo Include="FlatNearestBenchmark" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;

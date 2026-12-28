@@ -82,6 +82,7 @@ namespace g3
                     EffectiveConvergeTolerance = RelativeConvergeTolerance * diag;
             }
 
+            double reference = LastError;      // the error that the following iterations have to improve on
             int nTolPasssed = 0;
             int nMaxTolPassed = 5;      // if we get this many iterations without
                                         // making an improvement > SolveTolerance, we have converged
@@ -96,10 +97,11 @@ namespace g3
                 update_to();
 
                 double err = measure_error();
-                if ( Math.Abs(LastError - err) < EffectiveConvergeTolerance ) {
+                LastError = err;
+                if ( Math.Abs(reference - err) < EffectiveConvergeTolerance ) {
                     nTolPasssed++;
                 } else {
-                    LastError = err;
+                    reference = err;
                     nTolPasssed = 0;
                 }
             }

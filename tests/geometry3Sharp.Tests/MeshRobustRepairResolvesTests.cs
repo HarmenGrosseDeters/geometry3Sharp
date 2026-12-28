@@ -228,6 +228,21 @@ namespace geometry3Sharp.Tests
             Assert.True(r.ResolvesKept > 0 && r.AsGivenRepeats > 0, r.ResolvesKept + " " + r.AsGivenRepeats);
         }
 
+        // turned, so that boxes that touch are a rounding apart: the result is separated at its contacts and rounded once more, and that is asked for again by the next attempt
+        [Theory]
+        [InlineData(95)]
+        [InlineData(103)]
+        [InlineData(57)]
+        public void ARoundingOfASeparatedResult_IsNotRunAgain(int seed)
+        {
+            DMesh3 input = Scene(seed);
+            MeshTransforms.Rotate(input, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            MeshRobustRepair r = AssertTheSame(input, "seed " + seed);
+            Assert.True(r.RoundingsKept > 0);
+            // (one that changes the mesh, and one that leaves it)
+            Assert.Equal(seed != 57, r.ExactRoundingEdits.Any(e => e.b > 0));
+        }
+
         [Fact]
         public void TwiceOnOneInstance_AsTwoInstances()
         {
@@ -268,7 +283,8 @@ namespace geometry3Sharp.Tests
             foreach (Action<ExactMeshBoolean> set in new Action<ExactMeshBoolean>[] {
                 r => r.SafeRounding = false, r => r.StrictRounding = r.StrictRounding == false, r => r.RoundingConflictSearch = r.RoundingConflictSearch == false,
                 r => r.AllowOpenMeshes = r.AllowOpenMeshes == false, r => r.RoundingMaxDisplacement *= 2, r => r.RoundingUlpFactor *= 2, r => r.RoundingAbsoluteTolerance = 1e-9,
-                r => r.RoundingMaxPairTests += 1, r => r.RoundingPairTestsDefectScale *= 2, r => r.RoundingPairTestsMaxGrowth *= 2 })
+                r => r.RoundingMaxPairTests += 1, r => r.RoundingPairTestsDefectScale *= 2, r => r.RoundingPairTestsMaxGrowth *= 2,
+                r => r.RoundingLeftoverCure = r.RoundingLeftoverCure == false, r => r.RoundingLeftoverCureMaxPairTests += 1 })
                 kept.Compute(m, Union(m, set));
             var moved = new DMesh3(m);
             Vector3d p = moved.GetVertex(3);
@@ -283,7 +299,26 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 other in new[] { moved, turned, less, order })
                 kept.Compute(other, Union(other, r => r.AllowOpenMeshes = true));
             Assert.Equal(hits, kept.Hits);
-            Assert.Equal(hits + 1 + 10 + 4, kept.Asked);
+            Assert.Equal(hits + 1 + 12 + 4, kept.Asked);
+        }
+
+        /// <summary> who takes a kept resolve gets a mesh of its own, and the rounding that it reports holds that mesh, as for a resolve computed now </summary>
+        [Fact]
+        public void AKeptResolve_ComesWithItsOwnMeshAndRounding()
+        {
+            DMesh3 m = Crossing();
+            var kept = new MeshRobustRepairResolves();
+            MeshRobustRepairResolves.Outcome first = kept.Compute(m, Union(m));
+            Assert.True(first.RoundingHoldsResult);
+            var given = new DMesh3(first.Result);
+            for (int k = 0; k < 3; ++k) {
+                MeshRobustRepairResolves.Outcome o = k == 0 ? first : kept.Compute(m, Union(m));
+                Assert.Equal("", Invariance.Difference(given, o.Result));
+                Assert.Same(o.Result, o.Rounding.Mesh);
+                o.Result.SetVertex(0, new Vector3d(100, 0, 0));
+                o.Result.RemoveTriangle(1);
+            }
+            Assert.Equal(2, kept.Hits);
         }
 
         /// <summary> a refusal is taken again only where all that its checks depend on is the same (the full reading looks at lost parts in another way, and matters only with them) </summary>
@@ -304,10 +339,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AKeptResolve_ReportsTheMeshThatItsAttemptEdited()
         {
-            DMesh3 far = Soup(Crossing(), 4, 1e-11);
+            DMesh3 far = Soup(Crossing(), 2, 1e-12);
             foreach (int vid in far.VertexIndices())
                 far.SetVertex(vid, far.GetVertex(vid) + new Vector3d(60, 0, 0));
-            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 3, 1e-11), far), "far");
+            MeshRobustRepair r = AssertTheSame(Joined(Soup(Crossing(), 4, 1e-12), far), "far");
             Assert.True(r.ResolvesKept > 0);
         }
     }

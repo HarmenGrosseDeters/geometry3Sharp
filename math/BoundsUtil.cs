@@ -44,11 +44,14 @@ namespace g3
             return box;
         }
 
-        // AABB of transformed AABB (corners)
+        // AABB of transformed AABB (corners). An empty box stays empty.
         public static AxisAlignedBox3d Bounds(ref AxisAlignedBox3d boxIn, Func<Vector3d,Vector3d> TransformF)
         {
             if (TransformF == null)
                 return boxIn;
+            // (its corners are at +-MaxValue: their box would contain everything)
+            if (boxIn.Max.x < boxIn.Min.x || boxIn.Max.y < boxIn.Min.y || boxIn.Max.z < boxIn.Min.z)
+                return AxisAlignedBox3d.Empty;
 
             AxisAlignedBox3d box = new AxisAlignedBox3d(TransformF(boxIn.Corner(0)));
             for (int i = 1; i < 8; ++i)

@@ -30,6 +30,8 @@ namespace g3
         public Vector2d Extent;
         public bool IsReversed;		// use cw orientation instead of ccw
 
+		// Parameter angle of the point SampleT(0): 0 until a transform moves that point off Axis0 (as in Circle2d)
+		internal double start_angle = 0;
 
         public Ellipse2d(Vector2d center, Vector2d axis0, Vector2d axis1, Vector2d extent) {
             Center = center;
@@ -114,11 +116,15 @@ namespace g3
             C = A.QForm(Center, Center) - (double)1;
         }
 
-        // construct C, U[i], and e[i] from the quadratic equation.  The return
-        // value is 'true' if and only if the input coefficients represent an
-        // ellipse.  If the function returns 'false', the ellipse data members
-        // are undefined.  'coeff' stores a0 through a5.  'A', 'B', and 'C' are as
-        // described in the comments before the constructors.
+        /// <summary>
+        /// Construct Center, Axis0/1 and Extent from the coefficients a0 through a5 of the quadratic equation (see the comments before the
+        /// constructors). The equation can be multiplied with any number except 0. Extent.x is the longer half axis; a circle (up to
+        /// rounding) gets Axis0 = (1,0). IsReversed is not changed. Returns false, and leaves the ellipse as it was, if the equation is not
+        /// an ellipse: a hyperbola, a parabola, no points, or a single point, up to the rounding of the coefficients. An ellipse that is too small or too long to be told from these
+        /// in the rounding of the coefficients is refused too: a radius below about 2e-8 times the distance of the center from the origin
+        /// (0.12 at 5.7e6), or half axes in a ratio above about 5e7. Near these limits the result has few correct digits; take the
+        /// coefficients relative to a point near the ellipse instead.
+        /// </summary>
         public bool FromCoefficients(double[] coeff)
         {
             Matrix2d A = new Matrix2d(false);       // not the shared Matrix2d.Zero, Convert() writes into it
@@ -128,43 +134,62 @@ namespace g3
             return FromCoefficients(A, B, C);
         }
 
+        const double Rescale = 1.0 / InvRescale, InvRescale = 1.0 / (1L << 62) / (1L << 62);        // 2^124, 2^-124
+
+        /// <summary> The same for the equation X^T*A*X + B^T*X + C = 0. Of A only the symmetric part counts. </summary>
         public bool FromCoefficients(Matrix2d A, Vector2d B, double C)
         {
-            // Compute the center K = -A^{-1}*B/2.
-            double det = A.m00 * A.m11 - A.m01 * A.m10;
-            if (det == 0)
+            // Every multiple of the equation describes the same ellipse. Take the sign with positive eigenvalues, and a power of two (no
+            // rounding) that keeps the products of two entries in the range of double.
+            double scale = (A.m00 < 0) ? -1 : 1, largest = Math.Max(Math.Abs(A.m00), Math.Abs(A.m11));
+            for (; largest > 1e120 && largest <= double.MaxValue; largest *= InvRescale)
+                scale *= InvRescale;
+            for (; largest < 1e-120 && largest > 0; largest *= Rescale)
+                scale *= Rescale;
+            double a00 = scale * A.m00, a11 = scale * A.m11, a01 = 0.5 * (scale * A.m01 + scale * A.m10);
+            B = scale * B;
+            C = scale * C;
+
+            // Both eigenvalues are positive if and only if a00 and the determinant are. A determinant of the size of its rounding error is
+            // that of a parabola as well as that of a very long ellipse. (The negated comparisons are also false for NaN.)
+            double det = a00 * a11 - a01 * a01;
+            if (!(det > MathUtil.Epsilon * (Math.Abs(a00 * a11) + a01 * a01)))
                 return false;
+
+            // Compute the center K = -A^{-1}*B/2.
             double invDet = 1.0 / det;
             Vector2d K = new Vector2d(
-                -0.5 * invDet * (A.m11 * B.x - A.m01 * B.y),
-                -0.5 * invDet * (A.m00 * B.y - A.m10 * B.x));
+                -0.5 * invDet * (a11 * B.x - a01 * B.y),
+                -0.5 * invDet * (a00 * B.y - a01 * B.x));
 
-            // Compute B^T*A^{-1}*B/4 - C = K^T*A*K - C = -K^T*B/2 - C.
-            double rightSide = -0.5 * K.Dot(B) - C;
-            if (Math.Abs(rightSide) < MathUtil.ZeroTolerance)
+            // The equation is (X-K)^T*A*(X-K) = rightSide, with rightSide = -(K^T*A*K + B^T*K + C). Written as below it is stationary in K
+            // (the last term is 0 for the exact K), so the rounding error of K does not reach it. If it is not above the rounding error of
+            // the coefficients in the terms K^T*A*K, B^T*K/2 and C, the ellipse is empty or a point.
+            double bx = 0.5 * B.x * K.x, by = 0.5 * B.y * K.y;
+            double residual = K.x * (a00 * K.x + a01 * K.y + 0.5 * B.x) + K.y * (a01 * K.x + a11 * K.y + 0.5 * B.y);
+            double rightSide = -(bx + by) - C - residual;
+            double quadratic = Math.Abs(a00) * K.x * K.x + 2 * Math.Abs(a01 * K.x * K.y) + Math.Abs(a11) * K.y * K.y;
+            if (!(rightSide > MathUtil.Epsilon * (Math.Max(Math.Abs(bx) + Math.Abs(by), quadratic) + Math.Abs(C))))
                 return false;
 
-            // Compute M = A/(K^T*A*K - C) and factor into M = R*D*R^T (closed form for symmetric 2x2)
-            double invRightSide = 1.0 / rightSide;
-            double m00 = A.m00 * invRightSide, m11 = A.m11 * invRightSide;
-            double m01 = 0.5 * (A.m01 + A.m10) * invRightSide;
-            double mean = 0.5 * (m00 + m11);
-            double r = Math.Sqrt(0.25 * (m00 - m11) * (m00 - m11) + m01 * m01);
-            double lambda0 = mean - r, lambda1 = mean + r;      // lambda0 <= lambda1, so Extent[0] >= Extent[1]
-            if (lambda0 <= 0)
-                return false;
+            // Factor A into R*D*R^T (closed form for symmetric 2x2). The smaller eigenvalue comes from the determinant: mean - r loses its
+            // digits for a long thin ellipse.
+            double h = 0.5 * (a00 - a11);
+            double r = Math.Sqrt(h * h + a01 * a01);
+            double lambda1 = 0.5 * (a00 + a11) + r;
+            double lambda0 = det / lambda1;                     // lambda0 <= lambda1, so Extent[0] >= Extent[1]
 
-            // eigenvector of lambda0 is perpendicular to both rows of M - lambda0*I, use the longer candidate
-            Vector2d u0 = new Vector2d(m01, lambda0 - m00);
-            Vector2d u1 = new Vector2d(lambda0 - m11, m01);
-            if (u1.LengthSquared > u0.LengthSquared)
-                u0 = u1;
-            u0 = (u0.LengthSquared > 0) ? u0.Normalized : Vector2d.AxisX;    // circle: any axis works
+            // The eigenvector of lambda0 is perpendicular to both rows of A - lambda0*I. Take the longer candidate, (a01, lambda0-a00) or
+            // (lambda0-a11, a01), and divide it by its larger entry: near a circle it is so short that Normalized gives (0,0).
+            Vector2d u0 = Vector2d.AxisX;                       // circle: any axis works
+            if (r > 4 * MathUtil.Epsilon * lambda1)
+                u0 = (h >= 0) ? new Vector2d(a01 / (h + r), -1).Normalized : new Vector2d(-1, a01 / (r - h)).Normalized;
 
             Center = K;
+            start_angle = 0;
             Axis0 = u0;
             Axis1 = new Vector2d(-u0.y, u0.x);
-            Extent = new Vector2d(1.0 / Math.Sqrt(lambda0), 1.0 / Math.Sqrt(lambda1));
+            Extent = new Vector2d(Math.Sqrt(rightSide) / Math.Sqrt(lambda0), Math.Sqrt(rightSide) / Math.Sqrt(lambda1));
             return true;
         }
 
@@ -225,18 +250,58 @@ namespace g3
 
         public IParametricCurve2d Clone() {
             return new Ellipse2d(this.Center, this.Axis0, this.Axis1, this.Extent)
-                { IsReversed = this.IsReversed };
+                { IsReversed = this.IsReversed, start_angle = this.start_angle };
         }
 
 
         public bool IsTransformable { get { return true; } }
         public void Transform(ITransform2 xform)
         {
+            var linear = new LinearTransform2(xform);
             Center = xform.TransformP(Center);
-            Axis0 = xform.TransformN(Axis0);
-            Axis1 = xform.TransformN(Axis1);
-            Extent.x = xform.TransformScalar(Extent.x);
-            Extent.y = xform.TransformScalar(Extent.y);
+            if (linear.IsSimilarity) {
+                Axis0 = xform.TransformN(Axis0);
+                Axis1 = xform.TransformN(Axis1);
+                Extent.x = linear.TransformLength(xform, Extent.x);
+                Extent.y = linear.TransformLength(xform, Extent.y);
+            } else
+                start_angle -= SetAxes(Extent.x * linear.Transform(Axis0), Extent.y * linear.Transform(Axis1), ref Axis0, ref Axis1, ref Extent);
+        }
+
+        /// <summary>
+        /// Axes and extents of the ellipse a*cos(s) + b*sin(s), for any two vectors a and b: the image of an ellipse under a transform that
+        /// stretches it is given by the images of its half axes, which are in general not perpendicular any more. Returns the angle f with
+        /// a*cos(s) + b*sin(s) = extent.x*cos(s-f)*axis0 + extent.y*sin(s-f)*axis1; it is at most 45 degrees, so axis0 is the one near a.
+        /// </summary>
+        internal static double SetAxes(Vector2d a, Vector2d b, ref Vector2d axis0, ref Vector2d axis1, ref Vector2d extent)
+        {
+            // Without the size, so that the squares below stay in the range of double
+            double size = Math.Max(Math.Max(Math.Abs(a.x), Math.Abs(a.y)), Math.Max(Math.Abs(b.x), Math.Abs(b.y)));
+            if (size == 0) {
+                extent = Vector2d.Zero;     // all points in one: any axes
+                return 0;
+            }
+            a /= size;
+            b /= size;
+
+            // The half axes are the longest and the shortest point: there the derivative of the squared length is 0
+            double product = 2 * a.Dot(b), difference = (a.Length - b.Length) * (a.Length + b.Length);
+            double f = 0.5 * (difference >= 0 ? Math.Atan2(product, difference) : Math.Atan2(-product, -difference));
+            double c = Math.Cos(f), s = Math.Sin(f);
+            Vector2d h0 = c * a + s * b, h1 = c * b - s * a;
+
+            // The short one can have lost its digits: take it perpendicular to the long one, with the same area
+            double area = a.x * b.y - a.y * b.x, long0 = h0.Length, long1 = h1.Length;
+            if (long0 >= long1) {
+                axis0 = h0 / long0;
+                axis1 = (area < 0) ? new Vector2d(axis0.y, -axis0.x) : new Vector2d(-axis0.y, axis0.x);
+                extent = size * new Vector2d(long0, Math.Abs(area) / long0);
+            } else {
+                axis1 = h1 / long1;
+                axis0 = (area < 0) ? new Vector2d(-axis1.y, axis1.x) : new Vector2d(axis1.y, -axis1.x);
+                extent = size * new Vector2d(Math.Abs(area) / long1, long1);
+            }
+            return f;
         }
 
 
@@ -261,16 +326,16 @@ namespace g3
 			get { return 1.0f; }
 		}
 
-		// t in range[0,1] spans ellipse
+		// t in range[0,1] spans ellipse, from Axis0 (or where a transform moved that point)
 		public Vector2d SampleT(double t) {
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
             return Center + (Extent.x * c * Axis0) + (Extent.y * s * Axis1);
 		}
 
 		// t in range[0,1] spans ellipse
 		public Vector2d TangentT(double t) {
-			double theta = (IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI;
+			double theta = start_angle + ((IsReversed) ? -t*MathUtil.TwoPI : t*MathUtil.TwoPI);
 			double c = Math.Cos(theta), s = Math.Sin(theta);
             Vector2d tangent = -Extent.x * s * Axis0 + Extent.y * c * Axis1;
             if (IsReversed)

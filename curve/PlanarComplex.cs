@@ -44,11 +44,16 @@ namespace g3
                 get { return has_set_color; }
             }
 
+            internal void CopyColor(Element from)
+            {
+                color = from.color;
+                has_set_color = from.has_set_color;
+            }
+
             protected void copy_to(Element new_element)
             {
                 new_element.ID = this.ID;
-                new_element.color = this.color;
-                new_element.has_set_color = this.has_set_color;
+                new_element.CopyColor(this);
                 if (source != null)
                     new_element.source = this.source.Clone();
             }
@@ -252,6 +257,8 @@ namespace g3
 			foreach ( Element e in vElements ) {
 				if ( e is SmoothCurveElement ) {
 					SmoothCurveElement s = e as SmoothCurveElement;
+					if ( s.polyLine.VertexCount == 0 )
+						continue;
 					yield return new ComplexEndpoint2d() {
 						v = s.polyLine.Start, isStart = true, element = s
 					};
@@ -277,19 +284,23 @@ namespace g3
 
 		public void SplitAllLoops() {
 			List<Element> vRemove = new List<Element>();
-			List<IParametricCurve2d> vAdd = new List<IParametricCurve2d>();
+			List<KeyValuePair<Element, List<IParametricCurve2d>>> vAdd = new List<KeyValuePair<Element, List<IParametricCurve2d>>>();
 
 			foreach ( SmoothLoopElement loop in LoopsItr() ) {
 				if ( loop.source is IMultiCurve2d ) {
 					vRemove.Add(loop);
-					find_sub_elements(loop.source as IMultiCurve2d, vAdd);
+					List<IParametricCurve2d> curves = new List<IParametricCurve2d>();
+					find_sub_elements(loop.source as IMultiCurve2d, curves);
+					vAdd.Add(new KeyValuePair<Element, List<IParametricCurve2d>>(loop, curves));
 				}
 			}
 
 			foreach ( var e in vRemove )
 				Remove(e);
-			foreach ( var c in vAdd )
-				Add(c);
+			foreach ( var parts in vAdd ) {
+				foreach ( var c in parts.Value )
+					Add(c).CopyColor(parts.Key);
+			}
 		}
 		private void find_sub_elements(IMultiCurve2d multicurve, List<IParametricCurve2d> vAdd) {
 			foreach ( IParametricCurve2d curve in multicurve.Curves ) {
@@ -347,6 +358,7 @@ namespace g3
 					SmoothLoopElement loop = new SmoothLoopElement() {
 						ID = id_generator++, source = joined.source
 					};
+					loop.CopyColor(joined);
 					vElements.Remove(joined);
 					vElements.Add(loop);
 					UpdateSampling(loop);
@@ -381,6 +393,7 @@ namespace g3
 				SmoothLoopElement loop = new SmoothLoopElement() {
 					ID = id_generator++, source = curve.source
 				};
+				loop.CopyColor(curve);
 				vElements.Remove(curve);
 				vElements.Add(loop);
 				UpdateSampling(loop);
@@ -407,6 +420,8 @@ namespace g3
 			}
 
 			cTo.source = use;
+			if ( cTo.HasSetColor == false )
+				cTo.CopyColor(cAppend);
 			UpdateSampling(cTo);
 		}
 
@@ -430,6 +445,8 @@ namespace g3
             /// Loops that lie inside an outer loop but could not be added to it as a hole, because they cross or touch another of its
             /// holes (or, also with AllowOverlappingHoles, because the outer loop has signed area 0). They are part of no polygon, so
             /// Area still includes the region they would cut out: if this list is not empty, Polygons does not describe the input.
+            /// With TrustOrientations and without AllowOverlappingHoles a hole that lies in another hole is listed too; that hole
+            /// has cut out its region already.
             /// </summary>
             public List<Element> DroppedHoles = new List<Element>();
 
@@ -437,8 +454,8 @@ namespace g3
             /// Only with TrustOrientations: loops that run the other way round than an outer loop, so are meant as its holes, but
             /// became outer loops of their own because they cross or touch it, or lie inside more than one outer loop. They are the
             /// outer loop of a polygon (see PolygonsSources), so their region is not cut out and is counted again in Area.
-            /// Without TrustOrientations a loop on the ring of another cannot be told from a second solid and is not listed; in
-            /// neither mode is a hole inside a hole (it is cut twice).
+            /// Without TrustOrientations a loop on the ring of another cannot be told from a second solid and is not listed. A
+            /// hole inside a hole is not listed here: it is in DroppedHoles, or with AllowOverlappingHoles it is cut twice.
             /// </summary>
             public List<Element> HolesAsSolids = new List<Element>();
 
@@ -703,7 +720,7 @@ namespace g3
                             if ( hole_loop != null )
                                 solids[outer_idx].AddHole(hole_loop);
                         } catch {
-                            // the hole crosses or touches another hole of this outer loop: reported, not dropped silently
+                            // the hole crosses, touches or lies in another hole of this outer loop: reported, not dropped silently
                             droppedHoles.Add(childLoop);
                         }
 
@@ -931,7 +948,7 @@ namespace g3
 			IParametricCurve2d[] curves = new IParametricCurve2d[maxid];
 			foreach (var v in curveElems) {
 				PolyLine2d p = new PolyLine2d(v.polyLine);
-				if (fClusterTol > 0 || fDeviationTol > 0)
+				if (p.VertexCount > 0 && (fClusterTol > 0 || fDeviationTol > 0))
 					p.Simplify(fClusterTol, fDeviationTol);
 				polylines[v.ID] = p;
 				curves[v.ID] = v.source;
@@ -995,7 +1012,7 @@ namespace g3
                 if ( element is SmoothLoopElement ) {
                     var loop = element as SmoothLoopElement;
                     if (bApplyToSources && loop.source != loop.polygon)
-                        loop.source.Transform(xform);
+                        loop.source = CurveUtils2.TransformCurve(loop.source, xform);
 
                     if ( bRecomputePolygons )
                         UpdateSampling(loop);
@@ -1005,7 +1022,7 @@ namespace g3
                 } else if (element is SmoothCurveElement) {
                     var curve = element as SmoothCurveElement;
                     if (bApplyToSources && curve.source != curve.polyLine)
-                        curve.source.Transform(xform);
+                        curve.source = CurveUtils2.TransformCurve(curve.source, xform);
 
                     if (bRecomputePolygons)
                         UpdateSampling(curve);

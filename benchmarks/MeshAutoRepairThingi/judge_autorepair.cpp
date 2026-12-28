@@ -8,6 +8,7 @@
 //     giving mathematically exact triangle-triangle intersection checks with zero false positives/negatives.
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -29,6 +31,25 @@
 #include <vector>
 
 namespace {
+
+// f(i) for i = 0 .. n-1 on all cores; f may write only what belongs to i or to its thread w (0 .. workers-1), so the result does not depend on the threads
+static int worker_count() {
+    unsigned n = std::thread::hardware_concurrency();
+    return n == 0 ? 1 : static_cast<int>(n);
+}
+template <typename F>
+static void parallel_for(size_t n, size_t block, F&& f) {
+    std::atomic<size_t> next{0};
+    auto work = [&](int w) {
+        for (size_t a = next.fetch_add(block); a < n; a = next.fetch_add(block))
+            for (size_t i = a; i < std::min(n, a + block); ++i) f(i, w);
+    };
+    std::vector<std::thread> pool;
+    if (n > block)
+        for (int w = 1; w < worker_count(); ++w) pool.emplace_back(work, w);
+    work(0);
+    for (auto& t : pool) t.join();
+}
 
 struct Vec3 {
     double x, y, z;
@@ -858,6 +879,52 @@ struct TriBvh {
         }
         return best;
     }
+
+    // true if a triangle lies on the open ray o + t * d (t > 0, d of length 1); two-sided, a ray in the plane of a triangle does not hit it
+    bool ray_hits(const Vec3& o, const Vec3& d) const {
+        if (nodes.empty()) return false;
+        const double od[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z};
+        std::vector<int> stack;
+        stack.reserve(64);
+        stack.push_back(0);
+        while (!stack.empty()) {
+            const Node& nd = nodes[stack.back()];
+            stack.pop_back();
+            double t0 = 0.0, t1 = std::numeric_limits<double>::infinity();
+            bool miss = false;
+            for (int k = 0; k < 3 && !miss; ++k) {
+                if (dd[k] == 0.0) {
+                    miss = od[k] < nd.box.lo[k] || od[k] > nd.box.hi[k];
+                    continue;
+                }
+                double a = (nd.box.lo[k] - od[k]) / dd[k], b = (nd.box.hi[k] - od[k]) / dd[k];
+                if (a > b) std::swap(a, b);
+                double slack = 1e-12 * (std::fabs(a) + std::fabs(b));   // (the box test may only err towards "hit")
+                t0 = std::max(t0, a - slack);
+                t1 = std::min(t1, b + slack);
+                miss = t0 > t1;
+            }
+            if (miss) continue;
+            if (nd.count == 0) {
+                stack.push_back(nd.left);
+                stack.push_back(nd.right);
+                continue;
+            }
+            for (int i = nd.start; i < nd.start + nd.count; ++i) {
+                const Tri& t = mesh->F[tids[i]];
+                Vec3 e1 = mesh->V[t.b] - mesh->V[t.a], e2 = mesh->V[t.c] - mesh->V[t.a], h = cross(d, e2);
+                double det = dot(e1, h);
+                if (det == 0.0) continue;
+                Vec3 s = o - mesh->V[t.a];
+                double u = dot(s, h) / det;
+                if (!(u >= 0.0 && u <= 1.0)) continue;
+                Vec3 q = cross(s, e1);
+                double v = dot(d, q) / det;
+                if (v >= 0.0 && u + v <= 1.0 && dot(e2, q) / det > 0.0) return true;
+            }
+        }
+        return false;
+    }
 };
 
 // ============================================================================
@@ -1228,27 +1295,20 @@ static const double HAUSDORFF_BARY[10][3] = {
 
 static double directed_hausdorff_bvh(const Mesh& src, const TriBvh& dst_bvh) {
     // 10 deterministic symmetric barycentric points per triangle + all triangle vertices
-    double max_d2 = 0.0;
-    std::vector<char> v_seen(src.V.size(), 0);
-    for (const auto& t : src.F) {
-        int vs[3] = {t.a, t.b, t.c};
-        for (int k = 0; k < 3; ++k) {
-            int vid = vs[k];
-            if (!v_seen[vid]) {
-                v_seen[vid] = 1;
-                double d2 = dst_bvh.nearest_dist2(src.V[vid]);
-                if (d2 > max_d2) max_d2 = d2;
-            }
-        }
-        const Vec3& a = src.V[t.a];
-        const Vec3& b = src.V[t.b];
-        const Vec3& c = src.V[t.c];
+    std::vector<char> used(src.V.size(), 0);
+    for (const auto& t : src.F) used[t.a] = used[t.b] = used[t.c] = 1;
+    std::vector<double> best(worker_count(), 0.0);
+    parallel_for(src.V.size(), 256, [&](size_t i, int w) {
+        if (used[i]) best[w] = std::max(best[w], dst_bvh.nearest_dist2(src.V[i]));
+    });
+    parallel_for(src.F.size(), 64, [&](size_t i, int w) {
+        const Tri& t = src.F[i];
         for (int s = 0; s < 10; ++s) {
-            Vec3 p = a * HAUSDORFF_BARY[s][0] + b * HAUSDORFF_BARY[s][1] + c * HAUSDORFF_BARY[s][2];
-            double d2 = dst_bvh.nearest_dist2(p);
-            if (d2 > max_d2) max_d2 = d2;
+            Vec3 p = src.V[t.a] * HAUSDORFF_BARY[s][0] + src.V[t.b] * HAUSDORFF_BARY[s][1] + src.V[t.c] * HAUSDORFF_BARY[s][2];
+            best[w] = std::max(best[w], dst_bvh.nearest_dist2(p));
         }
-    }
+    });
+    double max_d2 = *std::max_element(best.begin(), best.end());
     return std::sqrt(std::max(0.0, max_d2));
 }
 
@@ -1264,7 +1324,7 @@ static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
     const std::vector<Box3>& bdr_comp_boxes,
     double in_diag
 ) {
-    HoleLocalHausdorff res;
+    std::vector<HoleLocalHausdorff> part(worker_count());
     const double base_tol = 0.02 * in_diag;
     struct HoleEnv {
         Box3 box;
@@ -1279,7 +1339,7 @@ static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
         envs.push_back({bc, pad * pad, std::max(base_tol, 0.55 * dc)});
     }
 
-    auto eval_pt = [&](const Vec3& p) {
+    auto eval_pt = [&](const Vec3& p, HoleLocalHausdorff& res) {
         double d2 = bvh_in.nearest_dist2(p);
         double d = std::sqrt(std::max(0.0, d2));
         if (d > res.hd_global) res.hd_global = d;
@@ -1301,23 +1361,21 @@ static HoleLocalHausdorff directed_hausdorff_out_to_in_hole_local(
         }
     };
 
-    std::vector<char> v_seen(Out.V.size(), 0);
-    for (const auto& t : Out.F) {
-        int vs[3] = {t.a, t.b, t.c};
-        for (int k = 0; k < 3; ++k) {
-            int vid = vs[k];
-            if (!v_seen[vid]) {
-                v_seen[vid] = 1;
-                eval_pt(Out.V[vid]);
-            }
-        }
-        const Vec3& a = Out.V[t.a];
-        const Vec3& b = Out.V[t.b];
-        const Vec3& c = Out.V[t.c];
-        for (int s = 0; s < 10; ++s) {
-            Vec3 p = a * HAUSDORFF_BARY[s][0] + b * HAUSDORFF_BARY[s][1] + c * HAUSDORFF_BARY[s][2];
-            eval_pt(p);
-        }
+    std::vector<char> used(Out.V.size(), 0);
+    for (const auto& t : Out.F) used[t.a] = used[t.b] = used[t.c] = 1;
+    parallel_for(Out.V.size(), 256, [&](size_t i, int w) {
+        if (used[i]) eval_pt(Out.V[i], part[w]);
+    });
+    parallel_for(Out.F.size(), 64, [&](size_t i, int w) {
+        const Tri& t = Out.F[i];
+        for (int s = 0; s < 10; ++s)
+            eval_pt(Out.V[t.a] * HAUSDORFF_BARY[s][0] + Out.V[t.b] * HAUSDORFF_BARY[s][1] + Out.V[t.c] * HAUSDORFF_BARY[s][2], part[w]);
+    });
+    HoleLocalHausdorff res;
+    for (const HoleLocalHausdorff& h : part) {
+        res.hd_global = std::max(res.hd_global, h.hd_global);
+        res.hd_outside_holes = std::max(res.hd_outside_holes, h.hd_outside_holes);
+        res.excess_rel = std::max(res.excess_rel, h.excess_rel);
     }
     return res;
 }
@@ -1350,7 +1408,131 @@ struct ShapeReport {
     double area_ratio = 0.0;
     double vol_ratio = 0.0;
     bool has_vol_ratio = false;
+    // the input's surface that is seen from outside (see visible_surface), as shares of the samples
+    int vis_samples = 0;
+    double vis_share = 0.0;         // of all samples: seen from at least one side
+    double vis_two_sided = 0.0;     // of the seen ones: seen from both sides, eg an open sheet or the inside of a bowl; such surface bounds no solid
+    double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
+    double vis_lost_two = 0.0;      // the same for the two-sided ones
+    double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
+    double hollow_filled = 0.0;     // share of all samples: seen from no side, and 1 % of the diagonal beside it the input is empty and the output solid (at least 0.5 % deep)
+    double add_far = 0.0;           // share of the output's area farther than 2 % of the diagonal from the input (measured only if hd_out_to_in is above that)
+    double add_free = 0.0;          // the part of add_far that closes no opening (see added_surface)
 };
+
+// Which part of the input's surface is seen from outside, and which part of that is missing in the output. No winding number and no orientation is used, so files with
+// turned or doubled faces are judged like others; walls inside a union of bodies are not seen and may go. 4000 area-weighted samples, 64 directions.
+static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Out, const TriBvh& bvh_in, const TriBvh& bvh_out, ShapeReport& sr) {
+    std::vector<double> cdf;
+    double acc = 0.0;
+    for (size_t tid = 0; tid < In.F.size(); ++tid) {
+        acc += std::max(0.0, ri.tri_areas[tid]);
+        cdf.push_back(acc);
+    }
+    if (!(acc > 0.0)) return;
+    std::vector<Vec3> dirs;
+    for (int i = 0; i < 64; ++i) {
+        double z = 1.0 - 2.0 * (i + 0.5) / 64.0, r = std::sqrt(1.0 - z * z), f = 2.39996322972865332 * i;
+        dirs.push_back({r * std::cos(f), r * std::sin(f), z});
+    }
+    SplitMix64 rng(0x5649534942454c45ULL);
+    const int N = 4000;
+    const double eps = 1e-6 * ri.diag;
+    std::vector<Vec3> beside;   // 1 % of the diagonal to both sides of the first 500 unseen samples
+    int unseen = 0;
+    int seen = 0, two = 0, lost1 = 0, lost2 = 0, fine1 = 0;
+    for (int i = 0; i < N; ++i) {
+        double u = rng.next_unit() * acc;
+        size_t tid = static_cast<size_t>(std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin());
+        if (tid >= In.F.size()) tid = In.F.size() - 1;
+        const Tri& t = In.F[tid];
+        const Vec3 &a = In.V[t.a], &b = In.V[t.b], &c = In.V[t.c];
+        double r1 = std::sqrt(rng.next_unit()), r2 = rng.next_unit();
+        Vec3 p = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+        Vec3 n = cross(b - a, c - a);
+        double nl = norm(n);
+        if (!(nl > 0.0)) continue;
+        n = n * (1.0 / nl);
+        bool side[2] = {false, false};
+        for (int k = 0; k < 2; ++k) {
+            double sign = k == 0 ? 1.0 : -1.0;
+            for (const Vec3& d : dirs) {
+                if (sign * dot(d, n) <= 0.0) continue;
+                if (!bvh_in.ray_hits(p + n * (sign * eps), d)) {
+                    side[k] = true;
+                    break;
+                }
+            }
+        }
+        if (!side[0] && !side[1]) {
+            if (unseen++ < 500) {
+                beside.push_back(p + n * (0.01 * ri.diag));
+                beside.push_back(p + n * (-0.01 * ri.diag));
+            }
+            continue;
+        }
+        seen++;
+        double dist = std::sqrt(bvh_out.nearest_dist2(p));
+        if (side[0] && side[1]) {
+            two++;
+            if (dist > 0.01 * ri.diag) lost2++;
+        } else {
+            if (dist > 0.01 * ri.diag) lost1++;
+            if (dist > 0.002 * ri.diag) fine1++;
+        }
+    }
+    if (unseen > 0) {
+        std::vector<char> filled(beside.size(), 0);
+        parallel_for(beside.size(), 4, [&](size_t i, int) {
+            // (deeper than 0.5 %: beside an edge of the hollow a wall that moved a little covers the place too)
+            filled[i] = bvh_out.nearest_dist2(beside[i]) > 0.005 * 0.005 * ri.diag * ri.diag
+                && std::fabs(mesh_winding_number(In, beside[i])) < 0.5 && std::fabs(mesh_winding_number(Out, beside[i])) > 0.5;
+        });
+        int k = 0;
+        for (size_t i = 0; i < filled.size(); i += 2) k += filled[i] || filled[i + 1];
+        sr.hollow_filled = k / (0.5 * static_cast<double>(beside.size())) * unseen / static_cast<double>(N);
+    }
+    sr.vis_samples = seen;
+    sr.vis_share = seen / static_cast<double>(N);
+    if (seen == 0) return;
+    sr.vis_two_sided = two / static_cast<double>(seen);
+    sr.vis_lost_one = lost1 / static_cast<double>(seen);
+    sr.vis_lost_two = lost2 / static_cast<double>(seen);
+    sr.vis_lost_one_fine = fine1 / static_cast<double>(seen);
+}
+
+// Does surface that is far from the input close an opening of it? There the winding number of the input lies between outside (0) and inside (1), whatever number of pieces the
+// rim has; around a body that was added it is about 0, in a filled hollow about 1. 1000 area-weighted samples of the output triangles whose centre is far from the input.
+static void added_surface(const Mesh& In, const MeshReport& ri, const Mesh& Out, const MeshReport& ro, const TriBvh& bvh_in, ShapeReport& sr) {
+    const double limit = 0.02 * ri.diag;
+    if (!(sr.hd_out_to_in > limit) || !(ro.area > 0.0)) return;
+    std::vector<char> far(Out.F.size(), 0);
+    parallel_for(Out.F.size(), 64, [&](size_t i, int) {
+        const Tri& t = Out.F[i];
+        far[i] = bvh_in.nearest_dist2((Out.V[t.a] + Out.V[t.b] + Out.V[t.c]) * (1.0 / 3.0)) > limit * limit;
+    });
+    std::vector<double> cdf;
+    double acc = 0.0;
+    for (size_t i = 0; i < Out.F.size(); ++i) {
+        if (far[i]) acc += std::max(0.0, ro.tri_areas[i]);
+        cdf.push_back(acc);
+    }
+    if (!(acc > 0.0)) return;
+    SplitMix64 rng(0x4144444544535552ULL);
+    std::vector<Vec3> p;
+    for (int i = 0; i < 1000; ++i) {
+        size_t tid = static_cast<size_t>(std::upper_bound(cdf.begin(), cdf.end(), rng.next_unit() * acc) - cdf.begin());
+        const Tri& t = Out.F[std::min(tid, Out.F.size() - 1)];
+        double r1 = std::sqrt(rng.next_unit()), r2 = rng.next_unit();
+        p.push_back(Out.V[t.a] * (1.0 - r1) + Out.V[t.b] * (r1 * (1.0 - r2)) + Out.V[t.c] * (r1 * r2));
+    }
+    std::vector<double> w(p.size());
+    parallel_for(p.size(), 4, [&](size_t i, int) { w[i] = std::fabs(mesh_winding_number(In, p[i])); });
+    int open = 0;
+    for (double x : w) open += !(x > 0.15 && x < 0.85);
+    sr.add_far = acc / ro.area;
+    sr.add_free = sr.add_far * open / static_cast<double>(p.size());
+}
 
 static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mesh& Out, const MeshReport& ro) {
     ShapeReport sr;
@@ -1363,11 +1545,13 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     bvh_in.build(In);
     bvh_out.build(Out);
 
+    visible_surface(In, ri, Out, bvh_in, bvh_out, sr);
     sr.hd_in_to_out = directed_hausdorff_bvh(In, bvh_out);
     HoleLocalHausdorff hl = directed_hausdorff_out_to_in_hole_local(Out, bvh_in, ri.bdr_comp_boxes, ri.diag);
     sr.hd_out_to_in = hl.hd_global;
     sr.hd_out_to_in_outside_holes = hl.hd_outside_holes;
     sr.hd_out_to_in_excess_rel = hl.excess_rel;
+    added_surface(In, ri, Out, ro, bvh_in, sr);
     sr.hd_sym_rel = std::max(sr.hd_in_to_out, sr.hd_out_to_in) / ri.diag;
 
     if (ri.area > 0.0) sr.area_ratio = ro.area / ri.area;
@@ -1443,9 +1627,13 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
     add_near_surface_area_weighted(In, ri, 256);
     add_near_surface_area_weighted(Out, ro, 256);
 
-    for (const Vec3& q : pts) {
-        double wi = mesh_winding_number(In, q);
-        double wo = mesh_winding_number(Out, q);
+    std::vector<double> w_in(pts.size()), w_out(pts.size());
+    parallel_for(pts.size(), 4, [&](size_t i, int) {
+        w_in[i] = mesh_winding_number(In, pts[i]);
+        w_out[i] = mesh_winding_number(Out, pts[i]);
+    });
+    for (size_t i = 0; i < pts.size(); ++i) {
+        double wi = w_in[i], wo = w_out[i];
         bool in_inside = (std::fabs(wi) > 0.5);
         bool out_inside = (wo > 0.5);
         if (in_inside) sr.wn_in_inside++;
@@ -1502,6 +1690,7 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
             double min_dim = min_positive_box_extent(rs.comp_box[c], cdiag);
             int src_inside = 0;
             int both_inside = 0;
+            std::vector<Vec3> qs;
             // 12 area-weighted samples per component: 6 along +n, 6 along -n
             // Half use ultra-near scale (handles tilted thin bars/plates), half use component min-extent scale.
             for (int i = 0; i < 12; ++i) {
@@ -1525,10 +1714,16 @@ static ShapeReport compare_shape(const Mesh& In, const MeshReport& ri, const Mes
                     ? ((0.0005 + 0.0015 * rng.next_unit()) * cdiag)
                     : std::min(0.02 * cdiag, (0.05 + 0.20 * rng.next_unit()) * min_dim);
                 Vec3 q = p + n * (sign * step);
-                double wi = mesh_winding_number(In, q);
-                double wo = mesh_winding_number(Out, q);
-                bool in_in = (std::fabs(wi) > 0.5);
-                bool out_in = (wo > 0.5);
+                qs.push_back(q);
+            }
+            std::vector<double> qi(qs.size()), qo(qs.size());
+            parallel_for(qs.size(), 1, [&](size_t i, int) {
+                qi[i] = mesh_winding_number(In, qs[i]);
+                qo[i] = mesh_winding_number(Out, qs[i]);
+            });
+            for (size_t i = 0; i < qs.size(); ++i) {
+                bool in_in = (std::fabs(qi[i]) > 0.5);
+                bool out_in = (qo[i] > 0.5);
                 if (src_is_in) {
                     if (in_in) {
                         src_inside++;
@@ -1769,6 +1964,15 @@ int main(int argc, char** argv) {
     print_double_json("lost_comp_area_frac", sr.lost_comp_area_frac, true);
     std::printf("\"invented_comp_count\":%d,", sr.invented_comp_count);
     print_double_json("invented_comp_area_frac", sr.invented_comp_area_frac, true);
+    std::printf("\"vis_samples\":%d,", sr.vis_samples);
+    print_double_json("vis_share", sr.vis_share, true);
+    print_double_json("vis_two_sided", sr.vis_two_sided, true);
+    print_double_json("vis_lost_one", sr.vis_lost_one, true);
+    print_double_json("vis_lost_two", sr.vis_lost_two, true);
+    print_double_json("vis_lost_one_fine", sr.vis_lost_one_fine, true);
+    print_double_json("hollow_filled", sr.hollow_filled, true);
+    print_double_json("add_far", sr.add_far, true);
+    print_double_json("add_free", sr.add_free, true);
     print_double_json("area_ratio", sr.area_ratio, true);
     std::printf("\"has_vol_ratio\":%s,", sr.has_vol_ratio ? "true" : "false");
     print_double_json("vol_ratio", sr.vol_ratio, false);

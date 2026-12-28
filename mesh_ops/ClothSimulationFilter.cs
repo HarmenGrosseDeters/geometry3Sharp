@@ -40,6 +40,8 @@ namespace gs
         public double ClassThreshold = 0.5;
         /// <summary> iterations after the cloth fell over the whole relief at its maximum speed </summary>
         public int MaxIterations = 500;
+        /// <summary> time per iteration (used squared). The cloth falls slower with a smaller one: below about 0.02 it needs more MaxIterations, and
+        /// Compute returns false when it did not reach any point in them </summary>
         public double TimeStep = 0.65;
         /// <summary>
         /// Post-processing for steep slopes: unsettled cloth particles next to settled ones are settled on
@@ -128,10 +130,12 @@ namespace gs
             if (LengthsInPointSpacings) {
                 var finite = new List<Vector3d>(nValid);
                 for (int k = 0; k < n; ++k) if (valid[k]) finite.Add(Points[k]);
+#pragma warning disable G3EXP001
                 unit = PointCloudNormals.EstimateSpacing(finite);
                 if (!(unit > 0) || double.IsInfinity(unit))
                     return fail("LengthsInPointSpacings: the point spacing could not be estimated (fewer than " + (PointCloudNormals.SpacingNeighbour + 1)
                         + " different finite points, or their extent is outside the range of doubles)");
+#pragma warning restore G3EXP001
                 PointSpacing = unit;
             }
             double r = ClothResolution * unit;
@@ -192,6 +196,9 @@ namespace gs
             foreach (double c in collide) minCollide = Math.Min(minCollide, c);
             int maxIterations = (int)Math.Min((long)Math.Max(MaxIterations, 0) + MathUtil.ToIntSaturating((start - minCollide) / maxSpeed), int.MaxValue);
 
+            // The cloth rests when it moves less than this per iteration: at most the fall of 10 iterations of gravity, which it
+            // has after 11, so that a small time step does not count as rest (no difference from TimeStep 0.05 on)
+            double restMove = Math.Min(0.005, 2 * TimeStep * TimeStep) * r;
             for (Iterations = 0; Iterations < maxIterations; ++Iterations) {
                 if (CancelF()) { ClothOrigin = Vector2d.Zero; Iterations = 0; return fail("cancelled"); }
                 // gravity (Verlet)
@@ -223,8 +230,13 @@ namespace gs
                         movable[k] = false;
                     }
                 }
-                if (maxMove < 0.005 * r && Iterations > 10)
+                if (maxMove < restMove && Iterations > 10)
                     break;
+            }
+            if (Array.TrueForAll(movable, m => m)) {
+                string text = "the cloth did not reach the points in " + Iterations + " iterations: increase TimeStep (is " + TimeStep + ") or MaxIterations";
+                Iterations = 0; ClothOrigin = Vector2d.Zero;
+                return fail(text);
             }
 
             // steep slopes: the stiff cloth stays above concave corners of the inverted terrain (crests of

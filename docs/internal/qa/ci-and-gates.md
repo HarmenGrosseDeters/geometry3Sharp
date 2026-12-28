@@ -161,6 +161,8 @@ changed library file the classes of the test files that name one of its own type
 with or that start with it, e.g. `partial class MeshRoundingRepair` in `MeshRoundingRepairIncremental.cs`); for the library files that use one
 of those types (one level, at most `MAX_LIBRARY_USERS` such files) the test classes named after their types, or else the classes
 of the test files that name them (2026-12-23, #3467: a change to `PointCloudNormals` did not run `PointCloudSurface`'s tests);
+the job `quick` skips that step for a file whose types more than `MAX_CLASSES` test files use (owner 2026-12-27: a changed
+comment in such a file selected 187 classes and ran out of time; `windows-net10` and the net48 leg keep the step);
 `DocExamplesTests` for
 `docs/examples` and `docs/OPERATIONS.md`; and a smoke set (`SMOKE`) of fast core classes for every library change. A change too
 broad to map (the test harness, a csproj or other build setting, a type that more than `MAX_CLASSES` test files use) runs the
@@ -267,8 +269,22 @@ over the whole net10.0 suite on Windows: about 30-40 min wall time, 60-80 billed
   quick stage (the changed areas; none for a run that is not a PR) plus a fixed platform-sensitive set (`PLATFORM_PREFIXES`:
   `Quad*`, `CrossField*`, `PureQuad*`, `QuadFixtureInput*`, `CoreMath*`), without Slow and Nightly. PositionField and IntegrableFrames
   have no test class of their own: the Quad* classes and PureQuadTests test them.
-- `full-ci-status` needs it: the merge gate `full-ci` is green only with `windows-net10` passed.
+- A selection runs in as many legs as it needs (owner 2026-12-28): at most `LEG_SECONDS` (3,000 s) of expected test time per leg,
+  and a filter of at most `MAX_WINDOWS_FILTER_CHARS`. Classes are packed by their time on Windows without Slow tests
+  (`tools/windows_times.json`, refreshed with `tools/windows_times.py` from a run of `windows-full.yml`); the fixed set is in the
+  first leg. No class is dropped: a leg that does not match the selection, or a selection that no number of legs holds, fails.
+- Before, two legs split by name above 150 classes: one of 147 classes ran past 30 minutes, and a selection too long for one
+  command line fell back to a smoke set and stayed green (13 of 361 classes ran in one batch).
+- `full-ci-status` needs it: the merge gate `full-ci` is green only with every leg of `windows-net10` passed.
+- The PR leg of `netstandard` splits by the same rule into `netstandard`, `netstandard-2`, ...; the first also runs the Clipper2
+  tests, benchmark smoke runs and net48 builds. net48 takes about twice as long and has twice the time limit.
 - Budget: 5-8 min wall time, 10-16 billed minutes (Windows minutes count twice). The measured run is in the PR that added the job.
+
+### The whole suite on Windows by hand (owner 2026-12-21: manual test workflows)
+
+The Windows leg of a PR runs a selection. `windows-full.yml` runs every net10.0 test class (without Nightly) on Windows in the
+three shards of `linux`. It starts by hand only and sets
+no status. Its job `complete` fails when a class of the full test list is in none of the three trx files (`tools/ran_classes.py`).
 
 ## 2.16 Cost audit: net48 on pull requests, weekly coverage (owner 2026-12-03)
 
@@ -297,8 +313,7 @@ name `netstandard`. It builds the net48 test project (the missing APIs fail ther
 
 The analyzer tests (`ExactCodeAnalyzerTests`, `DeterminismScopeAnalyzerTests`, `DeterminismStage1ObligationTests`) are net10.0
 only (the test csproj), so `linux` runs them. One job, not two: the selection is minutes of tests, and a second Windows job would
-pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
-with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
+pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A selection that does not fit into one filter runs in more legs (2.15); no class is replaced or dropped.
 
 ### The daily net48 run (owner 2026-12-25)
 
@@ -346,20 +361,21 @@ rounded (it truncated on .NET 10 and .NET Framework 4.8), and `Math.Round` with 
 with its own `ExactPoint3.ToDoubleNearest` on every runtime, so its results do not depend on the runtime's conversion; this leg
 checks that on .NET 11 itself. The owner chose option A of the scope comment on #2261: the leg runs where the full net48 suite runs.
 
-- Job `net11` of `ci.yml`: master batches, `workflow_dispatch` and tags; not in a PR's full stage (`full-ci`), not in `quick`. It
+- Job `net11` of `ci.yml`, in two legs `net11` and `net11-b` with complementary test filters (`tools/ci_scope.py --net11`,
+  2026-12-27: one job no longer fitted into its 75 minutes; the CLI, Clipper2 and pack steps run in `net11`): master batches, `workflow_dispatch` and tags; not in a PR's full stage (`full-ci`), not in `quick`. It
   removes the repository's SDK 10 pin (`global.json`, #2346) and installs SDK 11: the library builds with it (the analyzers G3E / G3D
   on the new compiler) and `dotnet pack` validates the API. `DOTNET_ROLL_FORWARD=LatestMajor` runs the net10.0 test assemblies
   (`geometry3Sharp.Tests` without Nightly, `g3cli.Tests`, `geometry3Sharp.Clipper2.Tests`) on .NET 11, although the image also has a
   .NET 10 runtime; `G3_EXPECT_RUNTIME_MAJOR=11` makes `ToolchainPinTests` fail if they ran on another. No net11.0 target (PR 3 of
   #2261, optional, benchmark-gated).
-- `tools/master_batch.py` lists `net11` in `NEWER`: a tested master run has it ended (runs from before it have none), and its failure
+- `tools/master_batch.py` lists `net11` and `net11-b` in `NEWER`: a tested master run has it ended (runs from before it have none), and its failure
   makes the batch red. A .NET 11-only failure therefore shows first on master: narrow it down as in 2.14 ("A red batch").
 - Job `linux-net11` of `determinism.yml`: the net10.0 harness assembly (built with SDK 10) on .NET 11 (`DOTNET_ROLL_FORWARD=LatestMajor`,
   serial and parallel). `cross_matrix.py` gates its stage 1 and 2 cases against `linux-net10-serial` and `windows-net48-serial`
   (`GATE_PAIRS`); the raw runtime probes `probe.bigint-double` and `probe.round-remainder` (`RUNTIME_PROBES`) are listed per pair,
   not counted and not gated: they record what the runtime itself does.
-- Budget: about 35 min per run, measured from the job `linux` (33 min, the same suites on .NET 10); at most 12 batches a day, and
-  batches with only Markdown that no test reads skip. To be confirmed by the first runs.
+- Budget: about 70 runner minutes per batch, about 35 to 40 per leg (the single job took 52 to 68 minutes on 2026-12-26 before it
+  ran into the limit); at most 12 batches a day, and batches with only Markdown that no test reads skip.
 
 ## 2.18 The job `linux` in three shards (owner 2026-12-07)
 

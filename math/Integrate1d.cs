@@ -23,7 +23,8 @@ namespace g3
 
                 // Richardson extrapolation.
                 rom[1, 0] = ((double)0.5) * (rom[0, 0] + h * sum);
-                for (int i2 = 1, p2 = 4; i2 < i0; ++i2, p2 *= 4) {
+                double p2 = 4;      // 4^i2 (an int is too small from i2 = 16 on)
+                for (int i2 = 1; i2 < i0; ++i2, p2 *= 4) {
                     rom[1, i2] = (p2 * rom[1, i2 - 1] - rom[0, i2 - 1]) / (p2 - 1);
                 }
 
@@ -37,9 +38,9 @@ namespace g3
 
         // these are for GaussianQuadrature, because C# cannot have a static const array inside a method
         private static readonly double[] root = {
-            (double)-0.9061798459, (double)-0.5384693101, (double) 0.0, (double)+0.5384693101, (double)+0.9061798459 };
+            -0.90617984593866399, -0.53846931010568309, 0.0, 0.53846931010568309, 0.90617984593866399 };     // sqrt(5 -+ 2 sqrt(10/7)) / 3
         private static readonly double[] coeff = {
-            (double)0.2369268850, (double)0.4786286705, (double)0.5688888889, (double)0.4786286705, (double)0.2369268850 };
+            0.23692688505618909, 0.47862867049936647, 0.56888888888888889, 0.47862867049936647, 0.23692688505618909 };     // (322 -+ 13 sqrt(70)) / 900, 128 / 225
 
         public static double GaussianQuadrature(double a, double b, Func<double,object,double> function, object userData)
         {

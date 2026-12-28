@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
@@ -33,6 +33,19 @@ namespace g3
 
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
+            MeshReadLimits limits = options != null ? options.Limits : null;
+            if (limits != null)
+                limits.BeginRead();
+            try {
+                return read_impl(reader, options, builder, limits);
+            } finally {
+                if (limits != null)
+                    limits.EndRead();
+            }
+        }
+
+        IOReadResult read_impl(TextReader reader, ReadOptions options, IMeshBuilder builder, MeshReadLimits limits)
+        {
 			// format is:
 			//
 			// OFF
@@ -46,9 +59,14 @@ namespace g3
             // header: [ST][C][N]OFF (texture coordinates, colors, normals follow the vertex coordinates and are
             // ignored), optionally after comment lines and with the counts on the same line. 4OFF / nOFF (other
             // dimensions) and binary OFF are not supported.
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
+
             int nLines = 0;
             string[] header = null;
             while (reader.Peek() >= 0) {
+                if (limits != null && (nLines & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string line = reader.ReadLine();
                 nLines++;
                 string[] tokens = line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
@@ -68,6 +86,8 @@ namespace g3
 
             string[] counts = header.Length >= 3 ? header.Skip(1).ToArray() : null;
             while (counts == null && reader.Peek() >= 0) {
+                if (limits != null && (nLines & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string line = reader.ReadLine();
                 nLines++;
                 string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
@@ -83,10 +103,32 @@ namespace g3
             }
             if (counts == null)
                 return new IOReadResult(IOCode.FileParsingError, "OFF file has no vertex/tri/edge counts");
-            nVertexCount = int.Parse(counts[0], CultureInfo.InvariantCulture);
-            nTriangleCount = int.Parse(counts[1], CultureInfo.InvariantCulture);
-            if (nVertexCount < 0 || nTriangleCount < 0)
-                return new IOReadResult(IOCode.FileParsingError, "OFF file has a negative vertex or face count");
+            if (limits != null) {
+                if (limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
+                long lVerts, lTris;
+                if (!long.TryParse(counts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out lVerts)
+                    || !long.TryParse(counts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out lTris)) {
+                    return new IOReadResult(IOCode.FileParsingError, "OFF file has invalid vertex or face count");
+                }
+                if (lVerts < 0 || lTris < 0)
+                    return new IOReadResult(IOCode.FileParsingError, "OFF file has a negative vertex or face count");
+                if (limits.HasVerticesLimit && lVerts > limits.EffectiveVerticesCap)
+                    return limits.Exceed("OFF vertex count ({0}) exceeds MaxVertices ({1})", lVerts, limits.EffectiveVerticesCap);
+                if (limits.HasTrianglesLimit && lTris > limits.EffectiveTrianglesCap)
+                    return limits.Exceed("OFF triangle count ({0}) exceeds MaxTriangles ({1})", lTris, limits.EffectiveTrianglesCap);
+                if (limits.MaxElements > 0 && (lTris > limits.MaxElements - lVerts))
+                    return limits.Exceed("OFF element count exceeds MaxElements ({0})", limits.MaxElements);
+                if (lVerts > int.MaxValue || lTris > int.MaxValue)
+                    return new IOReadResult(IOCode.FileParsingError, "OFF vertex or face count exceeds Int32.MaxValue");
+                nVertexCount = (int)lVerts;
+                nTriangleCount = (int)lTris;
+            } else {
+                nVertexCount = int.Parse(counts[0], CultureInfo.InvariantCulture);
+                nTriangleCount = int.Parse(counts[1], CultureInfo.InvariantCulture);
+                if (nVertexCount < 0 || nTriangleCount < 0)
+                    return new IOReadResult(IOCode.FileParsingError, "OFF file has a negative vertex or face count");
+            }
             //int nEdgeCount = int.Parse(counts[2], CultureInfo.InvariantCulture);
 
 
@@ -94,9 +136,12 @@ namespace g3
             // that fails leaves no partial mesh in the builder (the counts of the header are not used to allocate)
             var vertices = new List<double>();
             var triangles = new List<int>();
+            var notFlat = new PolygonTriangles.NotFlatFaces();
 
             int vi = 0;
             while ( vi < nVertexCount && reader.Peek() >= 0 ) {
+                if (limits != null && (nLines & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string line = reader.ReadLine();
                 nLines++;
                 string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
@@ -124,7 +169,10 @@ namespace g3
 
 
             int ti = 0;
+            long totalTris = 0;
             while ( ti < nTriangleCount && reader.Peek() >= 0 ) {
+                if (limits != null && (nLines & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string line = reader.ReadLine();
                 nLines++;
                 string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
@@ -141,6 +189,15 @@ namespace g3
                         || nV < 3 || nV > tokens.Length - 1 )      // (not nV + 1: overflows for nV = int.MaxValue)
                     return new IOReadResult(IOCode.FileParsingError, "OFF line " + nLines + ": invalid face line: " + line);
 
+                if (limits != null) {
+                    long faceTris = nV - 2;
+                    if (limits.HasTrianglesLimit && faceTris > limits.EffectiveTrianglesCap - totalTris)
+                        return limits.Exceed("OFF triangle count exceeds MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                    totalTris += faceTris;
+                    if (limits.MaxElements > 0 && totalTris > limits.MaxElements - nVertexCount)
+                        return limits.Exceed("OFF element count exceeds MaxElements ({0})", limits.MaxElements);
+                }
+
                 // polygons with more than 3 vertices are triangulated as a fan, one with an inward corner by ears
                 int[] poly = new int[nV];
                 for (int j = 0; j < nV; ++j) {
@@ -155,6 +212,7 @@ namespace g3
                     var corners = new Vector3d[nV];
                     for (int j = 0; j < nV; ++j)
                         corners[j] = new Vector3d(vertices[3 * poly[j]], vertices[3 * poly[j] + 1], vertices[3 * poly[j] + 2]);
+                    notFlat.Add(corners);
                     ears = PolygonTriangles.Ears(corners, out bool overlaps);
                     if (overlaps)
                         emit_warning("OFF face with an inward corner could not be split (line " + nLines + "): its triangles overlap");
@@ -176,7 +234,10 @@ namespace g3
 
             // data after the declared faces: the counts are too small, or the file is not what its header says
             string rest;
+            int restLines = 0;
             while ((rest = reader.ReadLine()) != null) {
+                if (limits != null && (restLines++ & 63) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 string trimmed = rest.Trim(padding);
                 if (trimmed.Length > 0 && trimmed[0] != '#') {
                     emit_warning("OFF file has data after the declared vertices and faces, which is ignored");
@@ -184,11 +245,22 @@ namespace g3
                 }
             }
 
+            if (notFlat.Count > 0)
+                emit_warning("OFF: " + notFlat.Message);
+
+            if (limits != null && limits.Cancel.IsCancellationRequested)
+                return limits.CancelRead();
             builder.AppendNewMesh(false, false, false, false);
-            for (int k = 0; k < vertices.Count; k += 3)
+            for (int k = 0; k < vertices.Count; k += 3) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 builder.AppendVertex(vertices[k], vertices[k + 1], vertices[k + 2]);
-            for (int k = 0; k < triangles.Count; k += 3)
+            }
+            for (int k = 0; k < triangles.Count; k += 3) {
+                if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
+                    return limits.CancelRead();
                 builder.AppendTriangle(triangles[k], triangles[k + 1], triangles[k + 2]);
+            }
             
             return new IOReadResult(IOCode.Ok, "");
         }

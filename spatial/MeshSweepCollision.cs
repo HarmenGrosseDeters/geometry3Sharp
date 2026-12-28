@@ -252,6 +252,11 @@ namespace g3
         /// </summary>
         public void SetEndPositions(Vector3d[] endA, Vector3d[] endB = null)
         {
+            if (rigidTranslation && endB == null && !self && meshB != null) {      // B stands still so far
+                endB = new Vector3d[meshB.MaxVertexID];
+                foreach (int vid in meshB.VertexIndices())
+                    endB[vid] = meshB.GetVertex(vid);
+            }
             this.rigidTranslation = false;
             this.deltaA = Vector3d.Zero;
             this.deltaB = Vector3d.Zero;
@@ -384,12 +389,18 @@ namespace g3
                 partsA = partsB = moving_parts(meshA, endA, deltaA, ordered, null, half, Parallel);
             else if (LeaveOutFar == false) {
                 partsA = moving_parts(meshA, endA, deltaA, ordered, null, half, Parallel);
+                if (is_cancelled())
+                    return finish_cancelled();
                 partsB = moving_parts(meshB, endB, deltaB, ordered, null, half, Parallel);
             } else if (meshA.TriangleCount <= meshB.TriangleCount) {
                 partsA = moving_parts(meshA, endA, deltaA, ordered, boundsB, half, Parallel);
+                if (is_cancelled())
+                    return finish_cancelled();
                 partsB = moving_parts(meshB, endB, deltaB, ordered, step_bounds(partsA), half, Parallel);
             } else {
                 partsB = moving_parts(meshB, endB, deltaB, ordered, boundsA, half, Parallel);
+                if (is_cancelled())
+                    return finish_cancelled();
                 partsA = moving_parts(meshA, endA, deltaA, ordered, step_bounds(partsB), half, Parallel);
             }
             if (is_cancelled())
@@ -412,7 +423,8 @@ namespace g3
             if (cancelled)
                 return finish_cancelled();
             // nothing touches at t = 0: a part can still be wholly inside the other's solid
-            if (SolidParts && Status != MeshSweepStatus.InvalidInput && EarliestTimeOfImpact > 0) {
+            // (with TimeLimit 0 the time of "no contact" is 0 too)
+            if (SolidParts && Status != MeshSweepStatus.InvalidInput && (EarliestTimeOfImpact > 0 || Status == MeshSweepStatus.NoCollision)) {
                 var inside = new List<SweepContact>();
                 parts_in_solid(meshA, meshB, true, inside);
                 if (!cancelled)

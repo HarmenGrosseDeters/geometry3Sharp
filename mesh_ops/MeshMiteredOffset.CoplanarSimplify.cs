@@ -1281,7 +1281,7 @@ namespace gs
                 var remap = new int[nv];
                 for (int i = 0; i < nv; ++i) remap[i] = -1;
 
-                var dst = new DMesh3();
+                var dst = DMesh3.WithoutNormals();
                 for (int t = 0; t < tris.Count; ++t) {
                     if (!aliveTri[t]) continue;
                     Index3i f = tris[t];

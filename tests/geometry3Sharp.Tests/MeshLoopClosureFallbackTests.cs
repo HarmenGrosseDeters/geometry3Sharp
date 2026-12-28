@@ -29,8 +29,9 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        // (the same bits on every platform: the last bit decides how a remesh runs)
         static Vector2d[] Circle(int around) =>
-            Enumerable.Range(0, around).Select(i => new Vector2d(Math.Cos(2 * Math.PI * i / around), Math.Sin(2 * Math.PI * i / around))).ToArray();
+            Enumerable.Range(0, around).Select(i => new Vector2d(PortableMath.Cos(2 * Math.PI * i / around), PortableMath.Sin(2 * Math.PI * i / around))).ToArray();
 
         static MeshLoopClosure Closure(DMesh3 m, bool top, double planeY, Similarity s)
         {
@@ -85,14 +86,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(m, again));
         }
 
-        // Close returns false; Close_Flat, which has no return value, throws
+        // Close returns false and leaves the mesh; Close_Flat keeps the result that Close refuses
         static void AssertRefused(DMesh3 m, MeshLoopClosure close)
         {
             DMesh3 before = new DMesh3(m);
             Assert.False(close.Close());
             Assert.Equal("", Invariance.Difference(before, m));
-            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close_Flat());
-            Assert.Equal("", Invariance.Difference(before, m));
+            close.Close_Flat();
+            Assert.NotEqual(before.TriangleCount, m.TriangleCount);
         }
 
         // the walls would run through the tube
@@ -154,8 +155,9 @@ namespace geometry3Sharp.Tests
 
         // a set edge length that the wall does not have is reported; the same instance reports none afterwards
         [Theory]
-        [InlineData(16, 0.3, 6, 0.1, MeshLoopClosure.UnusedLength.RemeshRejected)]
-        [InlineData(3, 1.0, 6, 0.1, MeshLoopClosure.UnusedLength.LoopNotKept)]
+        [InlineData(16, 0.3, 6, 0.001, MeshLoopClosure.UnusedLength.RemeshRejected)]        // millions of triangles
+        [InlineData(16, 0.3, 6, 0.1, MeshLoopClosure.UnusedLength.None)]
+        [InlineData(3, 1.0, 6, 0.1, MeshLoopClosure.UnusedLength.None)]
         [InlineData(16, 0.3, 6, 0.0, MeshLoopClosure.UnusedLength.None)]
         [InlineData(64, 0.1, 10, 0.1, MeshLoopClosure.UnusedLength.None)]       // the remeshed wall is used
         public void TargetEdgeLenUnused_Reported(int around, double step, int rows, double targetEdgeLen,
@@ -306,8 +308,9 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(frame);
             DMesh3 m = Tube(Circle(16), 6, s);
             var close = Closure(m, false, -1, s);
-            int a = m.AppendVertex(s.Apply(new Vector3d(10, -5, 0))), b = m.AppendVertex(s.Apply(new Vector3d(11, -5, 0))),
-                c = m.AppendVertex(s.Apply(new Vector3d(10, -5, 1)));
+            // through the new wall
+            int a = m.AppendVertex(s.Apply(new Vector3d(0.5, -0.5, 0))), b = m.AppendVertex(s.Apply(new Vector3d(1.5, -0.5, 0))),
+                c = m.AppendVertex(s.Apply(new Vector3d(1.5, -0.5, 1)));
             m.AppendTriangle(a, b, c);
             DMesh3 before = new DMesh3(m);
             Assert.False(close.Close());
@@ -318,7 +321,7 @@ namespace geometry3Sharp.Tests
             close.Close_Flat();
             Assert.NotEqual(before.TriangleCount, m.TriangleCount);
 
-            // nothing left beyond the plane: the same instance closes
+            // nothing left in the way: the same instance closes
             m.Copy(before);
             m.RemoveTriangle(before.MaxTriangleID - 1);
             Assert.True(close.Close());
@@ -436,6 +439,19 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // Close_Flat keeps a fan there, without what is left of the cap that was tried first
+        [Fact]
+        public void OutlineTouchingItself_CloseFlatGivesOneCap()
+        {
+            var section = new[] { new Vector2d(3, 0), new Vector2d(-1.5, 1.5), new Vector2d(-3, 0),
+                new Vector2d(-0.75, -0.75), new Vector2d(-0.75, 1.25), new Vector2d(2, -2) };
+            DMesh3 m = Tube(section, 6, Similarity.Identity), before = new DMesh3(m);
+            Closure(m, true, 3.8, Similarity.Identity).Close_Flat();
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+            Assert.All(before.VertexIndices(), v => Assert.Equal(before.GetVertex(v), m.GetVertex(v)));
+        }
+
         [Theory]
         [InlineData(-60)]
         [InlineData(60)]
@@ -492,16 +508,19 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the remeshed cap folded onto a wall, between triangles that share a vertex
+        // here the remeshed cap folded onto a wall, between triangles that share a vertex
         [Fact]
-        public void RemeshFoldedAtASharedVertex_IsReplaced()
+        public void ShortWall_RemeshedWithoutAFold()
         {
             DMesh3 m = Tube(Circle(24), 12, Similarity.Identity, 0.1);
             DMesh3 before = new DMesh3(m);
-            Assert.True(Closure(m, true, 3.2, Similarity.Identity).Close());
-            AssertClosedOneEnd(before, m, true, 3.2, Similarity.Identity);
-            foreach (int vid in before.VertexIndices())
-                Assert.Equal(before.GetVertex(vid), m.GetVertex(vid));
+            MeshLoopClosure close = Closure(m, true, 3.2, Similarity.Identity);
+            close.TargetEdgeLen = 0.2;
+            Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
+            Assert.True(close.IsAcceptable(before));
+            ResultChecks.AssertValid(m);
+            Assert.Equal(1, new MeshBoundaryLoops(m).Count);
         }
 
         // two boundary edges in the same place, away from the loop, are no damage
@@ -700,6 +719,128 @@ namespace geometry3Sharp.Tests
             var close = new MeshLoopClosure(m, loop) { FlatClosePlane = new Frame3f(new Vector3f(0, (float)Y, 0), Vector3f.AxisY, 1) };
             Assert.True(close.CloseStraight(600, 2.0 / 1200));
             Assert.True(m.TriangleCount < 1000, $"triangles {m.TriangleCount}");
+        }
+
+        // a hexagonal cup with the radius 5, 6 high, open at y = 0; a box beside it reaches this far into the way of the straight wall
+        static MeshLoopClosure CupBesideABox(double distance, double reach, double targetEdgeLen, Similarity s)
+        {
+            var m = new DMesh3();
+            foreach (double y in new double[] { 0, 6 })
+                foreach (Vector2d p in Circle(6))
+                    m.AppendVertex(new Vector3d(5 * p.x, y, -5 * p.y));
+            for (int i = 0; i < 6; ++i) {
+                m.AppendTriangle(i, (i + 1) % 6, 6 + (i + 1) % 6);
+                m.AppendTriangle(i, 6 + (i + 1) % 6, 6 + i);
+            }
+            for (int i = 1; i < 5; ++i)
+                m.AppendTriangle(6, 6 + i, 6 + i + 1);
+            MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(6 - reach, -distance / 2, 0), Vector3d.One) }.Generate().MakeDMesh());
+            foreach (int vid in m.VertexIndices())
+                m.SetVertex(vid, s.Apply(m.GetVertex(vid)));
+            MeshLoopClosure close = Closure(m, false, -distance, s);
+            close.TargetEdgeLen = s.ApplyLength(targetEdgeLen);
+            return close;
+        }
+
+        // the volume of cup and new part, as a share of the volume with straight walls
+        static double VolumeShare(DMesh3 m, double distance, Similarity s) =>
+            (Math.Abs(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), v => s.Inverse(m.GetVertex(v))).x) - 8) / (37.5 * Math.Sqrt(3) * (6 + distance));
+
+        // the straight wall would cross the box, and the remeshed one is drawn in and passes beside it: it is kept, and VolumeNotKept says so
+        // (in these cases the last bits of the hexagon don't matter; with a longer reach or longer edges they decide whether the remeshed wall meets the box)
+        [Theory]
+        [InlineData(15, 0.1, 2)]
+        [InlineData(15, 0.3, 4)]
+        [InlineData(25, 0.1, 3)]
+        [InlineData(40, 0.1, 2)]
+        public void OtherPartInTheWayOfTheStraightWall_DrawnInWallIsReported(double distance, double reach, double targetEdgeLen)
+        {
+            MeshLoopClosure close = CupBesideABox(distance, reach, targetEdgeLen, Similarity.Identity);
+            Assert.True(close.Close());
+            Assert.True(close.Mesh.IsClosed());
+            Assert.Empty(gs.MeshRepairMetrics.SelfIntersectionPairs(close.Mesh));
+            Assert.InRange(VolumeShare(close.Mesh, distance, Similarity.Identity), 0.5, 0.98);
+            Assert.True(close.VolumeNotKept);
+
+            // the same object for a cup with nothing in the way, and again for the first one
+            foreach (double r in new[] { -2, reach }) {
+                MeshLoopClosure other = CupBesideABox(distance, r, targetEdgeLen, Similarity.Identity);
+                close.Mesh = other.Mesh;
+                close.InitialBorderLoop = other.InitialBorderLoop;
+                Assert.True(close.Close());
+                Assert.Equal(r > 0, close.VolumeNotKept);
+                Assert.Equal(r > 0, Math.Abs(VolumeShare(close.Mesh, distance, Similarity.Identity) - 1) > 0.01);
+            }
+        }
+
+        // Close refuses the wall, as it crosses the box, and Close_Flat keeps it; only the first one is drawn in
+        [Theory]
+        [InlineData(15, 2, true)]
+        [InlineData(8, 0, false)]
+        public void CloseFlat_DrawnInWallThatIsNotClean_IsReported(double distance, double targetEdgeLen, bool drawnIn)
+        {
+            MeshLoopClosure close = CupBesideABox(distance, 1, targetEdgeLen, Similarity.Identity);
+            var before = new DMesh3(close.Mesh);
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, close.Mesh));
+            close.Close_Flat();
+            Assert.NotEmpty(gs.MeshRepairMetrics.SelfIntersectionPairs(close.Mesh));
+            Assert.Equal(drawnIn, close.VolumeNotKept);
+            Assert.Equal(drawnIn, Math.Abs(VolumeShare(close.Mesh, distance, Similarity.Identity) - 1) > 0.01);
+        }
+
+        // the plane at the level of the opening: there is no space to keep, and rounding is no change. Close refuses some of these, as before
+        [Fact]
+        public void PlaneAtTheLevelOfTheOpening_VolumeIsKept()
+        {
+            foreach (Similarity s in new[] { Similarity.Identity, Similarity.Pow2Large, Similarity.Pow2Small, Similarity.Rotated, Similarity.Utm })
+                foreach (int around in new[] { 4, 5, 7, 12 })
+                    foreach (double radius in new[] { 0.7, 2, 5 })
+                        foreach (double targetEdgeLen in new[] { 0, 0.5 })
+                            foreach (bool flat in new[] { false, true }) {
+                                DMesh3 m = Tube(Circle(around).Select(p => radius * p).ToArray(), 1, Similarity.Identity, 2);
+                                int middle = m.AppendVertex(new Vector3d(0, 3, 0));
+                                for (int i = 0; i < around; ++i)
+                                    m.AppendTriangle(middle, around + (i + 1) % around, around + i);
+                                foreach (int vid in m.VertexIndices())
+                                    m.SetVertex(vid, s.Apply(m.GetVertex(vid)));
+                                MeshLoopClosure close = Closure(m, false, 1, s);
+                                close.TargetEdgeLen = s.ApplyLength(targetEdgeLen);
+                                if (flat)
+                                    close.Close_Flat();
+                                else
+                                    close.Close();
+                                Assert.False(close.VolumeNotKept, $"{s.Name}, {around} corners, radius {radius}, length {targetEdgeLen}, Close_Flat {flat}");
+                            }
+        }
+
+        [Fact]
+        public void VolumeNotKept_AllSimilarities()
+        {
+            foreach (double reach in new[] { -2, 0.1 }) {
+                MeshLoopClosure plain = CupBesideABox(15, reach, 2, Similarity.Identity);
+                Assert.True(plain.Close());
+                int closed = 0;
+                foreach (Similarity s in Similarity.All()) {
+                    if (s == Similarity.RotatedUtmMillimetre || s == Similarity.RotatedZUtmMillimetre)     // the float plane origin is off by 500 units
+                        continue;
+                    MeshLoopClosure close = CupBesideABox(15, reach, 2, s);
+                    if (!close.Close()) {       // the remesh runs differently in a turned or moved frame, and can meet the box
+                        Assert.True(reach > 0 && !s.IsExact, s.Name);
+                        continue;
+                    }
+                    ++closed;
+                    Assert.Equal(reach > 0, close.VolumeNotKept);
+                    double share = VolumeShare(close.Mesh, 15, s);
+                    if (reach > 0)
+                        Assert.InRange(share, 0.5, 0.98);
+                    else
+                        Assert.InRange(share, 0.98, 1.02);     // (the float plane origin is rounded at utm)
+                    if (s.IsExact)
+                        Assert.Equal(plain.Mesh.Vertices().Select(s.Apply), close.Mesh.Vertices());
+                }
+                Assert.True(closed >= 5, closed.ToString());
+            }
         }
     }
 }

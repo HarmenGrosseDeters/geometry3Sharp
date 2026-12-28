@@ -233,7 +233,8 @@ namespace geometry3Sharp.Tests
         public void SplitCollapseResample_OpenCurve_EndStaysWithinMaxEdge()
         {
             var v = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1.05, 0, 0) };
-            Assert.Equal(v, new CurveResampler().SplitCollapseResample(new DCurve3(v, false), 1, 0.1));
+            // (without its last but one vertex the edge is too long, so it is split)
+            Assert.Equal(new[] { v[0], new Vector3d(0.525, 0, 0), v[2] }, new CurveResampler().SplitCollapseResample(new DCurve3(v, false), 1, 0.1));
         }
 
         [Fact]

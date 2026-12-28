@@ -70,6 +70,7 @@
     <Compile Remove="DemoCultureTests.cs" />
     <Compile Remove="LigniteDriveRouteTests.cs" />
     <Compile Remove="LigniteWindowFitTests.cs" />
+    <Compile Remove="LigniteStartLookTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->

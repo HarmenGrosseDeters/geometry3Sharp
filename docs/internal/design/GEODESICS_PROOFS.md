@@ -785,6 +785,18 @@ narrow rows and columns: 23 of 12,110 paths). Now (a) the leg ends at its own or
 third corner, and (b) a finished path whose length differs from the distance by more than 1e-6 of the extent is `TraceFailed`. Same sweep: none
 wrong, `TraceFailed` 262 -> 72.
 
+**Needles and missed vertices (2026-12-26, #3930).** Found by an independent judge in 113 bits (4.1 million paths). Two rules were added:
+
+- *The crossing at height 0.* In step (1) the height of Q above the edge can be rounded to exactly 0 though the last point is not on that edge: a needle, or a target within rounding of the edge. The crossing was
+  left out, and the next segment was given to a triangle that its start is not in. Now it is left out only where the last point is on the edge. So every segment lies in the triangle that `Faces` names. The traced path
+  that bounds the error (A.15) is then on the surface in these cases too, so a few runs next to needles state a smaller error or are answered instead of refused.
+- *Missed vertices.* The turned image makes the walk pass beside a vertex of the shortest path and go round it. After the walk, where the length is above the distance by more than 1e-12 of the extent, consecutive points
+  on edges of one vertex are replaced by that vertex where this is shorter. Two edges of one triangle that meet in the vertex bound the same triangle as before, so the path stays on the surface, and it only gets shorter.
+  A path that was more than 1e-6 too long is returned only if it is within 1e-9 afterwards, else it stays `TraceFailed`.
+
+On thin plates (thickness 1e-11 to 1e-9 of the extent, about 20,000 paths) 163 paths were too long by more than the stated error plus 1e-9, now at most 6. What is left has no single vertex that makes it shorter; 1e-6 of the
+extent stays the limit. A target in a triangle within about 1e-8 of a vertex can still get a path through that vertex, at most about 2e-9 longer (the 1e-9 tolerance above).
+
 **Limits, measured (review 2026-11-19).** All of it assumes that no edge of the mesh is much shorter than 1e-7 of the extent. A grid of 9 x 9 with two columns a gap g apart (plane and a terrain): g = 1e-6, 1e-7, 1e-8: every vertex traced, deviation <= 4.7e-16
 (one of 99 plane vertices TraceFailed at 1e-8); g = 1e-9 and 1e-10: deviations of 4e-10 to 1e-9 relative (the distance itself is that wide: merges at 1e-12 extent, the margins), no TraceFailed. A strip of aspect 1e8 leaves unreached vertices (the class remarks) and some reached ones
 give TraceFailed, never a wrong Ok in the test. The tolerance for 'at a vertex' in the leg is the smaller of 1e-9 extent and a millionth of the smallest edge of the triangle being crossed; the point where the ray crosses back over the edge of the vertex it starts at is not snapped by a distance
@@ -810,9 +822,9 @@ all 15 benchmark 64-bit result digests (`Distance`, `NearestSource`, `Windows`) 
    Now, for each non-boundary, non-bowtie interior vertex with valence `tc <= AngleMaxValence (1024)`:
    - Each incident triangle corner computes `u2 = |u|^2`, `w2 = |w|^2`, `c2 = |u x w|^2`, `y = sqrt(c2)`, `x = u . w`, and
      `CoreMath.Atan2(y, x)` on the unit-scaled coordinates `vx, vy, vz` (so `2^k` scales stay bit-identical and `fl(a - p)` has
-     relative error `<= u` regardless of UTM coordinate offsets). At extreme scales (`2^+/-600`) where the unscaled oracle's
-     `CornerAngle` would underflow/overflow `y.Lo` to `kind = 1`, the unit-scaled fast path keeps the true convex `kind = 0` and
-     preserves exact `2^k` scale invariance.
+     relative error `<= u` regardless of UTM coordinate offsets). The oracle's `CornerAngle`, which
+     decides near `2 pi`, brings each side to unit size first (exact powers of two): before, its fourth powers left the range from
+     `2^+/-256` on and gave `kind = 1`, so a few needle meshes got another `MaxErrorBound` at `2^+/-300` (#3930).
    - Guards `u2, w2 in (AngleLenSqLo = 1e-100, AngleLenSqHi = 1e100)` and `c2 > AngleSliverRelSq (1e-20) * (u2 * w2)` exclude
      overflow, subnormal loss, and ultra-thin slivers where `ExactInterval`'s `y.Lo` could hit 0.
    - `tools/ErrorBoundAudit/bounds.py` (`PGD-1`) proves in exact rationals (under the same `CoreMath.Atan2` correct-rounding
@@ -1221,6 +1233,15 @@ An opening (rule 2) adds points without a real ray, so it costs R. It does not m
 - its path is traced back to the next vertex u (as `TracePath` does). If every piece lies on its face, its length is an upper bound of the way from u, so d(v) <= dist[u] + xiV[u] + length. A trace that fails changes nothing;
 - each edge v-u is a path: d(v) <= dist[u] + xiV[u] + len, and d(v) >= d(u) - len >= dist[u] - cov[u] - len.
 
+**The source (#3930).** The named source must have a path of length at most dist[v] + xiV[v]. It is kept through the run in two steps:
+
+- Each candidate value + `Xi` for a vertex v bounds the way over its origin o from any source whose distance to o is at most the dist[o] + xiV[o] that the window or edge was emitted with.
+- `upper[o]` is the smallest such sum of all candidates of o, so it is never above the one of an emission, and it only falls. So its source (`upperRoot`) is right for every window of o, whenever it is used. The source of o's present value is not: o can get a lower value with a larger xi from another source while older windows still wait.
+
+`LimitByPaths` then lowers xiV[v] below the bound of the window that gave the value. So where a path from another source lowers the bound, v takes that source: the source of u for the two cases above, and the source of the candidate with the smallest upper bound (A.16). Then the distance of the named source is at most the reported distance plus the stated error.
+
+Before, a vertex next to a nearly touching part could name a source the whole model away. On 7,860 generated runs built for this case 402 had such a vertex; with the change none has. Distances, bounds and traced paths keep their bits.
+
 Every bound used is valid when it is used, whether it has been lowered or not, so the order matters only for how tight the result is. Lengths are rounded up (cEps and a factor 1 + 8 Eps per piece). The refusal of a run with a bound above 1e-4 of the extent (A.7) is judged after this step.
 
 **A large bound that is left.** Where the largest bound is still above 1e-4 of the extent, the run is refused (`DegenerateTriangles`), on every mesh and not only on those with a height below 1024 cEps (owner's decision, 2026-12-23). So `Ok` always states an error of at most 1e-4 of the extent. The second attempt (A.13) then answers it by default, without paths. Example: two needles bound a slit, the first run could state 1.57 with an error of 1.69, the distance is 3.256; this is now the answer. In 20,000 hard runs 14 are refused with the second attempt off and none with it, on 91 real models 2 of 510 and none.
@@ -1407,3 +1428,73 @@ The table is from before the reserve. With and without the reserve (2026-12-24):
 | 36,000 with planted losses of 1e-9 to 1e-3 of the extent | a vertex beyond C + L: 93 without the reserve; with it 1, with L = 9e-4, above what is ever stated (the skipped offers: 0 without that filter) |
 | 5,966 on needle shapes, default settings | no answer lost; about 1 in 6 runs is repeated, about 20 % more time |
 | the same, `SecondAttempt = false` | 5 of 3,420 answers lost |
+
+## A.19 Parts that touch at a vertex (#3930)
+
+At a vertex p where several fans of triangles meet (a bowtie vertex) the surface is no disk, but it is still a set of flat triangles glued along edges and at p. A path may run through p, so distances, connectivity and
+sources follow the vertex id. Until 2026-12 such a mesh was refused (`NonManifoldInput`).
+
+**The run (A.7).** p gets kind 1, whatever its angles, so it emits like a boundary vertex: `Emit` goes over all edges and all triangles at p, of every fan.
+
+- *Realisability:* a window of p in any fan is a path to p, then a straight line in a triangle at p, then on through edges. That is a path on the surface.
+- *Coverage:* take a shortest path to q. If it passes p, its part up to p is a shortest path to p, which p's distance covers by the induction of A.7, and the rest starts in some triangle at p, where p's own window covers it. If it
+  does not pass p, it stays on edges and triangles where nothing has changed. The rules that leave a fan of rays to the end vertex of an edge (4, 4', 4'') ask only that this vertex emits.
+- The angle sum over all fans says nothing: two sharp cones tip to tip add up to less than a full turn, two regular tetrahedra to exactly one. So it is not asked.
+
+**The second attempt (A.13).** The propagation hands an interval from a triangle to the next one over an edge, so it never leaves its fan. Whenever an interval ends at p with a lower value than p had, that value now goes to the edges
+at p of every fan, as from a source. Each value is the length of a path and each must be lower than the last, so this ends. The proof stands as it is:
+
+- *Lower bound:* the shortened path still meets each triangle in at most one segment, and V takes the spread of the values at p over all edges there, those of every fan. A candidate that was not handed on has a large spread and proves nothing.
+- *Upper bound:* a path from triangle to triangle by points on edges, and at a vertex to any triangle there.
+
+**Tested** against closed formulas (`PolyhedralGeodesicTouchingTests`: chains of folded sheets, a way out through one point and back through another, cones tip to tip, boxes at a corner), with the second attempt alone too.
+
+## A.20 A pause for the second attempt, and its paths (#3930)
+
+**Why runs were slow.** Around a tongue of length L and circumference c, a path with k more laps is longer by about (k c)^2 / 2L. For c = 1e-6 L and a stated error of 1e-8 L that is less than the error for more than a hundred laps, for c = 1e-7 L for more than a thousand, so its keep test cannot
+drop their windows. They pile up on the same edges, and each new window is compared with all others on its edge: more than 5,000 comparisons per window on a real model, where 10 to 33 are usual. The second attempt (A.13) divides each
+edge into intervals without overlap, in 106 bits, so a lap that is longer loses its interval at once.
+
+**The pause.** When a run has made 2,000,000 comparisons and more than 50 per window, it pauses, and the second attempt gets two units of work for each comparison so far. With a proof the run ends there, `Proven`. Without one it goes on where it
+was: the second attempt only reads the first run's vertex classes and writes nothing it uses, so the result has the same bits as without the pause. The next pause comes after eight times as many comparisons. The answer of a pause is accepted by the
+test of A.13 alone, so nothing new has to be proven. Runs that reach neither limit are unchanged.
+
+**The paths.** The upper bound of A.13 is the length of a path from the vertex to one that got its path earlier. `TracePath` walks it again: the vertices keep the order in which they got their paths, and the walk from v ends at the first vertex with an
+earlier place. The order falls strictly, so the chain ends at a source. The walk is the same function with the same input as in the check, so it finds the same points, and the sum of the lengths is the number the check rounded up.
+
+*A point p in a triangle t.* The walk starts at p instead of a vertex. A straight segment to a corner plus that corner's path is a path too and is taken where it is shorter. `Distance` is the length rounded up, so never below the true distance.
+From below: a shortest path to p enters t for the last time at a point y of its edges (a corner, if t has a source), so d(p) = d(y) + |p - y|. By A.13 d(y) >= f(y) - slack for every y. With m the smallest f(y) + |p - y| over **all**
+intervals on the three edges of t, d(p) >= m - slack. A path not longer than m + 1e-6 of the extent is therefore right within that limit and the slack, whichever way the walk went. A longer one is reported as `TraceFailed`, and `Distance` is then m.
+
+**Paths that came back.** The walk goes to the point y of the surrounding edges with the smallest f(y) + |p - y|. An interval on an edge of triangle t whose paths come out of t has values that are reached through t, that is past p. Close to that edge such a
+value plus |p - y| is as small as the right one, within the walk's tolerance of 1e-13, and the walk crossed the edge, came back and lost up to 4e-7 of the extent. Those intervals are left out, except at a vertex, where the way its value came does not matter.
+
+**Where that rule is wrong.** Between needles lower than rounding an interval and its mirror image have the same values, and the one that is kept can name the wrong side. Then the rule leaves out the only way on. In the review of this section the walk took a
+detour there (0.447 instead of 0.331), and the limit above did not notice, because m was taken without the left-out intervals too. Now m is taken over all of them. Where a walk does not come within 1e-13 of the least value, it is repeated over all
+intervals, from a point also with each edge of t as the first one: up to 8 walks for a point and 2 for a vertex, whose path keeps the kind of walk it came from.
+
+**Tested** (`PolyhedralGeodesicPauseTests`): tongues with known distances and paths to vertices and points in triangles; folded sheets of needles down to 1e-20 of the extent with a closed formula, points inside triangles, on edges and next to corners;
+the reviewer's mesh; a pause at the first window of every run; pauses without a proof; the smallest scales; frames of `Similarity.All()`.
+
+## A.21 Triangles without area (#3930)
+
+**What such a triangle is.** Its corners a, b, m are on one line, m strictly between a and b. As a piece of the surface it is a segment: its edge ab lies on its edges am and mb, point on point. All it says is that whatever is glued to ab is glued to
+am and mb. No path gets longer or shorter by it. An unfolding needs a triangle with a height, so the run refused such a mesh.
+
+**Taking it out.** Let (b, a, d) be the neighbour at ab. The flip of ab replaces both triangles by (a, m, d) and (m, b, d), which is the neighbour cut from m to d. The union of points, the gluing and the metric are the same, so are all distances and
+all shortest paths. At a border ab has no neighbour, and leaving the triangle out makes am and mb the border. If am and mb both have no neighbour, only a segment would be left, and the mesh stays refused.
+
+*Two such triangles at one edge.* Where the neighbour has no area either, all four corners are on one line. The edge is flipped only where it is the longest of both triangles; else the neighbour goes first. So the two new triangles lie inside the
+segment ab. Each step takes a triangle without area away, or replaces the longest edges of two of them by shorter ones out of finitely many segments between vertices, so it ends.
+
+**What is decided exactly.** That three corners are on one line: the exact orientation test in the three planes of two axes, on coordinates scaled by a power of two. All others are never touched, also not a needle whose height is below rounding. Such a
+needle, a triangle with two corners at one place, and a flip whose new edge exists already leave a triangle whose area is not surely positive. The run on the copy tests every triangle again and refuses, so a wrong flip could cost an answer, not make a
+wrong one as long as the surface is the same.
+
+**Result.** The run works on a copy of the mesh with the same vertex ids. Distances, sources and `MaxErrorBound` are those of the copy. The cut from m to d is no edge of the given mesh. A path that crosses it stays in the triangle (b, a, d), so that
+point is left out, and the path is straight there. A point on am is named as a point on ab where the path's triangle has only ab. `Length` is added up again from the points. A point p in a triangle without area is one point of the
+surface: it lies on ab and on one of am and mb. So the triangles without area that are glued to each other at p form a chain, and the point is looked up in the triangle with an area at an end of that chain, found by walking over these edges in the
+given mesh. Its place in space alone does not decide: two such triangles can lie on one line and share only a piece of it, and beyond that piece the same place is two points of the surface. Meshes on which every triangle has an area take the same way as before, bit for bit.
+
+**Tested** (`PolyhedralGeodesicFlatTriangleTests`): folded sheets with up to six more vertices on a column edge on both of its sides, against the straight line on the unrolled sheet, for every vertex and a point in every triangle; borders; the three planes; refused
+cases; frames of `Similarity.All()`.

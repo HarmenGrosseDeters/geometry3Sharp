@@ -112,15 +112,12 @@ namespace g3
             set { Set(i, value[0], value[1], value[2]); }
         }
         // [RMS] for CW/CCW codes
+        // (grows the vector if i is past the end, like Set of the base class)
         public void Set(int i, int a, int b, int c, bool bCycle = false) {
-            vector[3 * i] = a;
-            if (bCycle) {
-                vector[3 * i + 1] = c;
-                vector[3 * i + 2] = b;
-            } else {
-                vector[3 * i + 1] = b;
-                vector[3 * i + 2] = c;
-            }
+            if (bCycle)
+                base.Set(i, a, c, b);
+            else
+                base.Set(i, a, b, c);
         }
 
         public IEnumerable<Vector3i> AsVector3i()
@@ -141,15 +138,12 @@ namespace g3
             set { Set(i, value[0], value[1], value[2]); }
         }
         // [RMS] for CW/CCW codes
+        // (grows the vector if i is past the end, like Set of the base class)
         public void Set(int i, int a, int b, int c, bool bCycle = false) {
-            vector[3 * i] = a;
-            if (bCycle) {
-                vector[3 * i + 1] = c;
-                vector[3 * i + 2] = b;
-            } else {
-                vector[3 * i + 1] = b;
-                vector[3 * i + 2] = c;
-            }
+            if (bCycle)
+                base.Set(i, a, c, b);
+            else
+                base.Set(i, a, b, c);
         }
 
         public IEnumerable<Index3i> AsIndex3i()

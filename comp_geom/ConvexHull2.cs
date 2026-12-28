@@ -13,8 +13,8 @@ namespace g3
     // destruction, set bOwner to 'true'.  Otherwise, you own the vertices and
     // must delete them yourself.
     //
-    // You have a choice of speed versus accuracy: QT_INT64 is the fastest, but it gives up a lot of precision,
-    // scaling the points to [0,2^{20}]^2; QT_DOUBLE decides the side of a point exactly (ExactPredicates). These two are the only supported modes. The modes of the original (QT_INTEGER, scaling to
+    // You have a choice of two modes: QT_DOUBLE decides the side of a point exactly (ExactPredicates); QT_INT64 scales the
+    // points to [0,2^{20}]^2, which gives up a lot of precision and is not faster. These two are the only supported modes. The modes of the original (QT_INTEGER, scaling to
     // [0,2^{24}]^2; QT_RATIONAL, exact arithmetic; QT_FILTERED) were never ported: the constructor throws a
     // NotImplementedException for them.
 

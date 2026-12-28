@@ -41,11 +41,15 @@ namespace g3
                 put(b, o, box(0, m.GetVertex(e.a), m.GetVertex(e.b), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 2));
                 put(b, o + 6, box(0, end_pos(m, end, delta, e.a), end_pos(m, end, delta, e.b), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 2));
             });
+            if (is_cancelled())
+                return p;        // incomplete: the caller polls before it uses it
             p.Triangles = moving_tree(p.TriangleIds.Length, parallel, (i, b, o) => {
                 Index3i t = p.TriangleVertices[i] = m.GetTriangle(p.TriangleIds[i]);
                 put(b, o, box(0, m.GetVertex(t.a), m.GetVertex(t.b), m.GetVertex(t.c), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 3));
                 put(b, o + 6, box(0, end_pos(m, end, delta, t.a), end_pos(m, end, delta, t.b), end_pos(m, end, delta, t.c), Vector3d.Zero, Vector3d.Zero, Vector3d.Zero, 3));
             });
+            if (is_cancelled())
+                return p;        // incomplete: the caller polls before it uses it
             if (vertices) {
                 p.Vertices = moving_tree(p.VertexIds.Length, parallel, (i, b, o) => {
                     Vector3d s = m.GetVertex(p.VertexIds[i]), e = end_pos(m, end, delta, p.VertexIds[i]);

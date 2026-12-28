@@ -140,9 +140,31 @@ namespace g3 {
         }
 
 
+        /// <summary> The same curve as an arc of an ellipse, which can take every transform that does not flatten it to a line. </summary>
+        public EllipseArc2d ToEllipseArc()
+        {
+            return new EllipseArc2d(Center, Vector2d.AxisX, Vector2d.AxisY, new Vector2d(Radius, Radius), AngleStartDeg, AngleEndDeg)
+                { AngleEndDeg = this.AngleEndDeg, IsReversed = this.IsReversed };   // as set, as in Clone()
+        }
+
+        /// <summary> False if the transform turns the curve into an ellipse. (A point stays a point.) </summary>
+        internal bool CanTransform(ITransform2 xform)
+        {
+            return Radius == 0 || new LinearTransform2(xform).IsSimilarity;
+        }
+
         public bool IsTransformable { get { return true; } }
+
+        /// <summary>
+        /// Throws InvalidOperationException, and changes nothing, if the transform turns the arc into an arc of an ellipse (a scale that
+        /// differs in x and y). For such transforms use ToEllipseArc(), or CurveUtils2.TransformCurve(). (Both
+        /// throw too if the transform flattens the arc to a line.)
+        /// </summary>
         public void Transform(ITransform2 xform)
         {
+            if (CanTransform(xform) == false)
+                throw new InvalidOperationException("Arc2d.Transform: the transform turns the arc into an arc of an ellipse, use ToEllipseArc() or CurveUtils2.TransformCurve()");
+
             Vector2d vCenter = xform.TransformP(Center);
             Vector2d vStart = xform.TransformP((IsReversed) ? P1 : P0);
             Vector2d vEnd = xform.TransformP((IsReversed) ? P0 : P1);

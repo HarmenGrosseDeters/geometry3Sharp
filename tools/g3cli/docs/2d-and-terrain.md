@@ -159,7 +159,11 @@ g3cli slope dgm_tin.ply pit_toe.geojson pit_local.g3mesh --tolerance 0.05 --loca
 - **Coordinates:** Used as given in terrain units (no WGS84 reprojection); `crs` is passed through to outputs.
 - **Properties:** `side` (`left`/`right` for `LineString`, `inside`/`outside` for `Polygon`; fallback `--side`), `slope` or `cut_slope`/`fill_slope` or `segment_slopes` (`n` for `1:n`, or `{"ratio":n}`, `{"percent":p}`, `{"degrees":a}`, `{"rise":s}`; fallback `--slope`).
 - **Outputs & options:** `--composite full|replacement`, `--surface`, `--region`, `--catch-lines`, `--target-heights`, `--target-lines`, `--max-fan-directions` (default `512`, range `16..4096`), `--local-frame` (computes and outputs in local origin `used_origin` for micrometer-scale feature precision at UTM).
-- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`. A success with `terrain_left_at_toe` (`[x, y, z]` points, plus a warning) left terrain next to the toe beyond the slope unworked: there is a step steeper than specified.
+- **Result codes:** `success` and `no_daylight` (`complete: false` + warning) return `ok`. Uncertifiable designs fail with `operation_failed` (never writes violating slopes); bad toes/terrain fail with `read_error` (`invalid_arguments` for inline `--toes-geojson`). Error payloads include `design_status`, `status_kind`, `design_message`, `toe_problems`, and `problem_triangles`.
+- **Places to look at (each with a warning):**
+  - `terrain_left_at_toe` (`[x, y, z]` points): terrain next to the toe beyond the slope was left, with a step steeper than specified.
+  - `terrain_pockets` (kind, point, volume, plan area, strip height): hollows or rises left because a strip within the tolerance of the slope separates them from the work.
+  - `slopes_across_toes` (toe pairs): the first toe's slope runs across the second, open one.
 
 ---
 
@@ -203,7 +207,7 @@ g3cli terrain_basins terrain.ply --up-axis z --level 10.5 --closed-only --max-ba
 ```
 
 - **Flags:** `input`, `--up-axis` (`z` default, `y`, `x`), `--level` (optional finite water level evaluating `volume_below` and `area_below`), `--closed-only` (default `false`), `--max-basins` (default `128`, `0` = all).
-- **JSON fields:** `input`, `up_axis`, `node_count`, `leaf_count`, `closed_basin_count`, `roots[]`, `emitted_count`, `truncated`, `basins[]` (`id`, `parent`, `is_leaf`, `is_outside`, `is_open`, `min_height`, `level`, `spill_level`, `depth`, `capacity`, plus `query_level`, `volume_below`, `area_below` when `--level` is supplied).
+- **JSON fields:** `input`, `up_axis`, `node_count`, `leaf_count`, `closed_basin_count`, `roots[]`, `emitted_count`, `truncated`, `basins[]` (`id`, `parent`, `is_leaf`, `is_outside`, `is_open`, `min_height`, `level`, `spill_level`, `depth`, `capacity`, plus `query_level`, `volume_below`, `area_below` when `--level` is supplied), `warnings`.
 - **Errors:** returns `empty_mesh` on empty input, `cancelled` on cancellation, or `operation_failed` with `basins_status` on library failure.
 
 ---
@@ -246,7 +250,7 @@ Estimates normals (`gs.PointCloudNormals`) and reconstructs a closed manifold su
 g3cli point_cloud scan.ply surface.stl --orient-normals
 ```
 
-- **Flags:** `input` (vertex-only point cloud or mesh), `output`, `--orient-normals` (default `true`; `false` is refused with `invalid_arguments` because `gs.PointCloudSurface` always orients normals outward), `--self-intersections`, `--binary`.
+- **Flags:** `input` (vertex-only point cloud such as `.ply` or `.xyz`, or any supported mesh format), `output`, `--orient-normals` (default `true`; `false` is refused with `invalid_arguments` because `gs.PointCloudSurface` always orients normals outward), `--self-intersections`, `--binary`.
 - **JSON fields:** `input`, `output`, `input_points`, `surface_status`, `mesh`, `warnings`.
 - **Errors:** returns `invalid_arguments` for `--orient-normals false`, `empty_mesh` when input has no vertices, or `operation_failed` with `surface_status` when reconstruction fails.
 

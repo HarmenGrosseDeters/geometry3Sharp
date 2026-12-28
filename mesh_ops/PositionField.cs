@@ -2,12 +2,15 @@
 using System;
 using g3.CoreMathPort;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 using System.Threading.Tasks;
 using g3;
 
 namespace gs
 {
     /// <summary> Result of PositionField.Compute(). </summary>
+    [Experimental("G3EXP004")]
     public enum PositionFieldStatus
     {
         Success = 0,
@@ -42,6 +45,7 @@ namespace gs
     ///
     /// Input: a successful CrossField on Mesh (its vertices with HasField get a position). The mesh and the field are not modified.
     /// </summary>
+    [Experimental("G3EXP004")]
     public class PositionField
     {
         public DMesh3 Mesh;
@@ -52,7 +56,7 @@ namespace gs
         public int Sweeps = 20;
         /// <summary> run the vertices of one colour in parallel (the result does not depend on it) </summary>
         public bool Parallel = true;
-        /// <summary> a boundary or crease vertex where the feature curve turns by more than this angle is a corner (a lattice point) </summary>
+        /// <summary> a boundary or crease vertex where the feature curve turns by more than this angle, from 0 to 180, is a corner (a lattice point) </summary>
         public double CornerAngleDegrees = 30;
         /// <summary>
         /// optional (default false: bit-identical to without this option): treat interior sharp crease edges (dihedral angle above
@@ -84,6 +88,11 @@ namespace gs
         /// <summary> vertices per parallel work item (the result does not depend on it; tests make it small) </summary>
         internal int ChunkSize = 512;
 
+        internal StageProgressReporter ProgressReporter;
+        internal string ProgressStage;
+        internal CancellationToken Cancellation;
+        internal CancellationToken AheadCancellation;
+
         public PositionFieldStatus Status = PositionFieldStatus.Success;
         public string Error;
         /// <summary> number of levels of the hierarchy (1 = no coarsening) and the colours of the finest level </summary>
@@ -102,7 +111,7 @@ namespace gs
         public bool Success { get { return Status == PositionFieldStatus.Success; } }
 
         /// <summary> vertex vid has a position (the last Compute() succeeded and the vertex has a field) </summary>
-        public bool HasPosition(int vid) { return ToCompact != null && vid >= 0 && vid < ToCompact.Length && ToCompact[vid] >= 0; }
+        public bool HasPosition(int vid) { return Origins != null && vid >= 0 && vid < ToCompact.Length && ToCompact[vid] >= 0; }
         /// <summary> the lattice point o of vertex vid (in its tangent plane, within s / sqrt 2 of the vertex); only for vertices with HasPosition </summary>
         public Vector3d Origin(int vid) { return Origins[ToCompact[vid]]; }
         /// <summary> (only for vertices with HasPosition) the unit orientation q of the lattice at vid (cross direction 0 of the field; at a boundary or crease vertex the feature direction is exact) </summary>
@@ -122,15 +131,22 @@ namespace gs
             public double[] Sc;                  // spacing factor per vertex (null: 1)
         }
 
+        void CheckCancellation()
+        {
+            AheadCancellation.ThrowIfCancellationRequested();
+            Cancellation.ThrowIfCancellationRequested();
+        }
+
         public PositionFieldStatus Compute()
         {
             Status = PositionFieldStatus.Success; Error = null; Levels = 0; Colors = 0; SweepsRun = 0;
             L0 = null; LevelList = null; ToVertex = null; ToCompact = null; Origins = null;
+            CheckCancellation();
             if (Mesh == null || Field == null || !Field.Success) return Fail("a successful cross field is required");
             double s = TargetEdgeLength;
             if (!(s > 0) || double.IsInfinity(s)) return Fail("TargetEdgeLength must be positive and finite");
-            if (!(MiddleRegularization >= 1e-6) || !(CornerAngleDegrees >= 0) || !(CreaseAngleDegrees >= 0 && CreaseAngleDegrees <= 180))
-                return Fail("invalid settings (MiddleRegularization must be at least 1e-6, CornerAngleDegrees >= 0, CreaseAngleDegrees in [0, 180])");
+            if (!(MiddleRegularization >= 1e-6) || !(CornerAngleDegrees >= 0 && CornerAngleDegrees <= 180) || !(CreaseAngleDegrees >= 0 && CreaseAngleDegrees <= 180))
+                return Fail("invalid settings (MiddleRegularization must be at least 1e-6, CornerAngleDegrees and CreaseAngleDegrees in [0, 180])");
 
             int maxId = Mesh.MaxVertexID;
             ToCompact = new int[maxId];
@@ -154,19 +170,38 @@ namespace gs
             Level f = BuildFinest(n);
             var levels = new List<Level> { f };
             while (levels[levels.Count - 1].N > 64 && levels.Count < 32) {
+                CheckCancellation();
                 Level c = Coarsen(levels[levels.Count - 1]);
                 if (c.N > 0.9 * levels[levels.Count - 1].N) break;
                 levels.Add(c);
             }
             LevelList = levels;
-            foreach (Level l in levels) Prepare(l);
+            foreach (Level l in levels) {
+                CheckCancellation();
+                Prepare(l);
+            }
             Levels = levels.Count; Colors = f.ColorStart.Length - 1;
+
+            StageProgressReporter rep = ProgressReporter;
+            string stage = ProgressStage ?? "position_field";
+            int totalBudget = Math.Max(1, levels.Count * Math.Max(1, Sweeps));
+            int completedBudget = 0;
+            if (rep != null) {
+                rep.BeginStage(stage, totalBudget);
+                CheckCancellation();
+            }
 
             Level top = levels[levels.Count - 1];
             Vector3d[] O = (Vector3d[])top.V.Clone();
             for (int i = 0; i < top.N; ++i) O[i] = Round(O[i], top, i, s);
-            SweepsRun += Smooth(top, O, s);
+            SweepsRun += Smooth(top, O, s, rep, stage, completedBudget, totalBudget);
+            completedBudget += Math.Max(1, Sweeps);
+            if (rep != null) {
+                rep.ReportUnits(stage, completedBudget, totalBudget);
+                CheckCancellation();
+            }
             for (int l = levels.Count - 2; l >= 0; --l) {
+                CheckCancellation();
                 Level L = levels[l];
                 var Of = new Vector3d[L.N];
                 for (int i = 0; i < Of.Length; ++i) {
@@ -178,10 +213,19 @@ namespace gs
                     Of[i] = Round(o, L, i, s);
                 }
                 O = Of;
-                SweepsRun += Smooth(L, O, s);
+                SweepsRun += Smooth(L, O, s, rep, stage, completedBudget, totalBudget);
+                completedBudget += Math.Max(1, Sweeps);
+                if (rep != null) {
+                    rep.ReportUnits(stage, completedBudget, totalBudget);
+                    CheckCancellation();
+                }
             }
             for (int i = 0; i < O.Length; ++i)
                 if (!O[i].IsFinite) { L0 = null; LevelList = null; return Fail("the position field is not finite (degenerate input or a target edge length far below the size of the mesh)"); }
+            if (rep != null) {
+                rep.CompleteStage(stage, totalBudget);
+                CheckCancellation();
+            }
             L0 = f; Origins = O;
             return Status;
         }
@@ -352,7 +396,7 @@ namespace gs
                     double dq = L.Q[i].Dot(d), dt = L.T[i].Dot(d);
                     Vector3d dperp = L.Nrm[i].Cross(d);
                     if (Math.Abs(dq) >= Math.Abs(dt)) { L.Q[i] = dq >= 0 ? d : -d; L.Cb[i] = dperp; }
-                    else { L.Q[i] = dt >= 0 ? dperp : -dperp; L.Cb[i] = dperp; }     // the boundary line is along t here: still the perpendicular is removed (#1179)
+                    else { L.Q[i] = dt >= 0 ? -dperp : dperp; L.Cb[i] = dperp; }     // the boundary line is along t here (q = t x n): still the perpendicular is removed (#1179)
                     L.T[i] = L.Nrm[i].Cross(L.Q[i]);
                 }
             }
@@ -451,12 +495,13 @@ namespace gs
             return Round(o, L, i, s);
         }
 
-        int Smooth(Level L, Vector3d[] O, double s)
+        int Smooth(Level L, Vector3d[] O, double s, StageProgressReporter rep, string stage, int baseBudget, int totalBudget)
         {
             int sweepsRun = 0;
             int nc = L.ColorStart.Length - 1;
             int Chunk = Math.Max(1, ChunkSize);
             for (int it = 0; it < Sweeps; ++it) {
+                CheckCancellation();
                 bool changed = false;
                 for (int c = 0; c < nc; ++c) {
                     int lo = L.ColorStart[c], hi = L.ColorStart[c + 1];
@@ -477,6 +522,10 @@ namespace gs
                     for (int ck = 0; ck < chunks; ++ck) if (flags[ck]) changed = true;
                 }
                 sweepsRun++;
+                if (rep != null) {
+                    rep.ReportUnits(stage, baseBudget + sweepsRun, totalBudget);
+                    CheckCancellation();
+                }
                 if (!changed) break;
             }
             return sweepsRun;

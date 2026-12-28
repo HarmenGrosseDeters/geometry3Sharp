@@ -36,8 +36,6 @@ namespace g3
 		}
 
 
-		Dictionary<object, Style> Styles = new Dictionary<object, Style>();
-
 		public Style DefaultPolygonStyle;
 		public Style DefaultPolylineStyle;
         public Style DefaultDGraphStyle;
@@ -46,7 +44,8 @@ namespace g3
         public Style DefaultLineStyle;
 
 
-        List<object> Objects;
+        // the same object can be added several times, each time with its own style (null: the default style of its kind when the file is written)
+        List<KeyValuePair<object, Style?>> Objects;
 
 
 		AxisAlignedBox2d Bounds;
@@ -64,7 +63,7 @@ namespace g3
 
 		public SVGWriter()
 		{
-			Objects = new List<object>();
+			Objects = new List<KeyValuePair<object, Style?>>();
 			Bounds = AxisAlignedBox2d.Empty;
 
 			DefaultPolygonStyle = Style.Outline("grey", 1);
@@ -88,13 +87,18 @@ namespace g3
 
 
 
+        void add_object(object o, Style? style = null)
+        {
+            Objects.Add(new KeyValuePair<object, Style?>(o, style));
+        }
+
+
 		public void AddPolygon(Polygon2d poly) {
-			Objects.Add(poly);
+			add_object(poly);
 			Bounds.Contain(poly.Bounds);
 		}
 		public void AddPolygon(Polygon2d poly, Style style) {
-			Objects.Add(poly);
-			Styles[poly] = style;
+			add_object(poly, style);
 			Bounds.Contain(poly.Bounds);
 		}
 
@@ -113,68 +117,63 @@ namespace g3
 
 
 		public void AddPolyline(PolyLine2d poly) {
-			Objects.Add(poly);
+			add_object(poly);
 			Bounds.Contain(poly.Bounds);
 		}
 		public void AddPolyline(PolyLine2d poly, Style style) {
-			Objects.Add(poly);
-			Styles[poly] = style;
+			add_object(poly, style);
 			Bounds.Contain(poly.Bounds);
 		}
 
 
         public void AddGraph(DGraph2 graph)
         {
-            Objects.Add(graph);
+            add_object(graph);
             Bounds.Contain(graph.GetBounds());
         }
         public void AddGraph(DGraph2 graph, Style style)
         {
-            Objects.Add(graph);
-            Styles[graph] = style;
+            add_object(graph, style);
             Bounds.Contain(graph.GetBounds());
         }
 
 
         public void AddCircle(Circle2d circle) {
-			Objects.Add(circle);
+			add_object(circle);
 			Bounds.Contain(circle.Bounds);
 		}
 		public void AddCircle(Circle2d circle, Style style) {
-			Objects.Add(circle);
-			Styles[circle] = style;
+			add_object(circle, style);
 			Bounds.Contain(circle.Bounds);
 		}
 
 
         public void AddArc(Arc2d arc)
         {
-            Objects.Add(arc);
+            add_object(arc);
             Bounds.Contain(arc.Bounds);
         }
         public void AddArc(Arc2d arc, Style style)
         {
-            Objects.Add(arc);
-            Styles[arc] = style;
+            add_object(arc, style);
             Bounds.Contain(arc.Bounds);
         }
 
 
         public void AddLine(Segment2d segment) {
-			Objects.Add(new Segment2dBox(segment));
+			add_object(new Segment2dBox(segment));
 			Bounds.Contain(segment.P0); Bounds.Contain(segment.P1);
 		}
 		public void AddLine(Segment2d segment, Style style) {
 			Segment2dBox segbox = new Segment2dBox(segment);
-			Objects.Add(segbox);
-			Styles[segbox] = style;
+			add_object(segbox, style);
 			Bounds.Contain(segment.P0); Bounds.Contain(segment.P1);
 		}
 
 
         public void AddComplex(PlanarComplex complex)
         {
-            Objects.Add(complex);
+            add_object(complex);
             Bounds.Contain(complex.Bounds());
         }
 
@@ -194,19 +193,21 @@ namespace g3
 
                     write_header_1_1(w);
 
-                    foreach (var o in Objects) {
+                    foreach (var entry in Objects) {
+                        object o = entry.Key;
+                        Style? style = entry.Value;
                         if (o is Polygon2d)
-                            write_polygon(o as Polygon2d, w);
+                            write_polygon(o as Polygon2d, w, style);
                         else if (o is PolyLine2d)
-                            write_polyline(o as PolyLine2d, w);
+                            write_polyline(o as PolyLine2d, w, style);
                         else if (o is Circle2d)
-                            write_circle(o as Circle2d, w);
+                            write_circle(o as Circle2d, w, style);
                         else if (o is Arc2d)
-                            write_arc(o as Arc2d, w);
+                            write_arc(o as Arc2d, w, style);
                         else if (o is Segment2dBox)
-                            write_line(o as Segment2dBox, w);
+                            write_line(o as Segment2dBox, w, style);
                         else if (o is DGraph2)
-                            write_graph(o as DGraph2, w);
+                            write_graph(o as DGraph2, w, style);
                         else if (o is PlanarComplex)
                             write_complex(o as PlanarComplex, w);
                         else
@@ -233,6 +234,7 @@ namespace g3
 
 
 
+        /// <summary> writes the polygons, outer loops twice as wide as holes; throws an IOException if the file cannot be written </summary>
         public static void QuickWrite(List<GeneralPolygon2d> polygons, string sPath, double line_width = 1)
         {
             SVGWriter writer = new SVGWriter();
@@ -247,18 +249,20 @@ namespace g3
                 foreach (var hole in poly.Holes)
                     writer.AddPolygon(hole, inner);
             }
-            writer.Write(sPath);
+            write_or_throw(writer, sPath);
         }
 
 
+        /// <summary> writes the graph; throws an IOException if the file cannot be written </summary>
         public static void QuickWrite(DGraph2 graph, string sPath, double line_width = 1)
         {
             SVGWriter writer = new SVGWriter();
             Style style = SVGWriter.Style.Outline("black", (float)line_width);
             writer.AddGraph(graph, style);
-            writer.Write(sPath);
+            write_or_throw(writer, sPath);
         }
 
+        /// <summary> writes two sets of polygons in two colours; throws an IOException if the file cannot be written </summary>
         public static void QuickWrite(List<GeneralPolygon2d> polygons1, string color1, float width1,
 		                              List<GeneralPolygon2d> polygons2, string color2, float width2,
 		                              string sPath)
@@ -278,7 +282,7 @@ namespace g3
 				foreach (var hole in poly.Holes)
 					writer.AddPolygon(hole, style2_holes);
 			}
-			writer.Write(sPath);
+			write_or_throw(writer, sPath);
 		}
 
 
@@ -286,6 +290,14 @@ namespace g3
 
 
 
+
+
+        static void write_or_throw(SVGWriter writer, string sPath)
+        {
+            IOWriteResult result = writer.Write(sPath);
+            if (result.code != IOCode.Ok)
+                throw new IOException("SVGWriter.QuickWrite: could not write " + sPath + ": " + result.message);
+        }
 
 
         protected virtual Vector2d MapPt(Vector2d v)
@@ -318,7 +330,7 @@ namespace g3
 
 
 
-		void write_polygon(Polygon2d poly, StreamWriter w) 
+		void write_polygon(Polygon2d poly, StreamWriter w, Style? style = null) 
 		{
 			StringBuilder b = new StringBuilder();
 			b.Append("<polygon points=\"");
@@ -331,7 +343,7 @@ namespace g3
 					b.Append(' ');
 			}
 			b.Append("\" ");
-			append_style(b, poly, ref DefaultPolygonStyle);
+			append_style(b, style ?? DefaultPolygonStyle);
 			b.Append(" />");
 
 			w.WriteLine(b);
@@ -339,7 +351,7 @@ namespace g3
 
 
 
-		void write_polyline(PolyLine2d poly, StreamWriter w)
+		void write_polyline(PolyLine2d poly, StreamWriter w, Style? style = null)
 		{
 			StringBuilder b = new StringBuilder();
 			b.Append("<polyline points=\"");
@@ -352,7 +364,7 @@ namespace g3
 					b.Append(' ');
 			}
 			b.Append("\" ");
-			append_style(b, poly, ref DefaultPolylineStyle);
+			append_style(b, style ?? DefaultPolylineStyle);
 			b.Append(" />");
 
 			w.WriteLine(b);
@@ -360,9 +372,8 @@ namespace g3
 
 
 
-        void write_graph(DGraph2 graph, StreamWriter w)
+        void write_graph(DGraph2 graph, StreamWriter w, Style? style = null)
         {
-            string style = get_style(graph, ref DefaultDGraphStyle);
 
             StringBuilder b = new StringBuilder();
             foreach ( int eid in graph.EdgeIndices()) {
@@ -373,7 +384,7 @@ namespace g3
                 append_property("y1", p0.y, b, true);
                 append_property("x2", p1.x, b, true);
                 append_property("y2", p1.y, b, true);
-                b.Append(style);
+                append_style(b, style ?? DefaultDGraphStyle);
                 b.Append(" />");
                 b.AppendLine();
             }
@@ -381,7 +392,7 @@ namespace g3
         }
 
 
-        void write_circle(Circle2d circle, StreamWriter w)
+        void write_circle(Circle2d circle, StreamWriter w, Style? style = null)
 		{
 			StringBuilder b = new StringBuilder();
 			b.Append("<circle ");
@@ -389,17 +400,16 @@ namespace g3
             append_property("cx", c.x, b, true);
 			append_property("cy", c.y, b, true);
 			append_property("r", circle.Radius, b, true);
-			append_style(b, circle, ref DefaultCircleStyle);
+			append_style(b, style ?? DefaultCircleStyle);
 			b.Append(" />");
 			w.WriteLine(b);
 		}
 
 
-        void write_arc(Arc2d arc, StreamWriter w)
+        void write_arc(Arc2d arc, StreamWriter w, Style? style = null)
         {
             StringBuilder b = new StringBuilder();
             Vector2d vStart = MapPt(arc.P0);
-            Vector2d vEnd = MapPt(arc.P1);
             b.Append("<path ");
             b.Append("d=\"");
 
@@ -410,7 +420,29 @@ namespace g3
             b.Append(Math.Round(vStart.y, Precision));
             b.Append(" ");
 
-            // start arc
+            // pieces of a third of a turn at most: between ends that are nearly equal or nearly opposite, their rounding moves the centre
+            double span = arc.AngleEndDeg - arc.AngleStartDeg;
+            int pieces = (span > 150) ? (int)Math.Ceiling(Math.Min(span, 360) / 120) : 1;
+            for (int k = 1; k <= pieces; ++k) {
+                if (k > 1)
+                    b.Append(" ");
+                append_arc(b, arc, (k == pieces) ? ((span < 360) ? arc.P1 : arc.P0) : arc.SampleT(k / (double)pieces * Math.Min(1, 360 / span)));
+            }
+
+            b.Append("\" ");     // close path
+
+            append_style(b, style ?? DefaultArcStyle);
+
+
+            b.Append(" />");
+            w.WriteLine(b);
+        }
+
+
+        // from the last point of the path along the arc to end, less than half a turn
+        void append_arc(StringBuilder b, Arc2d arc, Vector2d end)
+        {
+            Vector2d vEnd = MapPt(end);
             b.Append("A");
 
             // radii (write twice because this is actually elliptical arc)
@@ -421,10 +453,8 @@ namespace g3
 
             b.Append("0 ");     // x-axis-rotation
 
-            int large = (arc.AngleEndDeg - arc.AngleStartDeg) > 180 ? 1 : 0;
-            int sweep = (arc.IsReversed) ? 1 : 0;
-            b.Append(large);
-            b.Append(",");
+            int sweep = (arc.IsReversed == FlipY) ? 1 : 0;      // 1: from the x axis to the y axis of the file, which is a clockwise turn if y is flipped
+            b.Append("0,");     // large-arc-flag
             b.Append(sweep);
             b.Append(" ");
 
@@ -432,18 +462,10 @@ namespace g3
             b.Append(Math.Round(vEnd.x, Precision));
             b.Append(",");
             b.Append(Math.Round(vEnd.y, Precision));
-
-            b.Append("\" ");     // close path
-
-            append_style(b, arc, ref DefaultArcStyle);
-
-
-            b.Append(" />");
-            w.WriteLine(b);
         }
 
 
-        void write_line(Segment2dBox segbox, StreamWriter w)
+        void write_line(Segment2dBox segbox, StreamWriter w, Style? style = null)
 		{
 			Segment2d seg = (Segment2d)segbox;
 			StringBuilder b = new StringBuilder();
@@ -453,7 +475,7 @@ namespace g3
 			append_property("y1", p0.y, b, true);
 			append_property("x2", p1.x, b, true);
 			append_property("y2", p1.y, b, true);
-			append_style(b, segbox, ref DefaultLineStyle);
+			append_style(b, style ?? DefaultLineStyle);
 			b.Append(" />");
 			w.WriteLine(b);
 		}
@@ -476,6 +498,10 @@ namespace g3
                         write_polyline((c as PolyLine2DCurve).Polyline, w);
                     else if (c is Arc2d)
                         write_arc(c as Arc2d, w);
+                    else if (c.IsClosed)        // ellipses, splines, ...: sampled like the element
+                        write_polygon(new Polygon2d(CurveSampler2.AutoSample(c, complex.DistanceAccuracy, complex.SpacingT)), w);
+                    else
+                        write_polyline(new PolyLine2d(CurveSampler2.AutoSample(c, complex.DistanceAccuracy, complex.SpacingT)), w);
                 }
             }
         }
@@ -491,21 +517,11 @@ namespace g3
 		}
 
 
-		void append_style(StringBuilder b, object o, ref Style defaultStyle) {
-			Style style;
-			if (Styles.TryGetValue(o, out style) == false)
-				style = defaultStyle;
+		void append_style(StringBuilder b, Style style) {
 			b.Append("style=\"");
 			b.Append(style.ToString());
-			b.Append("\"");			
+			b.Append("\"");
 		}
-        string get_style(object o, ref Style defaultStyle) {
-            Style style;
-            if (Styles.TryGetValue(o, out style) == false)
-                style = defaultStyle;
-            return "style=\"" + style.ToString() + "\"";
-        }
-
 
 
     }

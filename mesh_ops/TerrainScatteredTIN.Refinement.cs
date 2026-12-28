@@ -25,7 +25,7 @@ namespace gs
         /// The error-driven insertion on the exact kernel: seed, assign the points to the triangles, insert the worst point until all
         /// are within MaxError. With breaklines and rings <see cref="ComputeConstrained"/> fixes edges between these steps.
         /// </summary>
-        sealed class Refinement
+        sealed partial class Refinement
         {
             public readonly Cloud Cloud;
             double[] ux, uy, uz;
@@ -441,6 +441,17 @@ namespace gs
                 }
             }
 
+            /// <summary> Undoes <see cref="FixSegment"/> for all ring edges. (An edge that is also a breakline stays fixed as that.) </summary>
+            public void ReleaseRings()
+            {
+                DelaunayKernel2 k = Kernel;
+                for (int e = 0; e < 3 * k.TriangleSlots; ++e) {
+                    if (!IsFixed(e, RingEdge)) continue;
+                    int left = IsFixed(e, LineEdge) ? k.NewConstraint(LineEdge) : -1;
+                    k.Seg[e] = k.Seg[k.H[e]] = left;
+                }
+            }
+
             /// <summary> Walks from u to w and lists the crossed edges in <see cref="crossed"/>. Returns the first vertex exactly on the open segment, or -1. </summary>
             int Walk(int u, int w)
             {
@@ -548,14 +559,14 @@ namespace gs
 
             /// <summary>
             /// Lists where the segment a-b crosses an edge of the surface or runs through a vertex (exact decisions, rounded places, in no
-            /// order, a place possibly several times). Between them the surface is linear along the segment. Only for a finished surface:
-            /// the hull is remembered. True if an end lies outside the hull.
+            /// order, a place possibly several times). Between them the surface is linear along the segment. The strip outside the border of
+            /// the points (<see cref="FixHullBorder"/>) is no surface. Only for a finished surface: the hull is remembered. True if an end lies outside the hull.
             /// </summary>
             public bool Profile(Vector2d a, Vector2d b, ref int hint, List<Place> places)
             {
                 DelaunayKernel2 k = Kernel;
                 places.Clear();
-                if (seen.Length < k.TriangleSlots) { seen = new int[k.TriangleSlots]; seenStamp = 0; }
+                if (seen.Length < k.TriangleSlots) seen = new int[k.TriangleSlots];
                 seenStamp++;
                 int start = k.LocatePointFrom(a.x, a.y, hint, out _), end = k.LocatePointFrom(b.x, b.y, hint, out _);
                 bool outside = k.IsGhost(start) || k.IsGhost(end);
@@ -576,6 +587,7 @@ namespace gs
                     int t = sweep.Pop();
                     if (seen[t] == seenStamp) continue;
                     seen[t] = seenStamp;
+                    bool surface = InDomain(k, t);
                     for (int e = 3 * t; e < 3 * t + 3; ++e) {
                         int c = k.V[e], d = k.V[NextEdge(e)];
                         if (c > d) (c, d) = (d, c);   // (the same place from both sides of the edge)
@@ -584,6 +596,9 @@ namespace gs
                         if (oc != 0 && oc == od) continue;
                         int oa = ExactPredicates.Orient2d(pc, pd, a), ob = ExactPredicates.Orient2d(pc, pd, b);
                         if (oa != 0 && oa == ob) continue;
+                        int next = k.H[e] / 3;
+                        if (!k.IsGhost(next)) sweep.Push(next);
+                        if (!surface) continue;
                         double zc = uz[State.KToU[c]], zd = uz[State.KToU[d]];
                         if (oc == 0) AddPlace(places, a, b, pc, zc, c);
                         if (od == 0) AddPlace(places, a, b, pd, zd, d);
@@ -591,8 +606,6 @@ namespace gs
                             double dc = Math.Abs(Area(a, b, pc)), dd = Math.Abs(Area(a, b, pd)), s = dc + dd > 0 ? dc / (dc + dd) : 0.5;
                             AddPlace(places, a, b, new Vector2d(pc.x + s * (pd.x - pc.x), pc.y + s * (pd.y - pc.y)), zc + s * (zd - zc), -1);
                         }
-                        int next = k.H[e] / 3;
-                        if (!k.IsGhost(next)) sweep.Push(next);
                     }
                 }
                 return outside;

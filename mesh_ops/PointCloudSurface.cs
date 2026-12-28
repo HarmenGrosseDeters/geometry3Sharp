@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using System.Diagnostics.CodeAnalysis;
 
 namespace gs
 {
@@ -30,6 +31,7 @@ namespace gs
     /// (about (extent / CubeSize)^3 nodes with a nearest-point query and, near the data, a winding number evaluation each; the
     /// grid is evaluated in parallel). Compute() can be called again; parallel and serial runs give the same mesh.
     /// </summary>
+    [Experimental("G3EXP001")]
     public class PointCloudSurface
     {
         public enum SurfaceStatus
@@ -443,8 +445,7 @@ namespace gs
         internal bool DenseNodeCache;
         /// <summary>
         /// of the last Compute(): the lattice nodes of marching cubes (cells + 1 per axis), and the evaluations of the field at lattice nodes
-        /// (the root finder's points between the nodes are not counted): about one per node with the dense cache (two threads can evaluate the
-        /// same node), up to four per wrap-only node with the band-only memo
+        /// (the root finder's points between the nodes are not counted): at most about one per node (two threads can evaluate the same node)
         /// </summary>
         internal long LatticeNodes, LatticeEvaluations;
 

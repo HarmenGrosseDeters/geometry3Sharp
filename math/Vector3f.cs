@@ -302,13 +302,11 @@ namespace g3
         }
         public int CompareTo(Vector3f other)
         {
-            if (x != other.x)
-                return x < other.x ? -1 : 1;
-            else if (y != other.y)
-                return y < other.y ? -1 : 1;
-            else if (z != other.z)
-                return z < other.z ? -1 : 1;
-            return 0;
+            // as float.CompareTo per component, so that NaN has a place in the order
+            int order = x.CompareTo(other.x);
+            if (order == 0) order = y.CompareTo(other.y);
+            if (order == 0) order = z.CompareTo(other.z);
+            return Math.Sign(order);
         }
         public bool Equals(Vector3f other)
         {

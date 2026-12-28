@@ -32,6 +32,8 @@ namespace gs
         public string SurfaceToleranceRefusal { get; private set; }
 
         internal Func<TetMesh3, TetMesh3> FinishTamperForTest;
+        /// <summary> (tests) called as the finishing run of FinishSurfaceTolerance starts </summary>
+        internal Action FinishStartingForTest;
         internal double SurfaceToleranceMaxFactor = 2;        // of the tolerance: from the input to the tets
         internal int SurfaceToleranceMaxVertices = 5000;       // of the simplified copy
         // of the exact mesher, counted and not timed, so the same on every machine: the wrap is there, and what needs more took minutes and then had bad angles or no mesh.
@@ -83,7 +85,7 @@ namespace gs
         bool ComputeWithinTolerance()
         {
             ResetNotStarted(); Error = null; Fidelity = null;
-            bool cancelled() { Status = TetStatus.Cancelled; return false; }
+            bool cancelled() { Status = TetStatus.Cancelled; Result = null; Targets = null; return false; }
             bool refuse(string why) { SurfaceToleranceRefusal = why; return false; }
             if (Mesh == null || Mesh.TriangleCount == 0) return refuse("the input has no triangles");
             if (Mesh.TriangleCount > SurfaceToleranceMaxTriangles) return refuse("the input has " + Mesh.TriangleCount + " triangles, more than SurfaceToleranceMaxTriangles = " + SurfaceToleranceMaxTriangles);
@@ -153,9 +155,15 @@ namespace gs
                 scaled.Tets.AddRange(tets.Tets); scaled.BoundaryTriangles.AddRange(tets.BoundaryTriangles);
                 Result = scaled; Targets = inner.Targets; Counts = inner.Counts;
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh, shared);
-                if (!Judge()) return false;
-                Fidelity.TakeVolumes(volumes);
-                List<string> misses = Misses(Fidelity);
+                // (a MaxWholeDistance that is not set does not overrule the tolerance that is: it allows twice the tolerance, below)
+                double? set = whole_distance; List<string> misses;
+                if (set == null && LimitOn(MaxWholeDistance)) whole_distance = Math.Max(MaxWholeDistance, SurfaceToleranceMaxFactor * SurfaceTolerance);
+                try {
+                    if (!Judge()) return false;
+                    Fidelity.TakeVolumes(volumes);
+                    misses = Misses(Fidelity);
+                }
+                finally { whole_distance = set; }
                 if (misses.Count > 0) why = "the tets do not follow the input: " + string.Join("; ", misses);
                 // always, whatever limits are set: the steps before are checked against the joined surface, this against the input as given
                 else if (!(Fidelity.SurfaceDistance <= SurfaceToleranceMaxFactor * SurfaceTolerance * diagonal)) why = "a part of the input is more than twice the tolerance away from the tets";
@@ -164,6 +172,7 @@ namespace gs
             if (!accept(inner.Result, out string refusal)) return refusal == null ? cancelled() : refuse(refusal);
             if (FinishSurfaceTolerance && Improve && SliverDihedralDegrees > 0) {
                 TetMesh3 first = Result; TetMeshFidelity firstFidelity = Fidelity;
+                FinishStartingForTest?.Invoke();
                 TetMesh3 finished = inner.FinishOnEnvelope(inner.Result);
                 bool dropped() { ResetNotStarted(); Fidelity = null; return cancelled(); }
                 if (finished == null) return dropped();

@@ -502,11 +502,14 @@ namespace g3
             return (1.0 - tt) * a + (tt) * b;
         }
 
-        //! if yshift is 0, function approaches y=1 at xZero from y=0. 
-        //! speed (> 0) controls how fast it gets there
-        //! yshift pushes the whole graph upwards (so that it actually crosses y=1 at some point)
+        /// <summary>
+        /// 1 + yshift - (fX - xZero + 1)^-speed, clamped to [0,1]: yshift at xZero, rising towards 1 for larger fX, and 0 for fX at most xZero - 1.
+        /// speed (&gt; 0) controls how fast it rises; yshift pushes the whole graph upwards (so that it reaches 1 at some point).
+        /// </summary>
         public static float SmoothRise0To1(float fX, float yshift, float xZero, float speed)
         {
+            if (fX <= xZero - 1)        // (left of the pole: the other branch of the power, or not a number)
+                return 0;
             double denom = Math.Pow((fX - (xZero - 1)), speed);
             float fY = (float)((1 + yshift) + (1 / -denom));
             return Clamp(fY, 0, 1);
@@ -567,7 +570,7 @@ namespace g3
             x = Math.Abs(x);
             if (x < deadzoneR)
                 return 0.0f;
-            else if (x > R)
+            else if (x >= R)            // (R itself too: 0 / 0 below if there is no ramp)
                 return sign * 1.0f;
             else {
                 x = Math.Min(x, R);
@@ -586,11 +589,21 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Unit normal of the triangle. Zero if the sine of the angle at v2 is at most 2.2e-16, or one of the two edges there is at most 2.2e-16 long and, in a triangle smaller than 1,
+        /// at most 2.2e-16 times the longer one: scaling a small triangle down does not take its normal.
+        /// </summary>
         public static Vector3d Normal(ref Vector3d v1, ref Vector3d v2, ref Vector3d v3) {
             Vector3d edge1 = v2 - v1;
             Vector3d edge2 = v3 - v2;
-            edge1.Normalize();
-            edge2.Normalize();
+            if (edge1.Normalize() == 0 || edge2.Normalize() == 0) {
+                // an edge of at most 2.2e-16: short for the size of the triangle, or is all of it that small?
+                edge1 = v2 - v1;
+                edge2 = v3 - v2;
+                double epsilon = Epsilon * Math.Min(1.0, Math.Max(edge1.Length, edge2.Length));
+                edge1.Normalize(epsilon);
+                edge2.Normalize(epsilon);
+            }
             Vector3d vCross = edge1.Cross(edge2);
             vCross.Normalize();
             return vCross;
@@ -615,13 +628,15 @@ namespace g3
 		/// <summary>
 		/// simultaneously compute triangle normal and area, and only normalize after
 		/// cross-product, not before (so, fewer normalizes then Normal())
+		/// Both are zero if the length of the cross product is at most 2.2e-16 or at most 4.4e-16 times the product of the two edges at v1, whichever is smaller.
 		/// </summary>
 		public static Vector3d FastNormalArea(ref Vector3d v1, ref Vector3d v2, ref Vector3d v3, out double area)
 		{
 			Vector3d edge1 = v2 - v1;
 			Vector3d edge2 = v3 - v1;
 			Vector3d vCross = edge1.Cross(edge2);
-			area = 0.5 * vCross.Normalize();
+			// (relative for a small triangle, as in Vector3d.UnitCross: with the fixed limit every triangle with edges below 1e-8 had no area and no normal)
+			area = 0.5 * vCross.Normalize(vCross.LengthSquared > 1e-30 ? 0 : Epsilon * Math.Min(1.0, 2 * edge1.Length * edge2.Length));
 			return vCross;
 		}
 
@@ -789,11 +804,15 @@ namespace g3
 
 
 
+        /// <summary>
+        /// The real roots minT &lt;= maxT of a t^2 + b t + c (equal for a double root, and for the one root of a linear function). False without a root.
+        /// If all three are 0, every t is a root: true, with 0 for both.
+        /// </summary>
         public static bool SolveQuadratic(double a, double b, double c, out double minT, out double maxT)
         {
             minT = maxT = 0;
             if (a == 0 && b == 0)   // function is constant...
-                return true;
+                return c == 0;
             if (a == 0) {           // linear: one root
                 minT = maxT = -c / b;
                 return true;

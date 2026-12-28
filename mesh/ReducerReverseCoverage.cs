@@ -131,8 +131,10 @@ namespace g3
                 if (!ok) return;
                 int T = affected[k];
                 // the candidates: the new ring, then the members of D(T) outside R (current, unchanged by the collapse)
-                var ids = new List<int>(newIds.Count + deps[T].Length);
-                var tris = new List<Triangle3d>(newIds.Count + deps[T].Length);
+                Scratch scratch = threadScratch ?? (threadScratch = new Scratch());
+                List<int> ids = scratch.Ids, used = scratch.Used;
+                List<Triangle3d> tris = scratch.Tris;
+                ids.Clear(); tris.Clear(); used.Clear();
                 ids.AddRange(newIds); tris.AddRange(newTris);
                 Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
                 foreach (int d in deps[T]) {
@@ -140,7 +142,6 @@ namespace g3
                     mesh.GetTriVertices(d, ref x, ref y, ref z);
                     ids.Add(d); tris.Add(new Triangle3d(x, y, z));
                 }
-                var used = new List<int>(4);
                 if (Within(inputCorners[3 * T], inputCorners[3 * T + 1], inputCorners[3 * T + 2], tris, Eps, maxDepth, used) == false) {
                     ok = false;
                     return;
@@ -162,6 +163,10 @@ namespace g3
             pendA = a; pendB = b;
             return true;
         }
+
+        // the lists of one certificate, reused by the thread: a large reduction makes millions of certificates
+        sealed class Scratch { public readonly List<int> Ids = new List<int>(), Used = new List<int>(); public readonly List<Triangle3d> Tris = new List<Triangle3d>(); }
+        [ThreadStatic] static Scratch threadScratch;
 
         /// <summary> apply the sets of the last accepted Check(a, b, ...), after the mesh made that collapse </summary>
         internal void Commit(DMesh3 mesh, int a, int b)
@@ -223,9 +228,32 @@ namespace g3
         {
             int n = tris.Count;
             if (n == 0) return false;
-            var c = new Candidates { Tris = tris, Ids = new int[n], MaxParts = maxParts };
-            for (int k = 0; k < n; ++k) c.Ids[k] = k;
-            return within(ref p0, ref p1, ref p2, distances(ref p0, ref c), distances(ref p1, ref c), distances(ref p2, ref c), ref c, eps, maxDepth, true, used);
+            Corners a = corners(n);
+            var c = new Candidates { Tris = tris, Ids = a.Ids, MaxParts = maxParts };
+            distances(ref p0, ref c, a.D0); distances(ref p1, ref c, a.D1); distances(ref p2, ref c, a.D2);
+            return within(ref p0, ref p1, ref p2, a.D0, a.D1, a.D2, ref c, eps, maxDepth, true, used);
+        }
+
+        // the arrays of the whole triangle of one certificate, one set per candidate count and thread (within reads them only)
+        sealed class Corners
+        {
+            public readonly int[] Ids;
+            public readonly double[] D0, D1, D2;
+            public Corners(int n)
+            {
+                Ids = new int[n];
+                for (int k = 0; k < n; ++k) Ids[k] = k;
+                D0 = new double[n]; D1 = new double[n]; D2 = new double[n];
+            }
+        }
+        const int MaxKeptCandidates = 128;
+        [ThreadStatic] static Corners[] threadCorners;
+
+        static Corners corners(int n)
+        {
+            if (n >= MaxKeptCandidates) return new Corners(n);
+            Corners[] kept = threadCorners ?? (threadCorners = new Corners[MaxKeptCandidates]);
+            return kept[n] ?? (kept[n] = new Corners(n));
         }
 
         // some of the candidates of a certificate: Ids are indices into Tris
@@ -245,9 +273,14 @@ namespace g3
         static double[] distances(ref Vector3d p, ref Candidates c)
         {
             var d = new double[c.Ids.Length];
+            distances(ref p, ref c, d);
+            return d;
+        }
+
+        static void distances(ref Vector3d p, ref Candidates c, double[] d)
+        {
             for (int k = 0; k < d.Length; ++k)
                 d[k] = distance(ref p, c.Tris, c.Ids[k]);
-            return d;
         }
 
         static bool within(ref Vector3d p0, ref Vector3d p1, ref Vector3d p2, double[] d0, double[] d1, double[] d2,
@@ -303,13 +336,16 @@ namespace g3
                 && within(ref m01, ref m12, ref m20, e0, e1, e2, ref near, eps, depthLeft - 1, false, used);
         }
 
+        [ThreadStatic] static Stack<Vector3d[]> threadParts;
+
         // The triangle cut along the edges of the candidates below it: the part over a candidate is convex and its distance to that candidate too, so its
         // corners decide it. As many parts as candidates lie below the triangle, where the subdivision goes down to the size of eps all along their edges.
         // 1: covered, 0: a point of the triangle is farther than eps from every candidate, -1: not decided (the subdivision decides)
         static int cut_along_candidates(ref Vector3d p0, ref Vector3d p1, ref Vector3d p2, ref Candidates c, double eps, List<int> used)
         {
             int n = c.Ids.Length, start = used.Count, budget = c.MaxParts > 0 ? c.MaxParts : 2 * n + 8;
-            var parts = new Stack<Vector3d[]>();
+            Stack<Vector3d[]> parts = threadParts ?? (threadParts = new Stack<Vector3d[]>());
+            parts.Clear();
             parts.Push(new Vector3d[] { p0, p1, p2 });
             while (parts.Count > 0) {
                 Vector3d[] part = parts.Pop();

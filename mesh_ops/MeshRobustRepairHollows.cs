@@ -12,20 +12,22 @@ namespace gs
     /// shell runs against the solid the winding number of all is 0: a hollow space. Where it runs the same way it is 2: a wall with the wrong orientation, or a body
     /// modelled inside another, which the input does not say. Points where a winding number does not decide (between 1/4 and 3/4 off a whole number of shells, near a
     /// hole of the input) do not count. A gap too thin for random points of its box is judged at points halfway between its two sides. A shell of which more than a
-    /// fifth lies outside the others is a part that overlaps them, not one inside. WithWalls puts the walls of the filled ones back. Deterministic (fixed seed per shell, no sum across threads).
+    /// fifth lies outside the others is a part that overlaps them, not one inside. Under a hole of the body around a wall that runs inward the winding number is between: such
+    /// a wall is only counted (Counts.UnderHole). WithWalls puts the walls of the filled ones back. Deterministic (fixed seed per shell, no sum across threads).
     /// </summary>
     internal static class MeshRobustRepairHollows
     {
         internal const int MaxShells = 1000;
         const int Points = 32, MinPoints = 8, Tries = 2048;
 
-        /// <summary> false if no component of mesh lies in the box of another: Count is then 0 and 0. Cheap (components and boxes) </summary>
+        /// <summary> false if no component of mesh lies in the box of another, and no closed one in a shell cut into open pieces: Count is then 0 and 0. Cheap (components and boxes; a tree only for the pieces) </summary>
         public static bool HasInnerShell(DMesh3 mesh)
         {
-            return mesh.TriangleCount > 0 && inner_shells(mesh, out _, out _).Count > 0;
+            return mesh.TriangleCount > 0 && inner_shells(mesh, out _, out _, out _).Count > 0;
         }
 
-        static List<int> inner_shells(DMesh3 mesh, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes)
+        // (inOne: the first so many lie in the box of one other, the rest in a shell cut into open pieces)
+        static List<int> inner_shells(DMesh3 mesh, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes, out int inOne)
         {
             comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
@@ -35,7 +37,23 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     boxes[i].Contain(mesh.GetTriBounds(t));
             }
-            return inside_another(boxes);
+            List<int> found = inside_another(boxes);
+            // (and those in a shell that is cut into open pieces, none of which has them in its box)
+            List<int> inPieces = MeshPostRepairCleanup.enclosed_by_open_together(mesh, comps.Components.Select(c => c.Indices).ToList(), boxes).Except(found).ToList();
+            larger_first(inPieces, boxes);
+            inOne = found.Count;
+            found.AddRange(inPieces);
+            if (found.Count > MaxShells)
+                found.RemoveRange(MaxShells, found.Count - MaxShells);
+            return found;
+        }
+
+        internal static void larger_first(List<int> found, AxisAlignedBox3d[] boxes)
+        {
+            found.Sort((a, b) => {
+                int c = MeshRobustRepairLostParts.diagonal(boxes[b]).CompareTo(MeshRobustRepairLostParts.diagonal(boxes[a]));
+                return c != 0 ? c : a.CompareTo(b);
+            });
         }
 
         /// <summary> filled: hollow spaces of the input that result fills, by its reading (welded and oriented) or as it is given (given; the reading can turn the wall of
@@ -51,6 +69,8 @@ namespace gs
         public struct Counts
         {
             public int Filled, Thin, Unclear;
+            /// <summary> walls that run inward under a hole of the body around them, that the result has empty, or solid with solid around it (none of Filled) </summary>
+            public int UnderHole;
             /// <summary> the boxes of the shells that Thin counts; null if there are none </summary>
             public List<AxisAlignedBox3d> ThinBoxes;
 
@@ -92,6 +112,7 @@ namespace gs
                     (counts.ThinBoxes ?? (counts.ThinBoxes = new List<AxisAlignedBox3d>())).Add(shell.Box);
                 }
                 if (shell.Kind == Kinds.SameFilled) ++counts.Unclear;
+                if (shell.UnderHole) ++counts.UnderHole;
             }
             return counts;
         }
@@ -108,13 +129,14 @@ namespace gs
             public Kinds Kind;
             public bool Outward;        // at the points of a hollow space: does the shell by itself run outward?
             public bool Thin;           // a filled hollow space: nowhere thicker than MaxThin of the body of the result around it
+            public bool UnderHole;      // see Counts
         }
 
         static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
         {
             if (reading.TriangleCount == 0 || result.TriangleCount == 0)
                 return new Shell[0];
-            List<int> inner = inner_shells(reading, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes);
+            List<int> inner = inner_shells(reading, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes, out int inOne);
             var shells = new Shell[inner.Count];
             if (inner.Count == 0)
                 return shells;
@@ -132,13 +154,19 @@ namespace gs
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
-                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0;
+                int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, underHole = 0, underHoleSolid = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
                 Func<bool> twoSides = () => {
                     if (otherSide < 0)
                         otherSide = runs_the_other_way(reading, shells[k].Triangles, givenTree) ? 1 : 0;
                     return otherSide == 1;
+                };
+                int around = -1;
+                Func<bool> inwardAround = () => {
+                    if (around < 0)
+                        around = lies_in_an_inward_body(reading, shells[k].Triangles, givenTree) ? 1 : 0;
+                    return around == 1;
                 };
                 Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
@@ -147,14 +175,22 @@ namespace gs
                     // (each number once: on a large input they are nearly all of the time)
                     double all = tree.FastWindingNumber(p), rest = all - w, asGiven = givenTree == tree ? all : givenTree.FastWindingNumber(p);
                     bool emptyAsGiven = Math.Abs(asGiven) <= 0.25;
+                    // (under a hole of the body around it the winding number of a hollow space is not near 0. The wall of one and a body stored inside out in front of an open surface have the same
+                    // triangles there: only counted, whether the result has it empty or as solid)
+                    if (w <= -0.75 && rest >= 0.5 && rest < 0.75 && emptyAsGiven == false && asGiven < 0.25) {
+                        ++underHole;
+                        if (solid(p)) ++underHoleSolid;
+                    }
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
                         ++outside;
                         return;
                     }
                     // (what the file as given has solid is no hollow space: the weld can keep only one of two sides)
+                    // (nor is a shell that runs outward there: it is a body, and the reading has turned the open pieces around it inside out. Unless the body around it is inside out
+                    // in the file too: then it is a hollow space whose wall is stored twice)
                     // (a file that says solid twice where the reading says empty has a body in a body, or a wall that runs the wrong way, which the weld has turned: it does not say which)
                     bool twiceAsGiven = Math.Abs(all) <= 0.25 && Math.Abs(asGiven) >= 1.5;
-                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || twoSides() == false)))) {
+                    if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || ((w < 0 || inwardAround()) && twoSides() == false))))) {
                         ++hollow;
                         if (4 * outside <= Points && solid(p)) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
@@ -171,17 +207,22 @@ namespace gs
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
                 // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
-                    hollow = hollowFilled = hollowOutward = same = sameFilled = outside = 0;
+                    hollow = hollowFilled = hollowOutward = same = sameFilled = outside = underHole = underHoleSolid = 0;
                     foreach (Vector3d p in halfway(own))
                         look(p);
                 }
                 shells[k].Outward = 2 * hollowOutward > hollow;
+                // (one in several pieces that reaches out of them is a part that crosses them)
+                if (k >= inOne && (outside > 0 || reaches_out(own, tree)))
+                    return;
                 if (hollow >= MinPoints && 4 * outside <= hollow && solidAsGiven <= hollow)
                     shells[k].Kind = 2 * hollowFilled > hollow ? Kinds.HollowFilled : Kinds.HollowKept;
                 else if (same >= MinPoints && 4 * outside <= same && 2 * sameFilled > same)
                     shells[k].Kind = Kinds.SameFilled;
                 else if (outside >= MinPoints && hollow + same < outside)
                     shells[k].Kind = Kinds.Apart;
+                // (a solid that stands free in the result is a body)
+                shells[k].UnderHole = underHole >= MinPoints && shells[k].Kind != Kinds.HollowFilled && (2 * underHoleSolid <= underHole || in_solid(own.Mesh, solid));
             };
             if (parallel)
                 gParallel.ForEach(Interval1i.Range(inner.Count), judge);
@@ -197,6 +238,36 @@ namespace gs
                     shells[k].Kind = Kinds.None;
             mark_thin(shells, reading, result);
             return shells;
+        }
+
+        // does more than a hundredth of the shell (which runs inward) lie outside the other shells? The points in its box can miss a corner
+        static bool reaches_out(DMeshAABBTree3 shell, DMeshAABBTree3 tree)
+        {
+            DMesh3 m = shell.Mesh;
+            double all = 0, outside = 0;
+            foreach (var (area, p) in MeshPostRepairCleanup.spread_points(m, m.TriangleIndices().ToArray(), true, 1e-4 * MeshRobustRepairLostParts.diagonal(m.CachedBounds))) {
+                all += area;
+                double w = shell.FastWindingNumber(p);
+                if (w < -0.5 && Math.Abs(tree.FastWindingNumber(p) - w) < 0.5)
+                    outside += area;
+            }
+            return outside > 0.01 * all;
+        }
+
+        // is the result solid all around the shell (which runs inward): just outside it, at up to 2 * Points of its triangles, nine of ten?
+        static bool in_solid(DMesh3 shell, Func<Vector3d, bool> solid)
+        {
+            double off = 1e-6 * MeshRobustRepairLostParts.diagonal(shell.CachedBounds);
+            int n = Math.Min(2 * Points, shell.TriangleCount), asked = 0, yes = 0;
+            for (int i = 0; i < n; ++i) {
+                int t = (int)((long)i * shell.TriangleCount / n);
+                Vector3d normal = shell.GetTriNormal(t);
+                if (normal.LengthSquared < 0.5)
+                    continue;
+                ++asked;
+                if (solid(shell.GetTriCentroid(t) - off * normal)) ++yes;
+            }
+            return asked > 0 && 10 * yes >= 9 * asked;
         }
 
         static void mark_thin(Shell[] shells, DMesh3 reading, DMesh3 result)
@@ -300,6 +371,18 @@ namespace gs
             return 2 * other > all;
         }
 
+        // does the file as given have an inside-out body just outside of these triangles of the reading, a shell that runs outward? At more than half of up to 16 of them
+        static bool lies_in_an_inward_body(DMesh3 reading, int[] triangles, DMeshAABBTree3 givenTree)
+        {
+            int n = Math.Min(16, triangles.Length), inward = 0;
+            for (int i = 0; i < n; ++i) {
+                int t = triangles[(int)((long)i * triangles.Length / n)];
+                if (givenTree.FastWindingNumber(reading.GetTriCentroid(t) + 1e-3 * Math.Sqrt(reading.GetTriArea(t)) * reading.GetTriNormal(t)) < -0.5)
+                    ++inward;
+            }
+            return 2 * inward > n;
+        }
+
         // is shell k in the space of another shell? If k runs outward it is then a body in that space, also where a body around both with large holes does not reach with its winding number
         static bool in_an_inward_shell(DMesh3 m, Shell[] shells, int k)
         {
@@ -374,11 +457,11 @@ namespace gs
         /// cross nothing, and the whole must be clean. Some may stay filled: see Count. counts: those of result, before anything is put back. ofAWall: the input is itself such a wall, so the
         /// repairs of its walls put back none
         /// </summary>
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, MeshRobustRepairResolves keep = null)
         {
-            return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _);
+            return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _, keep: keep);
         }
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null)
         {
             Shell[] shells = judge(reading, given, result, true);
             counts = count(shells);
@@ -388,10 +471,17 @@ namespace gs
                     filled.Add(s);
             if (filled.Count == 0)
                 return null;
+            // (KeepExactOnLoss asks for the walls of the fallback's result once per refused result, and the end of the repair for those of the one that stands)
+            return keep == null || keep.KeepsPutBack == false ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep)
+                : keep.PutBack(new[] { reading, given, result }, checkSelfIntersections, ofAWall, cancelF, () => put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep));
+        }
+        // the result with the walls of the filled spaces, those that fit; null: none does
+        static DMesh3 put_walls_back(DMesh3 reading, DMesh3 result, Shell[] shells, List<Shell> filled, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
+        {
             var walls = new List<DMesh3>();
             var wallOf = new Dictionary<DMesh3, int[]>();
             foreach (Shell s in filled) {
-                DMesh3 wall = cancelF() ? null : closed_outward(reading, s.Triangles, cancelF, ofAWall);
+                DMesh3 wall = cancelF() ? null : closed_outward(reading, s.Triangles, cancelF, ofAWall, keep);
                 if (wall == null)
                     continue;
                 walls.Add(wall);
@@ -427,7 +517,7 @@ namespace gs
                 put(group.GetRange(0, group.Count / 2), with);
                 put(group.GetRange(group.Count / 2, group.Count - group.Count / 2), with);
             };
-            Func<List<DMesh3>, DMesh3> fitted = (group) => put_back(reading, shells, all ?? result, group, true, checkSelfIntersections, cancelF, ofAWall);
+            Func<List<DMesh3>, DMesh3> fitted = (group) => put_back(reading, shells, all ?? result, group, true, checkSelfIntersections, cancelF, ofAWall, keep);
             List<DMesh3> plain = walls.FindAll(wall => through.Contains(wall) == false);
             if (plain.Count > 0 && take(plain, fitted) == false && cancelF() == false) {
                 // (a wall that meets the surface around it in the input too, eg the bottom of a dent in the plane of the face: cut out exactly)
@@ -442,7 +532,7 @@ namespace gs
                     put(plain.GetRange(plain.Count / 2, plain.Count - plain.Count / 2), fitted);
                 } else if (meeting.Count > 0) {
                     put(plain.FindAll(wall => meeting.Contains(wall) == false), fitted);
-                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall));
+                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall, keep));
                     // (it may meet only what is not in the result)
                     if (plain.Count > 1)
                         put(meeting.FindAll(wall => done.Contains(wall) == false), fitted);
@@ -454,8 +544,8 @@ namespace gs
                 foreach (Inside s in insides)
                     if (s.Apart == false && group.Contains(s.Wall) && parts.Contains(s.Triangles) == false)
                         parts.Add(s.Triangles);
-                return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, cancelF, ofAWall) == null ? null
-                    : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, cancelF, ofAWall);
+                return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, cancelF, ofAWall, keep) == null ? null
+                    : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, cancelF, ofAWall, keep);
             });
             return cancelF() ? null : all;
         }
@@ -580,7 +670,7 @@ namespace gs
                 own = null;
                 int[] triangles = Comps[i].Indices;
                 var once = new List<int>();
-                var one = new DMesh3();
+                var one = DMesh3.WithoutNormals();
                 var ids = new Dictionary<Vector3d, int>();
                 Func<int, int> at = (vid) => {
                     Vector3d p = Mesh.GetVertex(vid);
@@ -737,7 +827,7 @@ namespace gs
         }
 
         // the component of m as a clean closed mesh that faces outward; null if it has none
-        static DMesh3 closed_outward(DMesh3 m, int[] triangles, Func<bool> cancelF, bool ofAWall)
+        static DMesh3 closed_outward(DMesh3 m, int[] triangles, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
         {
             DMesh3 part = new DSubmesh3(m, triangles).SubMesh;
             if (MeshMeasurements.VolumeArea(part, part.TriangleIndices(), part.GetVertex).x < 0)
@@ -745,16 +835,18 @@ namespace gs
             if (part.IsClosed() && MeshRobustRepair.NotCleanReason(part) == "")
                 return part;
             // (with its loose pieces: they are the wall where the component has a hole, which would be closed by a guess)
-            return repaired(with_loose_pieces(m, triangles), cancelF, ofAWall);
+            // (the same wall is asked for in every try to put it back, and for every result that is judged)
+            DMesh3 wall = with_loose_pieces(m, triangles);
+            return keep == null ? repaired(wall, cancelF, ofAWall) : keep.Closed(wall, ofAWall, cancelF, repaired);
         }
 
-        static DMesh3 repaired(DMesh3 part, Func<bool> cancelF, bool ofAWall)
+        internal static DMesh3 repaired(DMesh3 part, Func<bool> cancelF, bool ofAWall)
         {
             // (no wrap: it lies outside the wall. A solidify keeps it within a cell, better than no hollow space. The volume of an open wall is not known within 1 %: how
             // its holes are closed is a guess, and the result is asked again whether the space is empty)
             // (it puts back the walls in the wall, but the repairs of those put back none: with its loose pieces a wall can be the whole input again, and each repair would
             // start the next one without an end, #3248)
-            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall };
+            var repair = new MeshRobustRepair(part) { AlphaWrapFallback = false, SolidifyResolution = 48, MinVolumeIoU = 0.9, CancelF = cancelF, RepairsAWall = true, ResolveLostParts = false, NoHollowsPutBack = ofAWall, MaxLostSurfaceShare = 1 };
             return part.TriangleCount > 0 && repair.Apply() ? repair.Mesh : null;
         }
 
@@ -768,7 +860,7 @@ namespace gs
             foreach (var comp in comps.Components)
                 if (comp.Indices[0] != triangles[0])
                     pieces.Add(comp.Indices);
-            var soup = new DMesh3();
+            var soup = DMesh3.WithoutNormals();
             var edges = new HashSet<(Vector3d, Vector3d)>();
             var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
             Action<int[]> add = (tris) => {
@@ -810,7 +902,7 @@ namespace gs
             return c != 0 ? c : a.z.CompareTo(b.z);
         }
 
-        static DMesh3 put_back(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, bool contentsToo, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall)
+        static DMesh3 put_back(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, bool contentsToo, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
         {
             if (walls.Count == 0 || cancelF())
                 return null;
@@ -826,17 +918,17 @@ namespace gs
                         outer.RemoveTriangle(t);
             // (contentsToo false: does the wall by itself fit?)
             Shell[] kept = contentsToo ? shells : new Shell[0];
-            List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall);
+            List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall, keep), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall, keep);
             if (bodies == null || hollows == null)
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
             inner.ReverseOrientation();
-            MeshEditor.Append(outer, inner);
+            MeshEditor.AppendKeepingNormals(outer, inner);
             foreach (DMesh3 body in bodies)
-                MeshEditor.Append(outer, body);
+                MeshEditor.AppendKeepingNormals(outer, body);
             foreach (DMesh3 hollow in hollows) {
                 hollow.ReverseOrientation();
-                MeshEditor.Append(outer, hollow);
+                MeshEditor.AppendKeepingNormals(outer, hollow);
             }
             var whole = new DMesh3(outer, true);
             return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
@@ -844,18 +936,18 @@ namespace gs
 
         // result without the solids of the walls, but with the bodies in them and the parts (components of reading) that go through them, by an exact boolean; null
         // if that is not clean
-        static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall)
+        static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
         {
             if (walls.Count == 0 || cancelF())
                 return null;
             DMesh3 inner = joined(walls);
             var tree = new DMeshAABBTree3(inner, true);
             tree.FastWindingNumber(Vector3d.Zero);
-            List<DMesh3> bodies = contents(tree, reading, shells, Kinds.Apart, cancelF, ofAWall), hollows = contents(tree, reading, shells, Kinds.HollowKept, cancelF, ofAWall);
+            List<DMesh3> bodies = contents(tree, reading, shells, Kinds.Apart, cancelF, ofAWall, keep), hollows = contents(tree, reading, shells, Kinds.HollowKept, cancelF, ofAWall, keep);
             if (bodies == null || hollows == null)
                 return null;
             foreach (int[] part in parts) {
-                DMesh3 body = closed_outward(reading, part, cancelF, ofAWall);
+                DMesh3 body = closed_outward(reading, part, cancelF, ofAWall, keep);
                 if (body == null)
                     return null;
                 bodies.Add(body);
@@ -904,21 +996,21 @@ namespace gs
 
         static DMesh3 joined(List<DMesh3> parts)
         {
-            var m = new DMesh3();
+            var m = DMesh3.WithoutNormals();
             foreach (DMesh3 part in parts)
-                MeshEditor.Append(m, part);
+                MeshEditor.AppendKeepingNormals(m, part);
             return m;
         }
 
         // the shells of the kind in the walls (tree): the bodies (Apart), or the walls of the hollow spaces that the result had and that went with it (HollowKept),
         // outward; null if one cannot be closed
-        static List<DMesh3> contents(DMeshAABBTree3 tree, DMesh3 reading, Shell[] shells, Kinds kind, Func<bool> cancelF, bool ofAWall)
+        static List<DMesh3> contents(DMeshAABBTree3 tree, DMesh3 reading, Shell[] shells, Kinds kind, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
         {
             var bodies = new List<DMesh3>();
             foreach (Shell s in shells) {
                 if (s.Kind != kind || lies_in(tree, reading, s.Triangles) == false)
                     continue;
-                DMesh3 body = closed_outward(reading, s.Triangles, cancelF, ofAWall);
+                DMesh3 body = closed_outward(reading, s.Triangles, cancelF, ofAWall, keep);
                 if (body == null)
                     return null;
                 bodies.Add(body);
@@ -963,10 +1055,7 @@ namespace gs
                     found.Add(order[i]);
                 active.Add(order[i]);
             }
-            found.Sort((a, b) => {
-                int c = MeshRobustRepairLostParts.diagonal(boxes[b]).CompareTo(MeshRobustRepairLostParts.diagonal(boxes[a]));
-                return c != 0 ? c : a.CompareTo(b);
-            });
+            larger_first(found, boxes);
             if (found.Count > MaxShells)
                 found.RemoveRange(MaxShells, found.Count - MaxShells);
             return found;

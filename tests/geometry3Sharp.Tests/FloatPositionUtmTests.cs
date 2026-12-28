@@ -41,9 +41,14 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices().ToList())
                 if (m.GetTriCentroid(t).z > c.z + 0.6) m.RemoveTriangle(t, true, false);
             m = new DMesh3(m, true);
+            // no equal lengths and angles, where rounding would choose the edge that the remesh flips
+            var random = new Random(3);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + 0.02 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
             var plane = new Frame3f((Vector3f)(c + new Vector3d(0, 0, 1.25)), Vector3f.AxisZ, 1);
-            var close = new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops[0]) { FlatClosePlane = plane };
+            var close = new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops[0]) { FlatClosePlane = plane, TargetEdgeLen = 0.4 };
             Assert.True(close.Close());
+            Assert.Equal(MeshLoopClosure.UnusedLength.None, close.TargetEdgeLenUnused);
             ResultChecks.AssertValid(m);
             return m;
         }

@@ -83,7 +83,7 @@ namespace geometry3Sharp.Tests
         public void BothLobesOfAPartThatCrossesItself_AreKept()
         {
             DMesh3 input = FigureEight();
-            var on = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true };
+            var on = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true, ResultVolumeSamples = 5000 };
             for (int run = 0; run < 2; ++run) {
                 on.Mesh = new DMesh3(input);
                 Assert.True(on.Apply());
@@ -97,9 +97,10 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(box.Min.x, -2.0001, -1.99);
                 Assert.InRange(box.Max.x, 1.99, 2.0001);
                 Assert.InRange(on.RepairVolumeIoU, 0.99, 1);
+                Assert.False(double.IsNaN(on.MeasuredVolumeIoU));     // (of this attempt's result too)
             }
 
-            var off = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48 };
+            var off = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 48, MaxLostSurfaceShare = 1 };
             Assert.False(off.ResolveOpenInputs);
             Assert.True(off.Apply());
             Assert.False(off.ResolvedOpenInput);
@@ -323,7 +324,7 @@ namespace geometry3Sharp.Tests
         {
             // (with the option as without it a fallback keeps both: here the repair of each part alone, so the flag is that of a part)
             foreach (bool on in new[] { false, true }) {
-                var r = new MeshRobustRepair(FigureEightAndSheet()) { ResolveOpenInputs = on, SolidifyResolution = 16, WrapRelativeAlpha = 10 };
+                var r = new MeshRobustRepair(FigureEightAndSheet()) { ResolveOpenInputs = on, SolidifyResolution = 16, WrapRelativeAlpha = 10, MaxLostSurfaceShare = 1 };
                 Assert.True(r.Apply(), on + " " + r.ResultReason);
                 AssertClean(r);
                 Assert.True(r.Mesh.CachedBounds.Min.x < 1 && r.Mesh.CachedBounds.Max.x > 9.5, on + " " + r.Mesh.CachedBounds);

@@ -55,16 +55,22 @@ namespace g3
         public override string ToString()
         {
             TimeSpan t = Watch.Elapsed;
-            return string.Format(TimeFormatString(Accumulated), Watch.Elapsed);
+            return string.Format(TimeFormatString(t), t);
         }
 
         public static string TimeFormatString(TimeSpan span)
         {
-            if (span.Minutes > 0)
+            if (span.Days > 0)
+                return day_format;
+            else if (span.Hours > 0)
+                return hour_format;
+            else if (span.Minutes > 0)
                 return minute_format;
             else
                 return second_format;
         }
+        const string day_format = "{0:%d}.{0:hh}:{0:mm}:{0:ss}.{0:fffffff}";
+        const string hour_format = "{0:hh}:{0:mm}:{0:ss}.{0:fffffff}";
         const string minute_format = "{0:mm}:{0:ss}.{0:fffffff}";
         const string second_format = "{0:ss}.{0:fffffff}";
     }

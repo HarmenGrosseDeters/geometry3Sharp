@@ -114,6 +114,12 @@ class Decide(unittest.TestCase):
         self.assertTrue(mb.tested(jobs("success", net11="absent")))
         self.assertTrue(mb.job_failed(jobs("success", net11="failure")))
         self.assertFalse(mb.job_failed(jobs("success", net11="success")))
+        # the second leg (2026-12-27) counts like the first
+        both = jobs("success", net11="success") + [{"name": "net11-b", "conclusion": "cancelled"}]
+        self.assertFalse(mb.tested(both))
+        both[-1]["conclusion"] = "failure"
+        self.assertTrue(mb.tested(both))
+        self.assertTrue(mb.job_failed(both))
         self.assertTrue(mb.tested(jobs("failure", netstandard="success")))
         full, _ = Decide.decide(self, [run(3, HEAD), run(2, OLD)], {3: "success", 2: "success"}, run_id=None)
         self.assertFalse(full)

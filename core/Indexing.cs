@@ -267,7 +267,7 @@ namespace g3
             if (MaxIndex > 0 && index >= MaxIndex)
                 return false;
             if (dense_map != null)
-                return dense_map[index] != InvalidIndex;
+                return index >= 0 && index < dense_map.Length && dense_map[index] != InvalidIndex;
             else
                 return sparse_map.ContainsKey(index);
         }

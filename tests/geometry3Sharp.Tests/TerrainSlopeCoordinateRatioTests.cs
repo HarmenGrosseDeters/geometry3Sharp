@@ -84,6 +84,25 @@ namespace geometry3Sharp.Tests
             Assert.Contains("thrown on request of a test", d.Message);
         }
 
+        // (above the ratio of the note the composite can still fail at rounding, eg "not simple after rounding": the way out is named there too)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AFailedComposite_AboveTheRatio_NamesLocalFrame_Once(bool local)
+        {
+            Similarity s = new Similarity("offset 5e6", 1, Matrix3d.AxisAngleD(Vector3d.AxisZ, 31), new Vector3d(5e6, 0.9 * 5e6, 100));
+            var d = TerrainSlopeBandRepairTests.WavyOnWaves(s, new Vector3d(0, 0, -340), n: 8, r: 50, h: 20, amp: 2, sp: 40);
+            d.Tolerance = 0.5;
+            d.LocalFrame = local;
+            SlopeComposite.ThrowOnBuildForTests = () => true;
+            bool ok;
+            try { ok = d.Compute(); } finally { SlopeComposite.ThrowOnBuildForTests = null; }
+            Assert.False(ok);
+            Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
+            Assert.True(d.CoordinateRatio > 1e10, d.CoordinateRatio.ToString());
+            Assert.Equal(local ? 1 : 2, d.Message.Split(new[] { "LocalFrame = true" }, StringSplitOptions.None).Length);
+        }
+
         // an explicit LocalFrame has priority: it computes in the local frame (the ratio of the local coordinates is large) and makes no note
         [Fact]
         public void ExplicitLocalFrame_MakesNoNote_AndTheRatioIsTheLocalOne()

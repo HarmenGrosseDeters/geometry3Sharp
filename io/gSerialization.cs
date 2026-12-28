@@ -470,63 +470,108 @@ namespace g3
 
 
 
+        internal sealed class RestoreLimitException : Exception
+        {
+            public RestoreLimitException(string message) : base(message) { }
+        }
+
         public static void Restore(DMesh3 mesh, BinaryReader reader)
         {
+            Restore(mesh, reader, null, 0, 0);
+        }
+
+        internal static void Restore(DMesh3 mesh, BinaryReader reader, MeshReadLimits limits, long existingVerts, long existingTris)
+        {
+            if (limits != null && limits.Cancel.IsCancellationRequested) {
+                limits.Cancelled = true;
+                throw new OperationCanceledException(limits.Cancel);
+            }
+
             int version = reader.ReadInt32();
             if (version != 1 && version != DMesh3Version)
                 throw new Exception("gSerialization.Restore: Incorrect DMesh3Version!");
 
             MeshComponents components = (MeshComponents)reader.ReadInt32();
 
-            Restore(mesh.VerticesBuffer, reader);
-            Restore(mesh.TrianglesBuffer, reader);
-            Restore(mesh.EdgesBuffer, reader);
-            Restore(mesh.EdgesRefCounts.RawRefCounts, reader);
+            long meshVerts = 0, meshTris = 0;
+            restore_dvector(mesh.VerticesBuffer, reader, limits, (count) => {
+                meshVerts = ((long)count + 2L) / 3L;
+                if (limits.HasVerticesLimit && meshVerts > limits.EffectiveVerticesCap - existingVerts) {
+                    var res = limits.Exceed("g3mesh stored vertex slots (including deleted-vertex gaps) exceed MaxVertices ({0})", limits.EffectiveVerticesCap);
+                    throw new RestoreLimitException(res.message);
+                }
+                if (limits.MaxElements > 0 && meshVerts > limits.MaxElements - existingVerts - existingTris) {
+                    var res = limits.Exceed("g3mesh element count exceeds MaxElements ({0})", limits.MaxElements);
+                    throw new RestoreLimitException(res.message);
+                }
+            });
+            restore_dvector(mesh.TrianglesBuffer, reader, limits, (count) => {
+                meshTris = ((long)count + 2L) / 3L;
+                if (limits.HasTrianglesLimit && meshTris > limits.EffectiveTrianglesCap - existingTris) {
+                    var res = limits.Exceed("g3mesh stored triangle slots (including deleted-triangle gaps) exceed MaxTriangles ({0})", limits.EffectiveTrianglesCap);
+                    throw new RestoreLimitException(res.message);
+                }
+                if (limits.MaxElements > 0 && meshTris > limits.MaxElements - existingVerts - existingTris - meshVerts) {
+                    var res = limits.Exceed("g3mesh element count exceeds MaxElements ({0})", limits.MaxElements);
+                    throw new RestoreLimitException(res.message);
+                }
+            });
+            restore_dvector(mesh.EdgesBuffer, reader, limits, null);
+            restore_dvector(mesh.EdgesRefCounts.RawRefCounts, reader, limits, null);
 
             if ((components & MeshComponents.VertexNormals) != 0) {
                 mesh.EnableVertexNormals(Vector3f.AxisY);
-                Restore(mesh.NormalsBuffer, reader);
+                restore_dvector(mesh.NormalsBuffer, reader, limits, null);
             } else
                 mesh.DiscardVertexNormals();
 
             if ((components & MeshComponents.VertexColors) != 0) {
                 mesh.EnableVertexColors(Vector3f.One);
-                Restore(mesh.ColorsBuffer, reader);
+                restore_dvector(mesh.ColorsBuffer, reader, limits, null);
             } else
                 mesh.DiscardVertexColors();
 
             if ((components & MeshComponents.VertexUVs) != 0) {
                 mesh.EnableVertexUVs(Vector2f.Zero);
-                Restore(mesh.UVBuffer, reader);
+                restore_dvector(mesh.UVBuffer, reader, limits, null);
             } else
                 mesh.DiscardVertexUVs();
 
             if ((components & MeshComponents.FaceGroups) != 0) {
                 mesh.EnableTriangleGroups(0);
-                Restore(mesh.GroupsBuffer, reader);
+                restore_dvector(mesh.GroupsBuffer, reader, limits, null);
             } else
                 mesh.DiscardTriangleGroups();
 
             DVector<short> vertexRefCounts = null;
             if (version >= 2) {
                 vertexRefCounts = new DVector<short>();
-                Restore(vertexRefCounts, reader);
+                restore_dvector(vertexRefCounts, reader, limits, null);
             }
 
             // the stored buffers are taken over as they are: check them before the rebuild trusts them
-            check_buffers(mesh, vertexRefCounts);
+            check_buffers(mesh, vertexRefCounts, limits);
             // the vertices of a reused destination are not part of the stream
             DVector<short> oldVertexRefCounts = mesh.VerticesRefCounts.RawRefCounts;
             oldVertexRefCounts.resize(mesh.VerticesBuffer.Length / 3);
-            for (int vid = 0; vid < oldVertexRefCounts.size; ++vid)
+            for (int vid = 0; vid < oldVertexRefCounts.size; ++vid) {
+                if (limits != null && (vid & 4095) == 0 && limits.Cancel.IsCancellationRequested) {
+                    limits.Cancelled = true;
+                    throw new OperationCanceledException(limits.Cancel);
+                }
                 oldVertexRefCounts[vid] = RefCountVector.invalid;
+            }
             mesh.RebuildFromEdgeRefcounts();
-            check_rebuilt(mesh);
+            check_rebuilt(mesh, limits);
 
             // vertices without edges are not restored by RebuildFromEdgeRefcounts()
             if (vertexRefCounts != null) {
                 DVector<double> v = mesh.VerticesBuffer;
                 for (int vid = 0; vid < vertexRefCounts.size; ++vid) {
+                    if (limits != null && (vid & 4095) == 0 && limits.Cancel.IsCancellationRequested) {
+                        limits.Cancelled = true;
+                        throw new OperationCanceledException(limits.Cancel);
+                    }
                     if (vertexRefCounts[vid] <= 0 || mesh.IsVertex(vid))
                         continue;
                     NewVertexInfo vinfo = new NewVertexInfo(new Vector3d(v[3 * vid], v[3 * vid + 1], v[3 * vid + 2]));
@@ -556,7 +601,7 @@ namespace g3
         }
 
         // sizes of the stored buffers, and every live edge's vertices and triangles
-        static void check_buffers(DMesh3 mesh, DVector<short> vertexRefCounts)
+        static void check_buffers(DMesh3 mesh, DVector<short> vertexRefCounts, MeshReadLimits limits)
         {
             DVector<double> vertices = mesh.VerticesBuffer;
             DVector<int> triangles = mesh.TrianglesBuffer, edges = mesh.EdgesBuffer;
@@ -570,6 +615,10 @@ namespace g3
             if (mesh.HasTriangleGroups) check(mesh.GroupsBuffer.size == nT, "groups");
             if (vertexRefCounts != null) check(vertexRefCounts.size <= nV, "vertex reference counts");
             for (int eid = 0; eid < nE; ++eid) {
+                if (limits != null && (eid & 4095) == 0 && limits.Cancel.IsCancellationRequested) {
+                    limits.Cancelled = true;
+                    throw new OperationCanceledException(limits.Cancel);
+                }
                 short r = edgeRefs[eid];
                 if (r <= 0) {
                     edgeRefs[eid] = RefCountVector.invalid;     // a free slot (the rebuild skips it too)
@@ -601,9 +650,14 @@ namespace g3
         // work counter of the duplicate-edge check (one step per edge visited), per thread; read by tests instead of timing the read
         [ThreadStatic] internal static long DuplicateEdgeCheckSteps;
 
-        static void check_rebuilt(DMesh3 mesh)
+        static void check_rebuilt(DMesh3 mesh, MeshReadLimits limits)
         {
+            int step = 0;
             foreach (int tid in mesh.TriangleIndices()) {
+                if (limits != null && (++step & 4095) == 0 && limits.Cancel.IsCancellationRequested) {
+                    limits.Cancelled = true;
+                    throw new OperationCanceledException(limits.Cancel);
+                }
                 Index3i tv = mesh.GetTriangle(tid);
                 check(mesh.IsVertex(tv.a) && mesh.IsVertex(tv.b) && mesh.IsVertex(tv.c), "triangle vertices");
                 check(tv.a != tv.b && tv.b != tv.c && tv.c != tv.a, "repeated triangle vertex");
@@ -618,7 +672,12 @@ namespace g3
             // (per vertex, its edges' other ends marked with the vertex id: linear, also around high-valence vertices)
             int[] mark = new int[mesh.MaxVertexID];
             for (int k = 0; k < mark.Length; ++k) mark[k] = -1;
+            step = 0;
             foreach (int vid in mesh.VertexIndices()) {
+                if (limits != null && (++step & 4095) == 0 && limits.Cancel.IsCancellationRequested) {
+                    limits.Cancelled = true;
+                    throw new OperationCanceledException(limits.Cancel);
+                }
                 foreach (int eid in mesh.VtxEdgesItr(vid)) {
                     Index2i ev = mesh.GetEdgeV(eid);
                     int other = (ev.a == vid) ? ev.b : ev.a;
@@ -643,8 +702,14 @@ namespace g3
         }
         public static void Restore(DVector<double> vec, BinaryReader reader)
         {
+            restore_dvector(vec, reader, null, null);
+        }
+        static void restore_dvector(DVector<double> vec, BinaryReader reader, MeshReadLimits limits, Action<int> checkCount)
+        {
             int N = read_count(reader, sizeof(double));
-            byte[] bytes = read_bytes(reader, N * sizeof(double));
+            if (limits != null && checkCount != null)
+                checkCount(N);
+            byte[] bytes = read_bytes(reader, N * sizeof(double), limits);
             double[] buffer = new double[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
             vec.Initialize(buffer);
@@ -662,8 +727,14 @@ namespace g3
         }
         public static void Restore(DVector<float> vec, BinaryReader reader)
         {
+            restore_dvector(vec, reader, null, null);
+        }
+        static void restore_dvector(DVector<float> vec, BinaryReader reader, MeshReadLimits limits, Action<int> checkCount)
+        {
             int N = read_count(reader, sizeof(float));
-            byte[] bytes = read_bytes(reader, N * sizeof(float));
+            if (limits != null && checkCount != null)
+                checkCount(N);
+            byte[] bytes = read_bytes(reader, N * sizeof(float), limits);
             float[] buffer = new float[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
             vec.Initialize(buffer);
@@ -681,8 +752,14 @@ namespace g3
         }
         public static void Restore(DVector<int> vec, BinaryReader reader)
         {
+            restore_dvector(vec, reader, null, null);
+        }
+        static void restore_dvector(DVector<int> vec, BinaryReader reader, MeshReadLimits limits, Action<int> checkCount)
+        {
             int N = read_count(reader, sizeof(int));
-            byte[] bytes = read_bytes(reader, N * sizeof(int));
+            if (limits != null && checkCount != null)
+                checkCount(N);
+            byte[] bytes = read_bytes(reader, N * sizeof(int), limits);
             int[] buffer = new int[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
             vec.Initialize(buffer);
@@ -700,8 +777,14 @@ namespace g3
         }
         public static void Restore(DVector<short> vec, BinaryReader reader)
         {
+            restore_dvector(vec, reader, null, null);
+        }
+        static void restore_dvector(DVector<short> vec, BinaryReader reader, MeshReadLimits limits, Action<int> checkCount)
+        {
             int N = read_count(reader, sizeof(short));
-            byte[] bytes = read_bytes(reader, N * sizeof(short));
+            if (limits != null && checkCount != null)
+                checkCount(N);
+            byte[] bytes = read_bytes(reader, N * sizeof(short), limits);
             short[] buffer = new short[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
             vec.Initialize(buffer);
@@ -728,15 +811,25 @@ namespace g3
 
         internal static byte[] read_bytes(BinaryReader reader, int count)
         {
+            return read_bytes(reader, count, null);
+        }
+
+        internal static byte[] read_bytes(BinaryReader reader, int count, MeshReadLimits limits)
+        {
             byte[] bytes;
-            if (reader.BaseStream.CanSeek || count <= ReadChunk) {
+            if (limits == null && (reader.BaseStream.CanSeek || count <= ReadChunk)) {
                 bytes = reader.ReadBytes(count);
             } else {
-                // (a stream without a length: read in chunks, so that memory follows the data that is there, not the
-                // count the stream claims)
+                // (a stream without a length, or a bounded/cancellable read: read in chunks so memory follows the data
+                // that is there and cancellation is observed promptly)
+                int chunkSize = limits != null && limits.Cancel.CanBeCanceled ? CancelReadChunk : ReadChunk;
                 var stream = new MemoryStream();
                 while (stream.Length < count) {
-                    byte[] chunk = reader.ReadBytes((int)Math.Min(ReadChunk, count - stream.Length));
+                    if (limits != null && limits.Cancel.IsCancellationRequested) {
+                        limits.Cancelled = true;
+                        throw new OperationCanceledException(limits.Cancel);
+                    }
+                    byte[] chunk = reader.ReadBytes((int)Math.Min(chunkSize, count - stream.Length));
                     if (chunk.Length == 0)
                         break;
                     stream.Write(chunk, 0, chunk.Length);
@@ -748,6 +841,7 @@ namespace g3
             return bytes;
         }
         const int ReadChunk = 1 << 20;
+        const int CancelReadChunk = 65536;
 
 
 

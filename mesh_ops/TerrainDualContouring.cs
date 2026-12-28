@@ -54,7 +54,7 @@ namespace gs
         /// </summary>
         public DMesh3 FootprintMesh;
 
-        /// <summary> finest cell size in XY. If zero, uses the larger XY extent / GridResolution; NaN or infinite: Compute fails </summary>
+        /// <summary> finest cell size in XY. If zero or negative, uses the larger XY extent / GridResolution; NaN or infinite: Compute fails </summary>
         public double CellSize = 0;
         public int GridResolution = 256;
         /// <summary> vertical rays per cell along each axis (finest cells) </summary>
@@ -920,7 +920,7 @@ namespace gs
 
         void build_mesh()
         {
-            DMesh3 mesh = new DMesh3();
+            DMesh3 mesh = DMesh3.WithoutNormals();
             int[] leafVertex = new int[leaves.Count];
             Vector3d[] pos = new Vector3d[leaves.Count];
             gParallel.ForEach(Interval1i.Range(leaves.Count), (li) => {

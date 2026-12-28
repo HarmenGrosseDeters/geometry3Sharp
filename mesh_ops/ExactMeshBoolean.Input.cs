@@ -223,23 +223,31 @@ namespace g3
             if (NestingSelfIntersectingPairsOfInput != null)
                 NestingSelfIntersectingPairsOfInput[m] = nest.Tested ? nest.SelfIntersectingPairs : -1;
             if (nest.Inconsistent > 0) {
-                error = "input mesh " + m + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex: " +
+                error = "input mesh " + input_number(m) + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex: " +
                     "self-intersections or coincident faces), and " + nest.Inconsistent + " of its triangles disagree with the orientation of the rest of their component: " +
                     "the orientation cannot be derived by nesting there (fix the intersections or the orientation)";
                 return BooleanStatus.SelfIntersectingInconsistent;
             }
             if (nest.NegativeVolume > 0) {
-                error = "input mesh " + m + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex), and " +
+                error = "input mesh " + input_number(m) + " is closed modulo 2 but not embedded (" + nest.SelfIntersectingPairs + " pairs of its triangles meet beyond a common edge or vertex), and " +
                     nest.NegativeVolume + " of its components enclose a negative volume as given: inside-out solids, or the walls of cavities; which of the two is not decided " +
                     "by nesting in a mesh that is not embedded (fix the intersections, or orient the components)";
                 return BooleanStatus.InconsistentOrientation;
             }
             if (nest.Unorientable > 0) {
-                error = "input mesh " + m + " is closed modulo 2 and embedded, but " + nest.Unorientable + " of its components cannot be oriented consistently";
+                error = "input mesh " + input_number(m) + " is closed modulo 2 and embedded, but " + nest.Unorientable + " of its components cannot be oriented consistently";
                 return BooleanStatus.InconsistentOrientation;
             }
             prepared = p;
             return BooleanStatus.Success;
+        }
+
+        // the mesh oriented by nesting on its own, as Orientation = ByNesting uses it for an input (a copy where a triangle is turned); the mesh as given where that refuses it or is cancelled
+        internal static DMesh3 OrientedByNesting(DMesh3 mesh, System.Threading.CancellationToken cancellation)
+        {
+            var one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { Cancellation = cancellation };
+            var p = new PreparedInput();
+            return one.nest_input(mesh, 0, ref p, out _) == BooleanStatus.Success && p.Input != null ? p.Input : mesh;
         }
 
         // The orientation of the components of one input by nesting (nest_input): its own one-mesh arrangement tells whether it is
@@ -383,7 +391,9 @@ namespace g3
                 for (int c = 0; c + 1 < p.ComponentStart.Length; ++c) {
                     if (Cancellation.IsCancellationRequested)
                         return count;
-                    int chosen = inside_out_triangle(p, c, triangleOf, seen);
+                    int chosen = inside_out_triangle(p, c, triangleOf, seen, true);
+                    if (chosen < 0)
+                        chosen = inside_out_triangle(p, c, triangleOf, seen, false);
                     if (chosen < 0)
                         continue;
                     int chi;
@@ -519,11 +529,24 @@ namespace g3
             return g;
         }
 
+        // A height below a tenth of the longest edge: a triangle without area that closes a T-junction gets a width by rounding where the solid is turned, a thousandth of its length and more where its
+        // coordinates come from a file, and its front can then be on either side, so it says nothing about the solid. A wide bound costs nothing: where all are thin, all are asked. In doubles: this
+        // only chooses the triangle that is asked, the answer is exact. The smallest corner comes first, so that the order of the corners doesn't matter
+        const double ThinTriangleHeight = 0.1;
+        bool thin_triangle(int ti)
+        {
+            Index3i c = arr.Triangles[ti].Corners;
+            int first = arr.ComparePoints(c.b, c.a) < 0 ? (arr.ComparePoints(c.c, c.b) < 0 ? 2 : 1) : (arr.ComparePoints(c.c, c.a) < 0 ? 2 : 0);
+            Vector3d o = arr.PointToVector(c[first]), u = arr.PointToVector(c[(first + 1) % 3]) - o, v = arr.PointToVector(c[(first + 2) % 3]) - o;
+            double bound = u.Cross(v).Length / ThinTriangleHeight;
+            return bound < u.LengthSquared || bound < v.LengthSquared || bound < (u - v).LengthSquared;
+        }
+
         // the triangle of component c of a prepared input that count_inside_out reads (an index into arr.Triangles), or -1 if
-        // every triangle of the component is degenerate: first the smallest corner of its triangles with an area (each point
+        // every triangle of the component is degenerate (wide: or thin): first the smallest corner of its triangles with an area (each point
         // compared once: seen), then, of the triangles at that point, the one whose corners after it, in their order, are smallest
         [MethodImpl(JitHints.Optimize)]
-        int inside_out_triangle(PreparedInput p, int c, int[] triangleOf, bool[] seen)
+        int inside_out_triangle(PreparedInput p, int c, int[] triangleOf, bool[] seen, bool wide)
         {
             int least = -1;
             for (int k = p.ComponentStart[c]; k < p.ComponentStart[c + 1]; ++k) {
@@ -534,9 +557,13 @@ namespace g3
                     int q = arr.Canonical(u.Corners[j]);
                     if (seen[q])
                         continue;
-                    seen[q] = true;
-                    if (least < 0 || arr.ComparePoints(q, least) < 0)
+                    if (least < 0 || arr.ComparePoints(q, least) < 0) {
+                        // (only asked here: few triangles have a corner smaller than all before)
+                        if (wide && thin_triangle(triangleOf[p.ComponentTriangles[k]]))
+                            break;
                         least = q;
+                    }
+                    seen[q] = true;
                 }
             }
             int chosen = -1, second = -1, third = -1;
@@ -553,6 +580,8 @@ namespace g3
                 else if (b == least) { s = d; t = a; }
                 else if (d == least) { s = a; t = b; }
                 else continue;
+                if (wide && thin_triangle(ti))
+                    continue;
                 int cmp = chosen < 0 ? -1 : arr.ComparePoints(s, second);
                 if (cmp == 0)
                     cmp = arr.ComparePoints(t, third);
@@ -665,7 +694,7 @@ namespace g3
             var open = new List<string>();
             for (int m = 0; m < ExactWinding.Length; ++m)
                 if (ExactWinding[m] == false && (sheetRole == null || sheetRole[m] == false))
-                    open.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}", new object[] { m }));
+                    open.Add(string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}", new object[] { input_number(m) }));
             return (open.Count == 1 ? "input mesh " : "input meshes ") + string.Join(", ", open) + (open.Count == 1 ? " is" : " are") +
                 " not closed (every edge used equally often in both directions). An open cutting surface used as the tool of a Difference: give it the role Sheet (Roles). " +
                 "A mesh that is meant as a solid: repair it, or set AllowOpenMeshes for the generalized winding number rule (the solid is where it is above 1/2; see OpenInputsWithoutEffect)";
@@ -728,7 +757,7 @@ namespace g3
         // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
         static ExactMeshBoolean resolve_operation(DMesh3 mesh, bool safeRounding)
         {
-            return new ExactMeshBoolean(mesh, new DMesh3(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            return new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
         }
 
         /// <summary> as Resolve(mesh), with SafeRounding of the result if safeRounding </summary>

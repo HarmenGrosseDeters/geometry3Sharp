@@ -18,7 +18,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa"
+        "default", "cleanup", "cleanup_liepa", "robust"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -131,29 +131,41 @@ static class Program
 
         bool applyOk = false;
         string exceptionStr = null;
+        string path = null, marks = null, reason = null;   // (robust only)
         double effRepairTol = 0.0;
         double effMinEdge = 0.0;
         bool outIsClosed = false;
 
         var sw = Stopwatch.StartNew();
         try {
-            var repair = new MeshAutoRepair(mesh);
-            if (modeName == "default") {
-                // Library defaults: ToleranceMode = Relative, PostRepairCleanup = false,
-                // HoleFillMode = Minimal, CutOrientationSeams = true, ErosionIterations = 5, RemoveMode = None.
-            } else if (modeName == "cleanup") {
-                repair.PostRepairCleanup = true;
-                repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Minimal;
-            } else if (modeName == "cleanup_liepa") {
-                repair.PostRepairCleanup = true;
-                repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa;
+            if (modeName == "robust") {
+                var robust = new MeshRobustRepair(mesh);   // (library defaults)
+                applyOk = robust.Apply();
+                mesh = robust.Mesh;
+                path = robust.ResultPath.ToString();
+                marks = robust.ResultLosses.ToString();
+                reason = Sanitize(robust.ResultReason);
+                if (mesh != null)
+                    outIsClosed = mesh.IsClosed();
+            } else {
+                var repair = new MeshAutoRepair(mesh);
+                if (modeName == "default") {
+                    // Library defaults: ToleranceMode = Relative, PostRepairCleanup = false,
+                    // HoleFillMode = Minimal, CutOrientationSeams = true, ErosionIterations = 5, RemoveMode = None.
+                } else if (modeName == "cleanup") {
+                    repair.PostRepairCleanup = true;
+                    repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Minimal;
+                } else if (modeName == "cleanup_liepa") {
+                    repair.PostRepairCleanup = true;
+                    repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa;
+                }
+                applyOk = repair.Apply();
+                effRepairTol = repair.EffectiveRepairTolerance;
+                effMinEdge = repair.EffectiveMinEdgeLength;
+                mesh = repair.Mesh;
+                if (mesh != null)
+                    outIsClosed = mesh.IsClosed();
             }
-            applyOk = repair.Apply();
-            effRepairTol = repair.EffectiveRepairTolerance;
-            effMinEdge = repair.EffectiveMinEdgeLength;
-            mesh = repair.Mesh;
-            if (mesh != null)
-                outIsClosed = mesh.IsClosed();
         } catch (Exception e) {
             exceptionStr = e.GetType().Name + ": " + Sanitize(e.Message);
         }
@@ -174,6 +186,9 @@ static class Program
             ("out_is_closed", outIsClosed ? "true" : "false"),
             ("eff_repair_tol", FmtDouble(effRepairTol)),
             ("eff_min_edge", FmtDouble(effMinEdge)),
+            ("path", JsonStr(path)),
+            ("marks", JsonStr(marks)),
+            ("reason", JsonStr(reason)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
         }));
         return exceptionStr == null ? 0 : 1;

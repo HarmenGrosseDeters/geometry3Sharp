@@ -283,12 +283,14 @@ class DriftReferenceTests(unittest.TestCase):
         ]
         for name, old, new in changes:
             with self.subTest(change=new):
+                # (a change of the main file may sit in any of the class files that the contract reads as one text)
+                names = dr.CLASS_FILES if name == 'MeshRoundingRepair.cs' else (name,)
+                folder = dr.ROOT / ('math' if name == 'Vector3d.cs' else 'mesh_ops')
+                self.assertEqual(1, sum(original(folder / n, encoding='utf-8-sig').count(old) for n in names), old)
+
                 def changed(path, *args, **kwargs):
                     text = original(path, *args, **kwargs)
-                    if path.name != name:
-                        return text
-                    self.assertEqual(1, text.count(old), old)
-                    return text.replace(old, new)
+                    return text.replace(old, new) if path.name in names else text
                 with patch.object(dr.ROOT.__class__, 'read_text', changed):
                     with self.assertRaises(ValueError):
                         dr.source_contract()

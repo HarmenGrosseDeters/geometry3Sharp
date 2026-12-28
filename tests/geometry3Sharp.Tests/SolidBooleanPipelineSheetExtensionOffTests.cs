@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Make(string name)
         {
-            Func<List<DMesh3>, SolidBooleanPipeline> p = m => new SolidBooleanPipeline(m, D);
+            Func<List<DMesh3>, SolidBooleanPipeline> p = m => new SolidBooleanPipeline(m, D) { RepairOnRefusal = false };
             switch (name) {
                 case "closed tool": return p(new List<DMesh3> { Cube(), SheetGeometry.Box(3, 3, 3, 12, 7, 7) });
                 case "flush rim": return p(new List<DMesh3> { SheetGeometry.Box(T, T, T, T + 10, T + 10, T + 5), FlushCutter() });
@@ -106,13 +106,15 @@ namespace geometry3Sharp.Tests
                     continue;
                 if (f.Name == "InputsUsedUnsnapped" && p.Report.InputsUsedUnsnapped.Count == 0)
                     continue;       // (added after the hashes were taken, #1805: empty, as in every fixture here, it is the run before it)
-                if ((f.Name == "DoubledInputs" && p.Report.DoubledInputs.Count == 0) || (f.Name == "TurnedInputs" && p.Report.TurnedInputs.Count == 0))
+                if ((f.Name == "DoubledInputs" && p.Report.DoubledInputs.Count == 0) || (f.Name == "TurnedInputs" && p.Report.TurnedInputs.Count == 0) || (f.Name == "InputsWithFilledHollows" && p.Report.InputsWithFilledHollows.Count == 0))
                     continue;       // (#3729, likewise)
-                if (f.Name == "RepairVolumeNotConfirmed" && false.Equals(f.GetValue(p.Report)))
+                if ((f.Name == "RepairVolumeNotConfirmed" || f.Name == "RepairResultRefused" || f.Name == "ClosedOpeningNotConfirmed") && false.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise; the fields of SolidBooleanInputRepair in Flat)
                 if (f.Name == "InputDegenerateKept" && 0.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
+                if ((f.Name == "LeftOutParts" && p.Report.LeftOutParts.Count == 0) || ((f.Name == "LeftOutVolumeShare" || f.Name == "ClosedOpeningVolumeShare" || f.Name == "DividedSpaceVolumeShare") && 0.0.Equals(f.GetValue(p.Report))) || (f.Name == "UnconfirmedResult" && p.Report.UnconfirmedResult == null))
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
@@ -132,9 +134,12 @@ namespace geometry3Sharp.Tests
             switch (name) {
                 case "RepairPath": return MeshRobustRepair.ResultPaths.None.Equals(value);
                 case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
-                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
+                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "WallsAcrossBodies": case "WallsUnderAHole": case "OpenPartsLost": return 0.Equals(value);
                 case "OpenPartsLostAreaShare": return 0.0.Equals(value);
+                case "RepairLosses": return MeshRobustRepair.Losses.None.Equals(value);
+                case "LostSurfaceShare": case "LostOpenSurfaceShare": case "ThickenedSurfaceShare": case "WrapMissingVolumeShare": case "DividedSpaceShare": return true;      // (measured in every repair by MeshRobustRepair)
                 case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
+                case "AddedSurfaceShare": return true;      // (measured in every run with a repair)
                 default: return false;
             }
         }
@@ -152,15 +157,17 @@ namespace geometry3Sharp.Tests
         // taken with this file on master 7bb263c52 (the merge of #1760, which added report fields; the branch gives the same hashes with the option off) Outcomes: a cut (closed tool, flush rim by the grid retry, sheet that cuts), the
         // refusal BooleanFailed / SheetRefused (stated short sheet, two of them, stated deep sheet: the hash of the first and the last is the same, a refusal without
         // a result), OpenInput after the fallback (routed short sheet, with and without the repair)
+        // The five short and deep sheets are re-pinned for #4177: the refusal names the free edge of the first piece, not that of the lowest point ids. The text of the refusal
+        // names another point of the same rim (its y is 0 instead of 1.3); every other hashed value is the one before
         static readonly Dictionary<string, string> Expected = new Dictionary<string, string> {
             { "closed tool", "0d92ea6b9c125847" },              // re-pinned for V2 of lever S2 (PLANAR_SIMPLIFY_REGIONS.md section 9): a cocircular tie broken by the kernel ears
             { "flush rim", "7cda64828b72e221" },
-            { "stated short sheet", "a068af7e08159211" },
-            { "routed short sheet", "fd1137064d138ece" },
-            { "routed short sheet with repair", "a4cdb3dee3da876e" },      // recaptured with SolidBooleanInputRepair.ResultReason (""), the only change: the other seven are unchanged
-            { "two stated short sheets", "704e632acdaca692" },
+            { "stated short sheet", "8c3f5e79ec487e13" },
+            { "routed short sheet", "0846b002e20afc36" },
+            { "routed short sheet with repair", "071c7aacbd1e6b06" },      // recaptured with SolidBooleanInputRepair.ResultReason (""), the only change: the other seven are unchanged
+            { "two stated short sheets", "94b6ec7c2dd34ae0" },
             { "sheet that cuts", "5d783914cee7ab89" },          // re-pinned for #2230 / #2257 Step B (min-degree removal order: cocircular tie / triangle order), the other seven are unchanged
-            { "stated deep sheet", "b49e1f61c966bc3a" },
+            { "stated deep sheet", "ea53e63bc3e3f91c" },
         };
 
         [Theory]
@@ -171,6 +178,26 @@ namespace geometry3Sharp.Tests
             p.Compute();
             string h = Hash(p);
             Assert.True(Expected[name] == h, name + " => " + h);
+        }
+
+        [Theory]
+        [MemberData(nameof(Fixtures))]
+        public void TheDefault_IsTheSameInEveryLoopOrder(string name)
+        {
+            // (the parallel loops one item after the other, backwards and in seeded orders, see OrderAdversaryTests)
+            bool before = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                foreach (int order in new[] { -1, 1, 2 }) {
+                    gParallel.SerialOrderOnThisThread = order;
+                    SolidBooleanPipeline p = Make(name);
+                    p.Compute();
+                    Assert.True(Expected[name] == Hash(p), name + " in order " + order);
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.SerialOnThisThread = before;
+            }
         }
     }
 }

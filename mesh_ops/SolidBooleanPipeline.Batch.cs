@@ -11,12 +11,13 @@ namespace gs
     {
         internal ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
         {
-            var op = new ExactMeshBoolean(meshes, Operation) { ReadOneSide = false };
+            var op = new ExactMeshBoolean(meshes, Operation) { ReadOneSide = false, InputNumbers = active };
             op.CertifiedInputs = SelfIntersectionCertificate.ValidOf(meshes);      // (the result of a step of this pipeline that was clean, handed on as it was)
             op.Orientation = Orientation;
             op.CountInsideOutCells = true;      // (the InsideOutInput refusal and Report.InsideOutCells)
             op.PreserveTriangleGroups = PreserveTriangleGroups;
             op.TrackFaceProvenance = TrackFaceProvenance;
+            op.TrackSources = TrackSources && !batchLeaf;
             int[] activeOffsets = null;
             if (GroupOffsets != null) {
                 activeOffsets = new int[active.Count];
@@ -538,7 +539,9 @@ namespace gs
             }
             if (op.Status == ExactMeshBoolean.BooleanStatus.InconsistentOrientation || op.Status == ExactMeshBoolean.BooleanStatus.SelfIntersectingInconsistent) {
                 Report.BooleanMilliseconds = clock.ElapsedMilliseconds;
-                return fail(PipelineStatus.InconsistentOrientation, op.Error, total);
+                // (the operands of a merge are not the inputs of the same numbers)
+                return fail(PipelineStatus.InconsistentOrientation, (opActive != null ? "" : nodeLabel + " (input mesh 0 is a union of some of the inputs, input mesh 1 " +
+                    (singleRawRightIndex >= 0 ? "is input " + singleRawRightIndex : "too") + "): ") + op.Error, total);
             }
             if (op.Status == ExactMeshBoolean.BooleanStatus.InvalidInput) {
                 Report.BooleanMilliseconds = clock.ElapsedMilliseconds;
@@ -684,11 +687,15 @@ namespace gs
             var clock = Stopwatch.StartNew();
             var inv = System.Globalization.CultureInfo.InvariantCulture;
 
-            int[] morton = MortonOrderIndices(used, batchNormAabbs);
+            // (with groups kept, a coplanar overlap takes the group of the lowest input. Each node of the tree prefers its left side, so the
+            // inputs stay in their order; reordering them for locality would break that)
+            int[] morton = PreserveTriangleGroups ? null : MortonOrderIndices(used, batchNormAabbs);
             var orderedIdx = new List<int>(used.Count);
-            for (int k = 0; k < morton.Length; ++k)
-                if (used[morton[k]].TriangleCount > 0)
-                    orderedIdx.Add(morton[k]);
+            for (int k = 0; k < used.Count; ++k) {
+                int u = morton == null ? k : morton[k];
+                if (used[u].TriangleCount > 0)
+                    orderedIdx.Add(u);
+            }
 
             int m = orderedIdx.Count;
             var acc = new BatchUnionAccumulator();
@@ -823,7 +830,7 @@ namespace gs
             }
             step("BatchUnion", -1,
                 "BatchUnion = " + BatchUnion + " (N = " + m.ToString(inv) + ", mean Sphere ^ PCA-OBB degree = " + meanDegree.ToString("F2", inv) + ")",
-                "Morton-ordered batches of " + groupSize.ToString(inv) + " + balanced binary merge tree (" + leafCount.ToString(inv) + " leaves, " + mergeCount.ToString(inv) + " merges; multi-pass rounding)");
+                (morton == null ? "Batches in input order of " : "Morton-ordered batches of ") + groupSize.ToString(inv) + " + balanced binary merge tree (" + leafCount.ToString(inv) + " leaves, " + mergeCount.ToString(inv) + " merges; multi-pass rounding)");
             return true;
         }
 

@@ -72,7 +72,7 @@ namespace gs
         public const int KindToe = 1, KindLateral = 2, KindOther = 3;
 
         // B triangles counter-clockwise: vertices and edges (edge j between vertex j and j + 1)
-        public readonly Dictionary<int, int[]> bTriV = new Dictionary<int, int[]>(), bTriE = new Dictionary<int, int[]>();
+        public Dictionary<int, int[]> bTriV = new Dictionary<int, int[]>(), bTriE = new Dictionary<int, int[]>();
         /// <summary> the terrain triangles of bTriV in a quadtree (item i is TerrainTreeTris[i]), for point queries </summary>
         internal LooseQuadtree2d TerrainTree;
         internal List<int> TerrainTreeTris;
@@ -150,7 +150,7 @@ namespace gs
         public static int ekind(long k) { return (int)((ulong)k >> 62); }
         public static int eedge(long k) { return (int)((k >> 31) & 0x7FFFFFFF); }
         public static int etri(long k) { return (int)(k & 0x7FFFFFFF); }
-        static long fkey(int ta, int tb) { return ((long)ta << 32) | (uint)tb; }
+        internal static long fkey(int ta, int tb) { return ((long)ta << 32) | (uint)tb; }
 
         // ---------------------------------------------------------------- predicates with SoS
 
@@ -197,49 +197,127 @@ namespace gs
             return no_work_if_zero(-dir * s);
         }
 
+        // on which side of edge i of T (counter-clockwise) corner k of U lies, at s[3 i + k]; false as soon as all of U is on the outer side of
+        // one edge. ofA: T is of A and U of B
+        static bool sides(Vector3d[] T, Vector3d[] U, bool ofA, int[] s)
+        {
+            for (int i = 0; i < 3; ++i) {
+                Vector2d p = T[i].xy, q = T[(i + 1) % 3].xy;
+                bool inner = false;
+                for (int k = 0; k < 3; ++k)
+                    inner |= (s[3 * i + k] = ofA ? OrientAAB(p, q, U[k].xy) : OrientBBA(p, q, U[k].xy)) > 0;
+                if (inner == false) return false;
+            }
+            return true;
+        }
+
+        // the boxes that meet Box and are not all on the outer side of an edge of the counter-clockwise triangle PQR (exact). A terrain triangle in
+        // a box that is left out has all corners strictly on that side, so sides() is false for it
+        struct UnderTriangle : IQuadtreeVisitor2d
+        {
+            public AxisAlignedBox2d Box;
+            public Vector2d P, Q, R;
+            public List<AxisAlignedBox2d> Boxes;
+            public List<int> Hits;
+            public bool TestRegion(AxisAlignedBox2d b)
+            {
+                return b.Max.x >= Box.Min.x && b.Min.x <= Box.Max.x && b.Max.y >= Box.Min.y && b.Min.y <= Box.Max.y
+                    && outside(P, Q, b) == false && outside(Q, R, b) == false && outside(R, P, b) == false;
+            }
+            public bool Visit(int id) { if (TestRegion(Boxes[id])) Hits.Add(id); return false; }
+            // orient(p, q, .) is linear: its largest value in the box is at the corner furthest to the left of pq
+            static bool outside(Vector2d p, Vector2d q, AxisAlignedBox2d b)
+            {
+                return ExactPredicates.Orient2d(p, q, new Vector2d(q.y > p.y ? b.Min.x : b.Max.x, q.x > p.x ? b.Max.y : b.Min.y)) < 0;
+            }
+        }
+
         // ---------------------------------------------------------------- build
 
         /// <summary> false if the overlay is inconsistent (Problem); throws OperationCanceledException on cancel </summary>
         /// <summary> Compute: the terrain triangles whose XY box meets NearBox (a box around A), in order </summary>
-        public readonly List<int> NearTerrain = new List<int>();
+        public List<int> NearTerrain = new List<int>();
         public AxisAlignedBox2d NearBox = AxisAlignedBox2d.Empty;
 
-        public bool Compute()
+        /// <summary> the terrain under a box around A: its triangles counter-clockwise, their boxes and tree; checked: no two overlap in XY </summary>
+        internal sealed class TerrainUnder
         {
-            // (a second call starts from scratch)
-            Faces.Clear(); FaceOf.Clear(); Sign.Clear(); EdgeFaces.Clear(); CatchLines.Clear(); CatchKeys.Clear(); CatchFaces.Clear(); facesAtVertex = null;
-            containerOf.Clear(); catchPos.Clear(); crossPos.Clear(); bTriV.Clear(); bTriE.Clear();
-            NoDaylight = false; ReachedHeightLimit = false; NotHeightField = false; Problem = ""; PhaseSeconds.Clear();
-            NearTerrain.Clear(); NearBox = AxisAlignedBox2d.Empty;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            // the B triangles under A (their boxes meet A's box), counter-clockwise, and an index over them: the
-            // terrain elsewhere does not take part (a large terrain costs one pass over its triangles)
-            var aAll = AxisAlignedBox2d.Empty;
-            foreach (Vector3d v in A.Vertices()) aAll.Contain(v.xy);
-            double am = Math.Max(Math.Max(Math.Abs(aAll.Min.x), Math.Abs(aAll.Max.x)), Math.Max(Math.Abs(aAll.Min.y), Math.Abs(aAll.Max.y)));
-            aAll.Expand(1e-9 * aAll.MaxDim + 4 * ulp(am));
-            var bTris = new List<int>();
-            var boxes = new List<AxisAlignedBox2d>();
+            public DMesh3 Terrain;
+            public AxisAlignedBox2d Around, NearBox;
+            public List<int> Near = new List<int>(), Tris = new List<int>();
+            public List<AxisAlignedBox2d> Boxes = new List<AxisAlignedBox2d>();
+            public Dictionary<int, int[]> TriV = new Dictionary<int, int[]>(), TriE = new Dictionary<int, int[]>();
+            public LooseQuadtree2d Tree;
+        }
+        /// <summary> the terrain part of an earlier overlay of the same terrain, unchanged since then: Compute takes it over if A's box is the same </summary>
+        internal TerrainUnder EarlierUnder;
+        /// <summary> Compute: the terrain part, null if the terrain is no height field there. Not changed once made, so overlays can share it </summary>
+        internal TerrainUnder Under;
+
+        /// <summary> #4045: two boundary edges of A on one line segment (the slope steps there), each with the other </summary>
+        internal readonly Dictionary<int, int> StepTwin = new Dictionary<int, int>();
+        readonly Dictionary<int, List<int>> stepFaces = new Dictionary<int, List<int>>();
+
+        void find_steps()
+        {
+            StepTwin.Clear(); stepFaces.Clear();
+            var at = new Dictionary<Segment2dKey, int>();
+            foreach (int e in A.BoundaryEdgeIndices()) {
+                Index2i ev = A.GetEdgeV(e);
+                Vector2d p = A.GetVertex(ev.a).xy, q = A.GetVertex(ev.b).xy;
+                if (p.x > q.x || (p.x == q.x && p.y > q.y)) { Vector2d s = p; p = q; q = s; }
+                var k = new Segment2dKey() { P = p, Q = q };
+                int o;
+                if (at.TryGetValue(k, out o)) { StepTwin[e] = o; StepTwin[o] = e; } else at[k] = e;
+            }
+        }
+        struct Segment2dKey : IEquatable<Segment2dKey>
+        {
+            public Vector2d P, Q;
+            public bool Equals(Segment2dKey o) { return P == o.P && Q == o.Q; }
+            public override int GetHashCode() { return P.GetHashCode() * 31 + Q.GetHashCode(); }
+        }
+
+        /// <summary> the overlay face in terrain triangle tb at boundary edge e of A (null if none) </summary>
+        internal Face StepNeighbour(int e, int tb)
+        {
+            Index2i ef;
+            return EdgeFaces.TryGetValue(ekey(0, e, tb), out ef) ? Faces[ef.a] : null;
+        }
+
+        bool negative_on(Face f, int e)
+        {
+            foreach (OEdge oe in f.Edges)
+                if (ekind(oe.Key) == 0 && eedge(oe.Key) == e) return Sign[oe.P] < 0 || Sign[oe.Q] < 0;
+            return false;
+        }
+
+        // the terrain triangles around A's box; null (with Problem) if they are no height field
+        TerrainUnder terrain_under(AxisAlignedBox2d aAll)
+        {
+            var u = new TerrainUnder() { Terrain = B, Around = aAll };
+            List<int> bTris = u.Tris;
+            List<AxisAlignedBox2d> boxes = u.Boxes;
             // (and the terrain triangles within a quarter of A's size of it, for the composite's overlap check)
-            NearBox = aAll; NearBox.Expand(0.25 * aAll.MaxDim);
-            NearTerrain.Clear();
+            AxisAlignedBox2d near_box = aAll; near_box.Expand(0.25 * aAll.MaxDim);
+            u.NearBox = near_box;
             foreach (int tb in B.TriangleIndices()) {
                 Index3i t = B.GetTriangle(tb);
                 Vector2d p0 = B.GetVertex(t.a).xy, p1 = B.GetVertex(t.b).xy, p2 = B.GetVertex(t.c).xy;
                 var box = new AxisAlignedBox2d(p0);
                 box.Contain(p1); box.Contain(p2);
-                if (box.Max.x < NearBox.Min.x || box.Min.x > NearBox.Max.x || box.Max.y < NearBox.Min.y || box.Min.y > NearBox.Max.y) continue;
-                NearTerrain.Add(tb);
+                if (box.Max.x < near_box.Min.x || box.Min.x > near_box.Max.x || box.Max.y < near_box.Min.y || box.Min.y > near_box.Max.y) continue;
+                u.Near.Add(tb);
                 if (box.Max.x < aAll.Min.x || box.Min.x > aAll.Max.x || box.Max.y < aAll.Min.y || box.Min.y > aAll.Max.y) continue;
                 int o = ExactPredicates.Orient2d(p0, p1, p2);
-                if (o == 0) { Problem = $"terrain triangle {tb} is degenerate in XY"; NotHeightField = true; return false; }
+                if (o == 0) { Problem = $"terrain triangle {tb} is degenerate in XY"; NotHeightField = true; return null; }
                 Index3i e = B.GetTriEdges(tb);
-                bTriV[tb] = o > 0 ? new[] { t.a, t.b, t.c } : new[] { t.a, t.c, t.b };
-                bTriE[tb] = o > 0 ? new[] { e.a, e.b, e.c } : new[] { e.c, e.b, e.a };
+                u.TriV[tb] = o > 0 ? new[] { t.a, t.b, t.c } : new[] { t.a, t.c, t.b };
+                u.TriE[tb] = o > 0 ? new[] { e.a, e.b, e.c } : new[] { e.c, e.b, e.a };
                 bTris.Add(tb); boxes.Add(box);
             }
             var qt = new LooseQuadtree2d(boxes, false);
-            TerrainTree = qt; TerrainTreeTris = bTris;
+            u.Tree = qt;
             // the terrain must be a height field where the overlay works: no two of these triangles overlap (exact)
             {
                 var near = new List<int>();
@@ -249,12 +327,38 @@ namespace gs
                     qt.QueryRectangle(boxes[i], near);
                     foreach (int j in near) {
                         if (j <= i) continue;
-                        if (separated(bTriV[bTris[i]], bTriV[bTris[j]]) == false && separated(bTriV[bTris[j]], bTriV[bTris[i]]) == false) overlaps++;
+                        if (separated(u.TriV[bTris[i]], u.TriV[bTris[j]]) == false && separated(u.TriV[bTris[j]], u.TriV[bTris[i]]) == false) overlaps++;
                     }
                 }
-                if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return false; }
+                if (overlaps > 0) { Problem = $"{overlaps} pairs of terrain triangles overlap in XY"; NotHeightField = true; return null; }
             }
+            return u;
+        }
+
+        public bool Compute()
+        {
+            // (a second call starts from scratch)
+            Faces.Clear(); FaceOf.Clear(); Sign.Clear(); EdgeFaces.Clear(); CatchLines.Clear(); CatchKeys.Clear(); CatchFaces.Clear(); facesAtVertex = null;
+            containerOf.Clear(); catchPos.Clear(); crossPos.Clear();
+            NoDaylight = false; ReachedHeightLimit = false; NotHeightField = false; Problem = ""; PhaseSeconds.Clear();
+            PairsTested = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // the B triangles under A (their boxes meet A's box), counter-clockwise, and an index over them: the
+            // terrain elsewhere does not take part (a large terrain costs one pass over its triangles)
+            var aAll = AxisAlignedBox2d.Empty;
+            foreach (Vector3d v in A.Vertices()) aAll.Contain(v.xy);
+            double am = Math.Max(Math.Max(Math.Abs(aAll.Min.x), Math.Abs(aAll.Max.x)), Math.Max(Math.Abs(aAll.Min.y), Math.Abs(aAll.Max.y)));
+            aAll.Expand(1e-9 * aAll.MaxDim + 4 * ulp(am));
+            Under = EarlierUnder;
+            if (Under == null || Under.Terrain != B || Under.Around.Min != aAll.Min || Under.Around.Max != aAll.Max) Under = terrain_under(aAll);
+            if (Under == null) return false;
+            NearTerrain = Under.Near; NearBox = Under.NearBox; bTriV = Under.TriV; bTriE = Under.TriE;
+            TerrainTree = Under.Tree; TerrainTreeTris = Under.Tris;
+            List<int> bTris = Under.Tris;
+            List<AxisAlignedBox2d> boxes = Under.Boxes;
+            LooseQuadtree2d qt = Under.Tree;
             PhaseSeconds["index"] = sw.Elapsed.TotalSeconds; sw.Restart();
+            find_steps();
             var hits = new List<int>();
             var uf = new List<int>();
             Func<int, int> find = null;
@@ -264,6 +368,7 @@ namespace gs
             var ap = new Vector3d[3]; var bp = new Vector3d[3];
             var vInB = new bool[3]; var wInA = new bool[3];
             var cr = new bool[3, 3];
+            int[] sa = new int[9], sb = new int[9];
             // with a Band the signs above are those of the lowered terrain. What is joined to the toe is decided on the
             // terrain as it is, as without a band (#3870): the signs, faces and seeds for that
             Joined joined = Band != 0 ? new Joined() : null;
@@ -279,30 +384,40 @@ namespace gs
                 // (a superset: the shift of SoS is infinitesimal, so touching boxes must be found)
                 abox.Expand(1e-9 * abox.MaxDim + 4 * ulp(m));
                 hits.Clear();
-                qt.QueryRectangle(abox, hits);
+                // (a triangle of a fan is long and thin and mostly runs across the grid: its box can hold 100 times the terrain that it meets)
+                var under = new UnderTriangle() { Box = abox, P = ap[0].xy, Q = ap[1].xy, R = ap[2].xy, Boxes = boxes, Hits = hits };
+                qt.Traverse(ref under);
                 hits.Sort();
+                PairsTested += hits.Count;
                 foreach (int hi in hits) {
                     int tb = bTris[hi];
                     int[] bv = bTriV[tb], be = bTriE[tb];
                     for (int j = 0; j < 3; ++j) bp[j] = terrain_vertex(bv[j]);
+                    // the 18 signs that decide the pair. All three corners of one on the outer side of an edge of the other: no common point
+                    // (the signs are those of B shifted a little, and shifted triangles that a line separates do not meet)
+                    if (sides(ap, bp, true, sa) == false || sides(bp, ap, false, sb) == false) continue;
                     bool any = false;
                     for (int i = 0; i < 3; ++i) {
-                        vInB[i] = OrientBBA(bp[0].xy, bp[1].xy, ap[i].xy) > 0 && OrientBBA(bp[1].xy, bp[2].xy, ap[i].xy) > 0
-                               && OrientBBA(bp[2].xy, bp[0].xy, ap[i].xy) > 0;
-                        wInA[i] = OrientAAB(ap[0].xy, ap[1].xy, bp[i].xy) > 0 && OrientAAB(ap[1].xy, ap[2].xy, bp[i].xy) > 0
-                               && OrientAAB(ap[2].xy, ap[0].xy, bp[i].xy) > 0;
+                        vInB[i] = sb[i] > 0 && sb[3 + i] > 0 && sb[6 + i] > 0;
+                        wInA[i] = sa[i] > 0 && sa[3 + i] > 0 && sa[6 + i] > 0;
                         any |= vInB[i] | wInA[i];
                     }
                     for (int i = 0; i < 3; ++i)
                         for (int j = 0; j < 3; ++j) {
-                            Vector2d a0 = ap[i].xy, a1 = ap[(i + 1) % 3].xy, b0 = bp[j].xy, b1 = bp[(j + 1) % 3].xy;
-                            cr[i, j] = OrientAAB(a0, a1, b0) != OrientAAB(a0, a1, b1) && OrientBBA(b0, b1, a0) != OrientBBA(b0, b1, a1);
+                            cr[i, j] = sa[3 * i + j] != sa[3 * i + (j + 1) % 3] && sb[3 * j + i] != sb[3 * j + (i + 1) % 3];
                             any |= cr[i, j];
                         }
                     if (any == false) continue;
 
                     var f = new Face() { TA = ta, TB = tb };
                     int fi = Faces.Count;
+                    if (StepTwin.Count > 0)
+                        foreach (int e in ae)
+                            if (StepTwin.ContainsKey(e)) {
+                                List<int> l;
+                                if (stepFaces.TryGetValue(e, out l) == false) stepFaces[e] = l = new List<int>();
+                                l.Add(fi);
+                            }
                     Faces.Add(f); uf.Add(fi);
                     if (joined != null) joined.Add(fi);
                     FaceOf[fkey(ta, tb)] = fi;
@@ -316,7 +431,7 @@ namespace gs
                             if (cr[i, j] == false) continue;
                             long x = vkeyX(ae[i], be[j]);
                             // entering tb if ap[i] is outside edge j
-                            bool entry = OrientBBA(bp[j].xy, bp[(j + 1) % 3].xy, ap[i].xy) < 0;
+                            bool entry = sb[3 * j + i] < 0;
                             if (entry) P = x; else Q = x;
                         }
                         if (P == -1 || Q == -1) continue;
@@ -331,7 +446,7 @@ namespace gs
                         for (int i = 0; i < 3; ++i) {
                             if (cr[i, j] == false) continue;
                             long x = vkeyX(ae[i], be[j]);
-                            bool entry = OrientAAB(ap[i].xy, ap[(i + 1) % 3].xy, bp[j].xy) < 0;
+                            bool entry = sa[3 * i + j] < 0;
                             if (entry) P = x; else Q = x;
                         }
                         if (P == -1 || Q == -1) continue;
@@ -401,6 +516,21 @@ namespace gs
                 }
             }
 
+            foreach (var st in StepTwin) {
+                if (st.Key > st.Value) continue;
+                List<int> l;
+                if (stepFaces.TryGetValue(st.Key, out l) == false) continue;
+                foreach (int fi in l) {
+                    Face g = StepNeighbour(st.Value, Faces[fi].TB);
+                    if (g == null) continue;
+                    if (negative_on(Faces[fi], st.Key) == false || negative_on(g, st.Value) == false) continue;
+                    int fg = FaceOf[fkey(g.TA, g.TB)];
+                    int r0 = find(fi), r1 = find(fg);
+                    if (r0 != r1) uf[Math.Max(r0, r1)] = Math.Min(r0, r1);
+                    if (joined != null) joined.Union(fi, fg);
+                }
+            }
+
             // the region: the components with a seed
             var seeded = new HashSet<int>();
             for (int i = 0; i < Faces.Count; ++i)
@@ -443,35 +573,132 @@ namespace gs
         public List<Vector3d> LeftNearToe(double distance)
         {
             var found = new List<Vector3d>();
-            // per part outside the region: its faces, and its vertex furthest beyond the slope
-            var parts = new Dictionary<int, List<Face>>();
-            var order = new List<int>();
-            var worst = new Dictionary<int, (double excess, Vector3d at)>();
+            foreach (Outside part in outside(distance))
+                if (part.NearToe) found.Add(part.Furthest);
+            return found;
+        }
+
+        /// <summary>
+        /// the connected parts of the terrain with D &lt; 0 that are not part of the region, although the terrain between them and the region
+        /// is at most distance short of the slope: a slope surface moved by distance would join them. Only parts that are more than
+        /// distance beyond the slope somewhere, without those that LeftNearToe names
+        /// </summary>
+        public List<TerrainPocket> LeftBehindStrip(double distance)
+        {
+            var found = new List<TerrainPocket>();
+            List<Outside> parts = outside(distance);
+            parts.RemoveAll(p => p.NearToe);
+            if (parts.Count == 0) return found;
+
+            // the least height that a way from the region to the part has to climb. D is linear on the faces, so the ways along their edges
+            // are enough: the edges in the order of their height, until the part and the region are joined
+            var idOf = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            var height = new List<double>();                // max(0, D) of a vertex
+            var ways = new List<(double height, int p, int q)>();
+            Func<long, int> id = (k) => {
+                int i;
+                if (idOf.TryGetValue(k, out i)) return i;
+                double zs, zt;
+                Heights(k, out zs, out zt);
+                idOf[k] = i = height.Count;
+                height.Add(Sign[k] < 0 ? 0 : MathUtil.MaxExact(0, dir * (zs - zt)));
+                return i;
+            };
+            foreach (var kv in EdgeFaces)
+                foreach (OEdge oe in Faces[kv.Value.a].Edges) {
+                    if (oe.Key != kv.Key) continue;
+                    int p = id(oe.P), q = id(oe.Q);
+                    double h = MathUtil.MaxExact(height[p], height[q]);
+                    if (h <= distance) ways.Add((h, p, q));
+                }
+            var parent = new int[height.Count];
+            var joined = new bool[height.Count];            // of a root: the region is in it
+            for (int i = 0; i < parent.Length; ++i) parent[i] = i;
+            Func<int, int> root = (i) => { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
+            foreach (Face f in Faces) {
+                if (f.Region == false) continue;
+                foreach (OEdge oe in f.Edges)
+                    foreach (long k in new[] { oe.P, oe.Q })
+                        if (Sign[k] < 0) joined[id(k)] = true;
+            }
+            // the parts that are not joined to the region yet, at their root: a part is looked at when its tree is joined, not at every height
+            var waiting = new List<int>[height.Count];
+            var strip = new double[parts.Count];
+            for (int i = 0; i < parts.Count; ++i) {
+                int k = id(parts[i].FurthestKey);
+                strip[i] = joined[k] ? 0 : -1;
+                if (joined[k] == false) (waiting[k] = waiting[k] ?? new List<int>()).Add(i);
+            }
+            ways.Sort((a, b) => a.height.CompareTo(b.height));
+            foreach (var way in ways) {
+                int p = root(way.p), q = root(way.q);
+                if (p == q) continue;
+                if (joined[p] != joined[q]) {
+                    int late = joined[p] ? q : p;
+                    if (waiting[late] != null)
+                        foreach (int i in waiting[late]) strip[i] = way.height;
+                    waiting[late] = null;
+                }
+                List<int> a = waiting[p], b = waiting[q];
+                if (a == null || (b != null && b.Count > a.Count)) { a = waiting[q]; b = waiting[p]; }
+                if (b != null) a.AddRange(b);
+                parent[q] = p;
+                joined[p] |= joined[q];
+                waiting[p] = a; waiting[q] = null;
+            }
+
+            Vector2d o = box_center();
+            for (int i = 0; i < parts.Count; ++i) {
+                if (strip[i] < 0) continue;
+                double volume = 0, area = 0;
+                foreach (Face f in parts[i].Faces) {
+                    double v, a, steep;
+                    if (integrate(f, o, out v, out a, out steep) == false) continue;
+                    volume += v; area += a;
+                }
+                found.Add(new TerrainPocket() { Fill = dir < 0, Point = parts[i].Furthest, Volume = volume, PlanArea = area, StripHeight = strip[i] });
+            }
+            return found;
+        }
+
+        // a connected part of the terrain beyond the slope that is not part of the region
+        sealed class Outside
+        {
+            public readonly List<Face> Faces = new List<Face>();
+            public double Excess;                           // of the vertex furthest beyond the slope
+            public long FurthestKey = -1;
+            public Vector3d Furthest;                       // the terrain there
+            public bool NearToe;                            // it comes within distance of a toe edge in XY
+        }
+
+        // the parts that are more than distance beyond the slope somewhere, in the order of their first faces
+        List<Outside> outside(double distance)
+        {
+            var parts = new Dictionary<int, Outside>();
+            var order = new List<Outside>();
             foreach (Face f in Faces) {
                 if (f.Negative == false || f.Region) continue;
-                List<Face> l;
-                if (parts.TryGetValue(f.Component, out l) == false) { l = new List<Face>(); parts[f.Component] = l; order.Add(f.Component); worst[f.Component] = (0, Vector3d.Zero); }
-                l.Add(f);
+                Outside part;
+                if (parts.TryGetValue(f.Component, out part) == false) { parts[f.Component] = part = new Outside(); order.Add(part); }
+                part.Faces.Add(f);
                 foreach (OEdge oe in f.Edges) {
                     if (Sign[oe.P] > 0) continue;
                     double zs, zt;
                     Heights(oe.P, out zs, out zt);
                     double excess = dir * (zt - zs);
-                    if (excess > worst[f.Component].excess) { Vector2d p = VertexXY(oe.P); worst[f.Component] = (excess, new Vector3d(p.x, p.y, zt)); }
+                    if (excess > part.Excess) { Vector2d p = VertexXY(oe.P); part.Excess = excess; part.FurthestKey = oe.P; part.Furthest = new Vector3d(p.x, p.y, zt); }
                 }
             }
-            if (order.Count == 0) return found;
+            order.RemoveAll(p => !(p.Excess > distance));
+            if (order.Count == 0) return order;
             var toe = new List<Segment2d>();
             foreach (int e in A.EdgeIndices()) {
                 if (BoundaryKind(e) != KindToe) continue;
                 Index2i ev = A.GetEdgeV(e);
                 toe.Add(new Segment2d(A.GetVertex(ev.a).xy, A.GetVertex(ev.b).xy));
             }
-            foreach (int c in order) {
-                if (!(worst[c].excess > distance)) continue;
-                if (parts[c].Any(f => near(f, toe, distance))) found.Add(worst[c].at);
-            }
-            return found;
+            foreach (Outside part in order) part.NearToe = part.Faces.Any(f => near(f, toe, distance));
+            return order;
         }
 
         // does the part of a face with D < 0 come within distance of a toe segment in XY? (its negative vertices, and its
@@ -533,6 +760,9 @@ namespace gs
 
         /// <summary> the terrain is not a height field under the slope surface (degenerate or overlapping triangles) </summary>
         public bool NotHeightField;
+
+        /// <summary> diagnostics: the pairs of a slope and a terrain triangle whose signs were computed (each of Faces is one of them) </summary>
+        internal long PairsTested;
 
         /// <summary> diagnostics: seconds per step (index of the terrain, overlay faces and region, catch lines) </summary>
         public readonly Dictionary<string, double> PhaseSeconds = new Dictionary<string, double>();
@@ -622,45 +852,62 @@ namespace gs
         public void Integrate(int pieces, out double[] volume, out double[] planArea, out double[] slopeArea)
         {
             volume = new double[pieces]; planArea = new double[pieces]; slopeArea = new double[pieces];
-            var box = AxisAlignedBox2d.Empty;
-            foreach (Vector3d v in A.Vertices()) box.Contain(v.xy);
-            Vector2d o = box.Center;
-            var ta = new Vector2d[3]; var tb = new Vector2d[3];
+            Vector2d o = box_center();
             foreach (Face f in Faces) {
                 if (f.Region == false) continue;
                 int piece = A.GetTriangleGroup(f.TA);
                 if (piece < 0 || piece >= pieces) continue;
-                Index3i av = A.GetTriangle(f.TA), bv = B.GetTriangle(f.TB);
-                Vector3d a0 = A.GetVertex(av.a), a1 = A.GetVertex(av.b), a2 = A.GetVertex(av.c);
-                Vector3d b0 = B.GetVertex(bv.a), b1 = B.GetVertex(bv.b), b2 = B.GetVertex(bv.c);
-                LinearZ s, t;
-                if (LinearZ.Of(a0, a1, a2, o, out s) == false || LinearZ.Of(b0, b1, b2, o, out t) == false) continue;
-                ta[0] = a0.xy - o; ta[1] = a1.xy - o; ta[2] = a2.xy - o;
-                tb[0] = b0.xy - o; tb[1] = b1.xy - o; tb[2] = b2.xy - o;
-                List<Vector2d> poly = clip_convex(ccw(ta), ccw(tb));
-                if (poly.Count < 3) continue;
-                // the region side: dir (T - S) > 0
-                var d = new List<double>(poly.Count);
-                foreach (Vector2d p in poly) d.Add(dir * (t.Z(p) - s.Z(p)));
-                var part = new List<Vector2d>(); var pd = new List<double>();
-                for (int i = 0; i < poly.Count; ++i) {
-                    int j = (i + 1) % poly.Count;
-                    if (d[i] >= 0) { part.Add(poly[i]); pd.Add(d[i]); }
-                    if ((d[i] > 0 && d[j] < 0) || (d[i] < 0 && d[j] > 0)) {
-                        double u = d[i] / (d[i] - d[j]);
-                        part.Add(poly[i] + u * (poly[j] - poly[i])); pd.Add(0);
-                    }
-                }
-                double ar = 0, integral = 0;
-                for (int i = 1; i + 1 < part.Count; ++i) {
-                    double tri = 0.5 * ((part[i].x - part[0].x) * (part[i + 1].y - part[0].y) - (part[i].y - part[0].y) * (part[i + 1].x - part[0].x));
-                    ar += tri;
-                    integral += tri * (pd[0] + pd[i] + pd[i + 1]) / 3;
-                }
+                double integral, ar, steep;
+                if (integrate(f, o, out integral, out ar, out steep) == false) continue;
                 volume[piece] += integral;
                 planArea[piece] += ar;
-                slopeArea[piece] += ar * Math.Sqrt(1 + s.Cx * s.Cx + s.Cy * s.Cy);
+                slopeArea[piece] += ar * steep;
             }
+        }
+
+        Vector2d box_center()
+        {
+            var box = AxisAlignedBox2d.Empty;
+            foreach (Vector3d v in A.Vertices()) box.Contain(v.xy);
+            return box.Center;
+        }
+
+        // the part of a face beyond the slope: its volume, its plan area and the slope's area per plan area. In coordinates from o
+        bool integrate(Face f, Vector2d o, out double volume, out double planArea, out double steep)
+        {
+            volume = planArea = steep = 0;
+            var ta = new Vector2d[3]; var tb = new Vector2d[3];
+            Index3i av = A.GetTriangle(f.TA), bv = B.GetTriangle(f.TB);
+            Vector3d a0 = A.GetVertex(av.a), a1 = A.GetVertex(av.b), a2 = A.GetVertex(av.c);
+            Vector3d b0 = B.GetVertex(bv.a), b1 = B.GetVertex(bv.b), b2 = B.GetVertex(bv.c);
+            LinearZ s, t;
+            if (LinearZ.Of(a0, a1, a2, o, out s) == false || LinearZ.Of(b0, b1, b2, o, out t) == false) return false;
+            ta[0] = a0.xy - o; ta[1] = a1.xy - o; ta[2] = a2.xy - o;
+            tb[0] = b0.xy - o; tb[1] = b1.xy - o; tb[2] = b2.xy - o;
+            List<Vector2d> poly = clip_convex(ccw(ta), ccw(tb));
+            if (poly.Count < 3) return false;
+            // the region side: dir (T - S) > 0
+            var d = new List<double>(poly.Count);
+            foreach (Vector2d p in poly) d.Add(dir * (t.Z(p) - s.Z(p)));
+            var part = new List<Vector2d>(); var pd = new List<double>();
+            for (int i = 0; i < poly.Count; ++i) {
+                int j = (i + 1) % poly.Count;
+                if (d[i] >= 0) { part.Add(poly[i]); pd.Add(d[i]); }
+                if ((d[i] > 0 && d[j] < 0) || (d[i] < 0 && d[j] > 0)) {
+                    double u = d[i] / (d[i] - d[j]);
+                    part.Add(poly[i] + u * (poly[j] - poly[i])); pd.Add(0);
+                }
+            }
+            double ar = 0, integral = 0;
+            for (int i = 1; i + 1 < part.Count; ++i) {
+                double tri = 0.5 * ((part[i].x - part[0].x) * (part[i + 1].y - part[0].y) - (part[i].y - part[0].y) * (part[i + 1].x - part[0].x));
+                ar += tri;
+                integral += tri * (pd[0] + pd[i] + pd[i + 1]) / 3;
+            }
+            volume = integral;
+            planArea = ar;
+            steep = Math.Sqrt(1 + s.Cx * s.Cx + s.Cy * s.Cy);
+            return true;
         }
 
         /// <summary>
@@ -682,22 +929,12 @@ namespace gs
         {
             face_gradient(face, out gradient, out tangential);
             if (tangential) return;
-            if (facesAtVertex == null) {
-                facesAtVertex = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
-                for (int fi = 0; fi < Faces.Count; ++fi)
-                    foreach (var oe in Faces[fi].Edges)
-                        foreach (long k in new[] { oe.P, oe.Q }) {
-                            List<int> l;
-                            if (facesAtVertex.TryGetValue(k, out l) == false) { l = new List<int>(); facesAtVertex[k] = l; }
-                            if (l.Contains(fi) == false) l.Add(fi);
-                        }
-            }
+            VertexFaces at = FacesAtVertices;
             // (a neighbour across an edge or at a corner: the catch line may touch the contact at a corner only)
             foreach (var oe in Faces[face].Edges)
                 foreach (long k in new[] { oe.P, oe.Q }) {
-                    List<int> l;
-                    if (facesAtVertex.TryGetValue(k, out l) == false) continue;
-                    foreach (int g in l) {
+                    for (int i = at.First[k]; i >= 0; i = at.Next[i]) {
+                        int g = at.Face[i];
                         if (g == face) continue;
                         double gg; bool cp;
                         face_gradient(g, out gg, out cp);
@@ -706,7 +943,34 @@ namespace gs
                 }
         }
 
-        Dictionary<long, List<int>> facesAtVertex;
+        /// <summary> the faces at each overlay vertex: entries First[key], Next[..], ... until -1, with their face (a face can come twice) </summary>
+        internal sealed class VertexFaces
+        {
+            public Dictionary<long, int> First;
+            public int[] Next, Face;
+        }
+        VertexFaces facesAtVertex;
+
+        /// <summary> made on the first use after Compute </summary>
+        internal VertexFaces FacesAtVertices {
+            get {
+                if (facesAtVertex != null) return facesAtVertex;
+                int edges = 0;
+                foreach (Face f in Faces) edges += f.Edges.Count;
+                var at = new VertexFaces() { First = new Dictionary<long, int>(Sign.Count, EdgeKeyComparer.Instance), Next = new int[2 * edges], Face = new int[2 * edges] };
+                int n = 0;
+                for (int fi = 0; fi < Faces.Count; ++fi)
+                    foreach (OEdge oe in Faces[fi].Edges)
+                        for (int end = 0; end < 2; ++end) {
+                            long k = end == 0 ? oe.P : oe.Q;
+                            int before;
+                            at.Next[n] = at.First.TryGetValue(k, out before) ? before : -1;
+                            at.Face[n] = fi;
+                            at.First[k] = n++;
+                        }
+                return facesAtVertex = at;
+            }
+        }
 
         void face_gradient(int face, out double gradient, out bool coplanar)
         {
@@ -809,9 +1073,26 @@ namespace gs
             if (ExactPredicates.Orient2d(b0, b1, a0) == 0) { at = a0; ta = 0; tb = clamp01((a0 - b0).Dot(db) / db.LengthSquared); return; }
             if (ExactPredicates.Orient2d(b0, b1, a1) == 0) { at = a1; ta = 1; tb = clamp01((a1 - b0).Dot(db) / db.LengthSquared); return; }
             double den = da.x * db.y - da.y * db.x;
+            // (#4110: two edges on one line up to rounding, eg a toe along a terrain edge in a turned frame, cross anywhere: rounded,
+            // ta and tb were two places metres apart, each with the height of its own edge. Then their exact values, rounded once)
+            if (!(Math.Abs(den) > NearParallel * (Math.Abs(da.x * db.y) + Math.Abs(da.y * db.x)))) {
+                exact_crossing(a0, a1, b0, b1, out ta, out tb);
+                return;
+            }
             ta = (d0.x * db.y - d0.y * db.x) / den;
             tb = (d0.x * da.y - d0.y * da.x) / den;
             ta = clamp01(ta); tb = clamp01(tb);
+        }
+
+        const double NearParallel = 1.0 / (1 << 20);
+
+        static void exact_crossing(Vector2d a0, Vector2d a1, Vector2d b0, Vector2d b1, out double ta, out double tb)
+        {
+            ExactDyadic ax = ExactDyadic.Of(a0.x), ay = ExactDyadic.Of(a0.y), bx = ExactDyadic.Of(b0.x), by = ExactDyadic.Of(b0.y);
+            ExactDyadic dax = ExactDyadic.Of(a1.x) - ax, day = ExactDyadic.Of(a1.y) - ay, dbx = ExactDyadic.Of(b1.x) - bx, dby = ExactDyadic.Of(b1.y) - by;
+            ExactDyadic dx = bx - ax, dy = by - ay, den = dax * dby - day * dbx;
+            ta = clamp01(ExactDyadic.Quotient(dx * dby - dy * dbx, den));
+            tb = clamp01(ExactDyadic.Quotient(dx * day - dy * dax, den));
         }
 
         static double clamp01(double t) { return (t >= 0) ? (t <= 1 ? t : 1) : 0; }

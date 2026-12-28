@@ -126,8 +126,14 @@ namespace g3
             }
 
             if (sign0 == 0 && sign1 == 0 && sign2 == 0)
-                return MathUtil.InTriangleBounds(ref test, mVertices[v0], mVertices[v1], mVertices[v2]) ? 0 : +1;
+                return InTriangleBounds(test, v0, v1, v2) ? 0 : +1;
             return ((sign0 != 0 && sign1 != 0 && sign2 != 0) ? -1 : 0);
+        }
+
+        // for a triangle without area and a point on its line: is the point between the corners?
+        private protected virtual bool InTriangleBounds(Vector2d test, int v0, int v1, int v2)
+        {
+            return MathUtil.InTriangleBounds(ref test, mVertices[v0], mVertices[v1], mVertices[v2]);
         }
 
 

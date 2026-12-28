@@ -133,23 +133,20 @@ namespace g3
         }
         public override bool Equals(object obj)
         {
-            return this == (Colorf)obj;
+            return obj is Colorf c && this == c;
         }
         public override int GetHashCode()
         {
             return (r+g+b+a).GetHashCode();
         }
+        /// <summary> by r, then g, b, a; a channel that is NaN sorts before every number and equals NaN, as for float </summary>
         public int CompareTo(Colorf other)
         {
-            if (r != other.r)
-                return r < other.r ? -1 : 1;
-            else if (g != other.g)
-                return g < other.g ? -1 : 1;
-            else if (b != other.b)
-                return b < other.b ? -1 : 1;
-            else if (a != other.a)
-                return a < other.a ? -1 : 1;
-            return 0;
+            int order = r.CompareTo(other.r);
+            if (order == 0) order = g.CompareTo(other.g);
+            if (order == 0) order = b.CompareTo(other.b);
+            if (order == 0) order = a.CompareTo(other.a);
+            return Math.Sign(order);
         }
         public bool Equals(Colorf other)
         {

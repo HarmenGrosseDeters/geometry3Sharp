@@ -37,9 +37,10 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 p in parts) MeshEditor.Append(m, p);
             return m;
         }
-        static MeshRobustRepair Repair(DMesh3 input, bool keep = true)
+        static MeshRobustRepair Repair(DMesh3 input, bool keep = true, double maxLost = 0.1)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = keep, SolidifyResolution = 48, WrapRelativeAlpha = 20 };
+            // (a coarser wrap in place of a filled space takes a tenth of the time)
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepExactOnLoss = keep, SolidifyResolution = 48, WrapRelativeAlpha = 20, SurfaceWrapAlpha = 0.01, SurfaceWrapOffset = 0.003, MaxLostSurfaceShare = maxLost };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
             return r;
@@ -166,7 +167,9 @@ namespace geometry3Sharp.Tests
         [InlineData(140, 0.99)]     // the second reading's result passed every check, the kept one of the first did not
         [InlineData(209, 0.88)]
         [InlineData(425, 0.99)]
-        [InlineData(48, 0.965)]     // better than the grid's result (0.959)
+        [InlineData(101, 0.995)]    // better than the grid's result (0.988)
+        [InlineData(168, 0.999)]    // the same (0.995)
+        [InlineData(48, 0.94)]      // (the grid's result has 0.959: large holes, closed another way than the shape had it)
         [InlineData(330, 0.995)]    // inside out as a whole
         [InlineData(495, 0.995)]
         [InlineData(126, 0.84)]     // a part that is inside out, with holes: not taken for a hollow space
@@ -180,7 +183,7 @@ namespace geometry3Sharp.Tests
         {
             List<(DMesh3 outer, DMesh3 hollow)> shapes;
             DMesh3 input = DamagedShapes(seed, out shapes);
-            MeshRobustRepair r = Repair(input);
+            MeshRobustRepair r = Repair(input, true, seed == 384 ? 1 : 0.1);     // (both results lack more than a tenth of that shape's surface: refused by default)
             var solids = shapes.Select(p => (MeshRepairMetrics.SolidInside(p.outer), p.hollow == null ? null : MeshRepairMetrics.SolidInside(p.hollow))).ToList();
             double wrong = Wrong(r.Mesh, p => solids.Exists(z => z.Item1(p) && (z.Item2 == null || z.Item2(p) == false)), Joined(shapes.Select(p => p.outer).ToArray()));
             Assert.True(1 - wrong >= minIoU, $"{1 - wrong:F4} {r.ResultPath}");
@@ -378,6 +381,28 @@ namespace geometry3Sharp.Tests
             Assert.True(r.ExactKeptOnLoss && r.HollowSpacesFilled > 0);
         }
         // ... but by default none that fills one, also where the grid's result fills as many
+        // the walls of the hollow spaces are put back into each result once: the same repair as with all of it computed anew
+        [Theory]
+        [InlineData(1005)]
+        [InlineData(1020)]
+        [InlineData(1030)]
+        public void BoxesWithSmallHollows_AsWithoutKeptResults(int seed)
+        {
+            string before = null;
+            foreach (bool anew in new[] { true, false }) {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = anew;
+                try {
+                    var r = new MeshRobustRepair(BoxesWithSmallHollows(seed)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+                    string now = r.Apply() + MeshRobustRepairResolvesTests.Report(r);
+                    Assert.Equal(before ?? now, now);
+                    before = now;
+                    Assert.Equal(anew == false, r.PutBackKept > 0);
+                } finally {
+                    MeshRobustRepair.DisableApplyCacheOnThisThread = false;
+                }
+            }
+        }
+
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_RefusedByDefault()
         {

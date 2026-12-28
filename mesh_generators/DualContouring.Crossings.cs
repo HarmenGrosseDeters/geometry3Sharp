@@ -165,7 +165,7 @@ namespace g3
             var set = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in CandidateCells) {
                 // node_of reads a key back only inside the range of the keys (MeshOffset's sparse grid can be larger):
-                // there the search runs, as before this shortcut. (Past the range its keys are not distinct on x and y)
+                // there the search runs, as before this shortcut
                 if (Math.Min(c.x, Math.Min(c.y, c.z)) <= -KeyBias || Math.Max(c.x, Math.Max(c.y, c.z)) >= KeyBias - 1)
                     return false;
                 if (set.Add(node_key(c)))

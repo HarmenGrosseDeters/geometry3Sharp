@@ -107,10 +107,13 @@ namespace g3
                 edges[i] = MapEdgeToSubmesh(edges[i]);
         }
 
+        /// <summary> the edge of BaseMesh between the vertices of a submesh edge; InvalidID if there is none, eg if a vertex was added to the submesh </summary>
         public int MapEdgeToBaseMesh(int sub_eid)
         {
             Index2i sub_ev = SubMesh.GetEdgeV(sub_eid);
             Index2i base_ev = MapVerticesToBaseMesh(sub_ev);
+            if (base_ev.a == DMesh3.InvalidID || base_ev.b == DMesh3.InvalidID)
+                return DMesh3.InvalidID;
             return BaseMesh.FindEdge(base_ev.a, base_ev.b);
         }
 
@@ -202,6 +205,7 @@ namespace g3
             int est_verts = tri_count_est / 2;
 
             SubMesh = new DMesh3( BaseMesh.Components & WantComponents );
+            SubMesh.NormalsLeftOut = BaseMesh.NormalsLeftOut && (WantComponents & MeshComponents.VertexNormals) != 0;
 
             BaseSubmeshV = new IndexFlagSet(BaseMesh.MaxVertexID, est_verts);
             BaseToSubV = new IndexMap(BaseMesh.MaxVertexID, est_verts);
