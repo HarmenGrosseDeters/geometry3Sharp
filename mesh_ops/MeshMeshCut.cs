@@ -20,7 +20,7 @@ namespace g3
     /// reflex region (a reflex edge) 0.75, and in a convex crease or corner a fraction below one half; only values above 0.9 are removed.
     ///
     /// Intersection points within VertexSnapTol are merged with existing vertices. Not robust: segments that
-    /// cannot be inserted are counted in FailedSegmentInsertions (the cut then has gaps), and only
+    /// cannot be inserted are counted in FailedSegmentInsertions (the cut then has gaps), a cut that opened Target sets CutHasCracks, and only
     /// intersection segments are used, so coplanar overlaps (intersection polygons) are not handled. Used by <see cref="MeshBoolean"/>; for robust booleans use <see cref="ExactMeshBoolean"/>.
     /// VertexSnapTol is an absolute 1e-5: scale it to the model (millimetre models and UTM coordinates fail with the
     /// default, docs/ROBUSTNESS_SWEEP.md R6).
@@ -94,6 +94,11 @@ namespace g3
         public bool CutHasCracks { get; private set; }
 
 
+        /// <summary>
+        /// Cuts the intersection curves with CutMesh into Target, in place. It can fail without an exception: check
+        /// <see cref="Status"/>, <see cref="FailedSegmentInsertions"/> (segments missing from the cut) and
+        /// <see cref="CutHasCracks"/> (the cut opened Target).
+        /// </summary>
         public void Compute()
         {
             FailedSegmentInsertions = 0;
