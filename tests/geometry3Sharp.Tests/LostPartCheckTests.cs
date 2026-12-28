@@ -114,6 +114,57 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a disk in the plane z = 3 that goes round its centre that often: a point on it has half that winding number
+        static DMesh3 Disk(int rounds)
+        {
+            var m = new DMesh3();
+            int n = 8 * rounds, c = m.AppendVertex(new Vector3d(0, 0, 3));
+            for (int i = 0; i < n; ++i)
+                m.AppendVertex(new Vector3d(Math.Cos(0.25 * Math.PI * i), Math.Sin(0.25 * Math.PI * i), 3));
+            for (int i = 0; i < n; ++i)
+                m.AppendTriangle(c, 1 + i, 1 + (i + 1) % n);
+            return m;
+        }
+
+        // (#4433) a sheet has nothing to lose, whether it lies in a coordinate plane or not, and beside or in a body. A plate, however thin, is a part, and so is a sheet that covers itself
+        [Fact]
+        public void ASheet_HasNothingToLose_InEveryFrame()
+        {
+            DMesh3 body = Box(Vector3d.Zero, 1), plate = Box(new Vector3d(0, 0, 3), new Vector3d(1, 1, 0.02)), half = Box(new Vector3d(0, 0, 3), 2);
+            half.RemoveTriangle(0);
+            foreach (Similarity s in Similarity.All()) {
+                Func<DMesh3[], MeshRepairMetrics.SolidReference> solid = m => MeshRepairMetrics.SolidReference.Unoriented(Invariance.Transformed(Together(m), s));
+                foreach (bool turned in new[] { false, true }) {
+                    DMesh3 sheet = Disk(1), twice = Disk(2);
+                    if (turned) {
+                        sheet.ReverseOrientation();
+                        twice.ReverseOrientation();
+                    }
+                    Assert.False(MeshRepairMetrics.LosesAPartOrCavity(solid(new[] { body, sheet }), solid(new[] { body })), "beside " + s + " " + turned);
+                    Assert.False(MeshRepairMetrics.LosesAPartOrCavity(solid(new[] { body, half, sheet }), solid(new[] { body, half })), "in an open one " + s + " " + turned);
+                    Assert.True(EveryPartAsked(solid(new[] { body, twice }), solid(new[] { body })) == MeshRepairMetrics.LosesAPartOrCavity(solid(new[] { body, twice }), solid(new[] { body })), "twice " + s + " " + turned);
+                }
+                Assert.True(MeshRepairMetrics.LosesAPartOrCavity(solid(new[] { body, plate }), solid(new[] { body })), "plate " + s);
+            }
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(MeshRepairMetrics.SolidReference.Unoriented(Together(new[] { body, Disk(2) })), MeshRepairMetrics.SolidReference.Unoriented(body)));
+        }
+
+        // (the whole file is not asked at the points of a sheet: hundreds of them took half of the time of a repair)
+        [Theory]
+        [InlineData(1, false)]
+        [InlineData(2, true)]
+        public void TheWhole_IsAskedOnlyWhereASheetCoversItself(int rounds, bool asked)
+        {
+            DMesh3 sheet = Disk(rounds);
+            var reading = MeshRepairMetrics.SolidReference.Unoriented(sheet);
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(reading, reading));
+            sheet.SetVertex(0, sheet.GetVertex(0));     // (from here on each question to its tree throws)
+            if (asked)
+                Assert.ThrowsAny<Exception>(() => MeshRepairMetrics.LosesAPartOrCavity(reading, reading));
+            else
+                Assert.False(MeshRepairMetrics.LosesAPartOrCavity(reading, reading));
+        }
+
         // the result keeps a share of the points by their order: the answer turns at half of them, wherever the check stops
         [Fact]
         public void AboutHalfCovered()
