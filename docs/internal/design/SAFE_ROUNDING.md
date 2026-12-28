@@ -1574,10 +1574,35 @@ directions do not cancel).
   was given, can cross a sheet in the exact result too: `IsClean` ignores an edge with a triangle of an open part, and every edge of such an imprint.
 
 **Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 18 are solved, with one move each in most cases
-(one of them only by a move along a normal). The last one stays as it was: only a move of the whole contact edge, three vertices at once, would solve it,
-and an edit moves at most two. It is not clean; `SolidBooleanPipeline` answers it correctly with its Grid step.
+(one of them only by a move along a normal). The last one stays: only a move of the whole contact edge, three vertices at once, would solve it.
 The other results are the same bit for bit. Ten Thingi10K models against copies of themselves that touch them (turned, mirrored, shifted): none of
 1,104 results with contact edges has a crossed one (#3379).
+
+**What one position cannot put right** (2026-12-28). About one step in 45,000 of the generated chains stays crossed after the stage. Two causes:
+
+1. *Several points have to move at once.* Two to four crossed edges share a corner, and every move that puts one right turns another. In 16 of the 17 cases looked at
+   first, two to five points must move, each its own way; a common vector for all of them does not exist. The moves needed are small, mostly below 1/20 of the bound.
+2. *An edit of the repair made the crossing.* A contraction beside a point where four corners meet can lay both triangles of one direction on one side of the
+   edge and both of the other direction opposite. No small move sorts them again. `improves` does not see it, for the same reason as the pair test. Another edit order only
+   avoids it by chance: in one case all four orders make it, although the exact result with rounded coordinates has no crossed edge before the edits.
+
+*The cure* runs only where crossed edges are left, so every other result is the same bit for bit:
+
+- *Several points at once* (`CureCrossedContacts`): the joint sample of 9.8 on the whole exact points around the edges, 512 proposals per edge, small moves first: from the last
+  place of the coordinates up to the bound. It keeps the points at open edges. It runs beside degenerate triangles too, which a move can open again.
+- *A repair that makes no such crossing* (`RefuseCrossingEdits`, `ExactMeshBoolean.crossed_orders`): where the first step fails, or leaves a degenerate triangle, the exact
+  result is repaired again, and an edit that would leave more crossed edges than before among the edges of its triangles is refused. The four edit orders are tried side by
+  side, then once the ordinary repair with the point walk of 9.8 after the sample. The first clean result in this order is taken; if none is clean, the first result stays, with its count.
+  The first repair does not refuse such edits: they can be a step to a clean result, and the test would cost time in every Boolean.
+- Each repair has its own limit of 2 million pair tests for the search. The copy of the exact result that this needs is made only where the result has two vertices at one point.
+- `RoundingConflictSearch = false` switches it off. The operations that answer a refused Boolean with a step of their own do so, and keep their results;
+  `SolidBooleanPipeline` runs once more with it after all its steps (`CrossedContacts`).
+
+**Measured** on data not used for the development: 330,000 generated chains (2.1 million results) had 54 results left crossed; 51 are right now, judged by the order around the edges, the
+clean check and an exact union with itself. 29 needed the first step only, 21 a repair that refuses crossing edits, 1 the walk. The three left are reported as not clean, and
+`SolidBooleanPipeline` answers them. 150,000 results of the generated families of solids had 11 more, 10 are right now. A cured call takes up to 1.1 s, one that fails up to 3 s.
+All other results are the same bit for bit. 397 Thingi10K models against copies placed to touch them (38,112 results, 3,511 with contact edges): none left crossed before or after,
+all the same bit for bit, no added time (#3379).
 
 ### 9.4 Edits that jump over a separate part (#3463, 2026-12-23)
 
