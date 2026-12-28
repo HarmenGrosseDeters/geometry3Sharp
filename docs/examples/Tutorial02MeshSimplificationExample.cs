@@ -357,7 +357,7 @@ namespace g3.Examples
 
             DMesh3 unsafeMesh = new DMesh3(input);
             new Reducer(unsafeMesh) {
-                PreventSelfIntersections = false,
+                PreventSelfIntersections = false, CheckSelfIntersections = false,
                 PreventFoldOver = false
             }.ReduceToTriangleCount(36);
 
