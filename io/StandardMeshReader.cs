@@ -496,8 +496,9 @@ namespace g3
         /// Everything in the file as one mesh, with default options. A file with one mesh gives the same mesh as
         /// <see cref="ReadMesh(string)"/>. Several meshes are appended in file order without welding; the triangle groups are
         /// renumbered from 0 so that no two parts share one (a part without groups becomes one group, a triangle without a group
-        /// stays without). Vertex normals, colors and UVs are kept where any part has them (the vertices of the other parts get
-        /// the normal (0,1,0), white and UV (0,0)); materials and metadata of the parts are not kept.
+        /// stays without). Vertex normals, colors and UVs are kept where any part has them: the vertices of a part without normals
+        /// get normals computed from its triangles (zero for a vertex without one), those of a part without colors or UVs get
+        /// white or UV (0,0); materials and metadata of the parts are not kept.
         /// Returns null if the read failed or the file holds no mesh.
         /// </summary>
         static public DMesh3 ReadMergedMesh(string sFilename)
@@ -525,7 +526,13 @@ namespace g3
             }
             DMesh3 merged = new DMesh3(normals, colors, uvs, true);
             int nextGroup = 0;
-            foreach (DMesh3 part in parts) {
+            for (int pi = 0; pi < parts.Count; ++pi) {
+                DMesh3 part = parts[pi];
+                // else its vertices would get the (0,1,0) of a new vertex as their normal (#4438)
+                if (normals && !part.HasVertexNormals) {
+                    part = new DMesh3(part);
+                    MeshNormals.QuickCompute(part);
+                }
                 var groups = new Dictionary<int, int>();
                 int[] map = new int[part.MaxVertexID];
                 foreach (int vid in part.VertexIndices())
