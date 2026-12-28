@@ -27,7 +27,8 @@ The difference is rounded in both sums, so it adds `1e-15 (|w'| + |less| + 1)` t
 
 `FastWindingWithin(p)` gives the same sum with its distance from the winding number itself, not from `FastWindingNumber`: `e` plus the bound of `FastWindingNumberWithBound`
 (`(|Σ t₃| + Σ b₄)(1 + 1e-6)` over the boxes taken as a whole, and 1e-12 for the rounding). It takes the same boxes, so that bound holds for it as it does for `FastWindingNumber`, and `e` covers what lies between the two sums. It has no bound
-where that one has none (`FWNBeta` below 2, padded boxes). `SolidBooleanPipeline.ResultCheck.WindingNumber` asks it for the questions that only need a side, and the full sum where the bound leaves a doubt.
+where that one has none (`FWNBeta` below 2, padded boxes). Each `b₄` also covers that rounding moves the centroids of a box's triangles, by up to about 7e-16 of their distance `M` from the origin: `1.8e-15 M A / (4π r³)` for
+their area `A` and the least distance `r`. This matters only for boxes smaller than about `1e-11 M`. `SolidBooleanPipeline.ResultCheck.WindingNumber` asks it for the questions that only need a side, and the full sum where the bound leaves a doubt.
 At a point near the surface of a file of 46,000 loose triangles it takes 0.17 ms on one core, `FastWindingNumberWithBound` 0.5 ms and the full sum 3 ms.
 
 ## 2. The same terms

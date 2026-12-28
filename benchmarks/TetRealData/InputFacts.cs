@@ -33,7 +33,7 @@ namespace TetRealData
             }
             Console.WriteLine($"{id} | facts | closed | {kind} | {mesh.TriangleCount} triangles, joined at {used}, shells {cc.Count}, {(crosses ? "crosses itself" : "no crossing")}, volume {volume:E2}, thickness {thick:E2}");
         }
-        // (StandardMeshReader.ReadMesh gives the first part of a file only, and a web model has one per material)
+        // (all parts of the file: a web model has one per material)
         static DMesh3 Whole(string file)
         {
             var b = new DMesh3Builder(); var reader = new StandardMeshReader { MeshBuilder = b }; if (reader.Read(file, ReadOptions.Defaults).code != IOCode.Ok || b.Meshes.Count == 0) return null;

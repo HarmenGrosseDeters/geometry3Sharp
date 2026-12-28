@@ -456,6 +456,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(asc.Grid.Z, gt.Grid.Z);
         }
 
+        [Theory]
+        [InlineData(2, true)]      // geographic
+        [InlineData(1, false)]     // projected
+        [InlineData(3, false)]     // geocentric
+        [InlineData(0, false)]     // no model type key
+        public void GeoTiff_ReportsGeographicPositions(int modelType, bool geographic)
+        {
+            ushort[] geoKeys = modelType == 0 ? new ushort[] { 1, 1, 0, 1, 1025, 0, 1, 1 }
+                : new ushort[] { 1, 1, 0, 2, 1024, 0, 1, (ushort)modelType, 1025, 0, 1, 1 };
+            byte[] tiff = BuildGeoTiff(true, 2, 2, new double[] { 3, 4, 1, 2 },
+                pixelScale: new double[] { 0.001, 0.001, 0 }, tiepoint: new double[] { 0, 0, 0, 7.5, 51.2, 0 }, geoKeys: geoKeys);
+
+            HeightGridReadResult res = HeightGridReader.ReadGeoTiff(tiff);
+
+            Assert.True(res.Ok, res.Message);
+            Assert.Equal(geographic, res.GeographicPositions);
+            Assert.Equal(geographic, res.Message.Contains("geographic"));
+            if (!geographic)
+                Assert.Equal("", res.Message);
+            // reported only: the grid is what the file says
+            Assert.Equal(0.001, res.Grid.CellSize);
+            Assert.Equal(7.5 + 0.0005, res.Grid.X0, 12);
+            Assert.Equal(new double[] { 1, 2, 3, 4 }, res.Grid.Z);
+        }
+
         [Fact]
         public void GeoTiff_ModelTransformationAndTiepointOffset()
         {
