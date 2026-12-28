@@ -85,6 +85,30 @@ namespace geometry3Sharp.Tests
             AssertSameBits(old, m);
         }
 
+        // settings that leave out a step which the trial or the fine fill needs. (Without the fallback nothing would follow where the trial declines a fill)
+        [Theory]
+        [InlineData("fallback")]
+        [InlineData("remesh before")]
+        [InlineData("remesh after")]
+        [InlineData("smooth")]
+        [InlineData("no passes")]
+        public void WithoutAStepItNeeds_ItIsMadeAsBefore(string without)
+        {
+            DMesh3 m = Sphere(12, 4), old = Sphere(12, 4);
+            SmoothedHoleFill f = Fill(m, 0.06), fo = Fill(old, 0.06, double.PositiveInfinity);
+            foreach (SmoothedHoleFill x in new[] { f, fo }) {
+                if (without == "fallback") x.FallBackToConstrained = false;
+                if (without == "remesh before") x.RemeshBeforeSmooth = false;
+                if (without == "remesh after") x.RemeshAfterSmooth = false;
+                if (without == "smooth") x.EnableLaplacianSmooth = false;
+                if (without == "no passes") x.InitialRemeshPasses = 0;
+            }
+            Assert.True(fo.Apply() && f.Apply());
+            Assert.Equal(0, f.SurroundingsTrialSize);
+            Assert.True(m.IsClosed());
+            AssertSameBits(old, m);
+        }
+
         // the last way of the default setting, where no fill inside the hole is sound
         [Fact]
         public void WhereTheFillInsideTheHoleIsDeclined_TheDefaultSettingIsAsBefore()

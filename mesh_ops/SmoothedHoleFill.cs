@@ -1963,7 +1963,9 @@ namespace gs
         bool fine_beside_large(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (isTrial) return trialBesideLarge;
-            if (!(RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && ends_early) || !(triangles_needed(tris, targetEdgeLength) > LargeAroundTriangles)) return false;
+            // (without the fallback a fill that the trial declines would leave the hole open, and a few of those are sound)
+            if (!(FallBackToConstrained && RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && InitialRemeshPasses > 0 && ends_early)) return false;
+            if (!(triangles_needed(tris, targetEdgeLength) > LargeAroundTriangles)) return false;
             foreach (int tid in tris) {
                 Index3i t = Mesh.GetTriangle(tid);
                 for (int j = 0; j < 3; ++j)
