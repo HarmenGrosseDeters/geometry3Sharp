@@ -166,68 +166,184 @@ namespace g3
         }
 
         // the collapse of v onto its neighbour other, at p, would push a triangle of v through one that shares a vertex with it: at detail much smaller than the
-        // edge length asked for, a collapse that turns every triangle little can still fold one over its neighbours. (PreventSelfIntersections looks at the whole mesh)
+        // edge length asked for, a collapse that turns every triangle little can still fold one over its neighbours. (PreventSelfIntersections looks at the whole mesh.)
+        // It only happens where the surface already folds back near the edge (on five web models all of 20 refused collapses had two triangles more than 160
+        // degrees apart at a vertex they touch, and 99 % of the collapses have none), so the neighbours are read there only
         bool collapse_folds_over_neighbours(int v, int other, ref Vector3d p)
         {
+            bool folded = folds_back(other);
+            if (folded == false) {
+                foreach (int nbr in mesh.VtxVerticesFast(v)) {
+                    if (folds_back(nbr)) {
+                        folded = true;
+                        break;
+                    }
+                }
+            }
+            if (folded == false)
+                return false;
+            movedCorners.Clear();
             foreach (int tid in mesh.VtxTrianglesFast(v)) {
                 Index3i t = mesh.GetTriangle(tid);
                 if (t.a == other || t.b == other || t.c == other)
                     continue;
                 int x = t.a == v ? t.b : t.b == v ? t.c : t.a, y = t.a == v ? t.c : t.b == v ? t.a : t.b;
-                Vector3d vX = mesh.GetVertex(x), vY = mesh.GetVertex(y), n = (vX - p).Cross(vY - p);
-                if (crosses_at_vertex(other, x, y, ref p, ref vX, ref vY, ref n, v, other, ref p)
-                        || crosses_at_vertex(x, y, other, ref vX, ref vY, ref p, ref n, v, other, ref p)
-                        || crosses_at_vertex(y, other, x, ref vY, ref p, ref vX, ref n, v, other, ref p))
+                Vector3d vX = mesh.GetVertex(x), vY = mesh.GetVertex(y);
+                // (against the moved triangles before it)
+                if (moved_corner_crossed(other, x, y, ref p, ref vX, ref vY))
                     return true;
+                add_moved_triangle(other, x, y, ref p, ref vX, ref vY);
             }
-            return false;
+            return moved_triangles_cross(v, -1, -1);
         }
 
         // the same for the flip of edge ab, of triangles t0 and t1, to cd
         bool flip_folds_over_neighbours(int a, int b, int c, int d, int t0, int t1)
         {
-            Vector3d vC = mesh.GetVertex(c), vD = mesh.GetVertex(d), none = Vector3d.Zero;
-            for (int k = 0; k < 2; ++k) {
-                int e = k == 0 ? a : b;
-                Vector3d vE = mesh.GetVertex(e), n = (vD - vC).Cross(vE - vC);
-                if (crosses_at_vertex(c, d, e, ref vC, ref vD, ref vE, ref n, -1, -1, ref none, t0, t1)
-                        || crosses_at_vertex(d, e, c, ref vD, ref vE, ref vC, ref n, -1, -1, ref none, t0, t1)
-                        || crosses_at_vertex(e, c, d, ref vE, ref vC, ref vD, ref n, -1, -1, ref none, t0, t1))
+            if ((folds_back(a) || folds_back(b) || folds_back(c) || folds_back(d)) == false)
+                return false;
+            movedCorners.Clear();
+            Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
+            add_moved_triangle(c, d, a, ref vC, ref vD, ref vA);
+            add_moved_triangle(c, d, b, ref vC, ref vD, ref vB);
+            return moved_triangles_cross(-1, t0, t1);
+        }
+
+        // a triangle as an operation would leave it crosses another one of its corners, without the triangles of vertex gone, t0 and t1 (the operation removes or
+        // moves them). Every triangle beside them is read once for each corner it shares
+        bool moved_triangles_cross(int gone, int t0, int t1)
+        {
+            for (int i = 0; i < movedCorners.Count; ++i) {
+                int s = movedCorners.Array[i].S;
+                bool seen = false;
+                for (int j = 0; j < i && seen == false; ++j)
+                    seen = movedCorners.Array[j].S == s;
+                if (seen)
+                    continue;
+                Vector3d vS = movedCorners.Array[i].VS;
+                foreach (int tid in mesh.VtxTrianglesFast(s)) {
+                    if (tid == t0 || tid == t1)
+                        continue;
+                    Index3i u = mesh.GetTriangle(tid);
+                    if (u.a == gone || u.b == gone || u.c == gone)
+                        continue;
+                    int x = u.a == s ? u.b : u.b == s ? u.c : u.a, y = u.a == s ? u.c : u.b == s ? u.a : u.b;
+                    Vector3d vX = mesh.GetVertex(x), vY = mesh.GetVertex(y);
+                    if (moved_corner_crossed(s, x, y, ref vS, ref vX, ref vY))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        // a triangle of vid is turned by more than about 72 degrees from another one. Kept for a sweep over the edges, and found again where a vertex got other
+        // triangles; the vertices around it have turned a little only
+        bool folds_back(int vid)
+        {
+            if (vid >= foldsBack.Length)
+                return all_face_one_way(mesh, vid) == false;
+            if (foldsBack[vid] == 0)
+                foldsBack[vid] = all_face_one_way(mesh, vid) ? (sbyte)1 : (sbyte)2;
+            return foldsBack[vid] == 2;
+        }
+
+        sbyte[] foldsBack = new sbyte[0];     // 0: not known
+
+        void forget_folds_back()
+        {
+            if (KeepNarrowGaps == false || PreventSelfIntersections)
+                return;
+            if (foldsBack.Length < mesh.MaxVertexID)
+                foldsBack = new sbyte[mesh.MaxVertexID];
+            else
+                Array.Clear(foldsBack, 0, foldsBack.Length);
+        }
+
+        void forget_folds_back(int vid)
+        {
+            if (vid < foldsBack.Length)
+                foldsBack[vid] = 0;
+        }
+
+        readonly MovedCornerList movedCorners = new MovedCornerList();
+
+        void add_moved_triangle(int a, int b, int c, ref Vector3d vA, ref Vector3d vB, ref Vector3d vC)
+        {
+            Vector3d n = (vB - vA).Cross(vC - vA);
+            movedCorners.Add(new MovedCorner(a, b, c, ref vA, ref vB, ref vC, ref n));
+            movedCorners.Add(new MovedCorner(b, c, a, ref vB, ref vC, ref vA, ref n));
+            movedCorners.Add(new MovedCorner(c, a, b, ref vC, ref vA, ref vB, ref n));
+        }
+
+        // triangle s, x, y crosses one of the moved triangles at their common corner s. (With a second common corner they meet along an edge)
+        bool moved_corner_crossed(int s, int x, int y, ref Vector3d vS, ref Vector3d vX, ref Vector3d vY)
+        {
+            double xx = vX.x - vS.x, xy = vX.y - vS.y, xz = vX.z - vS.z, yx = vY.x - vS.x, yy = vY.y - vS.y, yz = vY.z - vS.z;
+            double x2 = xx * xx + xy * xy + xz * xz, y2 = yx * yx + yy * yy + yz * yz;
+            for (int i = 0; i < movedCorners.Count; ++i) {
+                ref MovedCorner t = ref movedCorners.Array[i];
+                if (t.S != s || x == t.Q || x == t.R || y == t.Q || y == t.R)
+                    continue;
+                // the quick answers for almost all. Seen along the normal of t, the two corners at s lie on the two sides of the line along an edge of t ...
+                double qx = t.NQ.x * xx + t.NQ.y * xy + t.NQ.z * xz, qy = t.NQ.x * yx + t.NQ.y * yy + t.NQ.z * yz;
+                if (qx < 0 && qy < 0 && qx * qx > t.LeastQ * x2 && qy * qy > t.LeastQ * y2)
+                    continue;
+                double rx = t.NR.x * xx + t.NR.y * xy + t.NR.z * xz, ry = t.NR.x * yx + t.NR.y * yy + t.NR.z * yz;
+                if (rx > 0 && ry > 0 && rx * rx > t.LeastR * x2 && ry * ry > t.LeastR * y2)
+                    continue;
+                // ... or one triangle lies on one side of the other's plane, and touches it at s only
+                double hx = t.N.x * xx + t.N.y * xy + t.N.z * xz, hy = t.N.x * yx + t.N.y * yy + t.N.z * yz;
+                if (hx * hy > 0 && hx * hx > t.LeastN * x2 && hy * hy > t.LeastN * y2)
+                    continue;
+                Vector3d m = new Vector3d(xy * yz - xz * yy, xz * yx - xx * yz, xx * yy - xy * yx), q = t.VQ - vS, r = t.VR - vS;
+                double hq = m.Dot(q), hr = m.Dot(r), least = MovedCorner.Margin * m.LengthSquared;
+                if (hq * hr > 0 && hq * hq > least * q.LengthSquared && hr * hr > least * r.LengthSquared)
+                    continue;
+                // ... or the line along an edge of the other one parts them
+                if (qx * qx > t.LeastQ * x2 && rx * rx > t.LeastR * x2 && qy * qy > t.LeastQ * y2 && ry * ry > t.LeastR * y2) {
+                    double facing = m.Dot(t.N);
+                    if (facing * facing > least * t.N.LengthSquared
+                            && (facing > 0 ? (qx > 0 && rx > 0) || (qy < 0 && ry < 0) : (qy > 0 && ry > 0) || (qx < 0 && rx < 0)))
+                        continue;
+                }
+                Triangle3d T = new Triangle3d(t.VS, t.VQ, t.VR), U = new Triangle3d(vS, vX, vY);
+                if (pair_intersects(new Index3i(t.S, t.Q, t.R), ref T, new Index3i(s, x, y), ref U))
                     return true;
             }
             return false;
         }
 
-        // the triangle s, q, r with normal n crosses another triangle of its corner s, one that shares no edge with it. moved, to, p: vertex moved counts as vertex
-        // to, at p (a collapse); skip0, skip1: triangles that the operation removes
-        bool crosses_at_vertex(int s, int q, int r, ref Vector3d vS, ref Vector3d vQ, ref Vector3d vR, ref Vector3d n, int moved, int to, ref Vector3d p, int skip0 = -1, int skip1 = -1)
+        // corner s of a triangle s, q, r as an operation would leave it
+        struct MovedCorner
         {
-            // (a pair of planes that only touch the other triangle at s: the quick answer for almost all. The margin is far above the rounding)
-            const double Margin = 1e-20;
-            double n2 = Margin * n.LengthSquared;
-            foreach (int tid in mesh.VtxTrianglesFast(s)) {
-                if (tid == skip0 || tid == skip1)
-                    continue;
-                Index3i u = mesh.GetTriangle(tid);
-                int x = u.a == s ? u.b : u.b == s ? u.c : u.a, y = u.a == s ? u.c : u.b == s ? u.a : u.b;
-                if (x == moved) x = to;
-                if (y == moved) y = to;
-                if (x == q || x == r || y == q || y == r || x == s || y == s)
-                    continue;
-                Vector3d vX = x == to ? p : mesh.GetVertex(x), vY = y == to ? p : mesh.GetVertex(y);
-                Vector3d dX = vX - vS, dY = vY - vS;
-                double sideX = n.Dot(dX), sideY = n.Dot(dY);
-                if (sideX * sideY > 0 && sideX * sideX > n2 * dX.LengthSquared && sideY * sideY > n2 * dY.LengthSquared)
-                    continue;
-                Vector3d m = dX.Cross(dY), dQ = vQ - vS, dR = vR - vS;
-                double sideQ = m.Dot(dQ), sideR = m.Dot(dR), m2 = Margin * m.LengthSquared;
-                if (sideQ * sideR > 0 && sideQ * sideQ > m2 * dQ.LengthSquared && sideR * sideR > m2 * dR.LengthSquared)
-                    continue;
-                Triangle3d T = new Triangle3d(vS, vQ, vR), U = new Triangle3d(vS, vX, vY);
-                if (pair_intersects(new Index3i(s, q, r), ref T, new Index3i(s, x, y), ref U))
-                    return true;
+            // (relative to the lengths, squared: far above the rounding)
+            public const double Margin = 1e-20;
+            public int S, Q, R;
+            // the normal, and the directions in the triangle's plane to the left of q and of r
+            public Vector3d VS, VQ, VR, N, NQ, NR;
+            public double LeastN, LeastQ, LeastR;
+
+            public MovedCorner(int s, int q, int r, ref Vector3d vS, ref Vector3d vQ, ref Vector3d vR, ref Vector3d n)
+            {
+                S = s; Q = q; R = r; VS = vS; VQ = vQ; VR = vR; N = n;
+                Vector3d dQ = vQ - vS, dR = vR - vS;
+                NQ = n.Cross(dQ); NR = n.Cross(dR);
+                LeastN = Margin * n.LengthSquared;
+                LeastQ = LeastN * dQ.LengthSquared; LeastR = LeastN * dR.LengthSquared;
             }
-            return false;
+        }
+
+        sealed class MovedCornerList
+        {
+            public MovedCorner[] Array = new MovedCorner[48];
+            public int Count;
+            public void Clear() { Count = 0; }
+            public void Add(MovedCorner c)
+            {
+                if (Count == Array.Length)
+                    System.Array.Resize(ref Array, 2 * Count);
+                Array[Count++] = c;
+            }
         }
 
         // vid is on a knife edge, where the two sides of a part meet at less than about 26 degrees (the rim of a flat lens, a trailing edge): the sides around

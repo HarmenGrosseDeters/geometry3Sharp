@@ -281,6 +281,7 @@ namespace g3 {
         // ProcessEdge for every edge of the mesh; false: cancelled
         bool process_edges()
         {
+            forget_folds_back();
             StageProgressReporter rep = activeProgress;
             int cur_eid = start_edges();
             if (rep == null) {
