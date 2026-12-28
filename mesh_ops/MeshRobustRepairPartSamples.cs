@@ -21,6 +21,8 @@ namespace gs
 
         /// <summary> per part the points taken (0: the part has no solid) </summary>
         public int[] Count;
+        /// <summary> points on the surface that were asked: of a closed part nearly all have solid </summary>
+        public int Asked;
         Vector3d[] points;
         int[] partOf;
 
@@ -194,6 +196,7 @@ namespace gs
                     part.Add(c);
                 }
             }
+            made.Asked = from.Count;
             var middle = new Vector3d[from.Count];
             var solid = new bool[from.Count];
             if (from.Count > 0) {
