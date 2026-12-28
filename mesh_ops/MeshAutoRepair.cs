@@ -98,6 +98,9 @@ namespace gs
         public double EffectiveMinEdgeLength { get; private set; }
         /// <summary> per-Apply FindInvertedComponents cache handed down by MeshRobustRepair (null: none) </summary>
         internal MeshPostRepairCleanup.InvertedComponentsCache InvertedCache;
+        // the volume limits of the short edge collapse and of the cleanup step (#3423). MeshRobustRepair switches them off: it judges its result itself,
+        // and with parts far apart its lengths are those of the scene
+        internal bool KeepThinVolume = true;
 
         /// <summary>
         /// The tolerances for the current mesh: explicitly set or Absolute mode: the absolute values; otherwise
@@ -545,7 +548,7 @@ namespace gs
              * Remove tiny edges
              */
             if (EffectiveMinEdgeLength > 0) {
-                if (ToleranceMode != ToleranceModes.Absolute && MinEdgeLengthTol == DefaultMinEdgeLengthTol)
+                if (KeepThinVolume && ToleranceMode != ToleranceModes.Absolute && MinEdgeLengthTol == DefaultMinEdgeLengthTol)
                     volumeBudget = ShortEdgeVolumeBudget.Of(Mesh, 100 * EffectiveMinEdgeLength);
                 collapse_all_degenerate_edges(EffectiveMinEdgeLength, false); stage("collapse_short_edges");
                 volumeBudget = null;
@@ -596,7 +599,7 @@ namespace gs
 
             bool seedCleanAfterCompact = false;
             if (PostRepairCleanup) {
-                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, DisplacementDiagonal = CleanupDisplacementDiagonal, InvertedCache = InvertedCache };
+                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, DisplacementDiagonal = CleanupDisplacementDiagonal, InvertedCache = InvertedCache, MaxVolumeChange = KeepThinVolume ? 1e-4 : double.PositiveInfinity };
                 cleanup.Apply(); stage("cleanup");
                 seedCleanAfterCompact = InvertedCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && Mesh.IsCompact;
             }

@@ -44,6 +44,64 @@ namespace g3.tests
             Assert.InRange(Volume(repair.Mesh) / Volume(input), 1 - 1.001e-4, 1 + 1.001e-4);
         }
 
+        // the cleanup step, when switched on, took 13 to 23 % of such a plate, and 8 % of a box through a flip against a fold
+        [Theory]
+        [InlineData(2e-3)]
+        [InlineData(1e-4)]
+        [InlineData(7e-6)]
+        [InlineData(1e-7)]
+        public void TheCleanupStepKeepsTheVolume(double thickness)
+        {
+            DMesh3 input = Plate(thickness);
+            var repair = new MeshAutoRepair(new DMesh3(input, true)) { PostRepairCleanup = true };
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.False(repair.ResultSelfIntersects);
+            Assert.InRange(Volume(repair.Mesh) / Volume(input), 1 - 2.001e-4, 1 + 2.001e-4);     // (the short edges and the cleanup: 1e-4 each)
+        }
+
+        static DMesh3 Repaired(DMesh3 m)
+        {
+            var repair = new MeshAutoRepair(new DMesh3(m));
+            Assert.True(repair.Apply());
+            return repair.Mesh;
+        }
+
+        // a box with small, partly flat triangles (found by the review of PR 4462): a flip against a fold took 8 % of its volume
+        [Fact]
+        public void AFlipAgainstAFoldKeepsTheVolume()
+        {
+            double[] v = {
+                0, 0, 0, 0.062922330701451895, 0.7348734483250714, 0.65267397013932427, -0.062449446484100356, 0.69886360070561848, 0.44779507366983151,
+                -0.1253717771855522, -0.036009847619452799, -0.20487889646949281, -0.71013613262184072, 0.50734472072720371, -0.45775063299258928,
+                -0.64721380192038869, 1.2422181690522751, 0.1949233371467351, -0.77258557910594094, 1.2062083214328221, -0.0099555593227576254,
+                -0.83550790980739276, 0.4713348731077508, -0.66262952946208198, -0.74121836473051106, 0.85661203495328919, -0.23381221766714866,
+                -0.74143915255708381, 0.85683714238175857, -0.23389740492648259, -0.74138348944522003, 0.85681337606337893, -0.23384917512812958,
+                -0.74123178902692755, 0.85674860497317706, -0.23371773295144671 };
+            int[] f = { 0,2,1, 0,3,2, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7, 4,10,9, 4,5,10, 5,11,10, 5,6,11, 6,8,11, 6,7,8, 7,9,8, 7,4,9, 11,8,9, 11,9,10 };
+            var m = new DMesh3();
+            for (int i = 0; i < v.Length; i += 3)
+                m.AppendVertex(new Vector3d(v[i], v[i + 1], v[i + 2]));
+            for (int i = 0; i < f.Length; i += 3)
+                m.AppendTriangle(f[i], f[i + 1], f[i + 2]);
+            // as it is, and in 399 turned and slightly moved copies: without the distance limit for flips against a fold 18 of them lose volume
+            var rng = new Random(1);
+            for (int k = 0; k < 400; ++k) {
+                var copy = new DMesh3(m);
+                double jitter = k < 100 ? 0 : k < 200 ? 1e-12 : k < 300 ? 1e-6 : 1e-3;
+                var axis = new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5).Normalized;
+                var turn = Quaterniond.AxisAngleD(axis, k == 0 ? 0 : 360 * rng.NextDouble());
+                foreach (int vid in copy.VertexIndices())
+                    copy.SetVertex(vid, turn * copy.GetVertex(vid) + jitter * new Vector3d(rng.NextDouble(), rng.NextDouble(), rng.NextDouble()));
+                double volume = Volume(Repaired(copy));
+                var repair = new MeshAutoRepair(new DMesh3(copy)) { PostRepairCleanup = true };
+                Assert.True(repair.Apply());
+                Assert.True(repair.Mesh.IsClosed());
+                double result = Volume(repair.Mesh);
+                Assert.True(Math.Abs(result - volume) <= 1.001e-4 * Math.Abs(volume), $"copy {k}: {result / volume}");
+            }
+        }
+
         // short edges that hold no volume are collapsed as before
         [Fact]
         public void FlatShortEdgesStillCollapse()

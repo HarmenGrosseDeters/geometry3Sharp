@@ -73,6 +73,9 @@ namespace gs
         /// edge between interior vertices the one that is a corner or a crease is kept (#1363)
         /// </summary>
         public double CreaseAngleDeg = 20;
+        // the largest change of the volume of a closed component by collapses and flips, as a share of it, in all over an Apply() (#3423). Set by
+        // MeshAutoRepair for its cleanup step; no limit otherwise
+        internal double MaxVolumeChange = double.PositiveInfinity;
         /// <summary> maximum number of degenerate-triangle / fold passes (stops earlier when a pass changes nothing) </summary>
         public int MaxPasses = 10;
 
@@ -166,7 +169,7 @@ namespace gs
         // by every Apply). Within an Apply no triangle is created (collapses remove triangles, flips keep their ids, the duplicate removal runs
         // before), so the ids of the start stay valid, and a collapse never joins two components
         int[] componentOfTriangle;
-        double[] componentArea, componentSpent;
+        double[] componentArea, componentSpent, componentVolume;
         // the needles (triangles) whose collapse the guard refused in this Apply: not tried again, not flipped, not counted as fixed
         HashSet<int> refusedNeedles = new HashSet<int>();
         // those of them that are no needles: triangles with little or no area that a flip may remove
@@ -469,9 +472,10 @@ namespace gs
 
             double sixFlipDeltaV = 0;
             int flipComp = -1;
-            if (bOldDegenerate) {
+            // (a flip against a fold changes the volume by the same tetrahedron: it counts against the share of the component, #3423)
+            if (bOldDegenerate || MaxVolumeChange < double.PositiveInfinity) {
                 Vector3d ab = b - a, ac = c - a, ad = d - a;
-                if (MaxCollapseDisplacement > 0) {
+                if (bOldDegenerate && MaxCollapseDisplacement > 0) {
                     Vector3d mid = 0.5 * (ac + ad);
                     var t0 = new Triangle3d(Vector3d.Zero, ab, ac);
                     var t1 = new Triangle3d(Vector3d.Zero, ab, ad);
@@ -487,7 +491,8 @@ namespace gs
                     if (componentArea == null)
                         component_areas();
                     flipComp = componentOfTriangle[et.a];
-                    if (VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp]))
+                    if ((bOldDegenerate && VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp]))
+                        || volume_share_refuses(componentSpent[flipComp] + sixFlipDeltaV, flipComp))
                         return false;
                 }
             }
@@ -681,8 +686,11 @@ namespace gs
             component = componentOfTriangle[removedT.a];
             double area = componentArea[component];
             VolumeGuardRatios?.Add((componentSpent[component] + sixDeltaV) / (3 * Math.Sqrt(areaEps) * area));
-            return VolumeGuardRefuses(componentSpent[component] + sixDeltaV, areaEps, area);
+            return VolumeGuardRefuses(componentSpent[component] + sixDeltaV, areaEps, area) || volume_share_refuses(componentSpent[component] + sixDeltaV, component);
         }
+
+        // six times the volume the closed component may change (MaxVolumeChange of it, #3423)
+        bool volume_share_refuses(double spent, int component) => spent > MaxVolumeChange * componentVolume[component];
 
         // the comparison of the volume guard: 6 |dV| > 3 L A with L = sqrt(areaEps) (2 |dV| > L A). A product, so a term that is NaN or infinite
         // (a reference diagonal that is not finite) refuses nothing, as before the guard
@@ -696,6 +704,7 @@ namespace gs
         {
             componentOfTriangle = new int[Mesh.MaxTriangleID];
             var areas = new List<double>();
+            var volumes = new List<double>();    // (six times the volume, about a corner of the component; infinite with a boundary)
             var stack = new Stack<int>();
             for (int t = 0; t < componentOfTriangle.Length; ++t)
                 componentOfTriangle[t] = -1;
@@ -703,22 +712,31 @@ namespace gs
                 if (componentOfTriangle[seed] != -1)
                     continue;
                 int c = areas.Count;
-                double sum = 0;
+                double sum = 0, six = 0;
+                bool open = false;
+                Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(seed).a);
                 componentOfTriangle[seed] = c;
                 stack.Push(seed);
                 while (stack.Count > 0) {
                     int t = stack.Pop();
                     sum += Mesh.GetTriArea(t);
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, v = Vector3d.Zero;
+                    Mesh.GetTriVertices(t, ref a, ref b, ref v);
+                    six += (a - o).Dot((b - o).Cross(v - o));
                     Index3i nb = Mesh.GetTriNeighbourTris(t);
-                    for (int j = 0; j < 3; ++j)
+                    for (int j = 0; j < 3; ++j) {
+                        open |= nb[j] == DMesh3.InvalidID;
                         if (nb[j] != DMesh3.InvalidID && componentOfTriangle[nb[j]] == -1) {
                             componentOfTriangle[nb[j]] = c;
                             stack.Push(nb[j]);
                         }
+                    }
                 }
                 areas.Add(sum);
+                volumes.Add(open ? double.PositiveInfinity : Math.Abs(six));
             }
             componentArea = areas.ToArray();
+            componentVolume = volumes.ToArray();
             componentSpent = new double[componentArea.Length];
         }
 
