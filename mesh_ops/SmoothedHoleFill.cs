@@ -559,7 +559,7 @@ namespace gs
 
         // The mean over the rim's length of: the direction in which the triangle beside a rim edge runs on beyond the edge (square to the edge), times
         // the direction into the hole in the plane of the rim. 1 for a flat face around the hole, 0 for the sides of a tube, negative where they open out
-        double rim_lean(EdgeLoop loop)
+        internal double rim_lean(EdgeLoop loop)
         {
             int n = loop.Vertices.Length;
             Vector3d origin = Mesh.GetVertex(loop.Vertices[0]), normal = Vector3d.Zero;
@@ -1772,7 +1772,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, defaultRun = defaultRun, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
+                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles, OffsetTriangles = OffsetTriangles
             };
         }
 
@@ -1988,6 +1988,16 @@ namespace gs
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 
+        // With an offset the fill is meant to leave the surface, and one that cuts the mesh before its remeshing can be sound after it: the limits above do not hold.
+        // Only a very large one is ended: swollen, it was remeshed through up to 1.9 million triangles and then declined, after up to 264 s (#4081).
+        internal double OffsetTriangles = 200000;       // (a field for the tests)
+        bool offset_blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
+        {
+            if (OffsetDistance <= 0 || ConfigureRemesherF != null) return false;
+            double area = area_of(tris);
+            return area > OffsetTriangles * triangle_area(targetEdgeLength) && area > TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
+        }
+
         const double OvershootArea = 5;
         internal double OvershootTriangles = 50000;         // (a field for the tests)
         internal double SurroundingsTriangles = 200000, StruckSurroundings = 50000;     // (fields for the tests)
@@ -2095,7 +2105,7 @@ namespace gs
                 return true;
             double before = area_of(tris);
             if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings, 10.0, 0.0, !preserveSurroundings) == false) SmoothingFailed = true;
-            if (RemeshAfterSmooth && ends_early && blows_up(tris, before, targetEdgeLength)) {
+            if (RemeshAfterSmooth && (ends_early ? blows_up(tris, before, targetEdgeLength) : offset_blows_up(tris, before, targetEdgeLength))) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
                 return false;

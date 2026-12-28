@@ -264,9 +264,66 @@ namespace geometry3Sharp.Tests
             Assert.True(f.MostTriangles > 1000, $"{f.MostTriangles}");      // (more than 10,000 in the first remeshing; the smoothing then shrinks the part)
         }
 
-        // a fill with an offset is meant to leave the surface
+        static SmoothedHoleFill OffsetFill(DMesh3 m, double distance, double limit, Vector3d? direction = null)
+        {
+            SmoothedHoleFill f = Fill(m);
+            f.OffsetDistance = distance;
+            f.OffsetDirection = direction ?? Vector3d.AxisZ;
+            f.OffsetTriangles = limit;
+            return f;
+        }
+
+        static IEnumerable<string> Corners(DMesh3 m) => m.TriangleIndices().Select(t => m.GetTriangle(t))
+            .Select(t => string.Join(" ", new[] { t.a, t.b, t.c }.Select(v => m.GetVertex(v).ToString("R")).OrderBy(x => x, StringComparer.Ordinal))).OrderBy(x => x, StringComparer.Ordinal);
+
+        // an offset fill that swells, cuts the mesh and needs more triangles than the limit is not remeshed any more: such a fill was remeshed through up to
+        // 4 million triangles and then thrown away (#4081). The fill that is taken in the end is the same
         [Fact]
-        public void WithAnOffset_NothingEndsEarly()
+        public void AVeryLargeOffsetFill_ThatCutsTheMesh_IsEndedBeforeItsRemeshing()
+        {
+            DMesh3 m = Horn(4, true, N0, 2), whole = Horn(4, true, N0, 2);
+            SmoothedHoleFill ended = OffsetFill(m, 1, 2000), remeshed = OffsetFill(whole, 1, double.MaxValue);
+            Assert.True(remeshed.Apply());
+            Assert.True(ended.Apply());
+            Assert.True(remeshed.MostTriangles > 20000, $"{remeshed.MostTriangles}");
+            Assert.True(ended.MostTriangles < 5000, $"{ended.MostTriangles}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.Equal(Corners(whole), Corners(m));
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void TheEndedOffsetFill_InEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 a = Horn(4, true, N0, 2), b = Invariance.Transformed(a, s);
+            Vector3d up = (s.Apply(Vector3d.AxisZ) - s.Apply(Vector3d.Zero)).Normalized;
+            SmoothedHoleFill fa = OffsetFill(a, 1, 2000), fb = OffsetFill(b, s.Scale, 2000, up);
+            Assert.True(fa.Apply());
+            Assert.True(fb.Apply());
+            Assert.True(fb.MostTriangles < 5000, $"{fb.MostTriangles}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
+            if (s.IsExact) {
+                Assert.Equal(a.TriangleIndices().Select(t => a.GetTriangle(t)), b.TriangleIndices().Select(t => b.GetTriangle(t)));
+                foreach (int v in a.VertexIndices()) Assert.Equal(s.Apply(a.GetVertex(v)), b.GetVertex(v));
+            }
+        }
+
+        // one that meets nothing can be sound, however large: it is remeshed as without a limit
+        [Fact]
+        public void ALargeOffsetFill_ThatMeetsNothing_IsNotEnded()
+        {
+            DMesh3 m = Horn(2, false), whole = Horn(2, false);
+            SmoothedHoleFill f = OffsetFill(m, 0.1, 100), unlimited = OffsetFill(whole, 0.1, double.MaxValue);
+            Assert.True(unlimited.Apply());
+            Assert.True(f.Apply());
+            Assert.True(f.FillTriangles.Length > 10000, $"{f.FillTriangles.Length}");
+            Assert.Equal(Triples(whole, whole.TriangleIndices()), Triples(m, m.TriangleIndices()));
+        }
+
+        // a fill with an offset is meant to leave the surface: the limits of the other fills do not end it
+        [Fact]
+        public void WithAnOffset_TheFillIsNotEndedAtTheUsualLimits()
         {
             DMesh3 m = Horn(8, false);
             SmoothedHoleFill f = Fill(m);

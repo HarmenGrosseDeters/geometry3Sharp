@@ -360,6 +360,10 @@ The `TargetEdgeLength` of `SmoothedHoleFill` and `AutoHoleFill` is 0 by default:
 
 At the default settings, a smooth fill that sticks out as a horn is replaced by the faired one of `RefineAndFair` if that stays within 0.25 of the hole's size beyond the rim (`RefinedAndFaired` is then true). A horn is a fill rising more than 0.25 where the surface beside the rim runs nearly flat into the hole, or more than 1 where it does not lean into the hole (the open end of a tube). Otherwise the smooth fill stays. With a `TargetEdgeLength` of your own nothing is replaced.
 
+The open end of a tube is therefore filled with a dome, as a smooth continuation of its walls; for a flat lid set `EnableLaplacianSmooth = false` or use `PlanarHoleFiller`.
+
+With `OffsetDistance`, a swollen fill that needs more than 200,000 triangles and cuts the mesh is not remeshed; the next attempt follows.
+
 A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
 
 For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
