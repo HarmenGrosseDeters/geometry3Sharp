@@ -119,6 +119,8 @@ namespace gs
         /// <summary>
         /// Maximum miter extrusion ratio relative to <see cref="Distance"/> (must be in [1, 1e4], default 4.0).
         /// Acute convex creases and corners whose exact miter distance exceeds MiterLimit * Distance are bevel-clamped.
+        /// Triangles that a damaged mesh folds back onto their neighbours are such creases: they get a tip up to MiterLimit * Distance long that looks like a spike. Repair the mesh first
+        /// (<see cref="MeshRobustRepair"/>), that removes them.
         /// </summary>
         public double MiterLimit = 4.0;
         /// <summary> Strict safe rounding and world-coordinate cleanliness verification (default true). </summary>

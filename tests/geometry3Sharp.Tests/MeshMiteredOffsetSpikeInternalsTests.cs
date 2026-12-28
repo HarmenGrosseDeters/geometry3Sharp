@@ -142,6 +142,24 @@ namespace geometry3Sharp.Tests
             Assert.True(surface.Belongs(new Vector3d(0, 0, up), true, true, 7, 4, 0.05));
         }
 
+        // a cube and a narrow spike along x that touch in the vertex 0 only: the miter of the cube's corner stands out over the faces of the spike, which have a corner of their own
+        [Fact]
+        public void TheCheck_KnowsTheCornersOfSolidsThatTouchInAVertex()
+        {
+            var verts = Enumerable.Range(0, 8).Select(i => new Vector3d(-2 * (i & 1), -(i & 2), -(i & 4) / 2)).ToList();
+            var tris = new List<(int, int, int)>();
+            foreach (var (a, b, c, d) in new[] { (0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3) })
+                tris.AddRange(new[] { (a, b, c), (a, c, d) });
+            verts.AddRange(new[] { new Vector3d(6, 0.1, 0.1), new Vector3d(6, -0.2, 0.1), new Vector3d(6, 0.1, -0.2) });
+            tris.AddRange(new[] { (0, 8, 9), (0, 10, 8), (0, 9, 10), (8, 10, 9) });
+            var (surface, faces) = Surface(verts.ToArray(), tris.ToArray());
+            var corner = new Vector3d(1, 1, 1);
+            Assert.All(faces.Take(12), t => Assert.True(surface.Normal(t).Dot(verts[tris[t].Item1] + Vector3d.One) > 0));
+            Assert.Contains(faces.Skip(12), t => surface.Normal(t).Dot(corner) > 1.3);
+            Assert.True(surface.Belongs(corner, true, false, 7, 4, 0.05));
+            Assert.False(surface.Belongs(1.2 * corner, true, false, 7, 4, 0.05));
+        }
+
         // a shape without spikes: no corner is cut, and the result is the same bit for bit
         [Fact]
         public void NoSpike_NoCut()
