@@ -361,7 +361,7 @@ namespace g3
         /// <summary>
         /// Remeshes a closed solid copy using <see cref="GuardedRemesh"/> without mutating <paramref name="mesh"/>.
         /// Surfaces guard fallback, budget, unchanged, and loss diagnostics honestly as warnings or <see cref="GeometryStatus.NotClean"/>.
-        /// Inside <see cref="GuardedRemesh"/> guarded/region reruns (when <see cref="SolidRemeshFacadeOptions.MaxRerunWork"/> &gt; 0),
+        /// Inside <see cref="GuardedRemesh"/> guarded/region reruns (which run within a fixed work limit),
         /// cancellation takes effect between passes because <see cref="GuardedRemesh"/> binds its internal work-budget progress object.
         /// </summary>
         public static GeometryResult<DMesh3> Remesh(
@@ -426,9 +426,9 @@ namespace g3
 
             var warnings = new List<string>();
             if (status == GuardedRemeshStatus.TooLargeForRerun)
-                warnings.Add("Remesh produced self-intersections and exceeded MaxRerunTriangles; guarded rerun was skipped.");
+                warnings.Add("Remesh produced self-intersections and the mesh is too large for the guarded rerun, which was skipped. Call GuardedRemesh.Run to set the limit.");
             else if (status == GuardedRemeshStatus.RerunBudgetExceeded)
-                warnings.Add("Guarded remesh rerun exceeded MaxRerunWork; unguarded result kept.");
+                warnings.Add("Guarded remesh rerun exceeded its work limit (GuardedRemesh.DefaultMaxRerunWork); unguarded result kept. Call GuardedRemesh.Run to set a larger limit.");
             else if (status == GuardedRemeshStatus.InputIntersecting)
                 warnings.Add("Input mesh already contained self-intersections; guard could not remove them. Call SolidOps.Repair first.");
 
