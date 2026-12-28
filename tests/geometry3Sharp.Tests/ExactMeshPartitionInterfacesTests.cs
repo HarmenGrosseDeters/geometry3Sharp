@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using g3;
 using gs;
 using Xunit;
@@ -294,6 +295,82 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(expected.Count, pairs.Count);
             }
             Assert.True(deepest > 4);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void SheetsAroundAnEdge_RoundedAndExactPointsGiveTheSamePairs(int extent)
+        {
+            // integer corners close to the edge: many sheets at one angle, opposite each other, or flat on the edge itself. The judge sorts by the angle in doubles
+            // (two different angles are far apart here); sheets at one angle go by their place in the triangle list
+            int joined = 0, sameAngle = 0, flat = 0, opposite = 0;
+            for (int seed = 0; seed < 3000; ++seed) {
+                var random = new Random(seed);
+                Vector3d Corner() => new Vector3d(random.Next(-extent, extent + 1), random.Next(-extent, extent + 1), random.Next(-extent, extent + 1));
+                Vector3d pu = Corner(), pv = Corner();
+                if (pu.x > pv.x || pu.x == pv.x && (pu.y > pv.y || pu.y == pv.y && pu.z >= pv.z)) continue;      // u -> v is the direction of both the coordinates and the ids
+                int n = 2 + random.Next(9);
+                var pos = new List<Vector3d> { pu, pv };
+                var tris = new List<Index3i>();
+                var up = new bool[n];
+                for (int i = 0; i < n; ++i) {
+                    pos.Add(Corner());
+                    up[i] = random.Next(2) == 0;
+                    int a = up[i] ? 0 : 1, b = 1 - a, c = i + 2;
+                    tris.Add(random.Next(3) switch { 0 => new Index3i(a, b, c), 1 => new Index3i(b, c, a), _ => new Index3i(c, a, b) });
+                }
+
+                Vector3d axis = (pv - pu).Normalized;
+                Vector3d[] away = Enumerable.Range(0, n).Select(i => pos[i + 2] - pu - axis * axis.Dot(pos[i + 2] - pu)).ToArray();
+                // the sheets in any order; the angles start at the first one that is not flat on the edge, and the flat ones lie there
+                List<int> list = Enumerable.Range(0, n).OrderBy(_ => random.Next()).ToList();
+                int first = list.FindIndex(i => away[i].Length > 1e-9);
+                Vector3d x = first < 0 ? Vector3d.AxisX : away[list[first]].Normalized, y = axis.Cross(x);
+                double[] angle = away.Select(d => {
+                    if (d.Length <= 1e-9) return 0;
+                    double t = Math.Atan2(d.Dot(y), d.Dot(x));
+                    return Math.Abs(t) < 1e-9 ? 0 : Math.Round(t < 0 ? t + 2 * Math.PI : t, 9);
+                }).ToArray();
+                flat += away.Count(d => d.Length <= 1e-9);
+                sameAngle += n - angle.Distinct().Count();
+                opposite += angle.Count(t => t == Math.Round(Math.PI, 9));
+
+                int[] order = Enumerable.Range(0, n).OrderBy(i => angle[i]).ThenBy(i => i).ToArray();
+                var expected = new List<Index2i>();
+                for (int k = 0; k < n; ++k) {
+                    int before = order[(k - 1 + n) % n];
+                    if (up[order[k]] && !up[before]) expected.Add(new Index2i(order[k], before));
+                }
+                joined += expected.Count;
+
+                var corners = new NTMesh3();
+                foreach (Vector3d p in pos) corners.AppendVertex(p);
+                // (a pair of another edge is in the list already: it is not joined again here)
+                var other = new Index2i(n - 1, 0);
+                var rounded = new List<Index2i> { other };
+                int[] slots = Enumerable.Range(0, 3 * n).ToArray();
+                ExactMeshPartition.pair_nonmanifold_rounded_edge(corners, tris, list, 1, 0, slots, rounded, true);
+                Assert.Equal(expected.Prepend(other), rounded);
+                Assert.Equal(3 * n - 2 * expected.Count, slots.Where((p, i) => p == i).Count());
+
+                var shell = new List<Index2i>();
+                int[] parts = Enumerable.Range(0, n).ToArray();
+                ExactMeshPartition.pair_nonmanifold_shell_edge(pos.ToArray(), tris, list, 0, 1, parts, shell);
+                Assert.Equal(expected, shell);
+                Assert.Equal(n - expected.Count, parts.Where((p, i) => p == i).Count());
+
+                // the same points with weights other than 1
+                ExactPoint3[] exact = pos.Select(p => {
+                    int w = 1 + random.Next(4);
+                    return ExactPoint3.CreateUnreduced(new BigInteger(p.x) * w, new BigInteger(p.y) * w, new BigInteger(p.z) * w, w);
+                }).ToArray();
+                var onExact = new List<Index2i>();
+                var fans = new ExactMeshPartition.ExactComplexFans(exact, tris, new int[n], new List<Index2i>());
+                ExactMeshPartition.pair_nonmanifold_exact_edge(fans, tris, list, 1, 0, onExact);
+                Assert.Equal(expected, onExact);
+            }
+            Assert.True(joined > 1000 && sameAngle > 300 && flat > 50 && opposite > 50, $"{joined} {sameAngle} {flat} {opposite}");
         }
 
         [Fact]
