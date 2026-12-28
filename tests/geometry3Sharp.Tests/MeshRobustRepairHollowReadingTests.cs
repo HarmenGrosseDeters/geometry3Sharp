@@ -178,6 +178,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, count(Joined(body(-1, false), body(0, false), body(1, true), body(2, true), Box(new Vector3d(-0.3995, 0, 0), new Vector3d(0.9005, 0.6, 0.6), false))));
         }
 
+        /// <summary> the centres of some triangles of the wall lie exactly on the joint of two bodies that are inside out and cut finely: there the fast winding number of both is about 0 </summary>
+        [Fact]
+        public void AWallWhoseTrianglesHaveTheirCentreOnTheJoint_IsCounted()
+        {
+            Func<int, int, int, int, int, int, bool, bool, DMesh3> squares = (x0, y0, z0, x1, y1, z1, outward, fine) => {
+                int[] lo = { x0, y0, z0 }, size = { x1 - x0, y1 - y0, z1 - z0 };
+                var m = new DMesh3();
+                for (int side = 0; side < 6; ++side) {
+                    int k = side / 2, u = (k + 1) % 3, v = (k + 2) % 3, nu = fine ? size[u] : 1, nv = fine ? size[v] : 1;
+                    Func<int, int, int> at = (i, j) => {
+                        var p = new double[3];
+                        p[k] = lo[k] + (side % 2) * size[k];
+                        p[u] = lo[u] + i * size[u] / nu;
+                        p[v] = lo[v] + j * size[v] / nv;
+                        return m.AppendVertex(new Vector3d(p[0], p[1], p[2]));
+                    };
+                    for (int i = 0; i < nu; ++i)
+                        for (int j = 0; j < nv; ++j) {
+                            int[] c = { at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1) };
+                            if ((side % 2 == 1) != outward)
+                                Array.Reverse(c);
+                            m.AppendTriangle(c[0], c[1], c[2]);
+                            m.AppendTriangle(c[0], c[2], c[3]);
+                        }
+                }
+                var weld = new MergeCoincidentEdges(m);
+                Assert.True(weld.Apply() && m.IsClosed());
+                return new DMesh3(m, true);
+            };
+            foreach (bool turned in new[] { true, false }) {
+                DMesh3 bodies = Joined(squares(0, 0, 0, 3, 8, 9, !turned, true), squares(3, 0, 0, 7, 8, 9, !turned, true));
+                Assert.Equal(492 + 560, bodies.TriangleCount);
+                foreach (bool fine in new[] { false, true })
+                    foreach (Similarity sim in Similarity.All())
+                        Assert.Equal(sim.Name + " 1", sim.Name + " " + MeshRobustRepairWallsAcross.Count(Invariance.Transformed(Joined(bodies, squares(1, 3, 0, 4, 7, 3, turned, fine)), sim), () => false));
+            }
+        }
+
         /// <summary> turned in space, a thin body between two others lies in the box of the wall, but not in the wall </summary>
         [Fact]
         public void AThinBodyInTheBoxOfTheWall_IsAroundIt()
