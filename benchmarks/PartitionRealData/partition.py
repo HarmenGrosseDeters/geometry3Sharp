@@ -61,9 +61,9 @@ def cad_clone(d, url=CAD_URL, commit=CAD_COMMIT):
 def cad_id(path):
     return hashlib.sha256(path.encode()).hexdigest()[:16]
 
-SPEAKS = re.compile(r"licen[cs]e|copying|copyright|\(c\)|\bcc[- ]?(by|0|zero)|creative ?commons|gpl|public domain|non-?commercial|rights reserved", re.I)
+SPEAKS = re.compile(r"licen[cs]e|copying|copyright|\(c\)|©|permission|\buse only|\bcc[- ]?(by|0|zero)|creative ?commons|gpl|public domain|non-?commercial|rights reserved", re.I)
 FREE = re.compile(r"\bcc[- ]?by\b|creative ?commons[- ]*attribution|\bcc[- ]?(0|zero)\b|public domain", re.I)
-OTHER = re.compile(r"gpl|share[- ]?alike|non-?commercial|no-?deriv|by[- ](sa|nc|nd)\b|rights reserved|\bmit\b|\bbsd\b|apache|mozilla|\bmpl\b|\bcern\b|tapr|proprietary", re.I)
+OTHER = re.compile(r"gpl|share[- ]?alike|non-?commercial|no-?deriv|by[- ](sa|nc|nd)\b|rights reserved|\bmit\b|\bbsd\b|apache|mozilla|\bmpl\b|\bcern\b|tapr|proprietary|\buse only|permission", re.I)
 NOTE = re.compile(r"licen[cs]e|copying|copyright|readme|notice|attribution", re.I)
 
 def licence_fits(text):
@@ -74,10 +74,13 @@ def model_licence(path):
     """the licence that a FreeCAD model names; "" when it names none, None when the file can't be read"""
     try:
         with zipfile.ZipFile(path) as z, z.open("Document.xml") as f:
-            m = re.search(rb'<Property name="License"[^>]*>\s*<String value="([^"]*)"', f.read(1 << 26))
+            text = f.read(1 << 26)
     except (OSError, KeyError, RuntimeError, zipfile.BadZipFile):
         return None
-    return m.group(1).decode("utf-8", "replace").strip() if m else ""
+    m = re.search(rb'<Property name="License"[^>]*>\s*<String value="([^"]*)"', text)
+    if m:
+        return m.group(1).decode("utf-8", "replace").strip()
+    return None if re.search(rb'name="License"', text) else ""      # (named in a form that is not known here)
 
 def checkout(clone, paths):
     """the content of these files, fetched in one go"""

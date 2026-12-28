@@ -58,10 +58,10 @@ class Cad(unittest.TestCase):
             lib, d = os.path.join(t, "lib"), os.path.join(t, "data")
             ascii_stl = lambda n: b"solid x\n" + b"facet normal 0 0 1\nendfacet\n" * n + b"endsolid\n"
             binary = lambda n, name="": b"solid".ljust(70) + name.encode().ljust(10) + struct.pack("<I", n) + bytes(50 * n)
-            def model(licence):
+            def model(licence, tag="String"):
                 b = io.BytesIO()
                 with zipfile.ZipFile(b, "w") as z:
-                    z.writestr("Document.xml", '<Document><Properties>' + ("" if licence is None else f'<Property name="License" type="App::PropertyString">\n <String value="{licence}"/></Property>') + "</Properties></Document>")
+                    z.writestr("Document.xml", '<Document><Properties>' + ("" if licence is None else f'<Property name="License" type="App::PropertyString">\n <{tag} value="{licence}"/></Property>') + "</Properties></Document>")
                 return b.getvalue()
             files = {f"Screws/M{k}/screw M{k}.stl": ascii_stl(4) for k in range(3, 9)}      # one family
             letters = "abcdefghijklmnopqrstuv"
@@ -71,7 +71,8 @@ class Cad(unittest.TestCase):
             files["Again/another name.stl"] = files["Parts/d.STL"]
             # one part each, and what is known of its licence
             bad = {"note": {"LICENSE.txt": b"GNU Lesser General Public License, LGPL 2.1"}, "sharealike": {"readme.md": b"License: Creative Commons Attribution-ShareAlike"}, "default": {"part.FCStd": model("All rights reserved")},
-                   "nc": {"Part.fcstd": model("CC BY-NC 4.0")}, "broken": {"part.FCStd": b"no zip"}, "elsewhere": {"two.FCStd": model("CC BY 3.0"), "three.FCStd": model("MIT")}, "unclear": {"copying": b"copyright by somebody"}, "unknown": {"part.FCStd": model("see the web page")}}
+                   "nc": {"Part.fcstd": model("CC BY-NC 4.0")}, "broken": {"part.FCStd": b"no zip"}, "elsewhere": {"two.FCStd": model("CC BY 3.0"), "three.FCStd": model("MIT")}, "unclear": {"copying": b"copyright by somebody"}, "unknown": {"part.FCStd": model("see the web page")}, "sign": {"README.md": "© somebody".encode()}, "personal": {"README": b"for personal use only"},
+                   "form": {"part.FCStd": model("CC BY 3.0", "Other")}}
             good = {"plain": {}, "named": {"part.FCStd": model("Creative Commons Attribution"), "two.FCStd": model("All rights reserved")}, "none": {"part.FCStd": model(None)}, "blank": {"part.FCStd": model("")}, "free": {"NOTICE": b"public domain"}, "talk": {"README.md": b"how to use this part"}}
             for i, (name, beside) in enumerate({**bad, **good}.items()):
                 files[f"Lic/{name}/sub/part.stl"] = ascii_stl(5 + i)
@@ -91,7 +92,7 @@ class Cad(unittest.TestCase):
             self.assertEqual(sorted(n.split("/")[1] for n in names if n.startswith("Lic")), sorted(good))
             self.assertIn("1 left out as the same file", said.getvalue())
             self.assertIn("model says 'All rights reserved' 1", said.getvalue())
-            self.assertIn("a note in the folder 3", said.getvalue())
+            self.assertIn("a note in the folder 5", said.getvalue())
             self.assertEqual("Again/another name.stl" in names, "Parts/d.STL" not in names)
             names = [n for n in names if not n.startswith("Lic")]
             self.assertEqual(sorted(n for n in names if n.startswith("Parts") and n != "Parts/d.STL"), [f"Parts/{c}.STL" for c in letters + "w" if c != "d"])
