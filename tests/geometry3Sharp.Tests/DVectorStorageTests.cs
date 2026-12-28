@@ -449,35 +449,67 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ComputeManagedSize_MatchesClrUnsafeSizeOf_AcrossEnumsAndStructs()
         {
+            // Fixed expected sizes from Unsafe.SizeOf<T>() on .NET 10 (64-bit).
+            Assert.Equal(1, DVector<bool>.ElementSizeBytes);
+            Assert.Equal(1, DVector<byte>.ElementSizeBytes);
+            Assert.Equal(2, DVector<char>.ElementSizeBytes);
+            Assert.Equal(4, DVector<int>.ElementSizeBytes);
+            Assert.Equal(8, DVector<double>.ElementSizeBytes);
+            Assert.Equal(16, DVector<decimal>.ElementSizeBytes);
+            Assert.Equal(8, DVector<string>.ElementSizeBytes);
             Assert.Equal(1, DVector<SampleByteEnum>.ElementSizeBytes);
             Assert.Equal(8, DVector<SampleLongEnum>.ElementSizeBytes);
             Assert.Equal(24, DVector<Vector3d>.ElementSizeBytes);
+            Assert.Equal(12, DVector<Vector3f>.ElementSizeBytes);
+            Assert.Equal(12, DVector<Index3i>.ElementSizeBytes);
+            Assert.Equal(8, DVector<DateTime>.ElementSizeBytes);
             Assert.Equal(48, DVector<(Vector3d, Vector3d)>.ElementSizeBytes);
             Assert.Equal(32, DVector<Vector3d?>.ElementSizeBytes);
             Assert.Equal(16, DVector<KeyValuePair<double, double>>.ElementSizeBytes);
-            Assert.Equal(8, DVector<DateTime>.ElementSizeBytes);
+            Assert.Equal(16, DVector<SeqStructWithBool>.ElementSizeBytes);
+            Assert.Equal(24, DVector<AutoMixedStruct>.ElementSizeBytes);
             Assert.Equal(1, DVector<EmptyTestStruct>.ElementSizeBytes);
 
-#if NET5_0_OR_GREATER
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<bool>(), DVector<bool>.ComputeManagedSize(typeof(bool)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<byte>(), DVector<byte>.ComputeManagedSize(typeof(byte)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<char>(), DVector<char>.ComputeManagedSize(typeof(char)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<int>(), DVector<int>.ComputeManagedSize(typeof(int)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<double>(), DVector<double>.ComputeManagedSize(typeof(double)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<decimal>(), DVector<decimal>.ComputeManagedSize(typeof(decimal)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<string>(), DVector<string>.ComputeManagedSize(typeof(string)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<SampleByteEnum>(), DVector<SampleByteEnum>.ComputeManagedSize(typeof(SampleByteEnum)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<SampleLongEnum>(), DVector<SampleLongEnum>.ComputeManagedSize(typeof(SampleLongEnum)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3d>(), DVector<Vector3d>.ComputeManagedSize(typeof(Vector3d)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3f>(), DVector<Vector3f>.ComputeManagedSize(typeof(Vector3f)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Index3i>(), DVector<Index3i>.ComputeManagedSize(typeof(Index3i)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<DateTime>(), DVector<DateTime>.ComputeManagedSize(typeof(DateTime)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<(Vector3d, Vector3d)>(), DVector<(Vector3d, Vector3d)>.ComputeManagedSize(typeof((Vector3d, Vector3d))));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3d?>(), DVector<Vector3d?>.ComputeManagedSize(typeof(Vector3d?)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<KeyValuePair<double, double>>(), DVector<KeyValuePair<double, double>>.ComputeManagedSize(typeof(KeyValuePair<double, double>)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<SeqStructWithBool>(), DVector<SeqStructWithBool>.ComputeManagedSize(typeof(SeqStructWithBool)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<AutoMixedStruct>(), DVector<AutoMixedStruct>.ComputeManagedSize(typeof(AutoMixedStruct)));
-            Assert.Equal(System.Runtime.CompilerServices.Unsafe.SizeOf<EmptyTestStruct>(), DVector<EmptyTestStruct>.ComputeManagedSize(typeof(EmptyTestStruct)));
+#if !NET5_0_OR_GREATER
+            Assert.Equal(1, DVector<bool>.ComputeManagedSize(typeof(bool)));
+            Assert.Equal(1, DVector<byte>.ComputeManagedSize(typeof(byte)));
+            Assert.Equal(2, DVector<char>.ComputeManagedSize(typeof(char)));
+            Assert.Equal(4, DVector<int>.ComputeManagedSize(typeof(int)));
+            Assert.Equal(8, DVector<double>.ComputeManagedSize(typeof(double)));
+            Assert.Equal(16, DVector<decimal>.ComputeManagedSize(typeof(decimal)));
+            Assert.Equal(8, DVector<string>.ComputeManagedSize(typeof(string)));
+            Assert.Equal(1, DVector<SampleByteEnum>.ComputeManagedSize(typeof(SampleByteEnum)));
+            Assert.Equal(8, DVector<SampleLongEnum>.ComputeManagedSize(typeof(SampleLongEnum)));
+            Assert.Equal(24, DVector<Vector3d>.ComputeManagedSize(typeof(Vector3d)));
+            Assert.Equal(12, DVector<Vector3f>.ComputeManagedSize(typeof(Vector3f)));
+            Assert.Equal(12, DVector<Index3i>.ComputeManagedSize(typeof(Index3i)));
+            Assert.Equal(8, DVector<DateTime>.ComputeManagedSize(typeof(DateTime)));
+            Assert.Equal(48, DVector<(Vector3d, Vector3d)>.ComputeManagedSize(typeof((Vector3d, Vector3d))));
+            Assert.Equal(32, DVector<Vector3d?>.ComputeManagedSize(typeof(Vector3d?)));
+            Assert.Equal(16, DVector<KeyValuePair<double, double>>.ComputeManagedSize(typeof(KeyValuePair<double, double>)));
+            Assert.Equal(16, DVector<SeqStructWithBool>.ComputeManagedSize(typeof(SeqStructWithBool)));
+            Assert.Equal(24, DVector<AutoMixedStruct>.ComputeManagedSize(typeof(AutoMixedStruct)));
+            Assert.Equal(1, DVector<EmptyTestStruct>.ComputeManagedSize(typeof(EmptyTestStruct)));
+#else
+            Assert.Equal(1, System.Runtime.CompilerServices.Unsafe.SizeOf<bool>());
+            Assert.Equal(1, System.Runtime.CompilerServices.Unsafe.SizeOf<byte>());
+            Assert.Equal(2, System.Runtime.CompilerServices.Unsafe.SizeOf<char>());
+            Assert.Equal(4, System.Runtime.CompilerServices.Unsafe.SizeOf<int>());
+            Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<double>());
+            Assert.Equal(16, System.Runtime.CompilerServices.Unsafe.SizeOf<decimal>());
+            Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<string>());
+            Assert.Equal(1, System.Runtime.CompilerServices.Unsafe.SizeOf<SampleByteEnum>());
+            Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<SampleLongEnum>());
+            Assert.Equal(24, System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3d>());
+            Assert.Equal(12, System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3f>());
+            Assert.Equal(12, System.Runtime.CompilerServices.Unsafe.SizeOf<Index3i>());
+            Assert.Equal(8, System.Runtime.CompilerServices.Unsafe.SizeOf<DateTime>());
+            Assert.Equal(48, System.Runtime.CompilerServices.Unsafe.SizeOf<(Vector3d, Vector3d)>());
+            Assert.Equal(32, System.Runtime.CompilerServices.Unsafe.SizeOf<Vector3d?>());
+            Assert.Equal(16, System.Runtime.CompilerServices.Unsafe.SizeOf<KeyValuePair<double, double>>());
+            Assert.Equal(16, System.Runtime.CompilerServices.Unsafe.SizeOf<SeqStructWithBool>());
+            Assert.Equal(24, System.Runtime.CompilerServices.Unsafe.SizeOf<AutoMixedStruct>());
+            Assert.Equal(1, System.Runtime.CompilerServices.Unsafe.SizeOf<EmptyTestStruct>());
 #endif
         }
 

@@ -38,6 +38,7 @@ namespace g3
 #endif
         }
 
+#if !NET5_0_OR_GREATER
         /// <summary>
         /// Pure managed-size computation used on netstandard2.0 / .NET Framework 4.8 where
         /// <c>Unsafe.SizeOf&lt;T&gt;()</c> is unavailable. Handles reference types, enums, primitives,
@@ -50,11 +51,6 @@ namespace g3
             return Math.Max(1, size);
         }
 
-#if NET5_0_OR_GREATER
-        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Runtime path on NET5_0_OR_GREATER uses Unsafe.SizeOf<T>(); ComputeManagedLayout is used on netstandard2.0 and unit tests.")]
-        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2072", Justification = "Runtime path on NET5_0_OR_GREATER uses Unsafe.SizeOf<T>(); ComputeManagedLayout is used on netstandard2.0 and unit tests.")]
-        [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Runtime path on NET5_0_OR_GREATER uses Unsafe.SizeOf<T>(); ComputeManagedLayout is used on netstandard2.0 and unit tests.")]
-#endif
         static void ComputeManagedLayout(Type type, out int size, out int alignment)
         {
             int ptrSize = IntPtr.Size;
@@ -161,6 +157,7 @@ namespace g3
             int rem = value % align;
             return rem == 0 ? value : value + (align - rem);
         }
+#endif
 
         static bool DetectNetFramework()
         {
