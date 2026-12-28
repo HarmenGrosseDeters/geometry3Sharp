@@ -1784,7 +1784,7 @@ namespace gs
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
-            GridLostLength = GridFilledLength = GridLostDepth = GridFilledDepth = double.NaN;
+            LostSolidLength = LostSolidDepth = GridLostLength = GridFilledLength = GridLostDepth = GridFilledDepth = double.NaN;
             gridPlaces = null;
             GridPlacesBefore = 0;
             GridPlacesAfter = -1;
