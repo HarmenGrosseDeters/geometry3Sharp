@@ -214,7 +214,9 @@ def plan(d, out, first, count, max_tris, shard, shards, source="thingi"):
         order = cad_scenes(cad_list(cad_clone(d)), max_tris)
     else:
         order = thingi_scenes(d, max_tris)
-    cases = [c for i, c in zip(range(first + count), order) if i >= first]
+    # (throwaway, #4397: ten scenes that no run has used, and the three whose result the change cures)
+    known = (251, 435, 480)
+    cases = [c for i, c in zip(range(first + count - len(known)), order) if i >= first or i in known]
     if len(cases) < count:
         sys.exit(f"the files are enough for {first + len(cases)} scenes only")
     with open(out, "w") as w:
@@ -287,6 +289,17 @@ def measure(c, d, timeout, tool, plant):
     return r
 
 def run(cases, d, out, timeout, tool, plant):
+    old = os.environ.get("OLD_TOOL")
+    if old:      # (old and new library in turns on this machine, five pairs)
+        for c in tw.load_cases(cases):
+            for rep in range(int(os.environ.get("PAIRS", "5"))):
+                for arm in (("old", "new") if rep % 2 == 0 else ("new", "old")):
+                    r = measure(c, d, timeout, old if arm == "old" else tool, plant)
+                    r.update({"arm": arm, "rep": rep})
+                    with open(out, "a") as f:
+                        f.write(json.dumps(r) + "\n")
+                    print("row| " + json.dumps(r), flush=True)
+        return
     done = {r["case"] for r in tw.load_rows([out])} if os.path.exists(out) else set()
     for c in tw.load_cases(cases):
         if c["case"] in done:

@@ -113,11 +113,18 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 372bb16dcc2ae631cb2c1af1d2432417a47c87f0
+          path: old
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Build the benchmark
         run: |
+          mv old "$RUNNER_TEMP/old"
+          (cd "$RUNNER_TEMP/old" && git rev-parse HEAD && dotnet build benchmarks/PartitionRealData/PartitionRealData.csproj -c Release)
           dotnet build benchmarks/PartitionRealData/PartitionRealData.csproj -c Release
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
       - name: Canary (known answers and planted faults)
@@ -138,6 +145,8 @@ jobs:
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
         run: |
+          export OLD_TOOL="$RUNNER_TEMP/old/benchmarks/PartitionRealData/bin/Release/net10.0/PartitionRealData.dll"
+          sha256sum "$RUNNER_TEMP"/old/benchmarks/PartitionRealData/bin/Release/net10.0/geometry3Sharp*.dll benchmarks/PartitionRealData/bin/Release/net10.0/geometry3Sharp*.dll
           python3 -I benchmarks/PartitionRealData/partition.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
       - uses: actions/upload-artifact@v4
         if: always()
