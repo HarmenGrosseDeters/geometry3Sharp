@@ -40,6 +40,10 @@ namespace MiteredRobustHarness
             public double WorstDistX, WorstDistY, WorstDistZ;
             public bool HasWorstDist;
             public bool IsEmptyResult;
+            public int ZoneViolations;
+            public double MaxZoneFailDistOverD;
+            public bool IsSpike;
+            public string WorstZoneFeature = "";
 
             public void AddReason(string tag, string detail)
             {
@@ -932,6 +936,499 @@ namespace MiteredRobustHarness
             }
         }
 
+        // Tight local-geometry allowed zone Z^s(M, d, miterLimit) built purely from input triangles, convex edges,
+        // and convex-fan vertex corners (no reliance on library offset planes, normals, or spatial trees).
+        internal sealed class ZoneIndex
+        {
+            const byte KindPrism = 0, KindWedge = 1, KindCorner = 2;
+
+            struct ZonePrim
+            {
+                public byte Kind;
+                public int Index;
+                public Box3 Box;
+            }
+
+            struct Prism
+            {
+                public Vec3 A, B, C, N;
+            }
+
+            struct Wedge
+            {
+                public Vec3 U, EHat, N1, N2, B1, B2, M;
+                public double Length;
+            }
+
+            struct Corner
+            {
+                public Vec3 V;
+                public double Radius;
+                public Vec3[] Normals;
+            }
+
+            struct BvhNode
+            {
+                public Box3 Box;
+                public int Left, Right, Count;
+            }
+
+            readonly double d, miterLimit, slack;
+            readonly List<Prism> prisms = new List<Prism>();
+            readonly List<Wedge> wedges = new List<Wedge>();
+            readonly List<Corner> corners = new List<Corner>();
+            readonly ZonePrim[] prims;
+            readonly int[] order;
+            readonly BvhNode[] nodes;
+            int nodeCount;
+
+            static bool TryNormalize(Vec3 v, out Vec3 u)
+            {
+                double ls = v.LenSq;
+                if (!(ls > 0.0) || !double.IsFinite(ls)) { u = new Vec3(0, 0, 0); return false; }
+                double inv = 1.0 / Math.Sqrt(ls);
+                u = new Vec3(v.X * inv, v.Y * inv, v.Z * inv);
+                return u.IsFinite;
+            }
+
+            static double PointTriDistSq(Vec3 p, Vec3 a, Vec3 b, Vec3 c)
+            {
+                Vec3 ab = b - a, ac = c - a, ap = p - a;
+                double d1 = Vec3.Dot(ab, ap), d2 = Vec3.Dot(ac, ap);
+                if (d1 <= 0.0 && d2 <= 0.0) return ap.LenSq;
+                Vec3 bp = p - b;
+                double d3 = Vec3.Dot(ab, bp), d4 = Vec3.Dot(ac, bp);
+                if (d3 >= 0.0 && d4 <= d3) return bp.LenSq;
+                double vc = d1 * d4 - d3 * d2;
+                if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+                    double v = d1 / (d1 - d3);
+                    return (p - (a + v * ab)).LenSq;
+                }
+                Vec3 cp = p - c;
+                double d5 = Vec3.Dot(ab, cp), d6 = Vec3.Dot(ac, cp);
+                if (d6 >= 0.0 && d5 <= d6) return cp.LenSq;
+                double vb = d5 * d2 - d1 * d6;
+                if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+                    double w = d2 / (d2 - d6);
+                    return (p - (a + w * ac)).LenSq;
+                }
+                double va = d3 * d6 - d5 * d4;
+                if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+                    double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+                    return (p - (b + w * (c - b))).LenSq;
+                }
+                double denom = 1.0 / (va + vb + vc);
+                double vv = vb * denom, ww = vc * denom;
+                return (p - (a + vv * ab + ww * ac)).LenSq;
+            }
+
+            // Minimum enclosing spherical cap maximizing min_i (u . n_i) over all original fan normals.
+            static double ComputeCapCosPhi(List<Vec3> origNormals, out Vec3 bestU)
+            {
+                bestU = origNormals[0];
+                if (origNormals.Count == 1) return 1.0;
+
+                double[] degSteps = { 0.1, 0.5, 1.0, 2.0 };
+                List<Vec3> dedup = null;
+                double marginRad = 0.1 * Math.PI / 180.0;
+                foreach (double deg in degSteps) {
+                    double cosTol = Math.Cos(deg * Math.PI / 180.0);
+                    dedup = new List<Vec3>(origNormals.Count);
+                    for (int i = 0; i < origNormals.Count; i++) {
+                        Vec3 n = origNormals[i];
+                        bool found = false;
+                        for (int j = 0; j < dedup.Count; j++) {
+                            if (Vec3.Dot(n, dedup[j]) > cosTol) { found = true; break; }
+                        }
+                        if (!found) dedup.Add(n);
+                    }
+                    marginRad = deg * Math.PI / 180.0;
+                    if (dedup.Count <= 28) break;
+                }
+
+                // If still very large (extreme fan), keep up to 28 farthest-point normals for triple search,
+                // always scoring min dot against ALL origNormals.
+                List<Vec3> cand = dedup;
+                if (cand.Count > 28) {
+                    var picked = new List<Vec3>(28) { dedup[0] };
+                    while (picked.Count < 28) {
+                        int bestIdx = -1;
+                        double lowestMaxDot = 2.0;
+                        for (int i = 0; i < dedup.Count; i++) {
+                            double maxD = -2.0;
+                            for (int j = 0; j < picked.Count; j++) {
+                                double dd = Vec3.Dot(dedup[i], picked[j]);
+                                if (dd > maxD) maxD = dd;
+                            }
+                            if (maxD < lowestMaxDot) { lowestMaxDot = maxD; bestIdx = i; }
+                        }
+                        if (bestIdx < 0) break;
+                        picked.Add(dedup[bestIdx]);
+                    }
+                    cand = picked;
+                }
+
+                Vec3 localBestU = origNormals[0];
+                double bestMinDot = -2.0;
+                void TryDir(Vec3 dir)
+                {
+                    if (!TryNormalize(dir, out Vec3 u)) return;
+                    double minD = 2.0;
+                    for (int i = 0; i < origNormals.Count; i++) {
+                        double dd = Vec3.Dot(u, origNormals[i]);
+                        if (dd < minD) {
+                            minD = dd;
+                            if (minD <= bestMinDot) return;
+                        }
+                    }
+                    if (minD > bestMinDot) { bestMinDot = minD; localBestU = u; }
+                }
+
+                int m = cand.Count;
+                for (int i = 0; i < m; i++) TryDir(cand[i]);
+                for (int i = 0; i < m; i++)
+                    for (int j = i + 1; j < m; j++)
+                        TryDir(cand[i] + cand[j]);
+                for (int i = 0; i < m; i++) {
+                    Vec3 ni = cand[i];
+                    for (int j = i + 1; j < m; j++) {
+                        Vec3 e1 = cand[j] - ni;
+                        for (int k = j + 1; k < m; k++) {
+                            Vec3 c = Vec3.Cross(e1, cand[k] - ni);
+                            if (c.LenSq > 1e-24) {
+                                TryDir(c);
+                                TryDir((-1.0) * c);
+                            }
+                        }
+                    }
+                }
+                bestU = localBestU;
+                if (bestMinDot >= 1.0) return Math.Cos(marginRad);
+                if (bestMinDot <= -1.0) return -1.0;
+                double phi = Math.Acos(bestMinDot) + marginRad;
+                return phi >= Math.PI ? -1.0 : Math.Cos(phi);
+            }
+
+            public ZoneIndex(RawMesh input, double side, double distance, double miterLimit, double slack)
+            {
+                d = distance;
+                this.miterLimit = miterLimit;
+                this.slack = slack;
+                double maxCornerRadius = Math.Sqrt(3.0) * miterLimit * d;
+                double maxWedgeRadius = Math.Sqrt(miterLimit * miterLimit + 1.0) * d;
+
+                // Weld vertices by exact position so topology matches geometric adjacency on STL-style meshes.
+                var posId = new Dictionary<PosKey, int>(input.VertCount);
+                var pidPos = new List<Vec3>(input.VertCount);
+                var vidToPid = new int[input.VertCount];
+                for (int v = 0; v < input.VertCount; v++) {
+                    if (!input.VertUsed[v]) { vidToPid[v] = -1; continue; }
+                    Vec3 p = input.GetV(v);
+                    var k = new PosKey(p);
+                    if (!posId.TryGetValue(k, out int pid)) {
+                        pid = pidPos.Count;
+                        posId[k] = pid;
+                        pidPos.Add(p);
+                    }
+                    vidToPid[v] = pid;
+                }
+
+                int nv = pidPos.Count;
+                int nt = input.TriCount;
+                var fPids = new (int a, int b, int c)[nt];
+                var fNorm = new Vec3[nt];
+                var fValid = new bool[nt];
+                var edgeFaces = new Dictionary<long, List<(int tri, int u, int v, int opp)>>(nt * 2);
+                long KeyUndir(int u, int v) => u < v ? (((long)u << 32) | (uint)v) : (((long)v << 32) | (uint)u);
+
+                var primList = new List<ZonePrim>(nt * 2);
+                var vTris = new List<int>[nv];
+
+                for (int t = 0; t < nt; t++) {
+                    int pa = vidToPid[input.T0[t]], pb = vidToPid[input.T1[t]], pc = vidToPid[input.T2[t]];
+                    if (pa == pb || pb == pc || pc == pa) continue;
+                    Vec3 a = pidPos[pa], b = pidPos[pb], c = pidPos[pc];
+                    Vec3 cr = Vec3.Cross(b - a, c - a);
+                    if (!TryNormalize(cr, out Vec3 nf)) continue;
+                    Vec3 n = side * nf;
+                    fPids[t] = (pa, pb, pc);
+                    fNorm[t] = n;
+                    fValid[t] = true;
+
+                    // 1. Face prism
+                    var bx = Box3.Empty;
+                    bx.Expand(a.X, a.Y, a.Z); bx.Expand(b.X, b.Y, b.Z); bx.Expand(c.X, c.Y, c.Z);
+                    Vec3 a2 = a + d * n, b2 = b + d * n, c2 = c + d * n;
+                    bx.Expand(a2.X, a2.Y, a2.Z); bx.Expand(b2.X, b2.Y, b2.Z); bx.Expand(c2.X, c2.Y, c2.Z);
+                    primList.Add(new ZonePrim { Kind = KindPrism, Index = prisms.Count, Box = bx.Expanded(slack) });
+                    prisms.Add(new Prism { A = a, B = b, C = c, N = n });
+
+                    // Track vertex -> valid triangles
+                    if (vTris[pa] == null) vTris[pa] = new List<int>(6);
+                    if (vTris[pb] == null) vTris[pb] = new List<int>(6);
+                    if (vTris[pc] == null) vTris[pc] = new List<int>(6);
+                    vTris[pa].Add(t); vTris[pb].Add(t); vTris[pc].Add(t);
+
+                    // Track edges
+                    void AddEdge(int u, int v, int opp)
+                    {
+                        long key = KeyUndir(u, v);
+                        if (!edgeFaces.TryGetValue(key, out var list)) {
+                            list = new List<(int, int, int, int)>(2);
+                            edgeFaces[key] = list;
+                        }
+                        list.Add((t, u, v, opp));
+                    }
+                    AddEdge(pa, pb, pc);
+                    AddEdge(pb, pc, pa);
+                    AddEdge(pc, pa, pb);
+                }
+
+                // 2. Convex edge wedges & per-vertex edge classification
+                var vHasConvex = new bool[nv];
+                var isConvexEdge = new Dictionary<long, bool>(edgeFaces.Count);
+                var isSplitterEdge = new Dictionary<long, bool>(edgeFaces.Count);
+                double coplanarDot = 1.0 - 1e-12;
+                foreach (var kv in edgeFaces) {
+                    var list = kv.Value;
+                    if (list.Count != 2) {
+                        isSplitterEdge[kv.Key] = true;
+                        continue;
+                    }
+                    var f0 = list[0];
+                    var f1 = list[1];
+                    // Require consistent opposing orientation on the manifold edge.
+                    if (f0.u == f1.u && f0.v == f1.v) {
+                        isSplitterEdge[kv.Key] = true;
+                        continue;
+                    }
+                    Vec3 n1 = fNorm[f0.tri], n2 = fNorm[f1.tri];
+                    double nd = Vec3.Dot(n1, n2);
+                    if (nd >= coplanarDot) continue;
+
+                    Vec3 pu = pidPos[f0.u], pv = pidPos[f0.v];
+                    Vec3 pw1 = pidPos[f0.opp], pw2 = pidPos[f1.opp];
+                    // On side s, edge is convex iff each opposing vertex lies behind the other face's side-s plane.
+                    double s1 = Vec3.Dot(pw2 - pu, n1);
+                    double s2 = Vec3.Dot(pw1 - pu, n2);
+                    if (s1 <= 1e-12 * Math.Max(1.0, (pw2 - pu).Len) && s2 <= 1e-12 * Math.Max(1.0, (pw1 - pu).Len)) {
+                        isConvexEdge[kv.Key] = true;
+                        vHasConvex[f0.u] = true;
+                        vHasConvex[f0.v] = true;
+
+                        if (!TryNormalize(pv - pu, out Vec3 eHat)) continue;
+                        double len = (pv - pu).Len;
+                        if (!TryNormalize(Vec3.Cross(n1, eHat), out Vec3 b1)) continue;
+                        if (Vec3.Dot(pw1 - pu, b1) < 0.0) b1 = (-1.0) * b1;
+                        if (!TryNormalize(Vec3.Cross(n2, eHat), out Vec3 b2)) continue;
+                        if (Vec3.Dot(pw2 - pu, b2) < 0.0) b2 = (-1.0) * b2;
+
+                        Vec3 sumN = n1 + n2;
+                        Vec3 sumB = (-1.0) * (b1 + b2);
+                        Vec3 mRaw = sumN.LenSq >= sumB.LenSq ? sumN : sumB;
+                        if (!TryNormalize(mRaw, out Vec3 mE)) continue;
+
+                        double halfCos = Math.Sqrt(Math.Max(1e-12, 0.5 * (1.0 + nd)));
+                        double re = Math.Min(d / halfCos, maxWedgeRadius);
+                        var wbx = Box3.Empty;
+                        wbx.Expand(pu.X, pu.Y, pu.Z);
+                        wbx.Expand(pv.X, pv.Y, pv.Z);
+                        primList.Add(new ZonePrim { Kind = KindWedge, Index = wedges.Count, Box = wbx.Expanded(re + slack) });
+                        wedges.Add(new Wedge { U = pu, EHat = eHat, N1 = n1, N2 = n2, B1 = b1, B2 = b2, M = mE, Length = len });
+                    } else {
+                        isSplitterEdge[kv.Key] = true;
+                    }
+                }
+
+                // 3. Vertex corners (split umbrella at reflex/non-manifold/open edges into maximal convex fans)
+                for (int v = 0; v < nv; v++) {
+                    if (!vHasConvex[v] || vTris[v] == null || vTris[v].Count < 2) continue;
+                    var incident = vTris[v];
+                    var triSet = new HashSet<int>(incident);
+                    var visited = new HashSet<int>();
+                    Vec3 pv = pidPos[v];
+
+                    foreach (int seed in incident) {
+                        if (!visited.Add(seed)) continue;
+                        var fan = new List<int>();
+                        var q = new Queue<int>();
+                        q.Enqueue(seed);
+                        bool fanHasConvex = false;
+                        while (q.Count > 0) {
+                            int t = q.Dequeue();
+                            fan.Add(t);
+                            var (pa, pb, pc) = fPids[t];
+                            int o1 = pa == v ? pb : (pb == v ? pc : pa);
+                            int o2 = pa == v ? pc : (pb == v ? pa : pb);
+                            void Step(int other)
+                            {
+                                long ek = KeyUndir(v, other);
+                                if (isSplitterEdge.ContainsKey(ek)) return;
+                                if (isConvexEdge.ContainsKey(ek)) fanHasConvex = true;
+                                if (!edgeFaces.TryGetValue(ek, out var ef)) return;
+                                foreach (var item in ef) {
+                                    if (item.tri != t && triSet.Contains(item.tri) && visited.Add(item.tri))
+                                        q.Enqueue(item.tri);
+                                }
+                            }
+                            Step(o1);
+                            Step(o2);
+                        }
+                        if (!fanHasConvex || fan.Count < 2) continue;
+                        var norms = new List<Vec3>(fan.Count);
+                        foreach (int ft in fan) norms.Add(fNorm[ft]);
+                        double cosPhi = ComputeCapCosPhi(norms, out _);
+                        double rM = cosPhi > 1e-6 ? Math.Min(d / cosPhi, maxCornerRadius) : maxCornerRadius;
+                        var cbx = Box3.Empty;
+                        cbx.Expand(pv.X, pv.Y, pv.Z);
+                        primList.Add(new ZonePrim { Kind = KindCorner, Index = corners.Count, Box = cbx.Expanded(rM + slack) });
+                        corners.Add(new Corner { V = pv, Radius = rM, Normals = norms.ToArray() });
+                    }
+                }
+
+                prims = primList.ToArray();
+                order = new int[prims.Length];
+                for (int i = 0; i < prims.Length; i++) order[i] = i;
+                nodes = new BvhNode[Math.Max(1, 2 * prims.Length)];
+                if (prims.Length > 0) Build(0, prims.Length);
+            }
+
+            int Build(int start, int count)
+            {
+                int id = nodeCount++;
+                var bx = Box3.Empty;
+                for (int i = start; i < start + count; i++)
+                    bx.Expand(prims[order[i]].Box);
+                if (count <= 4) {
+                    nodes[id] = new BvhNode { Box = bx, Left = start, Right = -1, Count = count };
+                    return id;
+                }
+                double dx = bx.MaxX - bx.MinX, dy = bx.MaxY - bx.MinY, dz = bx.MaxZ - bx.MinZ;
+                int axis = dx >= dy && dx >= dz ? 0 : (dy >= dz ? 1 : 2);
+                int mid = start + count / 2;
+                Array.Sort(order, start, count, Comparer<int>.Create((i, j) => {
+                    Box3 bi = prims[i].Box, bj = prims[j].Box;
+                    double ci = axis == 0 ? bi.MinX + bi.MaxX : (axis == 1 ? bi.MinY + bi.MaxY : bi.MinZ + bi.MaxZ);
+                    double cj = axis == 0 ? bj.MinX + bj.MaxX : (axis == 1 ? bj.MinY + bj.MaxY : bj.MinZ + bj.MaxZ);
+                    return ci.CompareTo(cj);
+                }));
+                int left = Build(start, mid - start);
+                int right = Build(mid, start + count - mid);
+                nodes[id] = new BvhNode { Box = bx, Left = left, Right = right, Count = 0 };
+                return id;
+            }
+
+            bool ContainsPrim(in ZonePrim zp, Vec3 p)
+            {
+                if (zp.Kind == KindPrism) {
+                    Prism pr = prisms[zp.Index];
+                    double h = Vec3.Dot(p - pr.A, pr.N);
+                    if (h < -slack || h > d + slack) return false;
+                    Vec3 pProj = p - h * pr.N;
+                    return PointTriDistSq(pProj, pr.A, pr.B, pr.C) <= slack * slack;
+                }
+                if (zp.Kind == KindWedge) {
+                    Wedge w = wedges[zp.Index];
+                    Vec3 dp = p - w.U;
+                    double t = Vec3.Dot(dp, w.EHat);
+                    if (t < -slack || t > w.Length + slack) return false;
+                    Vec3 q = dp - t * w.EHat;
+                    return Vec3.Dot(q, w.N1) <= d + slack
+                        && Vec3.Dot(q, w.N2) <= d + slack
+                        && Vec3.Dot(q, w.B1) <= slack
+                        && Vec3.Dot(q, w.B2) <= slack
+                        && Vec3.Dot(q, w.M) <= miterLimit * d + slack;
+                }
+                Corner c = corners[zp.Index];
+                Vec3 dv = p - c.V;
+                double rLim = c.Radius + slack;
+                if (dv.LenSq > rLim * rLim) return false;
+                Vec3[] ns = c.Normals;
+                for (int i = 0; i < ns.Length; i++) {
+                    if (Vec3.Dot(dv, ns[i]) > d + slack) return false;
+                }
+                return true;
+            }
+
+            public bool Contains(Vec3 p)
+            {
+                if (nodeCount == 0) return false;
+                int[] stack = new int[128];
+                int sp = 0;
+                stack[sp++] = 0;
+                while (sp > 0) {
+                    ref BvhNode nd = ref nodes[stack[--sp]];
+                    ref Box3 b = ref nd.Box;
+                    if (p.X < b.MinX || p.X > b.MaxX || p.Y < b.MinY || p.Y > b.MaxY || p.Z < b.MinZ || p.Z > b.MaxZ)
+                        continue;
+                    if (nd.Count > 0) {
+                        for (int i = nd.Left; i < nd.Left + nd.Count; i++) {
+                            if (ContainsPrim(in prims[order[i]], p)) return true;
+                        }
+                    } else {
+                        stack[sp++] = nd.Left;
+                        stack[sp++] = nd.Right;
+                    }
+                }
+                return false;
+            }
+        }
+
+        static List<List<int>> GetInputComponents(RawMesh input)
+        {
+            var uf = new int[input.VertCount];
+            for (int i = 0; i < uf.Length; i++) uf[i] = i;
+            int Find(int x)
+            {
+                while (uf[x] != x) { uf[x] = uf[uf[x]]; x = uf[x]; }
+                return x;
+            }
+            void Union(int a, int b)
+            {
+                int ra = Find(a), rb = Find(b);
+                if (ra != rb) uf[ra] = rb;
+            }
+            // Also weld identical positions so disconnected STL shards of the same solid stay grouped
+            var posId = new Dictionary<PosKey, int>(input.VertCount);
+            for (int v = 0; v < input.VertCount; v++) {
+                if (!input.VertUsed[v]) continue;
+                var k = new PosKey(input.GetV(v));
+                if (posId.TryGetValue(k, out int first)) Union(v, first);
+                else posId[k] = v;
+            }
+            for (int t = 0; t < input.TriCount; t++) {
+                Union(input.T0[t], input.T1[t]);
+                Union(input.T1[t], input.T2[t]);
+            }
+            var map = new Dictionary<int, List<int>>();
+            for (int t = 0; t < input.TriCount; t++) {
+                int r = Find(input.T0[t]);
+                if (!map.TryGetValue(r, out var list)) { list = new List<int>(); map[r] = list; }
+                list.Add(t);
+            }
+            return new List<List<int>>(map.Values);
+        }
+
+        static string DescribeNearestFeature(RawMesh input, RawBvh inBvh, Vec3 p)
+        {
+            // Scan input triangles near p (fallback diagnostic only, called at most once per failing mesh).
+            double bestD2 = double.PositiveInfinity;
+            int bestT = -1;
+            for (int t = 0; t < input.TriCount; t++) {
+                Vec3 a = input.GetV(input.T0[t]), b = input.GetV(input.T1[t]), c = input.GetV(input.T2[t]);
+                Vec3 ctr = (1.0 / 3.0) * (a + b + c);
+                double d2 = (p - ctr).LenSq;
+                if (d2 < bestD2) { bestD2 = d2; bestT = t; }
+            }
+            if (bestT < 0) return "";
+            Vec3 pa = input.GetV(input.T0[bestT]), pb = input.GetV(input.T1[bestT]), pc = input.GetV(input.T2[bestT]);
+            Vec3 n = Vec3.Cross(pb - pa, pc - pa);
+            double nl = n.Len;
+            if (nl == 0) return $"t={bestT}(degen)";
+            n = (1.0 / nl) * n;
+            return string.Format(CultureInfo.InvariantCulture, "near_t={0} n=({1:F2},{2:F2},{3:F2})", bestT, n.X, n.Y, n.Z);
+        }
+
         public static JudgeReport VerifyEmpty(
             DMesh3 inputMesh,
             MeshMiteredOffset.OffsetModes mode,
@@ -965,7 +1462,9 @@ namespace MiteredRobustHarness
             double maxAbs = input.Bounds.MaxAbs;
             double ulpSlack = 64.0 * maxAbs * DoubleEps;
             double roundTol = Math.Max(1e-4 * distance, ulpSlack);
-            double outerBound = 1.02 * Math.Sqrt(3.0) * miterLimit * distance + roundTol;
+            double tolFrac = 0.02;
+            double slack = tolFrac * distance + roundTol;
+            var zNeg = new ZoneIndex(input, -1.0, distance, miterLimit, slack);
             double maxDepth = 0.0;
             bool foundDeep = false;
 
@@ -975,13 +1474,44 @@ namespace MiteredRobustHarness
                 if (!inBvh.IsInside(p)) return;
                 double dist = inBvh.MinDist(p);
                 if (dist > maxDepth) maxDepth = dist;
-                if (dist > outerBound && !foundDeep) {
-                    foundDeep = true;
-                    rep.AddReason("false-empty-interior", string.Format(CultureInfo.InvariantCulture, "interior point at {0:G4}*d > {1:G4}*d", dist / distance, outerBound / distance));
+                if (dist > distance + slack && !zNeg.Contains(p)) {
+                    rep.ZoneViolations++;
+                    if (dist / distance > rep.MaxZoneFailDistOverD) rep.MaxZoneFailDistOverD = dist / distance;
+                    if (!foundDeep) {
+                        foundDeep = true;
+                        rep.AddReason("false-empty-interior", string.Format(CultureInfo.InvariantCulture, "interior point at {0:G4}*d outside allowed inward zone", dist / distance));
+                    }
                 }
             }
 
             TestPt(input.Bounds.Center);
+            var inComps = GetInputComponents(input);
+            foreach (var comp in inComps) {
+                Box3 cbx = Box3.Empty;
+                foreach (int t in comp) {
+                    Vec3 a = input.GetV(input.T0[t]), b = input.GetV(input.T1[t]), c = input.GetV(input.T2[t]);
+                    cbx.Expand(a.X, a.Y, a.Z); cbx.Expand(b.X, b.Y, b.Z); cbx.Expand(c.X, c.Y, c.Z);
+                }
+                TestPt(cbx.Center);
+                int strideC = Math.Max(1, comp.Count / 16);
+                double[] mults = { 1.1, 1.5, 2.0, 4.0, 6.0 };
+                for (int i = 0; i < comp.Count; i += strideC) {
+                    int t = comp[i];
+                    Vec3 a = input.GetV(input.T0[t]), b = input.GetV(input.T1[t]), c = input.GetV(input.T2[t]);
+                    Vec3 n = Vec3.Cross(b - a, c - a);
+                    double nl = n.Len;
+                    if (nl == 0) continue;
+                    n = (1.0 / nl) * n;
+                    Vec3 ctr = (1.0 / 3.0) * (a + b + c);
+                    for (int m = 0; m < mults.Length; m++) {
+                        Vec3 p = ctr - (mults[m] * distance) * n;
+                        if (p.X >= input.Bounds.MinX && p.X <= input.Bounds.MaxX &&
+                            p.Y >= input.Bounds.MinY && p.Y <= input.Bounds.MaxY &&
+                            p.Z >= input.Bounds.MinZ && p.Z <= input.Bounds.MaxZ)
+                            TestPt(p);
+                    }
+                }
+            }
             for (int i = 1; i <= 4096; i++) {
                 double fx = Halton(i, 2), fy = Halton(i, 3), fz = Halton(i, 5);
                 var p = new Vec3(
@@ -989,24 +1519,6 @@ namespace MiteredRobustHarness
                     input.Bounds.MinY + fy * (input.Bounds.MaxY - input.Bounds.MinY),
                     input.Bounds.MinZ + fz * (input.Bounds.MaxZ - input.Bounds.MinZ));
                 TestPt(p);
-            }
-            // Inward face probes
-            int stride = Math.Max(1, input.TriCount / 500);
-            double[] mults = { 2.0, 4.0, 8.0, 16.0 };
-            for (int t = 0; t < input.TriCount; t += stride) {
-                Vec3 a = input.GetV(input.T0[t]), b = input.GetV(input.T1[t]), c = input.GetV(input.T2[t]);
-                Vec3 n = Vec3.Cross(b - a, c - a);
-                double nl = n.Len;
-                if (nl == 0) continue;
-                n = (1.0 / nl) * n;
-                Vec3 ctr = (1.0 / 3.0) * (a + b + c);
-                for (int m = 0; m < mults.Length; m++) {
-                    Vec3 p = ctr - (mults[m] * distance) * n;
-                    if (p.X >= input.Bounds.MinX && p.X <= input.Bounds.MaxX &&
-                        p.Y >= input.Bounds.MinY && p.Y <= input.Bounds.MaxY &&
-                        p.Z >= input.Bounds.MinZ && p.Z <= input.Bounds.MaxZ)
-                        TestPt(p);
-                }
             }
             rep.MaxInteriorDepthOverD = distance > 0 ? maxDepth / distance : 0.0;
             return rep;
@@ -1246,18 +1758,30 @@ namespace MiteredRobustHarness
                 ? new SegmentBvh(openRimEdges)
                 : null;
 
-            double diag = Math.Max(1e-300, input.Bounds.Diag);
-            double tolFrac = (distance >= 1e-3 * diag) ? 0.02 : 0.05;
+            double tolFrac = 0.02;
             double maxAbs = Math.Max(input.Bounds.MaxAbs, res.Bounds.MaxAbs);
             double ulpSlack = 64.0 * maxAbs * DoubleEps;
             double roundTol = Math.Max(1e-4 * distance, ulpSlack);
+            double slack = tolFrac * distance + roundTol;
             double minAllowed = Math.Max(0.0, (1.0 - tolFrac) * distance - roundTol);
-            double maxEnvelope = Math.Sqrt(3.0) * miterLimit * distance;
-            double maxAllowed = (1.0 + tolFrac) * maxEnvelope + roundTol;
             double rimCollar = 1.10 * distance + roundTol;
+
+            ZoneIndex zPos = (mode == MeshMiteredOffset.OffsetModes.Outward || mode == MeshMiteredOffset.OffsetModes.DoubleSided)
+                ? new ZoneIndex(input, +1.0, distance, miterLimit, slack) : null;
+            ZoneIndex zNeg = (mode == MeshMiteredOffset.OffsetModes.Inward || mode == MeshMiteredOffset.OffsetModes.DoubleSided)
+                ? new ZoneIndex(input, -1.0, distance, miterLimit, slack) : null;
+
+            bool IsInAllowedZone(Vec3 p, double distToInput)
+            {
+                if (distToInput <= distance + slack) return true;
+                if (zPos != null && zPos.Contains(p)) return true;
+                if (zNeg != null && zNeg.Contains(p)) return true;
+                return false;
+            }
 
             double minDistSeen = double.PositiveInfinity;
             double maxDistSeen = 0.0;
+            int sideViolations = 0;
             void CheckSurfPt(Vec3 p)
             {
                 rep.SurfaceSamples++;
@@ -1266,16 +1790,9 @@ namespace MiteredRobustHarness
                     rep.AddReason("non-finite-dist", "surface distance not finite");
                     return;
                 }
-                if (dist > maxDistSeen) {
+                if (dist > maxDistSeen)
                     maxDistSeen = dist;
-                    if (dist > maxAllowed) {
-                        rep.WorstDistX = p.X; rep.WorstDistY = p.Y; rep.WorstDistZ = p.Z;
-                        rep.HasWorstDist = true;
-                    }
-                }
-                if (dist > maxAllowed) {
-                    rep.AboveBoundCount++;
-                }
+
                 if (dist < minAllowed) {
                     if (rimBvh != null && rimBvh.MinDist(p) <= rimCollar) {
                         rep.RimExempted++;
@@ -1287,8 +1804,27 @@ namespace MiteredRobustHarness
                         rep.HasWorstDist = true;
                     }
                     rep.BelowBoundCount++;
-                } else if (dist < minDistSeen) {
-                    minDistSeen = dist;
+                } else {
+                    if (dist < minDistSeen)
+                        minDistSeen = dist;
+                    if (inClosed && (mode == MeshMiteredOffset.OffsetModes.Outward || mode == MeshMiteredOffset.OffsetModes.Inward)) {
+                        bool inIn = inBvh.IsInside(p);
+                        if (mode == MeshMiteredOffset.OffsetModes.Outward && inIn) sideViolations++;
+                        else if (mode == MeshMiteredOffset.OffsetModes.Inward && !inIn) sideViolations++;
+                    }
+                }
+
+                if (!IsInAllowedZone(p, dist)) {
+                    rep.AboveBoundCount++;
+                    rep.ZoneViolations++;
+                    rep.IsSpike = true;
+                    double ratio = dist / distance;
+                    if (ratio > rep.MaxZoneFailDistOverD) {
+                        rep.MaxZoneFailDistOverD = ratio;
+                        rep.WorstDistX = p.X; rep.WorstDistY = p.Y; rep.WorstDistZ = p.Z;
+                        rep.HasWorstDist = true;
+                        rep.WorstZoneFeature = DescribeNearestFeature(input, inBvh, p);
+                    }
                 }
             }
 
@@ -1307,9 +1843,11 @@ namespace MiteredRobustHarness
             if (rep.BelowBoundCount > 0)
                 rep.AddReason("dist-below-bound", string.Format(CultureInfo.InvariantCulture, "{0} sample(s), min={1:G4}*d < {2:G4}*d", rep.BelowBoundCount, rep.MinSurfDistOverD, minAllowed / distance));
             if (rep.AboveBoundCount > 0)
-                rep.AddReason("dist-above-bound", string.Format(CultureInfo.InvariantCulture, "{0} sample(s), max={1:G4}*d > {2:G4}*d", rep.AboveBoundCount, rep.MaxSurfDistOverD, maxAllowed / distance));
+                rep.AddReason("zone-above-bound", string.Format(CultureInfo.InvariantCulture, "{0} sample(s), max={1:G4}*d outside allowed zone ({2})", rep.AboveBoundCount, rep.MaxZoneFailDistOverD, rep.WorstZoneFeature));
+            if (sideViolations > 0)
+                rep.AddReason("wrong-side-surface", $"{sideViolations} surface sample(s) on wrong side of input");
 
-            // 7. Volumetric containment & cavity check
+            // 7. Volumetric containment & cavity check using tight local-geometry zone
             void CheckVolPt(Vec3 p)
             {
                 rep.VolumeSamples++;
@@ -1317,50 +1855,61 @@ namespace MiteredRobustHarness
                 bool inIn = inClosed && inBvh.IsInside(p);
                 bool inRes = resBvh.IsInside(p);
                 double distRim = rimBvh != null ? rimBvh.MinDist(p) : double.PositiveInfinity;
+                bool inZone = IsInAllowedZone(p, distIn);
 
                 if (mode == MeshMiteredOffset.OffsetModes.Outward) {
                     if ((inIn || distIn < minAllowed) && !inRes)
                         rep.InsideViolations++;
-                    else if (!inIn && distIn > maxAllowed && inRes)
+                    else if (!inIn && !inZone && inRes)
                         rep.OutsideViolations++;
                 } else if (mode == MeshMiteredOffset.OffsetModes.Inward) {
                     if ((!inIn || distIn < minAllowed) && inRes)
                         rep.OutsideViolations++;
-                    else if (inIn && distIn > maxAllowed && !inRes)
+                    else if (inIn && !inZone && !inRes)
                         rep.InsideViolations++;
                 } else { // DoubleSided
                     if (distIn < minAllowed && (inClosed || distRim > rimCollar) && !inRes)
                         rep.InsideViolations++;
-                    else if (distIn > maxAllowed && inRes)
+                    else if (!inZone && (inClosed || distRim > rimCollar) && inRes)
                         rep.OutsideViolations++;
                 }
             }
 
-            // A. Targeted normal probes from up to 1,500 stratified input triangles
-            int tStride = Math.Max(1, input.TriCount / 1500);
-            for (int t = 0; t < input.TriCount; t += tStride) {
-                Vec3 a = input.GetV(input.T0[t]), b = input.GetV(input.T1[t]), c = input.GetV(input.T2[t]);
-                Vec3 n = Vec3.Cross(b - a, c - a);
-                double nl = n.Len;
-                if (nl == 0) continue;
-                n = (1.0 / nl) * n;
-                Vec3 ctr = (1.0 / 3.0) * (a + b + c);
-                if (mode == MeshMiteredOffset.OffsetModes.Outward) {
-                    CheckVolPt(ctr + (0.5 * distance) * n);
-                    CheckVolPt(ctr + (maxAllowed + 0.15 * distance) * n);
-                } else if (mode == MeshMiteredOffset.OffsetModes.Inward) {
-                    CheckVolPt(ctr - (0.5 * distance) * n);
-                    CheckVolPt(ctr - (maxAllowed + 0.2 * distance) * n);
-                } else {
-                    CheckVolPt(ctr + (0.5 * distance) * n);
-                    CheckVolPt(ctr - (0.5 * distance) * n);
-                    CheckVolPt(ctr + (maxAllowed + 0.2 * distance) * n);
-                    CheckVolPt(ctr - (maxAllowed + 0.2 * distance) * n);
+            // A. Targeted normal probes across every connected component (at least 8 tris/component, up to ~1,500 total)
+            var inComps = GetInputComponents(input);
+            int globalStride = Math.Max(1, input.TriCount / 1500);
+            double[] outMults = { 1.05, 1.5, 3.0 };
+            foreach (var comp in inComps) {
+                int cStride = Math.Max(1, Math.Min(globalStride, comp.Count / 8));
+                for (int i = 0; i < comp.Count; i += cStride) {
+                    int t = comp[i];
+                    Vec3 a = input.GetV(input.T0[t]), b = input.GetV(input.T1[t]), c = input.GetV(input.T2[t]);
+                    Vec3 n = Vec3.Cross(b - a, c - a);
+                    double nl = n.Len;
+                    if (nl == 0) continue;
+                    n = (1.0 / nl) * n;
+                    Vec3 ctr = (1.0 / 3.0) * (a + b + c);
+                    if (mode == MeshMiteredOffset.OffsetModes.Outward) {
+                        CheckVolPt(ctr + (0.5 * distance) * n);
+                        for (int m = 0; m < outMults.Length; m++)
+                            CheckVolPt(ctr + (outMults[m] * distance) * n);
+                    } else if (mode == MeshMiteredOffset.OffsetModes.Inward) {
+                        CheckVolPt(ctr - (0.5 * distance) * n);
+                        for (int m = 0; m < outMults.Length; m++)
+                            CheckVolPt(ctr - (outMults[m] * distance) * n);
+                    } else {
+                        CheckVolPt(ctr + (0.5 * distance) * n);
+                        CheckVolPt(ctr - (0.5 * distance) * n);
+                        for (int m = 0; m < outMults.Length; m++) {
+                            CheckVolPt(ctr + (outMults[m] * distance) * n);
+                            CheckVolPt(ctr - (outMults[m] * distance) * n);
+                        }
+                    }
                 }
             }
 
             // B. Stratified Halton probes in input.Bounds (2048) and expanded result.Bounds (2048)
-            Box3 expRes = res.Bounds.Expanded(maxAllowed + 0.5 * distance);
+            Box3 expRes = res.Bounds.Expanded(2.0 * distance);
             for (int i = 1; i <= 2048; i++) {
                 double fx = Halton(i, 2), fy = Halton(i, 3), fz = Halton(i, 5);
                 CheckVolPt(new Vec3(

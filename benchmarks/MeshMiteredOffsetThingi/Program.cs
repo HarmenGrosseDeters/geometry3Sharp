@@ -21,6 +21,7 @@ using System.Text.Json;
 using g3;
 using gs;
 using geometry3Sharp.Tests;
+using MiteredRobustHarness;
 
 static class Program
 {
@@ -104,7 +105,19 @@ static class Program
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
             row["cut_back_corners"] = MiteredOffsetHooks.CutBackCornerCount(op);
-            if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
+            if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) {
+                var jEmpty = MiteredIndependentJudge.VerifyEmpty(mesh, mode, d, miter, op.Result);
+                row["tight_ok"] = jEmpty.Passed;
+                row["empty_max_depth_over_d"] = jEmpty.MaxInteriorDepthOverD;
+                row["tight_reasons"] = Head(jEmpty.Summary, 400);
+                if (!jEmpty.Passed) {
+                    row["oracle"] = Head(jEmpty.Summary);
+                    Emit(row, "oracle-fail");
+                    return 0;
+                }
+                Emit(row, "empty");
+                return 0;
+            }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
                 row["error"] = Head(op.Error ?? "", 1400);
                 if (lastVerify != null && (op.Error ?? "").Contains("below offset distance bound")) {
@@ -122,18 +135,24 @@ static class Program
                 : !Invariance.AllFinite(res) ? "non-finite"
                 : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
             if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Emit(row, "not-clean"); return 0; }
-            var rep = MiteredOffsetOracle.CheckSampledContainment(mesh, res, mode, d, miter);
-            row["samples"] = rep.SamplesChecked;
-            row["surface_samples"] = rep.SurfaceSamplesChecked;
-            row["inside_violations"] = rep.MustBeInsideViolations;
-            row["outside_violations"] = rep.MustBeOutsideViolations;
-            row["distance_violations"] = rep.SurfaceDistanceViolations;
-            row["min_surface_dist_over_d"] = rep.MinObservedSurfaceDist / d;
-            row["max_surface_dist_over_d"] = rep.MaxObservedSurfaceDist / d;
+            var jsw = Stopwatch.StartNew();
+            var j = MiteredIndependentJudge.VerifySuccess(mesh, res, mode, d, miter);
+            row["judge_ms"] = jsw.ElapsedMilliseconds;
+            row["tight_ok"] = j.Passed;
+            row["spike"] = j.IsSpike;
+            row["zone_violations"] = j.ZoneViolations;
+            row["inside_violations"] = j.InsideViolations;
+            row["outside_violations"] = j.OutsideViolations;
+            row["distance_violations"] = j.BelowBoundCount + j.AboveBoundCount;
+            row["min_surf_dist_over_d"] = double.IsFinite(j.MinSurfDistOverD) ? j.MinSurfDistOverD : -1.0;
+            row["max_surf_dist_over_d"] = j.MaxSurfDistOverD;
+            row["max_zone_fail_dist_over_d"] = j.MaxZoneFailDistOverD;
+            row["tight_reasons"] = Head(j.Summary, 400);
+            if (!string.IsNullOrEmpty(j.WorstZoneFeature)) row["worst_zone_feature"] = j.WorstZoneFeature;
             if (Array.IndexOf(args, "--diag") >= 0) row["diag_test"] = NotchDiagnostics(mesh, res, d, 2.0);      // (exercises the diagnostics on a passing case)
-            if (!rep.Passed) {
-                row["oracle"] = Head(rep.FailureSummary);
-                row["notches"] = NotchDiagnostics(mesh, res, d);
+            if (!j.Passed) {
+                row["oracle"] = Head(j.Summary);
+                if (j.BelowBoundCount > 0) row["notches"] = NotchDiagnostics(mesh, res, d);
                 Emit(row, "oracle-fail");
                 return 0;
             }
@@ -312,11 +331,12 @@ static class Program
                         : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
                     if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); v = "not-clean"; }
                     else {
-                        var rep = MiteredOffsetOracle.CheckSampledContainment(c.mesh, res, c.mode, d, 4.0);
-                        row["inside_violations"] = rep.MustBeInsideViolations;
-                        row["outside_violations"] = rep.MustBeOutsideViolations;
-                        row["distance_violations"] = rep.SurfaceDistanceViolations;
-                        if (!rep.Passed) { row["oracle"] = Head(rep.FailureSummary); v = "oracle-fail"; }
+                        var rep = MiteredIndependentJudge.VerifySuccess(c.mesh, res, c.mode, d, 4.0);
+                        row["inside_violations"] = rep.InsideViolations;
+                        row["outside_violations"] = rep.OutsideViolations;
+                        row["zone_violations"] = rep.ZoneViolations;
+                        row["spike"] = rep.IsSpike;
+                        if (!rep.Passed) { row["oracle"] = Head(rep.Summary); v = "oracle-fail"; }
                         else v = "ok";
                     }
                 }
@@ -331,6 +351,39 @@ static class Program
             row["canary_pass"] = pass;
             if (!pass) allPass = false;
             Emit(row, v);
+        }
+        // Canary #7: exact 26-triangle chamfered box from #3134 comment 8148778202 must be caught as a spike.
+        {
+            double[] xs = { -4.0, 0.0, 4.0 };
+            (double y, double z)[] prof = { (0.0, 0.25), (0.0, 0.0), (0.125, -0.125), (4.0, -0.125), (4.0, 0.25) };
+            var box26 = new DMesh3(false, false, false, false);
+            var vid = new int[3, 5];
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 5; j++) {
+                    double x = xs[i], y = prof[j].y, z = prof[j].z;
+                    if (i == 1 && j == 2) { x += 0.25; y -= 0.0001; }
+                    vid[i, j] = box26.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int i = 0; i < 2; i++)
+                for (int j = 0; j < 5; j++) {
+                    int k = (j + 1) % 5;
+                    box26.AppendTriangle(vid[i, j], vid[i, k], vid[i + 1, k]);
+                    box26.AppendTriangle(vid[i, j], vid[i + 1, k], vid[i + 1, j]);
+                }
+            for (int j = 1; j <= 3; j++) {
+                box26.AppendTriangle(vid[0, 0], vid[0, j + 1], vid[0, j]);
+                box26.AppendTriangle(vid[2, 0], vid[2, j], vid[2, j + 1]);
+            }
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(box26), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 1.0, MiterLimit = 4.0 };
+            op.Compute();
+            var jRep = MiteredIndependentJudge.VerifySuccess(box26, op.Result, MeshMiteredOffset.OffsetModes.Outward, 1.0, 4.0);
+            bool caught = op.Status == MeshMiteredOffset.OffsetStatus.Success && !jRep.Passed && jRep.IsSpike;
+            var crow = new Dictionary<string, object> {
+                ["canary"] = true, ["id"] = "canary-box26-spike", ["mode"] = "Outward", ["status"] = op.Status.ToString(),
+                ["spike"] = jRep.IsSpike, ["max_zone_fail_dist_over_d"] = jRep.MaxZoneFailDistOverD, ["canary_pass"] = caught
+            };
+            if (!caught) allPass = false;
+            Emit(crow, caught ? "spike-caught" : "spike-missed");
         }
         return allPass ? 0 : 1;
     }

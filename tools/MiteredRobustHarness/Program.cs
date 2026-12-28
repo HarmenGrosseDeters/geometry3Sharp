@@ -24,6 +24,7 @@ namespace MiteredRobustHarness
                 return 1;
             }
             if (args[0] == "--gate") return RunGate();
+            if (args[0] == "--gate-tight") return TightGate.Run();
             if (args[0] == "--worker") return RunWorker();
             if (args[0] == "--generated-search" && args.Length >= 2) {
                 string sliceDir = Opt(args, "--slice-dir");
@@ -180,6 +181,10 @@ namespace MiteredRobustHarness
                     row["max_surf_d"] = j.MaxSurfDistOverD;
                     row["below_cnt"] = j.BelowBoundCount;
                     row["above_cnt"] = j.AboveBoundCount;
+                    row["spike"] = j.IsSpike;
+                    row["zone_viol"] = j.ZoneViolations;
+                    row["max_zone_fail_d"] = j.MaxZoneFailDistOverD;
+                    if (!string.IsNullOrEmpty(j.WorstZoneFeature)) row["worst_zone_feat"] = j.WorstZoneFeature;
                     row["inside_viol"] = j.InsideViolations;
                     row["outside_viol"] = j.OutsideViolations;
                     row["crossings"] = j.CrossingPairs;
@@ -475,7 +480,7 @@ namespace MiteredRobustHarness
                     break;
                 }
             }
-            ExpectCaught("planted_miter_spike_1.04", MiteredIndependentJudge.VerifySuccess(cube, spike, MeshMiteredOffset.OffsetModes.Outward, cubeD, mlSpike), "dist-above-bound");
+            ExpectCaught("planted_miter_spike_1.04", MiteredIndependentJudge.VerifySuccess(cube, spike, MeshMiteredOffset.OffsetModes.Outward, cubeD, mlSpike), "zone-above-bound");
 
             // 4. planted_missing_body: drop one cube from 2-cube Outward
             var twoIn = GeneratedShapeSearch.MakeBox(0, 0, 0, 10, 10, 10);
