@@ -167,7 +167,7 @@ namespace TetRealData
         {
             if (arm == "library") {
                 var t = new MeshEnvelopeTetrahedralization(mesh); bool ok = t.Compute();
-                note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
+                note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, small parts kept {(t.SmallPartsKept == null ? "not compared" : t.SmallPartsKept.Value ? "yes" : "no")}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
                 if (!ok) note = $"refused: {t.Status} {t.Error} | {note}"; return ok ? t.Result : null;
             }
             if (arm != "default" && arm != "finished") throw new ArgumentException("no such method: " + arm);

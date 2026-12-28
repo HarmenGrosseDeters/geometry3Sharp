@@ -31,6 +31,9 @@ def more(paths):
                 m = re.search(r"small_parts_input (\d+), small_parts (\d+), small_hollows_input (\d+), small_hollows (\d+)", line)
                 if m and p[1] == "library":
                     small[p[0]] = m[1] != m[2] or m[3] != m[4]
+                    flag = re.search(r"small parts kept (\w+)", line)
+                    if flag and flag[1] != ("no" if small[p[0]] else "yes"):
+                        print("the flag SmallPartsKept contradicts the counts:", p[0], flag[1])
     return volume, only_one, peak, small
 
 
@@ -74,6 +77,7 @@ def main(paths):
     memory = lambda i, a: peak.get((i, a), math.nan) if a not in used else max(peak.get((i, x), 0) for x in ("library", used[a][i]))
     value = lambda pattern: lambda i, a: ev.number(pattern, get(i, pick(i, a)).get("judge"), math.nan)
     far = lambda i, a: max(value(r"input at most ([\d.]+) %")(i, a), value(r"border ([\d.]+) % from the input")(i, a))
+    print(f"small parts or hollow spaces lost or added by the class (SmallPartsKept false): {sum(small.get(i, False) for i in closed)} of {sum(own(i, 'library') for i in closed)} successes")
     arms = [a for a in ("S1", "S2", "library", "default", "ftetwild") if a in used or any((i, a) in rows for i in closed)]
     print("| | " + " | ".join(NAMES[a] for a in arms) + " |\n|---|" + "---|" * len(arms))
 
@@ -82,6 +86,7 @@ def main(paths):
     k = {a: [i for i in closed if is_right(i, a)] for a in arms}
     line("right", lambda a: "%d = %.0f %% (%.0f to %.0f)" % (len(k[a]), 100 * len(k[a]) / len(closed), *(100 * x for x in ev.wilson(len(k[a]), len(closed)))))
     line("right without the angle rules", lambda a: str(sum(is_right(i, a) or shaped(get(i, pick(i, a))) for i in closed)))
+    line("passes the second check, whatever the judge says", lambda a: str(sum(own(i, pick(i, a)) and get(i, pick(i, a)).get("sides", "").startswith("PASSES") for i in closed)))
     line("success that a check refuses", lambda a: str(sum(wrong(i, a) for i in closed)))
     line("says itself that it failed", lambda a: str(sum(not own(i, pick(i, a)) for i in closed)))
     line("volumes differ by more than 1 %, of the right ones", lambda a: f"{sum(volume.get((i, pick(i, a)), math.inf) > 1 for i in k[a])}, median {median([volume.get((i, pick(i, a)), math.inf) for i in k[a]]):.2f} %")
