@@ -263,7 +263,7 @@ def run(cases, out, data, modes):
     print("selfcheck ok", json.dumps(prov), flush=True)
 
     def emit(w, row):
-        if row.get("mode") == "robust":
+        if row.get("mode") in PAIR:
             row["look"] = to_look(row)
         w.write(json.dumps(row) + "\n")
         w.flush()
@@ -457,7 +457,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust,robust_old")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)

@@ -310,7 +310,7 @@ class Pairs(unittest.TestCase):
         def times(ms):
             left = list(ms)
             def runs(cmd, limit):
-                if cmd[0] != "dotnet":
+                if cmd[0] != "dotnet" or cmd[2] == "differ":
                     return {}, 0, False, False, ""
                 x = left.pop(0)
                 open(cmd[-1], "w").close()
