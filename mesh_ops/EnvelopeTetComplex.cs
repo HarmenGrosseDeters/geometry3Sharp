@@ -59,7 +59,7 @@ namespace gs
     /// <summary> ends a run of MeshEnvelopeTetrahedralization from within its steps: a cancel, or more work or tets than allowed </summary>
     internal sealed class EnvelopeStop : Exception
     {
-        public readonly bool Cancelled; public EnvelopeStop(bool cancelled, string why) : base(why) { Cancelled = cancelled; }
+        public readonly bool Cancelled, TooManyTets; public EnvelopeStop(bool cancelled, string why, bool tooManyTets = false) : base(why) { Cancelled = cancelled; TooManyTets = tooManyTets; }
     }
     /// <summary> asks CancelF now and then and counts the work, in tets looked at (no limit depends on the clock) </summary>
     internal sealed class EnvelopeWork

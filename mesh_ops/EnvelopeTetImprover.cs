@@ -516,7 +516,7 @@ namespace gs
                 split_pass(); collapse_pass(); swap_pass(); round++; smooth_pass(); round++;
                 double w = worst(out bad, out _);
                 if (w < TargetEnergy) break;
-                if (M.Count > Math.Max(MaxTets, 3 * atStart)) throw new EnvelopeStop(false, "more tets than MaxTets allows while they were improved");
+                if (M.Count > Math.Max(MaxTets, 3 * atStart)) throw new EnvelopeStop(false, "more tets than MaxTets allows while they were improved", true);
                 set_sizes(w > 0.9 * last && bad > 0.9 * lastBad);
                 last = w; lastBad = bad;
                 // (thin places may need tets smaller than the smallest edge asked for: no better for 15 rounds, and closing gaps did not help either)

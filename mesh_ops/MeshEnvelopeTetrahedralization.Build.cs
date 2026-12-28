@@ -21,12 +21,12 @@ namespace gs
             if (open > 0) return "the surface is open (" + open + " edges with one triangle): what is inside is a guess there. Close it first, eg with MeshRobustRepair";
             input = new DMesh3(Oriented(m), true); work.Ask();
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
-            // the boundary of the solid has no surface inside, no layers that cross each other and nothing that hangs on how two bodies lie on each other. With the input's own faces the planes of two layers closer than
-            // the tolerance cut each other's tets again and again (4b6878: more than 5 million tets, 41,048 from the solid)
-            bool crossing = MeshRepairMetrics.HasSelfIntersections(input);
-            if (crossing && FromSolid) {
+            bool crossing = crosses = MeshRepairMetrics.HasSelfIntersections(input);
+            // with the input's own faces the planes of two layers closer than the tolerance cut each other's tets again and again (4b6878: more than 5 million tets, 41,048 from the solid)
+            if (fromSolid) {
                 if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 bare, out _)) throw new EnvelopeStop(true, "cancelled");
-                if (bare != null) { input = new DMesh3(bare, true); crossing = MeshRepairMetrics.HasSelfIntersections(input); counts["from_solid"] = 1; } work.Ask();
+                if (bare == null || MeshRepairMetrics.HasSelfIntersections(bare)) return "the boundary of its exact solid cannot be computed, or touches itself in edges or points";      // (touches: 0 of 5 real models were solved, the largest in 330 s more; 5 of 5 of the others)
+                input = new DMesh3(bare, true); crossing = false; counts["from_solid"] = 1; work.Ask();
             }
             // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
             // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
@@ -120,19 +120,6 @@ namespace gs
         {
             var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
             return (cc.Count, m.VertexCount - m.EdgeCount + m.TriangleCount);
-        }
-
-
-        // Points of one flat face that are off its plane by rounding (a model that was turned) have tets between them that are flat up to rounding. Such a tet cannot be cut, and where two bodies touch it can take the
-        // wrong side and leave a face between them in the border. So every point moves by at most half of far in each direction: much more than rounding, and much less than what counts as on a plane (Delta). Points
-        // at one place stay together
-        void MovePoints(double far)
-        {
-            S = new DMesh3(S, true); var random = new Random(1); var to = new Dictionary<Vector3d, Vector3d>();
-            foreach (int v in S.VertexIndices().ToArray()) {
-                Vector3d p = S.GetVertex(v); if (!to.TryGetValue(p, out Vector3d q)) to[p] = q = p + far * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
-                S.SetVertex(v, q);
-            }
         }
 
         int[] Background()
