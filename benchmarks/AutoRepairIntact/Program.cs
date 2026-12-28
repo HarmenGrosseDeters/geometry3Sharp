@@ -31,10 +31,17 @@ static class Program
             Run(name, mesh);
 
         int cases = 0, passed = 0;
-        if (args.Length > 0 && Directory.Exists(args[^1])) {
-            foreach (string file in Directory.GetFiles(args[^1]).Where(f => Path.GetFileName(f).StartsWith("thingi_") || Path.GetFileName(f).StartsWith("part_"))
-                         .OrderBy(f => f, StringComparer.Ordinal)) {
-                cases++;
+        var files = new List<string>();
+        if (args.Length > 0 && Directory.Exists(args[^1]))
+            files.AddRange(Directory.GetFiles(args[^1]).Where(f => Path.GetFileName(f).StartsWith("thingi_")).OrderBy(f => f, StringComparer.Ordinal));
+        foreach (string a in args)
+            if (a.StartsWith("parts="))
+                files.AddRange(Parts(Path.Combine(root, "benchmarks", "AutoRepairIntact", "parts_library.py"), int.Parse(a.Substring(6))));
+        if (files.Count > 0) {
+            foreach (string file in files) {
+                // (the summary counts the sample of the workflow; CAD parts come on top)
+                bool sample = Path.GetFileName(file).StartsWith("thingi_");
+                if (sample) cases++;
                 string name = Path.GetFileNameWithoutExtension(file);
                 DMesh3 mesh = null;
                 try {
@@ -43,13 +50,42 @@ static class Program
                     if (mesh != null && Path.GetExtension(file).ToLowerInvariant() == ".stl") mesh = Welded(mesh);
                 } catch (Exception e) { Console.WriteLine($"row| {{\"case\":\"{name}\",\"read\":\"{e.GetType().Name}\"}}"); }
                 if (mesh == null || mesh.TriangleCount == 0) continue;
-                if (Run(name, mesh)) passed++;
+                if (Run(name, mesh) && sample) passed++;
             }
         }
         // ("passed" = read and judged, whatever the verdict: the verdicts are in the rows)
         Console.WriteLine($"REAL-DATA SUMMARY: cases={cases} passed={passed}");
         Directory.Delete(temp, true);
         return 0;
+    }
+
+    // CAD parts of the FreeCAD parts library (CC BY 3.0), one random file of each family; fetched, used and deleted
+    static IEnumerable<string> Parts(string script, int count)
+    {
+        string clone = Path.Combine(temp, "parts"), list = Path.Combine(temp, "chosen.txt");
+        Sh("git", "clone", "-q", "--filter=blob:none", "--depth", "1", "--no-checkout", "https://github.com/FreeCAD/FreeCAD-library.git", clone);
+        Sh("git", "-C", clone, "log", "-1", "--format=parts library commit %H");
+        Sh("python3", "-I", script, "select", clone, list);
+        var files = new List<string>();
+        foreach (string line in File.ReadAllLines(list).Take(count)) {
+            string[] p = line.Split('\t');
+            string file = Path.Combine(temp, "part_" + p[0] + ".stl");
+            var psi = new ProcessStartInfo("git") { RedirectStandardOutput = true };
+            foreach (string s in new[] { "-C", clone, "show", "HEAD:" + p[1] }) psi.ArgumentList.Add(s);
+            using var git = Process.Start(psi);
+            using (var to = File.Create(file))
+                git.StandardOutput.BaseStream.CopyTo(to);
+            git.WaitForExit();
+            if (git.ExitCode == 0) files.Add(file);
+        }
+        return files;
+    }
+
+    static void Sh(string exe, params string[] args)
+    {
+        using var p = Process.Start(exe, args);
+        p.WaitForExit();
+        if (p.ExitCode != 0) throw new InvalidOperationException(exe + " failed");
     }
 
     static DMesh3 Welded(DMesh3 m)
