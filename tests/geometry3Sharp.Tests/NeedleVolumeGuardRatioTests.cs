@@ -25,7 +25,7 @@ namespace geometry3Sharp.Tests
 
         static MeshPostRepairCleanup Clean(DMesh3 m)
         {
-            var c = new MeshPostRepairCleanup(m) { VolumeGuardRatios = new List<double>(), KeepShape = false };   // (the budget alone)
+            var c = new MeshPostRepairCleanup(m) { VolumeGuardRatios = new List<double>() };
             c.Apply();
             return c;
         }
@@ -122,7 +122,7 @@ namespace geometry3Sharp.Tests
             // one instance, first on the 4.7e-6 slab (24 triangles: the guard computes its component areas, the collapses run), then on a mesh
             // of 36 triangles whose plate has the triangle ids 24 to 35: the guard reads that mesh's areas (refused, the volume kept), as a new
             // instance does
-            var c = new MeshPostRepairCleanup(BoxAndSlab(4.7e-6)) { KeepShape = false };   // (the budget alone)
+            var c = new MeshPostRepairCleanup(BoxAndSlab(4.7e-6));
             c.Apply();
             Assert.Equal(0, c.RefusedVolumeCollapses);
             DMesh3 second = Box(new Vector3d(8, 5, 3), new Vector3d(8, 5, 3));
@@ -138,7 +138,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_TheCountIsReset()
         {
-            var c = new MeshPostRepairCleanup(NeedleVolumeGuardTests.BoxThinPlate()) { KeepShape = false };   // (the budget alone)
+            var c = new MeshPostRepairCleanup(NeedleVolumeGuardTests.BoxThinPlate());
             c.Apply();
             Assert.True(c.RefusedVolumeCollapses > 0);
             c.Mesh = Box(Vector3d.Zero, Vector3d.One);

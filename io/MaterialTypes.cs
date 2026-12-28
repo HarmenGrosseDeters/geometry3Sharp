@@ -21,7 +21,8 @@ namespace g3
 
         public enum KnownMaterialTypes
         {
-            OBJ_MTL_Format
+            OBJ_MTL_Format,
+            glTF_PBR_Format
         }
         public KnownMaterialTypes Type { get; set; }
     }
