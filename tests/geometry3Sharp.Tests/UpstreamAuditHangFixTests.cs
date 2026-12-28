@@ -406,9 +406,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TriangleBinsGrid2d_TriangleReachingTheLastBin_KeepsTheBinsOfBefore()
         {
-            // 6 x 6 bins (cells of 0.25 with a margin of half a cell). The second triangle is in the top row (y = 1.2) and
-            // reaches column 6 = bins_x, so its last index, 36, is one past the last bin but inside the storage (blocks of 2048):
-            // it goes into the list that index 36 names, which the range query of the grid reads as bin 0 (unchanged)
+            // 6 x 6 bins (cells of 0.25 with a margin of half a cell). The second triangle is in the top row (y = 1.2),
+            // outside the queried cells up to (1, 1), and reaches column 6 = bins_x (index 36, one past the last bin but
+            // inside the 2048-entry storage). The old block-backed DVector returned 2 only because uninitialized spare
+            // entries held 0 and mapped index 36 to bin 0; now spare entries are empty lists, so the query returns {1}.
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
             Vector2d a1 = new Vector2d(0.1, 0.1), b1 = new Vector2d(0.12, 0.1), c1 = new Vector2d(0.1, 0.12);
             Vector2d a2 = new Vector2d(0.05, 1.2), b2 = new Vector2d(1.42, 1.2), c2 = new Vector2d(0.05, 1.22);
@@ -416,7 +417,7 @@ namespace geometry3Sharp.Tests
             grid.InsertTriangle(2, ref a2, ref b2, ref c2);
             var found = new HashSet<int>();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
-            Assert.Equal(new[] { 1, 2 }, found.OrderBy(x => x).ToArray());
+            Assert.Equal(new[] { 1 }, found.OrderBy(x => x).ToArray());
             grid.RemoveTriangle(2, ref a2, ref b2, ref c2);
             found.Clear();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
