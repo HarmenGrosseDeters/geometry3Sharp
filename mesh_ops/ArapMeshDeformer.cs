@@ -589,16 +589,19 @@ namespace g3
             return pos;
         }
 
-        DeformerCrossingChecker.Verdict CheckDiscreteCrossings(Preparation prep, DMesh3 deformed, out Func<bool> restIntersects)
+        DeformerCrossingChecker.Verdict CheckDiscreteCrossings(Preparation prep, DMesh3 deformed, bool readRestIntersects, out bool restIntersects)
         {
             DeformerCrossingChecker checker = Interlocked.Exchange(ref prep.CrossingChecker, null);
             if (checker == null)
                 checker = Interlocked.Exchange(ref crossingChecker, null);
             if (checker == null || !checker.Matches(Mesh))
                 checker = new DeformerCrossingChecker(Mesh);
-            restIntersects = checker.RestIntersects;
             try {
-                return checker.Check(deformed);
+                DeformerCrossingChecker.Verdict verdict = checker.Check(deformed);
+                restIntersects = (readRestIntersects && verdict == DeformerCrossingChecker.Verdict.Clean)
+                    ? checker.RestIntersects()
+                    : (verdict == DeformerCrossingChecker.Verdict.InputIntersects);
+                return verdict;
             } finally {
                 if (Interlocked.CompareExchange(ref prep.CrossingChecker, checker, null) != null)
                     Interlocked.CompareExchange(ref crossingChecker, checker, null);
@@ -609,14 +612,14 @@ namespace g3
         {
             ResultInfo result = SolveUnchecked(prep, handles, initialPositions);
             if (result.Mesh == null || !(Options.CheckSelfIntersections || Options.BacktrackToClean || Options.VerifyContinuousPath)) return result;
-            DeformerCrossingChecker.Verdict discrete = CheckDiscreteCrossings(prep, result.Mesh, out Func<bool> restIntersects);
+            DeformerCrossingChecker.Verdict discrete = CheckDiscreteCrossings(prep, result.Mesh, Options.VerifyContinuousPath, out bool restIntersects);
             if (discrete == DeformerCrossingChecker.Verdict.Clean) {
                 if (!Options.VerifyContinuousPath) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 double toi;
                 MeshSweepStatus st = CheckContinuousPath(Mesh, result.Mesh, out toi);
                 if (st == MeshSweepStatus.NoCollision) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 if (st == MeshSweepStatus.InvalidInput || st == MeshSweepStatus.NotComputed) return SweepFailureResult(Mesh, result.Mesh, 0.0);
-                if (restIntersects()) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
+                if (restIntersects) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
                 if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.PathIntersects; result.FirstContactTime = toi; return result; }
                 return Backtrack(prep, handles, result);
             }

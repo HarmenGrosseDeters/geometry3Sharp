@@ -12,7 +12,7 @@ namespace g3
     /// <see cref="BiharmonicMeshDeformer"/>). Keeps a <see cref="TriangleBoxTree"/> bound to a specific
     /// <c>(restMesh, ShapeTimestamp, Timestamp)</c>, refits it in O(N) on subsequent poses, skips unmoved pairs
     /// only once the rest pose is known clean, falls back to <see cref="MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>
-    /// on hub-heavy or outlier-heavy meshes, and caches whether the rest pose itself intersects.
+    /// immediately (in the same call) on hub-heavy or outlier-heavy meshes, and caches whether the rest pose itself intersects.
     /// Produces the exact same clean / intersects / input-intersects verdict as
     /// <see cref="MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>.
     /// </summary>
@@ -26,6 +26,9 @@ namespace g3
         }
 
         const int ParallelBoxFillFrom = 8192;
+        internal const long WorkLimitFactor = 24;
+        const int WorkFlushMask = 255;
+        const int WorkFlushStep = WorkFlushMask + 1;
 
         // Read by benchmarks via reflection so exact check-only time is measured without InternalsVisibleTo or API changes.
         [ThreadStatic]
@@ -41,9 +44,14 @@ namespace g3
         readonly bool[] movedTri;
         readonly int[] movedTriIndices;
         readonly Vector3d[] restVerts;
+        readonly Vector3d[] currVerts;
         bool useFallback;
         TriangleBoxTree tree;
-        bool? restHasSelfIntersections;
+        int restState; // 0 = unknown, 1 = clean, 2 = intersects
+        int checkCalls;
+
+        internal bool UsingFallback => useFallback;
+        internal long LastJoinWork { get; private set; }
 
         public DeformerCrossingChecker(DMesh3 restMesh)
         {
@@ -61,6 +69,7 @@ namespace g3
             int maxVid = restMesh.MaxVertexID;
             movedVert = new bool[maxVid];
             restVerts = new Vector3d[maxVid];
+            currVerts = new Vector3d[maxVid];
             foreach (int vid in restMesh.VertexIndices())
                 restVerts[vid] = restMesh.GetVertex(vid);
 
@@ -91,9 +100,12 @@ namespace g3
 
         public bool RestIntersects()
         {
-            if (!restHasSelfIntersections.HasValue)
-                restHasSelfIntersections = MeshRepairMetrics.HasSelfIntersections(restMesh);
-            return restHasSelfIntersections.Value;
+            int s = Volatile.Read(ref restState);
+            if (s == 0) {
+                s = MeshRepairMetrics.HasSelfIntersections(restMesh) ? 2 : 1;
+                Interlocked.CompareExchange(ref restState, s, 0);
+            }
+            return s == 2;
         }
 
         public Verdict Check(DMesh3 deformed)
@@ -106,57 +118,56 @@ namespace g3
             }
         }
 
+        Verdict FallbackCheck(DMesh3 deformed)
+        {
+            if (!MeshRepairMetrics.HasSelfIntersections(deformed))
+                return Verdict.Clean;
+            return RestIntersects() ? Verdict.InputIntersects : Verdict.Intersects;
+        }
+
         Verdict CheckCore(DMesh3 deformed)
         {
-            if (useFallback) {
-                if (!MeshRepairMetrics.HasSelfIntersections(deformed))
-                    return Verdict.Clean;
-                return RestIntersects() ? Verdict.InputIntersects : Verdict.Intersects;
-            }
+            LastJoinWork = 0;
+            if (useFallback)
+                return FallbackCheck(deformed);
 
             int n = tids.Length;
             if (n < 2) {
-                restHasSelfIntersections = false;
+                Interlocked.CompareExchange(ref restState, 1, 0);
                 return Verdict.Clean;
             }
 
-            bool restKnownClean = restHasSelfIntersections.HasValue && !restHasSelfIntersections.Value;
-            bool anyMoved = true;
-            int movedCount = 0;
-            if (restKnownClean) {
-                anyMoved = false;
-                foreach (int vid in deformed.VertexIndices()) {
-                    Vector3d p = restVerts[vid];
-                    Vector3d q = deformed.GetVertex(vid);
-                    bool m = p.x != q.x || p.y != q.y || p.z != q.z;
-                    movedVert[vid] = m;
-                    anyMoved |= m;
-                }
-                if (!anyMoved)
+            bool isRepeatedCall = checkCalls > 0;
+            checkCalls++;
+
+            int rs = Volatile.Read(ref restState);
+            bool anyMoved = false;
+            foreach (int vid in deformed.VertexIndices()) {
+                Vector3d p = restVerts[vid];
+                Vector3d q = deformed.GetVertex(vid);
+                currVerts[vid] = q;
+                bool m = p.x != q.x || p.y != q.y || p.z != q.z;
+                movedVert[vid] = m;
+                anyMoved |= m;
+            }
+            if (!anyMoved) {
+                if (rs == 1)
                     return Verdict.Clean;
-            } else if (restHasSelfIntersections.HasValue) {
-                // Rest pose is already known to intersect; fast-return only if nothing moved at all.
-                bool moved = false;
-                foreach (int vid in deformed.VertexIndices()) {
-                    Vector3d p = restVerts[vid];
-                    Vector3d q = deformed.GetVertex(vid);
-                    if (p.x != q.x || p.y != q.y || p.z != q.z) {
-                        moved = true;
-                        break;
-                    }
-                }
-                if (!moved)
+                if (rs == 2)
                     return Verdict.InputIntersects;
+                return RestIntersects() ? Verdict.InputIntersects : Verdict.Clean;
             }
 
+            bool trackMoved = rs == 1 || (isRepeatedCall && rs == 0);
+            int movedCount = 0;
             if (n >= ParallelBoxFillFrom) {
                 gParallel.ForRange(n, () => 0, (i, unused) => {
                     Index3i tv = triVerts[i];
-                    if (restKnownClean)
+                    if (trackMoved)
                         movedTri[i] = movedVert[tv.a] || movedVert[tv.b] || movedVert[tv.c];
-                    Vector3d a = deformed.GetVertex(tv.a);
-                    Vector3d b = deformed.GetVertex(tv.b);
-                    Vector3d c = deformed.GetVertex(tv.c);
+                    Vector3d a = currVerts[tv.a];
+                    Vector3d b = currVerts[tv.b];
+                    Vector3d c = currVerts[tv.c];
                     Triangle3d t3 = new Triangle3d(a, b, c);
                     if (ExactTriangleIntersection.IsDegenerate(ref t3)) {
                         boxes[i] = AxisAlignedBox3d.Empty;
@@ -167,7 +178,7 @@ namespace g3
                         boxes[i] = box;
                     }
                 });
-                if (restKnownClean) {
+                if (trackMoved) {
                     for (int i = 0; i < n; ++i)
                         if (movedTri[i])
                             movedTriIndices[movedCount++] = i;
@@ -175,15 +186,15 @@ namespace g3
             } else {
                 for (int i = 0; i < n; ++i) {
                     Index3i tv = triVerts[i];
-                    if (restKnownClean) {
+                    if (trackMoved) {
                         bool m = movedVert[tv.a] || movedVert[tv.b] || movedVert[tv.c];
                         movedTri[i] = m;
                         if (m)
                             movedTriIndices[movedCount++] = i;
                     }
-                    Vector3d a = deformed.GetVertex(tv.a);
-                    Vector3d b = deformed.GetVertex(tv.b);
-                    Vector3d c = deformed.GetVertex(tv.c);
+                    Vector3d a = currVerts[tv.a];
+                    Vector3d b = currVerts[tv.b];
+                    Vector3d c = currVerts[tv.c];
                     Triangle3d t3 = new Triangle3d(a, b, c);
                     if (ExactTriangleIntersection.IsDegenerate(ref t3)) {
                         boxes[i] = AxisAlignedBox3d.Empty;
@@ -196,18 +207,26 @@ namespace g3
                 }
             }
 
+            // On repeated local drags where fewer than 25% of triangles moved, check the rest pose once so this call
+            // and all subsequent drag steps can skip unmoved pairs.
+            if (isRepeatedCall && rs == 0 && movedCount < n / 4)
+                rs = RestIntersects() ? 2 : 1;
+            bool restKnownClean = rs == 1;
+
             if (tree == null) {
                 tree = new TriangleBoxTree(boxes);
             } else {
                 tree.Refit(boxes);
             }
 
+            long workLimit = Math.Max(4096L, WorkLimitFactor * n);
             int hit = 0;
-            long work = 0;
+            int aborted = 0;
+            long totalWork = 0;
             if (restKnownClean && movedCount < n / 4) {
                 if (movedCount > 0) {
                     gParallel.ForRange(movedCount, () => new List<int>(32), (mi, hits) => {
-                        if (Volatile.Read(ref hit) != 0)
+                        if (Volatile.Read(ref hit) != 0 || Volatile.Read(ref aborted) != 0)
                             return;
                         int i = movedTriIndices[mi];
                         AxisAlignedBox3d bi = boxes[i];
@@ -216,59 +235,79 @@ namespace g3
                         hits.Clear();
                         tree.Query(bi, hits);
                         Index3i tva = triVerts[i];
-                        Triangle3d ta = new Triangle3d(deformed.GetVertex(tva.a), deformed.GetVertex(tva.b), deformed.GetVertex(tva.c));
+                        Triangle3d ta = new Triangle3d(currVerts[tva.a], currVerts[tva.b], currVerts[tva.c]);
                         long w = 0;
                         for (int h = 0; h < hits.Count; ++h) {
-                            if (Volatile.Read(ref hit) != 0)
+                            if (Volatile.Read(ref hit) != 0 || Volatile.Read(ref aborted) != 0)
                                 break;
                             int j = hits[h];
                             if (j == i || (movedTri[j] && j < i))
                                 continue;
                             w++;
+                            if ((w & WorkFlushMask) == 0 && Interlocked.Add(ref totalWork, WorkFlushStep) > workLimit) {
+                                Interlocked.Exchange(ref aborted, 1);
+                                w &= ~WorkFlushMask;
+                                break;
+                            }
                             Index3i tvb = triVerts[j];
-                            Triangle3d tb = new Triangle3d(deformed.GetVertex(tvb.a), deformed.GetVertex(tvb.b), deformed.GetVertex(tvb.c));
+                            Triangle3d tb = new Triangle3d(currVerts[tvb.a], currVerts[tvb.b], currVerts[tvb.c]);
                             if (Remesher.pair_intersects(tva, ref ta, tvb, ref tb)) {
                                 Interlocked.Exchange(ref hit, 1);
                                 break;
                             }
                         }
-                        Interlocked.Add(ref work, w);
+                        long rem = w & WorkFlushMask;
+                        if (rem != 0)
+                            Interlocked.Add(ref totalWork, rem);
                     });
                 }
             } else {
                 List<Index2i> tasks = tree.SelfPairTasks(256);
                 gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
-                    if (Volatile.Read(ref hit) != 0)
+                    if (Volatile.Read(ref hit) != 0 || Volatile.Read(ref aborted) != 0)
                         return;
                     long w = 0;
                     tree.SelfPairs(tasks[k], (i, j) => {
-                        if (Volatile.Read(ref hit) != 0)
+                        if (Volatile.Read(ref hit) != 0 || Volatile.Read(ref aborted) != 0)
                             return false;
                         if (restKnownClean && !movedTri[i] && !movedTri[j])
                             return true;
                         w++;
+                        if ((w & WorkFlushMask) == 0 && Interlocked.Add(ref totalWork, WorkFlushStep) > workLimit) {
+                            Interlocked.Exchange(ref aborted, 1);
+                            w = 0;
+                            return false;
+                        }
                         Index3i tva = triVerts[i];
                         Index3i tvb = triVerts[j];
-                        Triangle3d ta = new Triangle3d(deformed.GetVertex(tva.a), deformed.GetVertex(tva.b), deformed.GetVertex(tva.c));
-                        Triangle3d tb = new Triangle3d(deformed.GetVertex(tvb.a), deformed.GetVertex(tvb.b), deformed.GetVertex(tvb.c));
+                        Triangle3d ta = new Triangle3d(currVerts[tva.a], currVerts[tva.b], currVerts[tva.c]);
+                        Triangle3d tb = new Triangle3d(currVerts[tvb.a], currVerts[tvb.b], currVerts[tvb.c]);
                         if (Remesher.pair_intersects(tva, ref ta, tvb, ref tb)) {
                             Interlocked.Exchange(ref hit, 1);
                             return false;
                         }
                         return true;
                     });
-                    Interlocked.Add(ref work, w);
+                    long rem = w & WorkFlushMask;
+                    if (rem != 0)
+                        Interlocked.Add(ref totalWork, rem);
                 });
             }
 
-            // Quality safeguard: on outlier-heavy meshes where the plain tree join blows up, switch future calls
-            // to MeshRepairMetrics.HasSelfIntersections (which applies OutlierBoxPartition / ExactMeshAlignedBoxes).
-            if (work > 24L * n) {
+            long finalWork = Volatile.Read(ref totalWork);
+            LastJoinWork = finalWork;
+
+            // Quality safeguard: on outlier-heavy or tilted long-triangle meshes where the plain tree join blows up,
+            // abort early, switch this checker permanently to MeshRepairMetrics.HasSelfIntersections (which applies
+            // OutlierBoxPartition / ExactMeshAlignedBoxes), and finish this call on that fast path immediately.
+            if (Volatile.Read(ref aborted) != 0 || finalWork > workLimit) {
                 useFallback = true;
                 tree = null;
+                if (Volatile.Read(ref hit) == 0)
+                    return FallbackCheck(deformed);
             }
 
-            if (hit == 0)
+            if (Volatile.Read(ref hit) == 0)
                 return Verdict.Clean;
             return RestIntersects() ? Verdict.InputIntersects : Verdict.Intersects;
         }
