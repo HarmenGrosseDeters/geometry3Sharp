@@ -31,10 +31,10 @@ namespace gs
         int[] mark = new int[1024], mark2 = new int[1024]; int stamp;
         long[] at = new long[1024]; long steps;                // per vertex: the last step that added or removed a tet at it
 
-        public EnvelopeTetImprover(EnvelopeTetComplex mesh, DMesh3 input, double eps, double length)
+        public EnvelopeTetImprover(EnvelopeTetComplex mesh, EnvelopeInput input, double eps, double length)
         {
             M = mesh; Eps = eps; Length = length;
-            inputTree = new DMeshAABBTree3(input, true); plain = new TriangleDeviationBounds(input) { PatchBound = true }; bounds = new TriangleDeviationBounds(input) { PatchBound = true }; bounds.UseOneLook(); bounds.FlatFirst = bounds.PrepareFlatRegions(eps);
+            inputTree = input.Tree; plain = input.Plain; bounds = input.Bounds;
             grow(); for (int v = 0; v < M.NV; ++v) { size[v] = 1; changed[v] = 1; }
             for (int t = 0; t < M.NT; ++t) if (M.Alive(t)) set_energy(t);
         }
