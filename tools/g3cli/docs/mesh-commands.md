@@ -344,7 +344,7 @@ g3cli solid_boolean workpiece.obj sheet.obj cut.obj --op difference \
 
 ## `sheet_extend` & `sheet_extend_diagnose`
 
-Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface.
+Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface. **Experimental:** it often refuses on real sheets, and an accepted extension can miss a curved surface ([measured limits](../../../docs/guides/booleans-and-imprint.md#a-sheet-that-ends-short-of-the-surface)).
 
 ```bash
 # Read-only rim diagnosis (runs[], max_depth_relative, u_relative_to_workpiece)

@@ -7,6 +7,7 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 ## Height Grids (DGM / DTM) & Certified TINs
 
 - **Namespace & classes:** `g3.HeightGrid`, `g3.HeightGridReader`, `g3.HeightGridWriter`, `gs.TerrainGridTin`, `gs.TerrainBreakline`
+- **Units:** the terrain tools need x, y and z in one unit, and no reader converts. A GeoTIFF with geographic positions (longitude, latitude) reads as it is, with `GeographicPositions = true` and a note in `Message`: reproject it first. XYZ and ESRI ASCII files do not name their units, so check them yourself.
 - **Example:** [TerrainToolsExample.cs](../examples/TerrainToolsExample.cs); the chain DGM, TIN, volumes, crests, safety line: [TerrainPipelineExample.cs](../examples/TerrainPipelineExample.cs)
 - **Input / mutability:** Reads regular-lattice XYZ ASCII and ESRI ASCII Grid (`.asc`) rasters with no-data gaps (status codes instead of exceptions).
 - **Guarantees & limits:**
