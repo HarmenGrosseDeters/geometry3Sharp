@@ -62,20 +62,36 @@ namespace geometry3Sharp.Tests
         public static readonly Similarity Pow2Large = new Similarity("scale 2^10", 1024, Matrix3d.Identity, Vector3d.Zero);
         public static readonly Similarity Millimetre = new Similarity("scale 1e-3", 1e-3, Matrix3d.Identity, Vector3d.Zero);
         public static readonly Similarity Kilometre = new Similarity("scale 1e3", 1e3, Matrix3d.Identity, Vector3d.Zero);
-        // (the rotations with correctly rounded sine and cosine: the same frames on every platform)
+        // Cosine and sine of 31, 17 and 23 degrees, correctly rounded and written out: Math.Cos and Math.Sin give another last digit on some platforms, and so other frames.
+        // (Not PortableMath, as projects without access to the library's internals link this file too. PortableMathTests compares the two)
+        static Matrix3d Turn31(Vector3d axis) => Turn(axis, 0.8571673007021123, 0.5150380749100542);
+        static Matrix3d Turn17(Vector3d axis) => Turn(axis, 0.9563047559630354, 0.29237170472273677);
+        static Matrix3d Turn23(Vector3d axis) => Turn(axis, 0.9205048534524404, 0.39073112848927377);
+        // (the steps of Matrix3d.AxisAngleD)
+        static Matrix3d Turn(Vector3d axis, double cos, double sin)
+        {
+            double rest = 1.0 - cos;
+            double xy = axis.x * axis.y * rest, xz = axis.x * axis.z * rest, yz = axis.y * axis.z * rest;
+            double x = axis.x * sin, y = axis.y * sin, z = axis.z * sin;
+            return new Matrix3d(
+                axis.x * axis.x * rest + cos, xy - z, xz + y,
+                xy + z, axis.y * axis.y * rest + cos, yz - x,
+                xz - y, yz + x, axis.z * axis.z * rest + cos);
+        }
+
         public static readonly Similarity Rotated = new Similarity("rotated",
-            1, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 31) * PortableMath.AxisAngleMatrixD(Vector3d.AxisX, 17), Vector3d.Zero);
+            1, Turn31(Vector3d.AxisZ) * Turn17(Vector3d.AxisX), Vector3d.Zero);
         public static readonly Similarity RotatedUtmMillimetre = new Similarity("rotated, scale 1e-3, utm",
-            1e-3, PortableMath.AxisAngleMatrixD(Vector3d.AxisY, 23), new Vector3d(632117.25, 5712043.5, 113.75));
+            1e-3, Turn23(Vector3d.AxisY), new Vector3d(632117.25, 5712043.5, 113.75));
 
         /// <summary>
         /// Rotation about the z axis only (a similarity of the xy plane: the plane maps to itself), for 2D inputs at z = 0. Use
         /// it, and All2D, where the operation works on points of the plane; Rotated and RotatedUtmMillimetre also tilt about x
         /// and y, so the xy part of their image is a rotation with a squash, not a similarity.
         /// </summary>
-        public static readonly Similarity RotatedZ = new Similarity("rotated z", 1, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 31), Vector3d.Zero);
+        public static readonly Similarity RotatedZ = new Similarity("rotated z", 1, Turn31(Vector3d.AxisZ), Vector3d.Zero);
         public static readonly Similarity RotatedZUtmMillimetre = new Similarity("rotated z, scale 1e-3, utm",
-            1e-3, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 23), new Vector3d(632117.25, 5712043.5, 113.75));
+            1e-3, Turn23(Vector3d.AxisZ), new Vector3d(632117.25, 5712043.5, 113.75));
 
         /// <summary>
         /// The similarities of the plane for 2D tests: scales, the UTM translation and rotations about z. Same as All() without
