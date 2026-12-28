@@ -255,7 +255,7 @@ namespace g3
                         if (nearMeet) {
                             apex = new Vector2d(ExactPoint3.ScaleB(nearEnd.x - s1.AX, -ex), ExactPoint3.ScaleB(nearEnd.y - s1.AY, -ex));
                         } else if (kind == 1) {
-                            // exact shared endpoint: avoids t1 * d1 rounding loss when cross is tiny (e.g. 0.0005 deg)
+                            // exact shared endpoint: matters where two segments both end at the shared vertex at ~1e-9..1e-12 rad with nearby vertices (avoids t1 * d1 rounding off the vertex)
                             var s1a = new Vector2d(s1.AX, s1.AY);
                             var s1b = new Vector2d(s1.BX, s1.BY);
                             var s2a = new Vector2d(s2.AX, s2.AY);
