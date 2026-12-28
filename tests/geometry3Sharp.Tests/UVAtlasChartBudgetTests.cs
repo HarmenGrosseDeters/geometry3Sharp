@@ -202,6 +202,31 @@ namespace geometry3Sharp.Tests
             AssertSameAtlas(atlas, again);
         }
 
+        // the result of the second try is copied field by field: none may be forgotten, also one that is added later
+        [Fact]
+        public void EveryResultField_ComesFromTheTryWithMoreCharts()
+        {
+            DMesh3 mesh = Bellows(8, 48, 10);
+            UVAtlasGenerator direct = Run(mesh, 48), first = Run(mesh, 12), atlas = RunRetry(mesh, 12, 12, 48);
+            int differ = 0;
+            foreach (System.Reflection.FieldInfo field in typeof(UVAtlasGenerator).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)) {
+                if (field.Name == "MaxCharts" || field.Name == "Mesh")
+                    continue;
+                object expected = field.GetValue(direct), value = field.GetValue(atlas);
+                if (expected is ParameterizationDistortion d)
+                    Assert.Equal((d.MeanAreaDistortion, d.MeanConformal), (((ParameterizationDistortion)value).MeanAreaDistortion, ((ParameterizationDistortion)value).MeanConformal));
+                else if (expected is System.Collections.ICollection c)
+                    Assert.True(c.Count == ((System.Collections.ICollection)value).Count, field.Name);
+                else if (expected != null && (expected is string || expected.GetType().IsValueType))
+                    Assert.True(expected.Equals(value), $"{field.Name}: {value}, not {expected}");
+                else if (expected != null)
+                    Assert.NotSame(field.GetValue(first), value);
+                if (expected != null && !expected.Equals(field.GetValue(first)))
+                    ++differ;
+            }
+            Assert.True(differ >= 10, $"{differ} fields differ between the two limits");
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void FailureAtTheDefaultLimit_UnderSimilarity(string name)
