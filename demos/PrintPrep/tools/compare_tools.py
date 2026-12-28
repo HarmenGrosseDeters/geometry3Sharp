@@ -386,6 +386,25 @@ def volume(v, f):
     return float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6)
 
 
+def farthest(source_points, source_faces, rv, rf, samples=40000):
+    """Largest distance from the result's surface (its vertices and random points of its triangles) to the input's surface. The judge's share of
+    result surface near the input lets up to 5 % lie anywhere, so a spike passes it."""
+    import numpy as np
+    import pyvista
+    def surface(v, f):
+        return pyvista.PolyData(np.asarray(v, float), np.column_stack([np.full(len(f), 3), f]).astype(np.int64))
+    rng = np.random.default_rng(1)
+    t = rv[rf]
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    pick = rng.choice(len(rf), samples, p=area / area.sum())
+    a, b = rng.random(samples), rng.random(samples)
+    a, b = np.where(a + b > 1, 1 - a, a), np.where(a + b > 1, 1 - b, b)
+    pts = t[pick, 0] + a[:, None] * (t[pick, 1] - t[pick, 0]) + b[:, None] * (t[pick, 2] - t[pick, 0])
+    pts = np.concatenate([pts, rv[np.unique(rf)]])
+    d = pyvista.PolyData(pts).compute_implicit_distance(surface(source_points, source_faces))["implicit_distance"]
+    return float(np.abs(d).max())
+
+
 def read_by_both(cli, original, source):
     """The file as it is and as our reader gives it, which is written to `source` for the judge. A file that only one of them reads is still run: the tools
     that cannot read it fail on it, and it is judged against what the other one read. Points None: neither reads it. Last: which one failed, or ""."""
@@ -421,6 +440,13 @@ def run(a):
     for part in a.sets.split(";"):
         name, _, ids = part.partition("=")
         cases += [(name, i, i) for i in ids.replace(" ", "").split(",") if i]
+    spiked = os.path.join(tempfile.mkdtemp(), "cube.obj")
+    cube(spiked)
+    cv, cf = read_obj(spiked)
+    sv = cv.copy()
+    sv[0] -= 10         # the corner at the origin pushed 17 mm out
+    if not (farthest(cv, cf, cv, cf) < 0.01 and farthest(cv, cf, sv, cf) > 5):
+        sys.exit("canary: the check for surface too far away is wrong")
     a.cli, a.meshes = os.path.abspath(a.cli), os.path.abspath(a.meshes)
     here = [sys.executable, os.path.abspath(__file__), "tool"]
     with open(a.out, "w") as out:
@@ -502,6 +528,15 @@ def run(a):
                 if group == "planted" and row["ok"] and (written := next((p for p in (result,) if os.path.exists(p)), None)):
                     rv, rf = read_obj(written)
                     row["volume_error"] = abs(volume(rv, rf) - full_volume) / abs(full_volume)
+                if row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)) and written.endswith((".obj", ".stl")):
+                    import trimesh
+                    m = trimesh.load(written, force="mesh", process=False)
+                    if len(m.faces):
+                        far = farthest(points, faces, np.asarray(m.vertices, float), np.asarray(m.faces))
+                        row["far_mm"] = far * mm_per_unit(points)
+                        # an alpha wrap stays within alpha + offset of its input; 5 % for the sampling and rounding
+                        if name in ("printprep wrap", "cgal wrap (meshlab)") and row["far_mm"] > 1.05 * sum(WRAP_MM) and row.get("reason") in ("", "hidden_lost", "flat_side", "too_thin"):
+                            row["reason_without_far"], row["reason"] = row["reason"], "shape_added"
                 row = {**extra, "set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
                 out.flush()
