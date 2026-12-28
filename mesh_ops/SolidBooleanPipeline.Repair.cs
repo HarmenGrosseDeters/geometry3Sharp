@@ -838,9 +838,9 @@ namespace gs
                 invalidOptionTag = "reduction_out_of_range";
                 return fail(PipelineStatus.InvalidInput, "a reduction setting is out of range (TargetFraction in [0, 1), MinTriangleQuality in [0, 1], the others finite and not negative)", total);
             }
-            if ((PairContacts || PairContactsMode == PairContactsModes.On) && MaxDeviation > 0 && MaxDeviationTwoSided) {
+            if (PairContactsMode == PairContactsModes.On && MaxDeviation > 0 && MaxDeviationTwoSided) {
                 invalidOptionTag = "pair_contacts_two_sided";
-                return fail(PipelineStatus.InvalidInput, "PairContacts is not supported with MaxDeviationTwoSided", total);
+                return fail(PipelineStatus.InvalidInput, "PairContactsMode On is not supported with MaxDeviationTwoSided", total);
             }
             if (PairContactsMode < PairContactsModes.Off || PairContactsMode > PairContactsModes.Auto) {
                 invalidOptionTag = "PairContactsMode";

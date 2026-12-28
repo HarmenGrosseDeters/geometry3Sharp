@@ -259,7 +259,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Union(DMesh3 m, Action<ExactMeshBoolean> set = null)
         {
-            var r = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { SafeRounding = true };
+            var r = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { SafeRounding = true, RefuseInsideOutInputs = false };
             set?.Invoke(r);
             return r;
         }

@@ -1759,7 +1759,7 @@ namespace gs
         {
             Reducer reducer = new Reducer(mesh) {
                 AreaWeightedQuadrics = false, EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad), MinCollapseTriangleQuality = 0.05,
-                PreventSelfIntersections = preventSelfIntersections
+                PreventSelfIntersections = preventSelfIntersections, CheckSelfIntersections = false
             };
             reducer.ReduceToMaxQuadricError(tol * tol);
         }

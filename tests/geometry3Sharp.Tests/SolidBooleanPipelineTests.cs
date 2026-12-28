@@ -875,7 +875,7 @@ namespace geometry3Sharp.Tests
         public void PairedContacts_ThatTheStructureRefuses_StopWithTopology()
         {
             var inputs = new[] { new Vector3d(0, 0, 0), new Vector3d(2, 2, 0), new Vector3d(4, 0, 0), new Vector3d(2, -2, 0) }.Select(c => Soup(Box(c, 1, 3))).ToList();
-            var p = new SolidBooleanPipeline(inputs, U) { TargetTriangleCount = 4, PairContacts = true };
+            var p = new SolidBooleanPipeline(inputs, U) { TargetTriangleCount = 4, PairContactsMode = SolidBooleanPipeline.PairContactsModes.On };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(SolidBooleanStopReason.Topology, p.Report.StopReason);
             Assert.True(p.Report.BlockedByTopology > p.Report.BlockedByQuality && p.Report.BlockedByTopology > p.Report.BlockedByGuard);

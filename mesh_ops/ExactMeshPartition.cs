@@ -262,6 +262,8 @@ namespace g3
             public List<int> InvertedMaterials;
             public List<AxisAlignedBox3d> InvertedShellBoxes, PinchBoxes;
             public string Stage1Failure;
+            // the last step that a clean result may still get (TinySpots.OnlySides)
+            public TinySpots Spots;
         }
 
         // Per-iteration rounding audit diagnostics (cleared in reset_state and at the start of run_rounding_pipeline).
@@ -558,16 +560,32 @@ namespace g3
             lastSpots = null;
             CellVolumeIntervalDecided = 0;
             CellVolumeExactFallback = 0;
+            LastStepCancellationReads = 0;
         }
 
         /// <summary> for tests: leave out the last step (TinySpots) </summary>
         internal bool WithoutTinySpotsForTest = false;
 
+        /// <summary> for tests: where the last step begins with the steps that draw places together, only these (a clean result with a contact along a side still gets all) </summary>
+        internal bool WithoutMoreStepsForTest = false;
+
         /// <summary> for tests: repair every sheet in every rounding </summary>
         internal bool WithoutSheetReuseForTest = false;
 
-        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built </summary>
+        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built; one that its first steps left can be </summary>
         internal bool ForceTinySpotsBuildFailureForTest = false;
+
+        /// <summary> for tests: act as if the token fired just before this read of it by the last step (TinySpots), counted from 1; 0: never </summary>
+        internal int CancelLastStepAtForTest = 0;
+
+        /// <summary> for tests: how often the last step read the token in the last Compute() </summary>
+        internal int LastStepCancellationReads { get; private set; }
+
+        bool last_step_cancelled()
+        {
+            ++LastStepCancellationReads;
+            return (CancelLastStepAtForTest > 0 && LastStepCancellationReads >= CancelLastStepAtForTest) || Cancellation.IsCancellationRequested;
+        }
 
         /// <summary> for tests: bypass the ExactInterval fast-path in compute_cell_exact_volume_and_area and force exact balanced ExactRational.Sum </summary>
         internal bool ForceExactCellVolume = false;
@@ -642,7 +660,7 @@ namespace g3
             // 2. Input preparation, exact arrangement, and 4A-1 cell-graph classification via ExactMeshBoolean.
             var ebInputs = new List<DMesh3>(nm);
             for (int m = 0; m < nm; ++m) ebInputs.Add(Inputs[m]);
-            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var eb = new ExactMeshBoolean(ebInputs, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 Orientation = Orientation,
                 AllowOpenMeshes = false,
                 MaxPieces = MaxPieces,
@@ -875,7 +893,7 @@ namespace g3
                         Back = new int[nPieces], Front = new int[nPieces], Flip = new bool[nPieces],
                         TouchingCavities = Counts.TryGetValue("partition_touching_cavities", out long tc) ? tc : 0,
                         FloorViolated = floorViolated, SharedThree = sharedThreeHits, InvertedMaterials = lastInvertedMaterials,
-                        InvertedShellBoxes = lastInvertedShellBoxes, PinchBoxes = lastPinchBoxes, Stage1Failure = lastStage1FailureReason
+                        InvertedShellBoxes = lastInvertedShellBoxes, PinchBoxes = lastPinchBoxes, Stage1Failure = lastStage1FailureReason, Spots = lastSpots
                     };
                     for (int i = 0; i < nPieces; ++i) {
                         snap.Back[i] = unroundedBack[i];
@@ -908,13 +926,40 @@ namespace g3
                     lastInvertedShellBoxes = snap.InvertedShellBoxes;
                     lastPinchBoxes = snap.PinchBoxes;
                     lastStage1FailureReason = snap.Stage1Failure;
+                    lastSpots = snap.Spots;
                 }
 
                 bool succeed_clean()
                 {
+                    TinySpots sides = lastSpots;
+                    lastSpots = null;
+                    // (if it does not end clean, the result is still the one of the rounding)
+                    if (sides != null) {
+                        if (draw_spots(sides)) return true;
+                        if (last_step_cancelled()) return cancelled();
+                    }
                     if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                         return false;
                     return finish_clean(sheetKeys.Count, !floorViolated);
+                }
+
+                // the last step (TinySpots); its result is taken only if it is clean
+                bool draw_spots(TinySpots spots)
+                {
+                    if (WithoutTinySpotsForTest) return false;
+                    var spotClock = new PhaseClock(lapMs, lapBytes);
+                    bool drawn = spots.TryClean();
+                    spotClock.Lap("tiny_spots");
+                    add_phase_ms("tiny_spots", lapMs["tiny_spots"]);
+                    if (last_step_cancelled() || !drawn) return false;
+                    if (!build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
+                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest)
+                        && !(spots.BackToFirst() && build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov, setFailureState: false)))
+                        return false;
+                    Counts["partition_spot_steps"] = spots.Steps;
+                    Counts["partition_filled_pieces"] = spots.FilledPieces;
+                    Counts["partition_touching_cavities"] = spots.TouchingCavities;
+                    return finish_clean(spots.SheetKeys.Count, true);
                 }
 
                 bool finish_clean(int sheetCount, bool roundingClean)
@@ -1074,19 +1119,10 @@ namespace g3
                 TinySpots spots = lastSpots;
                 lastSpots = null;
                 if (spots != null && !WithoutTinySpotsForTest) {
-                    var spotClock = new PhaseClock(lapMs, lapBytes);
-                    bool drawn = spots.TryClean();
-                    spotClock.Lap("tiny_spots");
-                    add_phase_ms("tiny_spots", lapMs["tiny_spots"]);
-                    if (Cancellation.IsCancellationRequested)
+                    if (draw_spots(spots)) return true;
+                    if (last_step_cancelled())
                         return cancelled();
-                    if (drawn && build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
-                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest)) {
-                        Counts["partition_spot_steps"] = spots.Steps;
-                        Counts["partition_filled_pieces"] = spots.FilledPieces;
-                        Counts["partition_touching_cavities"] = spots.TouchingCavities;
-                        return finish_clean(spots.SheetKeys.Count, true);
-                    }
+                    var spotClock = new PhaseClock(lapMs, lapBytes);
                     // Cells that would go with what is left. The certified absorption above takes the thin ones (and lists them), and the rounding runs once
                     // more without them. If that does not give a clean result, the one of this round is returned
                     if (AbsorbThinCells && !lostTaken && spots.Lost.Boxes.Count > 0 && unroundedCells != null && absorbIter < maxAbsorbIter) {

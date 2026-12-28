@@ -21,7 +21,7 @@ algorithms, repair that reports whether its result is clean, and a command line 
 | Read or write OBJ, STL, PLY, 3MF, glTF and more | `StandardMeshReader`, `StandardMeshWriter` | [File formats](docs/guides/file-formats.md) |
 | Repair a model with holes, self-intersections or bad triangles | `MeshRobustRepair`, `MeshAutoRepair` | [Repair and wrapping](docs/guides/repair-and-wrapping.md) |
 | Unite, subtract or intersect solids | `ExactMeshBoolean`, `SolidBooleanPipeline` | [Booleans](docs/guides/booleans-and-imprint.md) |
-| Remesh, simplify or deform a mesh | `Remesher`, `Reducer`, `ArapMeshDeformer` | [Remeshing and deformation](docs/guides/remeshing-and-deformation.md) |
+| Remesh, simplify or deform a mesh | `GuardedRemesh`, `Remesher`, `Reducer`, `ArapMeshDeformer` | [Remeshing and deformation](docs/guides/remeshing-and-deformation.md) |
 | Triangulate 2D shapes or build tetrahedral meshes | `QualityMesh2`, `MeshTetrahedralization` | [2D and tet meshing](docs/guides/meshing-2d-and-tet.md) |
 | Offset a surface, extract iso-surfaces, build lattices | `MeshOffset`, `MarchingCubes`, `TpmsLattice` | [Contouring and offsets](docs/guides/contouring-and-offsets.md) |
 | Find nearest points, ray hits, inside or outside, collisions | `DMeshAABBTree3`, `ContinuousCollision` | [Analysis and queries](docs/guides/analysis-and-queries.md) |
@@ -105,6 +105,9 @@ Operations report failure through their return value and status fields, so check
 (`RepairOnRefusal`), and it refuses what it cannot confirm. It closes a missing piece with new surface, up to about one side of a box, without
 knowing the true shape; `Report.ClosedOpeningNotConfirmed` says so.
 
+**A broken file? Start with `MeshRobustRepair`.** On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3.
+`MeshAutoRepair`, which keeps the input triangles where it can, got 27 right with its default settings.
+
 Closed input that crosses itself is united. If you repair with
 `MeshRobustRepair` yourself, check the shape: it can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
@@ -156,11 +159,11 @@ Measured on small random samples, from Thingi10K unless named:
   parts of one library and 159 of 204 web models. The others are nearly all refused, most of them inputs whose faces cross; it can take
   minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured)).
 
-Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
+Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRemesh`: `Remesher` does not check its result), `Reducer` (checks for crossings only), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `MeshSheetExtension` (refuses most trimmed real sheets, and an accepted extension can miss a curved surface), `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
 
 The classes whose results are not reliable yet (and did not exist in upstream 1.0.324) carry `[Experimental("G3EXPxxx")]`; a compiler that knows the attribute (.NET 8 SDK or newer) reports an error, whatever the project targets, until you acknowledge the ID. Diagnostic IDs are grouped by area:
 

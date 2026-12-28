@@ -49,6 +49,11 @@ namespace g3
         public string Message;
         /// <summary> the grid if Status is Ok, else null </summary>
         public HeightGrid Grid;
+        /// <summary> GeoTIFF: the file says that its positions are geographic (GTModelTypeGeoKey = 2): X0, Y0 and CellSize of
+        /// <see cref="Grid"/> are angles of longitude and latitude, normally degrees, while the heights are lengths. Nothing is
+        /// converted. Reproject such a grid before TINs, slopes, lines or volumes, which need x, y and z in one unit. False if the
+        /// file does not say it; XYZ and ESRI ASCII files cannot say it. </summary>
+        public bool GeographicPositions;
         public bool Ok { get { return Status == HeightGridStatus.Ok; } }
 
         public static HeightGridReadResult Fail(HeightGridStatus status, string message)
@@ -99,7 +104,8 @@ namespace g3
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
     /// <item>GeoTIFF (.tif / .tiff): uncompressed, LZW, or Deflate-compressed 32-bit or 64-bit IEEE floating-point single-band
     /// rasters (stripped or tiled) with ModelPixelScaleTag + ModelTiepointTag or axis-aligned ModelTransformationTag
-    /// and optional GDAL_NODATA / GTRasterTypeGeoKey.</item>
+    /// and optional GDAL_NODATA / GTRasterTypeGeoKey; geographic positions are reported
+    /// (<see cref="HeightGridReadResult.GeographicPositions"/>).</item>
     /// </list>
     /// </summary>
     public static class HeightGridReader
