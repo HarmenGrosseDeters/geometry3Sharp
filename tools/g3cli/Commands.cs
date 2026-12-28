@@ -404,6 +404,8 @@ namespace g3cli
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
+                    o["walls_across_bodies"] = repair.WallsAcrossBodies;
+                    o["walls_under_a_hole"] = repair.WallsUnderAHole;
                     // (what completed a result that would have been refused)
                     o["solidify_resolved"] = repair.SolidifyResolved;
                     o["lost_parts_put_back"] = repair.LostPartsPutBack;
@@ -496,12 +498,12 @@ namespace g3cli
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole);
 
         internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
-            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0);
+            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole);
 
         internal static void AddLosses(JsonObject o, RepairLosses repair)
         {
@@ -523,10 +525,22 @@ namespace g3cli
             return "the result is a solid with some thickness around the surfaces of the file, not its repair: " + repair.InputWrapReason;
         }
 
-        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, "" if none is known </summary>
+        /// <summary> the warning for a result that lost surface of the input, made plates of it or filled a part of a closed space, or that has an unclear hollow space, "" if none is known </summary>
         internal static string LossWarning(MeshRobustRepair repair) => LossWarning(LossesOf(repair));
 
         internal static string LossWarning(RepairLosses repair)
+        {
+            string lost = SurfaceWarning(repair);
+            if (repair.Flags.HasFlag(MeshRobustRepair.Losses.UnclearHollowSpace) == false)
+                return lost;
+            if (repair.AcrossBodies > 0)
+                lost += (lost == "" ? "" : "; ") + "a wall that lies in several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.AcrossBodies;
+            if (repair.UnderAHole > 0)
+                lost += (lost == "" ? "" : "; ") + "a closed wall that runs inward under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.UnderAHole;
+            return lost;
+        }
+
+        static string SurfaceWarning(RepairLosses repair)
         {
             string lost = LostWarning(repair);
             if (repair.Flags.HasFlag(MeshRobustRepair.Losses.DividedSpace))
