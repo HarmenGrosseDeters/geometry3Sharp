@@ -72,7 +72,7 @@ namespace g3
     /// solid where it is above 0.5, evaluated at every output piece (it varies within a patch: see Performance of open
     /// inputs below); then the result is generally not closed, also along edges where an open boundary
     /// of an input meets other pieces and the kept pieces run the edge the same way (ConflictEdges). An inside-out mesh (winding
-    /// number -1) has an empty solid. A mesh with inconsistently oriented triangles (flipped faces) that is closed once
+    /// number -1) has an empty solid, so an operation whose result would lack it is refused by default (RefuseInsideOutInputs, Status InsideOutInput). A mesh with inconsistently oriented triangles (flipped faces) that is closed once
     /// they are oriented consistently is refused by default (Orientation = Refuse, Status InconsistentOrientation): which
     /// side is inside is not in the data, and the earlier rule (keep the orientation of the larger part by area) turned eg
     /// a cube tool with three of its six faces flipped into an empty tool, silently (#1210). With Orientation =
@@ -182,7 +182,12 @@ namespace g3
             /// an input with the role Sheet cannot be used as stated (see SheetReason, Error and the Sheet witness fields); Result is null.
             /// A sheet is never repaired, reoriented or classified by generalized winding numbers: it is an exact tool or it is refused
             /// </summary>
-            SheetRefused = 9
+            SheetRefused = 9,
+            /// <summary>
+            /// RefuseInsideOutInputs: a closed input, or a closed part of it, is stored inside out and the result would lack its solid; Error names the input and the
+            /// ways out. Result is null
+            /// </summary>
+            InsideOutInput = 10
         }
 
         /// <summary> the role of an input mesh (see Roles) </summary>
@@ -256,7 +261,7 @@ namespace g3
             /// <summary>
             /// a mesh with a component that is closed by itself only after flipping some of its triangles fails with Status
             /// InconsistentOrientation (default). A consistently oriented mesh is used as given (an inside-out one has an empty
-            /// solid); a component that stays open is oriented by AreaMajority (its rim does not close a side either way)
+            /// solid: see RefuseInsideOutInputs); a component that stays open is oriented by AreaMajority (its rim does not close a side either way)
             /// </summary>
             Refuse = 0,
             /// <summary>
@@ -1618,6 +1623,17 @@ namespace g3
                     return fail(BooleanStatus.OpenInput, unresolved_error());
                 }
             }
+            // (before the certificate takes the classification, so a refused run keeps none)
+            string insideOutError = Cancellation.IsCancellationRequested ? null : inside_out_refusal(prepared);
+            insideOutEffect = null;
+            if (insideOutError is null == false) {
+                if (CountInsideOutCells)
+                    InsideOutCells = count_inside_out(prepared);
+                StacksPerPiece = null;
+                Result = null;
+                arr.Trees = null;
+                return fail(BooleanStatus.InsideOutInput, insideOutError);
+            }
             if (RecordCertificate || RetainClassification) {
                 CertificateKeep = (bool[])keep.Clone();
                 CertificateFlip = (bool[])flip.Clone();
@@ -1875,7 +1891,7 @@ namespace g3
         /// </summary>
         internal bool SameBeforeRounding(ExactMeshBoolean asked)
         {
-            return asked.TrackSources == false && Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells
+            return asked.TrackSources == false && Operation == asked.Operation && SafeRounding == asked.SafeRounding && AllowOpenMeshes == asked.AllowOpenMeshes && CountInsideOutCells == asked.CountInsideOutCells && RefuseInsideOutInputs == asked.RefuseInsideOutInputs
                 && MaxPieces == asked.MaxPieces && CellGraphMinMeshes == asked.CellGraphMinMeshes && CellGraphMinPatches == asked.CellGraphMinPatches && CullOutsideA == asked.CullOutsideA
                 && OnlyAskCovers == asked.OnlyAskCovers && CoverMinCrossings == asked.CoverMinCrossings && CoverMaxCrossings == asked.CoverMaxCrossings && CoversMayBeNegative == asked.CoversMayBeNegative
                 && (CoverCore is null) == (asked.CoverCore is null) && (CoreAgrees is null) == (asked.CoreAgrees is null)

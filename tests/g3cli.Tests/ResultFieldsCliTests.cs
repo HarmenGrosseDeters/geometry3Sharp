@@ -71,6 +71,27 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Boolean_InputStoredInsideOut_IsRefusedByDefault_AndTakenAsGivenOnRequest()
+        {
+            string turned = m.Path_("turned.stl");
+            DMesh3 cube = TestMeshes.CubeMesh(new Vector3d(1, 1, 1));
+            cube.ReverseOrientation();
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(turned, cube, WriteOptions.Defaults).code);
+            var (exit, r) = Run("boolean", m.Cube, turned, m.Path_("t.stl"), "--op", "union", "--compact");
+            Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
+            Assert.Equal("inside_out_input", S(r["boolean_status"]));
+            Assert.Contains("input mesh 1", S(r["boolean_error"]));
+            Assert.False(File.Exists(m.Path_("t.stl")));
+            var (exit2, r2) = Run("boolean", m.Cube, turned, m.Path_("t2.stl"), "--op", "union", "--no-refuse-inside-out", "--compact");
+            Assert.Equal(0, exit2);
+            Assert.Equal("success", S(r2["boolean"]["status"]));
+            // (resolve repairs one mesh as before: an empty result, reported)
+            var (exit3, r3) = Run("resolve", turned, m.Path_("t3.ply"), "--compact");
+            Assert.Equal(0, exit3);
+            Assert.True((bool)r3["empty_result"]);
+        }
+
+        [Fact]
         public void Boolean_ByNesting_OrientsByTheEnclosedSolid_AndCountsInsideOutOnRequest()
         {
             var (exit, r) = Run("boolean", m.Flipped, m.Cube, m.Path_("n.stl"), "--op", "union", "--orientation", "by_nesting", "--count-inside-out", "--compact");
