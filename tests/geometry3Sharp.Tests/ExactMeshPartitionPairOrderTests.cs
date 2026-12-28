@@ -262,7 +262,7 @@ namespace geometry3Sharp.Tests
             Assert.True(fewer > 100 && equal > 100, fewer + " with fewer inverted shells, " + equal + " with as many");
         }
 
-        // the moves of one vertex and of two in the coupled phase, with and without what is remembered: the same ones, to the same places
+        // the moves of one vertex and of two in the coupled phase, with and without what is remembered (crossings, the sweep rejected last): the same ones, to the same places
         [Theory]
         [InlineData(1)]
         [InlineData(2)]
@@ -270,7 +270,7 @@ namespace geometry3Sharp.Tests
         public void CoupledMoves_WithRememberedCrossings_AreTheSame(int seed)
         {
             var r = new Random(seed);
-            int single = 0, pairs = 0;
+            int single = 0, pairs = 0, sweptSingle = 0, sweptPairs = 0;
             for (int scene = 0; scene < 50; ++scene) {
                 // a crumpled net, and triangles through it
                 const int n = 4;
@@ -301,26 +301,45 @@ namespace geometry3Sharp.Tests
                         SheetKeys = new List<Index2i> { new Index2i(1, 0) }, ShellBack = none, ShellFront = none, Shells = new List<ExactMeshPartition.CoupledShell>()
                     };
                     state.Pairs.ForgetForTest = forget;
+                    state.ForgetSweepForTest = forget;
                     state.RebuildAdjacencyAndTree();
                     return state;
                 }
                 ExactMeshPartition.CoupledComplexState with = State(false), without = State(true);
                 for (int k = 0; k < 12; ++k) {
-                    int u = r.Next((n + 1) * (n + 1)), v = r.Next(2) == 0 ? u + 1 : u + n + 1;
+                    int u = r.Next((n + 1) * (n + 1)), v = r.Next(2) == 0 ? u + 1 : u + n + 1, swept = with.SweptRejectsFirst;
                     if (k % 2 == 0 || v >= (n + 1) * (n + 1)) {
                         bool moved = ExactMeshPartition.try_move_single_vertex_discrete(with, u, false, new List<int>(), new List<Index2i>());
                         Assert.Equal(ExactMeshPartition.try_move_single_vertex_discrete(without, u, false, new List<int>(), new List<Index2i>()), moved);
                         if (moved) ++single;
+                        sweptSingle += with.SweptRejectsFirst - swept;
                     } else {
                         bool moved = ExactMeshPartition.try_move_pair_discrete(with, u, v, false);
                         Assert.Equal(ExactMeshPartition.try_move_pair_discrete(without, u, v, false), moved);
                         if (moved) ++pairs;
+                        sweptPairs += with.SweptRejectsFirst - swept;
                     }
                     Assert.Equal(without.Pos, with.Pos);
+                    Assert.Equal(0, without.SweptRejectsFirst);
                     Assert.Equal((without.TotalSingleEvals, without.TotalJointEvals), (with.TotalSingleEvals, with.TotalJointEvals));
                 }
             }
             Assert.True(single > 5 && pairs > 5, single + " moves of one vertex, " + pairs + " of two");
+            // (and rejected places were found by the triangle whose sweep was in the way before, without counting their defects)
+            Assert.True(sweptSingle + sweptPairs > 50, sweptSingle + " and " + sweptPairs + " places");
+        }
+
+        // a sweep left out would let a triangle pass through another one
+        [Fact]
+        public void SweptOrder_TakesEveryTriangleOnce_TheLastRejectedFirst()
+        {
+            for (int count = 1; count < 8; ++count)
+                for (int last = -1; last < count + 2; ++last) {
+                    var state = new ExactMeshPartition.CoupledComplexState { LastSweptReject = last };
+                    int[] order = Enumerable.Range(0, count).Select(i => ExactMeshPartition.swept_order(state, i, count)).ToArray();
+                    Assert.Equal(Enumerable.Range(0, count), order.OrderBy(k => k));
+                    if (last >= 0 && last < count) Assert.Equal(last, order[0]);
+                }
         }
 
         // two vertices of one edge move: the crossings set aside are those of triangles with one of them only, by the side that stays
