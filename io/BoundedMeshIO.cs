@@ -589,6 +589,11 @@ namespace g3
                 if (cancel.IsCancellationRequested)
                     return null;
                 DMesh3 part = parts[pi];
+                // else its vertices would get the (0,1,0) of a new vertex as their normal (#4438)
+                if (normals && !part.HasVertexNormals) {
+                    part = new DMesh3(part);
+                    MeshNormals.QuickCompute(part);
+                }
                 var groups = new Dictionary<int, int>();
                 int[] map = new int[part.MaxVertexID];
                 int step = 0;
