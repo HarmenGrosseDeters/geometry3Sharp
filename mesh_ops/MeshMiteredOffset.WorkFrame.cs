@@ -46,6 +46,7 @@ namespace gs
             refBoundaryEdges = null;
             ConvexC1CornerCount = 0;
             CutBackCornerCount = 0;
+            SpikeCutCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -565,6 +566,7 @@ namespace gs
             SegmentBvh rimBvh = boundaryEdgeSegs != null && boundaryEdgeSegs.Count > 0 ? new SegmentBvh(boundaryEdgeSegs) : null;
             OpenRims openRims = rimEdges != null ? new OpenRims(rimEdges, tris, nv) : null;
             bool flatVertexCellsAllowed(int v) => FlatVertexCellsEnabled && (rimBvh == null || rimBvh.MinDistanceSquared(workVerts[v]) > FlatVertexRimClearance * FlatVertexRimClearance * dWork * dWork);
+            var planesAt = SpikeCutsEnabled ? new OffsetPlanesAt(workMesh, workVerts, tris, faceNormal, patchId, pplanes, dWork) : null;
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (bisectorCaps != null && bisectorCaps.IsInteriorCoreVert[v])
@@ -611,7 +613,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(cornerPos, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, cornerPosKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, ref tipCuts, sheetTipFactor, shell: shell, openSheet: open && !plainUnionRun, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: openRims)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, ref tipCuts, sheetTipFactor, shell: shell, openSheet: open && !plainUnionRun, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: openRims, surface: planesAt)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -647,7 +649,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(cornerNeg, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, cornerNegKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, ref tipCuts, sheetTipFactor, shell: shell, openSheet: open && !plainUnionRun, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: openRims)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, ref tipCuts, sheetTipFactor, shell: shell, openSheet: open && !plainUnionRun, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: openRims, surface: planesAt)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -662,6 +664,7 @@ namespace gs
                 }
             }
             CutBackCornerCount = cutBackCorners;
+            SpikeCutCornerCount = planesAt != null ? planesAt.CutCorners : 0;
             sheetTipCuts = tipCuts;
             bladeJoinsUsed |= blades != null && blades.Used;
             if (trackProv) {
@@ -1063,7 +1066,8 @@ namespace gs
             refBoundaryEdges = boundaryEdgeSegs;
 
             if (res != null && res.TriangleCount > 0) {
-                if (!verify_result_distances(res, workMesh, boundaryEdgeSegs, dWork)) {
+                if (!verify_result_distances(res, workMesh, boundaryEdgeSegs, dWork)
+                    || !verify_no_spikes(res, planesAt ?? new OffsetPlanesAt(workMesh, workVerts, tris, faceNormal, patchId, pplanes, dWork), dWork)) {
                     plainUnionCanHelp |= touchingSolids || sheetTipCuts > 0 || innerOp != null;
                     return false;
                 }

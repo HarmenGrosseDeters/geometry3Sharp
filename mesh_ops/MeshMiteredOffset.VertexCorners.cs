@@ -300,7 +300,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, ref int tipCuts, double tipFactor, bool shell = false, bool openSheet = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, OpenRims rims = null)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, ref int tipCuts, double tipFactor, bool shell = false, bool openSheet = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, OpenRims rims = null, OffsetPlanesAt surface = null)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -682,6 +682,10 @@ namespace gs
             //    Neither step 5 nor the cap of step 3 ensures it: a long flat tip between two nearly opposite edges, which ends before it reaches the box, is almost perpendicular to the axis
             //    of the cap. (The distance from v itself says nothing: a corner may rightly run along a ridge.)
             if (!cut_beyond_envelope(poly, v, umbrella, tris, workVerts, d, miterLimit, clip_corner, clipEps, outerKind))
+                return false;
+
+            // 8. No vertex of the corner stands out past the offset of the faces nearest to it: the steps above look at the faces around v only
+            if (surface != null && !cut_spikes(poly, v, umbrella, surface, vPos, rawEdgePlanes, d, side, shell, clip_corner, clipEps, outerKind))
                 return false;
 
             if (absOps != null) {

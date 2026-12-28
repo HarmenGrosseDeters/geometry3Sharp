@@ -62,7 +62,7 @@ per-face cell of a smooth closed `DoubleSided` region whose walls cancel exactly
   bit for bit (one plane per patch, one function per plane point, identical triangulation of shared walls), and the exact
   cancellation of bit-identical opposite triangles (P3) removes the shared walls before the boolean sees them.
 - **Safety net.** Rounding is verified and repaired (P4), the result must keep every vertex between `0.95 d` and about
-  `1.05 sqrt(3) MiterLimit d` from the input (P5), and the whole result must be a clean solid. Otherwise the call refuses.
+  `1.05 sqrt(3) MiterLimit d` from the input and in reach of a piece of the offset (P5), and the whole result must be a clean solid. Otherwise the call refuses.
 
 ### 0.3 The output specification
 
@@ -273,11 +273,25 @@ A corner of an open sheet can have the same long flat tip and still end inside t
 - All modes, a flat tip of middle length (#2363, real models 442388, 1312953, 472049): between two nearly opposite edges the tip can end after the envelope `sqrt(3) * MiterLimit` and before the box check of step 5 (at `8 d` for `MiterLimit` 4 and below), and the cap of step 3 cuts only along its own axis. Such an offset was refused, or it was reported as a success with a vertex up to 5 % outside of the envelope. Step 7 measures the distance of the corner to the faces around the vertex and cuts what lies beyond the envelope, `MiterLimit * d` from its nearest point, until nothing does. A corner that is long but runs along a ridge keeps its length. Tests: `MeshMiteredOffsetLongTipTests`.
 - `wall_plane_across`: if the edge across is a valley from this side, the offset plane of that face on its other side; else the tip runs through a thin wall. It clips after the box check, since it must not make an unbounded corner acceptable.
 
-The distance check allows about 7 `d` at the default miter limit and does not see such a spike. Reference for a closed solid: the volume of the shell is that of the outward offset minus that of the inward one.
+The distance check allows about 7 `d` at the default miter limit and does not see such a spike; the check for spikes does (P5). Reference for a closed solid: the volume of the shell is that of the outward offset minus that of the inward one.
+
+**Spikes: where a corner stands out past the offset** (`cut_spikes`, step 8 of `emit_vertex_corner_clipped`, #3134). The planes above are those of the faces at the vertex. A corner that runs past its own edges can stand out over other faces, by several `d` over a flat or smooth face, and the result was a `Success`. Three ways lead there:
+
+- Two nearly parallel faces: the common point of three offset planes lies far out (6.5 `d` for a vertex moved by `1e-4 d` on the chamfer edge of a bar), and step 3 relaxes the edge planes up to it.
+- Two nearly opposite edges at a vertex near an edge: their overlap margins of 0.02 `d` leave a long flat tip between them.
+- No plane holds the corner behind the faces: it runs through a thin wall and out of its other side; on an open sheet the corner of one side comes out on the other.
+
+The rule: let `q` be the point of the input nearest to `x`. `x` belongs to the offset if it lies on or below the offset plane of every face that meets at `q`, since `x - q` lies in the cone of their normals there. Each vertex of a corner is tested (`OffsetPlanesAt.Excess`): first against the faces around `v`, which settles most of them, then against the whole surface by the tree.
+
+- The vertex that stands out farthest is cut first, by the offset plane of the face it stands out over, until none stands out by more than `SpikeSlack` = 0.002 `d` (at most `MaxSpikeCuts` = 60 cuts).
+- Never cut are the ball of radius `d` around `v` and the parts of the corner that belong to the offset whatever lies around (`OffsetPlanesAt.OwnParts`): the part over `v` itself, behind the edge planes, and the parts over its ridges, where a neighbour's plane can have cut the wedge shorter than the corner. The plane is moved out to spare them. If it then cuts nothing, planes between these parts and the tip are tried; a tip that none of them separates stays, and P5 has to see it.
+- Relaxing no edge plane at all (the first cause) was tried and dropped: 40 of 1,152 tests failed, among them holes of 0.62 `d` where bisector-cap cells end.
+- Not tried: moving the vertex's offset point to the one nearest to the vertex, or splitting it into several, as methods with one offset point per vertex do. Here the pieces are united exactly, so it is enough to end them at the right planes.
+- Tests: `MeshMiteredOffsetSpikeTests`, `MeshMiteredOffsetSpikeInternalsTests`.
 
 **Convex C1 corner** (`try_emit_c1_convex_corner`): needs at least 3 non-coplanar incident edges, each a manifold edge matched with an unclipped convex wedge of at least 4 profile points, and a cone axis; every slab face of the cell must match a wedge end cap one to one with no unsnapped vertex, and any miss falls back to the clipped corner. It makes the same clips at `rhs = 0` for the edge planes, no back stop. A vertex is excluded if it touches a coplanar patch of two or more triangles whose vertex heights spread more than `C1PatchPlanarityUlps` = 64 times the ulp of the largest world coordinate in the work frame (`compute_c1_non_planar_patch_verts`). Profile points of the wedges must satisfy the planes within `1e-6`; vertices snap to the pool of wedge points within `min(1e-6, 0.25 x the smallest pool distance)`, which must exceed `1e-12`. Tests: `MeshMiteredOffsetTests_ConvexC1CornersInternals` (the planarity slack: `CornerLift_NearCoplanarNonPlanarPatch_SkipsTopCornersAndMatchesBound`, `Float32RotatedSubdividedBox_SkipsBentPatches_WhileDoubleKeepsC1`).
 
-**Names**: `append_prism`, `emit_edge_wedge`, `WedgeClipBook`, `emit_vertex_corner_clipped`, `build_bisector_caps`, `build_certified_octree`, `wedge_section_not_inverted` (#2607, reverts an inverted apex), `put_clipped_wall_points_behind_prism_walls` and `WedgeWallBehindPrismEnabled` (#2979, the wall nudge below), `OffsetPrimitiveKind` (`CornerOuter` the clipped corner polyhedron, `CornerOverlapSlab` the deliberate overlap slab of the corner).
+**Names**: `append_prism`, `emit_edge_wedge`, `WedgeClipBook`, `emit_vertex_corner_clipped`, `cut_spikes`, `OffsetPlanesAt`, `build_bisector_caps`, `build_certified_octree`, `wedge_section_not_inverted` (#2607, reverts an inverted apex), `put_clipped_wall_points_behind_prism_walls` and `WedgeWallBehindPrismEnabled` (#2979, the wall nudge below), `OffsetPrimitiveKind` (`CornerOuter` the clipped corner polyhedron, `CornerOverlapSlab` the deliberate overlap slab of the corner).
 
 Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 8.8.9]: Saddle Contract A (#2497, the smallest valid miter fill that contains all prisms and wedges) and the first C1 step for strictly convex Tier-1 vertices only (#2510).
 
@@ -414,17 +428,19 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
     dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far; 1.02 instead of 1.05 if a wedge has a tapered clip plane, P2)
     dist < 0.95 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
+verify_no_spikes(result, input): every vertex belongs to a piece of the offset with 0.05 d to spare -> else Failed ("the result has a spike")
 try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);
     a localized self-intersection locks the pairs' vertices and retries up to 2 times, bailing out above FinalCheckPairCap pairs; else the unsimplified result stays
 both run inside compute_in_work_frame right after the boolean, also with SafeRounding = false (the simplifier then skips the cleanliness checks)
 compute_once, before P6: an empty result is Empty for Inward, Failed for Outward and DoubleSided
 ```
 
-**Names**: `verify_result_distances`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`.
+**Names**: `verify_result_distances`, `verify_no_spikes`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`.
 
 **Invariants after the phase**
 
 - Distance window (`verify_result_distances`): every vertex lies between `0.95 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided`: a vertex within `1.10 d` of any open boundary edge is exempt from the lower bound only, via a segment BVH of the boundary edges). The bound was `0.90 d` until #2740 (owner 2026-12-21): a `0.93 d` notch passed.
+- No spike (`verify_no_spikes`, `OffsetPlanesAt.Belongs`, #3134): a vertex farther than `1.05 d` lies below the offset planes at its nearest point, or in the wedge of an edge or the corner of a vertex within the upper bound of the window (the miter of a sharp edge can rightly stand over another face). It is a net behind the cuts of P2, not a proof: in reach of a blade (an edge whose miter is longer than `MiterLimit`) or of an edge with more than two faces it accepts more, because the ends of the miters are not planes of faces there.
 - Simplification (`try_simplify_coplanar_faces`, `CoplanarSimplifier`, #2080): flat patches get one fixed plane from their largest non-sliver triangle; redundant interior and straight-crease vertices are removed with exact 2D `Orient2d` and `InCircle`; seams, boundary edges, non-manifold edges and contacts are locked. The candidate must be closed, clean, volume-consistent and inside the window; localized self-intersections lock the offending 1-rings and retry up to two times (#2345, #2416), else roll back to the unsimplified result.
 
 **Failure modes**
