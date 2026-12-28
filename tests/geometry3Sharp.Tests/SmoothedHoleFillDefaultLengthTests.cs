@@ -233,7 +233,7 @@ namespace geometry3Sharp.Tests
         public void ALargeFlatHole_IsMeshedInItsPlane_WithEdgesLikeTheRim(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            DMesh3 input = Tube(400);
+            DMesh3 input = Tube(400, 0.5);
             DMesh3 there = Fill(Invariance.Transformed(input, s), null, out SmoothedHoleFill f);
             Assert.True(f.FilledInPlane);
             Assert.False(f.RefinedAndFaired);
@@ -257,12 +257,12 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ALargeHole_ThatIsNotFlat_OrHasALengthSet_IsNotMeshedInItsPlane()
         {
-            DMesh3 wavy = Tube(400);
+            DMesh3 wavy = Tube(400, 0.5);
             for (int i = 0; i < 400; ++i)
                 wavy.SetVertex(i, wavy.GetVertex(i) + new Vector3d(0, 0, 0.05 * Math.Sin(3 * 2 * Math.PI * i / 400)));
             Fill(wavy, null, out SmoothedHoleFill f);
             Assert.False(f.FilledInPlane);
-            DMesh3 flat = Tube(400);
+            DMesh3 flat = Tube(400, 0.5);
             Fill(flat, 0.1, out SmoothedHoleFill asked);
             Assert.False(asked.FilledInPlane);
         }
@@ -271,7 +271,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ALargeFlatHole_WhoseFlatMeshIsDeclined_GetsTheUsualFill()
         {
-            DMesh3 m = Tube(400);
+            DMesh3 m = Tube(400, 0.5);
             var f = new SmoothedHoleFill(m, Hole(m)) { DeclineFlatForTests = true };
             Assert.True(f.Apply());
             Assert.False(f.FilledInPlane);
@@ -279,6 +279,54 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed());
             foreach (int vid in m.VertexIndices())
                 Assert.True(m.GetVtxEdgeCount(vid) > 0);
+        }
+
+        // half a ball cut at or near its middle: the sides lean in little or not at all, the missing part is a dome, and no flat lid or faired fill
+        // replaces it, with 400 rim edges or fewer
+        [Theory]
+        [InlineData(52, 0.0)]
+        [InlineData(48, 0.01)]
+        [InlineData(56, 0.01)]
+        [InlineData(50, -0.3)]
+        public void ALargeDomedHole_GetsNoFlatLid(int vertices, double cut)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = vertices };
+            sphere.Generate();
+            DMesh3 input = sphere.MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            Assert.True(new MeshPlaneCut(input, new Vector3d(0, 0, cut), Vector3d.AxisZ).Cut());
+            DMesh3 m = Fill(input, null, out SmoothedHoleFill f);
+            Assert.False(f.FilledInPlane);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillVertices.Max(v => m.GetVertex(v).z) > cut + 0.25);
+        }
+
+        // vertex colours would be lost on the new vertices of a flat mesh: such a hole is remeshed as before
+        [Fact]
+        public void ALargeFlatHole_OfAColouredMesh_IsRemeshed()
+        {
+            DMesh3 m = Tube(400, 0.5);
+            m.EnableVertexColors(new Vector3f(1, 0, 0));
+            var f = new SmoothedHoleFill(m, Hole(m));
+            Assert.True(f.Apply());
+            Assert.False(f.FilledInPlane);
+            foreach (int v in f.FillVertices)
+                Assert.True(m.GetVertexColor(v).x > 0.9f);
+        }
+
+        // where the faired fill is too high as well, the smooth one is put back whole
+        [Fact]
+        public void AHorn_WhoseFairedFillIsAsHigh_StaysAsItWas()
+        {
+            DMesh3 m = Tube(40, 0.1);
+            var f = new SmoothedHoleFill(m, Hole(m)) { KeepSmoothForTests = true };
+            Assert.True(f.Apply());
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillRise > 1);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            foreach (int v in m.VertexIndices())
+                Assert.True(m.GetVtxEdgeCount(v) > 0);
         }
     }
 }

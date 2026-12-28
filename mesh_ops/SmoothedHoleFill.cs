@@ -128,14 +128,15 @@ namespace gs
         public bool RefineAndFair = false;
 
         /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>). With the default settings
-        /// (TargetEdgeLength 0, no offset, no ConfigureRemesherF, smoothing on) it also replaces a smooth fill that stuck out of the hole as a horn:
-        /// more than 0.25 of the hole's size beyond the rim (<see cref="FillRise"/>), where the surface at the rim runs flat into the hole or does not
-        /// lean into it at all, and the faired fill stays within 0.25 </summary>
+        /// (TargetEdgeLength 0, no offset, no ConfigureRemesherF, the smoothing and remeshing options unchanged) it also replaces a smooth fill that
+        /// stuck out of the hole as a horn, if the faired fill stays within 0.25 of the hole's size beyond the rim: one rising more than 0.25
+        /// (<see cref="FillRise"/>) where the surface at the rim runs nearly flat into the hole, or more than 1 where it does not lean into the hole </summary>
         public bool RefinedAndFaired { get; private set; }
 
         /// <summary> output: the fill of the last Apply() is a mesh of the hole in the plane of its rim, not smoothed or remeshed. With the default settings
-        /// (TargetEdgeLength 0, no offset, no ConfigureRemesherF, smoothing on) a hole of 400 or more rim edges gets it, where the rim is flat to a tenth
-        /// of its mean edge and the surface at the rim runs flat into the hole or does not lean into it: remeshing such a hole takes tens of seconds </summary>
+        /// (as for <see cref="RefinedAndFaired"/>) a hole of 400 or more rim edges inside a flat face gets it: the rim flat to a tenth of its mean edge,
+        /// the triangles beside it within 2.5 degrees of its plane, no vertex colours or texture coordinates, up to 2 million fill triangles.
+        /// Remeshing such a hole takes tens of seconds </summary>
         public bool FilledInPlane { get; private set; }
 
         /// <summary>
@@ -221,7 +222,8 @@ namespace gs
             fineBesideLarge = false;
             double asked = TargetEdgeLength;
             // the caller has set nothing that shapes the fill (a copy keeps what constrained_copy gave it)
-            if (asked == 0) defaultRun = EnableLaplacianSmooth && !RefineAndFair && ConfigureRemesherF == null && !(OffsetDistance > 0);
+            if (asked == 0) defaultRun = EnableLaplacianSmooth && !RefineAndFair && ConfigureRemesherF == null && !(OffsetDistance > 0) && SmoothAlpha == 1.0
+                && InitialRemeshPasses == 20 && RemeshBeforeSmooth && RemeshAfterSmooth && SmoothSolveIterations == 1;
             else if (!isCopy) defaultRun = false;
             bool ok;
             try {
@@ -283,7 +285,7 @@ namespace gs
                     return false;
             }
             if (defaultRun) lean = rim_lean(useLoop);      // (before the fill changes the triangles beside the rim)
-            if (defaultRun && !isCopy && rim.Length >= LargeFlatRim && lean_flat_or_open() && flat_at_once(useLoop))
+            if (defaultRun && !isCopy && rim.Length >= LargeFlatRim && lean >= LeanInFace && !Mesh.HasVertexColors && !Mesh.HasVertexUVs && flat_at_once(useLoop))
                 return true;
 
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
@@ -477,32 +479,35 @@ namespace gs
         double lean;
 
         // The smoothing continues the slope of the two rings around the hole and can draw a horn out of it (rise 2.8 on an open tube, 0.71 on a real
-        // part whose missing face was flat, next to a rounded edge). A fill that rises more than HornRise beyond its rim is replaced by the refined and
-        // faired one, which continues the surface at the rim only, if that one stays within HornRise and the surface at the rim gives no reason for the
-        // height: it does not lean into the hole at all (LeanOpen: the sides of a tube, they never close), or so much (LeanFlat) that no ball-shaped cap
-        // continuing it could rise above HornRise (such a cap rises sqrt((1 - s) / (1 + s)) / 2 of the hole's size for a lean s, 0.25 at s = 0.6).
-        // In between the fill stays however far it rises: sides leaning a little towards each other close far away, as at a pointed dome.
-        const double HornRise = 0.25, LeanOpen = 0.02, LeanFlat = 0.6;
+        // part whose missing face was flat, next to a rounded edge). Such a fill is replaced by the refined and faired one, which continues the surface
+        // at the rim only, if that one stays within HornRise, and if the surface at the rim gives no reason for the height:
+        // - it runs into the hole nearly in the plane of the rim (lean s of LeanFlat or more): no ball-shaped cap continuing it rises above HornRise
+        //   (such a cap rises sqrt((1 - s) / (1 + s)) / 2 of the hole's size, 0.25 at s = 0.6), and the fill does;
+        // - it does not lean into the hole (LeanOpen or less: the sides of a tube, they never close) and the fill rises above OpenHornRise, twice a
+        //   half ball. Below that a missing half of a ball or of an egg looks the same at the rim, so the fill stays.
+        const double HornRise = 0.25, OpenHornRise = 1.0, LeanOpen = 0.02, LeanFlat = 0.6;
+        internal bool KeepSmoothForTests;       // (the faired fill is taken as too high)
         bool replace_horn(EdgeLoop useLoop, Dictionary<int, Vector3f> savedNormals)
         {
-            if (!lean_flat_or_open()) return false;
-            if (!(rise_beyond(rim, FillTriangles) > HornRise)) return false;
+            double limit = lean >= LeanFlat ? HornRise : lean <= LeanOpen ? OpenHornRise : double.MaxValue;
+            if (!(rise_beyond(rim, FillTriangles) > limit)) return false;
             int[] smooth = FillTriangles, smoothVertices = FillVertices;
             RegionSnapshot before = new RegionSnapshot(Mesh);
             before.Ensure(smooth, 0);
             if (!refine_and_fair(useLoop, savedNormals)) return false;
-            if (rise_beyond(rim, FillTriangles) <= HornRise) return true;
+            if (!KeepSmoothForTests && rise_beyond(rim, FillTriangles) <= HornRise) return true;
             if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
             FillTriangles = smooth; FillVertices = smoothVertices;
             return false;
         }
 
-        bool lean_flat_or_open() { return lean <= LeanOpen || lean >= LeanFlat; }
-
-        // A flat rim of LargeFlatRim edges or more, where no dome is to be expected (see HornRise): remeshing such a hole to the rim's edge length takes
-        // tens of seconds (34 s for 1,000 edges, 150,000 triangles), and at 2,000 it ran a minute and ended without a new vertex. So it is meshed in its
-        // plane at once, with triangles of TargetEdgeLength. false (and the hole open as before): the rim is not flat, or that fill is not sound
+        // A flat rim of LargeFlatRim edges or more inside a flat face (lean of LeanInFace or more, sides within 2.5 degrees of the plane of the rim):
+        // there the missing part is flat, and remeshing it to the rim's edge length takes tens of seconds (34 s for 1,000 edges, 150,000 triangles),
+        // at 2,000 a minute without a new vertex. So it is meshed in its plane at once, with triangles of TargetEdgeLength, up to MaxFlatTriangles.
+        // false (and the hole open as before): the rim is not flat, the mesh has vertex colours or texture coordinates (the new vertices would need
+        // their own), or that fill is not sound
         const int LargeFlatRim = 400, MaxFlatTriangles = 2000000;
+        const double LeanInFace = 0.999;
         internal bool DeclineFlatForTests;
         bool flat_at_once(EdgeLoop useLoop)
         {
@@ -1755,7 +1760,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, defaultRun = defaultRun, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
+                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
             };
         }
 
