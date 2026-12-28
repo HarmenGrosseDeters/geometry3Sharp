@@ -218,8 +218,8 @@ namespace g3
         /// <summary>
         /// The exact volume of the regions that an input goes round the wrong way (winding number below 0), by the index of the input; empty if there are none. Such
         /// a region counts as outside of that input under every rule but <see cref="PartitionMaterialRule.Custom"/>: a part that is inside out is not in the
-        /// result, nor is a hollow where it sticks out of its solid. Where it overlaps another part of the same input, the two cancel out and nothing counts. <see cref="Status"/>
-        /// is Success all the same.
+        /// result, nor is a hollow where it sticks out of its solid. Where it overlaps a part of the same input that is the right way round, the two
+        /// cancel out and the overlap does not count. <see cref="Status"/> is Success all the same.
         /// </summary>
         public Dictionary<int, MaterialVolumeInterval> InsideOutVolumes { get; private set; } = new Dictionary<int, MaterialVolumeInterval>();
 
