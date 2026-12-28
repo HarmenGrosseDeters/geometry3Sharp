@@ -135,15 +135,23 @@ namespace g3 {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
                 } else if (KeepNarrowGaps) {
-                    vNewPos = vB;
-                    // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
-                    nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
-                    if (nearTested == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                    // either end may go. Where both collapses are allowed, the end stays whose edges come out shorter. (With one fixed end to stay, a short edge
+                    // would be left wherever that collapse is refused, although the other one is allowed)
+                    bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
+                    if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
-                    if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
-                        iKeep = a; iCollapse = b;
-                        vNewPos = vA; nearTested = false;
+                    bool keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < longest_edge_after(a, b, ref vB));
+                    if (GapRulesAtBends) {
+                        // a vertex on a knife edge stays: the one beside it goes instead
+                        bool knifeA = on_knife_edge(mesh, a);
+                        if (knifeA != on_knife_edge(mesh, b))
+                            keepA = knifeA;
                     }
+                    if (keepA) {
+                        iKeep = a; iCollapse = b;
+                    }
+                    vNewPos = keepA ? vA : vB;
+                    nearTested = keepA ? bCanGo : aCanGo;
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
@@ -383,6 +391,17 @@ namespace g3 {
         // neighbourhood keeps good triangles. The edges compared grow from step to step; GradeDepth bounds the steps
         internal bool GradeFromFixedEdges = false;
         const int GradeDepth = 32;
+
+        // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
+        double longest_edge_after(int v, int other, ref Vector3d p)
+        {
+            double longest = 0;
+            foreach (int nbr in mesh.VtxVerticesFast(v)) {
+                if (nbr != other)
+                    longest = Math.Max(longest, mesh.GetVertex(nbr).DistanceSquared(p));
+            }
+            return longest;
+        }
 
         // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)
