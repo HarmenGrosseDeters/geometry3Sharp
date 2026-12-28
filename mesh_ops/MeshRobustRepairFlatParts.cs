@@ -7,27 +7,21 @@ namespace gs
 {
     // Separate parts of the input of which the result has only a flat remnant (#4386). The lengths of the stages go by the largest part, so the triangles of a small part whose cracks are wider than
     // the distance at which corners are joined are deleted as loose ones, and what is left of it is closed flat. The check for lost parts (MeshRobustRepairLostParts) asks only whether anything of the
-    // part is there. Such a part is repaired by itself, with lengths that go by its own size, and takes the place of the remnant
+    // part is there. Such a part is repaired by itself, with lengths that go by its own size, and takes the place of the remnant. Only in a result that would be accepted: a refusal stays one
     public partial class MeshRobustRepair
     {
-        /// <summary> a part is looked at if the result has less than this share of its volume </summary>
-        internal const double FlatPartVolume = 0.5;
+        /// <summary> a part is looked at if the result has less than this share of its volume (cracks can also cut a part in two, of which one half is left) </summary>
+        internal const double FlatPartVolume = 0.75;
         /// <summary> and replaced if the result has less than this share of the points in the middle of its walls (MeshRobustRepairPartSamples) </summary>
-        internal const double FlatPartKept = 0.5;
+        internal const double FlatPartKept = 0.75;
         /// <summary> by a repaired one that has at least this share of them </summary>
         internal const double FlatPartRepaired = 0.9;
-
-        /// <summary> in the completion each part must have at least this share of its points in the result, else the refusal stays </summary>
-        internal const double AllPartsKept = 0.97;
-        /// <summary> walls thinner than this, by the diagonal of the part, are asked for only where it has few others (the two copies of a part that is stored twice), and a gap is no hollow space </summary>
-        internal const double ThinWall = 0.02;
 
         /// <summary> (tests) Apply() without this step </summary>
         internal bool NoFlatPartsReplaced;
 
-        // Mesh with the parts of given in the place of their flat remnants; the same mesh if there are none, or if the whole would not be clean. missing: also parts of which nothing is left
-        // (in the completion: put_back_lost_parts takes loose triangles beside cracks for a sheet, as their open edges are long)
-        void replace_flat_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, bool missing)
+        // Mesh with the parts of given in the place of their flat remnants; the same mesh if there are none, or if the whole would not be clean
+        void replace_flat_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given)
         {
             if (Mesh.TriangleCount == 0)
                 return;
@@ -47,16 +41,14 @@ namespace gs
                 AxisAlignedBox3d around = padded(part.Key);
                 // (what is not in the box of the part alone is no remnant of it)
                 List<int> own = components_in(around, boxes), ids = part.Value.FindAll(given.IsTriangle);
-                if (own == null || (own.Count == 0 && missing == false))
+                if (own == null || own.Count == 0)
                     continue;
                 double volume = Math.Abs(volume_about(given, ids, part.Key.Center)), left = 0;      // (the file can have the part inside out, the result has not)
                 foreach (int c in own)
                     left += volume_about(Mesh, triangles[c], part.Key.Center);
                 if (!(left < FlatPartVolume * volume))
                     continue;
-                DMesh3 piece = new DSubmesh3(given, ids).SubMesh, remnant = null;
-                if (own.Count > 0)
-                    remnant = new DSubmesh3(Mesh, own.SelectMany(c => triangles[c])).SubMesh;
+                DMesh3 piece = new DSubmesh3(given, ids).SubMesh, remnant = new DSubmesh3(Mesh, own.SelectMany(c => triangles[c])).SubMesh;
                 DMesh3 solid = solid_of_flat_part(piece, remnant, part.Key.Center, diagonal, MeshRepairMetrics.TriangleBounds(given));
                 if (solid == null || around.Contains(MeshRepairMetrics.TriangleBounds(solid)) == false)
                     continue;
@@ -73,102 +65,35 @@ namespace gs
                 MeshEditor.AppendKeepingNormals(whole, solid);
             if (CancelF() || not_clean_reason(whole, CheckSelfIntersections) != "")
                 return;
-            // (the completion turns a refusal into a success: only with every part there. Else one that the refusal did not name would be missing without a mark)
-            if (missing && keeps_all_parts(parts, given, whole) == false)
-                return;
             Mesh = new DMesh3(whole, true);
             LostPartsPutBack += solids.Count;
+            flatPartsReplaced[0] = true;
         }
 
-        // whether result is solid at most points in the middle of the walls of each part of given (of a part without a solid, eg a sheet, there are none; of one that is stored twice with different
-        // cracks, some are between the two), has no hollow space of a part filled, and no solid inside another; false if cancelled
-        internal bool keeps_all_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, DMesh3 result)
-        {
-            int[] componentOf;
-            List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(result, out componentOf);
-            var triangles = new List<int>[boxes.Count];
-            foreach (int t in result.TriangleIndices()) {
-                int c = componentOf[result.GetTriangle(t).a];
-                (triangles[c] = triangles[c] ?? new List<int>()).Add(t);
-            }
-            foreach (KeyValuePair<AxisAlignedBox3d, List<int>> part in nested_parts(parts)) {
-                List<int> ids = part.Value.FindAll(given.IsTriangle);
-                if (ids.Count == 0)
-                    continue;
-                DMesh3 piece = about(new DSubmesh3(given, ids).SubMesh, part.Key.Center);
-                MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(piece, CancelF);
-                AxisAlignedBox3d around = padded(part.Key);
-                var near = new List<int>();
-                for (int c = 0; c < boxes.Count; ++c)
-                    if (triangles[c] != null && boxes[c].Intersects(around))
-                        near.AddRange(triangles[c]);
-                DMesh3 there = about(new DSubmesh3(result, near).SubMesh, part.Key.Center);
-                if (samples == null || samples.AllKept(there, AllPartsKept, ThinWall, CancelF) == false)
-                    return false;
-                double diagonal = MeshRobustRepairLostParts.diagonal(part.Key);
-                if (fills_space(piece, there, diagonal) || solid_in_solid(there, diagonal))
-                    return false;
-            }
-            return true;
-        }
+        // [0]: a part was replaced in the running Apply() (one object for all its attempts, clusters and readings)
+        bool[] flatPartsReplaced;
 
-        // Whether a component of the result lies in the solid of another: outside its sides is solid then, but for those that lie against the inside of the other. A body that touches another has that at
-        // some sides too: more than a third of the area counts. Asked at up to 256 triangles of each
-        static bool solid_in_solid(DMesh3 result, double diagonal)
+        // The result in Mesh has replaced parts. It stands only if it and the repair without them are successes (ok: this one is): a refusal names one fault, and the result can have others, which no check
+        // sees. Else the one without them stands. without: this instance as it was before the repair of given. Such files are rare, so the second repair costs little on the whole
+        bool accepted_without_flat_parts(bool ok, MeshRobustRepair without, DMesh3 given)
         {
-            int[] componentOf;
-            var triangles = new List<int>[MeshRepairMetrics.ComponentBoxes(result, out componentOf).Count];
-            foreach (int t in result.TriangleIndices()) {
-                int c = componentOf[result.GetTriangle(t).a];
-                (triangles[c] = triangles[c] ?? new List<int>()).Add(t);
-            }
-            var tree = new DMeshAABBTree3(result, true);
-            return Array.Exists(triangles, ids => {
-                int asked = Math.Min(256, ids.Count);
-                double inside = 0, area = 0;
-                for (int k = 0; k < asked; ++k) {
-                    int t = ids[(int)((long)k * ids.Count / asked)];
-                    double a = result.GetTriArea(t);
-                    area += a;
-                    if (Math.Abs(tree.WindingNumber(result.GetTriCentroid(t) + 1e-7 * diagonal * result.GetTriNormal(t))) > 0.5)
-                        inside += a;
-                }
-                return 3 * inside > area;
-            });
-        }
-
-        // Whether result is solid in the middle between walls of the part that face each other across empty space (more than 2 % of its size apart: not in a crack or between parts that touch).
-        // Asked beside up to MeshRobustRepairPartSamples.MaxPerPart triangles; true if cancelled
-        bool fills_space(DMesh3 part, DMesh3 result, double diagonal)
-        {
-            var tree = new DMeshAABBTree3(part, true);
-            var resultTree = new DMeshAABBTree3(result, true);
-            int[] ids = part.TriangleIndices().ToArray();
-            int asked = Math.Min(ids.Length, MeshRobustRepairPartSamples.MaxPerPart), free = 0, filled = 0;
-            for (int k = 0; k < asked; ++k) {
-                if (CancelF())
-                    return true;
-                int t = ids[(int)((long)k * ids.Length / asked)];
-                Vector3d normal = part.GetTriNormal(t), from = part.GetTriCentroid(t);
-                if (!(normal.LengthSquared > 0.5))
-                    continue;
-                for (int side = -1; side <= 1; side += 2) {
-                    var ray = new Ray3d(from + 1e-9 * diagonal * side * normal, side * normal, true);
-                    int hit = tree.FindNearestHitTriangle(ray);
-                    if (hit == DMesh3.InvalidID)
-                        continue;
-                    var cross = new IntrRay3Triangle3(ray, new Triangle3d(part.GetTriVertex(hit, 0), part.GetTriVertex(hit, 1), part.GetTriVertex(hit, 2)));
-                    if (cross.Find() == false || !(cross.RayParameter > ThinWall * diagonal))
-                        continue;
-                    Vector3d middle = ray.PointAt(0.5 * cross.RayParameter);
-                    if (Math.Abs(tree.WindingNumber(middle)) > 0.1)
-                        continue;
-                    ++free;
-                    if (Math.Abs(resultTree.WindingNumber(middle)) > 0.5)
-                        ++filled;
-                }
-            }
-            return filled > (1 - FlatPartRepaired) * free;
+            without.Mesh = new DMesh3(given);
+            without.NoFlatPartsReplaced = true;
+            without.LostTriangleIds = new List<int>();
+            without.ExactResolveSelfIntersections = new List<int>();
+            without.ExactRoundingEdits = new List<Index2i>();
+            without.PhaseMilliseconds = new Dictionary<string, long>();
+            without.VolumeCheckStats = new List<MeshRepairMetrics.VolumeCheckStats>();
+            without.asGivenCandidates = new List<AsGivenCandidate>();
+            without.movedApart = new Dictionary<Vector3d, Vector3d>();
+            without.phase_timer = System.Diagnostics.Stopwatch.StartNew();
+            bool okWithout = without.apply_or_complete_replacing();
+            end_phase("without_flat_parts");
+            if (ok && okWithout)
+                return true;
+            take_over(without);
+            NoFlatPartsReplaced = false;
+            return okWithout;
         }
 
         // The parts whose boxes meet as one: the box and the triangles. The walls of a hollow space in a box of loose triangles are a part of their own, as they meet none of its sides, but
@@ -215,7 +140,7 @@ namespace gs
             // (a sheet has no solid, and a bowl only a part of one)
             if (points == 0 || points < FlatPartRepaired * samples.Asked || CancelF())
                 return null;
-            if (remnant != null && (sum(samples.Kept(about(remnant, center), CancelF)) >= FlatPartKept * points || CancelF()))
+            if (sum(samples.Kept(about(remnant, center), CancelF)) >= FlatPartKept * points || CancelF())
                 return null;
             DMesh3 solid = separate_solid(piece, scene, diagonal);
             if (solid == null || CancelF())

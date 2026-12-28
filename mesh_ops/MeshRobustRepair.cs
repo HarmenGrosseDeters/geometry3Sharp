@@ -791,7 +791,7 @@ namespace gs
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
-        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "flat_parts" (parts of which only a flat remnant was left, repaired by themselves), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "flat_parts" (parts of which only a flat remnant was left, repaired by themselves), "without_flat_parts" (the repair once more without them, only where there are any), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
@@ -1647,22 +1647,13 @@ namespace gs
             }
             DMesh3 beforeParts = Mesh;
             if (ok && completing != null) {
-                if (parts != null && put_back_lost_parts(parts, partsInput, partKind) && NoFlatPartsReplaced == false)
-                    replace_flat_parts(parts, partsInput, true);
+                if (parts != null)
+                    put_back_lost_parts(parts, partsInput, partKind);
                 ok = CancelF() == false && (farPartInput == null || final_lost_part(farPartInput, Mesh) == false);
             }
             // (#4386) a small part of which the stages left only a flat remnant is there for the check below, which asks only for a triangle near it
-            if (ok && completing == null && parts != null && NoFlatPartsReplaced == false) {
-                int putBack = LostPartsPutBack;
-                replace_flat_parts(parts, partsInput, false);
-                // (a flat remnant of a hollow part has the result refused below for the filled hollow space. That it is right now must not hide another part that is not)
-                if (Mesh != beforeParts && hollowReading != null && RefuseFilledHollows) {
-                    MeshRobustRepairHollows.Counts flat = MeshRobustRepairHollows.Count(hollowReading, hollowGiven, beforeParts);
-                    if (flat.Filled > flat.Thin && keeps_all_parts(parts, partsInput, Mesh) == false) {
-                        Mesh = beforeParts;
-                        LostPartsPutBack = putBack;
-                    }
-                }
+            if (ok && parts != null && NoFlatPartsReplaced == false) {
+                replace_flat_parts(parts, partsInput);
                 ok = CancelF() == false;
                 end_phase("flat_parts");
             }

@@ -68,11 +68,11 @@ namespace geometry3Sharp.Tests
             return p;
         }
 
-        static void Marked(SolidBooleanPipeline p, double volume, int sheets, int input = 0, double volumeTolerance = 1e-6)
+        static void Marked(SolidBooleanPipeline p, double volume, int sheets, int input = 0)
         {
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, p.Status);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
-            Assert.Equal(1, Invariance.Volume(p.Result) / volume, volumeTolerance);
+            Assert.Equal(1, Invariance.Volume(p.Result) / volume, 1e-6);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
             SolidBooleanInputRepair r = Assert.Single(p.Report.RepairedInputs);
             Assert.Equal(input, r.Index);
@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a tube without its ends, 1.5 times as long as wide, or half as long: the long one can be a solid with two holes, and nobody knows. Refused, also beside a sheet; the short one is a band
-        // (the repair would close it: a stand-in loses it, and the step that puts such parts back is off)
+        // (the repair would close it: a stand-in loses it)
         [Fact]
         public void ALostPartThatMayBeASolid_IsRefused()
         {
@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
                 foreach (bool sheet in new[] { false, true }) {
                     DMesh3 tube = Tube(5, 0.1, height);
                     var p = new SolidBooleanPipeline(sheet ? Open(Sheet(7), tube) : Open(tube), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
-                    p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; r.NoFlatPartsReplaced = true; };
+                    p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
                     Assert.Equal(height < 0.1, p.Compute());
                     if (height < 0.1) {
                         Marked(p, 8.5, sheet ? 2 : 1);
@@ -184,21 +184,9 @@ namespace geometry3Sharp.Tests
         {
             foreach (double size in new[] { 0.04, 0.4 }) {
                 var p = new SolidBooleanPipeline(Open(Sheet(7), Walls(5, size, gap, mixed)), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
-                p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; r.NoFlatPartsReplaced = true; };
+                p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
                 Assert.False(p.Compute(), size + " " + p.Report.RepairVolumeNotConfirmed);
                 Assert.Contains(p.Report.Route, s => s.Change.Contains("MeshRobustRepair refused input 0"));
-            }
-        }
-
-        // the two above with the step that repairs a lost part by itself and puts it back: the solid is in the answer
-        [Fact]
-        public void ALostPartThatMayBeASolid_ComesBack()
-        {
-            foreach (bool tube in new[] { false, true }) {
-                var p = new SolidBooleanPipeline(Open(Sheet(7), tube ? Tube(5, 0.1, 0.3) : Walls(5, 0.4, 1e-4, false)), Tool(), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false };
-                p.RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 12) return; r.RepairF = m => Box(0, 2); r.PassThroughCleanParts = false; };
-                Assert.True(p.Compute(), p.Error);
-                Marked(p, 8.5 + (tube ? 3 * 0.1 * 0.1 * 0.3 : 0.4 * 0.4 * 0.4), 1, volumeTolerance: 1e-4);
             }
         }
 

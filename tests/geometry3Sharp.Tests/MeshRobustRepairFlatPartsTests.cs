@@ -28,11 +28,16 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static DMesh3 Scene(int seed, double distance, double size, double crack, int n = 2, double largeCrack = 1e-6)
+        static DMesh3 Scene(int seed, double distance, double size, double crack, int n = 2, double largeCrack = 1e-6, bool ball = false)
         {
             var rnd = new Random(seed);
             var m = new DMesh3();
             AppendCracked(m, Box(2), 1, Vector3d.Zero, largeCrack, rnd);
+            if (ball) {
+                DMesh3 b = new Sphere3Generator_NormalizedCube() { Radius = 0.12, EdgeVertices = 4 }.Generate().MakeDMesh();
+                MeshTransforms.Translate(b, new Vector3d(0.1, 0.1, 0.02));
+                MeshEditor.Append(m, b);
+            }
             AppendCracked(m, Box(n), size, new Vector3d(distance, 0, 0), crack, rnd);
             return m;
         }
@@ -53,169 +58,141 @@ namespace geometry3Sharp.Tests
             Assert.Equal(200, Solid(repair.Mesh, new Vector3d(distance, 0, 0), size));
         }
 
-        // master: at a distance of 100 the small box was flat or lost in every one of these scenes, at the others in none
+        // cured: in some of these scenes master accepted a flat small box, without a mark. What it refuses stays refused, and what was right stays as it was, bit for bit
         [Theory]
-        [InlineData(100, 0.05, 2e-6, 2, false)]
-        [InlineData(100, 0.05, 2e-6, 4, false)]
-        [InlineData(100, 0.05, 1e-5, 2, false)]
-        [InlineData(100, 0.05, 1e-4, 2, false)]
-        [InlineData(100, 0.2, 2e-6, 2, false)]
-        [InlineData(100, 0.005, 2e-6, 2, false)]
-        [InlineData(100, 0.5, 2e-6, 2, true)]
-        [InlineData(3, 0.05, 2e-6, 2, true)]
-        [InlineData(10, 0.2, 1e-5, 3, true)]
-        [InlineData(1000, 0.05, 1e-5, 2, true)]
-        [InlineData(10000, 0.05, 1e-5, 2, true)]
-        public void ASmallCrackedPart_ComesBackAsASolid(double distance, double size, double crack, int n, bool before)
+        [InlineData(100, 0.05, 2e-6, 2, false, true)]
+        [InlineData(100, 0.05, 2e-6, 4, false, true)]
+        [InlineData(100, 0.05, 2e-6, 2, true, true)]
+        [InlineData(100, 0.02, 2e-6, 3, true, true)]
+        [InlineData(100, 0.2, 2e-6, 2, false, true)]
+        [InlineData(100, 0.005, 2e-6, 2, false, true)]
+        [InlineData(100, 0.05, 1e-5, 2, false, false)]
+        [InlineData(100, 0.05, 1e-4, 2, false, false)]
+        [InlineData(100, 0.5, 2e-6, 2, false, false)]
+        [InlineData(3, 0.05, 2e-6, 2, false, false)]
+        [InlineData(10, 0.2, 1e-5, 3, false, false)]
+        [InlineData(1000, 0.05, 1e-5, 2, true, false)]
+        [InlineData(10000, 0.05, 1e-5, 2, false, false)]
+        public void ASmallCrackedPart_IsNeverAcceptedFlat(double distance, double size, double crack, int n, bool ball, bool cured)
         {
-            for (int seed = 0; seed < 10; ++seed) {
-                var repair = new MeshRobustRepair(Scene(seed, distance, size, crack, n));
-                Assert.True(repair.Apply(), seed + ": " + repair.ResultReason);
-                AssertBothBoxes(repair, distance, size);
-                Assert.Equal(before ? 0 : 1, repair.LostPartsPutBack);
-
-                var old = new MeshRobustRepair(Scene(seed, distance, size, crack, n)) { NoFlatPartsReplaced = true };
-                Assert.Equal(before, old.Apply() && Solid(old.Mesh, new Vector3d(distance, 0, 0), size) == 200);
-                if (before)
+            int flat = 0;
+            for (int seed = 0; seed < 21; ++seed) {
+                DMesh3 m = Scene(seed, distance, size, crack, n, 1e-6, ball);
+                var repair = new MeshRobustRepair(new DMesh3(m));
+                var old = new MeshRobustRepair(m) { NoFlatPartsReplaced = true };
+                bool ok = old.Apply();
+                Assert.Equal(ok, repair.Apply());
+                if (ok)
+                    AssertBothBoxes(repair, distance, size);
+                if (ok && Solid(old.Mesh, new Vector3d(distance, 0, 0), size) < 200) {
+                    ++flat;
+                    Assert.Equal(1, repair.LostPartsPutBack);
+                } else {
+                    Assert.Equal(old.ResultReason, repair.ResultReason);
+                    Assert.Equal(old.LostPartsPutBack, repair.LostPartsPutBack);
+                    Assert.Equal(old.ResultLosses, repair.ResultLosses);
                     Assert.True(old.Mesh.IsSameMesh(repair.Mesh, true, true));
+                }
             }
+            Assert.Equal(cured, flat > 0);
+        }
+
+        // the cracks can also cut the part in two, and one piece stays, solid
+        [Fact]
+        public void AHalfThatIsLeft_IsReplacedToo()
+        {
+            var at = new Vector3d(100, 0, 0);
+            DMesh3 half = At(Box(2), 0.05, at);
+            foreach (int v in half.VertexIndices())
+                half.SetVertex(v, new Vector3d(Math.Min(half.GetVertex(v).x, 100.02), half.GetVertex(v).y, half.GetVertex(v).z));
+            MeshRobustRepair repair = Making(Join(Box(2), At(Box(3), 0.05, at)), Join(Box(2), half), new List<string>());
+            Assert.True(repair.Apply(), repair.ResultReason);
+            AssertBothBoxes(repair, 100, 0.05);
+            Assert.Equal(1, repair.LostPartsPutBack);
         }
 
         [Fact]
-        public void SeveralSmallParts_AllComeBack()
+        public void SeveralFlatParts_AllComeBack()
         {
-            DMesh3 m = Scene(3, 100, 0.05, 2e-6);
-            AppendCracked(m, Box(2), 0.02, new Vector3d(0, 100, 0), 1e-5, new Random(4));
-            AppendCracked(m, Box(3), 0.1, new Vector3d(0, 0, 100), 0, new Random(5));
-            var repair = new MeshRobustRepair(m);
+            Vector3d a = new Vector3d(100, 0, 0), b = new Vector3d(0, 100, 0), c = new Vector3d(0, 0, 100);
+            MeshRobustRepair repair = Making(Join(Box(2), At(Box(3), 0.05, a), At(Box(3), 0.02, b), At(Box(3), 0.1, c)), Join(Box(2), At(Box(2), 0.05, a, true), At(Box(2), 0.02, b, true), At(Box(2), 0.1, c, true)), new List<string>());
             Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal(3, repair.LostPartsPutBack);
             AssertBothBoxes(repair, 100, 0.05);
-            Assert.Equal(200, Solid(repair.Mesh, new Vector3d(0, 100, 0), 0.02));
-            Assert.Equal(200, Solid(repair.Mesh, new Vector3d(0, 0, 100), 0.1));
+            Assert.Equal(200, Solid(repair.Mesh, b, 0.02));
+            Assert.Equal(200, Solid(repair.Mesh, c, 0.1));
         }
 
-        // from the review: a small part that is back was still counted as a lost body, and with RepairLostSurface that mark started a wrap whose result was wrong, without a mark
+        // scenes that were accepted with one to four things wrong, half of them without a mark; in the last five a body counted as lost is back with its part and must not be counted any more: with
+        // RepairLostSurface that mark started a wrap whose result was wrong
         [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void ABodyThatIsBack_IsNotCountedAsLost(bool repairLostSurface)
-        {
-            var pairAt = new Vector3d(100, 0, 0);
-            var second = pairAt + 0.05 * new Vector3d(1.1, 0.2, 0.1);
-            for (int seed = 0; seed < 4; ++seed) {
-                var rnd = new Random(seed);
-                var m = new DMesh3();
-                AppendCracked(m, Box(2), 1, Vector3d.Zero, 1e-3, rnd);
-                AppendCracked(m, Box(2), 0.05, pairAt, 5e-7, rnd);
-                AppendCracked(m, Box(2), 0.045, second, 5e-7, rnd);
-                var repair = new MeshRobustRepair(m) { RepairLostSurface = repairLostSurface };
-                Assert.True(repair.Apply(), seed + ": " + repair.ResultReason);
-                Assert.Equal(1, repair.LostPartsPutBack);
-                Assert.Equal(0, repair.BodiesLost);
-                Assert.Equal((MeshRobustRepair.Losses)0, repair.ResultLosses & MeshRobustRepair.Losses.Body);
-                AssertBothBoxes(repair, 100, 0.05);
-                Assert.Equal(200, Solid(repair.Mesh, second, 0.045));
-                Assert.True(repair.Mesh.IsCompact);
-            }
-        }
-
-        static DMesh3 Append(DMesh3 to, double size, Vector3d at, bool inward = false, double crack = 0)
-        {
-            DMesh3 m = Box(2);
-            if (inward)
-                m.ReverseOrientation();
-            AppendCracked(to, m, size, at, crack, new Random(7));
-            return to;
-        }
-
-        // a success that was a refusal needs every part: a missing one of two that touch, a filled hollow space or a solid in another had no mark
-        [Theory]
-        [InlineData("pair")]
-        [InlineData("hollow")]
-        [InlineData("twice")]
-        [InlineData("plate")]
-        public void KeepsAllParts_SeesWhatIsMissingFilledOrDouble(string kind)
-        {
-            var at = new Vector3d(100, 0, 0);
-            var second = new Vector3d(100.200001, 0, 0);
-            DMesh3 given = Append(Append(new DMesh3(), 1, Vector3d.Zero), 0.1, at), right = new DMesh3(given), without = new DMesh3(given);
-            if (kind == "pair") {
-                Append(given, 0.1, second);
-                Append(right, 0.1, second);
-            } else if (kind == "hollow") {
-                Append(given, 0.05, at, true);
-                Append(right, 0.05, at, true);
-            } else if (kind == "twice") {
-                Append(given, 0.1, at, false, 1e-4);
-                without = Append(new DMesh3(), 1, Vector3d.Zero);
-            } else {
-                DMesh3 plate = Box(2);
-                foreach (int v in plate.VertexIndices())
-                    plate.SetVertex(v, plate.GetVertex(v) * new Vector3d(1, 1, 0.01));
-                AppendCracked(given, plate, 0.1, -at, 0, new Random(1));
-                AppendCracked(right, plate, 0.1, -at, 0, new Random(1));
-            }
-            string skipped;
-            List<MeshRobustRepairLostParts.Part> parts = MeshRobustRepairLostParts.Parts(given, out skipped);
-            Func<DMesh3, bool> keeps = result => new MeshRobustRepair(new DMesh3(given)).keeps_all_parts(parts, given, Welded(result));
-            Assert.True(keeps(right));
-            Assert.False(keeps(without));
-            if (kind != "hollow") {
-                Assert.False(keeps(Append(new DMesh3(right), 0.03, at)), "a solid in a solid");
-                Assert.False(keeps(Append(new DMesh3(right), 0.05, at + 0.05 * Half)), "a solid in the corner of another");
-            }
-            // a fifth of the small box is gone
-            var shorter = new DMesh3(right);
-            foreach (int v in shorter.VertexIndices()) {
-                Vector3d p = shorter.GetVertex(v);
-                if (kind == "twice" && p.x > 100)
-                    shorter.SetVertex(v, new Vector3d(100.06, p.y, p.z));
-            }
-            Assert.Equal(kind != "twice", keeps(shorter));
-            Assert.False(new MeshRobustRepair(new DMesh3(given)) { CancelF = () => true }.keeps_all_parts(parts, given, Welded(right)));
-        }
-
-        static DMesh3 Welded(DMesh3 m)
-        {
-            var w = new DMesh3(m);
-            new MergeCoincidentEdges(w).Apply();
-            return w;
-        }
-
-        // a large box and one to three small things with cracks far away, of every size: a box, a hollow one, pairs that touch at a side or a corner, overlap or stand apart by a little, a box inside out
-        // and one stored twice with different cracks. 1,500 such scenes: 129 that were refused before are right, none is wrong with success
-        [Theory]
-        [InlineData(615, false)]
-        [InlineData(710, false)]
-        [InlineData(228, false)]
-        [InlineData(372, false)]
-        [InlineData(395, false)]
-        [InlineData(85, false)]
-        [InlineData(20, true)]
-        [InlineData(21, true)]
-        [InlineData(479, true)]
-        [InlineData(533, true)]
-        public void ARefusal_BecomesARightResultOrStays(int seed, bool right)
+        [InlineData(307, 1)]
+        [InlineData(464, 1)]
+        [InlineData(910, 1)]
+        [InlineData(16, 1)]
+        [InlineData(1318, 2)]
+        [InlineData(412, 1, true)]
+        [InlineData(632, 1, true)]
+        [InlineData(1055, 1, true)]
+        [InlineData(1124, 2, true)]
+        [InlineData(1211, 2, true)]
+        public void AWrongResult_BecomesRight(int seed, int parts, bool body = false)
         {
             var solids = new List<Box3d>();
             var holes = new List<Box3d>();
             DMesh3 m = RandomScene(seed, solids, holes);
-            Assert.False(new MeshRobustRepair(new DMesh3(m)) { NoFlatPartsReplaced = true }.Apply());
-            var repair = new MeshRobustRepair(m);
-            Assert.Equal(right, repair.Apply());
-            if (right == false)
-                return;
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
-            var tree = new DMeshAABBTree3(repair.Mesh, true);
+            var old = new MeshRobustRepair(new DMesh3(m)) { NoFlatPartsReplaced = true };
+            Assert.True(old.Apply());
+            Assert.Equal(body, old.BodiesLost > 0);
+            Assert.False(IsRight(old.Mesh, solids, holes));
+            foreach (bool repairLostSurface in body ? new[] { false, true } : new[] { false }) {
+                var repair = new MeshRobustRepair(new DMesh3(m)) { RepairLostSurface = repairLostSurface };
+                Assert.True(repair.Apply(), repair.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                Assert.True(IsRight(repair.Mesh, solids, holes));
+                Assert.Equal(parts, repair.LostPartsPutBack);
+                Assert.Equal(0, repair.BodiesLost);
+                Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+                Assert.True(repair.Mesh.IsCompact);
+            }
+        }
+
+        static bool IsRight(DMesh3 m, List<Box3d> solids, List<Box3d> holes)
+        {
+            var tree = new DMeshAABBTree3(m, true);
             var rnd = new Random(1);
+            int wrong = 0;
             foreach (Box3d near in solids.Concat(holes))
                 for (int i = 0; i < 100; ++i) {
                     Vector3d p = near.Center + 1.5 * near.Extent * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
                     if (solids.Concat(holes).Any(b => In(b, p, 1.06) && In(b, p, 0.94) == false))
                         continue;
                     double solid = solids.Any(b => In(b, p, 1)) && holes.Any(b => In(b, p, 1)) == false ? 1 : 0;
-                    Assert.InRange(tree.WindingNumber(p), solid - 0.1, solid + 0.1);
+                    if (Math.Abs(tree.WindingNumber(p) - solid) > 0.1)
+                        ++wrong;
                 }
+            return wrong == 0;
+        }
+
+        // a large box and one to three small things with cracks far away, of every size: a box, a hollow one, pairs that touch at a side or a corner, overlap or stand apart by a little, a box inside out
+        // and one stored twice with different cracks. A model that is refused can lack several of them: that a flat one could be cured must not hide the others
+        [Theory]
+        [InlineData(615)]
+        [InlineData(710)]
+        [InlineData(228)]
+        [InlineData(372)]
+        [InlineData(395)]
+        [InlineData(85)]
+        public void ARefusal_StaysOne(int seed)
+        {
+            DMesh3 m = RandomScene(seed, new List<Box3d>(), new List<Box3d>());
+            var old = new MeshRobustRepair(new DMesh3(m)) { NoFlatPartsReplaced = true };
+            Assert.False(old.Apply());
+            var repair = new MeshRobustRepair(m);
+            Assert.False(repair.Apply());
+            Assert.Equal(old.ResultReason, repair.ResultReason);
+            Assert.Equal(old.ResultLosses, repair.ResultLosses);
+            Assert.True(old.Mesh.IsSameMesh(repair.Mesh, true, true));
         }
 
         static bool In(Box3d b, Vector3d p, double scale)
@@ -279,12 +256,12 @@ namespace geometry3Sharp.Tests
         // a small part with a hollow space keeps it
         [Theory]
         [InlineData(2e-6)]
-        [InlineData(1e-5)]
+        [InlineData(3e-6)]
         public void ASmallPartWithAHollowSpace_KeepsIt(double crack)
         {
-            DMesh3 m = Scene(3, 100, 0.05, crack), wall = Box(2);
+            DMesh3 m = Scene(3, 100, 0.05, 2e-6, 4), wall = Box(2);
             wall.ReverseOrientation();
-            AppendCracked(m, wall, 0.03, new Vector3d(100, 0, 0), crack, new Random(5));
+            AppendCracked(m, wall, 0.03, new Vector3d(100, 0, 0), crack, new Random(8));
             var repair = new MeshRobustRepair(m);
             Assert.True(repair.Apply(), repair.ResultReason);
             var tree = new DMeshAABBTree3(repair.Mesh, true);
@@ -409,31 +386,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(made.TriangleCount, repair.Mesh.TriangleCount);
         }
 
-        // one part is flat, one is gone, and one of loose triangles is gone: each comes back in a step of its own, the last two only if the whole is clean with the second
+        // one part is flat and one is gone: the refusal for the second stands or falls as without the first, and only if the second comes back the first does too
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void AFlatPartAndTwoLostOnes(bool clean)
+        public void AFlatPartAndALostOne(bool clean)
         {
-            Vector3d at = new Vector3d(100, 0, 0), lost = new Vector3d(0, 100, 0), loose = new Vector3d(0, 0, 100);
-            var steps = new List<string>();
+            Vector3d at = new Vector3d(100, 0, 0), lost = new Vector3d(0, 100, 0);
             DMesh3 input = Join(Box(2), At(Box(3), 0.05, at), At(Box(3), 0.05, lost));
-            AppendCracked(input, Box(2), 0.05, loose, 1e-4, new Random(1));
-            MeshRobustRepair repair = Making(input, Join(Box(2), At(Box(2), 0.05, at, true)), steps);
+            MeshRobustRepair repair = Making(input, Join(Box(2), At(Box(2), 0.05, at, true)), new List<string>());
             repair.NoBodiesPutBack = true;
             if (clean == false)
                 repair.CompletionTestHook = (step, m) => {
-                    steps.Add(step);
                     if (step == "whole")
                         m.RemoveTriangle(0);
                 };
             Assert.Equal(clean, repair.Apply());
-            Assert.Equal(clean ? 3 : 1, repair.LostPartsPutBack);
-            Assert.Equal(clean ? new[] { "flat", "whole", "flat" } : new[] { "flat", "whole" }, steps);
+            Assert.Equal(clean ? 2 : 0, repair.LostPartsPutBack);
+            Assert.False(repair.NoFlatPartsReplaced);
             if (clean) {
                 AssertBothBoxes(repair, 100, 0.05);
                 Assert.Equal(200, Solid(repair.Mesh, lost, 0.05));
-                Assert.Equal(200, Solid(repair.Mesh, loose, 0.05));
+            } else {
+                Assert.Contains("part of the input is lost", repair.ResultReason);
+                Assert.Equal(24, repair.Mesh.TriangleCount);
             }
         }
 
@@ -506,7 +482,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheVertexNormalsOfThePart_AreItsOwn()
         {
-            var repair = new MeshRobustRepair(Scene(3, 100, 0.05, 1e-4));
+            var repair = new MeshRobustRepair(Scene(7, 100, 0.05, 2e-6, ball: true));
             Assert.True(repair.Apply(), repair.ResultReason);
             Assert.Equal(1, repair.LostPartsPutBack);
             Assert.True(repair.Mesh.HasVertexNormals);
@@ -553,7 +529,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.All().First(x => x.Name == name);
             foreach (int seed in new[] { 3, 4 }) {
-                DMesh3 m = Scene(seed, 100, 0.05, 1e-5);
+                DMesh3 m = Scene(seed, 100, 0.05, 2e-6, 4);
                 foreach (int v in m.VertexIndices())
                     m.SetVertex(v, s.Apply(m.GetVertex(v)));
                 var repair = new MeshRobustRepair(m);
@@ -565,7 +541,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(200, Solid(repair.Mesh, Vector3d.Zero, 1));
                 Assert.Equal(200, Solid(repair.Mesh, new Vector3d(100, 0, 0), 0.05));
                 if (name.Contains("2^")) {
-                    var plain = new MeshRobustRepair(Scene(seed, 100, 0.05, 1e-5));
+                    var plain = new MeshRobustRepair(Scene(seed, 100, 0.05, 2e-6, 4));
                     Assert.True(plain.Apply(), plain.ResultReason);
                     Assert.True(plain.Mesh.IsSameMesh(repair.Mesh, true, true));
                 }

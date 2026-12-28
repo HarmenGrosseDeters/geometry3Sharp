@@ -44,6 +44,17 @@ namespace gs
 
         bool apply_or_complete()
         {
+            if (NoFlatPartsReplaced)
+                return apply_or_complete_replacing();
+            DMesh3 given = copy_to_read();
+            var without = (MeshRobustRepair)MemberwiseClone();
+            flatPartsReplaced = new bool[1];
+            bool ok = apply_or_complete_replacing();
+            return flatPartsReplaced[0] ? accepted_without_flat_parts(ok, without, given) : ok;
+        }
+
+        bool apply_or_complete_replacing()
+        {
             if (RefuseOpenSurfaces == false)
                 return apply_or_complete_unrefused();
             if (refuse_surface_input())
@@ -276,8 +287,8 @@ namespace gs
         }
 
         // The result in Mesh with the lost parts of given that are solids, each repaired by itself: Mesh is replaced if there are any and the whole is clean. A part is separate from the others,
-        // but not always from the result, which can have grown around it: then it stays lost. false: the whole is not clean, and not taken
-        bool put_back_lost_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, MeshRobustRepairLostPartKind partKind)
+        // but not always from the result, which can have grown around it: then it stays lost
+        void put_back_lost_parts(List<MeshRobustRepairLostParts.Part> parts, DMesh3 given, MeshRobustRepairLostPartKind partKind)
         {
             DMesh3 whole = null;
             DMeshAABBTree3 tree = null;
@@ -304,13 +315,10 @@ namespace gs
             }
             if (whole != null)
                 CompletionTestHook?.Invoke("whole", whole);
-            if (whole == null)
-                return true;
-            if (not_clean_reason(whole, CheckSelfIntersections) != "")
-                return false;
+            if (whole == null || not_clean_reason(whole, CheckSelfIntersections) != "")
+                return;
             Mesh = whole;
             LostPartsPutBack += count;       // (the refused result can have some already: replace_flat_parts)
-            return true;
         }
 
         // The part as a clean solid that faces outward, without triangles that are degenerate in the whole; null if its repair is refused

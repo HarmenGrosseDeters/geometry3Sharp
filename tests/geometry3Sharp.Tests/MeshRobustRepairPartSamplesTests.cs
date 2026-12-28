@@ -38,18 +38,6 @@ namespace geometry3Sharp.Tests
 
         static int FirstWorse(MeshRobustRepairPartSamples s, DMesh3 a, DMesh3 b) { return s.FirstWorse(s.Kept(a), s.Kept(b)); }
 
-        // of a thin plate a few points lie in its middle, between its narrow sides, and the others between its large ones: all count
-        [Fact]
-        public void AllKept_AsksForTheThinPointsOfAThinPart()
-        {
-            const double half = 0.01;
-            var plate = MeshRobustRepairPartSamples.Take(Box(Vector3d.Zero, new Vector3d(1, 1, half)));
-            DMesh3 whole = Box(Vector3d.Zero, new Vector3d(1, 1, half)), cross = Join(Box(Vector3d.Zero, new Vector3d(0.05, 1, half)), Box(Vector3d.Zero, new Vector3d(1, 0.05, half)));
-            Assert.True(plate.AllKept(whole, 0.97, 0.02));
-            Assert.False(plate.AllKept(cross, 0.97, 0.02));
-            Assert.False(plate.AllKept(whole, 0.97, 0.02, () => true));
-        }
-
         [Theory]
         [InlineData(1e-2)]
         [InlineData(1e-4)]
