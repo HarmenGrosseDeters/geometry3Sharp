@@ -21,19 +21,91 @@ namespace gs
         // on both sides (one can lie in another)
         static List<AxisAlignedBox3d> thin_parts_changed(DMesh3 input, DMesh3 repaired)
         {
-            List<AxisAlignedBox3d> changed = null;
-            Solids given = Solids.Of(input), there = null;
+            Solids given = Solids.Of(input);
+            return changed_thin(given, repaired)?.ConvertAll(c => around(given.Boxes[c]));
+        }
+
+        static AxisAlignedBox3d around(AxisAlignedBox3d box)
+        {
+            box.Expand(MeshRobustRepairLostParts.BoxPadding * box.DiagonalLength);
+            return box;
+        }
+
+        static List<int> changed_thin(Solids given, DMesh3 repaired)
+        {
+            List<int> changed = null;
+            Solids there = null;
             for (int c = 0; c < given.Boxes.Count; ++c) {
                 double diagonal = given.Boxes[c].DiagonalLength;
                 if (!(given.Volumes[c] > 0) || !(2 * given.Volumes[c] < ThinPart * diagonal * given.Areas[c]))
                     continue;
                 there = there ?? Solids.Of(repaired);
-                AxisAlignedBox3d around = given.Boxes[c];
-                around.Expand(MeshRobustRepairLostParts.BoxPadding * diagonal);
-                if (Math.Abs(there.VolumeIn(around) - given.VolumeIn(around)) > CleanedVolumeChange * given.Volumes[c])
-                    (changed = changed ?? new List<AxisAlignedBox3d>()).Add(around);
+                AxisAlignedBox3d box = around(given.Boxes[c]);
+                if (Math.Abs(there.VolumeIn(box) - given.VolumeIn(box)) > CleanedVolumeChange * given.Volumes[c])
+                    (changed = changed ?? new List<int>()).Add(c);
             }
             return changed;
+        }
+
+        /// <summary>
+        /// MarkLostSurface: the number of thin closed parts of the input (thickness below 1 % of their size) that the result has not kept: more than 5 % of the points in the middle of such a plate or pin are not solid any more, or
+        /// of a thin gap are solid now. Eg a pin so thin that its ends are too small for a clean mesh of the whole size comes out pointed. Above 0, ResultLosses has OuterSurface or NarrowSpace.
+        /// Asked where the result keeps the triangles of the input (ResultPaths Repair and ExactResolve), else -1
+        /// </summary>
+        public int ThinPartsChanged { get; private set; } = -1;
+
+        // After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only
+        void mark_thin_parts(DMesh3 given)
+        {
+            int lost, filled;
+            if (thin_parts_not_kept(given, Mesh, CancelF, out lost, out filled)) {
+                ThinPartsChanged = lost + filled;
+                ResultLosses |= (lost > 0 ? Losses.OuterSurface : Losses.None) | (filled > 0 ? Losses.NarrowSpace : Losses.None);
+            }
+            end_phase("thin_parts");
+        }
+
+        // The volume alone would name parts that overlap others: they count twice in the input. So points in the middle of such a part are asked in both meshes. False if cancelled
+        internal static bool thin_parts_not_kept(DMesh3 input, DMesh3 result, Func<bool> cancelF, out int lost, out int filled)
+        {
+            lost = filled = 0;
+            if (cancelF())
+                return false;
+            Solids given = Solids.Of(input);
+            List<int> changed = changed_thin(given, result);
+            if (changed == null)
+                return true;
+            var which = new HashSet<int>(changed);
+            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(components(input, given, which.Contains), cancelF);
+            int[] before = samples?.Kept(input, cancelF), after = before == null ? null : samples.Kept(result, cancelF);
+            if (after == null)
+                return false;
+            for (int i = 0; i < after.Length; ++i) {
+                double margin = MeshRobustRepairPartSamples.Margin * samples.Count[i];
+                if (before[i] - after[i] > margin)
+                    ++lost;
+                else if (after[i] - before[i] > margin)
+                    ++filled;
+            }
+            return true;
+        }
+
+        // Is kept at least as near to the input as repaired, by the points in the middle of the thin parts that the repair stage changed? (volumes by component would call a part lost that was joined with
+        // the body it touches). False if cancelled
+        bool nearer_in_points(DMesh3 input, DMesh3 kept, DMesh3 repaired)
+        {
+            Solids given = Solids.Of(input);
+            var which = new HashSet<int>(changed_thin(given, repaired));
+            MeshRobustRepairPartSamples samples = MeshRobustRepairPartSamples.Take(components(input, given, which.Contains), CancelF);
+            int[] before = samples?.Kept(input, CancelF), a = before == null ? null : samples.Kept(kept, CancelF), b = a == null ? null : samples.Kept(repaired, CancelF);
+            if (b == null)
+                return false;
+            int byKept = 0, byRepaired = 0;
+            for (int i = 0; i < before.Length; ++i) {
+                byKept += Math.Abs(a[i] - before[i]);
+                byRepaired += Math.Abs(b[i] - before[i]);
+            }
+            return byKept <= byRepaired;
         }
 
         // The repaired mesh with all components of the input in these boxes in the place of its own there. A box with an open one is left as it is: what the repair stage made of that would go too. Null if
@@ -138,6 +210,28 @@ namespace gs
                     volume += Volumes[c];
                 return volume;
             }
+        }
+
+        // the exact result with the thin parts of the input that the repaired mesh has not kept, null if it has kept all, or if there is no such result. ofReference: it is that of the input itself
+        DMesh3 with_thin_parts_kept(DMesh3 reference, DMesh3 repaired, out bool ofReference)
+        {
+            ofReference = false;
+            if (!(MinVolumeIoU > 0) || CancelF())
+                return null;
+            List<AxisAlignedBox3d> changed = thin_parts_changed(reference, repaired);
+            if (changed == null)
+                return null;
+            // (an open input has no exact result: there only these parts go back)
+            DMesh3 asGiven = reference.CachedIsClosed ? reference : with_parts_as_given(repaired, reference, changed);
+            DMesh3 kept = asGiven != null ? resolved_as_given(asGiven, reference) : null;
+            // (of a cluster, a very thin part as given can be too thin for the whole: that would cost the repair by clusters)
+            if (kept == null || (wholeScene.HasValue && has_degenerate_triangles(kept, wholeScene.Value)))
+                return null;
+            // (a pin as given can lose more in the exact step than in the repair: its ends are too small for the whole scene)
+            if (nearer_in_points(reference, kept, repaired) == false)
+                return null;
+            ofReference = asGiven == reference;
+            return kept;
         }
 
         // the exact result of the input itself, or of the repaired mesh with its thin parts, or null, with the report of the one before
