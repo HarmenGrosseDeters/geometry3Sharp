@@ -533,22 +533,6 @@ namespace geometry3Sharp.Tests
             Assert.False(repair.UsedInput);
         }
 
-        // many thin parts: the search for the parts in a box must not go through all of them
-        [Fact]
-        public void ManyThinParts_AreAskedOnce()
-        {
-            var m = new DMesh3();
-            DMesh3 pin = Box(Vector3d.Zero, new Vector3d(1, 1e-3, 1e-3), 2);
-            for (int i = 0; i < 20000; ++i) {
-                var next = new DMesh3(pin);
-                MeshTransforms.Translate(next, new Vector3d(0, 0.01 * i, 0));
-                MeshEditor.Append(m, next);
-            }
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            Assert.False(MeshRobustRepair.thin_part_changed(m, new DMesh3(m)));
-            Assert.True(clock.ElapsedMilliseconds < 3000, clock.ElapsedMilliseconds + " ms");
-        }
-
         // where the input itself cannot be resolved, the result before stays, and so does its report
         [Fact]
         public void ARefusalOfTheInput_LeavesTheReport()
@@ -577,6 +561,31 @@ namespace geometry3Sharp.Tests
             Assert.True(repair.Apply());
             Assert.True(repair.UsedExactResolve);
             Assert.False(repair.UsedInput);
+        }
+
+        // this test asserts on wall time: it runs while no other test runs (WallClockCollection). The class inside has the
+        // name of the outer one, so the name filters of the checks (`+MeshRobustRepairThinPartsTests.`) still select it
+        public class WallClock
+        {
+            [Collection(geometry3Sharp.Tests.WallClockCollection.Name)]
+            public class MeshRobustRepairThinPartsTests
+            {
+                // many thin parts: the search for the parts in a box must not go through all of them
+                [Fact]
+                public void ManyThinParts_AreAskedOnce()
+                {
+                    var m = new DMesh3();
+                    DMesh3 pin = Box(Vector3d.Zero, new Vector3d(1, 1e-3, 1e-3), 2);
+                    for (int i = 0; i < 20000; ++i) {
+                        var next = new DMesh3(pin);
+                        MeshTransforms.Translate(next, new Vector3d(0, 0.01 * i, 0));
+                        MeshEditor.Append(m, next);
+                    }
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.False(MeshRobustRepair.thin_part_changed(m, new DMesh3(m)));
+                    Assert.True(clock.ElapsedMilliseconds < 3000, clock.ElapsedMilliseconds + " ms");
+                }
+            }
         }
     }
 }
