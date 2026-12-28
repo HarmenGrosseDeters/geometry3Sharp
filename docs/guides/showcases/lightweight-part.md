@@ -57,6 +57,8 @@ DMesh3 solidBracket = unboredExpr
 
 Subtracting `(InsetCore \ GyroidNetwork)` from `SolidBracket` in a single `ExactMesh` DAG avoids coplanar shell-to-core overlaps and cuts solid volume by `24.01%` (mass reduction assuming uniform density; `34523.71` mm³, `1278` triangles, `NotCleanReason == ""`).
 
+Experimental: `MeshMiteredOffset` needs `#pragma warning disable G3EXP005` (see the README).
+
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_gyroid_infill -->
 ```csharp
 var inset = new MeshMiteredOffset {
@@ -128,6 +130,8 @@ using (var sw = new StringWriter(CultureInfo.InvariantCulture)) {
 A split/flip-only `Remesher` preconditioning pass (`MaxEdgeLength = 6.0 * scale`, `PreserveBoundaryAndFeatures(..., 10.0)`) subdivides long flat CSG triangles without displacing vertices off planes or creases, then `QuadRemesher` (`TargetEdgeLength = 4.0` mm, `AlignCreases = true`, `PreserveCreases = true`, `CreaseAngleDegrees = 35`, `RetryFinerScales = true`) converts the mesh into `780` polygon faces (`660` quads, `84.6%` quad share, `MeshHausdorffDistance` upper bound `1.051` mm).
 
 Both ASCII OBJ and double-precision binary PLY round-trips through `PolyMeshIO` preserve exact topology (`751` vertices, `780` faces, identical per-face vertex indices) and `0.00` maximum vertex drift (`IOCode.Ok`).
+
+Experimental: `QuadRemesher` needs `#pragma warning disable G3EXP004` (see the README).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_quad_remesh -->
 ```csharp

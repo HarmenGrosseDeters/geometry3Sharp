@@ -47,6 +47,13 @@ namespace g3
             public int AntiTunnelRejects;
             public long TotalShellVolTriEvals;
 
+            /// <summary> index of the incident triangle whose sweep was rejected last at the corner (or pair) in hand, -1: none yet (swept_order) </summary>
+            public int LastSweptReject = -1;
+            /// <summary> places rejected by the sweep of that triangle alone, before their defects were counted </summary>
+            public int SweptRejectsFirst;
+            /// <summary> for tests: remember no rejected sweep </summary>
+            internal bool ForgetSweepForTest;
+
             public const int MaxDiscreteCandidatesPerVertex = 512;
             public const int MaxTotalSingleEvals = 32768;
             public const int MaxJointProbesPerPair = 8192;

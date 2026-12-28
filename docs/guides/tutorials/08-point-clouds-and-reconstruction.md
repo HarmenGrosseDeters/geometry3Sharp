@@ -56,6 +56,8 @@ sealed class FuncImplicit : ImplicitFunction3d
 
 `PointCloudNormals` estimates and propagates consistent outward orientation directly from `(x, y, z)` positions (`ConfidentFraction = 1.000`, `MeanNormalDot = 0.99962` against true ellipsoid normals). `PointCloudSurface` reconstructs a closed, self-intersection-free solid — and automatically bridges open holes where points are missing (`z > 0.72`) via an alpha-wrap patch:
 
+Experimental: `PointCloudNormals` and `PointCloudSurface` need `#pragma warning disable G3EXP001` (see the README).
+
 <!-- snippet: Tutorial08PointCloudsAndReconstructionExample.cs#t08_modern_normals_and_surface -->
 ```csharp
 var normalEst = new PointCloudNormals(pts) { Orient = true };

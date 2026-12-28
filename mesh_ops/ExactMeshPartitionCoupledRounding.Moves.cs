@@ -290,6 +290,7 @@ namespace g3
                 ? ownerCap : CoupledComplexState.MaxDiscreteCandidatesPerVertex;
 
             int evals = 0;
+            state.LastSweptReject = -1;
             double step = baseStep;
             for (int sIdx = 0; sIdx < 48 && step <= maxStep; ++sIdx) {
                 bool foundZero = false;
@@ -301,6 +302,11 @@ namespace g3
                     if (!is_finite_vec(cand) || !state.WithinBounds(v, cand)) continue;
                     evals++;
                     state.TotalSingleEvals++;
+
+                    if (state.LastSweptReject >= 0 && !passes_swept_antitunnel_single(state, v, -1, curPos, cand, near, lastOnly: true)) {
+                        state.SweptRejectsFirst++;
+                        continue;
+                    }
 
                     state.Pos[v] = cand;
                     DefectTuple cDef = evaluate_local_defects(state, includeAreaFloor, inc, vShells, near,
@@ -371,6 +377,7 @@ namespace g3
             Vector3d bestU = curU, bestV = curV;
 
             int pairProbes = 0, pairEvals = 0;
+            state.LastSweptReject = -1;
             bool needDegenImprove = (curDef.InvShells == 0 && curDef.Crossings == 0 && curDef.Degen > 0);
             int firstInvShell = -1;
             if (curDef.InvShells > 0) {
@@ -427,6 +434,12 @@ namespace g3
 
                                 pairEvals++;
                                 state.TotalJointEvals++;
+                                if (state.LastSweptReject >= 0
+                                    && !passes_swept_antitunnel_pair(state, u, v, curU, pu, curV, pw, incPair, near, incExempt, lastOnly: true)) {
+                                    state.SweptRejectsFirst++;
+                                    state.Pos[u] = curU; state.Pos[v] = curV;
+                                    continue;
+                                }
                                 DefectTuple cDef = evaluate_local_defects(state, includeAreaFloor, incPair, pairShells, near,
                                     incTri, incBox, incExactDeg, hasTarget: true, bestDef, null,
                                     movedU: u, oldU: curU, movedV: v, oldV: curV);

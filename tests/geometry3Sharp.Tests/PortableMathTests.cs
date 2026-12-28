@@ -48,6 +48,19 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(lib.VertexCount, exact);
         }
 
+        // the frames of the invariance tests have their sines and cosines written out: the correctly rounded ones, bit for bit
+        [Fact]
+        public void TheFramesOfTheInvarianceTests_AreThoseOfPortableMath()
+        {
+            foreach ((Similarity frame, Matrix3d turn) in new[] {
+                (Similarity.Rotated, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 31) * PortableMath.AxisAngleMatrixD(Vector3d.AxisX, 17)),
+                (Similarity.RotatedUtmMillimetre, PortableMath.AxisAngleMatrixD(Vector3d.AxisY, 23)),
+                (Similarity.RotatedZ, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 31)),
+                (Similarity.RotatedZUtmMillimetre, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 23)) })
+                for (int i = 0; i < 9; ++i)
+                    Assert.True(BitConverter.DoubleToInt64Bits(turn[i / 3, i % 3]) == BitConverter.DoubleToInt64Bits(frame.Rotation[i / 3, i % 3]), $"{frame.Name} {i}");
+        }
+
         [Fact]
         public void AxisAngleD_IsQuaterniondsUpToTheRoundingOfTheTrigonometry()
         {
