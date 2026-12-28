@@ -22,7 +22,7 @@ static class ImprintCompare
     //   method exact_union (ExactMeshBoolean) or float_union (MeshBoolean, the float union built on MeshMeshCut): op union.
     public static int Run(string[] args)
     {
-        DMesh3 a = StandardMeshReader.ReadMesh(args[0]), b = StandardMeshReader.ReadMesh(args[1]);
+        DMesh3 a = StandardMeshReader.ReadMergedMesh(args[0]), b = StandardMeshReader.ReadMergedMesh(args[1]);
         string method = args[2], op = args[3];
         if (a == null || b == null) {
             Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["ok"] = false, ["error"] = "read failed" }));
