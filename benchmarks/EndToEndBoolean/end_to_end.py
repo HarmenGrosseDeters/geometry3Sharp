@@ -48,6 +48,10 @@ def classes(k, g, s):
     return out
 
 def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
+    known = [n for n in only if n < FRESH_FROM]
+    if source == "objaverse-all" and 0 < len(known) < len(only):      # (known pairs beside fresh ones, as a check of the run)
+        plan(d, out + ".known", max(known) + 1, shard, shards, max_tris, source, known); plan(d, out, pairs, shard, shards, max_tris, source, [n for n in only if n >= FRESH_FROM])
+        rows = open(out + ".known").read(); open(out, "a").write(rows); return
     files, g, s = {}, {}, {}
     if source == "thingi10k": files = tp.file_list(d); g, s = metadata(d); ids = sorted(files, key=int)
     else: files = web_models(source, max_tris); ids = sorted(files)
