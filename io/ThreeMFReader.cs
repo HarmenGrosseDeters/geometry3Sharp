@@ -343,7 +343,9 @@ namespace g3
 
             MemoryStream copy = null;
             try {
-                if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
+                // (ZipArchive would copy a stream that cannot seek, but the checksums need that copy too; and zip offsets count
+                // from the start of the file, so a file that begins further on is copied as well)
+                if (stream.CanSeek == false || stream.Position != 0) {
                     copy = new MemoryStream();
                     bool enforceFileCap = limits != null && !alreadyBounded && limits.HasFileBytesLimit;
                     if (effCancelA.CanBeCanceled || effCancelB.CanBeCanceled || enforceFileCap) {
