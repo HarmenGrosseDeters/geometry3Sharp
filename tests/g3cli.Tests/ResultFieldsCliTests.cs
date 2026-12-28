@@ -177,14 +177,16 @@ namespace g3cli.Tests
             Assert.InRange(D(r["gone_surface_share"]), 0.12, 0.15);
             Assert.Contains("--max-lost-surface-share", r.ToJsonString());
             // the message ends with the next step
-            Assert.Equal(MeshRobustRepair.NextStepWrapInput, S(r["next_step"]));
-            Assert.Contains(MeshRobustRepair.NextStepWrapInput, S(r["message"]));
+            string step = S(r["next_step"]);
+            Assert.Contains("Next step: --wrap-input surface_files_and_failures gives", step);
+            Assert.DoesNotContain("WrapInput", step);
+            Assert.Contains(step, S(r["message"]));
             Assert.False(System.IO.File.Exists(output));
             (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa_refused.obj"), "--compact");
             Assert.False(B(r["repair_actions"]["succeeded"]));
             Assert.Equal("surface_lost", S(r["repair_actions"]["result_code"]));
-            Assert.Equal(MeshRobustRepair.NextStepWrapInput, S(r["repair_actions"]["next_step"]));
-            Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith(MeshRobustRepair.NextStepWrapInput));
+            Assert.Equal(step, S(r["repair_actions"]["next_step"]));
+            Assert.Contains(r["warnings"].AsArray().Select(S), w => w == step);
             foreach (string wrong in new[] { "-0.1", "1.5" })
                 Assert.Equal(ResultCodes.ExitCode("invalid_arguments"), Run("repair", input, output, "--max-lost-surface-share", wrong, "--compact").Item1);
 
@@ -192,7 +194,7 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
             Assert.InRange(D(r["lost_surface_share"]), 0.13, 0.15);                  // 4 of 28.4
-            Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith(MeshRobustRepair.NextStepWrapInput));
+            Assert.Contains(r["warnings"].AsArray().Select(S), w => w == step);
             Assert.Equal(D(r["lost_surface_share"]), D(r["lost_open_surface_share"]));
             Assert.Contains(r["warnings"].AsArray().Select(S), w => w == "the repair lost open surface (eg a sheet) of the input: " +
                 (100 * D(r["lost_surface_share"])).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area");
@@ -736,6 +738,35 @@ namespace g3cli.Tests
             Commands.AddLosses(none, new MeshRobustRepair(new DMesh3()));
             Assert.Null(none["input_wrap_reason"]);
             Assert.Null(none["next_step"]);
+        }
+
+        // the step that the message names works, in both commands; the default is that of the library
+        [Fact]
+        public void Repair_AndQa_WrapInput_GivesTheShapeThatTheMessageNames()
+        {
+            DMesh3 a = TestMeshes.CubeMesh(Vector3d.Zero);
+            int p = a.AppendVertex(new Vector3d(0.8, 0, -1)), q = a.AppendVertex(new Vector3d(3, 0, -1)), s = a.AppendVertex(new Vector3d(3, 0, 1)), t = a.AppendVertex(new Vector3d(0.8, 0, 1));
+            a.AppendTriangle(p, q, s);
+            a.AppendTriangle(p, s, t);
+            string input = m.Path_("fin_wrap.obj"), output = m.Path_("fin_wrap_out.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, a, WriteOptions.Defaults).code);
+            var (exit, r) = Run("repair", input, output, "--wrap-input", "surface_files_and_failures", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal("AlphaWrap", S(r["result_path"]));
+            Assert.NotNull(r["input_wrap_reason"]);
+            Assert.Null(r["next_step"]);
+            Assert.Equal(new[] { "thickened_surface" }, r["result_losses"].AsArray().Select(S));
+            DMesh3 made = StandardMeshReader.ReadMesh(output);
+            Assert.True(made.IsClosed());
+            Assert.True(made.GetBounds().Max.x > 3, "the sheet is there");
+            (_, r) = Run("qa", input, "--repair-mode", "robust", "--wrap-input", "surface_files_and_failures", "--output", m.Path_("fin_wrap_qa.obj"), "--compact");
+            Assert.True(B(r["repair_actions"]["succeeded"]));
+            Assert.Equal("AlphaWrap", S(r["repair_actions"]["result_path"]));
+
+            Assert.Equal(ResultCodes.ExitCode("invalid_arguments"), Run("repair", input, output, "--wrap-input", "all", "--compact").Item1);
+            foreach (string name in new[] { "repair", "qa" })
+                Assert.Equal(new MeshRobustRepair(new DMesh3()).WrapInput, Commands.WrapInputOf((string)Commands.All.Single(c => c.Name == name).Params.Single(c => c.Name == "wrap_input").Default));
+            Assert.Equal(System.Enum.GetValues<MeshRobustRepair.InputWraps>().OrderBy(w => w), Commands.WrapInputs.Select(Commands.WrapInputOf).OrderBy(w => w));
         }
 
         [Fact]
