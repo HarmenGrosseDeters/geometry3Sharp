@@ -56,7 +56,10 @@ static partial class Program
                 double tOff2 = Median(off2.Select(c => c.Seconds).ToArray());
                 double mOff = Median(off.Select(c => c.PeakMB).ToArray()), mOn = Median(on.Select(c => c.PeakMB).ToArray());
                 double d = 100.0 * (tOn - tOff) / tOff, dc = 100.0 * (tOff2 - tOff) / tOff;
-                time[op].Add(d); ctrl[op].Add(dc); peak[op].Add(100.0 * (mOn - mOff) / mOff);
+                // an input the operation refuses before it starts measures only the start of the process
+                if (off[0].Status != "InvalidInput") {
+                    time[op].Add(d); ctrl[op].Add(dc); peak[op].Add(100.0 * (mOn - mOff) / mOff);
+                }
                 Console.WriteLine(string.Format(Inv, "| {0} | {1} | {2} | {3} | {4:F3} | {5:F3} | {6:+0.0;-0.0}% | {7:+0.0;-0.0}% | {8:F0} | {9:F0} | {10:F1} | {11} |",
                     name, off[0].Triangles, op, off[0].Status, tOff, tOn, d, dc, mOff, mOn, on[0].FlatBytesPerTriangle, same ? "yes" : "NO"));
                 Console.Out.Flush();
@@ -66,8 +69,8 @@ static partial class Program
 
         foreach (string op in UsersAllOps) {
             if (time[op].Count == 0) continue;
-            Console.WriteLine(string.Format(Inv, "MEDIAN {0}: time {1:+0.0;-0.0}% (worst {2:+0.0;-0.0}%), control {3:+0.0;-0.0}% (worst {4:+0.0;-0.0}%), peak memory {5:+0.0;-0.0}%",
-                op, Median(time[op].ToArray()), time[op].Max(), Median(ctrl[op].ToArray()), ctrl[op].Max(), Median(peak[op].ToArray())));
+            Console.WriteLine(string.Format(Inv, "MEDIAN {0} over {6} models (InvalidInput left out): time {1:+0.0;-0.0}% (worst {2:+0.0;-0.0}%), control {3:+0.0;-0.0}% (worst {4:+0.0;-0.0}%), peak memory {5:+0.0;-0.0}%",
+                op, Median(time[op].ToArray()), time[op].Max(), Median(ctrl[op].ToArray()), ctrl[op].Max(), Median(peak[op].ToArray()), time[op].Count));
         }
         Console.WriteLine($"REAL-DATA SUMMARY: cases={files.Length} passed={passed}");
         return files.Length > 0 && passed == files.Length ? 0 : 1;
