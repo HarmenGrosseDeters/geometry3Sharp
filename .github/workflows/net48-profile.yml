@@ -1,0 +1,144 @@
+name: net48 profile harness (#929)
+
+# Runs a harness of the measured branch on .NET Framework 4.8 and on net10.0, on ONE Windows runner, in the same job (owner 2026-12-28:
+# why is net48 slower). Manual only. net48-compare.yml times one fixed boolean stratum; this takes any harness.
+#
+# The harness is a console project in the folder `harness` of the ref, with TargetFrameworks net10.0 and net48 (net48 uses the library's
+# netstandard2.0 build). It gets `args` and then the ten model files of five fixed Thingi10K pairs (a1 b1 a2 b2 ...; the pairs are rows 0000
+# to 0004 of benchmarks/BooleanComparison/thingi-pairs/pairs.csv). It prints its rows to stdout, and a line "CANARY PASS" after checking a case
+# with a known result; without that line on both runtimes the run fails. Models are fetched at run time, never committed or uploaded.
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number). docs/internal/qa/benchmark-rules.md'
+        required: true
+      ref:
+        description: 'Full 40-character SHA of the commit with the harness'
+        required: true
+      harness:
+        description: 'Folder of the harness project below tools/ or benchmarks/, eg tools/Net48Profile'
+        required: true
+      args:
+        description: 'Arguments of the harness, before the model files'
+        default: ''
+      rounds:
+        description: 'Rounds; the order of the two runtimes flips each round'
+        default: '1'
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow)'
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: net48-profile-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/internal/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: net48-profile
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
+  profile:
+    needs: guard
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      REF: ${{ inputs.ref }}
+      HARNESS: ${{ inputs.harness }}
+      ARGS: ${{ inputs.args }}
+      ROUNDS: ${{ inputs.rounds }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$REF" =~ ^[0-9a-f]{40}$ ]] || { echo "ref must be a full 40-character SHA"; exit 1; }
+          [[ "$HARNESS" =~ ^(tools|benchmarks)/[A-Za-z0-9._-]+$ && "$HARNESS" != *..* ]] || { echo "harness must be a folder below tools/ or benchmarks/"; exit 1; }
+          [[ "$ARGS" =~ ^[A-Za-z0-9\ ._=,:+-]*$ ]] || { echo "args: letters, digits, space and . _ = , : + - only"; exit 1; }
+          [[ "$ROUNDS" =~ ^[1-5]$ ]] || { echo "rounds: 1 to 5"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # the pair list and the download code from the workflow's own commit, outside the checkout (the library compiles every .cs below it)
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            benchmarks/BooleanComparison/data/thingi_pairs.py
+            benchmarks/BooleanComparison/thingi-pairs/pairs.csv
+          sparse-checkout-cone-mode: false
+          path: sampler
+          persist-credentials: false
+      - name: Move the sampler out of the checkout
+        run: mv sampler "$RUNNER_TEMP/sampler"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build both runtimes
+        run: |
+          git rev-parse HEAD; nproc; dotnet --version
+          dotnet build "$HARNESS" -c Release -f net10.0
+          dotnet build "$HARNESS" -c Release -f net48
+      - name: Fetch the ten models (outside the repository, never committed)
+        run: |
+          cd "$RUNNER_TEMP/sampler/benchmarks/BooleanComparison"
+          python - <<'PY'
+          import csv, os, sys
+          sys.path.insert(0, "data")
+          import thingi_pairs as tp
+          meta = os.path.join(os.environ["RUNNER_TEMP"], "data_meta")
+          out = os.path.join(os.environ["RUNNER_TEMP"], "data")
+          os.makedirs(meta, exist_ok=True)
+          with open("thingi-pairs/pairs.csv") as f:
+              rows = list(csv.DictReader(l for l in f if not l.startswith("#")))[:5]
+          files = tp.file_list(meta)
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "models.txt"), "w", newline="\n") as lst:
+              for k in (r[c] for r in rows for c in ("a", "b")):
+                  path = os.path.join(out, os.path.basename(files[k]))
+                  tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", path)
+                  print(k, os.path.getsize(path), "bytes")
+                  lst.write(path.replace("\\", "/") + "\n")
+          PY
+      - name: Run
+        run: |
+          set -o pipefail
+          mapfile -t models < "$RUNNER_TEMP/models.txt"
+          [ "${#models[@]}" -eq 10 ] || { echo "not ten models"; exit 1; }
+          read -r -a extra <<< "$ARGS"
+          sha=$(git rev-parse HEAD)
+          for ((r = 1; r <= ROUNDS; r++)); do
+            order="net48 net10.0"; [ $((r % 2)) -eq 0 ] && order="net10.0 net48"
+            for f in $order; do
+              echo "=== round $r, $f, commit $sha"
+              dotnet run --project "$HARNESS" -c Release -f "$f" --no-build -- "${extra[@]}" "${models[@]}" 2>&1 | tee "run-$f.log"
+              if grep -F "CANARY FAIL" "run-$f.log" > /dev/null || ! grep -E "CANARY PASS([^A-Za-z]|\$)" "run-$f.log" > /dev/null; then echo "the canary did not pass or did not run on $f"; exit 1; fi
+            done
+          done
+      - name: Delete the data
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/data" "$RUNNER_TEMP/data_meta"
