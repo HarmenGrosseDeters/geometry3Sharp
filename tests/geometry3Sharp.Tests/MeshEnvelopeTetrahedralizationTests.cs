@@ -257,8 +257,8 @@ namespace geometry3Sharp.Tests
             double e = 0.015 * 17.32 / Math.Sqrt(2.01);       // (1.5 % of the diagonal, a tenth as thick, within a tolerance of 1 %)
             DMesh3 input = And(Box(0, 0, 0, 5, 10, 10), Box(5.00085, 0, 0, 10.00085, 10, 10), Box(1.026, 1.71, 10.1, 1.026 + e, 1.71 + e, 10.1 + 0.1 * e));
             MeshEnvelopeTetrahedralization t = Tets(input, x => { x.Tolerance = 1e-2; x.RetryFiner = false; });
-            Assert.Equal(TetMeshFidelity.TopologyResult.Same, t.Fidelity.SolidTopology); Assert.Equal((3, 2), (t.Fidelity.InputShape.Value.Parts, t.Fidelity.ResultShape.Value.Parts));
-            Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("RequireSameTopology", t.Error); Assert.Equal((0, 0), (t.Counts["small_parts_input"], t.Counts["small_parts"]));
+            Assert.Equal(TetMeshFidelity.TopologyResult.Different, t.Fidelity.SolidTopology); Assert.Equal("lost 1 part of the input", t.Fidelity.ShapeNote); Assert.Equal((3, 2), (t.Fidelity.InputShape.Value.Parts, t.Fidelity.ResultShape.Value.Parts));
+            Assert.Equal(TetStatus.InputNotFollowed, t.Status); Assert.Contains("RequireSame", t.Error); Assert.Equal((0, 0), (t.Counts["small_parts_input"], t.Counts["small_parts"]));
             // half the tolerance keeps it
             t.RetryFiner = true; Assert.True(t.Compute(), t.Error); Assert.Equal(2, t.Counts["tries"]); Assert.Equal(3, t.Fidelity.ResultShape.Value.Parts);
         }

@@ -70,6 +70,13 @@ namespace g3
             int scaleExp,
             Stopwatch sw)
         {
+            StageProgressReporter rep = activeProgress;
+            if (rep != null) {
+                rep.BeginStage("partition", 0);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled before partitioning patches");
+            }
+
             List<CoplanarPatch> patches = PartitionCoplanarConvexPatches(genOp);
             Counts["raw_triangles_g"] = genOp.Triangles.Length;
             Counts["coplanar_patch_count"] = patches.Count;
@@ -101,6 +108,9 @@ namespace g3
             PhaseMilliseconds["partition"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
+            if (Cancellation.IsCancellationRequested)
+                return fail(MinkowskiStatus.Cancelled, "cancelled after partitioning patches");
+
             // Canonical anchor b0 in convexHull minimizing exact squared distance to centerC (= 0 in local coords).
             ExactInt3 anchorB0 = convexHull.LocalVertices[0];
             BigInteger bestDist2 = anchorB0.LengthSquared;
@@ -123,9 +133,15 @@ namespace g3
                 return fail(MinkowskiStatus.InvalidInput, g0Error);
 
             // Build exact convex hull H_k = patch_k ⊕ C for every coplanar convex patch (parallel over k, reduced canonically).
+            if (rep != null) {
+                rep.BeginStage("patch_hulls", patches.Count);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during patch hull construction");
+            }
             ExactInt3[] toolVerts = convexHull.LocalVertices;
             var patchResults = new PatchHullWorkResult[patches.Count];
             System.Threading.CancellationToken ct = Cancellation;
+            int patchHullsDone = 0;
             gParallel.ForRange(patches.Count, (k) => {
                 bool prevSerial = gParallel.SerialOnThisThread;
                 gParallel.SerialOnThisThread = true;
@@ -199,6 +215,8 @@ namespace g3
                         HullTris = hm.TriangleCount,
                         Status = MinkowskiStatus.Success
                     };
+                    if (rep != null)
+                        rep.ReportParallelStep("patch_hulls", ref patchHullsDone, patches.Count);
                 } finally {
                     gParallel.SerialOnThisThread = prevSerial;
                 }
@@ -224,6 +242,12 @@ namespace g3
                 });
             }
 
+            if (rep != null) {
+                rep.CompleteStage("patch_hulls", patches.Count);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled after patch hull construction");
+            }
+
             ExactInputsToUnion = exactInputs;
             MaxInputSumRoundingError = maxInputErr;
             Counts["patch_hull_triangles"] = totalHullTris;
@@ -247,6 +271,27 @@ namespace g3
             RepairsForTests = null;
             CuresForTests = 0;
             bool hullsUnionCertified = false;
+
+            int unionTotalSteps = 1;
+            unionProgressDone = 0;
+            unionProgressTotal = 1;
+            if (rep != null) {
+                if (useTree && patchHulls.Count > 1) {
+                    int gs = TreeGroupSize < 2 ? 2 : TreeGroupSize;
+                    int leafBatches = (patchHulls.Count + gs - 1) / gs;
+                    unionTotalSteps = leafBatches;
+                    int lvl = leafBatches;
+                    while (lvl > 1) {
+                        lvl = (lvl + 1) / 2;
+                        unionTotalSteps += lvl;
+                    }
+                    unionTotalSteps += 1; // root union G0 U hullsUnion
+                }
+                unionProgressTotal = unionTotalSteps;
+                rep.BeginStage("union", unionTotalSteps);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled before exact union");
+            }
 
             DMesh3 hullsUnion;
             if (!useTree || patchHulls.Count == 1) {
@@ -315,6 +360,12 @@ namespace g3
                 return fail(MapBooleanStatus(rootOp.Status), "root union failed: " + rootOp.Error);
             }
 
+            if (rep != null) {
+                rep.CompleteStage("union", unionTotalSteps);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled after exact union");
+            }
+
             if (rootOp.Result == null || rootOp.Result.TriangleCount == 0)
                 return fail(MinkowskiStatus.InvalidInput, "union produced an empty mesh");
 
@@ -331,6 +382,12 @@ namespace g3
 
             PhaseMilliseconds["union"] = sw.ElapsedMilliseconds;
             sw.Restart();
+
+            if (rep != null) {
+                rep.BeginStage("finalize", 1);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during finalize");
+            }
 
             // Pre-rounding exact rational volume from CertificateAssembled + ResultExactVertices.
             if (rootOp.CertificateAssembled == null || rootOp.ResultExactVertices == null)
@@ -400,9 +457,17 @@ namespace g3
             Counts["result_triangles"] = finalMesh.TriangleCount;
 
             PhaseMilliseconds["finalize"] = sw.ElapsedMilliseconds;
+            if (rep != null) {
+                rep.CompleteStage("finalize", 1);
+                if (Cancellation.IsCancellationRequested)
+                    return fail(MinkowskiStatus.Cancelled, "cancelled during finalize");
+            }
             Status = MinkowskiStatus.Success;
             return true;
         }
+
+        int unionProgressDone;
+        int unionProgressTotal;
 
         // a union in between removed a part that its coordinates resolve (MeshRoundingRepair.RemovedResolvable): the sum can lack it, however clean the end is
         bool lostInTree;
@@ -474,6 +539,8 @@ namespace g3
 
             var leafResults = new TreeUnionWorkResult[numLeafBatches];
             System.Threading.CancellationToken ct = Cancellation;
+            StageProgressReporter rep = activeProgress;
+            int unionTotalSteps = unionProgressTotal;
             gParallel.ForRange(numLeafBatches, (bi) => {
                 bool prevSerial = gParallel.SerialOnThisThread;
                 gParallel.SerialOnThisThread = true;
@@ -489,6 +556,8 @@ namespace g3
                             CertifiedClean = false,
                             Status = MinkowskiStatus.Success
                         };
+                        if (rep != null)
+                            rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                         return;
                     }
                     if (ct.IsCancellationRequested) {
@@ -513,6 +582,8 @@ namespace g3
                     ExactMeshBoolean op = RunBooleanUnion(left, right, captureExact: false, forceSafeRounding: true, maxPieces: leafLevelRemaining,
                         certifiedLeft: false, certifiedRight: false);
                     leafResults[bi] = CaptureTreeUnionResult(op, "tree leaf batch union failed: ");
+                    if (rep != null && leafResults[bi].Status == MinkowskiStatus.Success)
+                        rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                 } finally {
                     gParallel.SerialOnThisThread = prevSerial;
                 }
@@ -566,6 +637,8 @@ namespace g3
                                 CertifiedClean = prevClean[i],
                                 Status = MinkowskiStatus.Success
                             };
+                            if (rep != null)
+                                rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                             return;
                         }
                         if (ct.IsCancellationRequested) {
@@ -582,6 +655,8 @@ namespace g3
                         TreeUnionWorkResult tr = CaptureTreeUnionResult(op, "tree internal union failed: ");
                         tr.CertifiedInputsUsed = (prevClean[i] ? 1 : 0) + (prevClean[i + 1] ? 1 : 0);
                         pairResults[pi] = tr;
+                        if (rep != null && tr.Status == MinkowskiStatus.Success)
+                            rep.ReportParallelStep("union", ref unionProgressDone, unionTotalSteps);
                     } finally {
                         gParallel.SerialOnThisThread = prevSerial;
                     }

@@ -21,6 +21,8 @@ namespace gs
         /// </summary>
         public double FilledPieceLength { get; private set; } = double.NaN;
 
+        // (for a boolean: its own check of the result finds what matters to it, and the search took up to 10 s for a file of 5,000 triangles)
+        internal bool NoLostPieces;
         // ResultLosses without what mark_lost_pieces adds
         Losses lossesOfAll;
 
@@ -176,7 +178,7 @@ namespace gs
         }
         // the first Asked of a cell, spread over it
         static int one_of(List<int> cell, int a) { return cell[cell.Count <= Asked ? a : a * (cell.Count - 1) / (Asked - 1)]; }
-        const int Asked = 5, AskedOfCell = 64, AskedForSolid = 1000;
+        const int Asked = 5, AskedOfCell = 256, AskedForSolid = 1000;
         // The first sample of a cell in each smaller cell of the given width. Where a piece is Deep away from the result it seldom shares one of Spacing with surface inside the result (they are farther apart than such a cell is wide)
         static List<int> one_per_place(List<Vector3d> points, List<int> cell, double width)
         {
@@ -215,8 +217,10 @@ namespace gs
             return cells;
         }
 
-        // Halves each triangle at its longest edge until that is at most spacing long, and takes the centres: a long thin triangle has a row of samples without gaps. A triangle that the result has too is not lost
-        static double sample(DMesh3 given, bool[] unchanged, double diagonal, List<Vector3d> points, List<Vector3d> normals, List<double> areas)
+        // Cuts each triangle across its longest edge into strips at most Pitch * spacing wide, and each strip into pieces at most that long, and takes their centres: a long thin triangle has a row of samples without gaps, and the
+        // count stays near the one that MaxSamples is compared with (at most about four times it, as with halved triangles that are no needles). (Halving at the longest edge takes 3^k samples for a needle that is 2^k spacings long: 8 million for a file of 6,236 triangles.) A triangle that the result has too is not lost
+        const double Pitch = 0.35;
+        internal static double sample(DMesh3 given, bool[] unchanged, double diagonal, List<Vector3d> points, List<Vector3d> normals, List<double> areas)
         {
             double spacing = Spacing * diagonal, area2 = 0, length2 = 0;
             foreach (int t in given.TriangleIndices()) {
@@ -229,35 +233,44 @@ namespace gs
             }
             while ((area2 / spacing + length2) / spacing > MaxSamples)
                 spacing *= 1.5;
-            var parts = new Stack<Triangle3d>();
+            double pitch = Pitch * spacing;
             foreach (int t in given.TriangleIndices()) {
-                double area = given.GetTriArea(t);
-                if (!(area > 0) || unchanged[t])
+                if (!(given.GetTriArea(t) > 0) || unchanged[t])
                     continue;
                 Vector3d n = given.GetTriNormal(t);
-                var tri = new Triangle3d();
-                given.GetTriVertices(t, ref tri.V0, ref tri.V1, ref tri.V2);
-                int first = points.Count;
-                parts.Push(tri);
-                while (parts.Count > 0) {
-                    Triangle3d p = parts.Pop();
-                    double a = p.V0.DistanceSquared(p.V1), b = p.V1.DistanceSquared(p.V2), c = p.V2.DistanceSquared(p.V0);
-                    // (the longest edge first)
-                    if (b > a && b >= c)
-                        p = new Triangle3d(p.V1, p.V2, p.V0);
-                    else if (c > a && c > b)
-                        p = new Triangle3d(p.V2, p.V0, p.V1);
-                    if (Math.Max(a, Math.Max(b, c)) <= spacing * spacing) {
-                        points.Add((p.V0 + p.V1 + p.V2) / 3);
-                        normals.Add(n);
-                        continue;
-                    }
-                    Vector3d half = 0.5 * (p.V0 + p.V1);
-                    parts.Push(new Triangle3d(p.V0, half, p.V2));
-                    parts.Push(new Triangle3d(half, p.V1, p.V2));
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                given.GetTriVertices(t, ref a, ref b, ref c);
+                double ab = a.DistanceSquared(b), bc = b.DistanceSquared(c), ca = c.DistanceSquared(a);
+                // (the longest edge first)
+                if (bc > ab && bc >= ca) {
+                    Vector3d first = a;
+                    a = b;
+                    b = c;
+                    c = first;
+                } else if (ca > ab && ca > bc) {
+                    Vector3d last = b;
+                    b = a;
+                    a = c;
+                    c = last;
                 }
-                for (int i = first; i < points.Count; ++i)
-                    areas.Add(area / (points.Count - first));
+                double length = a.Distance(b);
+                Vector3d along = b - a;
+                // (where the corner across lies beside that edge, as a share of it)
+                double foot = Math.Min(1, Math.Max(0, (c - a).Dot(along) / along.LengthSquared));
+                int strips = Math.Max(1, (int)Math.Ceiling(length / pitch));
+                for (int i = 0; i < strips; ++i) {
+                    double u = (i + 0.5) / strips;
+                    // (from the longest edge to one of the two others)
+                    Vector3d low = a + u * along;
+                    Vector3d high = u < foot ? a + (u / foot) * (c - a) : foot < 1 ? b + ((1 - u) / (1 - foot)) * (c - b) : c;
+                    double height = low.Distance(high);
+                    int rows = Math.Max(1, (int)Math.Ceiling(height / pitch));
+                    for (int j = 0; j < rows; ++j) {
+                        points.Add(low + ((j + 0.5) / rows) * (high - low));
+                        normals.Add(n);
+                        areas.Add(length / strips * (height / rows));
+                    }
+                }
             }
             return spacing;
         }
