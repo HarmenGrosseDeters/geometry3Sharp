@@ -106,7 +106,7 @@ namespace gs
                     if (tree == null)
                         return SideOf(0, low, high);
                     // (the rounding of a sum of up to millions of terms is far below 1e-9)
-                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _))
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(v - low) > b + 1e-9 && Math.Abs(v - high) > b + 1e-9, out double w, out _, true))
                         return SideOf(w, low, high);
                     // (once, as At: the certified boundary sum of ExactWindingCache.EvaluateAbove would need two questions, and saved nothing where many edges are open)
                     if (tree.GetExactWindingCache().UseDirectSum)
@@ -114,16 +114,32 @@ namespace gs
                     return SideOf(Exact(p), low, high);
                 }
 
+                /// <summary> is the winding number at least t, or at most -t? (t is positive.) As the full sum decides, as Side </summary>
+                public bool IsAtLeast(Vector3d p, double t)
+                {
+                    if (tree == null)
+                        return false;
+                    if (Fast && TryFast(p, (v, b) => Math.Abs(Math.Abs(v) - t) > b + 1e-9, out double w, out _, true))
+                        return Math.Abs(w) >= t;
+                    if (tree.GetExactWindingCache().UseDirectSum)
+                        ++FullSumsOfSide;
+                    return Math.Abs(Exact(p)) >= t;
+                }
+
                 // test hook: how often Side() took a term for every triangle on this thread
                 [ThreadStatic] internal static long FullSumsOfSide;
 
                 static int SideOf(double w, double low, double high) { return w > high ? 1 : w < low ? -1 : 0; }
 
-                // the fast sum, if its bound leaves no doubt by decided (value, bound)
-                bool TryFast(Vector3d p, Func<double, double, bool> decided, out double w, out double bound)
+                // the fast sum, if its bound leaves no doubt by decided (value, bound). onlySide: w is compared and not handed on, so its last digits don't matter, and one arc tangent for all triangles
+                // is enough
+                bool TryFast(Vector3d p, Func<double, double, bool> decided, out double w, out double bound, bool onlySide = false)
                 {
+                    bound = double.PositiveInfinity;
+                    w = onlySide ? tree.FastWindingWithin(p, out bound) : 0;
                     // (an iso far away: the first bound is taken as it is)
-                    w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
+                    if (double.IsPositiveInfinity(bound))
+                        w = tree.FastWindingNumberWithBound(p, 1e9, out _, out bound);
                     if (decided(w, bound) == false)
                         return false;
                     // (on a triangle its part of the sum jumps by 1, and the full sum has a rule for it. At about 1e-9 of its size from a triangle, an edge or a corner the full sum itself hangs on

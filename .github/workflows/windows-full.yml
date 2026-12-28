@@ -16,8 +16,23 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: 3     # (a manual run: not more of the runner slots than it took before 2026-12-28)
       matrix:
-        shard: [a, b, c]   # the complementary filters of tools/ci_scope.py --linux
+        include:           # the complementary filters of tools/linux_split.py, as in the job linux of ci.yml
+          - shard: a
+            leg: 1/7
+          - shard: b
+            leg: 2/7
+          - shard: c
+            leg: 3/7
+          - shard: d
+            leg: 4/7
+          - shard: e
+            leg: 5/7
+          - shard: f
+            leg: 6/7
+          - shard: g
+            leg: 7/7
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +42,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build the library and the tests (net10.0)
         run: dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0
-      # the list of every test class, without the shard filter: what the job `complete` expects the three shards to have run
+      # the list of every test class, without the shard filter: what the job `complete` expects the shards to have run
       - name: List the whole suite
         if: matrix.shard == 'a'
         shell: bash
@@ -35,10 +50,8 @@ jobs:
       - name: Test
         shell: bash
         run: |
-          python tools/ci_scope.py --linux "${{ matrix.shard }}" < /dev/null | sed -n 's/^filter=//p' | tr -d '\r\n' > filter.txt
-          [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --linux gave no filter"; exit 1; }
-          cat filter.txt; echo
-          dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build --filter "$(cat filter.txt)" --logger "trx;LogFileName=windows-${{ matrix.shard }}.trx" --results-directory test-results
+          python tools/linux_split.py settings --leg "${{ matrix.leg }}" | tr -d '\r' > shard.runsettings
+          dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build --settings shard.runsettings --logger "trx;LogFileName=windows-${{ matrix.shard }}.trx" --results-directory test-results
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -69,5 +82,5 @@ jobs:
           list=$(find results -name list.txt)
           [ -n "$list" ] || { echo "::error::no test list"; exit 1; }
           mapfile -t trx < <(find results -name '*.trx' | sort)
-          [ "${#trx[@]}" -eq 3 ] || { echo "::error::expected 3 trx files, got ${#trx[@]}"; exit 1; }
+          [ "${#trx[@]}" -eq 7 ] || { echo "::error::expected 7 trx files, got ${#trx[@]}"; exit 1; }
           python3 tools/ran_classes.py "$list" "${trx[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
