@@ -58,7 +58,7 @@ namespace gs
         /// <summary> the wrap does not enter a space through a gap of the input narrower than its ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
         public bool WrapGuardNarrowPassages = true;
         /// <summary>
-        /// Experimental (#4500, decided by 2027-01-25): no success rate on real models yet.
+        /// Experimental (#4500, decided by 2027-01-25): measured on 39 real models only.
         /// Surface fidelity target, absolute, in the input's units (docs/algorithms/TET_MESHING.md); 0, a negative value, NaN or infinity = off
         /// (the default: the uniform alpha, the output as before bit for bit). With a value above 0 the wrap is refined only where the input is farther
         /// than this from the wrap's boundary: the wrap at RelativeAlpha measures the distance of area-weighted input samples to its boundary
@@ -73,13 +73,13 @@ namespace gs
         /// </summary>
         public double MaxSurfaceDeviation = 0;
         /// <summary>
-        /// Experimental (#4500, decided by 2027-01-25): no success rate on real models yet.
+        /// Experimental (#4500, decided by 2027-01-25): measured on 39 real models only.
         /// the passes of the local alpha (MaxSurfaceDeviation), 1 to 3 (other values count as 1): every pass measures the distance of the wrap before it and refines
         /// its alpha where it is still above the tolerance, at one more wrap. Two passes reach about 0.87x the maximum distance of one at 1.1x the tets
         /// </summary>
         public int LocalAlphaPasses = 1;
         /// <summary>
-        /// Experimental (#4500, decided by 2027-01-25): no success rate on real models yet.
+        /// Experimental (#4500, decided by 2027-01-25): measured on 24 real models only (19 recovered), before the corner step was added.
         /// Sharp creases in the boundary (docs/algorithms/TET_MESHING.md, P4(b), S1-F); 0, a negative value, NaN or infinity = off (the default: the
         /// boundary is the alpha wrap's rounded surface, S1-R, the output as before bit for bit). With a value above 0 (30 is suggested) the wrap's
         /// surface gets the sharp-feature pass (vertices onto the offset surface's planes and creases, edges split and flipped along input edges whose
