@@ -202,6 +202,10 @@ namespace gs
         /// </summary>
         public int FlatTriangleCount { get; private set; }
 
+        /// <summary>Why the last Apply() returned false, where the filler can name the reason; else empty. It does so for a fill with OffsetDistance whose
+        /// remeshing grew beyond 200,000 triangles.</summary>
+        public string FailureReason { get; private set; } = "";
+
         /// <summary> fillLoop: the boundary loop to fill; if null, chosen in Apply() (see BorderHintTris) </summary>
         public SmoothedHoleFill(DMesh3 mesh, EdgeLoop fillLoop = null)
         {
@@ -220,6 +224,9 @@ namespace gs
             FillEdgeLength = FillRise = double.NaN;
             rim = null;
             fineBesideLarge = false;
+            FailureReason = "";
+            grewTooLarge = false;
+            PeakTriangles = 0;
             double asked = TargetEdgeLength;
             // the caller has set nothing that shapes the fill (a copy keeps what constrained_copy gave it)
             if (asked == 0) defaultRun = EnableLaplacianSmooth && !RefineAndFair && ConfigureRemesherF == null && !(OffsetDistance > 0) && SmoothAlpha == 1.0
@@ -238,6 +245,9 @@ namespace gs
                 if (!SurroundingsRemeshed) FillRise = rise_beyond(rim, FillTriangles);
             }
             rim = null;
+            if (!ok && grewTooLarge)
+                FailureReason = $"the fill with OffsetDistance grew beyond {OffsetMaxTriangles.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} triangles: "
+                    + "set a longer TargetEdgeLength, or fill without an offset (OffsetDistance = 0)";
             return ok;
         }
 
@@ -461,6 +471,8 @@ namespace gs
                     return true;
                 }
                 AttemptCount += c.AttemptCount;
+                grewTooLarge |= c.grewTooLarge;
+                PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
             }
             if (savedNormals != null) {
                 foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
@@ -1578,6 +1590,10 @@ namespace gs
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass();
+                    if (too_large(remesh)) {
+                        FillTriangles = tris.ToArray();
+                        return 1;
+                    }
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
@@ -1772,7 +1788,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, defaultRun = defaultRun, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles, OffsetTriangles = OffsetTriangles
+                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles, OffsetTriangles = OffsetTriangles, OffsetMaxTriangles = OffsetMaxTriangles
             };
         }
 
@@ -1998,6 +2014,21 @@ namespace gs
             return area > OffsetTriangles * triangle_area(targetEdgeLength) && area > TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
         }
 
+        // With an offset nearly all limits are off, and a large lifted region was remeshed through up to 2.3 million triangles before it was declined, after up to
+        // 11 minutes (#4081). So its remeshing ends where it grows beyond OffsetMaxTriangles, the number of the remeshed surroundings. A fill that would be
+        // right above it is refused too: the largest successful one on real models needed 4,448 triangles for its lifted region
+        internal int OffsetMaxTriangles = 200000;       // (a field for the tests)
+        internal int PeakTriangles;         // the most triangles a remeshing of the last Apply() with an offset had (for tests)
+        bool grewTooLarge;
+        bool too_large(RegionRemesher remesh)
+        {
+            if (!(OffsetDistance > 0) || ConfigureRemesherF != null) return false;
+            PeakTriangles = Math.Max(PeakTriangles, remesh.Mesh.TriangleCount);
+            if (remesh.Mesh.TriangleCount <= OffsetMaxTriangles) return false;
+            grewTooLarge = blownUp = true;
+            return true;
+        }
+
         const double OvershootArea = 5;
         internal double OvershootTriangles = 50000;         // (a field for the tests)
         internal double SurroundingsTriangles = 200000, StruckSurroundings = 50000;     // (fields for the tests)
@@ -2134,8 +2165,13 @@ namespace gs
                 remesh2.SetProjectionTarget(target);
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
-                for (int k = 0; k < 10; ++k)
+                for (int k = 0; k < 10; ++k) {
                     remesh2.BasicRemeshPass();
+                    if (too_large(remesh2)) {
+                        FillTriangles = tris.ToArray();
+                        return;
+                    }
+                }
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
@@ -2164,8 +2200,13 @@ namespace gs
                 remesh2.SetProjectionTarget(target);
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
-                for (int k = 0; k < 10; ++k)
+                for (int k = 0; k < 10; ++k) {
                     remesh2.BasicRemeshPass();
+                    if (too_large(remesh2)) {
+                        FillTriangles = tris.ToArray();
+                        return;
+                    }
+                }
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
