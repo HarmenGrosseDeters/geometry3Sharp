@@ -19,6 +19,7 @@ namespace gs
         /// <summary>
         /// Separate parts of the input that were missing in the result (eg small ones that the grid of the solidify does not see) and were put back, each repaired by itself (#1786).
         /// Solids only: a loose sheet or the wall of a hollow space is not put back here, and refuses the result as before
+        /// Also those of which the result had only a flat remnant, which they replace (#4386)
         /// </summary>
         public int LostPartsPutBack { get; private set; }
 
@@ -31,7 +32,7 @@ namespace gs
         /// <summary> (tests, benchmarks: an A/B in one build) Apply() without this step. Also set for the repair of a single part </summary>
         internal bool NoCompletion;
 
-        /// <summary> (tests) called with what each part of the step made, before it is checked: "resolved" (the mesh without its crossings), "part" (one part), "whole" (the result with the parts) </summary>
+        /// <summary> (tests) called with what each part of the step made, before it is checked: "resolved" (the mesh without its crossings), "part" (one part), "flat" (one in the place of a flat remnant), "whole" (the result with the parts) </summary>
         internal Action<string, DMesh3> CompletionTestHook;
 
         // what the running completion starts from (its last two: the inputs of the checks that the stages made of their own result), else null
@@ -42,6 +43,17 @@ namespace gs
         MeshRobustRepair secondRefused;
 
         bool apply_or_complete()
+        {
+            if (NoFlatPartsReplaced)
+                return apply_or_complete_replacing();
+            DMesh3 given = copy_to_read();
+            var without = (MeshRobustRepair)MemberwiseClone();
+            flatPartsReplaced = new bool[1];
+            bool ok = apply_or_complete_replacing();
+            return flatPartsReplaced[0] ? accepted_without_flat_parts(ok, without, given) : ok;
+        }
+
+        bool apply_or_complete_replacing()
         {
             if (RefuseOpenSurfaces == false)
                 return apply_or_complete_unrefused();
@@ -311,7 +323,7 @@ namespace gs
             if (whole == null || not_clean_reason(whole, CheckSelfIntersections) != "")
                 return;
             Mesh = whole;
-            LostPartsPutBack = count;
+            LostPartsPutBack += count;       // (the refused result can have some already: replace_flat_parts)
         }
 
         // The part as a clean solid that faces outward, without triangles that are degenerate in the whole; null if its repair is refused
@@ -319,7 +331,7 @@ namespace gs
         {
             if (not_clean_reason(part, CheckSelfIntersections) != "") {
                 var repair = new MeshRobustRepair(part) {
-                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
+                    NoCompletion = true, NoFlatPartsReplaced = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
                 };
                 if (repair.Apply() == false)
                     return null;
