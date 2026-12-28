@@ -107,6 +107,60 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // the body nearly fills the hollow, so few of the points in the hollow, or none, lie in the gap that is filled
+        [Theory]
+        [InlineData(2, 2e-3, 1.2347204315, 1)] [InlineData(2, 9e-5, 1.2347204315, 1)] [InlineData(3, 5e-6, 1.2347204315, 1)] [InlineData(2, 5e-6, 1.25, 1)] [InlineData(2, 9e-5, 1.2347204315, 0.06)]
+        [InlineData(2, 9e-5, 1.2347204315, 0.01)]
+        public void AHollowNearlyFilledByABody_IsMarked_BesideAShellThatIsSolid(int solid, double apart, double radius, double size)
+        {
+            var hollow = new Vector3d(1.34049462543, 0.69107662453, -0.78964611273);
+            var turn = new Quaterniond(-0.24817409, -0.14327324, -0.57775405, 0.764253);
+            DMesh3 At(DMesh3 mesh, int copy, double by = 1) { MeshTransforms.Translate(mesh, by * copy * apart * new Vector3d(1, 0.7, 0.3)); return mesh; }
+            DMesh3 Ball(double r, int n, bool inward, Vector3d at)
+            {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = size * r, EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (ResultChecks.Volume(ball) > 0 == inward)
+                    ball.ReverseOrientation();
+                MeshTransforms.Rotate(ball, Vector3d.Zero, turn);
+                MeshTransforms.Translate(ball, size * at);
+                return ball;
+            }
+            DMesh3 Settled() { DMesh3 box = Cube(-0.15, 0.15); MeshTransforms.Translate(box, new Vector3d(-5.4, -4.4, -4.4)); return box; }
+            DMesh3 Body() => new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(6, 5, 5)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh();
+            // (the largest one is finer than the hollow and touches it nearly everywhere: no point drawn in it lies in the gap)
+            DMesh3 inner = Ball(radius, radius > 1.24 ? 12 : 8, false, new Vector3d(1.34997774434, 0.69578761958, -0.80246379804));
+            DMesh3 file = Together(Enumerable.Range(0, solid).Select(i => At(Body(), i))
+                .Concat(Enumerable.Range(0, solid + 1).Select(i => At(Ball(1.2695420067, 5, true, hollow), i, size)))
+                .Append(inner)
+                .Append(Settled()));
+            SolidBooleanPipeline p = Run(file, Cube(8, 9));
+            double body = ResultChecks.Volume(inner);      // (empty in the result, and the gap around it solid. The boxes a little apart add a rim of about 220 times their distance)
+            Assert.InRange(ResultChecks.Volume(p.Result), 1201 - 1.1 * body, 1201 + 300 * (solid - 1) * apart - 0.9 * body);
+            Assert.True(p.Report.RepairedInputs.Single().UnclearShellsFilled > 0);
+            // (a hollow space of a hundred-millionth of the body is too small to matter: real files have such specks, web pair 835)
+            Assert.Equal(size > 0.03, p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a small inside-out box that lies in a large hollow space and sticks into its wall: a widening of the hollow, or a body stored inside out? The more of it is in the wall, the more of
+        // its sides have the other sign beside them (0.1: between a quarter and half of its area)
+        [Theory]
+        [InlineData(0.1)] [InlineData(0.2)] [InlineData(0.3)]
+        public void ASmallInsideOutBox_InTheWallOfALargeHollow_IsMarked(double share)
+        {
+            DMesh3 Fine(Vector3d lo, Vector3d hi, int n)
+            {
+                DMesh3 box = new GridBox3Generator() { Box = new Box3d(new AxisAlignedBox3d(lo, hi)), EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (ResultChecks.Volume(box) > 0)
+                    box.ReverseOrientation();
+                return box;
+            }
+            DMesh3 file = Together(new[] { Cube(0, 6), Fine(new Vector3d(1, 1, 1), new Vector3d(5, 5, 5), 33),
+                Fine(new Vector3d(4.5 + 0.5 * share, 2.75, 2.75), new Vector3d(5 + 0.5 * share, 3.25, 3.25), 3), Cube(0.3, 0.7) });
+            SolidBooleanPipeline p = Run(file, Cube(8, 9));
+            Assert.True(p.Report.RepairedInputs.Single().UnclearShellsFilled > 0);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
         // a body in a hollow space, and a tiny box beside it that is inside out: a few triangles of the other sign near a wall make no hollow space of the body (web pairs 752, 777, 835 and 838)
         [Fact]
         public void ABodyBesideATinyInsideOutBox_IsNotMarked()

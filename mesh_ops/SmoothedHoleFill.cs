@@ -79,7 +79,8 @@ namespace gs
         /// Try the fill that stays inside the hole first (as with ConstrainToHoleInterior), and remesh the triangles around the hole only where that fill is not possible
         /// (<see cref="SurroundingsRemeshed"/>). Default true: remeshing them cuts off corners and edges next to the hole. On 17 holes of real models that surface moved by
         /// up to 13 percent of the hole's diameter, and the fill inside the hole was closer to the removed surface on all of them (#2749). false: the triangles around
-        /// the hole are always remeshed, limited by VolumeGuard. Not used with an offset, whose fill is meant to change the surface.
+        /// the hole are remeshed first, limited by VolumeGuard, but not for a fine fill beside far larger triangles (more than 10,000 triangles, an edge more than 8 times
+        /// TargetEdgeLength): that one is made as with true (<see cref="ConstrainedFallbackUsed"/>). Not used with an offset, whose fill is meant to change the surface.
         /// </summary>
         public bool KeepSurroundings = true;
 
@@ -107,7 +108,7 @@ namespace gs
         public bool FallBackToConstrained = true;
 
         /// <summary>
-        /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
+        /// true if the last Apply() made the constrained fill because the unconstrained one failed or is not tried (see <see cref="KeepSurroundings"/>), or because a triangle it added or moved is flat or intersects the
         /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases,
         /// but not if it makes the mesh cross itself: then the hole is put back, Apply() is false and <see cref="FillCrossedMesh"/> true)
         /// </summary>
@@ -206,7 +207,10 @@ namespace gs
         {
             FillEdgeLength = FillRise = double.NaN;
             rim = null;
+            fineBesideLarge = false;
             bool ok = apply();
+            // (the hole is as it was: now as with KeepSurroundings = true)
+            if (!ok && fineBesideLarge && !RestoreIncomplete) ok = apply();
             if (ok) {
                 FillEdgeLength = mean_inner_edge(FillTriangles);
                 if (!SurroundingsRemeshed) FillRise = rise_beyond(rim, FillTriangles);
@@ -255,10 +259,11 @@ namespace gs
             // the fill that leaves the surroundings alone first; it leaves the mesh as it found it where it is declined
             insideDeclined = insideStruck = struck = false;
             bool notTaken = false;      // the last fill made a new crossing: no fill is right
-            if (KeepSurroundings && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
+            if ((KeepSurroundings || fineBesideLarge) && !ConstrainToHoleInterior && !(OffsetDistance > 0) && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill inside = constrained_copy(useLoop);
                 if (!DeclineConstrainedForTests && inside.Apply()) {
                     take_outputs(inside);
+                    ConstrainedFallbackUsed = fineBesideLarge;
                     return true;
                 }
                 AttemptCount = inside.AttemptCount;
@@ -409,6 +414,7 @@ namespace gs
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
+            if (fineBesideLarge && !insideDeclined) return false;       // (Apply() goes on)
             // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it (with notTaken it was tried)
             if (FallBackToConstrained && !insideDeclined && !notTaken && snapshot != null && !RestoreIncomplete && useLoop.Vertices.Length > 3) {
                 SmoothedHoleFill c = constrained_copy(useLoop);
@@ -1392,6 +1398,11 @@ namespace gs
                 FillTriangles = tris.ToArray();
                 return 1;
             }
+            if (ConstrainToHoleInterior == false && !insideDeclined && fine_beside_large(tris, targetEdgeLength)) {
+                fineBesideLarge = blownUp = true;
+                FillTriangles = tris.ToArray();
+                return 1;
+            }
 
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
@@ -1833,6 +1844,25 @@ namespace gs
             if (area > SurroundingsTriangles * triangle_area(targetEdgeLength) && area > SurroundingsShare * hole)
                 return true;
             return insideStruck && area > StruckSurroundings * triangle_area(targetEdgeLength) && trial_strikes(useLoop, targetEdgeLength, first);
+        }
+
+        // KeepSurroundings = false: a fine fill, with triangles around the hole that are far larger than its own. The smoothing gives those up too, which makes the gap
+        // several times wider: the fill of a coarse ball lay twice as far from the lost surface as the one inside the hole (0.29 and 0.15 of the radius). On real models
+        // it was sound for 1 of 386 holes, after up to minutes of remeshing (#4081). So the fill inside the hole comes first here, as with KeepSurroundings = true.
+        // (Not without FallBackToConstrained, which forbids that fill, and only where all steps are made.)
+        bool fineBesideLarge;
+        internal double LargeAroundTriangles = BlownUpTriangles;    // (a field for the tests)
+        const double LargeAroundEdges = 8;
+        bool fine_beside_large(MeshFaceSelection tris, double targetEdgeLength)
+        {
+            if (isTrial || !(FallBackToConstrained && RemeshBeforeSmooth && RemeshAfterSmooth && EnableLaplacianSmooth && InitialRemeshPasses > 0 && ends_early)) return false;
+            if (!(area_of(tris) > LargeAroundTriangles * triangle_area(targetEdgeLength))) return false;
+            foreach (int tid in tris) {
+                Index3i t = Mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j)
+                    if (Mesh.GetVertex(t[j]).Distance(Mesh.GetVertex(t[(j + 1) % 3])) > LargeAroundEdges * targetEdgeLength) return true;
+            }
+            return false;
         }
 
         // The remeshing of the hole with its surroundings can fall into needles that it splits on and on, eg around a small hole in a long thin

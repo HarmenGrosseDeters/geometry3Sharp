@@ -268,50 +268,93 @@ class Net11Legs(unittest.TestCase):
 class WindowsLegs(unittest.TestCase):
     """Owner 2026-12-27: a large selection of the job windows-net10 runs in two legs that together run every test of it once."""
 
-    def test_two_legs_only_for_a_large_selection(self):
-        few = [f"C{i}Tests" for i in range(c.WINDOWS_SPLIT_CLASSES)]
-        self.assertEqual([{"name": "windows-net10", "leg": "all"}], c.windows_legs(few))
-        self.assertEqual([("windows-net10", "a"), ("windows-net10-b", "b")],
-                         [(x["name"], x["leg"]) for x in c.windows_legs(few + ["OneMoreTests"])])
+    @staticmethod
+    def classes_in(filter):
+        return re.findall(r"FullyQualifiedName~\.(\w+)\.(?=[|)])", filter)
 
-    def test_the_halves_are_complements_of_the_selection(self):
-        whole = c.platform_filter(["ATests"])
-        self.assertEqual(whole + "&(" + "|".join("FullyQualifiedName~" + x for x in c.WINDOWS_SHARD_A) + ")",
-                         c.platform_filter(["ATests"], leg="a"))
-        self.assertEqual(whole + "".join("&FullyQualifiedName!~" + x for x in c.WINDOWS_SHARD_A), c.platform_filter(["ATests"], leg="b"))
-        with self.assertRaises(ValueError):
-            c.platform_filter(leg="c")
-        classes = [t for f in c.test_files(ROOT) for t in c.test_classes_of(c._read(ROOT, f))]
-        for sub in c.WINDOWS_SHARD_A:
-            self.assertTrue(any(sub in cls for cls in classes), sub)
+    def check_every_class_once(self, classes, legs, make):
+        parts = [make(x) for x in legs]
+        ran = [name for f in parts for name in self.classes_in(f)]
+        self.assertEqual(sorted(classes), sorted(ran))
+        for f in parts:
+            self.assertLessEqual(len(f), c.MAX_WINDOWS_FILTER_CHARS)
 
-    def test_the_longest_filter_stays_within_a_windows_command_line(self):
+    def test_one_leg_for_a_short_selection(self):
+        self.assertEqual([{"name": "windows-net10", "leg": "all"}], c.windows_legs(["ATests"]))
+        self.assertEqual(["netstandard"], [x["name"] for x in c.net48_legs(["ATests"])])
+
+    def test_the_legs_split_by_expected_time(self):
+        times = c.class_seconds()
+        slow = sorted((n for n in times if not any(n.startswith(p) for p in c.PLATFORM_PREFIXES + c.NET48_PLATFORM_PREFIXES)),
+                      key=lambda n: -times[n])[:60]
+        self.assertGreater(sum(times[n] for n in slow), c.LEG_SECONDS)     # few classes, much time: more than one leg
+        legs = c.windows_legs(slow)
+        self.assertGreater(len(legs), 1)
+        self.assertEqual("windows-net10", legs[0]["name"])
+        self.assertEqual("windows-net10-b", legs[1]["name"])
+        self.check_every_class_once(slow, legs, lambda x: c.platform_filter(slow, leg=x["leg"]))
+        for terms in c.platform_legs(slow)[1:]:
+            self.assertLessEqual(sum(times[n] for n in self.classes_in("(" + "|".join(terms) + ")")), c.LEG_SECONDS)
+        two = c.net48_legs(slow)
+        self.assertEqual(("netstandard", True), (two[0]["name"], two[0]["first"]))
+        self.assertEqual(("netstandard-2", False), (two[1]["name"], two[1]["first"]))
+        self.check_every_class_once(slow, two, lambda x: c.net48_filter("pr", slow, half=x["half"]))
+
+    def test_a_selection_too_long_for_one_command_line_runs_in_more_legs_and_loses_no_class(self):
         many = [f"Class{i:04d}Tests" for i in range(800)]
-        for leg in ("a", "b"):
-            self.assertLess(len(c.platform_filter(many, leg=leg)), 32000)
+        for legs, make in ((c.windows_legs(many), lambda x: c.platform_filter(many, leg=x["leg"])),
+                           (c.net48_legs(many), lambda x: c.net48_filter("pr", many, half=x["half"]))):
+            self.assertGreater(len(legs), 1)
+            self.check_every_class_once(many, legs, make)
 
-    def test_the_net48_halves(self):
-        few = [f"C{i}Tests" for i in range(c.WINDOWS_SPLIT_CLASSES)]
-        self.assertEqual(["netstandard"], [x["name"] for x in c.net48_legs(few)])
-        two = c.net48_legs(few + ["OneMoreTests"])
-        self.assertEqual([("netstandard", "a", True), ("netstandard-2", "b", False)], [(x["name"], x["half"], x["first"]) for x in two])
-        whole = c.net48_filter("pr", ["ATests"])
-        a, b = (c.net48_filter("pr", ["ATests"], half=h)[len(whole):] for h in "ab")
-        self.assertEqual("&(FullyQualifiedName!~RobustRepair|FullyQualifiedName~KeepExact)", a)
-        self.assertEqual("&FullyQualifiedName~RobustRepair&FullyQualifiedName!~KeepExact", b)
-        for name, legs in (("g.MeshRobustRepairKeepExactTests.M", [True, False]), ("g.MeshRobustRepairTests.M", [False, True]),
-                           ("g.KeepExactOtherTests.M", [True, False]), ("g.OtherTests.M", [True, False])):
-            self.assertEqual(legs, ["RobustRepair" not in name or "KeepExact" in name,
-                                    "RobustRepair" in name and "KeepExact" not in name], name)
+    def test_a_leg_that_does_not_match_the_selection_fails(self):
+        many = [f"Class{i:04d}Tests" for i in range(800)]
+        n = len(c.windows_legs(many))
+        for leg in ("all", "a", f"1/{n + 1}", f"{n + 1}/{n}"):
+            with self.assertRaises(ValueError):
+                c.platform_filter(many, leg=leg)
         with self.assertRaises(ValueError):
-            c.net48_filter("pr", half="c")
-        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn("python3 tools/ci_scope.py --net48-legs < changed.txt", text)
-        self.assertIn('--net48 pr --half "${{ matrix.half }}"', text)
-        self.assertIn("if: matrix.shard == 'pr' && matrix.first && github.event_name == 'pull_request'", text)
-        one = json.dumps(c.net48_legs([]), separators=(",", ":"))
-        self.assertIn("echo 'net48_legs=%s'" % one, text)
+            c.net48_filter("pr", many, half="all")
+
+    def test_classes_without_a_measured_time_stay_in_few_legs(self):
+        zero = [n for n, v in c.class_seconds().items() if v == 0]
+        self.assertGreater(len(zero), 100)
+        many = zero + [f"Class{i:04d}Tests" for i in range(400)]
+        self.assertLessEqual(len(c.windows_legs(many)), 5)      # by filter length; without the least time it is tens
+        self.assertLessEqual(len(c.windows_legs(list(c.class_seconds()))), 12)
+        self.assertLessEqual(len(c.net48_legs(list(c.class_seconds()))), 12)
+
+    def test_the_command_line_runs_every_selected_term_in_some_leg(self):
+        """the workflow's own calls, for a selection of several legs with classes without a namespace: the legs together hold the fixed
+        set and every term of the quick selection"""
+        changed = "\n".join(c.test_files(ROOT))
+        selection = c.quick_tests(changed.split("\n"))
+        self.assertTrue(selection["global"])
+        script = os.path.join(ROOT, "tools", "ci_scope.py")
+
+        def run(*args):
+            out = subprocess.run([sys.executable, script, *args], input=changed, capture_output=True, text=True, check=True)
+            return out.stdout.splitlines()[0]
+
+        terms = lambda f: set(f[f.index("(") + 1:f.index(")&")].split("|"))
+        quick = terms(c.quick_filter(selection["classes"], selection["global"]))
+        for legs_key, make, key, prefixes in (
+                ("windows_legs", ("--platform",), "leg", c.PLATFORM_PREFIXES),
+                ("net48_legs", ("--net48", "pr"), "half", c.NET48_PLATFORM_PREFIXES)):
+            legs = json.loads(run("--" + legs_key.replace("_", "-"))[len(legs_key) + 1:])
+            self.assertGreater(len(legs), 1)
+            ran = set()
+            for leg in legs:
+                ran |= terms(run(*make, "--" + key, leg[key]))
+            self.assertEqual(set(), (quick | {f"FullyQualifiedName~.{p}" for p in prefixes}) - ran, legs_key)
+
+    def test_a_class_of_the_fixed_set_without_a_namespace_keeps_its_term_in_a_split_selection(self):
+        many = ["QuadGlobalTests"] + [f"Class{i:04d}Tests" for i in range(800)]
+        self.assertIn("FullyQualifiedName~QuadGlobalTests.", c.platform_filter(many, ["QuadGlobalTests"], leg=c.windows_legs(many, ["QuadGlobalTests"])[0]["leg"]))
+
+    def test_a_selection_that_fits_no_number_of_legs_fails(self):
+        with self.assertRaises(ValueError):
+            c.windows_legs(["A" * c.MAX_WINDOWS_FILTER_CHARS + "Tests"])
 
     def test_cli(self):
         import subprocess
@@ -319,7 +362,7 @@ class WindowsLegs(unittest.TestCase):
         run = lambda *a: subprocess.run([sys.executable, tool, *a], input="", capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(['net48_legs=' + json.dumps(c.net48_legs([]), separators=(",", ":"))], run("--net48-legs"))
         self.assertEqual(['windows_legs=[{"name":"windows-net10","leg":"all"}]'], run("--windows-legs"))
-        self.assertEqual("filter=" + c.platform_filter(c.quick_tests([""])["classes"], leg="b"), run("--platform", "--leg", "b")[0])
+        self.assertEqual("filter=" + c.platform_filter(c.quick_tests([""])["classes"]), run("--platform", "--leg", "all")[0])
 
 
 class Net48Legs(unittest.TestCase):
@@ -403,16 +446,6 @@ class Net48Legs(unittest.TestCase):
         q = c.quick_tests(["mesh_ops/MeshRoundingRepair.cs"])
         quick_terms = c.quick_filter(q["classes"], q["global"])[1:].split(")&")[0]
         self.assertIn(quick_terms, c.net48_filter("pr", q["classes"], q["global"]))
-
-    def test_windows_filters_fall_back_to_the_smoke_set_when_too_long(self):
-        many = [f"Class{i:04d}Tests" for i in range(800)]
-        for f in (c.net48_filter("pr", many), c.platform_filter(many)):
-            self.assertLessEqual(len(f), c.MAX_WINDOWS_FILTER_CHARS)
-            self.assertNotIn("Class0000Tests", f)
-            for s in c.SMOKE:
-                self.assertIn(f".{s}.", f)
-        self.assertIn("ATests", c.net48_filter("pr", ["ATests"]))
-        self.assertIn("ATests", c.platform_filter(["ATests"]))
 
     def test_the_net48_job_stops_on_an_empty_filter(self):
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
@@ -1016,13 +1049,6 @@ class Quick(unittest.TestCase):
         r = c.quick_tests(["mesh_ops/PointCloudNormals.cs"])
         self.assertIn("PointCloudSurfaceNodeCacheTests", r["classes"])
         self.assertIn("PointCloudSurfaceTests", r["classes"])
-
-    def test_indirect_classes_never_push_the_windows_filters_to_the_smoke_set(self):
-        many = [f"Class{i:04d}Tests" for i in range(800)]
-        for f in (c.net48_filter("pr", ["ATests"] + many, (), many), c.platform_filter(["ATests"] + many, (), many)):
-            self.assertLessEqual(len(f), c.MAX_WINDOWS_FILTER_CHARS)
-            self.assertIn(".ATests.", f)
-            self.assertNotIn("Class0000Tests", f)
 
     def test_a_partial_library_file_counts_for_its_class(self):
         self.write("mesh_ops/WidgetIncremental.cs", "namespace g3 { public partial class Widget { } }\n")
