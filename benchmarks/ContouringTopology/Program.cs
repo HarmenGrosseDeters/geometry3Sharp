@@ -48,7 +48,7 @@ class Program
                 try {
                     if (input.StartsWith("probe:")) {
                         string src = input.Substring(6);
-                        DMesh3 m = src.StartsWith("mesh:") ? Procedural.Make(src.Substring(5)) : StandardMeshReader.ReadMesh(src);
+                        DMesh3 m = src.StartsWith("mesh:") ? Procedural.Make(src.Substring(5)) : StandardMeshReader.ReadMergedMesh(src);
                         r["in_tris"] = m.TriangleCount;
                         InputTruth(m, r);
                         var psw = Stopwatch.StartNew();
@@ -81,7 +81,7 @@ class Program
 
     static void RunWinding(string input, int res, Dictionary<string, object> r)
     {
-        DMesh3 mesh = input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMesh(input);
+        DMesh3 mesh = input.StartsWith("mesh:") ? Procedural.Make(input.Substring(5)) : StandardMeshReader.ReadMergedMesh(input);
         if (mesh == null || mesh.TriangleCount == 0) { r["status"] = "load_failed"; return; }
         r["in_tris"] = mesh.TriangleCount;
         InputTruth(mesh, r);
