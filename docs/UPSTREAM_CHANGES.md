@@ -919,6 +919,7 @@ All were added after 1.0.324. Defaults are unchanged.
   - With `RefuseFilledHollows = false` too, an exact result that fills a hollow space which the other one keeps is not taken.
 - `MeshRobustRepair` (fork-only; #3248): opt-in `ExactResolveMaxPieces` (default 0) lets the exact resolve run above `ExactResolveMaxPairs` if its arrangement has at most that many pieces. No output changes while it is off.
   - New public: `ExactResolveMaxPieces`; g3cli `repair --exact-resolve-max-pieces`.
+- `MeshRobustRepair` (fork-only; #4576): a hollow space whose wall lies half or more in another solid stays open. Before, it could be filled without a mark where it is small against the whole mesh.
 - `MeshRobustRepair` (fork-only; owner 2026-12-22, #3248): hollow spaces of the input that the repair had filled are put back, and a result that still fills one is refused.
   - New public: `RefuseFilledHollows` (default `true`; `false` only reports), `HollowFilled` (the `ResultReason`), `HollowSpacesPutBack`, `HollowSpacesFilled`, `ThinHollowSpacesFilled` (gaps up to 1/100,000 of the body around them, which do not refuse), `UnclearShellsFilled`. No API break. `g3cli repair` has `--refuse-filled-hollows` and the code `hollow_filled`.
   - A shell is unclear, not hollow, where the file as given has winding number 1.5 or more and the oriented copy 0; a gap at rounding level in a file whose triangles have their own corners is counted, no longer refused as a lost part.

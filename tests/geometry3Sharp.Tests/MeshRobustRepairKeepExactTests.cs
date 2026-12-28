@@ -376,16 +376,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_TheExactResultStays()
         {
-            var r = new MeshRobustRepair(BoxesWithSmallHollows(1020)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1060)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.ExactKeptOnLoss && r.HollowSpacesFilled > 0);
         }
         // ... but by default none that fills one, also where the grid's result fills as many
         // the walls of the hollow spaces are put back into each result once: the same repair as with all of it computed anew
         [Theory]
-        [InlineData(1005)]
-        [InlineData(1020)]
-        [InlineData(1030)]
+        [InlineData(1041)]
+        [InlineData(1060)]
+        [InlineData(1080)]
         public void BoxesWithSmallHollows_AsWithoutKeptResults(int seed)
         {
             string before = null;
@@ -406,18 +406,29 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_RefusedByDefault()
         {
-            var r = new MeshRobustRepair(BoxesWithSmallHollows(1005)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1060)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);
         }
-        // ... and none in exchange for another one: here the exact result fills a hollow space that is six times as large as the one the grid's result fills
+        // ... and these, whose hollow spaces lie partly in another body, keep all of them open (#4576): the exact result is taken
+        [Theory]
+        [InlineData(1005)]
+        [InlineData(1020)]
+        public void BoxesWithSmallHollows_PartlyInAnotherBody_StayOpen(int seed)
+        {
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(seed)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.Equal(0, r.HollowSpacesFilled);
+        }
+        // ... and none in exchange for another one: both results fill as many, but not the same ones
         [Fact]
         public void BoxesWithSmallHollows_OneFilledInExchangeForAnother_IsRefused()
         {
-            DMesh3 m = BoxesWithSmallHollows(1030);
-            MeshEditor.Append(m, BoxesWithSmallHollows(1190, new Vector3d(3.2, 0, 0)));
-            MeshEditor.Append(m, BoxesWithSmallHollows(1066, new Vector3d(-3.2, 0, 0)));
+            DMesh3 m = BoxesWithSmallHollows(1114);
+            MeshEditor.Append(m, BoxesWithSmallHollows(1238, new Vector3d(3.2, 0, 0)));
+            MeshEditor.Append(m, BoxesWithSmallHollows(1053, new Vector3d(-3.2, 0, 0)));
             var r = new MeshRobustRepair(m) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);

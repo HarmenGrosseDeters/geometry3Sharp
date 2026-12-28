@@ -17,7 +17,8 @@ namespace gs
         /// > 0.5), sampled just off both sides of its triangles: reversed if the reference has its solid on
         /// the outer side and none on the inner (OrientedCopy guesses a cavity or an inverted part from the
         /// nesting alone, eg makes a part nested in another one a cavity), and turned outwards if the
-        /// reference is solid on both sides (an inner shell of a solid, not a cavity). Where neither side is solid 1 % of the
+        /// reference is solid on both sides (an inner shell of a solid, not a cavity). The wall of a hollow space that lies partly in
+        /// another solid is turned by the rest of it. Where neither side is solid 1 % of the
         /// triangle size away, the sides nearer to the surface count (a wall thinner than that, down to 0.01 %), if the surface is that of the reference there.
         /// </summary>
         public static DMesh3 OrientedByReference(DMesh3 mesh, DMesh3 reference)
@@ -105,6 +106,8 @@ namespace gs
                 }
                 if (outer > inner && outer > 0.5 * total)
                     flip[ci] = true;
+                else if (both + outer > 0 && is_buried_hollow_wall(m, tris, tree, 5 * perComp))
+                    flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
                     flip[ci] = MeshMeasurements.VolumeArea(m, tris, m.GetVertex).x < 0;
             });
@@ -121,6 +124,57 @@ namespace gs
                 flipped++;
             }
             return m;
+        }
+
+        // Whether the closed part tris of m, turned outward, is the wall of a hollow space of the oriented reference that lies
+        // partly in other solids: there both sides are solid and say nothing, so only the rest of the wall is asked, right at
+        // its surface (a step past a thin wall would meet the other solid) and at points spread by area (the centres of a
+        // few large triangles can all be buried).
+        static bool is_buried_hollow_wall(DMesh3 m, int[] tris, DMeshAABBTree3 tree, int samples)
+        {
+            // cheap first: a wall of a hollow space runs against the same surface of the reference
+            int against = 0, asked = 0;
+            for (int k = 0; k < Math.Min(9, tris.Length); ++k) {
+                m.GetTriInfo(tris[(int)((long)k * tris.Length / Math.Min(9, tris.Length))], out Vector3d n, out double area, out Vector3d c);
+                int near = area > 0 ? tree.FindNearestTriangle(c, out _) : DMesh3.InvalidID;
+                if (near == DMesh3.InvalidID)
+                    continue;
+                asked++;
+                if (n.Dot(tree.Mesh.GetTriNormal(near)) < 0)
+                    against++;
+            }
+            if (against == 0 || 2 * against < asked)
+                return false;
+
+            double total = 0;
+            foreach (int tid in tris)
+                total += m.GetTriArea(tid);
+            if (!(total > 0))
+                return false;
+            double step = total / samples, next = 0.5 * step, passed = 0;
+            int hollow = 0, other = 0, i = 0;
+            foreach (int tid in tris) {
+                m.GetTriInfo(tid, out Vector3d n, out double area, out _);
+                passed += area;
+                for (; next < passed && i < samples; next += step, ++i) {
+                    // low-discrepancy points of the triangle, a function of the index only
+                    double u = (0.5 + i * 0.7548776662466927) % 1.0, v = (0.5 + i * 0.5698402909980532) % 1.0;
+                    if (u + v > 1) {
+                        u = 1 - u;
+                        v = 1 - v;
+                    }
+                    Vector3d p = m.GetTriBaryPoint(tid, 1 - u - v, u, v);
+                    double far = 1e-4 * Math.Sqrt(area);
+                    bool sIn = tree.FastWindingFor(p - far * n, 0.5) > 0.5, sOut = tree.FastWindingFor(p + far * n, 0.5) > 0.5;
+                    if (sIn && sOut)
+                        continue;
+                    if (sOut)
+                        hollow++;
+                    else
+                        other++;
+                }
+            }
+            return hollow >= 3 && hollow > 4 * other;
         }
 
         /// <summary>

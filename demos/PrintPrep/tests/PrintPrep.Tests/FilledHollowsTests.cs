@@ -75,10 +75,12 @@ public class FilledHollowsTests
 
     [Theory]
     [InlineData(0.0005, 0.01, 1.5, true, false)]   // inside, a gap at rounding level: closed and told
-    [InlineData(0.6, 0.002, 0.7, false, true)]     // a dent in the top: a print shows it, so it is not filled in silence
+    [InlineData(0.6, 0.002, 0.7, false, true)]     // a dent in the top, a triangle of its wall is missing: a print shows it, so it is not filled in silence
     public void APocketThatOpensToTheOutsideIsRefused_AlsoAfterThickening(double half, double flat, double depth, bool stays, bool open)
     {
-        DMesh3 file = Pocket(half, flat, depth), before = new(file);
+        DMesh3 file = Pocket(half, flat, depth);
+        if (open) file.RemoveTriangle(file.TriangleIndices().Last(), true, false);
+        DMesh3 before = new(file);
         RepairResult r = RepairPipeline.RepairForPrint(file);
         Assert.Equal((stays, 1, open), (r.Applied, r.HollowSpacesFilled, Assert.Single(r.Filled).MayBeOpen));
         Assert.Equal(stays ? "" : MeshRobustRepair.HollowFilled, r.ResultReason);
@@ -86,6 +88,59 @@ public class FilledHollowsTests
         Assert.Equal(stays, ThinWallCorrection.Cleaned(file, () => false, filled) != null);
         Assert.Equal(stays ? r.Filled : [], filled);
         Assert.True(before.IsSameMesh(file, true));   // the repair works on a copy
+    }
+
+    // The same dent with its whole wall. The repair filled it too, and the file was refused; now it reads the wall as that of a hollow space (#4576) and keeps thin parts as the file has them (#4419), so nothing is filled and nothing is left to refuse
+    [Theory]
+    [InlineData(0.6, 0.002, 0.7)]
+    [InlineData(1.2, 0.002, 0.5)]
+    [InlineData(0.2, 0.005, 0.9)]
+    public void ADentThatTheRepairKeepsIsNotRefused(double half, double flat, double depth)
+    {
+        DMesh3 file = Pocket(half, flat, depth);
+        RepairResult r = RepairPipeline.RepairForPrint(file);
+        Assert.Equal((true, "", 0, 0), (r.Applied, r.ResultReason, r.HollowSpacesFilled, r.Filled.Count));
+        AssertKept(r.Mesh!);
+        List<FilledHollows.Space> filled = [];
+        AssertKept(ThinWallCorrection.Cleaned(file, () => false, filled)!);
+        Assert.Empty(filled);
+
+        // the dent is empty: halfway between points of its two large faces (the last 12 triangles are its box), as far as they lie in the block
+        void AssertKept(DMesh3 part)
+        {
+            DMesh3 wall = Smallest(file);
+            var rnd = new Random(1);
+            var dent = new DMeshAABBTree3(wall, true);
+            var other = new DMesh3(file);
+            foreach (int t in other.TriangleIndices().TakeLast(12).ToArray()) other.RemoveTriangle(t, true, false);
+            var solid = new DMeshAABBTree3(other, true);
+            var result = new DMeshAABBTree3(part, true);
+            int inside = 0, empty = 0;
+            for (int i = 0; i < 2000; i++)
+            {
+                Vector3d p = 0.5 * (OnWall() + OnWall());
+                if (Math.Abs(dent.WindingNumber(p)) < 0.99 || solid.WindingNumber(p) < 0.5) continue;
+                inside++;
+                if (result.WindingNumber(p) < 0.5) empty++;
+            }
+            Assert.True(inside > 1000 && empty > 0.99 * inside, empty + " of " + inside);
+
+            Vector3d OnWall()
+            {
+                int t = rnd.Next(wall.MaxTriangleID);
+                double u = rnd.NextDouble(), v = rnd.NextDouble();
+                if (u + v > 1) (u, v) = (1 - u, 1 - v);
+                return (1 - u - v) * wall.GetTriVertex(t, 0) + u * wall.GetTriVertex(t, 1) + v * wall.GetTriVertex(t, 2);
+            }
+        }
+    }
+
+    // the pocket alone, without its block and bar
+    private static DMesh3 Smallest(DMesh3 with)
+    {
+        var pieces = new MeshConnectedComponents(with);
+        pieces.FindConnectedT();
+        return new DSubmesh3(with, pieces.Components.OrderBy(c => c.Indices.Max(t => with.GetTriBounds(t).DiagonalLength)).First().Indices).SubMesh;
     }
 
     // most of it is outside the top: the library counts it, its place is not found, so nobody could be told
