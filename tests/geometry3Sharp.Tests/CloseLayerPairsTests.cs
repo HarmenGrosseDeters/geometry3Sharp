@@ -185,6 +185,43 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // The box of a triangle with a NaN goes into the boxes of all nodes above it. The crossings of the other triangles are still found, and a check that throws on such a triangle
+        // without this join throws with it
+        [Theory]
+        [InlineData(1000, true)]
+        [InlineData(0, false)]
+        public void OneTriangleWithANaN_HidesNoOther(double far, bool crossings)
+        {
+            DMesh3 m = crossings ? Balls(24, 10, 1e-3, 5, 17) : Balls(24, 10, 1e-3);
+            CloseLayerPairs.DisableOnThisThread = true;
+            List<Index2i> before = MeshRepairMetrics.SelfIntersectionPairs(m);
+            Assert.Equal(crossings, before.Count > 1000);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(double.NaN, far, far)), m.AppendVertex(new Vector3d(1, far + 1, far)), m.AppendVertex(new Vector3d(1, far, far + 1)));
+            foreach (bool disable in new[] { true, false }) {
+                CloseLayerPairs.DisableOnThisThread = disable;
+                long used = CloseLayerPairs.Activations;
+                if (crossings)
+                    Assert.Equal(before, MeshRepairMetrics.SelfIntersectionPairs(m));
+                else
+                    Assert.ThrowsAny<Exception>(() => MeshRepairMetrics.HasSelfIntersections(m));
+                Assert.Equal(disable ? 0 : 1, CloseLayerPairs.Activations - used);
+            }
+        }
+
+        // (found in the review: with a margin eight times smaller this pair is lost)
+        [Fact]
+        public void TwoTrianglesThatTouchFarFromTheOrigin_AreNotLeftOut()
+        {
+            var S = new Triangle3d(new Vector3d(610930907363.263, -398510081410.48047, -373044790419.555), new Vector3d(610930907368.263, -398510081405.48047, -373044790412.055),
+                new Vector3d(610930907355.763, -398510081415.48047, -373044790424.555));
+            var T = new Triangle3d(new Vector3d(610930907367.2864, -398510081406.45703, -373044790413.51984), new Vector3d(610930907367.2864, -398510081401.45703, -373044790418.51984),
+                new Vector3d(610930907364.7864, -398510081406.45703, -373044790418.51984));
+            Assert.True(ExactTriangleIntersection.Intersects(ref S, ref T));
+            CloseLayerPairs.ForceOnThisThread = true;
+            Assert.Single(Pairs(new[] { S, T }));
+            Assert.Single(Pairs(new[] { T, S }));
+        }
+
         // (counted, not timed: on master 40 layers need four times the pairs per triangle of 10)
         [Theory]
         [InlineData(false)]

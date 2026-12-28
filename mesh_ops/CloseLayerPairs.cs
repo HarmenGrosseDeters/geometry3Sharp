@@ -186,10 +186,11 @@ namespace g3
             return lo > axes[o + 4] || axes[o + 3] > hi;
         }
 
+        // (as TriangleBoxTree.overlaps: a NaN is not apart. The box of a node has a NaN if one of its triangles has, and the others must not be left out for that)
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static bool overlap(double[] a, int i, int j)
         {
-            return a[i] <= a[j + 3] && a[j] <= a[i + 3] && a[i + 1] <= a[j + 4] && a[j + 1] <= a[i + 4] && a[i + 2] <= a[j + 5] && a[j + 2] <= a[i + 5];
+            return !(a[i] > a[j + 3] || a[j] > a[i + 3] || a[i + 1] > a[j + 4] || a[j + 1] > a[i + 4] || a[i + 2] > a[j + 5] || a[j + 2] > a[i + 5]);
         }
 
         /// <summary>
