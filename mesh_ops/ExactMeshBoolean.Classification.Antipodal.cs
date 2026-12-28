@@ -65,7 +65,8 @@ namespace g3
             internal const int LeafSegments = 4;
             /// <summary> a node is taken whole only if the remainder of its dipole is below this angle (12.6 is a winding number of 1): the error of the value is otherwise larger than its distance
             /// from the threshold, and the full sum has to run (#4548) </summary>
-            internal const double MaxRemainder = 1e-3;
+            internal static double MaxRemainder = 1e-3;
+            internal static bool OldTrees;   // (run branch of #4548: one tree per loop, no limit on the remainder)
             // per chain position, the segment's first index k in the segment array (its ends k and k + 1)
             public int[] Seg;
             public int[] Roots, Lo, Hi, Left, Right;
@@ -137,7 +138,7 @@ namespace g3
                 var result = new List<int>();
                 for (int c = 0; c < roots.Length; ++c)
                     (g[Seg[chains[c]]] == g[Seg[chains[c + 1] - 1] + 1] ? loops : result).Add(roots[c]);
-                if (loops.Count < 2)
+                if (loops.Count < 2 || OldTrees)
                     return roots;
                 result.Add(group(g, loops.ToArray()));
                 return result.ToArray();

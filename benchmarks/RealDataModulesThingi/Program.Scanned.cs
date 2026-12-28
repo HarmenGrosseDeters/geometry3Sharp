@@ -17,8 +17,56 @@ static partial class Program
 {
     const int SelfIntersectionCheckCap = 250000;   // (triangles: the input's self-intersection flag costs seconds up to here)
 
+    static ulong HashOf(DMesh3 m)
+    {
+        if (m == null) return 0;
+        ulong h = 1469598103934665603;
+        void A(ulong x) { h = (h ^ x) * 1099511628211; h ^= h >> 29; }
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); A((ulong)BitConverter.DoubleToInt64Bits(p.x)); A((ulong)BitConverter.DoubleToInt64Bits(p.y)); A((ulong)BitConverter.DoubleToInt64Bits(p.z)); }
+        foreach (int t in m.TriangleIndices()) { Index3i q = m.GetTriangle(t); A((ulong)q.a); A((ulong)q.b); A((ulong)q.c); }
+        return h;
+    }
+
+    // run branch of #4548 (never merged): the union of the file as given with a turned copy, with the boundary trees of before ("old") and with groups of loops ("new"),
+    // and once with every traced piece checked against the full sum. Same bits, no mismatch, the times.
+    static ulong OpenUnion(DMesh3 a, DMesh3 b, bool old, bool verify, string tag)
+    {
+        ExactMeshBoolean.AntipodalTree.OldTrees = old;
+        ExactMeshBoolean.AntipodalTree.MaxRemainder = old ? double.PositiveInfinity : 1e-3;
+        var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, AntipodalTheta = old ? 0.25 : 0.35, VerifyTracedOpenWinding = verify };
+        var sw = Stopwatch.StartNew();
+        op.Compute();
+        if (tag == null) return 0;
+        double ms = sw.Elapsed.TotalMilliseconds, cl = op.PhaseMilliseconds.TryGetValue("classification", out long c) ? c : 0;
+        if (verify) { row["mismatches"] = op.TracedMismatches; if (op.TracedMismatches != 0) Defect("traced_mismatch", op.TracedMismatches); }
+        else {
+            row["ms_" + tag] = ms; row["class_" + tag] = cl; row["status_" + tag] = op.Status.ToString();
+            foreach (string k in new[] { "antipodal_hierarchical", "antipodal_hierarchical_fallbacks" }) row[k.Replace("antipodal_hierarchical", "tree") + "_" + tag] = op.Counts.TryGetValue(k, out var n) ? n : 0;
+        }
+        return HashOf(op.Result) ^ (ulong)op.Status;
+    }
+
+    static void OpenCompare(DMesh3 mesh, double diag)
+    {
+        row["boundary_edges_in"] = mesh.BoundaryEdgeIndices().Count();
+        DMesh3 rot = new DMesh3(mesh);
+        MeshTransforms.Rotate(rot, mesh.CachedBounds.Center, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37));
+        MeshTransforms.Translate(rot, new Vector3d(0.1, 0.05, 0.02) * diag);
+        // (compile both ways first, on 1,600 loose triangles)
+        var small = new DMesh3();
+        for (int i = 0; i < 1600; ++i) { var o = new Vector3d(i % 40, i / 40, 0.3 * (i % 3)); small.AppendTriangle(small.AppendVertex(o), small.AppendVertex(o + new Vector3d(0.8, 0.1, 0)), small.AppendVertex(o + new Vector3d(0.2, 0.7, 0.2))); }
+        DMesh3 small2 = new DMesh3(small); MeshTransforms.Rotate(small2, new Vector3d(20, 20, 0), new Quaterniond(new Vector3d(1, 2, 3).Normalized, 7));
+        for (int k = 0; k < 3; ++k) { OpenUnion(small, small2, true, false, null); OpenUnion(small, small2, false, false, null); }
+        ulong a = OpenUnion(mesh, rot, true, false, "old1"), b = OpenUnion(mesh, rot, false, false, "new1");
+        row["hash_old"] = a.ToString("x"); row["hash_new"] = b.ToString("x");
+        if (a != b) Defect("result_differs", 1);
+        if ((double)row["ms_old1"] < 40000) { if (OpenUnion(mesh, rot, false, false, "new2") != b) Defect("not_repeatable", 1); OpenUnion(mesh, rot, true, false, "old2"); }
+        if (OpenUnion(mesh, rot, false, true, "verify") != b) Defect("verify_differs", 1);
+    }
+
     static void RepairModule(DMesh3 mesh, double diag, ulong seed)
     {
+        if ((string)row["id"] != "canary-boxes") { OpenCompare(mesh, diag); return; }
         bool siChecked = mesh.TriangleCount <= SelfIntersectionCheckCap;
         row["si_checked"] = siChecked;      // (false: defects_in has no self-intersection flag; the GSO run of #2729 had 12 inputs of 65k to 101k triangles that the hole fill module found self-intersecting)
         row["defects_in"] = MeshRobustRepair.DescribeDefects(MeshRobustRepair.FindDefects(mesh, siChecked));
