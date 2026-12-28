@@ -1,6 +1,6 @@
 # Rules for benchmarks and real-data runs
 
-One page. Each rule comes from a mistake we made; where a workflow can check it, the check is in `tools/dispatch_guard.py` (first step of the `plan` job of 13 measurement workflows, a `guard` job in 26 more) or in the summary script, and the text is only the reason. Measured basis: [perf/WORKFLOW_INVENTORY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/WORKFLOW_INVENTORY_2026-12.md).
+One page. Each rule comes from a mistake we made; where a workflow can check it, the check is in `tools/dispatch_guard.py` (first step of the `plan` job of 13 measurement workflows, a `guard` job in 27 more) or in the summary script, and the text is only the reason. Measured basis: [perf/WORKFLOW_INVENTORY_2026-12.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/perf/WORKFLOW_INVENTORY_2026-12.md).
 
 | # | Rule | Mistake behind it | Enforced by |
 |---|---|---|---|
@@ -22,6 +22,17 @@ The queue check lets a dispatch through when the GitHub API call fails; the job 
 Dispatch order: pilot (5 models, canary) with `question`; read the result; only then `full_reason` and the full set, once, with the shard count from the estimate. Runs go from master (`ref` set explicitly). A dispatch from a branch uses that branch's workflow file, so a branch that has not merged master runs without the guard.
 
 A new real-data check needs no workflow of its own if it fits `real-data-run.yml`: one benchmark project or test class from a chosen commit, on a seeded sample of elevation windows and Thingi10K meshes, with a canary. What the code has to print is in the header of the workflow.
+
+## Limits written before a run
+
+A limit registered before a run ("at least 2 % of files", "at least 20 % faster") is the **prediction**. It is not changed afterwards, and a miss is always reported first.
+
+- **Never traded.** A silent wrong result is not traded against any gain.
+- **Always the owner's decision.** A lost right result goes to the owner with the numbers, for example 12 results clearly better and 1 worse.
+- **Everything else is weighed as gain against cost:** how large the gain is and on how many real inputs, what gets worse (time, memory, quality, more refusals, more code and options) and by how much.
+- **A narrow miss with a clear gain goes to a decision, not to the end of the work.** The report gives the gain, the cost, the sample size and the smallest next run that would settle it. Then the work goes on or stops for a stated reason.
+- A large gain can be worth a cost above a limit (20 % more time for 60 % better results), and a gain too small to matter can be rejected although it meets one.
+- A sample that cannot tell the value from the limit (one model more or less flips it) settles nothing: say so.
 
 ## How fast should it be? (time against expected time)
 

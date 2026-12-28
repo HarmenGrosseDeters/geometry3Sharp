@@ -286,6 +286,10 @@ namespace geometry3Sharp.Tests
             calls -= MeshRobustRepairDividedSpaceTests.Questions(input, all);
             calls -= MeshRobustRepairLostPiecesTests.Questions(input, all);
             calls -= MeshRobustRepairLostSolidTests.Questions(input, all);
+            if (all.ThinPartsChanged >= 0) {
+                --calls;    // (whether to look for them)
+                MeshRobustRepair.thin_parts_not_kept(input, all.Mesh, () => { --calls; return false; }, out _, out _);
+            }
             for (int k = 1; k < 8; ++k) {
                 int left = calls * k / 8;
                 var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, CancelF = () => System.Threading.Interlocked.Decrement(ref left) < 0 };

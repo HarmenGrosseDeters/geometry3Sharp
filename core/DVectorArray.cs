@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -38,6 +38,14 @@ namespace g3
 
         public void Resize(int count) {
             vector.resize(3 * count);
+        }
+
+        internal void Reserve(int count) {
+            if (count <= 0)
+                return;
+            long need = (long)count * 3;
+            int cap = DVector<T>.ValidateExactCapacity(need, DVector<T>.ElementSizeBytes, DVector<T>.HasHardTwoGbLimit);
+            vector.Reserve(cap);
         }
 
         public void Set(int i, T a, T b, T c) {

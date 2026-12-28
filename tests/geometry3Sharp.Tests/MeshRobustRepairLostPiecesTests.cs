@@ -520,6 +520,46 @@ namespace geometry3Sharp.Tests
             SameWithoutShortcuts(Join(TwoBoxes(0.05), Turned(Bar(0.3), new System.Random(1))), Filled(), askFilled);
         }
 
+        // a wall that goes through the opening of a bowl and touches none of it: far from the result all along, and yet its lower end is inside
+        [Fact]
+        public void AnOpenResult_HasNoSides()
+        {
+            DMesh3 bowl = Cube();
+            foreach (int t in System.Linq.Enumerable.ToArray(bowl.TriangleIndices()))
+                if (bowl.GetTriNormal(t).z > 0.5)
+                    bowl.RemoveTriangle(t);
+            DMesh3 given = Join(bowl, Box(0.3, 0.3, 0.2, 0.7, 0.4, 1.8));
+            SameWithoutShortcuts(given, bowl);
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, bowl, () => false, out var gone, out _));
+            Assert.InRange(gone.Length * Diagonal(given), 0.7, 1.4);
+        }
+
+        // a large sheet above the cube, between many hidden ones in the order of the triangles: the first look at each cell sees only hidden ones
+        [Fact]
+        public void ALargePieceAmongHiddenSurfaces_IsFound()
+        {
+            DMesh3 At(double z)
+            {
+                var m = new DMesh3();
+                int a = m.AppendVertex(new Vector3d(0.2, 0.2, z)), b = m.AppendVertex(new Vector3d(0.5, 0.2, z)), c = m.AppendVertex(new Vector3d(0.5, 0.5, z)), d = m.AppendVertex(new Vector3d(0.2, 0.5, z));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+                return m;
+            }
+            var parts = new System.Collections.Generic.List<DMesh3>() { Cube() };
+            for (int i = 0; i < 21; ++i)
+                parts.Add(At(i == 8 ? 1.0145 : 0.989 - 0.0001 * i));
+            // (at some heights the sheet and the hidden ones share the cells of the first look)
+            for (int i = 0; i < 6; ++i) {
+                DMesh3 given = Join(parts.ToArray()), cube = Cube();
+                MeshTransforms.Translate(given, new Vector3d(0, 0, 0.0058 * i));
+                MeshTransforms.Translate(cube, new Vector3d(0, 0, 0.0058 * i));
+                SameWithoutShortcuts(given, cube, false);
+                Assert.True(MeshRobustRepairLostPieces.Longest(given, cube, () => false, out var gone, out _, 0, false));
+                Assert.InRange(gone.Length * Diagonal(given), 0.38, 0.45);
+            }
+        }
+
         // a repair of a small model asks a few dozen times whether to stop: 736 questions made a test that cancels at each of them take 23 s (#4428)
         [Fact]
         public void TheCallerIsNotAsked_ForSamplesThatNeedNoQuestion()
@@ -539,9 +579,10 @@ namespace geometry3Sharp.Tests
         public void MarkFar_IsWhatEachSampleSays()
         {
             var r = new System.Random(7);
+            var buffers = new MeshRobustRepairLostPieces.Buffers();
             DMesh3 result = Join(Cube(), Box(1.001, 0, 0, 1.6, 0.4, 0.3));
             var tree = new DMeshAABBTree3(result, true);
-            int near = 0, far = 0;
+            int near = 0, far = 0, inPatches = 0, outPatches = 0;
             for (int i = 0; i < 120; ++i) {
                 var m = new DMesh3();
                 Vector3d P() { return new Vector3d(2 * r.NextDouble() - 0.2, 1.4 * r.NextDouble() - 0.2, r.Next(2) == 0 ? 1.0 : 1.004 * r.NextDouble()); }
@@ -549,21 +590,46 @@ namespace geometry3Sharp.Tests
                 if (i % 2 == 0)
                     a.z = b.z = c.z = 1 + 0.004 * r.NextDouble();
                 m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
-                var points = new System.Collections.Generic.List<Vector3d>();
-                var rows = new System.Collections.Generic.List<MeshRobustRepairLostPieces.Rows>();
-                MeshRobustRepairLostPieces.sample(m, new bool[1], 2, points, new System.Collections.Generic.List<Vector3d>(), new System.Collections.Generic.List<double>(), rows);
-                if (rows.Count == 0)
-                    continue;
-                sbyte[] each = new sbyte[points.Count], patches = new sbyte[points.Count];
-                MeshRobustRepairLostPieces.mark_far(rows[0], points, tree, 0.004, each, () => false, eachSample: true);
-                MeshRobustRepairLostPieces.mark_far(rows[0], points, tree, 0.004, patches, () => false);
+                MeshRobustRepairLostPieces.Rows rows = MeshRobustRepairLostPieces.rows_of(m, 0, 2 * MeshRobustRepairLostPieces.Spacing * MeshRobustRepairLostPieces.Pitch);
+                sbyte[] each = new sbyte[rows.Count], patches = new sbyte[rows.Count];
+                var patch = new int[rows.Count];
+                var inside = new bool[rows.Count];
+                MeshRobustRepairLostPieces.mark_far(rows, tree, 0.004, each, () => false, eachSample: true);
+                MeshRobustRepairLostPieces.mark_far(rows, tree, 0.004, patches, () => false, patch: patch);
                 Assert.Equal(each, patches);
-                for (int k = 0; k < points.Count; ++k)
-                    Assert.Equal(tree.FindNearestTriangle(points[k], out _, 0.004) == DMesh3.InvalidID ? 1 : 0, each[k]);
+                // (what is kept of them: those that are lost, in their order; the buffers are those of the triangle before)
+                MeshRobustRepairLostPieces.LostSamples kept = MeshRobustRepairLostPieces.lost_samples(m, 0, rows.Pitch, tree, 0.004, buffers, () => false, false);
+                int next = 0;
+                var before = new int[rows.Count + 1];     // lost ones before each
+                for (int k = 0; k < rows.Count; ++k)
+                    before[k + 1] = before[k] + each[k];
+                for (int s = 0; s < rows.Strips; ++s)
+                    for (int k = rows.First[s]; k < rows.First[s + 1]; ++k)
+                        if (each[k] == 1) {
+                            Assert.Equal(rows.Sample(s, k), kept.Points[next]);
+                            Assert.Equal(rows.AreaIn(s), kept.Areas[next]);
+                            Assert.Equal(patch[k] < 0, kept.Patch[next] < 0);
+                            if (patch[k] >= 0)
+                                Assert.Equal(before[patch[k]], kept.Patch[next]);
+                            ++next;
+                        }
+                Assert.Equal(next, kept.Points == null ? 0 : kept.Points.Count);
+                for (int s = 0; s < rows.Strips; ++s)
+                    for (int k = rows.First[s]; k < rows.First[s + 1]; ++k) {
+                        Vector3d p = rows.Sample(s, k);
+                        Assert.Equal(tree.FindNearestTriangle(p, out _, 0.004) == DMesh3.InvalidID ? 1 : 0, each[k]);
+                        if (each[k] == 0 || patch[k] < 0)
+                            continue;
+                        // (all of a patch lies on the side of its first sample)
+                        Assert.True(patch[k] <= k && patch[patch[k]] == patch[k]);
+                        inside[k] = System.Math.Abs(tree.WindingNumber(p)) > 0.5;
+                        Assert.Equal(inside[patch[k]], inside[k]);
+                        if (inside[k]) ++inPatches; else ++outPatches;
+                    }
                 foreach (sbyte e in each)
                     if (e == 0) ++near; else ++far;
             }
-            Assert.True(near > 5000 && far > 5000, near + " " + far);
+            Assert.True(near > 5000 && far > 5000 && inPatches > 5000 && outPatches > 5000, near + " " + far + " " + inPatches + " " + outPatches);
         }
 
         [Fact]
