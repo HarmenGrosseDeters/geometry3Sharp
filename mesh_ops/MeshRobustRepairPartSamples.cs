@@ -16,8 +16,6 @@ namespace gs
         internal const int MaxPerPart = 128;
         /// <summary> points in all where there are many parts (at least one for each) </summary>
         internal const int Budget = 1 << 16;
-        // (distance of the fast winding number from 1/2 below which the exact one is asked)
-        const double Undecided = 0.4;
         /// <summary> a part is kept worse if it has fewer points by more than this share of its points </summary>
         internal const double Margin = 0.05;
 
@@ -203,7 +201,7 @@ namespace gs
             var solid = new bool[from.Count];
             if (from.Count > 0) {
                 var tree = new DMeshAABBTree3(mesh, true);
-                tree.FastWindingNumber(Vector3d.Zero);
+                SolidBooleanPipeline.ResultCheck.WindingNumber winding = winding_of(tree);
                 if (each(from.Count, cancel, (i) => {
                     if (!(normal[i].LengthSquared > 0.5))      // (a needle can have an area and no normal)
                         return;
@@ -220,7 +218,7 @@ namespace gs
                         if (cross.Find() == false)
                             continue;
                         middle[i] = from[i] + (step + 0.5 * cross.RayParameter) * d;
-                        solid[i] = is_solid(tree, middle[i]);
+                        solid[i] = is_solid(winding, middle[i]);
                     }
                 }) == false)
                     return null;
@@ -271,9 +269,9 @@ namespace gs
             if (points.Length == 0 || result.TriangleCount == 0)
                 return kept;
             var tree = new DMeshAABBTree3(result, true);
-            tree.FastWindingNumber(Vector3d.Zero);
+            SolidBooleanPipeline.ResultCheck.WindingNumber winding = winding_of(tree);
             var solid = new bool[points.Length];
-            if (each(points.Length, cancel, (i) => { solid[i] = is_solid(tree, points[i]); }) == false)
+            if (each(points.Length, cancel, (i) => { solid[i] = is_solid(winding, points[i]); }) == false)
                 return null;
             for (int i = 0; i < points.Length; ++i)
                 if (solid[i])
@@ -290,13 +288,12 @@ namespace gs
             return -1;
         }
 
-        // The winding number at p is above 1/2 in magnitude. The exact one is a sum over all triangles, and there are up to Budget points: it is asked only where the fast one, whose error was
-        // up to 0.06 in tests, does not clearly decide
-        internal static bool is_solid(DMeshAABBTree3 tree, Vector3d p)
-        {
-            double w = Math.Abs(tree.FastWindingNumber(p));
-            return Math.Abs(w - 0.5) < Undecided ? Math.Abs(tree.WindingNumber(p)) > 0.5 : w > 0.5;
-        }
+        // The winding number at p is above 1/2 in magnitude. The exact one is a sum over all triangles, and there are up to Budget points: at asks the fast one first, and the exact one only where its bound does not decide
+        internal static bool is_solid(SolidBooleanPipeline.ResultCheck.WindingNumber at, Vector3d p) { return Math.Abs(at.At(p)) > 0.5; }
+        // (its caches are built here, before the parallel queries)
+        internal static SolidBooleanPipeline.ResultCheck.WindingNumber winding_of(DMeshAABBTree3 tree) { return new SolidBooleanPipeline.ResultCheck.WindingNumber(tree, FastFrom); }
+        // (below that many triangles the sum over all is as fast)
+        const int FastFrom = 200;
 
         // body for 0 to n - 1 in parallel, in batches with a cancel check between them; false if cancelled
         static bool each(int n, Func<bool> cancel, Action<int> body)
