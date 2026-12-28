@@ -214,7 +214,8 @@ def plan(d, out, first, count, max_tris, shard, shards, source="thingi"):
         order = cad_scenes(cad_list(cad_clone(d)), max_tris)
     else:
         order = thingi_scenes(d, max_tris)
-    cases = [c for i, c in zip(range(first + count), order) if i >= first]
+    only = set(json.load(open(os.path.join(HERE, "only.json"))))      # (the count of #4397: these scenes only)
+    cases = [c for _, c in zip(range({"web": 300, "cad": 95}.get(source, 1045)), order) if c["case"] in only][:count]
     if len(cases) < count:
         sys.exit(f"the files are enough for {first + len(cases)} scenes only")
     with open(out, "w") as w:

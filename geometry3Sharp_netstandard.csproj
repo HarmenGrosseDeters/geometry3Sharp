@@ -70,6 +70,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="geometry3Sharp.Tests" />
     <InternalsVisibleTo Include="ReaderFuzzPilot" />
+    <InternalsVisibleTo Include="PartitionRealData" />
     <!-- it links the tests' scenes (BooleanManySolidsCases), whose rotations use the library's correctly rounded sine and cosine -->
     <InternalsVisibleTo Include="BooleanBreeder" />
     <!-- profiling of the exact booleans (benchmarks/BooleanComparison profile) -->

@@ -278,12 +278,16 @@ namespace g3
         // #2203: a correctly nested cavity that NotCleanReason's floating-point nesting test cannot see nested is reported too; one that
         // touches its encloser at a vertex of the complex is valid output (#2205, like an edge contact) and is only returned as a
         // candidate for thin-cell absorption (touchingCandidate*: its box and the materials inside it, void included).
+        internal static int SidesMadeLast, SidesAllLast; internal static bool SidesKnown;      // (for the count of #4397 only)
+
         internal static void audit_rounded_orientations(
             Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys, ExactComplexFans exactFans,
             out List<int> invertedMaterials, out List<AxisAlignedBox3d> invertedShellBoxes,
             out List<int> touchingCandidateMaterials, out List<AxisAlignedBox3d> touchingCandidateBoxes, out List<AxisAlignedBox3d> pinchBoxes,
             List<(int[] Vertices, bool Shell)> places = null)
         {
+            SidesMadeLast = SidesAllLast = 0; SidesKnown = exactFans != null;
+
             pinchBoxes = new List<AxisAlignedBox3d>();
             invertedMaterials = new List<int>();
             invertedShellBoxes = new List<AxisAlignedBox3d>();
@@ -446,6 +450,9 @@ namespace g3
                             places?.Add((new[] { vtx }, false));
                         }
                     }
+                    exactFans.SidesSeen = 0;
+                    SidesMadeLast += exactFans.SidesMade(m, matTris).Count;
+                    SidesAllLast += exactFans.SidesSeen;
                     if (exactFans.AllSteps) {
                         foreach (Index2i side in exactFans.SidesMade(m, matTris)) {
                             matHasDefect = true;
