@@ -1030,3 +1030,8 @@ R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boo
 
 - Harmen, card, 28 Dec 09:46: "Cure it before the beta". Crossed results of exact booleans (#3379, reported as not clean) must be cured before the beta. Owner: thread "Cure real rounding leftovers in booleans". No cure is known yet (the one tried solved 4 of 17 cases).
 - Release list updated (Exact boolean row).
+
+## 2026-12-28 10:25 (Berlin): MeshAutoRepair usable with stated limits
+
+- Harmen, card, 28 Dec 10:23: "Check on and cleanup on". MeshAutoRepair is listed as usable with stated limits; the crossing check and cleanup become the default. The PR is being built and merges only if a test on intact files shows no harm.
+- Remesher and Reducer rows of the release list now say: measured with the safe options (GuardedRemesh, PreventSelfIntersections); plain defaults being measured, goes back to Harmen.
