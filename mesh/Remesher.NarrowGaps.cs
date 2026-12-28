@@ -183,17 +183,46 @@ namespace g3
                         if (atV && (nbr <= tid || u.a == other || u.b == other || u.c == other))
                             continue;       // (this one, one that was tested with it, or one that the collapse removes)
                         Triangle3d beside = triangle_after(ref u, v, other, ref p);
-                        // (triangles that face about the same way don't cross where they meet)
-                        Vector3d m = (beside.V1 - beside.V0).Cross(beside.V2 - beside.V0);
-                        double dot = n.Dot(m);
-                        if (dot > 0 && dot * dot > 0.8 * n.LengthSquared * m.LengthSquared)
-                            continue;
-                        if (pair_intersects(t, ref moved, u, ref beside))
+                        if (crosses_beside(t, ref moved, ref n, u, ref beside))
                             return true;
                     }
                 }
             }
             return false;
+        }
+
+        // the same for the flip of edge ab, of triangles t0 and t1, to cd
+        bool flip_folds_over_neighbours(int a, int b, int c, int d, int t0, int t1)
+        {
+            for (int k = 0; k < 2; ++k) {
+                Index3i t = new Index3i(c, d, k == 0 ? a : b);
+                Triangle3d flipped = new Triangle3d(mesh.GetVertex(c), mesh.GetVertex(d), mesh.GetVertex(t.c));
+                Vector3d n = (flipped.V1 - flipped.V0).Cross(flipped.V2 - flipped.V0);
+                // (the orientation does not matter to the crossing, but to the quick answer: as the old triangles face)
+                if (n.Dot(triangle_normal(mesh, t0) + triangle_normal(mesh, t1)) < 0)
+                    n = -n;
+                for (int j = 0; j < 3; ++j) {
+                    foreach (int nbr in mesh.VtxTrianglesFast(t[j])) {
+                        if (nbr == t0 || nbr == t1)
+                            continue;
+                        Index3i u = mesh.GetTriangle(nbr);
+                        Triangle3d beside = new Triangle3d(mesh.GetVertex(u.a), mesh.GetVertex(u.b), mesh.GetVertex(u.c));
+                        if (crosses_beside(t, ref flipped, ref n, u, ref beside))
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // (triangles that face about the same way don't cross where they meet: the quick answer for most pairs)
+        static bool crosses_beside(Index3i t, ref Triangle3d T, ref Vector3d n, Index3i u, ref Triangle3d U)
+        {
+            Vector3d m = (U.V1 - U.V0).Cross(U.V2 - U.V0);
+            double dot = n.Dot(m);
+            if (dot > 0 && dot * dot > 0.8 * n.LengthSquared * m.LengthSquared)
+                return false;
+            return pair_intersects(t, ref T, u, ref U);
         }
 
         // the corners of t, with other at p in place of v (the ids too)
