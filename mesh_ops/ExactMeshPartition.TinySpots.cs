@@ -67,7 +67,8 @@ namespace g3
             /// </summary>
             public bool TryClean()
             {
-                TinySpots start = state(), first = null;
+                TinySpots start = state();
+                first = null;
                 if (!OnlySides) {
                     bool drawn = try_steps();
                     if (drawn && Fans.AllSidesMade(Tris, Sheets, SheetKeys).Count == 0) return true;
@@ -79,13 +80,23 @@ namespace g3
                 Fans.AllSteps = true;
                 bool clean = try_steps();
                 Fans.AllSteps = false;
-                if (clean || first == null) return clean;
+                return clean || BackToFirst();
+            }
+
+            // the state that the first steps left, if it was clean and all steps ran after them
+            TinySpots first;
+
+            /// <summary> Goes back to the clean result of the first steps, once. False if there is none. </summary>
+            public bool BackToFirst()
+            {
+                if (first == null) return false;
                 set_state(first);
+                first = null;
                 return true;
             }
 
             // what the steps change
-            TinySpots state()
+            internal TinySpots state()
             {
                 return new TinySpots {
                     Pos = Pos, OrigPos = OrigPos, VComp = VComp, SheetKeys = SheetKeys, Tris = Tris, Sheets = Sheets, Prov = Prov,
@@ -94,7 +105,7 @@ namespace g3
                 };
             }
 
-            void set_state(TinySpots s)
+            internal void set_state(TinySpots s)
             {
                 Pos = s.Pos; OrigPos = s.OrigPos; VComp = s.VComp;
                 SheetKeys = s.SheetKeys; Tris = s.Tris; Sheets = s.Sheets; Prov = s.Prov;
@@ -353,7 +364,7 @@ namespace g3
                 return spots.TryJoin(one, two) || spots.TryFlip(one, two);
             }
 
-            bool is_cancelled() { return Owner.Cancellation.IsCancellationRequested; }
+            bool is_cancelled() { return Owner.last_step_cancelled(); }
         }
 
         // whether the triangles lie between two parallel planes (normal: theirs, extent: their distance, in the rounded complex) so close that the walls

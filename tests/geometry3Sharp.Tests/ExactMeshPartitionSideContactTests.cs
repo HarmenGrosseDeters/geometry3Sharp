@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using g3;
 using gs;
 using Xunit;
@@ -24,10 +25,10 @@ namespace geometry3Sharp.Tests
         // the parts in an odd number of the boxes
         static int Odd(int[] number) => number.Count(n => n > 0) % 2;
 
-        static ExactMeshPartition Compute(DMesh3[] inputs, bool without = false, bool mayBeMarked = false)
+        static ExactMeshPartition Compute(DMesh3[] inputs, bool without = false, bool mayBeMarked = false, bool fail = false)
         {
             var p = new ExactMeshPartition(inputs) {
-                Rule = PartitionMaterialRule.Custom, MaterialOf = Odd, TrackFaceProvenance = true, WithoutTinySpotsForTest = without
+                Rule = PartitionMaterialRule.Custom, MaterialOf = Odd, TrackFaceProvenance = true, WithoutTinySpotsForTest = without, ForceTinySpotsBuildFailureForTest = fail
             };
             Assert.True(p.Compute(), p.Error);
             Assert.True(p.RoundingClean || mayBeMarked);
@@ -144,6 +145,102 @@ namespace geometry3Sharp.Tests
                 if (sim.IsExact)
                     ExactMeshPartitionCavityGateTests.AssertBitIdentical(Compute(ExactMeshPartitionFlatLayerTests.Boxes(scene)), p, frame, sim.Scale);
             }
+        }
+
+        // the first steps leave a contact, all steps open it
+        static readonly int[] Opened = { 1, 2, 0, 1, -2, -2, -4, 0, 4, 2, -3, -2, -2, -1, 6, 6, -4, -5, 0, -2, 3, 2 };
+
+        static ExactMeshPartition Masks(int[] boxes, bool withoutMore = false, bool fail = false)
+        {
+            var p = new ExactMeshPartition(ExactMeshPartitionFlatLayerTests.Boxes(boxes)) {
+                Rule = PartitionMaterialRule.ExactOccupancyMask, TrackFaceProvenance = true, WithoutMoreStepsForTest = withoutMore, ForceTinySpotsBuildFailureForTest = fail
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.RoundingClean);
+            return p;
+        }
+
+        [Fact]
+        public void AResultOfTheStepThatCannotBeBuilt_LeavesTheCleanOneFromBefore()
+        {
+            void Same(ExactMeshPartition before, ExactMeshPartition failed, string what)
+            {
+                Assert.Null(failed.Error);
+                ExactMeshPartitionCavityGateTests.AssertBitIdentical(before, failed, what);
+                Assert.Equal(before.ResultProvenance, failed.ResultProvenance);
+                Assert.Equal(before.ExactMaterialVolumes.OrderBy(v => v.Key).Select(v => (v.Key, v.Value.Lo, v.Value.Hi)),
+                    failed.ExactMaterialVolumes.OrderBy(v => v.Key).Select(v => (v.Key, v.Value.Lo, v.Value.Hi)));
+            }
+            DMesh3[] inputs = ExactMeshPartitionFlatLayerTests.Boxes(ThreeBoxes);
+            Same(Compute(inputs, without: true), Compute(inputs, fail: true), "the rounding");
+            // here the result from before is the one of the first steps
+            ExactMeshPartition first = Masks(Opened, withoutMore: true), all = Masks(Opened), back = Masks(Opened, fail: true);
+            Assert.False(first.Complex.TriangleCount == all.Complex.TriangleCount && first.Complex.Vertices().SequenceEqual(all.Complex.Vertices()));
+            Same(first, back, "the first steps");
+            Assert.Equal(first.Counts["partition_spot_steps"], back.Counts["partition_spot_steps"]);
+        }
+
+        // wherever the token fires in the step, the run is cancelled, also where the rounding was clean before; the instance can be used again
+        [Fact]
+        public void ACancelledStep_IsCancelled()
+        {
+            foreach (int[] scene in new[] { ThreeBoxes, TwoBoxes, Left }) {
+                PartitionMaterialRule rule = scene == Left ? PartitionMaterialRule.ExactOccupancyMask : PartitionMaterialRule.Custom;
+                var p = new ExactMeshPartition(ExactMeshPartitionFlatLayerTests.Boxes(scene)) { Rule = rule, MaterialOf = rule == PartitionMaterialRule.Custom ? Odd : null };
+                Assert.True(p.Compute(), p.Error);
+                DMesh3[] parts = p.MaterialIds.Select(p.ExtractMaterial).ToArray();
+                int all = p.LastStepCancellationReads;
+                Assert.True(all > 0);
+                // (the last read comes after the step and before its result is built)
+                foreach (int at in Enumerable.Range(1, all)) {
+                    p.CancelLastStepAtForTest = at;
+                    Assert.False(p.Compute());
+                    Assert.Equal(PartitionStatus.Cancelled, p.Status);
+                    Assert.Null(p.Complex);
+                    Assert.False(HoldsTheStep(p));
+                }
+                p.CancelLastStepAtForTest = 0;
+                Assert.True(p.Compute(), p.Error);
+                DMesh3[] again = p.MaterialIds.Select(p.ExtractMaterial).ToArray();
+                Assert.Equal(parts.Length, again.Length);
+                for (int i = 0; i < parts.Length; ++i) Assert.True(parts[i].IsSameMesh(again[i], true));
+                Assert.False(HoldsTheStep(p));
+            }
+        }
+
+        // whether the instance still has the arrays of the last step
+        static bool HoldsTheStep(ExactMeshPartition p)
+        {
+            return typeof(ExactMeshPartition).GetField("lastSpots", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(p) != null;
+        }
+
+        // a state put back has everything the steps change
+        [Fact]
+        public void AState_HasAllThatTheStepsChange()
+        {
+            var fans = new ExactMeshPartition.ExactComplexFans(new ExactPoint3[0], new Index3i[0], new int[0], new List<Index2i>());
+            ExactMeshPartition.TinySpots Fresh(int k)
+            {
+                return new ExactMeshPartition.TinySpots {
+                    Fans = fans, Pos = new Vector3d[k], OrigPos = new Vector3d[k], VComp = new int[k], SheetKeys = new List<Index2i>(), Tris = new Index3i[k], Sheets = new int[k],
+                    Prov = new TriangleProvenance[k], Places = new List<(int[] Vertices, bool Shell)>(), Steps = k, FilledPieces = k + 1, TouchingCavities = k + 2
+                };
+            }
+            ExactMeshPartition.TinySpots spots = Fresh(1), other = Fresh(5);
+            var merged = new List<int>[1];
+            fans.Merged = merged;
+            ExactMeshPartition.TinySpots kept = spots.state(), before = Fresh(1);
+            before.set_state(kept);
+            fans.Merged = null;
+            spots.set_state(other);
+            Assert.Equal((5, 5, 6, 7), (spots.Pos.Length, spots.Steps, spots.FilledPieces, spots.TouchingCavities));
+            spots.set_state(kept);
+            Assert.Same(merged, fans.Merged);
+            foreach (string name in new[] { "Pos", "OrigPos", "VComp", "SheetKeys", "Tris", "Sheets", "Prov", "Places" }) {
+                FieldInfo field = typeof(ExactMeshPartition.TinySpots).GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                Assert.Same(field.GetValue(before), field.GetValue(spots));
+            }
+            Assert.Equal((1, 2, 3), (spots.Steps, spots.FilledPieces, spots.TouchingCavities));
         }
 
         // the absorption of a touching hollow elsewhere is given up: the clean result from before it gets the last step as well

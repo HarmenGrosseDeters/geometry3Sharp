@@ -560,19 +560,32 @@ namespace g3
             lastSpots = null;
             CellVolumeIntervalDecided = 0;
             CellVolumeExactFallback = 0;
+            LastStepCancellationReads = 0;
         }
 
         /// <summary> for tests: leave out the last step (TinySpots) </summary>
         internal bool WithoutTinySpotsForTest = false;
 
-        /// <summary> for tests: only the steps of the last step that draw places together </summary>
+        /// <summary> for tests: where the last step begins with the steps that draw places together, only these (a clean result with a contact along a side still gets all) </summary>
         internal bool WithoutMoreStepsForTest = false;
 
         /// <summary> for tests: repair every sheet in every rounding </summary>
         internal bool WithoutSheetReuseForTest = false;
 
-        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built </summary>
+        /// <summary> for tests: act as if the result of the last step (TinySpots) could not be built; one that its first steps left can be </summary>
         internal bool ForceTinySpotsBuildFailureForTest = false;
+
+        /// <summary> for tests: act as if the token fired just before this read of it by the last step (TinySpots), counted from 1; 0: never </summary>
+        internal int CancelLastStepAtForTest = 0;
+
+        /// <summary> for tests: how often the last step read the token in the last Compute() </summary>
+        internal int LastStepCancellationReads { get; private set; }
+
+        bool last_step_cancelled()
+        {
+            ++LastStepCancellationReads;
+            return (CancelLastStepAtForTest > 0 && LastStepCancellationReads >= CancelLastStepAtForTest) || Cancellation.IsCancellationRequested;
+        }
 
         /// <summary> for tests: bypass the ExactInterval fast-path in compute_cell_exact_volume_and_area and force exact balanced ExactRational.Sum </summary>
         internal bool ForceExactCellVolume = false;
@@ -920,8 +933,11 @@ namespace g3
                 {
                     TinySpots sides = lastSpots;
                     lastSpots = null;
-                    // (if it was cancelled or did not end clean, the result is still the one of the rounding)
-                    if (sides != null && draw_spots(sides)) return true;
+                    // (if it does not end clean, the result is still the one of the rounding)
+                    if (sides != null) {
+                        if (draw_spots(sides)) return true;
+                        if (last_step_cancelled()) return cancelled();
+                    }
                     if (!build_complex_output(sheetKeys, finalPos, finalTris, finalSheets, finalProv))
                         return false;
                     return finish_clean(sheetKeys.Count, !floorViolated);
@@ -935,9 +951,10 @@ namespace g3
                     bool drawn = spots.TryClean();
                     spotClock.Lap("tiny_spots");
                     add_phase_ms("tiny_spots", lapMs["tiny_spots"]);
-                    if (Cancellation.IsCancellationRequested || !drawn
-                        || !build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
-                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest))
+                    if (last_step_cancelled() || !drawn) return false;
+                    if (!build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov,
+                            setFailureState: false, forceFailForTest: ForceTinySpotsBuildFailureForTest)
+                        && !(spots.BackToFirst() && build_complex_output(spots.SheetKeys, spots.Pos, spots.Tris, spots.Sheets, spots.Prov, setFailureState: false)))
                         return false;
                     Counts["partition_spot_steps"] = spots.Steps;
                     Counts["partition_filled_pieces"] = spots.FilledPieces;
@@ -1103,7 +1120,7 @@ namespace g3
                 lastSpots = null;
                 if (spots != null && !WithoutTinySpotsForTest) {
                     if (draw_spots(spots)) return true;
-                    if (Cancellation.IsCancellationRequested)
+                    if (last_step_cancelled())
                         return cancelled();
                     var spotClock = new PhaseClock(lapMs, lapBytes);
                     // Cells that would go with what is left. The certified absorption above takes the thin ones (and lists them), and the rounding runs once
