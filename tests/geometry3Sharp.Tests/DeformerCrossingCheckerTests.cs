@@ -271,5 +271,48 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshRepairMetrics.HasSelfIntersections(pose));
             Assert.Equal(DeformerCrossingChecker.Verdict.Clean, checker.Check(pose));
         }
+
+        // two boxes in one mesh, the second `apart` to the right of the first
+        static DMesh3 TwoBoxes(double apart)
+        {
+            var mesh = new DMesh3();
+            for (int k = 0; k < 2; ++k) {
+                var box = new GridBox3Generator { Box = new Box3d(new Vector3d(k * apart, 0.1 * k, 0.2 * k), new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = 6, NoSharedVertices = false };
+                MeshEditor.Append(mesh, box.Generate().MakeDMesh());
+            }
+            return mesh;
+        }
+
+        static DMesh3 Moved(DMesh3 mesh, Func<int, bool> which, Vector3d by)
+        {
+            var result = new DMesh3(mesh);
+            foreach (int v in mesh.VertexIndices())
+                if (which(v))
+                    result.SetVertex(v, mesh.GetVertex(v) + by);
+            return result;
+        }
+
+        // the crossing of the input is gone in the first pose, so it is not known at the second call, which moves only one vertex elsewhere
+        [Fact]
+        public void LocalDragOnACrossingInput_AfterAPoseWithoutTheCrossing_StillReportsIt()
+        {
+            DMesh3 rest = TwoBoxes(0.8);
+            int half = rest.MaxVertexID / 2;
+            var checker = new DeformerCrossingChecker(rest);
+            Assert.Equal(DeformerCrossingChecker.Verdict.Clean, checker.Check(Moved(rest, v => v >= half, new Vector3d(3, 0, 0))));
+            Assert.Equal(DeformerCrossingChecker.Verdict.InputIntersects, checker.Check(Moved(rest, v => v == 0, new Vector3d(-0.01, -0.01, -0.01))));
+        }
+
+        // the boxes of the tree follow every pose: the crossing of the second pose is far from the first one
+        [Fact]
+        public void SecondPoseFarFromTheFirst_IsFound()
+        {
+            DMesh3 rest = TwoBoxes(5);
+            int half = rest.MaxVertexID / 2;
+            var checker = new DeformerCrossingChecker(rest);
+            Assert.Equal(DeformerCrossingChecker.Verdict.Clean, checker.Check(Moved(rest, v => v >= half, new Vector3d(1, 0, 0))));
+            Assert.Equal(DeformerCrossingChecker.Verdict.Intersects, checker.Check(Moved(rest, v => v >= half, new Vector3d(-4.2, 0, 0))));
+            Assert.Equal(DeformerCrossingChecker.Verdict.Clean, checker.Check(Moved(rest, v => v >= half, new Vector3d(1, 0, 0))));
+        }
     }
 }
