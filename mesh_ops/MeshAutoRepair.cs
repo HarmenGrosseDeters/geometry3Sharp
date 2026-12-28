@@ -95,6 +95,8 @@ namespace gs
         public double EffectiveMinEdgeLength { get; private set; }
         /// <summary> per-Apply FindInvertedComponents cache handed down by MeshRobustRepair (null: none) </summary>
         internal MeshPostRepairCleanup.InvertedComponentsCache InvertedCache;
+        // (MeshRobustRepair switches it off: its cleanup is as before MeshPostRepairCleanup.KeepShape, its own checks judge the result)
+        internal bool CleanupKeepShape = true;
 
         /// <summary>
         /// The tolerances for the current mesh: explicitly set or Absolute mode: the absolute values; otherwise
@@ -603,7 +605,7 @@ namespace gs
 
             bool seedCleanAfterCompact = false;
             if (PostRepairCleanup) {
-                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, DisplacementDiagonal = CleanupDisplacementDiagonal, InvertedCache = InvertedCache };
+                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, DisplacementDiagonal = CleanupDisplacementDiagonal, InvertedCache = InvertedCache, KeepShape = CleanupKeepShape };
                 cleanup.Apply(); stage("cleanup");
                 seedCleanAfterCompact = InvertedCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && Mesh.IsCompact;
             }

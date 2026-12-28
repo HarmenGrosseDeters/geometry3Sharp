@@ -73,6 +73,14 @@ namespace gs
         /// edge between interior vertices the one that is a corner or a crease is kept (#1363)
         /// </summary>
         public double CreaseAngleDeg = 20;
+        /// <summary>
+        /// if true (set by MeshAutoRepair for its cleanup step, off otherwise), a collapse or flip is refused where it would add a crossing, take the surface farther than
+        /// MaxCollapseDisplacement from where it was before Apply() (steps in a row add up), or change the volume of a closed
+        /// component by more than MaxVolumeChange (#3423)
+        /// </summary>
+        internal bool KeepShape = false;
+        /// <summary> KeepShape: the largest change of the volume of a closed component, as a share of it, in all over an Apply() </summary>
+        internal double MaxVolumeChange = 1e-4;
         /// <summary> maximum number of degenerate-triangle / fold passes (stops earlier when a pass changes nothing) </summary>
         public int MaxPasses = 10;
 
@@ -121,6 +129,9 @@ namespace gs
         {
             double diag = (ReferenceDiagonal > 0 && ReferenceDiagonal < double.PositiveInfinity) ? ReferenceDiagonal
                 : Math.Max(MeshRepairMetrics.TriangleBounds(Mesh).DiagonalLength, MathUtil.Epsilon);
+            // (with a corner at infinity every triangle would be degenerate and every collapse short enough: the whole mesh went)
+            if (diag < double.PositiveInfinity == false)
+                diag = Math.Max(finite_diagonal(), MathUtil.Epsilon);
             areaEps = DegenerateAreaFactor * diag * diag;
             foldCos = Math.Cos(FoldAngleDeg * MathUtil.Deg2Rad);
             creaseCos = Math.Cos(CreaseAngleDeg * MathUtil.Deg2Rad);
@@ -131,6 +142,7 @@ namespace gs
             componentArea = componentSpent = null;
             refusedNeedles.Clear();
             trianglesToAsk = edgesToAsk = null;
+            shape = null;
             flatOnes.Clear();
             ModifiedTriangles?.Clear();
 
@@ -160,13 +172,28 @@ namespace gs
             FlippedComponents = fix_inverted_components(Mesh, InvertedCache);
         }
 
+        // the diagonal of the bounds of the corners that are finite
+        double finite_diagonal()
+        {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d v = Mesh.GetVertex(tv[j]);
+                    if (v.IsFinite)
+                        box.Contain(v);
+                }
+            }
+            return box.DiagonalLength;
+        }
+
         double areaEps, foldCos, creaseCos, refDiag;
         // the volume guard (#2001, #2889): the connected component of each triangle (by id), its area, and six times the volume the accepted
         // collapses and degenerate flips changed in it so far, from the first volume-changing edit of an Apply() on (null until then; reset
         // by every Apply). Within an Apply no triangle is created (collapses remove triangles, flips keep their ids, the duplicate removal runs
         // before), so the ids of the start stay valid, and a collapse never joins two components
         int[] componentOfTriangle;
-        double[] componentArea, componentSpent;
+        double[] componentArea, componentSpent, componentVolume;
         // the needles (triangles) whose collapse the guard refused in this Apply: not tried again, not flipped, not counted as fixed
         HashSet<int> refusedNeedles = new HashSet<int>();
         // those of them that are no needles: triangles with little or no area that a flip may remove
@@ -337,6 +364,183 @@ namespace gs
             return Mesh.GetVertex(ev.a).DistanceSquared(Mesh.GetVertex(ev.b));
         }
 
+        // KeepShape: the surface before the first edit, the places each vertex stands for since, and the triangles for the crossing test. Built when first asked
+        Shape shape;
+
+        bool collapse_changes_shape(int keep, int discard, Vector3d newPos, Index2i removedT)
+        {
+            shape = shape ?? new Shape(Mesh);
+            var old = new List<int>();
+            var seen = new HashSet<int>();
+            var next = new List<(Index3i, Triangle3d)>();
+            // (where keep stays, its other triangles are not edited: they only take over points. A vertex with thousands of triangles is kept so,
+            // one collapse after the other, without a look at each of them)
+            bool keepStays = newPos == Mesh.GetVertex(keep);
+            var stay = new List<Triangle3d>();
+            foreach (int vid in new[] { discard, keep })
+                foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
+                    if (seen.Add(tid) == false)
+                        continue;
+                    Index3i t = Mesh.GetTriangle(tid);
+                    if (vid == keep && keepStays && tid != removedT.a && tid != removedT.b) {
+                        stay.Add(new Triangle3d(Mesh.GetVertex(t.a), Mesh.GetVertex(t.b), Mesh.GetVertex(t.c)));
+                        continue;
+                    }
+                    old.Add(tid);
+                    if (tid == removedT.a || tid == removedT.b)
+                        continue;
+                    var T = new Triangle3d();
+                    for (int j = 0; j < 3; ++j) {
+                        if (t[j] == discard)
+                            t[j] = keep;
+                        T[j] = t[j] == keep ? newPos : Mesh.GetVertex(t[j]);
+                    }
+                    next.Add((t, T));
+                }
+            shape.Hold(old);
+            if (MaxCollapseDisplacement > 0 && shape.Leaves(next, stay, MaxCollapseDisplacement * refDiag))
+                return true;
+            return shape.AddsCrossing(old, next);
+        }
+
+        bool flip_changes_shape(Index2i ev, Index2i ov, Index2i et)
+        {
+            shape = shape ?? new Shape(Mesh);
+            var next = new List<(Index3i, Triangle3d)>();
+            foreach (int end in new[] { ev.a, ev.b }) {
+                var t = new Index3i(ov.a, ov.b, end);
+                next.Add((t, new Triangle3d(Mesh.GetVertex(t.a), Mesh.GetVertex(t.b), Mesh.GetVertex(t.c))));
+            }
+            shape.Hold(new List<int> { et.a, et.b });
+            if (MaxCollapseDisplacement > 0 && shape.Leaves(next, null, MaxCollapseDisplacement * refDiag))
+                return true;
+            return shape.AddsCrossing(new List<int> { et.a, et.b }, next);
+        }
+
+        class Shape
+        {
+            readonly DMesh3 mesh;
+            readonly DMeshAABBTree3 before;
+            readonly Crossings crossings;
+            // the points of the surface before that each triangle stands for; a triangle without a list is still the one it was
+            readonly Dictionary<int, List<Vector3d>> points = new Dictionary<int, List<Vector3d>>();
+
+            public Shape(DMesh3 mesh)
+            {
+                this.mesh = mesh;
+                before = new DMeshAABBTree3(new DMesh3(mesh), true);
+                crossings = new Crossings(mesh);
+            }
+
+            public void Changed(int t0, int t1) => crossings.Flipped(t0, t1);
+
+            public void Collapsed(int keep)
+            {
+                foreach (int t in mesh.VtxTrianglesItr(keep))
+                    crossings.Flipped(t, t);
+            }
+
+            static void lattice(in Triangle3d T, List<Vector3d> to)
+            {
+                for (int i = 0; i <= Samples; ++i)
+                    for (int j = 0; i + j <= Samples; ++j)
+                        to.Add((i * T.V0 + j * T.V1 + (Samples - i - j) * T.V2) / Samples);
+            }
+            const int Samples = 6;
+
+            // the points of the surface before that these triangles stand for, before an edit of them
+            public void Hold(List<int> old)
+            {
+                holders = old;
+                held = new List<Vector3d>();
+                foreach (int tid in old)
+                    if (points.TryGetValue(tid, out var list))
+                        held.AddRange(list);
+                    else {
+                        var T = new Triangle3d();
+                        mesh.GetTriVertices(tid, ref T.V0, ref T.V1, ref T.V2);
+                        lattice(T, held);
+                    }
+            }
+            List<int> holders;
+            List<Vector3d> held;
+
+            // whether a point of the new triangles is farther than limit from the surface before, or one of the held points farther than that from
+            // them and from the triangles that stay
+            public bool Leaves(List<(Index3i, Triangle3d)> next, List<Triangle3d> stay, double limit)
+            {
+                double limitSqr = limit * limit;
+                var sample = new List<Vector3d>();
+                foreach (var (_, T) in next)
+                    lattice(T, sample);
+                foreach (Vector3d p in sample) {
+                    if (p.IsFinite == false)
+                        continue;
+                    int near = before.FindNearestTriangle(p, limit * 2);
+                    if (near == DMesh3.InvalidID || MeshQueries.TriangleDistance(before.Mesh, near, p).DistanceSquared > limitSqr)
+                        return true;
+                }
+                int count = next.Count + (stay?.Count ?? 0), last = 0;
+                foreach (Vector3d p in held) {
+                    bool found = false;
+                    // (from the triangle that was near the point before: the held points come one patch after the other)
+                    for (int k = 0; k < count && !found; ++k) {
+                        int i = last + k < count ? last + k : last + k - count;
+                        Vector3d q = p;
+                        Triangle3d t = i < next.Count ? next[i].Item2 : stay[i - next.Count];
+                        if (DistPoint3Triangle3.DistanceSqr(ref q, ref t, out _, out _) <= limitSqr) {
+                            found = true;
+                            last = i;
+                        }
+                    }
+                    if (!found)
+                        return true;
+                }
+                return false;
+            }
+
+            // the held edit was done: each held point goes to the nearest of the triangles there are now
+            public void Give(IReadOnlyList<int> tris)
+            {
+                if (held == null)
+                    return;
+                var held_before = new HashSet<int>(holders);
+                foreach (int tid in holders)
+                    points.Remove(tid);
+                var lists = new List<Vector3d>[tris.Count];
+                var T = new Triangle3d[tris.Count];
+                for (int i = 0; i < tris.Count; ++i) {
+                    // (one that was not held keeps its own)
+                    if (points.TryGetValue(tris[i], out lists[i]) == false) {
+                        lists[i] = new List<Vector3d>();
+                        if (held_before.Contains(tris[i]) == false) {
+                            mesh.GetTriVertices(tris[i], ref T[i].V0, ref T[i].V1, ref T[i].V2);
+                            lattice(T[i], lists[i]);
+                        }
+                        points[tris[i]] = lists[i];
+                    }
+                    mesh.GetTriVertices(tris[i], ref T[i].V0, ref T[i].V1, ref T[i].V2);
+                }
+                foreach (Vector3d p in held) {
+                    double best = double.MaxValue;
+                    int at = -1;
+                    for (int i = 0; i < tris.Count && best > 0; ++i) {
+                        Vector3d q = p;
+                        double d = DistPoint3Triangle3.DistanceSqr(ref q, ref T[i], out _, out _);
+                        if (d < best) {
+                            best = d;
+                            at = i;
+                        }
+                    }
+                    if (at >= 0)
+                        lists[at].Add(p);
+                }
+                held = null;
+            }
+
+            public bool AddsCrossing(List<int> old, List<(Index3i, Triangle3d)> next) => crossings.Adds(old, next);
+        }
+
         // how many triangles cross one of two given ones, while only flips change the mesh
         internal class Crossings
         {
@@ -360,6 +564,8 @@ namespace gs
                 var copy = DMesh3.WithoutNormals();
                 flippedIds.Clear();
                 foreach (int t in flipped) {
+                    if (mesh.IsTriangle(t) == false)
+                        continue;
                     Triangle3d T = triangle(t);
                     copy.AppendTriangle(copy.AppendVertex(T.V0), copy.AppendVertex(T.V1), copy.AppendVertex(T.V2));
                     flippedIds.Add(t);
@@ -379,7 +585,7 @@ namespace gs
                         continue;
                     AxisAlignedBox3d box = mesh.GetTriBounds(t);
                     Action<int> ask = (u) => {
-                        if (u == t0 || u == t1)
+                        if (u == t0 || u == t1 || mesh.IsTriangle(u) == false)
                             return;
                         Triangle3d B = triangle(u);
                         if (box.IntersectsOrTouches(mesh.GetTriBounds(u)) && ExactTriangleIntersection.IsDegenerate(ref B) == false
@@ -391,6 +597,59 @@ namespace gs
                     foreach (int u in since)
                         ask(u);
                 }
+                return n;
+            }
+
+            // whether the triangles next, in place of the triangles old, meet more triangles than those do
+            public bool Adds(List<int> old, List<(Index3i, Triangle3d)> next)
+            {
+                var others = new HashSet<int>(old);
+                int after = 0;
+                for (int i = 0; i < next.Count; ++i) {
+                    (Index3i ti, Triangle3d A) = next[i];
+                    after += count(ti, A, others);
+                    for (int j = i + 1; j < next.Count; ++j) {
+                        (Index3i tj, Triangle3d B) = next[j];
+                        if (meet(ti, A, tj, B))
+                            ++after;
+                    }
+                }
+                if (after == 0)
+                    return false;
+                int now = 0;
+                for (int i = 0; i < old.Count; ++i) {
+                    Index3i ti = mesh.GetTriangle(old[i]);
+                    Triangle3d A = triangle(old[i]);
+                    now += count(ti, A, others);
+                    for (int j = i + 1; j < old.Count; ++j)
+                        if (meet(ti, A, mesh.GetTriangle(old[j]), triangle(old[j])))
+                            ++now;
+                }
+                return after > now;
+            }
+
+            static bool meet(Index3i ti, Triangle3d A, Index3i tj, Triangle3d B)
+            {
+                return A.V0.IsFinite && A.V1.IsFinite && A.V2.IsFinite && B.V0.IsFinite && B.V1.IsFinite && B.V2.IsFinite
+                    && ExactTriangleIntersection.IsDegenerate(ref A) == false && ExactTriangleIntersection.IsDegenerate(ref B) == false
+                    && Remesher.pair_intersects(ti, ref A, tj, ref B);
+            }
+
+            // the triangles of the mesh outside skip that A meets
+            int count(Index3i ti, Triangle3d A, HashSet<int> skip)
+            {
+                AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0);
+                box.Contain(A.V1);
+                box.Contain(A.V2);
+                int n = 0;
+                Action<int> ask = (u) => {
+                    if (skip.Contains(u) == false && mesh.IsTriangle(u) && box.IntersectsOrTouches(mesh.GetTriBounds(u)) && meet(ti, A, mesh.GetTriangle(u), triangle(u)))
+                        ++n;
+                };
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal { NextBoxDF = (b, depth) => b.IntersectsOrTouches(box), NextTriangleF = (u) => { if (flipped.Contains(u) == false) ask(u); } });
+                flippedTree?.DoTraversal(new DMeshAABBTree3.TreeTraversal { NextBoxDF = (b, depth) => b.IntersectsOrTouches(box), NextTriangleF = (u) => { if (since.Contains(flippedIds[u]) == false) ask(flippedIds[u]); } });
+                foreach (int u in since)
+                    ask(u);
                 return n;
             }
 
@@ -487,10 +746,15 @@ namespace gs
                     if (componentArea == null)
                         component_areas();
                     flipComp = componentOfTriangle[et.a];
-                    if (VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp]))
+                    if (VolumeGuardRefuses(componentSpent[flipComp] + sixFlipDeltaV, areaEps, componentArea[flipComp])
+                        || volume_share_refuses(componentSpent[flipComp] + sixFlipDeltaV, flipComp))
                         return false;
                 }
             }
+
+            // (a flip against a fold moves the surface too: it is held to the same distance)
+            if (KeepShape && flip_changes_shape(ev, ov, et))
+                return false;
 
             int foldsBefore = local_folds(et.a, et.b);
             // (a fold with something between its triangles is flipped only if that unfolds the surface)
@@ -513,11 +777,13 @@ namespace gs
                 || (crossings != null && crossings.Of(info.t0, info.t1) > crossingsBefore)) {
                 Mesh.FlipEdge(info.eID, out info);
                 // (a flip and its undo exchange the ids of the two triangles; twice more gives each its own again, by which flatOnes and the tree of crossings know them)
-                if (crossings != null && Mesh.FlipEdge(info.eID, out info) == MeshResult.Ok)
+                if ((crossings != null || shape != null) && Mesh.FlipEdge(info.eID, out info) == MeshResult.Ok)
                     Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
             crossings?.Flipped(info.t0, info.t1);
+            shape?.Changed(info.t0, info.t1);
+            shape?.Give(new[] { info.t0, info.t1 });
             if (flipComp >= 0)
                 componentSpent[flipComp] += sixFlipDeltaV;
             if (ModifiedTriangles != null) {
@@ -615,6 +881,8 @@ namespace gs
             Vector3d newPos = (bdryA != bdryB) ? Mesh.GetVertex(keep) : (Mesh.GetVertex(ev.a) + Mesh.GetVertex(ev.b)) * 0.5;
             if (creates_flip(keep, discard, newPos, et) || creates_flip(discard, keep, newPos, et))
                 return false;
+            if (KeepShape && collapse_changes_shape(keep, discard, newPos, et))
+                return false;
             return collapse_into(keep, discard, newPos);
         }
 
@@ -624,6 +892,11 @@ namespace gs
             if (Mesh.CollapseEdge(keep, discard, out info) != MeshResult.Ok)
                 return false;
             Mesh.SetVertex(keep, newPos);
+            if (shape != null) {
+                var around = new List<int>(Mesh.VtxTrianglesItr(keep));
+                shape.Collapsed(keep);
+                shape.Give(around);
+            }
             foreach (int tid in Mesh.VtxTrianglesItr(keep)) {
                 touched(tid);
                 ModifiedTriangles?.Add(tid);
@@ -658,6 +931,8 @@ namespace gs
                     lastCollapseRefused = true;
                     return false;
                 }
+                if (KeepShape && collapse_changes_shape(keep, discard, newPos, et))
+                    continue;
                 if (collapse_into(keep, discard, newPos)) {
                     componentSpent[component] += sixDeltaV;
                     return true;
@@ -681,8 +956,11 @@ namespace gs
             component = componentOfTriangle[removedT.a];
             double area = componentArea[component];
             VolumeGuardRatios?.Add((componentSpent[component] + sixDeltaV) / (3 * Math.Sqrt(areaEps) * area));
-            return VolumeGuardRefuses(componentSpent[component] + sixDeltaV, areaEps, area);
+            return VolumeGuardRefuses(componentSpent[component] + sixDeltaV, areaEps, area) || volume_share_refuses(componentSpent[component] + sixDeltaV, component);
         }
+
+        // KeepShape: six times the volume the component may change (MaxVolumeChange of it); no bound for one with a boundary
+        bool volume_share_refuses(double spent, int component) => KeepShape && spent > MaxVolumeChange * componentVolume[component];
 
         // the comparison of the volume guard: 6 |dV| > 3 L A with L = sqrt(areaEps) (2 |dV| > L A). A product, so a term that is NaN or infinite
         // (a reference diagonal that is not finite) refuses nothing, as before the guard
@@ -696,6 +974,7 @@ namespace gs
         {
             componentOfTriangle = new int[Mesh.MaxTriangleID];
             var areas = new List<double>();
+            var volumes = new List<double>();    // (six times the volume, about the first corner of the component; infinite with a boundary)
             var stack = new Stack<int>();
             for (int t = 0; t < componentOfTriangle.Length; ++t)
                 componentOfTriangle[t] = -1;
@@ -703,22 +982,30 @@ namespace gs
                 if (componentOfTriangle[seed] != -1)
                     continue;
                 int c = areas.Count;
-                double sum = 0;
+                double sum = 0, six = 0;
+                bool open = false;
+                Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(seed).a);
                 componentOfTriangle[seed] = c;
                 stack.Push(seed);
                 while (stack.Count > 0) {
                     int t = stack.Pop();
                     sum += Mesh.GetTriArea(t);
+                    Index3i tv = Mesh.GetTriangle(t);
+                    six += (Mesh.GetVertex(tv.a) - o).Dot((Mesh.GetVertex(tv.b) - o).Cross(Mesh.GetVertex(tv.c) - o));
                     Index3i nb = Mesh.GetTriNeighbourTris(t);
-                    for (int j = 0; j < 3; ++j)
+                    for (int j = 0; j < 3; ++j) {
+                        open |= nb[j] == DMesh3.InvalidID;
                         if (nb[j] != DMesh3.InvalidID && componentOfTriangle[nb[j]] == -1) {
                             componentOfTriangle[nb[j]] = c;
                             stack.Push(nb[j]);
                         }
+                    }
                 }
                 areas.Add(sum);
+                volumes.Add(open ? double.PositiveInfinity : Math.Abs(six));
             }
             componentArea = areas.ToArray();
+            componentVolume = volumes.ToArray();
             componentSpent = new double[componentArea.Length];
         }
 

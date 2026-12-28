@@ -14,7 +14,11 @@ A row holds ids, counts, shares, times and verdicts: no geometry, no path.
 import argparse
 import csv
 import json
+import math
 import os
+import random
+import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -25,8 +29,14 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-MODES = ["robust"] + ra.MODES
+SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "GridLostLength", "GridFilledLength", "GridLostDepth", "GridFilledDepth", "GridPlacesBefore", "GridPlacesAfter", "GridSecondReason")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
+# The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
+OLD_SHA = "dacf21d333ee7950ef6f3638cfdaa9462ffcec13"
+OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
+PAIR = ("robust", "robust_old")
+STOP_S, REPEAT_S = 400.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
+MODES = [*PAIR] + ra.MODES
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
@@ -37,7 +47,109 @@ LOOK = ("look_lid", "look_sheets", "look_hollow")       # the judge cannot decid
 NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
+# (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
+PILOT = ["04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded", "aca943b2846e42a7a64a182f1df8b4cb", "c57f52ed54f942e2a693a8749baa516c", "d4cfe553f7d24427bf9d97c9f20d7acf",
+         "e87e4439d16c4ce2ba91970037ef3a98", "1f03128bb10e4bb49d4ca6f0200db935"]     # (the last two: slow ones, for the time of each step)
+LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
+
+
+def group(d):
+    """the damage of the file: the groups of #4098 comment 8117927921; turned neighbours with small holes apart"""
+    if "dmg_largest_lid" not in d:
+        return "unknown"
+    small = d["dmg_largest_lid"] <= LID
+    if d["dmg_turned_edges"] > 0:
+        return "turned_small" if small else "turned"
+    if d["dmg_open_edges"] == 0:
+        return "overlaps" if d["dmg_crossings"] else "none"
+    return "small_holes" if small else "large_hole"
+
+
+def to_look(r):
+    """why somebody has to look at this result with cuts (a list; empty if nothing speaks against it). Marks are not asked: a marked result says something about itself already"""
+    if r.get("verdict") == "refused":
+        return []
+    why = [] if r.get("verdict") == "right" else ["judge " + str(r.get("verdict"))]
+    if "df_lost" not in r:
+        return why + ["not measured"]
+    for k, limit in (("lost", PLACE), ("added", PLACE), ("unclear", UNCLEAR)):
+        if sum(x >= limit for x in r["df_" + k]) >= 3:
+            why.append(k)
+    if r["df_outside"] > SEEN:
+        why.append("outside")
+    if r["df_parts_gone"] > 0:
+        why.append("part gone")
+    if (r.get("hd_out_to_in_rel") or 0) > AWAY:
+        why.append("added surface")
+    return why
+
+
+# (run branch: fills that cross, registered in #4098 comment 8155458096. Models at the places 7500 to 8599 of Thingi10K's list in random order, without those of the pilots)
+HOLE_MODELS, HOLE_TRIS, HOLE_SEED = 40, (500, 20000), 4098
+HOLE_USED = ["422367", "919994", "1036467", "1582398", "472199", "591250", "70829", "894836", "229599", "269118", "1458689", "567034", "116293", "158250", "567038", "40584", "57500", "288446"]
+HOLE_CANARY = ("422367", 3, 2, -0.0137, 0.0005)     # (known: the minimal fill crosses, and the repair loses 1.37 % of the volume without a mark)
+
+
+def hole_models():
+    with open(os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS["thingi"]), newline="", encoding="utf-8") as f:
+        rows = [(r["file_id"], r["path"]) for r in csv.DictReader(f)][7500:8600]
+    random.Random(HOLE_SEED).shuffle(rows)
+    return [r for r in rows if r[0] not in HOLE_USED]
+
+
+def holes(case, data, td):
+    """cut-outs of sound models, each repaired by the old library, by this one, and by this one with the shape-keeping cleanup in the second try; one line in the log for each"""
+    src = os.path.join(td, "sound.g3ar")
+
+    def load(path):
+        f = os.path.join(data, os.path.basename(path))
+        if not ra._download_one(BASES["thingi"] + path, f):
+            return None
+        got = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "load", f, "none", src], REPAIR_TIMEOUT_S)[0]
+        os.remove(f)
+        return ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "sound", src], REPAIR_TIMEOUT_S)[0] if got and got.get("load_ok") else None
+
+    def cut(model, tris, patches, seed, arm):
+        os.environ["G3_FILLS_SHAPE"] = "1" if arm == "shape" else "0"
+        d, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", OLD_DLL if arm == "old" else ra.DRIVER_DLL, "hole", src, str(patches), str(seed)], STOP_S)
+        os.environ["G3_FILLS_SHAPE"] = "0"
+        d = {"id": model, "tris": tris, "patches": patches, "seed": seed, "arm": arm, **(d if isinstance(d, dict) else {}), **({"error": "timeout"} if late else {"error": "crash"} if crashed else {})}
+        print("hole|", json.dumps(d), flush=True)
+        return d
+
+    with open(os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS["thingi"]), newline="", encoding="utf-8") as f:
+        where = {r["file_id"]: r["path"] for r in csv.DictReader(f)}
+    model, patches, seed, vol, tol = HOLE_CANARY
+    if not (load(where[model]) or {}).get("sound"):
+        sys.exit("CANARY FAILED: the model of the cut-outs could not be read")
+    old = cut(model, 0, patches, seed, "old")
+    if old.get("fallback") != "self-intersections" or abs(old.get("vol", 0) - vol) > tol:
+        sys.exit(f"CANARY FAILED: the known cut-out: {old}")
+    done = 0
+    for model, path in case["models"]:
+        if done == case["need"]:
+            break
+        sound = load(path)
+        if not sound or not sound.get("sound") or not HOLE_TRIS[0] <= sound["tris"] <= HOLE_TRIS[1]:
+            print("hole-skip|", model, json.dumps(sound), flush=True)
+            continue
+        done += 1
+        for patches in (1, 3):
+            for seed in range(1, 13):
+                for arm in ("old", "new", "shape") if seed % 2 else ("shape", "new", "old"):
+                    cut(model, sound["tris"], patches, seed, arm)
+    print(f"holes done: {done} of {case['need']} models", flush=True)
+    if done < case["need"]:
+        sys.exit("too few sound models in the list")
+
+
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
+    if source == "web" and first == 1997 and count == len(PILOT):
+        ids = PILOT
+    # (run branch: the files of earlier runs that ended in the grid step; the first 8 are the pilot)
+    if source == "web" and first == 1995:
+        with open(os.path.join(ra.BENCH_DIR, "grid_files.txt")) as f:
+            ids = f.read().split()[:8] if count == 8 else f.read().split()[8:]
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
@@ -51,7 +163,13 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
         if first < 0 or count < 1 or first + count > len(rows):
             sys.exit(f"{LISTS[source]} has {len(rows)} files: first {first} and count {count} do not fit")
         rows = rows[first:first + count]
+    # (run branch: the 400 web files of run 52273564884)
+    if source == "web" and first in (1993, 1994):
+        with open(os.path.join(ra.BENCH_DIR, "web_400.txt")) as f:
+            rows = [{"idx": i, "source": source, "id": u, "path": p} for i, (u, p) in enumerate(l.split() for l in f)][:count]
     rows = rows[shard::shards]
+    if source == "web" and first == 1993:       # (run branch: and cut-outs of sound models, their own part of the job)
+        rows.append({"idx": -1, "source": "holes", "id": f"holes-{shard}", "path": "", "models": hole_models()[shard::shards], "need": -(-HOLE_MODELS // shards) if count > 8 else 1})
     with open(out, "w") as w:
         for r in rows:
             w.write(json.dumps(r) + "\n")
@@ -94,21 +212,38 @@ def classify_robust(drv, j):
 def classify(mode, drv, j, **kw):
     # (the count of crossings stops at a limit: where only one of the two meshes reaches it, the comparison is still certain)
     if isinstance(j, dict) and isinstance(j.get("in_si_capped"), bool) and isinstance(j.get("out_si_capped"), bool):
-        if mode == "robust":
+        if mode in PAIR:
             j = dict(j, out_si_capped=False)        # (any crossing in the result is a fault)
         elif j["in_si_capped"] != j["out_si_capped"]:
             j = dict(j, in_si_capped=False, out_si_capped=False)
+    mode = "robust" if mode in PAIR else mode
     if any(kw.values()) or not isinstance(drv, dict) or not isinstance(j, dict) or mode != "robust":
         return ra.classify_autorepair_verdict(drv, j, **kw)
     return classify_robust(drv, j)
 
 
-def repair_and_judge(in_g3ar, mode, td):
+def verdict_without_marks(drv, j):
+    """what a result is worth, whatever it says about itself: a mark can only move a file of sheets from right to be looked at, so every result gets that mark here, in both versions"""
+    return classify_robust(dict(drv, marks="ThickenedSurface"), dict(j, out_si_capped=False))[0]
+
+
+def repair_and_judge(in_g3ar, mode, td, paired=False):
     """one run: the row without the file's own fields"""
     out = os.path.join(td, f"out_{mode}.g3ar")
     if os.path.exists(out):
         os.remove(out)
-    drv, wall, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "repair", in_g3ar, mode, out], REPAIR_TIMEOUT_S)
+    def repair(target):
+        return ra._run_subprocess_json(["dotnet", OLD_DLL if mode == "robust_old" else ra.DRIVER_DLL, "repair", in_g3ar, "robust" if mode in PAIR else mode, target], STOP_S if paired else REPAIR_TIMEOUT_S)
+    drv, wall, late, crashed, err = repair(out)
+    times = []
+    if paired and not crashed:
+        took = lambda d, w, l: STOP_S * 1000 if l or not isinstance(d, dict) or not ra._is_finite_number(d.get("elapsed_ms")) else d["elapsed_ms"]
+        times = [took(drv, wall, late)]
+        if REPEAT_S[0] * 1000 <= times[0] <= REPEAT_S[1] * 1000:
+            for _ in range(2):
+                d, w, l, c, _ = repair(os.path.join(td, "again.g3ar"))
+                times.append(took(d, w, l or c))
+        late = late or sorted(times)[len(times) // 2] > REPAIR_TIMEOUT_S * 1000
     j, failed, judge_ms = None, False, 0.0
     if not late and not crashed:
         failed = not os.path.exists(out)
@@ -122,13 +257,34 @@ def repair_and_judge(in_g3ar, mode, td):
         verdict, detail = classify(mode, drv, j, timed_out=late, crashed=crashed, judge_failed=failed)
     row = {"mode": mode, "verdict": verdict, "detail": detail, "ms": round(drv["elapsed_ms"] if isinstance(drv, dict) and ra._is_finite_number(drv.get("elapsed_ms")) else wall),
            "judge_ms": round(judge_ms)}
+    if len(times) > 1:
+        row["times_ms"] = [round(x) for x in times]
+    if paired:
+        row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
     if isinstance(drv, dict):
-        row.update({k: drv.get(k) for k in ("path", "marks", "reason") if drv.get(k) is not None})
+        row["library"] = str(drv.get("library"))[-40:]
+        row.update({k: drv.get(k) for k in ("path", "marks", "reason", "phases", "fills", *SHARES) if drv.get(k) is not None})
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
+    if os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
+        d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
+        row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
-        row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode == "robust"})
+        row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row
+
+
+def build_old():
+    """the older library with today's driver, in the temporary folder"""
+    top = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(OLD_DLL))))))
+    git = ["git", "-C", ra.REPO_ROOT]
+    subprocess.run([*git, "fetch", "--depth", "1", "https://github.com/HarmenGrosseDeters/geometry3Sharp", OLD_SHA], check=True)
+    subprocess.run([*git, "worktree", "add", "--force", "--detach", top, OLD_SHA], check=True)
+    there = os.path.join(top, "benchmarks", "MeshAutoRepairThingi")
+    os.makedirs(there, exist_ok=True)       # (an older version may not have this benchmark)
+    for name in ("Program.cs", "MeshAutoRepairThingi.csproj"):
+        shutil.copy(os.path.join(ra.BENCH_DIR, name), there)
+    subprocess.run(["dotnet", "build", there, "-c", "Release", "-p:RunAnalyzers=false", "-v", "q"], check=True, stdout=subprocess.DEVNULL)
 
 
 def write_canary(path):
@@ -141,6 +297,29 @@ def canary_ok(r):
     return r.get("verdict") == "right" and abs((r.get("out_signed_volume") or 0) - 1.5) < 1e-9
 
 
+def planted_errors():
+    """run branch: what file and result differ in, on made pairs with a known answer"""
+    box = ra._make_box_verts_tris
+    cube = box(0, 0, 0, 1, 1, 1)
+    small, far = box(2, 0, 0, 2.15, 0.15, 0.15), box(2, 0, 0, 2.03, 0.03, 0.03)
+    pairs = [("nothing", cube, cube, []),
+             ("a side moved by a tenth of a cell", cube, box(0, 0, 0, 1, 1, 0.999), []),
+             ("a body of 0.3 % is missing", ra._merge_meshes(*cube, *small), cube, ["lost", "outside", "part gone"]),
+             ("a body of 0.003 % is flat", ra._merge_meshes(*cube, *far), ra._merge_meshes(*cube, *box(2, 0, 0, 2.03, 0.03, 0.0001)), ["part gone"]),
+             ("a hollow space is filled", ra._merge_meshes(*cube, *box(0.3, 0.3, 0.3, 0.5, 0.5, 0.5, invert=True)), cube, ["added"]),
+             ("a body is added", cube, ra._merge_meshes(*cube, *small), ["added surface"])]
+    with tempfile.TemporaryDirectory(prefix="g3pe_") as td:
+        a, b = os.path.join(td, "a.g3ar"), os.path.join(td, "b.g3ar")
+        for name, file, result, expected in pairs:
+            ra.write_g3ar(a, *file)
+            ra.write_g3ar(b, *result)
+            d = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", a, b], 60)[0] or {}
+            got = to_look({"verdict": "right", **d, "hd_out_to_in_rel": 0.4 if name == "a body is added" else 0})
+            if got != expected:
+                sys.exit(f"PLANTED ERROR NOT FOUND: {name}: {got}, expected {expected}: {d}")
+    print(f"planted errors ok ({len(pairs)} pairs)", flush=True)
+
+
 def run(cases, out, data, modes):
     if os.path.commonpath([os.path.abspath(data), ra.REPO_ROOT]) == ra.REPO_ROOT:
         sys.exit("--data must be outside the repository")
@@ -150,10 +329,13 @@ def run(cases, out, data, modes):
     print("selfcheck ok", json.dumps(prov), flush=True)
 
     def emit(w, row):
+        if row.get("mode") in PAIR:
+            row["look"] = to_look(row)
         w.write(json.dumps(row) + "\n")
         w.flush()
         print("row|", json.dumps(row), flush=True)
 
+    planted_errors()
     with open(cases) as f:
         todo = [json.loads(x) for x in f if x.strip()]
     with open(out, "w") as w, tempfile.TemporaryDirectory(prefix="g3rr_") as td:
@@ -163,7 +345,18 @@ def run(cases, out, data, modes):
         emit(w, {"id": CANARY, "source": "canary", **row, **prov})
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
+        paired = "robust_old" in modes      # (alone for a third version, whose rows are read beside those of the first run)
+        if paired:
+            old = repair_and_judge(src, "robust_old", td, True)
+            print("old library", old.get("library"), old["verdict"], flush=True)
+            if old.get("library") != OLD_SHA or row.get("library") == OLD_SHA or abs((old.get("out_signed_volume") or 0) - 1.5) > 1e-9:
+                sys.exit("CANARY FAILED: the older library is not the one that was asked for, or it is wrong on the canary")
         for c in todo:
+            if c["source"] == "holes":
+                holes(c, data, td)
+        for c in todo:
+            if c["source"] == "holes":
+                continue
             head = {"id": c["id"], "idx": c["idx"], "source": c["source"]}
             f = os.path.join(data, os.path.basename(c["path"]))
             state, load = "", None
@@ -178,10 +371,23 @@ def run(cases, out, data, modes):
                 emit(w, {**head, "mode": "load", "verdict": state})
                 continue
             measured = False
-            for m in modes:
-                row = repair_and_judge(src, m, td)
+            damage, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", src], JUDGE_TIMEOUT_S)
+            damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
+            kind = group(damage)
+            damage["group"] = kind
+            if False:      # (run branch: only light damage is repaired)
+                emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
+                continue
+            # (the first of two repairs may find the machine colder)
+            for m in modes if c["idx"] % 2 == 0 else reversed(modes):
+                row = repair_and_judge(src, m, td, paired)
                 measured = measured or bool(row.get("vis_samples"))
-                emit(w, {**head, "tris": load["tris"], **row})
+                emit(w, {**head, "tris": load["tris"], **row, **damage})
+                if m == "robust" and row.get("fills") in ("tried", "taken"):      # (run branch: the same with the shape-keeping cleanup in the second try)
+                    os.environ["G3_FILLS_SHAPE"] = "1"
+                    row = repair_and_judge(src, m, td, paired)
+                    os.environ["G3_FILLS_SHAPE"] = "0"
+                    print("shape|", json.dumps({**head, **row, **damage}), flush=True)
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
                 j, ms, late, crashed, _ = ra._run_subprocess_json([ra.JUDGE_BIN, src, src], JUDGE_TIMEOUT_S)
                 emit(w, {**head, "tris": load["tris"], "mode": "input", "verdict": "measured" if j and not late and not crashed else "not_measured", "ms": round(ms), **(j if j and not late and not crashed else {})})
@@ -221,7 +427,7 @@ def summary(paths, planned=0, shards=0, without=()):
     for r in rows:
         modes.setdefault(r["id"], set()).add(r["mode"])
     ran = set().union(*modes.values()) & set(MODES)
-    cut = sorted(i for i, m in modes.items() if "load" not in m and not ran <= m)
+    cut = sorted(i for i, m in modes.items() if not m & {"load", "other"} and not ran <= m)
     missing += [f"some modes of {', '.join(cut)}"] if cut else []
     if set(without) - set(modes):
         sys.exit(f"--without names files that are not in the rows: {sorted(set(without) - set(modes))[:5]}")
@@ -255,7 +461,7 @@ def summary(paths, planned=0, shards=0, without=()):
             blind = [r for r in ok if not r.get("wn_iou_valid")]
             print(f"- right, but the inside was not compared because the directions of the faces in the file contradict each other or enclose too little: {len(blind)} of {len(ok)}"
                   + (f" ({', '.join(r['id'] for r in blind)})" if blind else ""))
-            if mode == "robust":
+            if mode in PAIR:
                 silent = [r for r in wrong if r.get("marks", "None") == "None"]
                 print(f"- reported as a success but wrong: {share(len(wrong), len(mr + unread))}; without any mark (silent): {share(len(silent), len(mr + unread))}; right results that carry a mark: {sum(r.get('marks', 'None') != 'None' for r in ok)}")
                 print("- made by: " + ", ".join(f"{k} {v} ({sum(r['verdict'] == 'right' for r in mr if r.get('path') == k)} right)" for k, v in Counter(r.get("path", "no answer") for r in mr).most_common()))
@@ -272,7 +478,7 @@ def summary(paths, planned=0, shards=0, without=()):
             for v, n in Counter(r["verdict"] for r in mr).most_common():
                 sub = [r for r in mr if r["verdict"] == v]
                 tris = sorted(r["tris"] for r in sub)
-                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode == "robust" and v not in NOT_WRONG else ""
+                quiet = sum(r.get("marks", "None") == "None" for r in sub) if mode in PAIR and v not in NOT_WRONG else ""
                 ex = "" if v == "right" else "; ".join(f"{r['id']} {r.get('reason') or r['detail']}" for r in sub[:6])
                 print(f"| {v} | {n} | {quiet} | {tris[len(tris) // 2]} | {ex} |")
             print()
@@ -281,12 +487,53 @@ def summary(paths, planned=0, shards=0, without=()):
     return 2 if bad_canary else 3 if missing else 0
 
 
+def mcnemar(won, lost):
+    """the exact two-sided p value: were won and lost files equally likely"""
+    n = won + lost
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(min(won, lost) + 1)) / 2 ** n) if n else 1.0
+
+
+CLEAR_NET, CLEAR_P = 9, 0.05        # (registered on #4098 for 300 files: 3 points, and no accident)
+
+
+def pairs(paths):
+    """new against old on the same files; right by the judge alone (verdict_without_marks), a refusal and a file over the time limit count as not right in both"""
+    _, rows = load_rows(paths)
+    for source in sorted({r["source"] for r in rows}):
+        new, old = ({r["id"]: r for r in rows if r["source"] == source and r["mode"] == m} for m in PAIR)
+        if not new:
+            continue
+        both, files = sorted(set(new) & set(old)), len({r["id"] for r in rows if r["source"] == source})
+        ok = lambda r: r["plain"] == "right"
+        won, lost = [i for i in both if ok(new[i]) and not ok(old[i])], [i for i in both if ok(old[i]) and not ok(new[i])]
+        p = mcnemar(len(won), len(lost))
+        print(f"## {source}: new against old on {len(both)} files ({files - len(both)} of {files} files could not be read)")
+        print("| | old | new |\n|---|---|---|")
+        count = lambda what: f"{sum(what(old[i]) for i in both)} | {sum(what(new[i]) for i in both)}"
+        wrong = lambda r: r["verdict"] not in NOT_WRONG
+        print("| right (of all files) | " + " | ".join(share(sum(ok(d[i]) for i in both), files) for d in (old, new)) + " |")
+        print("| reported as a success but wrong | " + count(wrong) + " |")
+        print("| of these without any mark | " + count(lambda r: wrong(r) and r.get("marks", "None") == "None") + " |")
+        print("| to be looked at | " + count(lambda r: r["verdict"] in LOOK) + " |")
+        print("| refused | " + count(lambda r: r["verdict"] == "refused") + " |")
+        print("| no answer in time, crash, not judged | " + count(lambda r: r["verdict"] in ("timeout", "crash", "not_judged")) + " |")
+        done = [i for i in both if all(d[i]["verdict"] not in ("timeout", "crash") for d in (old, new))]
+        times = [sorted(d[i]["ms"] for i in done) for d in (old, new)]
+        if done:
+            print("| time of the files that both finish: sum, median (s) | " + " | ".join(f"{sum(t) / 1000:.0f}, {t[len(t) // 2] / 1000:.2f}" for t in times) + " |")
+        print(f"\nwon {len(won)}: {', '.join(won)}\nlost {len(lost)}: {', '.join(lost)}")
+        clear = len(won) - len(lost) >= CLEAR_NET and p <= CLEAR_P
+        print(f"net {len(won) - len(lost):+d} of {files} files, exact McNemar p = {p:.3f}" + (f": {'CLEARLY BETTER' if clear else 'not clearly better'} (bar: net {CLEAR_NET} or more and p <= {CLEAR_P})" if source == "web" and files == 300 else ""))
+        changed = Counter((old[i]["plain"], new[i]["plain"]) for i in both if old[i]["plain"] != new[i]["plain"])
+        print("changed: " + ("; ".join(f"{a} to {b} {n}" for (a, b), n in changed.most_common()) or "none") + "\n")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(MODES))
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust,robust_old")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)
@@ -297,7 +544,13 @@ def main(argv=None):
         modes = a.modes.split(",")
         if any(m not in MODES for m in modes):
             sys.exit(f"modes are {MODES}")
+        if "robust_old" in modes and not os.path.exists(OLD_DLL):
+            build_old()
+        global REPAIR_TIMEOUT_S, JUDGE_TIMEOUT_S
+        REPAIR_TIMEOUT_S = JUDGE_TIMEOUT_S = 1800.0      # (run branch: the slow ones are to end)
         return run(a.cases, a.rows, a.data, modes)
+    if any(r["mode"] == "robust_old" for r in load_rows(a.rows)[1]):
+        pairs(a.rows)
     return summary(a.rows, a.planned, a.shards, {i for i in a.without.replace(" ", "").split(",") if i})
 
 
