@@ -770,7 +770,7 @@ namespace VolumetricUntanglerBenchmark
                 TetMesh3 tm = null;
                 string prepErr = null;
                 try {
-                    DMesh3 m = StandardMeshReader.ReadMesh(path);
+                    DMesh3 m = StandardMeshReader.ReadMergedMesh(path);
                     double diag = m.CachedBounds.DiagonalLength;
                     if (!(diag > 0) || !double.IsFinite(diag)) {
                         prepErr = "degenerate bounds";

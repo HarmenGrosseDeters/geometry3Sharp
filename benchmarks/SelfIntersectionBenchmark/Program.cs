@@ -84,7 +84,7 @@ static class Program
             MetricStars("grid_80k_every_vertex_hub (HubDegree 6)", Tilted(GridMesh(200)), mruns, only, 6);
         }
         if (A.ContainsKey("thingi")) {
-            DMesh3 m = StandardMeshReader.ReadMesh(A["thingi"]);
+            DMesh3 m = StandardMeshReader.ReadMergedMesh(A["thingi"]);
             int passes = A.ContainsKey("thingi_passes") ? int.Parse(A["thingi_passes"]) : 5;
             string name = "thingi_" + System.IO.Path.GetFileNameWithoutExtension(A["thingi"]);
             double factor = A.ContainsKey("thingi_factor") ? double.Parse(A["thingi_factor"], System.Globalization.CultureInfo.InvariantCulture) : 1.0;

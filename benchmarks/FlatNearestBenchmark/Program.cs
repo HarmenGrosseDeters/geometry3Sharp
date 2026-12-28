@@ -478,7 +478,7 @@ static partial class Program
 
         for (int mi = 0; mi < models.Count; ++mi) {
             var (id, path, _) = models[mi];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             if (mesh == null || mesh.TriangleCount == 0)
                 throw new Exception($"Failed to load {path}");
             var tree = new ProfilingAABBTree(mesh);
@@ -701,7 +701,7 @@ static partial class Program
 
         for (int mi = 0; mi < models.Count; ++mi) {
             var (id, path, _) = models[mi];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             if (mesh == null || mesh.TriangleCount == 0)
                 throw new Exception($"Failed to load {path}");
 
@@ -955,7 +955,7 @@ static partial class Program
 
         foreach (int mi in indices) {
             var (id, path, _) = models[mi];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             double d = relD * mesh.CachedBounds.DiagonalLength;
 
             // Warm-up (both arms) + bit-identity verification
@@ -1017,7 +1017,7 @@ static partial class Program
 
         foreach (int mi in indices) {
             var (id, path, _) = models[mi];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             double meanEdge = EstimateMeanEdge(mesh);
             int passes = mesh.TriangleCount <= 25000 ? 10 : mesh.TriangleCount <= 100000 ? 5 : 2;
 
@@ -1084,7 +1084,7 @@ static partial class Program
 
         for (int mi = 0; mi < models.Count; ++mi) {
             var (id, path, _) = models[mi];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             var refTree = new DMeshAABBTree3(mesh, true);
             int thresh = DMeshAABBTree3.FlatNearestThreshold(mesh.TriangleCount);
             int crossQ = Math.Max(40000, thresh * 5);

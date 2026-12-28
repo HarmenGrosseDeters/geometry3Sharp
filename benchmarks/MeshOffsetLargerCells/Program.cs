@@ -57,7 +57,7 @@ static class Program
         bool larger = args[3] == "larger";
         // (the first call of the code is not part of the time)
         Make(new TrivialBox3Generator { NoSharedVertices = false }.Generate().MakeDMesh(), 0.1, larger).Compute();
-        DMesh3 m = StandardMeshReader.ReadMesh(args[0]);
+        DMesh3 m = StandardMeshReader.ReadMergedMesh(args[0]);
         double d = double.Parse(args[2]) * m.CachedBounds.DiagonalLength * (args[1] == "Outward" ? 1 : -1);
         MeshOffset o = Make(m, d, larger);
         var time = Stopwatch.StartNew();
