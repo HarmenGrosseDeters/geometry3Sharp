@@ -63,6 +63,8 @@ namespace g3cli.Tests
             }
             JsonNode wrapTool = tools.First(t => S(t["name"]) == "wrap");
             Assert.Equal("boolean", S(wrapTool["inputSchema"]["properties"]["snap_to_input"]["type"]));
+            Assert.Equal("boolean", S(wrapTool["inputSchema"]["properties"]["fit_to_input"]["type"]));
+            Assert.Equal("number", S(wrapTool["inputSchema"]["properties"]["fit_tolerance"]["type"]));
             Assert.Equal("boolean", S(wrapTool["inputSchema"]["properties"]["pull_pinch_points"]["type"]));
             Assert.Equal("integer", S(wrapTool["inputSchema"]["properties"]["max_estimated_triangles"]["type"]));
             Assert.Equal("number", S(wrapTool["inputSchema"]["properties"]["max_alpha_coarsening"]["type"]));

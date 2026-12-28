@@ -84,7 +84,7 @@ new Reducer(twoSided) {
 
 ## 3. Exact Self-Intersection Guard (`PreventSelfIntersections`)
 
-On thin-walled or concave geometry, unconstrained QEM collapses can pull one wall through an adjacent sheet. Setting `PreventSelfIntersections = true` runs `TriangleTriangleFilter` in front of exact triangle-triangle intersection checks (including coplanar and touching boxes) and skips any collapse that would introduce a crossing.
+On thin-walled or concave geometry, unconstrained QEM collapses can pull one wall through an adjacent sheet. Setting `PreventSelfIntersections = true` runs `TriangleTriangleFilter` in front of exact triangle-triangle intersection checks (including coplanar and touching boxes) and skips any collapse that would introduce a crossing. Without it, the `Reducer` checks its result and repeats the reduction with the option only where crossings appear (`CheckSelfIntersections`, on by default; switched off below to show the unchecked result).
 
 <!-- snippet: Tutorial02MeshSimplificationExample.cs#self-intersection-guard -->
 ```csharp
@@ -92,7 +92,7 @@ DMesh3 input = CreateThinGapUChannel();
 
 DMesh3 unsafeMesh = new DMesh3(input);
 new Reducer(unsafeMesh) {
-    PreventSelfIntersections = false,
+    PreventSelfIntersections = false, CheckSelfIntersections = false,
     PreventFoldOver = false
 }.ReduceToTriangleCount(36);
 
@@ -107,7 +107,7 @@ On `CreateThinGapUChannel()` (`92` tris, `0.02` gap with interlocking inner lips
 
 | Option | Reduced Tris | `MeshRobustRepair.NotCleanReason(..., checkSelfIntersections: true)` |
 |---|---|---|
-| `PreventSelfIntersections = false, PreventFoldOver = false` | `36` | `"self-intersections"` |
+| `CheckSelfIntersections = false, PreventFoldOver = false` | `36` | `"self-intersections"` |
 | `PreventSelfIntersections = true` | `36` | `""` (clean) |
 
 ![Certified two-sided deviation and exact self-intersection guard](assets/t02-deviation-and-self-intersection.png)
