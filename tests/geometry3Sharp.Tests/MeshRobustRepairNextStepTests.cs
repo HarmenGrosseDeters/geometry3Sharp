@@ -84,6 +84,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData("wrap on")]
+        [InlineData("wrap off")]
         [InlineData("no wrap allowed")]
         [InlineData("no new surface allowed")]
         [InlineData("open surfaces refused")]
@@ -96,7 +97,7 @@ namespace geometry3Sharp.Tests
             if (why == "wrap does not fit")
                 MeshEditor.Append(input, Box(new Vector3d(8, 0, 0), new Vector3d(9, 1, 1)));
             MeshRobustRepair r = Applied(Gives(input, box, c => {
-                c.WrapInput = why == "wrap on" ? All : c.WrapInput;
+                c.WrapInput = why == "wrap on" ? All : why == "wrap off" ? MeshRobustRepair.InputWraps.None : c.WrapInput;
                 c.AlphaWrapFallback = why != "no wrap allowed";
                 c.NewSurfaceFallback = why != "no new surface allowed";
                 c.RefuseOpenSurfaces = why == "open surfaces refused";
@@ -165,6 +166,49 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Applied(Gives(input, box, c => { c.MaxLostSurfaceShare = 1; c.NoLostPartCheck = true; }));
             Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses & MeshRobustRepair.Losses.OuterSurface);
             Assert.Equal(named ? MeshRobustRepair.NextStepWrapInput : "", r.NextStep);
+        }
+
+        // a closed box as loose triangles whose corners differ in the last digits: no opening, but nothing joins. The sentence names that cause too, and the wrap closes it
+        [Fact]
+        public void PartsThatDoNotJoinExactly_AreNamedAsSuch()
+        {
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One), input = Loose(box);
+            Assert.False(MeshRobustRepair.has_opening_wider_than(input, 0));
+            var rnd = new Random(1);
+            foreach (int v in input.VertexIndices())
+                input.SetVertex(v, input.GetVertex(v) + 1e-12 * new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()));
+            MeshEditor.Append(input, Box(new Vector3d(1.5, 0, 0), new Vector3d(2, .5, .5)));
+            MeshRobustRepair r = Applied(Gives(input, box, c => { c.MaxLostSurfaceShare = 1; c.NoLostPartCheck = true; }));
+            Assert.Equal(MeshRobustRepair.NextStepWrapInput, r.NextStep);
+            Assert.Contains("parts that do not join exactly", r.NextStep);
+            MeshRobustRepair wrap = Applied(Gives(input, box, c => { c.WrapInput = All; c.NoLostPartCheck = true; }));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(wrap.Mesh));
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, wrap.ResultPath);
+            Assert.InRange(Invariance.Volume(wrap.Mesh), 1.125, 1.2);
+        }
+
+        // two small loose discs beside a box and a small open one: none is wide, but the refusal itself says that an open part is lost
+        [Fact]
+        public void SmallLostSheets_NameTheWrap_WhichThenWorks()
+        {
+            DMesh3 input = Box(Vector3d.Zero, 2 * Vector3d.One), open = Box(new Vector3d(0, 0, 3), new Vector3d(.05, .05, 3.05));
+            open.RemoveTriangle(0);
+            MeshEditor.Append(input, open);
+            foreach (double y in new[] { 0, 0.9 }) {
+                int c = input.AppendVertex(new Vector3d(4, y, 0.4));
+                int[] rim = Enumerable.Range(0, 12).Select(k => input.AppendVertex(new Vector3d(4 + 0.05 * Math.Cos(k * Math.PI / 6), y + 0.05 * Math.Sin(k * Math.PI / 6), 0.4))).ToArray();
+                for (int k = 0; k < 12; ++k)
+                    input.AppendTriangle(c, rim[k], rim[(k + 1) % 12]);
+            }
+            Assert.False(MeshRobustRepair.has_opening_wider_than(input, MeshRobustRepair.WideOpeningShare * input.GetBounds().DiagonalLength));
+            MeshRobustRepair r = Repair(input);
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.LostFarOpenPart, r.ResultReason);
+            Assert.Equal(MeshRobustRepair.NextStepWrapInput, r.NextStep);
+            MeshRobustRepair wrap = Repair(input, x => x.WrapInput = All);
+            Assert.True(wrap.Apply(), wrap.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(wrap.Mesh));
+            Assert.Equal("", wrap.NextStep);
         }
 
         // the reasons that have nothing to do with openings, also where the file has one

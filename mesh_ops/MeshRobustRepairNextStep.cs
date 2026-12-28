@@ -8,12 +8,12 @@ namespace gs
     {
         /// <summary>
         /// A sentence for the user on what to try next, "" if nothing is known to help. Text only: no result depends on it. So far NextStepWrapInput: the repair was refused, or its result has lost surface or a body
-        /// (OuterSurface, OpenSurface or Body in ResultLosses), and the surface of the input has a wide opening. Not after a refusal with another cause (eg coordinates out of range, a filled hollow space, parts far apart),
-        /// after a cancel, where a wrap of the file is on, has failed or cannot fit (WrapInput = SurfaceFilesAndFailures; parts far apart), or where the caller allows none (AlphaWrapFallback, NewSurfaceFallback, RefuseOpenSurfaces)
+        /// (OuterSurface, OpenSurface or Body in ResultLosses), and the input has a wide opening, an open sheet or a long seam whose two sides do not join exactly. Not after a refusal with another cause (eg coordinates out of range, a filled hollow space, parts far apart),
+        /// after a cancel, where a wrap of the file is on, has failed or cannot fit (WrapInput = SurfaceFilesAndFailures; parts far apart), or where the caller allows none (WrapInput = None, AlphaWrapFallback, NewSurfaceFallback, RefuseOpenSurfaces)
         /// </summary>
         public string NextStep { get; private set; } = "";
-        /// <summary> NextStep: a repair cannot close the wide openings of the file, the wrap of the file as given can go around them </summary>
-        public const string NextStepWrapInput = "the file has wide openings or open sheets, which a repair cannot close or keep reliably. Next step: MeshRobustRepair.WrapInput = InputWraps.SurfaceFilesAndFailures gives an outer shape "
+        /// <summary> NextStep: the wrap of the file as given goes around what a repair cannot close: wide openings, open sheets, parts that do not join exactly </summary>
+        public const string NextStepWrapInput = "the file has wide openings, open sheets or parts that do not join exactly, which a repair cannot close or keep reliably. Next step: MeshRobustRepair.WrapInput = InputWraps.SurfaceFilesAndFailures gives an outer shape "
             + "that follows the file in place of the repair: a solid around its surfaces, with thin walls where the file is open. It closes narrow gaps (up to about 0.7 % of the diagonal) and can fill rooms with small doors";
 
         // NextStep: a wide opening, in diagonals of the input. (the repair closes smaller ones well, and the wrap makes a hollow body of a solid with one)
@@ -26,7 +26,7 @@ namespace gs
         {
             if ((ok && (losses & (Losses.OuterSurface | Losses.OpenSurface | Losses.Body)) == 0) || given == null || given.TriangleCount == 0 || InputWrapReason != "" || wrapOfFileFailed)
                 return "";
-            if (WrapInput == InputWraps.SurfaceFilesAndFailures || AlphaWrapFallback == false || NewSurfaceFallback == false || RefuseOpenSurfaces)
+            if (WrapInput == InputWraps.SurfaceFilesAndFailures || WrapInput == InputWraps.None || AlphaWrapFallback == false || NewSurfaceFallback == false || RefuseOpenSurfaces)
                 return "";
             foreach (string cause in OtherCauses)
                 if (ok == false && ResultReason.Contains(cause))
@@ -34,11 +34,13 @@ namespace gs
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             if (wrap_fits(given, diagonal) == false)
                 return "";
-            return has_opening_wider_than(given, WideOpeningShare * diagonal) && CancelF() == false ? NextStepWrapInput : "";
+            // (the reason LostFarOpenPart names an open part itself, however small: eg loose leaves)
+            bool open = (ok == false && ResultReason.Contains(LostFarOpenPart)) || has_opening_wider_than(given, WideOpeningShare * diagonal);
+            return open && CancelF() == false ? NextStepWrapInput : "";
         }
 
         // is there a closed walk of open edges with an opening wider than this? The width is four times the area (of the vector area, so a bent rim reads a little small) by the length: the diameter of a round hole,
-        // twice the width of a slit, 0 for a crack. An edge is open if one triangle alone has it, by the positions of the corners: files store triangles loose, turned or twice, and bodies that touch share edges
+        // twice the width of a slit, 0 for a crack. An edge is open if one triangle alone has it, by the positions of the corners: files store triangles loose, turned or twice, and bodies that touch share edges. A seam whose sides have different points, or points that differ in the last digits, reads as open too: the wrap closes it
         internal static bool has_opening_wider_than(DMesh3 m, double width)
         {
             var ids = new Dictionary<Vector3d, int>();
