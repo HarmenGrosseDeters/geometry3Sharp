@@ -18,7 +18,9 @@ one() {
   if [ "${FTETWILD:-0}" = 1 ]; then
     timeout 900 dotnet "$DLL" faces "$f" "$DIR/$id.faces" x 2> "$DIR/err" < /dev/null
     echo "$id | ftetwild | starts, closed" | say
-    info=$(cd "$DIR" && timeout 960 python3 "$HERE/ftetwild.py" "$DIR/$id.faces" "$DIR/$id.tets" 2> "$DIR/err" < /dev/null | tail -n 1); ended "$id" ftetwild "${PIPESTATUS[0]}"
+    # (its last line of errors, as Python gives the cause there)
+    (cd "$DIR" && timeout 960 python3 "$HERE/ftetwild.py" "$DIR/$id.faces" "$DIR/$id.tets" > "$DIR/info" 2> "$DIR/err" < /dev/null); rc=$?; info=$(tail -n 1 "$DIR/info")
+    [ $rc -eq 0 ] || echo "$id | ftetwild | EXIT $rc $(grep -v '^ *$' "$DIR/err" | tail -n 1 | head -c 300 | sed "s#$DIR##g")" | say
     [ -s "$DIR/$id.tets" ] && [ -n "$info" ] && { timeout 3600 dotnet "$DLL" outside "$DIR/$id.tets" "$f" "$info" 2> "$DIR/err" < /dev/null | say; ended "$id" ftetwild "${PIPESTATUS[0]}"; }
   fi
   # (fTetWild leaves files of its own in the current folder)
