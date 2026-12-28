@@ -55,7 +55,7 @@ Guard.Normal = normalGuard;
 Console.WriteLine($"normal-guard {normalGuard}");
 
 if (args.Length >= 2 && args[0] == "--model") {
-    CompareModel(StandardMeshReader.ReadMesh(args[1]) ?? throw new ArgumentException("Unreadable mesh."));
+    CompareModel(StandardMeshReader.ReadMergedMesh(args[1]) ?? throw new ArgumentException("Unreadable mesh."));
     return;
 }
 
