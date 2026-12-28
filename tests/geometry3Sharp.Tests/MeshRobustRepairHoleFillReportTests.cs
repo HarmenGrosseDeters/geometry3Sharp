@@ -172,6 +172,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, robust.CurvedSheetsCapped);
             Assert.Equal(1, robust.HoleFillCount);
             Assert.InRange(robust.LargestHoleFillShare, 1.0 / 605 * 0.999, 1.0 / 605 * 1.001);
+            // the same object again, on its own result: nothing left to close
+            Assert.True(robust.Apply(), robust.ResultReason);
+            Assert.Equal(0, robust.HoleFillCount);
+            Assert.Equal(0.0, robust.LargestHoleFillShare);
         }
 
         static DMesh3 HoledOverlap()
