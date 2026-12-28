@@ -140,8 +140,8 @@ namespace geometry3Sharp.Tests
             cells[x, y] = true;
             for (int k = 1, tries = 0; k < want && tries < 200; ++tries) {
                 int d = r.Next(4);
-                x = Math.Clamp(x + (d == 0 ? 1 : d == 1 ? -1 : 0), 0, w - 1);
-                y = Math.Clamp(y + (d == 2 ? 1 : d == 3 ? -1 : 0), 0, w - 1);
+                x = Math.Max(0, Math.Min(x + (d == 0 ? 1 : d == 1 ? -1 : 0), w - 1));
+                y = Math.Max(0, Math.Min(y + (d == 2 ? 1 : d == 3 ? -1 : 0), w - 1));
                 if (!cells[x, y]) {
                     cells[x, y] = true;
                     k++;
