@@ -1232,7 +1232,11 @@ static partial class Program
             return 2;
         }
 
+        if (args[0] == "child")
+            return RunUsersAllChild(args[1], args[2] == "on", args[3]);
         // real-data-run.yml (kind: bench) passes: dotnet run -- <extra args...> <data folder>
+        if (args[0] == "users-all")
+            return RunUsersAll(args[args.Length - 1], 3);
         bool isLegacySubcommand = args[0] == "profile" || args[0] == "bench" || args[0] == "lazy-short"
             || args[0] == "worst-case" || args[0] == "users-offset"
             || args[0] == "users-remesh" || args[0] == "users-remesh-inline";

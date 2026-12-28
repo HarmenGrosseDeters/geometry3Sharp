@@ -48,3 +48,9 @@ Why **boxes-only 1T at `256 + N/2`** was chosen:
 - Eliminating the 80 B/tri corner copy cuts flat memory by **58.7%** (`53.4 B/tri`, 0.54–20.32 MB) and cuts single-threaded copy time to **11.3% of `Build()`** (0.4–12.4 ms with `GC.AllocateUninitializedArray` + `stackalloc` DFS), while keeping **66%** of the bare query gain (`-23.8%` 1T warm, `-22.9%` 1T cold, `-24.1%` 2T warm, all bit-identical) and **71%** of `MeshOffset`'s whole-run gain (`-20.1%` vs `-28.3%`).
 - Multi-threaded copy added `origOfSlot` allocation and threadpool wake-up jitter that worsened the worst-case bound (`+21.7%` at `N/8`, `+6.1%` at `N/2`), whereas single-threaded copy stays strictly below `+3.2%` across all 10 models when runs stop immediately after the copy triggers at `256 + N/2`.
 - Short and early-refusal runs (`1458678`: `-1.6%`) allocate `0 B` of flat arrays.
+
+## users-all
+
+`users-all <data folder>` runs MeshOffset, a Remesher with projection and MeshRobustRepair (on a damaged copy) with `UseFlatNearest`
+off, on and off again (the control), each run in a process of its own, three rounds in rotating order. It prints the times, the peak
+memory, the bytes per triangle of the flat layout and whether the results are identical bit for bit (#4351).
