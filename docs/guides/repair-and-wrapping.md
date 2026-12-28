@@ -162,6 +162,13 @@ if (robust.Apply()) {
 }
 ```
 
+### Known limits where `Apply()` is `true`
+
+Both can give a wrong shape; look at results that matter.
+
+- **A narrow gap filled, or a lid on an open shell, without any mark.** The grid of the solidify step closes what is narrower than a cell, eg slots of 0.14 % of the diagonal, and a bowl of one sheet comes back as a solid with a flat top. `AddedSurfaceShare` (with `MeasureAddedSurface = true`) shows a lid as new surface. A filled gap has no sure sign ([#3719](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3719)).
+- **Only a thin skin, with most of the solid missing** (up to 98 % on a built case, 73 to 89 % on two web files). The alpha wrap got in through openings wider than alpha. The result is marked `EnclosedSpace` in `ResultLosses`; the mark also appears on usable results around enclosed air, eg a lampshade (5 of 16 marked ones). Check marked results, or set `RefuseWrapMissingVolume = true` to refuse them ([#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494)).
+
 ### Progressive Fallback Ladder
 
 1. **Clean pass-through (`PassThroughCleanParts`, default `true`):** Clean isolated closed components (up to 64, non-touching boxes) pass through untouched (`PassedThroughTriangles`). An input that is clean as a whole (including cavities) returns immediately (`ResultPath = PassThrough`, `RepairVolumeIoU` NaN) unless `ConfigureRepair` is set (e.g., to enforce a custom `MinEdgeLengthTol`): then every part is repaired.
