@@ -9,7 +9,7 @@ on:
         description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration)'
         default: ''
       per_class:
-        description: 'Models per size class (5 classes)'
+        description: 'Models per size class (7 classes)'
         default: '1'
       skip:
         description: 'Models per class an earlier run has taken'
@@ -50,8 +50,8 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: ${{ inputs.per_class == '1' && '5' || '30' }}
-          G_SHARDS: ${{ inputs.per_class == '1' && '2' || '6' }}
+          G_MODELS: ${{ inputs.per_class == '1' && '7' || '98' }}
+          G_SHARDS: ${{ inputs.per_class == '1' && '2' || '20' }}
           G_SEC_PER_CASE: '200'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
@@ -64,7 +64,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ fromJSON(inputs.per_class == '1' && '1' || '4') }}
       matrix:
-        part: ${{ fromJSON(inputs.per_class == '1' && '[0, 1]' || '[0, 1, 2, 3, 4, 5]') }}
+        part: ${{ fromJSON(inputs.per_class == '1' && '[0, 1]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +75,7 @@ jobs:
       - name: Canary, then speed on 1, 2 and 4 cores, memory and quality beside one core and meshoptimizer (#2229)
         env:
           PART: ${{ matrix.part }}
-          PARTS: ${{ inputs.per_class == '1' && '2' || '6' }}
+          PARTS: ${{ inputs.per_class == '1' && '2' || '20' }}
           PER_CLASS: ${{ inputs.per_class }}
           SKIP: ${{ inputs.skip }}
           MO_COMMIT: 9e1f07b159d3cb777f1c67ed31fc11fd117986f4
