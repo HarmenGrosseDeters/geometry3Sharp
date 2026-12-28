@@ -206,9 +206,11 @@ static class Program
                 cases.Add(("curved", name, m, 0.05 * m.CachedBounds.DiagonalLength));
         if (A.ContainsKey("thingi"))
             foreach (string f in System.IO.Directory.GetFiles(A["thingi"]).OrderBy(f => f, StringComparer.Ordinal)) {
-                DMesh3 m = StandardMeshReader.ReadMesh(f);
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(f);
                 if (m != null && m.TriangleCount > 0)
                     cases.Add(("thingi", System.IO.Path.GetFileNameWithoutExtension(f), m, MeanEdge(m)));
+                else
+                    Console.Error.WriteLine("skipped " + System.IO.Path.GetFileName(f) + ": unreadable or empty");
             }
 
         Remesh(cases[0].input, cases[0].target, qualities[0], preventOn, pinAngle, sizing, out _, out _);      // warm-up (JIT)

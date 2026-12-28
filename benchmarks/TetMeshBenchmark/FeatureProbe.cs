@@ -319,7 +319,7 @@ static class FeatureProbe
     {
         Console.WriteLine("input,mode,status,tets,time_s,crease_dev_convex_max/mean_concave_max/mean_in_offsets,min_dihedral,p01_dihedral,boundary_tris,dihMet,creases,extra");
         foreach (string f in files) {
-            DMesh3 input = StandardMeshReader.ReadMesh(f);
+            DMesh3 input = StandardMeshReader.ReadMergedMesh(f);
             string name = System.IO.Path.GetFileName(f);
             var samples = CreaseSamples(input, 30);
             double offset = 0;
