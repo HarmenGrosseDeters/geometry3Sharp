@@ -114,6 +114,9 @@ def summary(paths):
     for k in KINDS:
         line(k, [r for r in usable if r["kind"] == k])
     line("not usable after all", [r for r in ok if not r["usable"]])
+    line("of the usable: an input partly inside out", [r for r in usable if r.get("inside_out")])
+    print(f"\nFiles that are no solid because they are inside out as a whole: {sum(r.get('no_solid_closed', 0) for r in rows)}, named by the partition: {sum(r.get('no_solid_named', 0) for r in rows)}. "
+          f"The others are not closed. A region that an input goes round the wrong way is not in any material; the partition must name the input (InsideOutVolumes), else the scene counts as wrong.")
     runs = [(r, x) for r in usable for x in r["runs"] if "s" in x]
     if runs:
         f = sorted(x["s"] / expected(r["tris"]) for r, x in runs)
