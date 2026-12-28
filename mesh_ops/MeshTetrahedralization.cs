@@ -104,13 +104,13 @@ namespace gs
         /// 0, a negative value, NaN or infinity = off. A tet is refined while its circumradius exceeds 0.75 h (h at the
         /// tet's centroid), so the mean edge is about h and the mesh has about volume / (0.12 h^3) tets. Combines with SizeFunction and GradingFactor (the smallest size at a point wins).
         /// The boundary keeps the wrap's spacing (RelativeAlpha): tets at the fixed surface are not refined below its triangles
-        /// (counted in unrefined_bad_tets), and a size below MinSizeFactor * alpha is clamped.
+        /// (counted in unrefined_bad_tets), and a size below 0.25 * alpha is clamped.
         /// </summary>
         public double TargetEdgeLength = 0;
         /// <summary>
         /// size control: the wanted edge length at a point (absolute), evaluated at the centroid of each tet, serially, so it need not be thread-safe;
         /// null = off. A result that is NaN, not positive or infinite is invalid and means "no size here" (not the finest mesh: a buggy function must not turn into a
-        /// run of minutes): the other size options still apply there, and the samples are counted in InvalidSizeSamples. A valid size below MinSizeFactor * alpha is clamped
+        /// run of minutes): the other size options still apply there, and the samples are counted in InvalidSizeSamples. A valid size below 0.25 * alpha is clamped
         /// to it and counted in Counts["size_clamped_tets"]. It must be deterministic for a deterministic result.
         /// </summary>
         public Func<Vector3d, double> SizeFunction = null;
@@ -123,7 +123,7 @@ namespace gs
         /// size control, automatic (docs/algorithms/TET_MESHING.md, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
         /// at each valid vertex v of the wrap's surface (k_max = max(|K1|, |K2|) from MeshPrincipalCurvature with 1 smoothing round),
         /// graded into the interior by a 3D Lipschitz field with slope GradingFactor (or 0.5 when GradingFactor &lt;= 0, NaN or infinite),
-        /// and clamped below by MinSizeFactor * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
+        /// and clamped below by 0.25 * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
         /// (mean wrap edge + GradingFactor * d); when multiple size options are active, the smallest size at a point wins.
         /// Vertices with zero or non-finite curvature add no constraint. 0, a negative value, NaN or +infinity = off.
         /// </summary>
@@ -154,15 +154,15 @@ namespace gs
         /// measured with benchmarks/TetMeshBenchmark surfprobe: 419 of 76k tets on a sphere at h = diagonal / 40 and the default alpha, 2 of 79k with this option). With the option the wrap is
         /// made once more with a local alpha (MeshAlphaWrap.AlphaField, the field of MaxSurfaceDeviation): BoundaryAlphaPerSize * h at
         /// area-weighted input samples (h the smallest active size from TargetEdgeLength, SizeFunction, and CurvatureSizingFactor at the sample),
-        /// graded with a slope of 0.25, never above the uniform alpha and never below max(alpha / 4, 3 offsets) at default MinSizeFactor = 0.25
-        /// (or monotonically extended via BoundaryAlphaPerSize * MinSizeFactor * alpha for custom MinSizeFactor). With CurvatureSizingFactor, the interior
+        /// graded with a slope of 0.25, never above the uniform alpha and never below max(alpha / 4, 3 offsets)
+        ///. With CurvatureSizingFactor, the interior
         /// size field reuses the curvature field built from the uniform wrap when the follow wrap succeeds so boundary and interior match without sharp-edge feedback.
         /// Counts["boundary_size_fine_samples"] says how many samples got a finer alpha;
         /// Counts["boundary_size_wrap_failed"] = 1 if that wrap failed (the uniform wrap is then meshed, and MaxSurfaceDeviation starts from it as without
         /// this option). The wrap keeps the surface angle refinement (SurfaceMinAngleDegrees; without it the boundary triangles get worse and with them the
         /// tets on them). If the result misses the dihedral target, Compute() runs once more with half the gradation, as for MaxSurfaceDeviation
         /// (Counts["local_alpha_retry"]). Combines with MaxSurfaceDeviation: its passes start from these alphas (the smaller alpha wins, preserving
-        /// a custom MinSizeFactor floor below alpha / 4), and Counts["local_alpha_fine_samples"] then counts only the samples it refined beyond them.
+        /// a size floor below alpha / 4), and Counts["local_alpha_fine_samples"] then counts only the samples it refined beyond them.
         /// Off (the default) or without TargetEdgeLength / SizeFunction / CurvatureSizingFactor (GradingFactor already starts at the
         /// wrap's own spacing) or without input triangles: the output as before, bit for bit.
         /// </summary>

@@ -55,7 +55,7 @@ namespace gs
         public double SurfaceInputSolidShare { get; private set; } = double.NaN;
         /// <summary>
         /// Refuse a file of surfaces without thickness instead of making a solid of it, for callers that need the solid of a real body (cracks and missing
-        /// patches are fine). An input that is not closed and whose SurfaceInputSolidShare is below MinSolidShare is refused before any repair: Apply() false,
+        /// patches are fine). An input that is not closed and whose SurfaceInputSolidShare is below 0.5 is refused before any repair: Apply() false,
         /// ResultReason OpenSurfaceInput, ResultPath None, the mesh not repaired. A result that lacks open surfaces of the file or holds them as thin plates
         /// (OpenSurface or ThickenedSurface in ResultLosses, more than LostSurfaceMarkShare of the area; MarkLostSurface is taken as on), or has a part
         /// without thickness (at most a millionth of the diagonal: a sheet closed into a sliver), is refused too:

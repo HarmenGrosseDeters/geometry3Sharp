@@ -63,7 +63,7 @@ namespace gs
     /// grid contouring; an inset deeper than half the thickness of a part removes it. Status Empty means that nothing is left: it is proven
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
     /// 0.866 cells), or by a search on cubes for the deepest point of the input (MeshOffsetEmptyProof.cs, #3201). If a part thinner than about a cell may be left between the nodes (#1597), nothing was found and that search has no proof either, the cell is
-    /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes for the dense grid, which bound the work; a halving beyond them runs on the sparse grid only where the retry below does not run (#2625): the case returned Empty before, and nothing else runs more than
+    /// halved up to 2 times (within MaxGridNodes and MaxRefinementNodes for the dense grid, which bound the work; a halving beyond them runs on the sparse grid only where the retry below does not run (#2625): the case returned Empty before, and nothing else runs more than
     /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), where the retry below runs instead of a sparse halving, that halving is tried first for an emptiness proof alone (no mesh is taken from it; #3147); and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
@@ -85,7 +85,7 @@ namespace gs
             NotClosed,
             /// <summary> the closed mesh has a negative volume (its triangles face inward) </summary>
             InsideOut,
-            /// <summary> Distance zero, not finite or above 2^900 in magnitude, RelativeCellSize / CellSize out of range (CellSize NaN or -infinity included), BandTolerance not finite, MaxBandSplitDepth negative </summary>
+            /// <summary> Distance zero, not finite or above 2^900 in magnitude, RelativeCellSize / CellSize out of range (CellSize NaN or -infinity included), BandTolerance not finite </summary>
             InvalidParameters,
             /// <summary> the dense grid would have more than MaxGridNodes nodes and the sparse band (narrow-band grid, #2624) more than MaxStoredNodes (or an axis has more than 2^21 cells, or a pruning level is too large) </summary>
             GridTooLarge,
@@ -95,7 +95,7 @@ namespace gs
             Failed,
             /// <summary> CancelF returned true (during the repair of RefineMissingSurface: Success with the result so far, see SurfaceComplete) </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and two halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -115,7 +115,7 @@ namespace gs
         /// Opt-in (default 0 = disabled, #3134 K4 Step 1): extra split levels (up to depth 12) allowed strictly on qualifying
         /// depth-0 failing leaves (all centre &lt;= tol, at most 64 + tris/50 triangles, single reused collector, per-call budget
         /// 524288 evaluations — up to 4 calls per Compute() with RefineUncertified, more with FallbackToFinerCell — and CancelF). Negative is InvalidParameters. With default 0, output matches master bit for bit and agrees
-        /// with CertifyBand at the same MaxBandSplitDepth. When &gt; 0, BandCertified / BandDeviation / UncertifiedTriangles can
+        /// with CertifyBand at the same split depth. When &gt; 0, BandCertified / BandDeviation / UncertifiedTriangles can
         /// tighten, RefineUncertified and FallbackToFinerCell may produce a different mesh, and CertifyBand still uses extraCertDepth = 0.
         /// </summary>
         public int ExtraCertifyDepth = 0;
@@ -142,7 +142,7 @@ namespace gs
         /// min(MaxStoredNodes, MaxRefinementNodes) stored nodes) where the dense retry at the suggested cell does not run, else NotResolved with
         /// SuggestedCellSize and RefinementLimited. It bounds the cost of an inset that is really empty but looks like a thin part: without it the work is
         /// 1 + 8 + 64 first grids (12.9 s for a first grid of 0.4 million nodes). Worst case with the default: a first grid of 500000 nodes, then
-        /// one of 4 million; the retry and the sparse grids add up to MaxStoredNodes stored nodes (about 4 GB with the contour; the contouring of millions of nodes takes tens of seconds, #2724). A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
+        /// one of 4 million; the retry and the sparse grids add up to MaxStoredNodes stored nodes (about 4 GB with the contour; the contouring of millions of nodes takes tens of seconds, #2724). Independent of MaxGridNodes, which caps every grid.
         /// </summary>
         public long MaxRefinementNodes = 4000000;
         /// <summary>
@@ -153,7 +153,7 @@ namespace gs
         public bool RetryAtSuggestedCell = true;
         /// <summary> the last grid was the retry at the suggested cell (RetryAtSuggestedCell) </summary>
         public bool RetriedAtSuggestedCell;
-        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes, MaxRefinementNodes or MaxStoredNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
+        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes, MaxRefinementNodes or MaxStoredNodes, not after the two halvings (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
         public bool RefinementLimited;
         public bool UseParallel = true;
         /// <summary>
@@ -182,7 +182,7 @@ namespace gs
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
         public double BandDeviation = double.PositiveInfinity;
-        /// <summary> result triangles whose band bound, after MaxBandSplitDepth splits, is above BandTolerance </summary>
+        /// <summary> result triangles whose band bound, after 6 splits, is above BandTolerance </summary>
         public int UncertifiedTriangles;
         /// <summary>
         /// Opt-in (default false, #2623): when the result is not band certified, the cells around the uncertified triangles are contoured again at half the cell, and, if some
