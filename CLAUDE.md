@@ -143,8 +143,8 @@ posts it); in a merge train (`tools/merge_train.py`, [docs/internal/qa/ci-and-ga
 the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.py`), manual runs (without batch) and tags run everything; a PR that changes only
 tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
 cost audit, [ci-and-gates.md](docs/internal/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
-net48 tests of the changed areas (the `--quick` selection) and a fixed platform set (formatting, locale, libm, casts,
-determinism; `tools/ci_scope.py --net48 pr`); a batched master run has the same one job without the changed areas. The full
+net48 tests of the changed test classes and a fixed platform set (formatting, locale, libm, casts,
+determinism; `tools/ci_scope.py --net48 pr`); a batched master run has the same one job without the changed test classes. The full
 net48 suite, split by measured time (`tools/net48_split.py`), runs once a day (`nightly.yml`, owner 2026-12-25) and on manual
 runs and tags of `ci.yml`, so a net48-only failure can first show in the daily run. Locally:
 `dotnet test ... --filter "Category!=Slow"` for the quick set.
