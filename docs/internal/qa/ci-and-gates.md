@@ -393,6 +393,11 @@ The job `linux` was the critical path of the full matrix: 35 min median and 46 m
 16.5 min, so the three jobs end together and a full-ci run is about 5 min shorter. Runs of the same code differ by up to 1.4x, so
 judge the balance from the medians of several runs. To undo: remove the five substrings in `tools/ci_scope.py`.
 
+**Update 2026-12-28 (owner).** The repair tests had grown: `Alpha` moved from b to a and `MeshRobust` from b to c (estimated test
+jobs 36 / 37 / 37 min instead of 41 / 52 / 25; the `net11` legs keep their classes). The net48 legs of a pull request keep their
+number but are filled by the times of `tools/net48_times.json`, not by Windows .NET 10 times (estimated 34 / 35 min instead of
+49 / 23). `tools/net48_times.json` was refreshed, so the daily net48 run has five jobs instead of four.
+
 ## 2.19 CI audit: cuts by value (owner 2026-12-08)
 
 A 30-day audit of what the CI jobs cost and caught (owner approval 2026-12-08 in the coordinator session; implemented in one PR, one
