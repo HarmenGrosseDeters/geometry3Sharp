@@ -1,0 +1,95 @@
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair where the minimal fill of a hole cuts through the surface beside it (#4098): the fills that do not are taken where they alone make the whole result clean
+    /// </summary>
+    public class MeshRobustRepairOtherFillsTests
+    {
+        // (deep, so that the space at the hole, where the open file does not say what is solid, is a small share of it)
+        static DMesh3 Notched()
+        {
+            DMesh3 m = MeshAutoRepairIntersectingFillTests.IndentedOpenBox();
+            for (int v = 0; v < 8; ++v)
+                m.SetVertex(v, m.GetVertex(v) - new Vector3d(0, 0, 60));
+            return m;
+        }
+
+        static MeshRobustRepair Repaired(DMesh3 m, List<bool> kept = null)
+        {
+            var r = new MeshRobustRepair(new DMesh3(m)) { ConfigureRepair = a => { if (a.Mesh.TriangleCount > 0) kept?.Add(a.KeepIntersectingFills); } };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            return r;
+        }
+
+        [Fact]
+        public void AFillThatCrosses_IsReplaced_AndNothingElseChanges()
+        {
+            var kept = new List<bool>();
+            MeshRobustRepair r = Repaired(Notched(), kept);
+            Assert.Equal(new[] { true, false }, kept);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            Assert.Equal("", r.FallbackReason);
+            // (the 22 triangles of the box, each as it was, and a fill of 6 on its 8 corners)
+            Assert.Equal(16, r.Mesh.VertexCount);
+            Assert.Equal(28, r.Mesh.TriangleCount);
+            DMesh3 box = Notched();
+            var tree = new DMeshAABBTree3(r.Mesh, true);
+            Assert.All(box.TriangleIndices(), t => Assert.InRange(MeshQueries.NearestPointDistance(r.Mesh, tree, box.GetTriCentroid(t)), 0, 1e-9));
+        }
+
+        public static IEnumerable<object[]> Frames() { return Similarity.All().Select(s => new object[] { s }); }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void InEveryFrame(Similarity f)
+        {
+            DMesh3 plain = Repaired(Notched()).Mesh;
+            MeshRobustRepair r = Repaired(Invariance.Transformed(Notched(), f));
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            Assert.Equal(plain.TriangleCount, r.Mesh.TriangleCount);
+            if (f.IsExact)
+                Assert.Equal("", Invariance.Difference(plain, Invariance.MappedBack(r.Mesh, f)));
+        }
+
+        [Fact]
+        public void OneInstanceTwice_GivesTheSame()
+        {
+            MeshRobustRepair r = Repaired(Notched());
+            DMesh3 first = new DMesh3(r.Mesh);
+            r.Mesh = Notched();
+            Assert.True(r.Apply());
+            Assert.Equal("", Invariance.Difference(first, r.Mesh));
+        }
+
+        // a small block inside the hole meets every fill: the exact step joins it to the minimal one, as before
+        [Fact]
+        public void WhereNoFillIsClean_TheExactStepRuns()
+        {
+            DMesh3 m = Notched();
+            MeshEditor.Append(m, MeshAutoRepairIntersectingFillTests.Block(0.5, 2, 2.25, 0.05, 0.05, 0.75));
+            var kept = new List<bool>();
+            MeshRobustRepair r = Repaired(m, kept);
+            Assert.Equal(false, kept[1]);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+            Assert.Equal("self-intersections", r.FallbackReason);
+        }
+
+        // the surface crosses itself without a fill too: no second try
+        [Fact]
+        public void WhereTheSurfaceCrossesItself_NoOtherFillIsTried()
+        {
+            DMesh3 m = Notched();
+            MeshEditor.Append(m, MeshAutoRepairIntersectingFillTests.Block(0, 2, 1, 0.3, 0.3, 0.3));
+            var kept = new List<bool>();
+            Repaired(m, kept);
+            Assert.DoesNotContain(false, kept);
+        }
+    }
+}
