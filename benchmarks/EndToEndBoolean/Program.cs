@@ -136,12 +136,29 @@ static class Program
             string n = i == 0 ? "A" : "B";
             WriteOff(m[i], Path.Combine(a[3], n + ".off"));
             info["open_share_" + n] = Math.Round(SolidBooleanPipeline.OpenShare(m[i]), 5);
+            DMesh3 once = Once(m[i], out int more);
+            info["repeats_" + n] = more;      // (run branch: triangles whose three corners are there already, and what is open with one copy of each)
+            if (more > 0) { info["open_once_" + n] = Math.Round(SolidBooleanPipeline.OpenShare(once), 5); info["once_closed_" + n] = ExactMeshBoolean.IsWindingClosed(once); }
             info["tris_" + n] = m[i].TriangleCount;
             info["defects_" + n] = MeshRobustRepair.NotCleanReasons(m[i]);
         }
         for (int i = 0; i < 2; ++i) info["reads_" + "AB"[i]] = Reads(m[i]);
         Console.WriteLine(JsonSerializer.Serialize(info));
         return 0;
+    }
+
+    static DMesh3 Once(DMesh3 mesh, out int more)
+    {
+        var m = new DMesh3(mesh);
+        var seen = new HashSet<string>();
+        more = 0;
+        foreach (int t in mesh.TriangleIndices()) {
+            Index3i i = mesh.GetTriangle(t);
+            var c = new[] { mesh.GetVertex(i.a), mesh.GetVertex(i.b), mesh.GetVertex(i.c) }.Select(p => (p.x + 0.0).ToString("R") + " " + (p.y + 0.0).ToString("R") + " " + (p.z + 0.0).ToString("R")).ToArray();
+            Array.Sort(c, StringComparer.Ordinal);
+            if (seen.Add(string.Join("|", c)) == false) { m.RemoveTriangle(t); more++; }
+        }
+        return m;
     }
 
     static int Run(string dir, string path)
