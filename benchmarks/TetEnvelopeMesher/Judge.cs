@@ -172,7 +172,7 @@ namespace TetEnvelopeMesher
                 note = $"tolerance {m.UsedTolerance}, rounds {m.Rounds}, never inserted {m.NeverInserted}, bits {Program.Hash(r)} | steps: {string.Join("; ", steps)}"; if (m.Refused != null) note = $"refused: {m.Refused} | {note}"; return m.Refused == null ? r : null;
             }
             if (arm == "library" || arm == "library-moved") {       // (the class that came out of this prototype)
-                var t = new MeshEnvelopeTetrahedralization(mesh) { FromSolid = arm == "library" }; bool ok = t.Compute(); note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Program.Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
+                var t = new MeshEnvelopeTetrahedralization(mesh) { RetryFromSolid = arm == "library" }; bool ok = t.Compute(); note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Program.Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
                 if (!ok) note = $"refused: {t.Status} {t.Error} | {note}"; return ok ? t.Result : null;
             }
             if (arm == "default" || arm == "tolerance" || arm == "finished") {

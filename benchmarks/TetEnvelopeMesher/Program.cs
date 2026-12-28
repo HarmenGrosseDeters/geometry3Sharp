@@ -23,9 +23,9 @@ namespace TetEnvelopeMesher
             if (args[0] == "facts") { InputFacts.Run(names[0], names[1], names[2]); return 0; }
             if (args[0] == "verdict" || args[0] == "verdict-class") {       // verdict <file>: only what the class and the default say themselves, with the time of a repeated comparison of the shape (#4374: a refusal for a lost body or a filled hollow space says so)
                 DMesh3 mesh = StandardMeshReader.ReadMesh(names[0]); string id = Path.GetFileNameWithoutExtension(names[0]); TetMesh3 r; TetMeshFidelity f;
-                foreach (string arm in args[0] == "verdict" ? new[] { "library", "default" } : new[] { "library", "library-moved" }) {
+                foreach (string arm in args[0] == "verdict" ? new[] { "library", "default" } : new[] { "library" }) {
                     var sw = Stopwatch.StartNew(); string say;
-                    if (arm != "default") { var t = new MeshEnvelopeTetrahedralization(mesh) { FromSolid = arm == "library" }; t.Compute(); r = t.Result; f = t.Fidelity; t.Counts.TryGetValue("tries", out long tries); t.Counts.TryGetValue("from_solid", out long bare); say = t.Status + " " + t.Error + " | tries " + tries + ", from solid " + bare; }
+                    if (arm != "default") { var t = new MeshEnvelopeTetrahedralization(mesh) { RetryFromSolid = arm == "library" }; t.Compute(); r = t.Result; f = t.Fidelity; t.Counts.TryGetValue("tries", out long tries); t.Counts.TryGetValue("from_solid", out long bare); say = t.Status + " " + t.Error + " | tries " + tries + ", from solid " + bare; }
                     else { var t = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false }; t.Compute(); r = t.Result; f = t.Fidelity; say = t.Status + " " + t.Error; }
                     double s = sw.Elapsed.TotalSeconds; if (r != null && r.Tets.Count > 0 && mesh.IsClosed()) { f = TetMeshFidelity.Measure(r, mesh); f.Judge(r, mesh); sw.Restart(); f.CompareSolid(r, mesh); Console.WriteLine($"{id} | {arm} | shape in {sw.Elapsed.TotalSeconds:F2} s | {f.SolidTopology} | {f.ShapeNote} | input {f.InputShape} | tets {f.ResultShape}"); }
                     Console.WriteLine($"{id} | {arm} | {s:F1} s | tets {(r == null ? 0 : r.Tets.Count)}, bits {(r == null ? "none" : Hash(r))} | {say}");

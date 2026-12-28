@@ -12,7 +12,7 @@ case "$MODE" in web-known) WANT=1000;; web) WANT=17;; web-pilot) WANT=5;; parts)
 say() { cut -c1-900 | tee -a "$OUT"; }
 methods() {     # <id> <file>
   local arm sides rc
-  for arm in $([ "$MODE" = web-known ] && echo library library-moved || echo library finished default); do
+  for arm in $([ "$MODE" = web-known ] && echo library || echo library finished default); do
     sides=""; [ "$arm" != default ] && sides="-sides"
     timeout $([ -n "$sides" ] && echo 4500 || echo 900) dotnet "$DLL" judge $arm "$2" $sides 2> "$DIR/err" | say; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$1 | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | say
@@ -29,7 +29,7 @@ model() {     # <id> <file>: facts, then the methods if it is closed; false when
   [ "$have" -lt "$WANT" ]
 }
 if [ "$SHARD" = 0 ]; then curl -fsSL --retry 4 -m 600 -o "$DIR/218730.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/218730.stl" && model 218730 "$DIR/218730.stl"; fi
-# web-known: the closed ones of the run 52159696252, again with the points moved (registration 8130953103)
+# web-known: the closed ones of the run 52159696252, again with the final form of the cure (#2964)
 if [ "$MODE" = web-known ]; then
   while read -r uid; do
     part=$(grep "^$uid," "$HERE/../RealDataModulesThingi/objaverse_all_shards.csv" | cut -d, -f2)
