@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -133,6 +133,36 @@ namespace g3 {
 
 
 
+        bool uses_default_vertex_range()
+        {
+            Type t = GetType();
+            return t == typeof(Remesher) || t == typeof(gs.RemesherPro) || t == typeof(RegionRemesher);
+        }
+
+        private protected void smooth_vertices_parallel(Action<int> body)
+        {
+            if (uses_default_vertex_range()) {
+                gParallel.ForIndexSmall(mesh.MaxVertexID, (vID) => {
+                    if (mesh.IsVertex(vID))
+                        body(vID);
+                });
+            } else {
+                gParallel.ForEachSmall<int>(smooth_vertices(), body);
+            }
+        }
+
+        private protected void project_vertices_parallel(Action<int> body)
+        {
+            if (uses_default_vertex_range()) {
+                gParallel.ForIndexSmall(mesh.MaxVertexID, (vID) => {
+                    if (mesh.IsVertex(vID))
+                        body(vID);
+                });
+            } else {
+                gParallel.ForEachSmall<int>(project_vertices(), body);
+            }
+        }
+
 		protected virtual void FullSmoothPass_InPlace(bool bParallel) {
             Func<DMesh3, int, double, Vector3d> smoothFunc = smoothing_function();
 
@@ -144,7 +174,7 @@ namespace g3 {
             };
 
             if (bParallel) {
-                gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
+                smooth_vertices_parallel(smooth);
             } else {
                 foreach ( int vID in smooth_vertices() )
                     smooth(vID);
@@ -170,7 +200,7 @@ namespace g3 {
             };
 
             if (bParallel) {
-                gParallel.ForEachSmall<int>(smooth_vertices(), smooth);
+                smooth_vertices_parallel(smooth);
             } else {
                 foreach (int vID in smooth_vertices())
                     smooth(vID);
@@ -426,7 +456,7 @@ namespace g3 {
                     vBufferV[vID] = projected;
                 };
                 if (EnableParallelProjection)
-                    gParallel.ForEachSmall<int>(project_vertices(), projectBuffered);
+                    project_vertices_parallel(projectBuffered);
                 else
                     foreach (int vid in project_vertices())
                         projectBuffered(vid);
@@ -444,7 +474,7 @@ namespace g3 {
             };
 
             if (EnableParallelProjection) {
-                gParallel.ForEachSmall<int>(project_vertices(), project);
+                project_vertices_parallel(project);
             } else {
                 foreach (int vid in project_vertices())
                     project(vid);
