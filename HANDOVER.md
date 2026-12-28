@@ -1020,3 +1020,8 @@ R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boo
 - CORRECTION (28 Dec 08:43): the unit above is wrong. The hole groups measure the flat lid of the largest single hole as a share of the model's SURFACE, not of the diagonal (`benchmarks/MeshAutoRepairThingi/Program.cs` at c67539c2; #4098 comments 8117083461, 8122300761). The owner chose from a card with the wrong unit and has been asked again: unit being confirmed by Harmen.
 - ANSWER (Harmen, card, 28 Dec 08:27): "0.1 % of the surface". The bar is: closed files, or holes whose flat lid is at most 0.1 % of the model's surface; no such file wrong without a refusal or mark.
 - State: on master 1c7f8344 none of the 15 known files of this group that were not right is wrong without a mark (#4098 comment 8142827573). A run on fresh files is still owed.
+
+## 2026-12-28 09:50 (Berlin): Remesher and Reducer rated robust
+
+- Harmen, card, 28 Dec 09:46: "Robust, time as a named limit". Remesher and Reducer are robust for the beta; run times over 20 s on some large models are a named limit (#4171). Speed work goes on afterwards, the beta does not wait.
+- Release list updated (both rows).
