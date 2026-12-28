@@ -100,9 +100,12 @@ problem: ''
 ```
 
 Operations report failure through their return value and status fields, so check them before you use a result.
-`SolidBooleanPipeline` takes such input too: by default it repairs an open, inconsistently oriented or inside-out solid exactly, on a copy, and
-refuses what it cannot confirm (`RepairOnRefusal`); closed input that crosses itself is united. It does not guess a part that is missing, and a repair
-of your own with `MeshRobustRepair` can lose thin walls, so check the repaired shape. More on
+`SolidBooleanPipeline` also takes defective solids: open, inconsistently oriented or inside-out ones. By default it repairs a copy and runs again
+(`RepairOnRefusal`), and it refuses what it cannot confirm. It closes a missing piece with new surface, up to about one side of a box, without
+knowing the true shape; `Report.ClosedOpeningNotConfirmed` says so.
+
+Closed input that crosses itself is united. If you repair with
+`MeshRobustRepair` yourself, check the shape: it can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
 ---
@@ -111,7 +114,9 @@ the conventions: [getting started](docs/guides/getting-started.md). Longer walk-
 
 Three groups. **Supported:** a wrong result is fixed first, and the API stays compatible. **Usable:** works, with the named limit. **Experimental:** may change or go in any version (classes of upstream `1.0.324` keep their API). "Supported" is a promise about defects, not a claim that nothing fails.
 
-"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. Web-model rates come from few of Objaverse's 160 metadata shards (the boolean pairs from one, about 2,500 usable objects), not from the whole collection.
+"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. The web models of the boolean and repair rows are drawn at random from all of Objaverse's metadata, with permissive licences only.
+
+A separate program, not the library, decides whether a shape is "right". For booleans: the result is clean and at most 1 % of the solid is wrong at random sample points. For repair: the result is clean and what can be seen from outside is kept to 1 % of the model's diagonal. "Cannot be judged": the files are too open to say what the solid is.
 
 ### Supported
 
@@ -119,9 +124,9 @@ Three groups. **Supported:** a wrong result is fixed first, and the API stays co
 |---|---|---|
 | Reading and writing files (OBJ, STL, OFF, PLY, 3MF, glTF/GLB) | 467 print files read without lost area; 366 web `glb` and 6 `3mf` files match a second reader triangle for triangle | Reading drops a repeated triangle; STL also loses triangles whose corners weld together. glTF is not axis- or unit-converted |
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean Thingi10K pairs clean or consistently empty | Input must be closed and outward: an inside-out input gives a wrong solid with `Success`. Exact contact and nearly coplanar sheets can end not clean (reported as such) |
-| `SolidBooleanPipeline` with its defaults | Web models: 576 of 2,100 operations on 700 new pairs right, none wrong without a mark; 915 cannot be judged (891 of them refused), 606 other refusals, 3 without an answer in 120 s | Refuses most defective web pairs. Print files (238 of 240 pairs) and scans (60 of 60) are older, from before the pipeline repaired inputs, with `MeshRobustRepair` where it refused |
-| `MeshRobustRepair` | Right shape on 197 of 200 new print files and 146 of 300 new web files. Web files closed or with holes up to 0.1 % of the surface: 104 of 118; with a hole above 1 %: 14 of 90 | 17 of the 300 web results are wrong without a mark. Can lose thin walls. Some files take more than 20 s |
-| `MeshAlphaWrap` | 200 of 200 wraps of 100 print files clean, around the input and at most offset + alpha from it | Can leak through gaps narrower than the ball. On a made triangle soup the distance reached 1.45 times offset + alpha. Size and time depend on tiny changes of the input |
+| `SolidBooleanPipeline` with its defaults | Web models, 2,100 operations on 700 new pairs: 576 right, none known to be wrong, 1,497 refused, 24 with an answer that cannot be judged, 3 without an answer in 120 s | Refuses 7 of 10 operations on web models. Print files (238 of 240 pairs) and scans (60 of 60) were measured before the pipeline repaired inputs itself, with `MeshRobustRepair` where it refused |
+| `MeshRobustRepair` | Right shape on 197 of 200 new print files and 146 of 300 new web files. Web files closed or with holes up to 0.1 % of the surface: 104 of 118; with a hole above 1 %: 14 of 90; with neighbouring triangles that face opposite ways: 17 of 72 | 17 of the 300 web results are wrong without a mark. Can lose thin walls. Some files take more than 20 s |
+| `MeshAlphaWrap` | 200 of 200 wraps (100 print files of at most 50,000 triangles, two settings each) clean, around the input and at most offset + alpha from it | Can leak through gaps narrower than the ball and goes inside through wide openings, so an open file can lose solid (3 of the 100). On a made triangle soup the distance reached 1.45 times offset + alpha. Size and time depend on tiny changes of the input |
 | 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models at most 0.02 % of points differ away from the surface; within 1e-5 of the diagonal 0.49 % (clearly wrong in 8 of 300 models) |
 
