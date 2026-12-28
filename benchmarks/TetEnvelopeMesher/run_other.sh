@@ -8,11 +8,11 @@ set -u
 MODE=$1; SHARD=$2; SHARDS=$3; DLL=$4; OUT=$5; HERE=$(cd "$(dirname "$0")" && pwd); START=$(date +%s)
 DIR=$(mktemp -d) || exit 1
 CHUNKS="0026 0051 0093 0096"      # (four of 0001 to 0099 without 0007 and 0050, which earlier work used: random.Random(2026122704).sample)
-case "$MODE" in web-known) WANT=1000;; web) WANT=17;; web-pilot) WANT=5;; parts) WANT=25;; parts-pilot) WANT=5;; abc) WANT=25;; abc-pilot) WANT=5;; *) echo "unknown mode"; exit 2;; esac
+case "$MODE" in web-known) WANT=1000;; web|web-new) WANT=17;; web-pilot) WANT=5;; parts) WANT=25;; parts-pilot) WANT=5;; abc) WANT=25;; abc-pilot) WANT=5;; *) echo "unknown mode"; exit 2;; esac
 say() { cut -c1-900 | tee -a "$OUT"; }
 methods() {     # <id> <file>
   local arm sides rc
-  for arm in $([ "$MODE" = web-known ] && echo library || echo library finished default); do
+  for arm in $(case "$MODE" in web-known) echo library;; web-new) echo library library-own finished;; *) echo library finished default;; esac); do
     sides=""; [ "$arm" != default ] && sides="-sides"
     timeout $([ -n "$sides" ] && echo 4500 || echo 900) dotnet "$DLL" judge $arm "$2" $sides 2> "$DIR/err" | say; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$1 | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | say
@@ -36,8 +36,8 @@ if [ "$MODE" = web-known ]; then
     curl -fsSL --retry 4 --retry-delay 20 --max-filesize 300000000 -m 600 -o "$DIR/$uid.glb" "https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8/glbs/$part/$uid.glb" < /dev/null || { echo "$uid | facts | MISSING" | say; continue; }
     model "$uid" "$DIR/$uid.glb" < /dev/null || break
   done < <(awk -v s="$SHARD" -v n="$SHARDS" '(NR - 1) % n == s % n' "$HERE/web_known.txt")
-elif [ "${MODE%-pilot}" = web ]; then
-  FIRST=4001; LAST=6000; [ "$MODE" = web-pilot ] && { FIRST=3001; LAST=3060; }
+elif [ "${MODE%-pilot}" = web ] || [ "$MODE" = web-new ]; then
+  FIRST=4001; LAST=6000; [ "$MODE" = web-new ] && FIRST=5001; [ "$MODE" = web-pilot ] && { FIRST=3001; LAST=3060; }
   while IFS=, read -r uid part licence faces; do
     curl -fsSL --retry 4 --retry-delay 20 --max-filesize 300000000 -m 600 -o "$DIR/$uid.glb" "https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8/glbs/$part/$uid.glb" < /dev/null || { echo "$uid | facts | MISSING" | say; continue; }
     model "$uid" "$DIR/$uid.glb" < /dev/null || break
