@@ -29,6 +29,8 @@ static partial class Program
         var time = UsersAllOps.ToDictionary(o => o, _ => new List<double>());
         var ctrl = UsersAllOps.ToDictionary(o => o, _ => new List<double>());
         var peak = UsersAllOps.ToDictionary(o => o, _ => new List<double>());
+        var warm = UsersAllOps.ToDictionary(o => o, _ => new List<double>());
+        var warmCtrl = UsersAllOps.ToDictionary(o => o, _ => new List<double>());
         int passed = 0;
 
         foreach (string path in files) {
@@ -57,7 +59,11 @@ static partial class Program
                 double mOff = Median(off.Select(c => c.PeakMB).ToArray()), mOn = Median(on.Select(c => c.PeakMB).ToArray());
                 double d = 100.0 * (tOn - tOff) / tOff, dc = 100.0 * (tOff2 - tOff) / tOff;
                 // an input the operation refuses before it starts measures only the start of the process
-                if (off[0].Status != "InvalidInput") {
+                double wOff = Median(off.Select(c => c.Warm).ToArray()), wOn = Median(on.Select(c => c.Warm).ToArray());
+                double dw = 100.0 * (wOn - wOff) / wOff, dwc = 100.0 * (Median(off2.Select(c => c.Warm).ToArray()) - wOff) / wOff;
+                Console.WriteLine(string.Format(Inv, "WARM {0} {1} {2}: off {3:F3} s, on {4:F3} s, {5:+0.0;-0.0}%, control {6:+0.0;-0.0}%", name, op, off[0].Status, wOff, wOn, dw, dwc));
+                if (off[0].Status != "InvalidInput" && off[0].Status != "NotClosed") {
+                    warm[op].Add(dw); warmCtrl[op].Add(dwc);
                     time[op].Add(d); ctrl[op].Add(dc); peak[op].Add(100.0 * (mOn - mOff) / mOff);
                 }
                 Console.WriteLine(string.Format(Inv, "| {0} | {1} | {2} | {3} | {4:F3} | {5:F3} | {6:+0.0;-0.0}% | {7:+0.0;-0.0}% | {8:F0} | {9:F0} | {10:F1} | {11} |",
@@ -69,8 +75,13 @@ static partial class Program
 
         foreach (string op in UsersAllOps) {
             if (time[op].Count == 0) continue;
-            Console.WriteLine(string.Format(Inv, "MEDIAN {0} over {6} models (InvalidInput left out): time {1:+0.0;-0.0}% (worst {2:+0.0;-0.0}%), control {3:+0.0;-0.0}% (worst {4:+0.0;-0.0}%), peak memory {5:+0.0;-0.0}%",
+            Console.WriteLine(string.Format(Inv, "MEDIAN {0} over {6} models (refused inputs left out): time {1:+0.0;-0.0}% (worst {2:+0.0;-0.0}%), control {3:+0.0;-0.0}% (worst {4:+0.0;-0.0}%), peak memory {5:+0.0;-0.0}%",
                 op, Median(time[op].ToArray()), time[op].Max(), Median(ctrl[op].ToArray()), ctrl[op].Max(), Median(peak[op].ToArray()), time[op].Count));
+        }
+        foreach (string op in UsersAllOps) {
+            if (warm[op].Count == 0) continue;
+            Console.WriteLine(string.Format(Inv, "MEDIAN WARM {0} over {5} models: time {1:+0.0;-0.0}% (worst {2:+0.0;-0.0}%), control {3:+0.0;-0.0}% (worst {4:+0.0;-0.0}%)",
+                op, Median(warm[op].ToArray()), warm[op].Max(), Median(warmCtrl[op].ToArray()), warmCtrl[op].Max(), warm[op].Count));
         }
         Console.WriteLine($"REAL-DATA SUMMARY: cases={files.Length} passed={passed}");
         return files.Length > 0 && passed == files.Length ? 0 : 1;
@@ -78,7 +89,7 @@ static partial class Program
 
     sealed class ChildResult
     {
-        public double Seconds, PeakMB, FlatBytesPerTriangle;
+        public double Seconds, Warm, PeakMB, FlatBytesPerTriangle;
         public int Triangles;
         public string Status, Hash;
     }
@@ -100,7 +111,7 @@ static partial class Program
         string[] f = line.Trim().Split('|');
         return new ChildResult {
             Seconds = double.Parse(f[1], Inv), PeakMB = double.Parse(f[2], Inv), FlatBytesPerTriangle = double.Parse(f[3], Inv),
-            Triangles = int.Parse(f[4], Inv), Status = f[5], Hash = f[6]
+            Triangles = int.Parse(f[4], Inv), Status = f[5], Hash = f[6], Warm = double.Parse(f[7], Inv)
         };
     }
 
@@ -115,6 +126,12 @@ static partial class Program
         string status = RunUsersAllOp(op, mesh, out DMesh3 result);
         sw.Stop();
         double peakMB = PeakMemoryMB();   // before the measures below, which allocate on their own
+        // the same operation again on the same mesh: warm code, without the compile time of a first call
+        var warmClock = Stopwatch.StartNew();
+        RunUsersAllOp(op, mesh, out DMesh3 again);
+        warmClock.Stop();
+        if (MeshHash(again) != MeshHash(result))
+            status += "_UNREPEATABLE";
 
         double bytesPerTriangle = 0;
         if (flat) {
@@ -122,8 +139,8 @@ static partial class Program
             tree.EnsureFlatNearestBuilt();
             bytesPerTriangle = (double)tree.FlatNearestMemoryBytes / mesh.TriangleCount;
         }
-        Console.WriteLine(string.Format(Inv, "CHILD|{0:F4}|{1:F1}|{2:F1}|{3}|{4}|{5:X16}",
-            sw.Elapsed.TotalSeconds, peakMB, bytesPerTriangle, mesh.TriangleCount, status, MeshHash(result)));
+        Console.WriteLine(string.Format(Inv, "CHILD|{0:F4}|{1:F1}|{2:F1}|{3}|{4}|{5:X16}|{6:F4}",
+            sw.Elapsed.TotalSeconds, peakMB, bytesPerTriangle, mesh.TriangleCount, status, MeshHash(result), warmClock.Elapsed.TotalSeconds));
         return 0;
     }
 
