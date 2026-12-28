@@ -15,7 +15,7 @@ namespace gs
         public bool RefineLostPlaces = true;
         /// <summary>
         /// (RefineLostPlaces with MarkLostSurface) the longest connected piece of the solid's surface that the grid step of the result lost, more than a quarter of a cell from the result: the diagonal of its bounds, as a share of the diagonal of
-        /// the input. The cell is 1 / SolidifyResolution of the diagonal. A piece that is one cell long, or half a cell deep, sets Losses.OuterSurface. 0 for none, NaN if the result is not one of the grid step, or not measured
+        /// the input. The cell is 1 / SolidifyResolution of the diagonal. A piece that is one cell long or deep sets Losses.OuterSurface. 0 for none, NaN if the result is not one of the grid step, or not measured
         /// </summary>
         public double GridLostLength { get; private set; } = double.NaN;
         /// <summary> as GridLostLength, for surface that the grid step filled, where the input has free space of at least a quarter of a cell. Sets Losses.NarrowSpace </summary>
@@ -177,14 +177,17 @@ namespace gs
     // winding number above 1/2 on one side only: an open sheet and a wall between two bodies don't, the grid never keeps them) and lies more than Far from the result. All lengths are shares of the cell
     internal sealed class MeshRobustRepairGridPlaces
     {
-        internal const double Far = 0.25, Spacing = 0.25, MarkDepth = 0.5, MarkLength = 1;
+        internal const double Far = 0.25, Spacing = 0.25, MarkDepth = 1, MarkLength = 1;
         // (a long thin triangle has one row of samples; this is only for one that is huge beside the cell)
         const int maxRow = 2000, batch = 4096;
 
         /// <summary> the samples that count, and which of them lie inside the result </summary>
         public readonly List<Vector3d> Points = new List<Vector3d>();
-        readonly List<bool> filled = new List<bool>();
-        /// <summary> Points without those of a closed shell that is gone as a whole: a small body, or the wall of a small hollow space. Later steps put it back as the file has it, which is better than what cells make of it </summary>
+        readonly List<bool> filled = new List<bool>(), ofGoneShell = new List<bool>();
+        /// <summary>
+        /// the Points in groups that are large enough for a mark, without those of a closed shell that is gone as a whole: a small body, or the wall of a small hollow space. Later steps put it back as the file has it,
+        /// which is better than what cells make of it
+        /// </summary>
         public readonly List<Vector3d> Sought = new List<Vector3d>();
         /// <summary> the share of the file's surface that they stand for </summary>
         public double Share { get; private set; }
@@ -261,10 +264,15 @@ namespace gs
                 lost += found[i].Area;
                 Points.AddRange(found[i].Points);
                 filled.AddRange(found[i].Filled);
-                if (goneShells.Contains(ids[i]) == false)
-                    Sought.AddRange(found[i].Points);
+                foreach (Vector3d _ in found[i].Points)
+                    ofGoneShell.Add(goneShells.Contains(ids[i]));
             }
             Share = all > 0 ? lost / all : 0;
+            foreach (bool ofFilled in new[] { false, true })
+                foreach (Group g in groups(result, made, ofFilled, false))
+                    if (g.IsLarge(cell))
+                        foreach (int i in g.Points)
+                            Sought.Add(Points[i]);
             return cancelF() == false;
         }
 
@@ -377,51 +385,79 @@ namespace gs
             return false;
         }
 
-        /// <summary>
-        /// of the lost or the filled samples that are still far from the result: the largest distance, and the diagonal of the largest group of neighbours (0 for a single sample). true if one of the two is large enough for a mark
-        /// </summary>
-        public bool Largest(DMesh3 result, DMeshAABBTree3 ofResult, bool ofFilled, out double depth, out double length)
+        // neighbours among the samples
+        sealed class Group
         {
-            depth = length = 0;
-            var cells = new Dictionary<Vector3i, AxisAlignedBox3d>();
+            public readonly List<int> Points = new List<int>();
+            public double Depth, Length;
+            public bool IsLarge(double cell) { return Depth >= MarkDepth * cell || Length >= MarkLength * cell; }
+        }
+
+        // of the lost or the filled samples that are far from the result, with those of whole shells or not
+        List<Group> groups(DMesh3 result, DMeshAABBTree3 ofResult, bool ofFilled, bool shells)
+        {
+            var cells = new Dictionary<Vector3i, List<int>>();
+            var depth = new Dictionary<int, double>();
             var order = new List<Vector3i>();
             double wide = 2 * Spacing * cell;
             for (int i = 0; i < Points.Count; ++i) {
-                if (filled[i] != ofFilled)
+                if (filled[i] != ofFilled || (shells == false && ofGoneShell[i]))
                     continue;
                 Vector3d p = Points[i];
                 double d = MeshQueries.NearestPointDistance(result, ofResult, p);
                 if (!(d > Far * cell))
                     continue;
-                depth = Math.Max(depth, d);
+                depth[i] = d;
                 var at = new Vector3i((int)Math.Floor(p.x / wide), (int)Math.Floor(p.y / wide), (int)Math.Floor(p.z / wide));
-                AxisAlignedBox3d box;
-                if (cells.TryGetValue(at, out box) == false) {
-                    box = AxisAlignedBox3d.Empty;
+                List<int> here;
+                if (cells.TryGetValue(at, out here) == false) {
+                    cells[at] = here = new List<int>();
                     order.Add(at);
                 }
-                box.Contain(p);
-                cells[at] = box;
+                here.Add(i);
             }
+            var all = new List<Group>();
             var next = new Stack<Vector3i>();
             var seen = new HashSet<Vector3i>();
             foreach (Vector3i start in order) {
                 if (seen.Add(start) == false)
                     continue;
-                AxisAlignedBox3d group = AxisAlignedBox3d.Empty;
+                var group = new Group();
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                 next.Push(start);
                 while (next.Count > 0) {
                     Vector3i u = next.Pop();
-                    group.Contain(cells[u]);
+                    foreach (int i in cells[u]) {
+                        group.Points.Add(i);
+                        group.Depth = Math.Max(group.Depth, depth[i]);
+                        box.Contain(Points[i]);
+                    }
                     for (int i = 0; i < 27; ++i) {
                         var v = new Vector3i(u.x + i % 3 - 1, u.y + i / 3 % 3 - 1, u.z + i / 9 - 1);
                         if (cells.ContainsKey(v) && seen.Add(v))
                             next.Push(v);
                     }
                 }
-                length = Math.Max(length, group.DiagonalLength);
+                group.Length = box.DiagonalLength;
+                all.Add(group);
             }
-            return depth >= MarkDepth * cell || length >= MarkLength * cell;
+            return all;
+        }
+
+        /// <summary>
+        /// of the lost or the filled samples that are still far from the result: the largest distance, and the diagonal of the largest group of neighbours (0 for a single sample). true if one of the two is large enough
+        /// for a mark
+        /// </summary>
+        public bool Largest(DMesh3 result, DMeshAABBTree3 ofResult, bool ofFilled, out double depth, out double length)
+        {
+            depth = length = 0;
+            bool large = false;
+            foreach (Group g in groups(result, ofResult, ofFilled, true)) {
+                depth = Math.Max(depth, g.Depth);
+                length = Math.Max(length, g.Length);
+                large |= g.IsLarge(cell);
+            }
+            return large;
         }
     }
 }

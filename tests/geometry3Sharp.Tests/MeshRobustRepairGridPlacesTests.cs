@@ -76,8 +76,9 @@ namespace geometry3Sharp.Tests
             Assert.True(r.GridPlacesBefore > 30, r.GridPlacesBefore.ToString());
             Assert.Equal(0, r.GridPlacesAfter);
             Assert.Equal("", r.GridSecondReason);
-            Assert.Equal(0.0, r.GridLostLength);
-            Assert.Equal(0.0, r.GridFilledLength);
+            // (spots of less than a cell get no mark)
+            Assert.InRange(r.GridLostLength, 0, 1.0 / Resolution);
+            Assert.InRange(r.GridFilledLength, 0, 1.0 / Resolution);
             Assert.Equal(None, r.ResultLosses);
             if (f == Similarity.Pow2Small || f == Similarity.Pow2Large)
                 Assert.Equal("", Invariance.Difference(Run(WithBar(0.03)).Mesh, Invariance.MappedBack(r.Mesh, f)));
@@ -231,7 +232,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", marks(sheet, Cube));
         }
 
-        // a mark asks for half a cell of depth or a cell of length; and the result as it is at the end is asked
+        // a mark asks for a cell of depth or length; and the result as it is at the end is asked
         [Fact]
         public void TheLimitsOfTheMark()
         {
@@ -239,8 +240,8 @@ namespace geometry3Sharp.Tests
             Func<double, double, DMesh3> bar = (length, away) => Join(Cube, Box(new Vector3d(1 + away, 0, 0), new Vector3d(0.004, length / 2, 0.004)));
             Assert.Equal("", Marks(Look(bar(0.09, 0.035), Cube), Cube));
             Assert.Equal("lost ", Marks(Look(bar(0.16, 0.035), Cube), Cube));
-            Assert.Equal("lost ", Marks(Look(bar(0.02, 0.06), Cube), Cube));
-            Assert.Equal("", Marks(Look(bar(0.02, 0.04), Cube), Cube));
+            Assert.Equal("lost ", Marks(Look(bar(0.02, 0.11), Cube), Cube));
+            Assert.Equal("", Marks(Look(bar(0.02, 0.09), Cube), Cube));
             MeshRobustRepairGridPlaces places = Look(bar(0.16, 0.035), Cube);
             places.Release();
             Assert.Equal("", Marks(places, bar(0.16, 0.035)));
