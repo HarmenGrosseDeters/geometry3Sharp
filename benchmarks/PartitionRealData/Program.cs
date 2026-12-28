@@ -567,7 +567,7 @@ static class PartitionRealData
         DMesh3 touching = Cube(0, 3), hole = Cube(1, 2);
         hole.ReverseOrientation();
         MeshEditor.Append(touching, hole);
-        MeshEditor.Append(touching, Cube(0.5, 1));
+        MeshEditor.Append(touching, Box(new Vector3d(0.5, 2, 0.5), new Vector3d(1, 2.5, 1)));      // (Parts takes the corner (1, 2, 1) of the hollow first)
         List<DMesh3> split = Parts(touching);
         Check("a hollow at a corner of another solid", split != null && split.Count == 2 && split[0].TriangleCount == 12 && split[1].TriangleCount == 24);
         var again = new Judge(known.Select(Copy));
