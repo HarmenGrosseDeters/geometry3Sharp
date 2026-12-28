@@ -71,6 +71,9 @@ namespace gs
         /// <summary> (optional) a built tree of the input, read only </summary>
         internal DMeshAABBTree3 InputTree { set { inputTree = value; } }
 
+        /// <summary> (optional) a guess of how far the vertices are from the input, for speed only: the result does not depend on it </summary>
+        internal double Reach;
+
         struct SnapResult
         {
             public int Vid;
@@ -381,7 +384,7 @@ namespace gs
         // the nearest point of the input triangles (NaN if the input has none in reach)
         Vector3d nearest(Vector3d p)
         {
-            int tid = inputTree.FindNearestTriangle(p);
+            int tid = AlphaWrapFitPass.NearestTriangle(inputTree, p, Reach);
             if (tid < 0) return new Vector3d(double.NaN, double.NaN, double.NaN);
             DistPoint3Triangle3 d = MeshQueries.TriangleDistance(input, tid, p);
             return d.TriangleClosest;

@@ -919,7 +919,7 @@ namespace gs
             bool cancelSeen = false;
             Func<bool> cancel = () => cancelSeen || (cancelSeen = cancelled());
             DMeshAABBTree3 inputTree = FitToInput && Mesh != null && Mesh.TriangleCount > 0 ? new DMeshAABBTree3(Mesh, true) : null;
-            var pass = new AlphaWrapSnapPass(snapped, Mesh) { CancelF = cancel, MaxThreads = MaxThreads, Team = team };
+            var pass = new AlphaWrapSnapPass(snapped, Mesh) { CancelF = cancel, MaxThreads = MaxThreads, Team = team, Reach = 1.1 * UsedOffset };
             if (inputTree != null) pass.InputTree = inputTree;
             ConfigureSnap?.Invoke(pass);
             if (!pass.Compute() || cancelSeen) {
@@ -982,12 +982,14 @@ namespace gs
             ChangeFittedForTests?.Invoke(mesh);
             report.Splits = fit.Splits; report.Insertions = fit.Pokes; report.Flips = fit.Flips; report.LimitReached = fit.LimitReached;
             report.FittedTriangles = mesh.TriangleCount;
+            double reach = 1.1 * UsedOffset;    // (most of the plain wrap is one offset away)
             var plainTree = new DMeshAABBTree3(plain, true);
             var fittedTree = new DMeshAABBTree3(mesh, true);
-            if (!AlphaWrapFitPass.Distances(plain, inputTree, MaxThreads, team, cancel, out report.WrapMeanDistance, out report.WrapMaxDistance)
-                || !AlphaWrapFitPass.Distances(mesh, inputTree, MaxThreads, team, cancel, out _, out double vertexMax, true)
-                || !AlphaWrapFitPass.Distances(Mesh, plainTree, MaxThreads, team, cancel, out report.InputToWrapMean, out report.InputToWrapMax, cells: plain.TriangleCount)
-                || !AlphaWrapFitPass.Distances(Mesh, fittedTree, MaxThreads, team, cancel, out report.InputToFittedMean, out report.InputToFittedMax, cells: plain.TriangleCount))
+            // (the plain wrap at the same kind of samples as the pass measures the fitted one: with fewer of them it would look nearer than it is)
+            if (!AlphaWrapFitPass.Distances(plain, inputTree, MaxThreads, team, cancel, out report.WrapMeanDistance, out report.WrapMaxDistance, reach: reach)
+                || !AlphaWrapFitPass.Distances(mesh, inputTree, MaxThreads, team, cancel, out _, out double vertexMax, true, reach: report.Tolerance)
+                || !AlphaWrapFitPass.Distances(Mesh, plainTree, MaxThreads, team, cancel, out report.InputToWrapMean, out report.InputToWrapMax, cells: plain.TriangleCount, reach: reach)
+                || !AlphaWrapFitPass.Distances(Mesh, fittedTree, MaxThreads, team, cancel, out report.InputToFittedMean, out report.InputToFittedMax, cells: plain.TriangleCount, reach: report.Tolerance))
                 return false;
             // (the pass keeps the distances at the edge midpoints and centroids; only the vertices are missing)
             report.FittedMeanDistance = fit.MeanAfter;

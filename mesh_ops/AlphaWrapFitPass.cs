@@ -252,15 +252,29 @@ namespace gs
 
         // --- distances
 
+        /// <summary>
+        /// tree.FindNearestTriangle(p), the same triangle, faster where most points are nearer than reach: a search with a limit skips more of the tree. The
+        /// limit does not change the order in which the triangles are met, so of several equally near ones the same is found. Farther points are searched again (reach 0: no limit)
+        /// </summary>
+        internal static int NearestTriangle(DMeshAABBTree3 tree, Vector3d p, double reach)
+        {
+            if (reach > 0) {
+                int tid = tree.FindNearestTriangle(p, reach);
+                if (tid < 0) tid = tree.FindNearestTriangle(p, 8 * reach);
+                if (tid >= 0) return tid;
+            }
+            return tree.FindNearestTriangle(p);
+        }
+
         Vector3d nearest(Vector3d p, out int tid)
         {
-            tid = tree.FindNearestTriangle(p);
+            tid = NearestTriangle(tree, p, Tolerance);
             return tid < 0 ? new Vector3d(double.NaN, double.NaN, double.NaN) : MeshQueries.TriangleDistance(input, tid, p).TriangleClosest;
         }
 
         double distance(Vector3d p)
         {
-            int tid = tree.FindNearestTriangle(p);
+            int tid = NearestTriangle(tree, p, Tolerance);
             return tid < 0 ? double.PositiveInfinity : Math.Sqrt(MeshQueries.TriDistanceSqr(input, tid, p));
         }
 
@@ -306,9 +320,10 @@ namespace gs
         /// mean (by triangle area) and largest distance of the vertices, edge midpoints and centroids of a to the mesh of b (verticesOnly: the largest distance of the vertices); false if cancelled.
         /// cells: the samples are spread by area instead. A triangle with more than its share of so many equal areas is sampled at the centroids of n x n equal
         /// parts too, and its mean is theirs (a flat face of two triangles would otherwise be seen at a handful of points); the others have no samples
-        /// on their edges, and their mean is the quadratic rule over corners and centroid; below a tenth of a share the corners alone do (dense inputs)
+        /// on their edges, and their mean is the quadratic rule over corners and centroid; below a tenth of a share the corners alone do (dense inputs).
+        /// reach: a guess of the distances, for speed only (NearestTriangle)
         /// </summary>
-        internal static bool Distances(DMesh3 a, DMeshAABBTree3 b, int maxThreads, WorkerTeam shared, Func<bool> cancel, out double mean, out double max, bool verticesOnly = false, int cells = 0)
+        internal static bool Distances(DMesh3 a, DMeshAABBTree3 b, int maxThreads, WorkerTeam shared, Func<bool> cancel, out double mean, out double max, bool verticesOnly = false, int cells = 0, double reach = 0)
         {
             mean = max = 0;
             int nv = a.MaxVertexID, ne = verticesOnly || cells > 0 ? 0 : a.MaxEdgeID, nt = verticesOnly ? 0 : a.MaxTriangleID;
@@ -337,7 +352,7 @@ namespace gs
                 return PartCentroid(a.GetVertex(tv.a), a.GetVertex(tv.b), a.GetVertex(tv.c), partSide[k], j - partStart[k]);
             };
             Func<Vector3d, double> dist = p => {
-                int tid = b.FindNearestTriangle(p);
+                int tid = NearestTriangle(b, p, reach);
                 return tid < 0 ? double.PositiveInfinity : Math.Sqrt(MeshQueries.TriDistanceSqr(b.Mesh, tid, p));
             };
             int threads = AlphaWrapVertexRounds.ResolveThreads(maxThreads);
@@ -434,7 +449,7 @@ namespace gs
             int n = 0;
             if (UseCreases) {
                 // (a tenth of the way in from each end, so that an end on the crease takes the plane of its side)
-                int ta = tree.FindNearestTriangle(a + 0.1 * (b - a)), tb = tree.FindNearestTriangle(b + 0.1 * (a - b));
+                int ta = NearestTriangle(tree, a + 0.1 * (b - a), Tolerance), tb = NearestTriangle(tree, b + 0.1 * (a - b), Tolerance);
                 if (ta >= 0 && tb >= 0 && ta != tb) {
                     Vector3d na = input.GetTriNormal(ta), nb = input.GetTriNormal(tb);
                     double c = na.Dot(nb);

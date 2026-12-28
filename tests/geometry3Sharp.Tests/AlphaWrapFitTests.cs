@@ -321,6 +321,49 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> the limited search finds the triangle of the search without a limit, also among equally near ones, whatever the guess </summary>
+        [Fact]
+        public void NearestTriangle_IsThatOfTheSearchWithoutALimit()
+        {
+            foreach (DMesh3 input in new[] { Pile(5), Cubes(5, 3, 5, (x, y, z) => z <= x) }) {
+                var tree = new DMeshAABBTree3(input, true);
+                AxisAlignedBox3d box = input.GetBounds();
+                int near = 0, far = 0;
+                for (int i = 0; i <= 12; ++i) for (int j = 0; j <= 12; ++j) for (int k = 0; k <= 12; ++k) {
+                    // (half-unit steps on the cubes: many points on edges and in the middle between faces)
+                    Vector3d p = box.Center + new Vector3d(0.5 * i - 3, 0.5 * j - 3, 0.5 * k - 3) * (box.MaxDim / 5);
+                    int expected = tree.FindNearestTriangle(p, out double sqr);
+                    foreach (double reach in new[] { 0, 1e-200, 0.01, 0.3, 1.0, 100.0 }) {
+                        Assert.Equal(expected, AlphaWrapFitPass.NearestTriangle(tree, p, reach));
+                        if (Math.Sqrt(sqr) < reach) near++; else far++;
+                    }
+                }
+                Assert.True(near > 100 && far > 100);
+            }
+        }
+
+        [Fact]
+        public void NoStep_TurnsATriangleOver()
+        {
+            double lowest = 1; int splits = 0;
+            for (int seed = 1; seed <= 6; ++seed)
+                Wrap(Pile(seed), true, x => { x.RelativeAlpha = 15; x.RelativeOffset = 300; x.ConfigureFit = p => {
+                    p.Window = 1; p.Tolerance *= 0.2; p.MinEdgeLength *= 0.2;
+                    var normals = new Dictionary<int, Vector3d>();
+                    foreach (int t in p.Mesh.TriangleIndices()) normals[t] = p.Mesh.GetTriNormal(t);
+                    p.OnStep = (box, e, v) => {
+                        Index2i et = p.Mesh.GetEdgeT(e);
+                        foreach (int t in v >= 0 ? p.Mesh.VtxTrianglesItr(v).ToArray() : new[] { et.a, et.b }) {
+                            Vector3d n = p.Mesh.GetTriNormal(t);
+                            // (a split keeps the ids of the two old triangles; a flip is held to the sum of both normals instead)
+                            if (v >= 0 && normals.TryGetValue(t, out Vector3d old)) { splits++; lowest = Math.Min(lowest, n.Dot(old)); }
+                            normals[t] = n;
+                        }
+                    }; }; });
+            Assert.True(splits > 1000);
+            Assert.True(lowest >= Math.Cos(100.001 * MathUtil.Deg2Rad), "a triangle turned by " + Math.Acos(lowest) * MathUtil.Rad2Deg);
+        }
+
         /// <summary>
         /// A step evaluated ahead is evaluated again if its box meets that of a step made since: the box must hold every triangle the step makes. (Results
         /// alone do not show a box that is too small: it takes two steps that meet only outside it.)
