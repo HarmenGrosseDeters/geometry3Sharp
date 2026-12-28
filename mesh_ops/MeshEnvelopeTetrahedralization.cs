@@ -8,7 +8,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// EXPERIMENTAL (#2964). Tets directly inside a closed surface, within a tolerance of it and without an alpha wrap (docs/algorithms/ENVELOPE_TET_MESHING.md, after Hu, Schneider, Wang, Zorin,
+    /// Usable with stated limits, closed inputs only (README, "What is supported"; #2964). Tets directly inside a closed surface, within a tolerance of it and without an alpha wrap (docs/algorithms/ENVELOPE_TET_MESHING.md, after Hu, Schneider, Wang, Zorin,
     /// Panozzo, "Fast Tetrahedral Meshing in the Wild", 2020). The input is simplified within the tolerance, its triangles are cut into a Delaunay mesh of the space around it, the tets inside are taken by the
     /// winding number, and splits, collapses, swaps and smoothing improve them while the border stays within the tolerance.
     ///

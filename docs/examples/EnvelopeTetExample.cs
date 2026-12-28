@@ -4,7 +4,7 @@ using gs;
 namespace g3.Examples
 {
     /// <summary>
-    /// Tets inside a ball with a hollow in it, directly on its surface (MeshEnvelopeTetrahedralization, experimental): the border stays within a tolerance, the hollow stays empty.
+    /// Tets inside a ball with a hollow in it, directly on its surface (MeshEnvelopeTetrahedralization): the border stays within a tolerance, the hollow stays empty.
     /// </summary>
     public static class EnvelopeTetExample
     {
