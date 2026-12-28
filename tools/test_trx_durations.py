@@ -236,19 +236,28 @@ class Isolated(unittest.TestCase):
         self.assertIn("3.0 s > 1 s, not on the backlog: N.B+C.Row(x: 1.5)  (full run 120.0 s)", buf2.getvalue())
         self.assertIn("2.0 s > 1 s, not on the backlog: N.A.SlowUntagged  (full run 7.2 s)", buf.getvalue())
 
-    def test_unmeasured_tests_are_listed_and_not_judged(self):
-        # (N.B+C.Row failed alone and N.A.SlowTagged was not run again: neither has a passed result alone)
+    def test_only_the_named_unmeasured_methods_are_not_judged(self):
+        # (N.B+C.Row failed alone and N.A.SlowTagged was not run again: neither has a passed result alone; only SlowTagged was
+        # never started, so only it is named)
         import contextlib, io
+        named = os.path.join(self.dir.name, "not-judged.txt")
+        with open(named, "w") as f:
+            f.write("N.A.SlowTagged\n")
+        args = [self.full, "--isolated", self.alone, "--backlog", os.devnull, "--max-seconds", "1", "--not-judged"]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            code = t.main([self.full, "--isolated", self.alone, "--unmeasured-not-judged", "--backlog", os.devnull, "--max-seconds", "1"])
+            code = t.main(args + [named])
         text = buf.getvalue()
         self.assertEqual(1, code)                                         # N.A.SlowUntagged was measured: 2 s > 1 s
         self.assertIn("2.0 s > 1 s, not on the backlog: N.A.SlowUntagged", text)
-        self.assertNotIn("not on the backlog: N.B+C.Row", text)
+        self.assertIn("not on the backlog: N.B+C.Row", text)
         self.assertNotIn("not on the backlog: N.A.SlowTagged", text)
-        self.assertIn("not judged this time", text)
         self.assertNotIn("backlog entry names no test", text)
+        # no file (the re-run step failed as a whole): everything is judged
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            t.main(args + [named + ".none"])
+        self.assertIn("not on the backlog: N.A.SlowTagged", buf.getvalue())
 
     def test_a_flagged_test_missing_from_the_rerun_is_listed_and_keeps_its_time(self):
         out = os.path.join(self.dir.name, "summary.md")

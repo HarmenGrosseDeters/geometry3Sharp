@@ -605,15 +605,15 @@ jobs:
         run: |
           url=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=time-rule-pending&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "master")][0].archive_download_url // empty')
           if [ -n "$url" ]; then gh api "$url" > pending.zip; unzip -o pending.zip -d last; fi
-      # (no chunk starts after 38 minutes and the one running at 43 is killed, so the step ends by itself; a test without a passed
-      # result alone is not judged in this run and goes first in the next one)
+      # (no chunk starts after 38 minutes and the one running at 43 is killed, so the step ends by itself; a test not started yet
+      # is not judged in this run and goes first in the next one)
       - name: Run them alone (one test class at a time, as many as fit)
         if: steps.flagged.outputs.run == 'true'
         continue-on-error: true
         timeout-minutes: 45
         run: >
           python3 tools/time_rule_rerun.py full/*.trx --isolated alone/test-results/alone.trx --pending last/pending.txt
-          --pending-out pending.txt --results flagged-results --budget-seconds 2280 --stop-seconds 2580
+          --pending-out pending.txt --not-judged-out not-judged.txt --results flagged-results --budget-seconds 2280 --stop-seconds 2580
       - uses: actions/upload-artifact@v4
         if: always() && steps.flagged.outputs.run == 'true'
         with:
@@ -641,7 +641,8 @@ jobs:
           if [ -f alone/test-results/alone.trx ]; then iso=(alone/test-results/alone.trx)
           else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): its tests are run alone in this job instead; one without a passed result stays on its full-run time."; fi
           if ls flagged-results/*.trx > /dev/null 2>&1; then iso+=(flagged-results/*.trx); fi
-          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}" --unmeasured-not-judged); fi
+          # (not-judged.txt is missing when the re-run step failed: every test is judged)
+          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}" --not-judged not-judged.txt); fi
           if [ -f alone/slow-tests.txt ]; then slow=(--slow-list alone/slow-tests.txt)
           else note "slow-tests.txt is missing: the Slow tags are not known, untagged tests of 5 s or more are reported without them."; fi
           base=()

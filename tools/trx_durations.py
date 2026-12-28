@@ -39,6 +39,7 @@ Exit code 1 when an untagged test took --fail-above seconds or more (default: ne
 """
 
 import argparse
+import os
 import sys
 import xml.etree.ElementTree as ET
 
@@ -216,7 +217,7 @@ def main(argv=None):
     p.add_argument("--flag-from", type=float, default=None, help="default: --threshold")
     p.add_argument("--rerun-filter", help="write a dotnet test --filter expression for the tests tagged Slow (--slow-list) and the backlog (--backlog), no trx needed, and stop")
     p.add_argument("--defect-above", type=float, default=20.0, help="tests above this many seconds in any run are listed as potential defects (default 20)")
-    p.add_argument("--unmeasured-not-judged", action="store_true", help="with --isolated: a flagged test without a passed result alone is listed, not judged on its full-run time")
+    p.add_argument("--not-judged", help="with --isolated: methods (one per line, see tools/time_rule_rerun.py) whose flagged tests without a passed result alone are listed, not judged on their full-run time; no file: none")
     p.add_argument("--isolated", nargs="+", help="trx of the flagged tests run again alone: their times replace the full-run times")
     a = p.parse_args(argv)
 
@@ -259,7 +260,11 @@ def main(argv=None):
             f.writelines(e + "\n" for e in entries)
         print(f"{len(entries)} entries written")
         return 0
-    unjudged = {n for n, _ in missing} if a.unmeasured_not_judged else set()
+    waiting = set()
+    if a.not_judged and os.path.exists(a.not_judged):
+        with open(a.not_judged, encoding="utf-8") as f:
+            waiting = {line.strip() for line in f if line.strip()}
+    unjudged = {n for n, _ in missing if n.split("(")[0] in waiting}
     judged = [r for r in rows if r[0] not in unjudged]
     total = sum(r[1] for r in rows)
     lines = [f"{len(rows)} tests, sum of durations {total:.0f} s" + (f" ({len(full_run)} of them as measured alone)" if full_run else ""), ""]
@@ -282,9 +287,9 @@ def main(argv=None):
     for name, sec, _, _ in tagged_fast[:5]:
         lines.append(f"  {sec:8.1f} s  {name}")
     if missing:
-        how = "not judged this time, the next run takes them first" if a.unmeasured_not_judged else "judged on the full-run time"
-        lines += ["", f"Flagged in the full run but without a passed result in the re-run alone: {len(missing)} ({how})"]
-        lines += [f"  {sec:8.1f} s  {name}" for name, sec in missing[:50]]
+        lines += ["", f"Flagged in the full run but without a passed result in the re-run alone: {len(missing)} ({len(unjudged)} not started "
+                  f"yet and not judged this time, the others judged on the full-run time)"]
+        lines += [f"  {sec:8.1f} s  {name}{'  (not judged)' if name in unjudged else ''}" for name, sec in missing[:50]]
         if len(missing) > 50:
             lines.append(f"  ... and {len(missing) - 50} more")
     defects = potential_defects(original, alone_by_name, a.defect_above)

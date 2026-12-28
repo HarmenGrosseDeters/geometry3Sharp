@@ -3,13 +3,15 @@
 
 The tests of 5 s or more in the full run are run again alone, but they need not fit into one job. They run in chunks of methods;
 no chunk starts after --budget-seconds, and the one that runs at --stop-seconds is killed. What did not get a result alone is
-written to --pending-out; tools/trx_durations.py --unmeasured-not-judged does not judge it in this run, and the next run, which
-reads that list (--pending), takes it first. A method whose chunk was started and not finished is counted, and goes behind the
-others, so one test that hangs cannot keep the rest from their turn.
+written to --pending-out with the number of runs it has waited and the number of times it was started without a result. The
+next run reads that list (--pending) and takes the longest waiting first, so every method gets its turn again; a method that
+was started without a result runs in a chunk of its own. --not-judged-out names the methods that were never started:
+tools/trx_durations.py --not-judged leaves only those out; everything else without a result alone stays judged on its
+full-run time (and so does every test when this script fails and writes no file).
 
 Usage:
     python3 tools/time_rule_rerun.py full/*.trx [--isolated alone.trx] [--pending old.txt] --pending-out pending.txt
-        --results DIR --budget-seconds N --stop-seconds N
+        --not-judged-out not-judged.txt --results DIR --budget-seconds N --stop-seconds N
 """
 
 import argparse
@@ -38,21 +40,36 @@ def flagged_methods(rows, isolated, threshold):
 
 
 def read_pending(path):
-    """-> {method: how often its chunk was started without a result}; no file: nothing pending"""
+    """-> {method: (runs waited, starts without a result)}; no file: nothing pending; a damaged line is left out"""
+    out = {}
     if not path or not os.path.exists(path):
-        return {}
-    with open(path, encoding="utf-8") as f:
-        return {m: int(n) for n, m in (line.rstrip("\n").split(" ", 1) for line in f if line.strip())}
+        return out
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+                out[parts[2]] = (int(parts[0]), int(parts[1]))
+    return out
 
 
 def order(methods, pending):
-    """left over from the last run first, then the others, the longest first; what was started and not finished goes last"""
-    return sorted(methods, key=lambda m: (pending.get(m, 0), m not in pending, -methods[m], m))
+    """the longest waiting first; among equals one that was never started without a result, then the longest"""
+    def key(m):
+        waited, failed = pending.get(m, (0, 0))
+        return -waited, failed > 0, -methods[m], m
+    return sorted(methods, key=key)
 
 
-def chunks(ordered, methods):
+def chunks(ordered, methods, pending=None):
+    """about CHUNK_SECONDS each; a method that was started without a result is alone, so that it takes no other with it"""
     chunk, seconds = [], 0.0
     for m in ordered:
+        if (pending or {}).get(m, (0, 0))[1]:
+            if chunk:
+                yield chunk
+            yield [m]
+            chunk, seconds = [], 0.0
+            continue
         chunk.append(m)
         seconds += methods[m] / ALONE_FACTOR
         if seconds >= CHUNK_SECONDS or len(chunk) >= MAX_CHUNK_METHODS:
@@ -76,10 +93,10 @@ def run_chunk(chunk, results, number, timeout):
 
 
 def rerun(methods, pending, results, budget, stop, run=run_chunk, clock=time.monotonic, start=None):
-    """runs chunks while the budget lasts; -> {method: count} of what has no passed result afterwards"""
+    """runs chunks while the budget lasts; -> {method: (runs waited, starts without a result)} of what has no passed result"""
     start = clock() if start is None else start
     started, passed = set(), set()
-    for number, chunk in enumerate(chunks(order(methods, pending), methods)):
+    for number, chunk in enumerate(chunks(order(methods, pending), methods, pending)):
         elapsed = clock() - start
         if elapsed >= budget:
             break
@@ -91,7 +108,16 @@ def rerun(methods, pending, results, budget, stop, run=run_chunk, clock=time.mon
             ok = {n.split("(")[0] for n, _, outcome, _ in rows if outcome == "Passed"}
             failed = {n.split("(")[0] for n, _, outcome, _ in rows if outcome != "Passed"}
             passed.update((ok - failed) & set(chunk))
-    return {m: pending.get(m, 0) + (m in started) for m in methods if m not in passed}
+    left = {}
+    for m in methods:
+        if m not in passed:
+            waited, failed = pending.get(m, (0, 0))
+            left[m] = (0, failed + 1) if m in started else (waited + 1, failed)
+    return left
+
+
+def never_started(left):
+    return sorted(m for m, (_, failed) in left.items() if not failed)
 
 
 def main(argv=None):
@@ -100,6 +126,7 @@ def main(argv=None):
     p.add_argument("--isolated", help="trx of the job isolated")
     p.add_argument("--pending", help="the list the last run left")
     p.add_argument("--pending-out", required=True)
+    p.add_argument("--not-judged-out", required=True)
     p.add_argument("--results", required=True)
     p.add_argument("--threshold", type=float, default=5.0)
     p.add_argument("--budget-seconds", type=float, required=True)
@@ -113,7 +140,9 @@ def main(argv=None):
         subprocess.run(["dotnet", "build", *PROJECT], check=True)
     left = rerun(methods, read_pending(a.pending), a.results, a.budget_seconds, a.stop_seconds, start=start)
     with open(a.pending_out, "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{n} {m}\n" for m, n in sorted(left.items()))
+        f.writelines(f"{waited} {failed} {m}\n" for m, (waited, failed) in sorted(left.items()))
+    with open(a.not_judged_out, "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(m + "\n" for m in never_started(left))
     print(f"{len(methods) - len(left)} of {len(methods)} methods measured alone, {len(left)} left for the next run")
     return 0
 
