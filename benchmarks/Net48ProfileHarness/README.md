@@ -14,7 +14,7 @@ Standalone multi-target console harness (`net10.0` and `net48`) for comparing `.
   - `share-pred-orient3d-exact` (`ExactPredicates.Orient3d` on nearly/exactly coplanar points forcing the exact stage)
 - `control-vertex-loop`: plain vertex loop using neither winding nor `BigInteger` nor exact predicates.
 
-Each case runs warm-up rounds (default `2`), repeated timed runs (default `7`), checks hash determinism across every round, prints median/min/max ms, median allocated bytes, and a 16-hex SHA-256 hash of the result.
+Each run starts with a canary check (`ExactMeshBoolean` union of `[0,2]^3` and `[1,3]x[0,2]^2`, expected exact volume `12.0`, closed and valid), printing `CANARY PASS` or exiting with code `1`. Each case then runs warm-up rounds (default `2`), repeated timed runs (default `7`), checks hash determinism across every round, prints median/min/max ms, median allocated bytes, and a 16-hex SHA-256 hash of the result.
 
 ## Build (both targets)
 

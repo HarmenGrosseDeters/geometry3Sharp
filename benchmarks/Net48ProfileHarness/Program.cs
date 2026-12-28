@@ -227,6 +227,9 @@ namespace Net48ProfileHarness
                 }
             }
 
+            if (!RunCanary())
+                return 1;
+
             var report = new RunReport
             {
 #if NETFRAMEWORK
@@ -404,6 +407,42 @@ namespace Net48ProfileHarness
             }
 
             return 0;
+        }
+
+        // --- Canary check: union of two known boxes [0,2]^3 and [1,3]x[0,2]^2 has exact volume 8 + 8 - 4 = 12 ---
+        static bool RunCanary()
+        {
+            DMesh3 MakeBox(Vector3d min, Vector3d max)
+            {
+                Vector3d center = 0.5 * (min + max);
+                Vector3d half = 0.5 * (max - min);
+                var m = new GridBox3Generator { Box = new Box3d(center, half), EdgeVertices = 2 }.Generate().MakeDMesh();
+                new MergeCoincidentEdges(m).Apply();
+                return new DMesh3(m, true);
+            }
+            DMesh3 a = MakeBox(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            DMesh3 b = MakeBox(new Vector3d(1, 0, 0), new Vector3d(3, 2, 2));
+            var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+            bool ok = op.Compute();
+            if (!ok || op.Status != ExactMeshBoolean.BooleanStatus.Success || op.Result == null)
+            {
+                Console.Error.WriteLine("CANARY FAIL: box union status=" + op.Status + " ok=" + ok);
+                return false;
+            }
+            bool valid = op.Result.CheckValidity(false, FailMode.ReturnOnly);
+            bool closed = op.Result.IsClosed();
+            double vol = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
+            const double expected = 12.0;
+            const double tol = 1e-9;
+            if (!valid || !closed || double.IsNaN(vol) || Math.Abs(vol - expected) > tol)
+            {
+                Console.Error.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "CANARY FAIL: volume={0:R} (expected {1}), closed={2}, valid={3}", vol, expected, closed, valid));
+                return false;
+            }
+            Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                "CANARY PASS: box union volume={0:F9} (expected {1:F1}), closed={2}, valid={3}", vol, expected, closed, valid));
+            return true;
         }
 
         // --- Helpers for exact overlap preparation ---
