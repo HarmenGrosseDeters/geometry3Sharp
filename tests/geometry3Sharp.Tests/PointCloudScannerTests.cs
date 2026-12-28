@@ -282,5 +282,99 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PointCloudNormals.NormalsStatus.Success, normals.Status);
             for (int i = 0; i < pts.Count; ++i) Assert.True(normals.Normals[i].Dot(truth[i]) > 0);
         }
+
+        static (List<Vector3d> pts, List<Vector3d> scanners, double truthVol) SphereWithHole(double capRadius, int total = 4400)
+        {
+            const double radius = 10.0;
+            var pole = new Vector3d(0, 0, radius);
+            var pts = new List<Vector3d>();
+            var scanners = new List<Vector3d>();
+            double goldenAngle = Math.PI * (3.0 - Math.Sqrt(5.0));
+            for (int i = 0; i < total; ++i) {
+                double y = 1.0 - 2.0 * (i + 0.5) / total;
+                double r = Math.Sqrt(Math.Max(0.0, 1.0 - y * y));
+                double theta = goldenAngle * i;
+                var n = new Vector3d(r * Math.Cos(theta), y, r * Math.Sin(theta));
+                var p = radius * n;
+                if (p.Distance(pole) < capRadius) continue;
+                pts.Add(p);
+                scanners.Add(p + 30.0 * n);
+            }
+            double truthVol = (4.0 / 3.0) * Math.PI * radius * radius * radius;
+            return (pts, scanners, truthVol);
+        }
+
+        static void AssertSameMesh(DMesh3 a, DMesh3 b)
+        {
+            Assert.Equal(a.VertexCount, b.VertexCount);
+            Assert.Equal(a.TriangleCount, b.TriangleCount);
+            foreach (int vid in a.VertexIndices()) Assert.Equal(a.GetVertex(vid), b.GetVertex(vid));
+            foreach (int tid in a.TriangleIndices()) Assert.Equal(a.GetTriangle(tid), b.GetTriangle(tid));
+        }
+
+        [Theory]
+        [InlineData(2.5)]
+        [InlineData(6.0)]
+        public void Surface_WithScannerPositionsAndHole_DoesNotHollowSolid(double capRadius)
+        {
+            var (pts, scanners, truthVol) = SphereWithHole(capRadius);
+            var surface = new PointCloudSurface(pts) { ScannerPositions = scanners };
+            Assert.True(surface.Compute(), surface.Status + " " + surface.Error);
+            Assert.Equal(PointCloudSurface.SurfaceStatus.Success, surface.Status);
+            ResultChecks.AssertClosed(surface.Result);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(surface.Result));
+            Assert.Equal(0.0, surface.WrapAreaFraction);
+            double vol = MeshMeasurements.VolumeArea(surface.Result, surface.Result.TriangleIndices(), surface.Result.GetVertex).x;
+            Assert.True(Math.Abs(vol - truthVol) / truthVol < 0.10, $"capRadius={capRadius}: volRelErr={(vol - truthVol) / truthVol:+0.000;-0.000}");
+        }
+
+        [Fact]
+        public void Surface_WithScannerPositionsAndHole_InvarianceReuseAndDeterminism()
+        {
+            var (pts, scanners, truthVol) = SphereWithHole(2.5);
+            const double cube = 0.6;
+            var parallel = new PointCloudSurface(pts) { ScannerPositions = scanners, CubeSize = cube, Parallel = true };
+            Assert.True(parallel.Compute(), parallel.Status + " " + parallel.Error);
+            Assert.Equal(0.0, parallel.WrapAreaFraction);
+            var first = new DMesh3(parallel.Result);
+
+            // Reuse
+            Assert.True(parallel.Compute(), parallel.Status + " " + parallel.Error);
+            Assert.Equal(0.0, parallel.WrapAreaFraction);
+            AssertSameMesh(first, parallel.Result);
+
+            // Parallel == Serial
+            var serial = new PointCloudSurface(pts) { ScannerPositions = scanners, CubeSize = cube, Parallel = false };
+            Assert.True(serial.Compute(), serial.Status + " " + serial.Error);
+            Assert.Equal(0.0, serial.WrapAreaFraction);
+            AssertSameMesh(first, serial.Result);
+
+            // Dense cache == Band-only memo
+            var band = new PointCloudSurface(pts) { ScannerPositions = scanners, CubeSize = cube, DenseNodeLimit = 0 };
+            Assert.True(band.Compute(), band.Status + " " + band.Error);
+            Assert.Equal(0.0, band.WrapAreaFraction);
+            AssertSameMesh(first, band.Result);
+
+            // Similarity invariance
+            foreach (Similarity s in Similarity.All()) {
+                if (s == Similarity.Identity) continue;
+                var moved = new PointCloudSurface(pts.Select(s.Apply).ToList()) {
+                    ScannerPositions = scanners.Select(s.Apply).ToList(),
+                    CubeSize = cube * s.Scale
+                };
+                Assert.True(moved.Compute(), s.Name + ": " + moved.Status + " " + moved.Error);
+                ResultChecks.AssertClosed(moved.Result, s.Name);
+                Assert.Equal(0.0, moved.WrapAreaFraction);
+                double expectedVol = truthVol * s.Scale * s.Scale * s.Scale;
+                double vol = MeshMeasurements.VolumeArea(moved.Result, moved.Result.TriangleIndices(), moved.Result.GetVertex).x;
+                Assert.True(Math.Abs(vol - expectedVol) / expectedVol < 0.10, $"{s.Name}: volRelErr={(vol - expectedVol) / expectedVol:+0.000;-0.000}");
+                if (s.IsExact) {
+                    Assert.Equal(first.VertexCount, moved.Result.VertexCount);
+                    Assert.Equal(first.TriangleCount, moved.Result.TriangleCount);
+                    foreach (int vid in first.VertexIndices())
+                        Assert.Equal(s.Apply(first.GetVertex(vid)), moved.Result.GetVertex(vid));
+                }
+            }
+        }
     }
 }
