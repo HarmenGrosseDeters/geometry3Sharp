@@ -552,6 +552,7 @@ namespace g3
         {
             if (RebuildStrategy != Strategy.NoProcessing) {
                 doubledOfWeld = 0;
+                duplicatesOfWeld = 0;
                 repeatedCornersOfWeld = 0;
                 collapsed.Clear();
                 sourceTriangles.Clear();
@@ -658,7 +659,7 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
-            int doubledOfFastWeld = doubledOfWeld;
+            int doubledOfFastWeld = doubledOfWeld, duplicatesOfFastWeld = duplicatesOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
@@ -677,6 +678,7 @@ namespace g3
                     return tolWeldMesh;
                 }
                 doubledOfWeld = doubledOfFastWeld;
+                duplicatesOfWeld = duplicatesOfFastWeld;
 
             }
 
