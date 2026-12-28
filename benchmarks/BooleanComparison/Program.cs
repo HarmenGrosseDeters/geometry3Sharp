@@ -257,7 +257,7 @@ static class Program
 
     static int Run(string fa, string fb, string op, string fout)
     {
-        DMesh3 a = StandardMeshReader.ReadMesh(fa), b = StandardMeshReader.ReadMesh(fb);
+        DMesh3 a = StandardMeshReader.ReadMergedMesh(fa), b = StandardMeshReader.ReadMergedMesh(fb);
         var ops = new Dictionary<string, ExactMeshBoolean.Operations> {
             ["union"] = ExactMeshBoolean.Operations.Union, ["intersection"] = ExactMeshBoolean.Operations.Intersection,
             ["difference"] = ExactMeshBoolean.Operations.Difference };
@@ -342,7 +342,7 @@ static class Program
     // reduced); "ok" is Status Success, an empty result included.
     static int RunPipeline(string fa, string fb, string op, string fout, string variant)
     {
-        DMesh3 a = StandardMeshReader.ReadMesh(fa), b = StandardMeshReader.ReadMesh(fb);
+        DMesh3 a = StandardMeshReader.ReadMergedMesh(fa), b = StandardMeshReader.ReadMergedMesh(fb);
         var ops = new Dictionary<string, ExactMeshBoolean.Operations> {
             ["union"] = ExactMeshBoolean.Operations.Union, ["intersection"] = ExactMeshBoolean.Operations.Intersection,
             ["difference"] = ExactMeshBoolean.Operations.Difference };

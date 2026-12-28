@@ -73,8 +73,8 @@ static class PartitionRealData
     static DMesh3 Load(string path)
     {
         DMesh3 m;
-        // (a glb holds a mesh for each material and part; ReadMesh gives the first one only)
-        try { m = path.EndsWith(".glb") ? StandardMeshReader.ReadMergedMesh(path) : StandardMeshReader.ReadMesh(path); } catch (Exception) { return null; }
+        // (a file may hold several meshes, e.g. glb, 3mf, or multi-solid STL; ReadMesh refuses those)
+        try { m = StandardMeshReader.ReadMergedMesh(path); } catch (Exception) { return null; }
         if (m == null || m.TriangleCount == 0) return null;
         if (!m.IsClosed()) new MergeCoincidentEdges(m).Apply();      // (STL: a triangle soup)
         return new DMesh3(m, true);

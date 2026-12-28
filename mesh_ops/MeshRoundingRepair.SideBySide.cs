@@ -12,7 +12,7 @@ namespace g3
         static bool settings_on_this_thread()
         {
             return CheckOnThisThread || DiagnosticsOnThisThread || NoFarPairsOnThisThread || NoMeasuredDriftOnThisThread || NoJointSampleOnThisThread || NoConflictSearchOnThisThread
-                || NoJointSearchOnThisThread || NoCanonicalOrderOnThisThread;
+                || NoJointSearchOnThisThread || NoCanonicalOrderOnThisThread || NoContactOrderOnThisThread || ContactOrderEvaluationsOnThisThread > 0;
         }
 
         /// <summary>

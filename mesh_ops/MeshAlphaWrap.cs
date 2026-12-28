@@ -41,7 +41,12 @@ namespace gs
     ///     from the input), so between them the result can come closer
     ///     to the input than Offset (by the sagitta of the triangles); it stays within about Offset + Alpha (2 Offset + Alpha
     ///     with PullPinchPoints) where the facets come from carving. Where the manifold step moved cells inside it can reach farther (measured
-    ///     up to 8.8 (Offset + Alpha) without RefineNonManifold, 1.1 with it, on an 800 mesh Thingi10K sample).
+    ///     up to 8.8 (Offset + Alpha) without RefineNonManifold, 1.1 with it, on an 800 mesh Thingi10K sample). These two
+    ///     figures are measurements, not bounds (a soup of random triangles reached 1.45 with RefineNonManifold, #3494).
+    ///   - What holds for every wrap: each point of a result triangle is within the radius R of the triangle's smallest
+    ///     enclosing circle of one of its vertices, so within (distance of that vertex to the input) + R of the input.
+    ///     ResultDistanceBound is the largest vertex distance plus the largest R of Result. Before Compute() nothing
+    ///     bounds R in terms of Alpha and Offset.
     /// Alpha controls the detail: cavities and gaps narrower than about 2 * Alpha are not entered (they are
     /// wrapped over), and the result has triangles with a circumradius of at most about Alpha. Smaller Alpha =
     /// more detail, more triangles, more time (about 1 / Alpha^2). Offset keeps the result away from the input.
@@ -482,6 +487,19 @@ namespace gs
         /// the retry); 0 for a result without it. Those points can have no min-angle bound around them
         /// </summary>
         public int CornerPinchPoints { get; private set; }
+        /// <summary>
+        /// An upper bound, up to rounding, on the distance from any point of Result to the input (the true largest distance can be
+        /// smaller): the largest distance of a result vertex to the input plus the largest radius of the smallest circle enclosing a
+        /// result triangle. NaN without a Result.
+        /// Usual value: while all triangles are within Alpha, at most UsedOffset + UsedAlpha (2 UsedOffset + UsedAlpha with
+        /// PullPinchPoints). A value clearly above that, say above 1.1 (UsedOffset + UsedAlpha), with PullPinchPoints 1.1
+        /// (2 UsedOffset + UsedAlpha), means that the result has larger
+        /// triangles (mostly from the step that makes it manifold, see the class comment) and may lie that far from the input. Then
+        /// set PullPinchPoints, which leaves fewer spots to that step, or a smaller Alpha, which lowers the distance in absolute
+        /// terms (relative to UsedOffset + UsedAlpha it can stay above 1.1), and read this value again. The value describes Result as
+        /// Compute() left it: it is not updated if the caller changes that mesh.
+        /// </summary>
+        public double ResultDistanceBound { get; private set; } = double.NaN;
         public Dictionary<string, long> Counts = new Dictionary<string, long>();
         /// <summary> the triangulation of the last Compute() (for tests) </summary>
         internal Delaunay3 Triangulation { get { return dt; } }
@@ -576,6 +594,7 @@ namespace gs
                 : System.Threading.Thread.CurrentThread.IsThreadPoolThread ? 1 : Environment.ProcessorCount;
             UsedThreads = threads;
             team = threads > 1 ? new WorkerTeam(threads) : null;
+            ResultDistanceBound = double.NaN;
             // (CenterInput: the wrap runs on the input moved by the lattice multiple nearest to its bounding box centre, and its Result is moved back)
             DMesh3 meshWorld = Mesh; List<Vector3d> pointsWorld = Points; Func<Vector3d, double> fieldWorld = AlphaField;
             Vector3d shift = CenterInput ? plan_centering() : Vector3d.Zero;
@@ -601,10 +620,19 @@ namespace gs
                 bool ok = compute_with_retry();
                 if (ok && TwoPassBudget && MaxEstimatedTriangles > 0 && AlphaCoarsening > 1)
                     ok = budget_second_pass();
-                if (ok && (SnapToInput || FitToInput))
-                    ok = snap_to_input();
+                bool snap = ok && (SnapToInput || FitToInput);
+                // (here, in the frame of the oracle: before the result is moved back)
+                if (Result != null && !snap)
+                    ResultDistanceBound = distance_bound(Result, Vector3d.Zero);
                 if (centered && Result != null)
                     foreach (int v in Result.VertexIndices()) Result.SetVertex(v, Result.GetVertex(v) + shift);
+                Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
+                if (snap) {
+                    // (after the move back: a snapped surface lies on the input, and rounding it afterwards can push two parts of it through each other)
+                    ok = snap_to_input();
+                    if (Result != null)
+                        ResultDistanceBound = distance_bound(Result, shift);
+                }
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
@@ -612,6 +640,37 @@ namespace gs
                 team?.Dispose();
                 team = null;
             }
+        }
+
+        // largest vertex distance to the input + largest radius of a triangle's smallest enclosing circle (ResultDistanceBound)
+        // (shift: from the frame of m to that of the oracle)
+        double distance_bound(DMesh3 m, Vector3d shift)
+        {
+            // (the vertices are on the offset surface up to rounding: IsCloserThan ends at the first primitive near enough, the
+            // full search runs only for a vertex farther out, eg a pulled pinch point, a box corner or a snapped vertex)
+            double farthest = UsedOffset * (1 + 1e-9);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v) - shift;
+                if (!oracle.IsCloserThan(p, farthest))
+                    farthest = Math.Max(farthest, oracle.Distance(p));
+            }
+            double radius = 0;
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t);
+                radius = Math.Max(radius, EnclosingRadius(m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c)));
+            }
+            return farthest + radius;
+        }
+
+        // radius of the smallest circle enclosing the triangle: half the longest edge, or the circumradius if it is acute
+        internal static double EnclosingRadius(Vector3d a, Vector3d b, Vector3d c)
+        {
+            Vector3d ab = b - a, ac = c - a, bc = c - b;
+            double x = bc.LengthSquared, y = ac.LengthSquared, z = ab.LengthSquared;
+            double longest = Math.Max(x, Math.Max(y, z));
+            if (2 * longest >= x + y + z)
+                return 0.5 * Math.Sqrt(longest);
+            return Math.Sqrt(x) * Math.Sqrt(y) * Math.Sqrt(z) / (2 * ab.Cross(ac).Length);
         }
 
         /// <summary>
@@ -624,7 +683,7 @@ namespace gs
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
         /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
         /// flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates: set CenterInput false
-        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. Set false for the coordinates of before.
+        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. SnapToInput runs after the move back, in the coordinates of the input, so its result and its report are not rounded afterwards. Set false for the coordinates of before.
         /// </summary>
         public bool CenterInput = true;
         Vector3d centerShift = Vector3d.Zero;

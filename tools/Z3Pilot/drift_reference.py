@@ -755,6 +755,13 @@ def _method(text, signature):
 
 # mesh_ops/MeshRoundingRepair.SweptParts.cs without comments, runs of white space as one space (see source_contract)
 SWEPT_PARTS_SHA256 = '9fe685efdf10e3f4aa2f0c74d73663f9ee0e19dce62f5afb59e3b5d4c471d9ac'
+# the same for the methods behind RefuseCrossingEdits (MeshRoundingRepair.ContactOrder.cs)
+CROSSING_EDIT_METHODS = ('bool crosses_a_contact(',
+                         'Triangle3d stored_triangle(',
+                         '(Vector3d, Vector3d) edge_key(',
+                         'bool is_crossed(Vector3d a, Vector3d b, List<Triangle3d> kept',
+                         'bool on_line(')
+CROSSING_EDIT_SHA256 = '416bb57d3465f2dd3eb85c208e38dbc96722d4ad81151c735a24c3f3c2553dc4'
 
 # the reference rule as implemented in mesh_ops/MeshRoundingRepair.cs (compared without comments and white space by
 # source_contract; a change of any of these methods is a change of the rule or its bookkeeping: review it against
@@ -1358,7 +1365,8 @@ def source_contract():
     if text.count('within_bound(') != 2 or text.count('proposed_drift(') != 2 or text.count('commit_drift();') != 8:
         raise ValueError('within_bound, proposed_drift or commit_drift is called elsewhere; review drift_reference.py')
     # improves: a refusal of folding edits (it only reads, and can only refuse), then improves_core, which checks the drift
-    # first, with the bound of the edit's component; what follows can only refuse the edit (a jump over a separate part, #3463: checked below)
+    # first, with the bound of the edit's component; what follows can only refuse the edit (a jump over a separate part, #3463, and an edit that crosses the
+    # sheets of a contact edge, #3379: both checked below)
     # and records an accept for the partner lists and the diagnostics
     if norm(_method(text, 'bool improves(')) != norm("""bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
         {
@@ -1373,6 +1381,10 @@ def source_contract():
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
             if (accepted && AllowPartJumpsOnThisThread == false && (jumps_over_part() || part_moves_in())) {
                 PartJumpsRefused++;
+                rejectedBy = RejectNewDefect;
+                accepted = false;
+            }
+            if (accepted && RefuseCrossingEdits && atPosition != null && crosses_a_contact()) {
                 rejectedBy = RejectNewDefect;
                 accepted = false;
             }
@@ -1394,6 +1406,12 @@ def source_contract():
     if hashlib.sha256(' '.join(swept.split()).encode('utf-8')).hexdigest() != SWEPT_PARTS_SHA256:
         raise ValueError('MeshRoundingRepair.SweptParts.cs changed: check that it still only reads the proposed edit, then update '
                          'SWEPT_PARTS_SHA256 in drift_reference.py')
+    # the refusal of an edit that crosses the sheets of a contact edge (MeshRoundingRepair.ContactOrder.cs) only reads the proposed edit and the
+    # mesh, and writes lists of its own. Read as it is, like the file above: any change needs the same reading, then the new hash
+    order = (ROOT / 'mesh_ops/MeshRoundingRepair.ContactOrder.cs').read_text(encoding='utf-8-sig')
+    if hashlib.sha256(''.join(norm(_method(order, m)) for m in CROSSING_EDIT_METHODS).encode('utf-8')).hexdigest() != CROSSING_EDIT_SHA256:
+        raise ValueError('crosses_a_contact changed: check that it still only reads the proposed edit, then update '
+                         'CROSSING_EDIT_SHA256 in drift_reference.py')
     core = norm(_method(text, 'bool improves_core('))
     accept = norm("""double step = hasSurface ? surface : displacement;
             double bound = removed.Count > 0 ? maxLength_of(Mesh.GetTriangle(removed[0]).a) : double.NaN;

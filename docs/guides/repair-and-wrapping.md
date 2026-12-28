@@ -422,6 +422,9 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 - **Namespace & class:** `gs.MeshAlphaWrap`
 - **Input / mutability:** Accepts a `DMesh3` (triangles and/or vertices) or `IEnumerable<Vector3d>` (point cloud); writes a new `DMesh3` to `Result`.
 - **Guarantees & limits:** Produces a closed, oriented, 2-manifold, self-intersection-free surface strictly enclosing the input at approximately `Offset`, capturing concavities down to `Alpha` (Portaneri et al. 2022, built on exact `Delaunay3`). Supports custom spatially varying `AlphaField` (clamped to `[3 * offset, alpha]`).
+- **How far the result lies from the input (`ResultDistanceBound`):** usually at most about `UsedOffset + UsedAlpha`. The step that makes the wrap manifold can leave triangles larger than alpha, so this is not guaranteed: a soup of random triangles reached 1.45 times that, and `Compute()` still returned `true`.
+  - The property is an upper bound, up to rounding: the largest distance of a result vertex to the input plus the largest radius of a triangle's smallest enclosing circle.
+  - Above 1.1 times `UsedOffset + UsedAlpha` (with `PullPinchPoints`, 1.1 times `2 UsedOffset + UsedAlpha`), set `PullPinchPoints` or a smaller alpha and read it again. A smaller alpha lowers the distance in absolute terms, not always relative to that sum.
 - **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 - **Further reading:** [OpenSoupWrapBenchmark README](../../benchmarks/OpenSoupWrapBenchmark/README.md)
 
@@ -453,7 +456,7 @@ The Steiner points of the wrap are computed in doubles, so a model at map coordi
 
 - **Other translations are not promised to give the same wrap:** after any other move the centred coordinates differ, and so can the refinement's choices. The volume then differs by up to about 1e-4 of itself and the triangle count by about 1 % (#3684); each wrap still has the guarantees above.
 - **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
-- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (no contact with the input, the `SnapReport` Hausdorff bound) hold for the centred frame and up to that rounding in the world frame.
+- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (eg no contact with the input) hold for the centred frame and up to that rounding in the world frame. `SnapToInput` runs after the move back, so its checks and the `SnapReport` bound hold for `Result` as returned.
 - **`ExtractTetMesh`:** moves its vertices back by rounding too; if that flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates), or if a coordinate of the tet is outside the exact predicate's range (magnitude 0 or 2^-100 to 2^100, eg a model near 2^110), it returns `null`. Set `CenterInput = false` for such a model. `MeshTetrahedralization` keeps `CenterInput = false`.
 
 ### Triangle Count & Budget on Open Surfaces
