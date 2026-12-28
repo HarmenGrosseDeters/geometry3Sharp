@@ -127,7 +127,10 @@ namespace gs
         /// </summary>
         public bool RefineAndFair = false;
 
-        /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>) </summary>
+        /// <summary> output: the fill of the last Apply() is the refined and faired one (see <see cref="RefineAndFair"/>). With the default settings
+        /// (TargetEdgeLength 0, no offset, no ConfigureRemesherF, smoothing on) it also replaces a smooth fill that stuck out of the hole as a horn:
+        /// more than 0.25 of the hole's size beyond the rim (<see cref="FillRise"/>), where the surface at the rim runs flat into the hole or does not
+        /// lean into it at all, and the faired fill stays within 0.25 </summary>
         public bool RefinedAndFaired { get; private set; }
 
         /// <summary>
@@ -212,6 +215,9 @@ namespace gs
             rim = null;
             fineBesideLarge = false;
             double asked = TargetEdgeLength;
+            // the caller has set nothing that shapes the fill (a copy keeps what constrained_copy gave it)
+            if (asked == 0) defaultRun = EnableLaplacianSmooth && !RefineAndFair && ConfigureRemesherF == null && !(OffsetDistance > 0);
+            else if (!isCopy) defaultRun = false;
             bool ok;
             try {
                 ok = apply();
@@ -270,6 +276,7 @@ namespace gs
                 if (!(TargetEdgeLength > 0 && TargetEdgeLength < double.MaxValue))
                     return false;
             }
+            if (defaultRun) lean = rim_lean(useLoop);      // (before the fill changes the triangles beside the rim)
 
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
@@ -419,6 +426,8 @@ namespace gs
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
+                    else if (guarded && defaultRun && FillVertices.Length > 0)
+                        RefinedAndFaired = replace_horn(useLoop, savedNormals);
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     else if (refine) refine_to_length(useLoop);
                     unfold_taken_fill();       // (not before the refinement, which would start from another fill then)
@@ -452,6 +461,62 @@ namespace gs
             SmoothingFailed = false;
             FillVertices = new int[0];
             return false;
+        }
+
+        // Apply() runs with the default settings (see replace_horn); isCopy: this filler was made by constrained_copy
+        bool defaultRun, isCopy;
+        // how far the surface beside the rim runs on into the hole (see rim_lean), read before the fill
+        double lean;
+
+        // The smoothing continues the slope of the two rings around the hole and can draw a horn out of it (rise 2.8 on an open tube, 0.71 on a real
+        // part whose missing face was flat, next to a rounded edge). A fill that rises more than HornRise beyond its rim is replaced by the refined and
+        // faired one, which continues the surface at the rim only, if that one stays within HornRise and the surface at the rim gives no reason for the
+        // height: it does not lean into the hole at all (LeanOpen: the sides of a tube, they never close), or so much (LeanFlat) that no ball-shaped cap
+        // continuing it could rise above HornRise (such a cap rises sqrt((1 - s) / (1 + s)) / 2 of the hole's size for a lean s, 0.25 at s = 0.6).
+        // In between the fill stays however far it rises: sides leaning a little towards each other close far away, as at a pointed dome.
+        const double HornRise = 0.25, LeanOpen = 0.02, LeanFlat = 0.6;
+        bool replace_horn(EdgeLoop useLoop, Dictionary<int, Vector3f> savedNormals)
+        {
+            if (!(lean <= LeanOpen || lean >= LeanFlat)) return false;
+            if (!(rise_beyond(rim, FillTriangles) > HornRise)) return false;
+            int[] smooth = FillTriangles, smoothVertices = FillVertices;
+            RegionSnapshot before = new RegionSnapshot(Mesh);
+            before.Ensure(smooth, 0);
+            if (!refine_and_fair(useLoop, savedNormals)) return false;
+            if (rise_beyond(rim, FillTriangles) <= HornRise) return true;
+            if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
+            FillTriangles = smooth; FillVertices = smoothVertices;
+            return false;
+        }
+
+        // The mean over the rim's length of: the direction in which the triangle beside a rim edge runs on beyond the edge (square to the edge), times
+        // the direction into the hole in the plane of the rim. 1 for a flat face around the hole, 0 for the sides of a tube, negative where they open out
+        double rim_lean(EdgeLoop loop)
+        {
+            int n = loop.Vertices.Length;
+            Vector3d origin = Mesh.GetVertex(loop.Vertices[0]), normal = Vector3d.Zero;
+            for (int i = 0; i < n; ++i)
+                normal += (Mesh.GetVertex(loop.Vertices[i]) - origin).Cross(Mesh.GetVertex(loop.Vertices[(i + 1) % n]) - origin);
+            normal.Normalize(0);
+            double total = 0, sum = 0;
+            for (int i = 0; i < n; ++i) {
+                int a = loop.Vertices[i], b = loop.Vertices[(i + 1) % n];
+                int e = Mesh.FindEdge(a, b);
+                if (e == DMesh3.InvalidID) return double.NaN;
+                Index3i t = Mesh.GetTriangle(Mesh.GetEdgeT(e).a);
+                int q = t.a != a && t.a != b ? t.a : (t.b != a && t.b != b ? t.b : t.c);
+                Vector3d va = Mesh.GetVertex(a), vb = Mesh.GetVertex(b), edge = vb - va;
+                double length = edge.Length;
+                edge.Normalize(0);
+                Vector3d on = (va + vb) * 0.5 - Mesh.GetVertex(q);
+                on -= on.Dot(edge) * edge;
+                on.Normalize(0);
+                Vector3d inward = normal.Cross(edge);
+                inward.Normalize(0);
+                total += length;
+                sum += length * on.Dot(inward);
+            }
+            return sum / total;
         }
 
         // Apply() with ConstrainToHoleInterior: every triangulation of the loop has a triangle below the degenerate area
@@ -1626,8 +1691,8 @@ namespace gs
                 OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
-                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, defaultRun = defaultRun, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
+                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
             };
         }
 

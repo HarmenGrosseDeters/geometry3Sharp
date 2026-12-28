@@ -139,5 +139,92 @@ namespace geometry3Sharp.Tests
             Assert.True(added[0] > 1000);
             Assert.Equal(added[0], added[1]);
         }
+
+        // a tube closed below and open on top, with n corners around: the missing part is the flat disc at z = 0. ring: a flat strip of that width
+        // around the hole, then the tube's side
+        static DMesh3 Tube(int n = 24, double ring = 0)
+        {
+            var rings = new System.Collections.Generic.List<(double r, double z)> { (1, 0) };
+            if (ring > 0) rings.Add((1 + ring, 0));
+            rings.Add((1 + ring, -4));
+            rings.Add((1 + ring, -6));
+            var m = new DMesh3();
+            foreach (var (r, z) in rings)
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(r * Math.Cos(2 * Math.PI * i / n), r * Math.Sin(2 * Math.PI * i / n), z));
+            for (int k = 0; k + 1 < rings.Count; ++k)
+                for (int i = 0; i < n; ++i) {
+                    int a = k * n + i, b = k * n + (i + 1) % n;
+                    m.AppendTriangle(a, a + n, b + n);
+                    m.AppendTriangle(a, b + n, b);
+                }
+            int bottom = m.AppendVertex(new Vector3d(0, 0, -6)), last = (rings.Count - 1) * n;
+            for (int i = 0; i < n; ++i)
+                m.AppendTriangle(bottom, last + (i + 1) % n, last + i);
+            return m;
+        }
+
+        // the same horn from a flat face around the hole that ends at a sharp edge: there the surface at the rim leans fully into the hole
+        [Fact]
+        public void TheDefaultFill_OfAHoleInAFlatFace_IsNoHorn()
+        {
+            DMesh3 input = Tube(40, 0.1);
+            DMesh3 m = Fill(input, null, out SmoothedHoleFill f);
+            Assert.True(f.RefinedAndFaired);
+            foreach (int vid in f.FillVertices)
+                Assert.InRange(m.GetVertex(vid).z, -0.2, 0.2);
+            Fill(input, MeanRim(input, Hole(input)), out SmoothedHoleFill asked);
+            Assert.True(asked.FillRise > 1);
+        }
+
+        // with the edge length of the rim the smoothing draws the slope of the walls out into a horn; the default takes the faired fill instead,
+        // a length that the caller sets is followed as before
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void TheDefaultFill_OfAnOpenTube_IsNoHorn(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 input = Tube();
+            DMesh3 there = Fill(Invariance.Transformed(input, s), null, out SmoothedHoleFill f);
+            Assert.True(f.RefinedAndFaired);
+            Assert.True(f.FillVertices.Length > 0);
+            DMesh3 back = Invariance.MappedBack(there, s);
+            foreach (int vid in f.FillVertices)
+                Assert.InRange(back.GetVertex(vid).z, -0.2, 0.2);
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(Fill(input, null, out _), back));
+        }
+
+        [Fact]
+        public void ASetLength_KeepsTheSmoothFillOfTheOpenTube()
+        {
+            DMesh3 input = Tube();
+            Fill(input, MeanRim(input, Hole(input)), out SmoothedHoleFill f);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillRise > 1);
+        }
+
+        // an ellipsoid without one end rises that far too. Its sides lean towards each other, little at the cut near its middle, so the smooth fill is right
+        // and stays; at a fine rim the faired fill is nearly flat, so it can't be told from a cured horn by its height
+        [Theory]
+        [InlineData(2, 0.2, 24)]
+        [InlineData(2, 0.6, 24)]
+        [InlineData(4, 0.2, 16)]
+        [InlineData(2, 0.6, 48)]
+        public void TheDefaultFill_OfAHighDome_StaysSmooth(double stretch, double cut, int vertices)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = vertices };
+            sphere.Generate();
+            DMesh3 input = sphere.MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            foreach (int v in input.VertexIndices()) {
+                Vector3d p = input.GetVertex(v);
+                input.SetVertex(v, new Vector3d(p.x, p.y, stretch * p.z));
+            }
+            Assert.True(new MeshPlaneCut(input, new Vector3d(0, 0, stretch * cut), Vector3d.AxisZ).Cut());
+            Fill(input, null, out SmoothedHoleFill f);
+            Assert.False(f.RefinedAndFaired);
+            Assert.True(f.FillRise > 0.25);
+        }
     }
 }
