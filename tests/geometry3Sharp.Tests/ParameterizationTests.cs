@@ -726,6 +726,40 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ParameterizationStatus.InvalidTopology, new TutteEmbedding(FlatAnnulus()).Compute().Status);
         }
 
+        // a long closed tube, open at one end: the embedding shrinks ring by ring below what doubles resolve
+        static DMesh3 LongTube(int rings, int sides)
+        {
+            var m = new DMesh3();
+            for (int k = 0; k < rings; ++k)
+                for (int j = 0; j < sides; ++j) {
+                    double a = 2 * Math.PI * j / sides;
+                    m.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), k * 0.5));
+                }
+            int apex = m.AppendVertex(new Vector3d(0, 0, rings * 0.5));
+            for (int k = 0; k + 1 < rings; ++k)
+                for (int j = 0; j < sides; ++j) {
+                    int a = k * sides + j, b = k * sides + (j + 1) % sides;
+                    m.AppendTriangle(a, b, b + sides);
+                    m.AppendTriangle(a, b + sides, a + sides);
+                }
+            for (int j = 0; j < sides; ++j)
+                m.AppendTriangle((rings - 1) * sides + j, (rings - 1) * sides + (j + 1) % sides, apex);
+            return m;
+        }
+
+        [Fact]
+        public void Tutte_RoundedToFlippedOrCollapsed_SaysSo_SlimDoesNotBlameTheCaller()
+        {
+            DMesh3 tube = LongTube(300, 8);
+            var r = new TutteEmbedding(tube).Compute();
+            Assert.Equal(ParameterizationStatus.FlippedTriangles, r.Status);
+            Assert.True(r.Distortion.FlippedTriangles + r.Distortion.DegenerateUVTriangles > 0);
+            Assert.NotNull(r.UV);
+            // no InitialUV was given, so the start map is not an invalid constraint of the caller
+            var slim = new SLIMParameterization(tube) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
+            Assert.Equal(ParameterizationStatus.SolverFailed, slim.Status);
+        }
+
         // Guide claim: geodesics-and-uv#parameterisation
         [Fact]
         public void SLIM_Hemisphere_FlipFree_LowEnergy()
