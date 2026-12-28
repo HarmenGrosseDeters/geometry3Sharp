@@ -47,7 +47,7 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(points.Count, normals.Count);
                     Assert.Equal(points.Count, areas.Count);
                     double area = m.GetTriArea(0), length = m.TriangleEdgesLongest();
-                    Assert.InRange(points.Count, 1, 1 + 5 * (area / (spacing * spacing) + length / spacing));
+                    Assert.InRange(points.Count, 1, 1 + 14 * (area / (spacing * spacing) + length / spacing));
                     Assert.InRange(areas.Sum(), 0.98 * area, 1.02 * area);
                     // (every place of the triangle has a sample closer than the spacing, so neighbours share a cell or lie in cells side by side)
                     var rnd = new Random(1);
@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests
                         double u = rnd.NextDouble(), v = rnd.NextDouble();
                         if (u + v > 1) { u = 1 - u; v = 1 - v; }
                         Vector3d p = m.GetVertex(0) + u * (m.GetVertex(1) - m.GetVertex(0)) + v * (m.GetVertex(2) - m.GetVertex(0));
-                        Assert.InRange(points.Min(q => q.Distance(p)) / spacing, 0, 0.6);
+                        Assert.InRange(points.Min(q => q.Distance(p)) / spacing, 0, 0.45);
                     }
                 }
         }

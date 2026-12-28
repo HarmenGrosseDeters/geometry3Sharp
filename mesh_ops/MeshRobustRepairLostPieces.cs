@@ -176,7 +176,7 @@ namespace gs
         }
         // the first Asked of a cell, spread over it
         static int one_of(List<int> cell, int a) { return cell[cell.Count <= Asked ? a : a * (cell.Count - 1) / (Asked - 1)]; }
-        const int Asked = 5, AskedOfCell = 64, AskedForSolid = 1000;
+        const int Asked = 5, AskedOfCell = 256, AskedForSolid = 1000;
         // The first sample of a cell in each smaller cell of the given width. Where a piece is Deep away from the result it seldom shares one of Spacing with surface inside the result (they are farther apart than such a cell is wide)
         static List<int> one_per_place(List<Vector3d> points, List<int> cell, double width)
         {
@@ -216,8 +216,8 @@ namespace gs
         }
 
         // Cuts each triangle across its longest edge into strips at most Pitch * spacing wide, and each strip into pieces at most that long, and takes their centres: a long thin triangle has a row of samples without gaps, and the
-        // count stays near the one that MaxSamples is compared with (at most twice it). (Halving at the longest edge takes 3^k samples for a needle that is 2^k spacings long: 8 million for a file of 6,236 triangles.) A triangle that the result has too is not lost
-        const double Pitch = 0.5;
+        // count stays near the one that MaxSamples is compared with (at most about four times it, as with halved triangles that are no needles). (Halving at the longest edge takes 3^k samples for a needle that is 2^k spacings long: 8 million for a file of 6,236 triangles.) A triangle that the result has too is not lost
+        const double Pitch = 0.35;
         internal static double sample(DMesh3 given, bool[] unchanged, double diagonal, List<Vector3d> points, List<Vector3d> normals, List<double> areas)
         {
             double spacing = Spacing * diagonal, area2 = 0, length2 = 0;
