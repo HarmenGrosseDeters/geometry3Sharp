@@ -169,6 +169,11 @@ namespace geometry3Sharp.Tests
             single.Compute();
             Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, single.Status);
             Assert.DoesNotContain("MaxCharts", single.Error);
+            // one chart per part whatever the limit: no advice where the parts reach it
+            single.MaxCharts = 1;
+            single.Compute();
+            Assert.Equal(1, single.ChartCount);
+            Assert.DoesNotContain("MaxCharts", single.Error);
         }
 
         // needs more than 128 charts, the former default limit
