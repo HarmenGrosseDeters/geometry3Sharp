@@ -403,6 +403,29 @@ namespace geometry3Sharp.Tests
             Assert.True(result.TriangleCount <= m.TriangleCount - 5000 && result.CheckValidity(true, FailMode.ReturnOnly), $"{result.TriangleCount} of {m.TriangleCount}");
         }
 
+        // a collapse that joins a border vertex to a new neighbour can meet the same edge made in another patch: a patch refuses it (else the reduction of this scene stops with an error)
+        [Fact]
+        public void APatchMakesNoNewEdgeAtItsBorder()
+        {
+            var rand = new Random(0);
+            DMesh3 m = DMesh3.WithoutNormals();
+            Vector3d point() { return new Vector3d(rand.NextDouble() - 0.5, rand.NextDouble() - 0.5, rand.NextDouble() - 0.5); }
+            for (int i = 0; i < 300; ++i) {         // small closed double cones with 3 to 7 sides
+                Vector3d at = 12 * point();
+                int first = m.MaxVertexID, n = 3 + i % 5;
+                for (int k = 0; k < n + 2; ++k) m.AppendVertex(at + point());
+                for (int k = 0; k < n; ++k) {
+                    m.AppendTriangle(first + n, first + k, first + (k + 1) % n);
+                    m.AppendTriangle(first + n + 1, first + (k + 1) % n, first + k);
+                }
+            }
+            var reducer = new Reducer(m) { PatchMode = ReducerPatchMode.On, PatchTriangles = 150, PreventFoldOver = false };
+            reducer.ReduceToTriangleCount((int)(m.TriangleCount * 0.33));
+            Assert.Equal(ReducerPatchStatus.Used, reducer.PatchStatus);
+            // (a tetrahedron is left of each part: a third of the triangles would be fewer)
+            Assert.True(m.TriangleCount == 4 * 300 && m.IsClosed() && m.CheckValidity(false, FailMode.ReturnOnly), $"{m.TriangleCount} triangles");
+        }
+
         [Fact]
         public void IrregularMeshesInManySmallPatches()
         {
