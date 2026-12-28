@@ -254,7 +254,7 @@ namespace gs
         // without a hub). So every pair of triangles is decided once, by the test that decides it everywhere else, and the set of
         // pairs is the one of the plain join. Pairs that meet at distinct vertices with the same position share no vertex id, so
         // they are never left to a star.
-        static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        internal static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
             var tids = new List<int>(mesh.TriangleCount);
             var boxes = new List<AxisAlignedBox3d>(mesh.TriangleCount);
