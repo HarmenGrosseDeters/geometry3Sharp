@@ -107,6 +107,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `ConvexHull3.Result`, `TetMesh3.ToSurfaceMesh`, `NTMesh3.Deconstruct`, `MeshEditor.Combine` of parts without normals (#4360) | `HasVertexNormals` true, every normal (0, 1, 0) | No vertex normals |
 | `MeshEditor.Combine` of parts with and without normals (#4360) | The parts without got (0, 1, 0) at every vertex | Their normals are computed from their triangles |
 | `MeshRobustRepair` turning a part such as the walls of a hollow space (#4360) | Turned the triangles, not the vertex normals, which then pointed into the solid | Turns both |
+| `StandardMeshReader.ReadMergedMesh`, `BoundedMeshIO.ReadMergedMeshWithDiagnostics` on parts with and without normals (fork-only, #4438) | The parts without got (0, 1, 0) at every vertex | Their normals are computed from their triangles |
 | `MeshGenerator.MakeDMesh` with `WantNormals` false (#4360) | `HasVertexNormals` true, every normal (0, 1, 0) | No vertex normals |
 | `PLYWriter` with normals on, a result without normals beside a mesh with them (#4360) | Both stored, the result's all (0, 1, 0) | Both stored, the result's computed from its triangles, with a message |
 | `DMesh3.FindEdge(v, v)`, `NTMesh3.FindEdge(v, v)` | Returned some edge of `v`, so `EdgeSpan.FromVertices` and `EdgeLoop` accepted a repeated vertex | `InvalidID` |
