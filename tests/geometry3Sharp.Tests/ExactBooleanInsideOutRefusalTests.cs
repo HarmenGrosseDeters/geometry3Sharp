@@ -131,6 +131,8 @@ namespace geometry3Sharp.Tests
             yield return ("both turned", Turned(A), Turned(B), new[] { 120.0, 8, 56 }, "UID");
             yield return ("the same box turned", A, Turned(A), new[] { 64.0, 64, 0 }, "ID");
             yield return ("A turned, stored twice", Join(Turned(A), Turned(A)), B, new[] { 120.0, 8, 56 }, "UID");
+            // (every edge has four triangles, and no triangle has a neighbour by its vertices)
+            yield return ("A turned, stored twice as loose triangles", Join(Loose(Turned(A)), Loose(Turned(A))), B, new[] { 120.0, 8, 56 }, "UID");
             yield return ("wall of a hollow", Join(A, hollow), B, new[] { 119.0, 8, 55 }, "");
             yield return ("body in a hollow", Join(A, hollow, inHollow), B, new[] { 119 + body, 8, 55 + body }, "");
             yield return ("turned body in a hollow", Join(A, hollow, Turned(inHollow)), B, new[] { 119 + body, 8, 55 + body }, "UD");
