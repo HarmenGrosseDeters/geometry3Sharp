@@ -1,0 +1,16 @@
+{
+  "name": "geometry3Sharp.Unity",
+  "rootNamespace": "g3",
+  "references": [
+    "geometry3Sharp"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": false,
+  "precompiledReferences": [],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}
