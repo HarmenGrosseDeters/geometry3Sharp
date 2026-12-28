@@ -105,6 +105,9 @@ Operations report failure through their return value and status fields, so check
 (`RepairOnRefusal`), and it refuses what it cannot confirm. It closes a missing piece with new surface, up to about one side of a box, without
 knowing the true shape; `Report.ClosedOpeningNotConfirmed` says so.
 
+**A broken file? Start with `MeshRobustRepair`.** On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3.
+`MeshAutoRepair`, which keeps the input triangles where it can, got 27 right with its default settings.
+
 Closed input that crosses itself is united. If you repair with
 `MeshRobustRepair` yourself, check the shape: it can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
