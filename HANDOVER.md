@@ -1025,3 +1025,8 @@ R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boo
 
 - Harmen, card, 28 Dec 09:46: "Robust, time as a named limit". Remesher and Reducer are robust for the beta; run times over 20 s on some large models are a named limit (#4171). Speed work goes on afterwards, the beta does not wait.
 - Release list updated (both rows).
+
+## 2026-12-28 09:50 (Berlin): #3379 blocks the beta
+
+- Harmen, card, 28 Dec 09:46: "Cure it before the beta". Crossed results of exact booleans (#3379, reported as not clean) must be cured before the beta. Owner: thread "Cure real rounding leftovers in booleans". No cure is known yet (the one tried solved 4 of 17 cases).
+- Release list updated (Exact boolean row).
