@@ -17,5 +17,5 @@ for c in (4,2,1):
     o,n=sum(a[0] for a,_ in P),sum(b[0] for _,b in P); r=sorted(b[0]/a[0] for a,b in P); q=lambda p:r[min(len(r)-1,int(p*len(r)))]
     print(f'{c} cores: {len(P)} models, sum {o:.1f} -> {n:.1f} s, {100*(1-n/o):.1f} % less; ratio median {st.median(r):.2f}, 10 to 90 % {q(.1):.2f} to {q(.9):.2f}, worst {r[-1]:.2f}; stages old',[round(sum(a[k] for a,_ in P),1) for k in range(1,6)],'new',[round(sum(b[k] for _,b in P),1) for k in range(1,6)])
 F=[v for v in closed.values() if all(('new',c) in v and ('old',c) in v for c in (1,2,4))]
-for w in ('old','new'):
+for w in ('old','new') if F else ():
     t={c:sum(v[(w,c)][0][0] for v in F) for c in (1,2,4)}; s=(4*t[4]/t[1]-1)/3; print(w,'the same',len(F),'models',{c:round(x,1) for c,x in t.items()},f'serial share by 1 and 4 cores {100*s:.0f} %; by it 8 cores {t[1]*(s+(1-s)/8):.1f} s, 16 cores {t[1]*(s+(1-s)/16):.1f} s')
