@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using g3;
 using gs;
 using Xunit;
@@ -42,6 +43,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(OffsetStatus.Success, with.Status);
             Assert.Equal(0, with.SpikeCutCornerCount);
             Assert.Equal("", Invariance.Difference(with.Result, without.Result));
+        }
+
+        // the cut uses the offset plane that the prisms of a patch share (its vertices disagree on it by rounding), not a plane through the nearest point: else the corner ends beside the prisms
+        [Fact]
+        public void TheCut_UsesTheSharedPlaneOfAPatch()
+        {
+            var verts = new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 1e-6) };
+            var tris = new List<Index3i> { new Index3i(0, 1, 2) };
+            var normals = new[] { Vector3d.AxisZ };
+            var patch = new[] { 0 };
+            var mesh = new DMesh3();
+            foreach (Vector3d v in verts) mesh.AppendVertex(v);
+            mesh.AppendTriangle(tris[0]);
+            var at = new List<int> { 0 };
+            var planes = new PatchPlanes(1, verts, tris, new[] { true }, normals, patch, new[] { at, at, at }, 0.5, true);
+            var shared = new OffsetPlanesAt(mesh, verts, tris, normals, patch, planes, 0.5);
+            Assert.Equal(0.5 + 1e-6, shared.PlaneOffset(0, verts[0], 1), 1e-15);
+            Assert.Equal(0.5, shared.PlaneOffset(0, verts[2], -1), 1e-15);
+            var own = new OffsetPlanesAt(mesh, verts, tris, normals, patch, null, 0.5);
+            Assert.Equal(0.5, own.PlaneOffset(0, verts[0], 1), 1e-15);
         }
     }
 }
