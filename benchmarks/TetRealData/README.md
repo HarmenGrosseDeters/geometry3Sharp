@@ -67,6 +67,7 @@ On #2964: [`thingi`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues
 [`web-1`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964#issuecomment-8131577492), [`web-2`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964#issuecomment-8142443387).
 `evaluate.py` gives these numbers from the logs of those runs, for `web-2` with `--class=library-own`: in that run `library` was the class with a change that was left out, and `library-own` the class as it is.
 One of the 425 files of `web-1` (7a91219e53e840f0a641e597fa70cb0b) is in no rate: `facts` did not finish within 600 s, so it is not known whether it is closed. The successes that a check refuses in the default count the judge only.
+Two closed files of `thingi`, 1080515 and 1482990, hold several solids, and that run read the first one only. Read whole (28 December), all three methods are right on both again, so the counts stay as they are.
 
 ## Limits
 

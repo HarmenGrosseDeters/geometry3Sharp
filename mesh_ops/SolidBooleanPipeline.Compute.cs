@@ -428,7 +428,7 @@ namespace gs
             }
 
             // 3. the reduction (Auto: with a copy of the boolean result if it has contacts, for the second reduction)
-            bool pairAlways = PairContacts || PairContactsMode == PairContactsModes.On;
+            bool pairAlways = PairContactsMode == PairContactsModes.On;
             DMesh3 spare = null;
             if (!pairAlways && PairContactsMode == PairContactsModes.Auto && Report.ContactsBoolean > 0 && !(MaxDeviation > 0 && MaxDeviationTwoSided)
                 && !(PreserveTriangleGroups && hasGroupBoundaries(mesh))

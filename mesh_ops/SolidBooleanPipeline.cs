@@ -620,7 +620,7 @@ namespace gs
         public int BlockedByGuard, BlockedByDeviation, BlockedByQuality, BlockedByTopology;
         /// <summary> of the blocked edges, those with an end at a position where the result's solids touch (ContactsResult) </summary>
         public int BlockedAtContacts;
-        /// <summary> with PairContacts: the collapses of an edge together with its twin edge (two edges each); 0 otherwise </summary>
+        /// <summary> with PairContactsMode On or Auto: the collapses of an edge together with its twin edge (two edges each); 0 otherwise </summary>
         public int PairedCollapses;
         /// <summary>
         /// with SeparateSelfContacts: the positions of the result where one solid touches itself (two or more vertices of one
@@ -782,9 +782,9 @@ namespace gs
         /// <summary> when the reduction collapses the edges of a contact line together with their twin edges (PairContactsMode) </summary>
         public enum PairContactsModes
         {
-            /// <summary> never (unless PairContacts is true) </summary>
+            /// <summary> never </summary>
             Off = 0,
-            /// <summary> always: the same as PairContacts = true </summary>
+            /// <summary> always </summary>
             On = 1,
             /// <summary>
             /// reduce as with Off. Only if that result keeps contacts (ContactsResult &gt; 0) and is not clean, reduce the boolean result a
@@ -1058,7 +1058,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Default Off (nothing changes, nothing extra is computed: bit for bit the run without this option). A sheet meant as a through cut can end a
+        /// Experimental, as <see cref="MeshSheetExtension"/>. Default Off (nothing changes, nothing extra is computed: bit for bit the run without this option). A sheet meant as a through cut can end a
         /// little short of the workpiece's surface (by about 0.1 % to 1 % of its size): the sheet role then refuses it with RimInsideWorkpiece. With
         /// StatedSheets (or AlsoAutoRoutedTools) the pipeline continues the rim of the refused sheet straight up to the first input's surface with
         /// <see cref="MeshSheetExtension"/> (limit: 5 % of the sheet's bounding box diagonal, the helper's default; its refusals are respected, among them a strip
@@ -1260,22 +1260,19 @@ namespace gs
         /// </summary>
         public double MinTriangleQuality = 0.02;
         /// <summary>
-        /// Default false (the result is then the one without this option, bit for bit). Where the solids touch, the boolean result
+        /// Default Off (the result is then the one without this option, bit for bit). Where the solids touch, the boolean result
         /// holds the contact as sheets with duplicated vertices at one position (Report.ContactsBoolean); without this option the
-        /// reduction cannot collapse a contact line (about 12 triangles per vertex of it stay, SolidBooleanStopReason.Contacts). With it
+        /// reduction cannot collapse a contact line (about 12 triangles per vertex of it stay, SolidBooleanStopReason.Contacts). With On
         /// the reduction collapses each edge of a contact line together with its twin edge (Reducer.PairCoincidentVertices): both
         /// sheets move to the same new position, so the contact stays exactly coincident (no gap, no crossing), and every collapse is
         /// still checked as before (PreventSelfIntersections with the sheets touching, not intersecting, along the contact;
         /// MaxDeviation; fold-over; MinTriangleQuality). NotCleanReason is unchanged: a result that keeps contacts
         /// (Report.ContactsResult &gt; 0) is still reported as "self-intersections" at them (see SolidBooleanReport.Clean).
         /// Not combined with MaxDeviationTwoSided (InvalidInput).
-        /// </summary>
-        public bool PairContacts = false;
-        /// <summary>
-        /// Default Off. PairContacts = true is the same as On. Auto: a second reduction with pairing, only for a result that keeps
+        /// Auto: a second reduction with pairing, only for a result that keeps
         /// contacts and is not clean (see PairContactsModes.Auto, Report.PairPassRan / PairPassKept); costs up to one more reduction
         /// for those results and nothing for the others (a copy of the boolean result is made if it has contacts). With
-        /// MaxDeviationTwoSided Auto does nothing (pairing does not support it), On is InvalidInput as PairContacts
+        /// MaxDeviationTwoSided Auto does nothing (pairing does not support it), On is InvalidInput 
         /// </summary>
         public PairContactsModes PairContactsMode = PairContactsModes.Off;
         /// <summary>

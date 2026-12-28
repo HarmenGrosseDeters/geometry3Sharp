@@ -23,7 +23,6 @@ namespace g3cli
             c.Params.Add(new Param("mode", ParamType.String, "offset mode: outward, inward or double_sided") { Default = "outward", Enum = new[] { "outward", "inward", "double_sided" } });
             c.Params.Add(new Param("miter_limit", ParamType.Number, "maximum miter extrusion ratio in [1, 1e4]") { Default = 4.0 });
             c.Params.Add(new Param("safe_rounding", ParamType.Boolean, "strict safe rounding and cleanliness verification") { Default = true });
-            c.Params.Add(new Param("outward_octree_drop", ParamType.Boolean, "opt-in certified octree drop of buried primitives in outward mode") { Default = false });
             c.Params.Add(new Param("max_pieces", ParamType.Integer, "optional limit on exact boolean arrangement pieces (0 = unlimited)") { Default = 0 });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -56,7 +55,6 @@ namespace g3cli
                     Distance = distance,
                     MiterLimit = miterLimit,
                     SafeRounding = args.Bool("safe_rounding"),
-                    OutwardOctreeDrop = args.Bool("outward_octree_drop"),
                     MaxPieces = maxPieces,
                     Cancellation = args.Cancellation
                 };
