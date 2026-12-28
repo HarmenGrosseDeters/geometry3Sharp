@@ -286,6 +286,42 @@ namespace g3
                 return contacts;
             }
 
+            /// <summary>
+            /// Whether a material of the rounded complex has a side that SidesMade finds: two of its walls meet along it, and not in the exact complex. Only triangles at
+            /// a side with four or more of them can have one.
+            /// </summary>
+            internal bool AnySideMade(Index3i[] roundedTris, int[] roundedSheets, List<Index2i> roundedKeys)
+            {
+                ExactMeshEdgeGroups.GroupEdges(roundedTris.Length, (t) => roundedTris[t], out long[] edgeKeys, out int[] edgeTri);
+                var at = new bool[roundedTris.Length];
+                for (int g0 = 0, g1; g0 < edgeKeys.Length; g0 = g1) {
+                    g1 = g0 + 1;
+                    while (g1 < edgeKeys.Length && edgeKeys[g1] == edgeKeys[g0]) g1++;
+                    if (g1 - g0 < 4) continue;
+                    for (int g = g0; g < g1; ++g) at[edgeTri[g]] = true;
+                }
+                var near = new List<int>();
+                for (int t = 0; t < at.Length; ++t)
+                    if (at[t]) near.Add(t);
+                var materials = new List<int>();
+                foreach (int t in near) {
+                    add_sorted_unique(materials, roundedKeys[roundedSheets[t]].a);
+                    add_sorted_unique(materials, roundedKeys[roundedSheets[t]].b);
+                }
+                foreach (int m in materials) {
+                    if (m <= 0) continue;
+                    var matTris = new List<Index3i>();
+                    foreach (int i in near) {
+                        Index3i t = roundedTris[i];
+                        Index2i key = roundedKeys[roundedSheets[i]];
+                        if (key.a == m) matTris.Add(t);
+                        else if (key.b == m) matTris.Add(new Index3i(t.a, t.c, t.b));
+                    }
+                    if (SidesMade(m, matTris).Count > 0) return true;
+                }
+                return false;
+            }
+
             // a vertex and those merged into it
             List<int> class_of(int v)
             {
