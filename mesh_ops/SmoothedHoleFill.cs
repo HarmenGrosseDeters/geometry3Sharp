@@ -133,6 +133,11 @@ namespace gs
         /// lean into it at all, and the faired fill stays within 0.25 </summary>
         public bool RefinedAndFaired { get; private set; }
 
+        /// <summary> output: the fill of the last Apply() is a mesh of the hole in the plane of its rim, not smoothed or remeshed. With the default settings
+        /// (TargetEdgeLength 0, no offset, no ConfigureRemesherF, smoothing on) a hole of 400 or more rim edges gets it, where the rim is flat to a tenth
+        /// of its mean edge and the surface at the rim runs flat into the hole or does not lean into it: remeshing such a hole takes tens of seconds </summary>
+        public bool FilledInPlane { get; private set; }
+
         /// <summary>
         /// output: the fill of the last successful Apply() went without its Laplacian smoothing (<see cref="EnableLaplacianSmooth"/>), at least once, because the solve
         /// failed (see <see cref="LaplacianMeshSmoother.TryRegionSmooth"/>). The fill passed the same checks as any other, but it can be less smooth. false after a failed Apply()
@@ -241,6 +246,7 @@ namespace gs
             SurroundingsRemeshed = false;
             FlatTriangleCount = 0;
             RefinedAndFaired = false;
+            FilledInPlane = false;
             SmoothingFailed = false;
             AttemptCount = 0;
             MostTriangles = 0;
@@ -277,6 +283,8 @@ namespace gs
                     return false;
             }
             if (defaultRun) lean = rim_lean(useLoop);      // (before the fill changes the triangles beside the rim)
+            if (defaultRun && !isCopy && rim.Length >= LargeFlatRim && lean_flat_or_open() && flat_at_once(useLoop))
+                return true;
 
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
@@ -426,8 +434,8 @@ namespace gs
                     }
                     if (guarded && RefineAndFair && FillVertices.Length > 0)
                         RefinedAndFaired = refine_and_fair(useLoop, savedNormals);
-                    else if (guarded && defaultRun && FillVertices.Length > 0)
-                        RefinedAndFaired = replace_horn(useLoop, savedNormals);
+                    else if (guarded && defaultRun)
+                        RefinedAndFaired = FillVertices.Length > 0 ? replace_horn(useLoop, savedNormals) : lean_flat_or_open() && refine_and_fair(useLoop, savedNormals);
                     if (RefinedAndFaired) SmoothingFailed = false;     // (another surface)
                     else if (refine) refine_to_length(useLoop);
                     unfold_taken_fill();       // (not before the refinement, which would start from another fill then)
@@ -477,7 +485,7 @@ namespace gs
         const double HornRise = 0.25, LeanOpen = 0.02, LeanFlat = 0.6;
         bool replace_horn(EdgeLoop useLoop, Dictionary<int, Vector3f> savedNormals)
         {
-            if (!(lean <= LeanOpen || lean >= LeanFlat)) return false;
+            if (!lean_flat_or_open()) return false;
             if (!(rise_beyond(rim, FillTriangles) > HornRise)) return false;
             int[] smooth = FillTriangles, smoothVertices = FillVertices;
             RegionSnapshot before = new RegionSnapshot(Mesh);
@@ -487,6 +495,61 @@ namespace gs
             if (!before.Restore(useLoop, FillTriangles)) RestoreIncomplete = true;
             FillTriangles = smooth; FillVertices = smoothVertices;
             return false;
+        }
+
+        bool lean_flat_or_open() { return lean <= LeanOpen || lean >= LeanFlat; }
+
+        // A flat rim of LargeFlatRim edges or more, where no dome is to be expected (see HornRise): remeshing such a hole to the rim's edge length takes
+        // tens of seconds (34 s for 1,000 edges, 150,000 triangles), and at 2,000 it ran a minute and ended without a new vertex. So it is meshed in its
+        // plane at once, with triangles of TargetEdgeLength. false (and the hole open as before): the rim is not flat, or that fill is not sound
+        const int LargeFlatRim = 400, MaxFlatTriangles = 2000000;
+        internal bool DeclineFlatForTests;
+        bool flat_at_once(EdgeLoop useLoop)
+        {
+            int n = useLoop.Vertices.Length;
+            List<Index3i> triangles = PlanarLoopTriangulation.Mesh(Mesh, useLoop.Vertices, TargetEdgeLength, MaxFlatTriangles, out List<Vector3d> points);
+            if (triangles == null || points.Count == 0) return false;
+            Dictionary<int, Vector3f> savedNormals = Mesh.HasVertexNormals ? save_normals_near(useLoop) : null;
+            int group = Mesh.AllocateTriangleGroup();
+            var ids = new int[n + points.Count];
+            useLoop.Vertices.CopyTo(ids, 0);
+            FillVertices = new int[points.Count];
+            for (int i = 0; i < points.Count; ++i)
+                ids[n + i] = FillVertices[i] = Mesh.AppendVertex(points[i]);
+            var added = new List<int>(triangles.Count);
+            bool ok = true;
+            foreach (Index3i t in triangles) {
+                int tid = Mesh.AppendTriangle(ids[t.a], ids[t.b], ids[t.c], group);
+                if (tid < 0) { ok = false; break; }         // (an edge that the mesh has already, beside the hole)
+                added.Add(tid);
+            }
+            FillTriangles = added.ToArray();
+            if (!ok || DeclineFlatForTests || !FillIsSound(Mesh, FillTriangles) || HoleFillDegenerate.Spoils(Mesh, FillTriangles)) {
+                undo_fill();
+                foreach (int v in FillVertices)
+                    if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) == 0) Mesh.RemoveVertex(v, true, false);
+                FillTriangles = new int[0];
+                FillVertices = new int[0];
+                restore_normals(savedNormals);
+                return false;
+            }
+            if (savedNormals != null) {
+                restore_normals(savedNormals);
+                foreach (int v in useLoop.Vertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
+                foreach (int v in FillVertices) Mesh.SetVertexNormal(v, (Vector3f)MeshNormals.QuickCompute(Mesh, v));
+            }
+            FilledInPlane = true;
+            AttemptCount = 1;
+            MostTriangles = FillTriangles.Length;
+            return true;
+        }
+
+        void restore_normals(Dictionary<int, Vector3f> savedNormals)
+        {
+            if (savedNormals == null) return;
+            foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
+                if (Mesh.IsVertex(kv.Key))
+                    Mesh.SetVertexNormal(kv.Key, kv.Value);
         }
 
         // The mean over the rim's length of: the direction in which the triangle beside a rim edge runs on beyond the edge (square to the edge), times

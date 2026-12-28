@@ -226,5 +226,69 @@ namespace geometry3Sharp.Tests
             Assert.False(f.RefinedAndFaired);
             Assert.True(f.FillRise > 0.25);
         }
+
+        // a flat hole with many rim edges is meshed in its plane at once, with triangles like the rim: remeshing 1,000 rim edges took 34 s
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void ALargeFlatHole_IsMeshedInItsPlane_WithEdgesLikeTheRim(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 input = Tube(400);
+            DMesh3 there = Fill(Invariance.Transformed(input, s), null, out SmoothedHoleFill f);
+            Assert.True(f.FilledInPlane);
+            Assert.False(f.RefinedAndFaired);
+            DMesh3 back = Invariance.MappedBack(there, s);
+            double rim = 2 * Math.Sin(Math.PI / 400);
+            foreach (int tid in f.FillTriangles) {
+                Index3i t = back.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k)
+                    Assert.InRange(back.GetVertex(t[k]).Distance(back.GetVertex(t[(k + 1) % 3])), 0.3 * rim, 2 * rim);
+            }
+            // (the area of the disc by equilateral triangles of the rim's length is 29,400)
+            Assert.InRange(f.FillTriangles.Length, 26000, 33000);
+            foreach (int vid in f.FillVertices)
+                Assert.InRange(back.GetVertex(vid).z, -1e-3, 1e-3);
+            if (s.IsExact) {
+                DMesh3 here = Fill(input, null, out _);
+                Assert.Equal("", Invariance.Difference(here, back));
+            }
+        }
+
+        [Fact]
+        public void ALargeHole_ThatIsNotFlat_OrHasALengthSet_IsNotMeshedInItsPlane()
+        {
+            DMesh3 wavy = Tube(400);
+            for (int i = 0; i < 400; ++i)
+                wavy.SetVertex(i, wavy.GetVertex(i) + new Vector3d(0, 0, 0.05 * Math.Sin(3 * 2 * Math.PI * i / 400)));
+            Fill(wavy, null, out SmoothedHoleFill f);
+            Assert.False(f.FilledInPlane);
+            DMesh3 flat = Tube(400);
+            Fill(flat, 0.1, out SmoothedHoleFill asked);
+            Assert.False(asked.FilledInPlane);
+        }
+
+        // a flat mesh that is not sound is taken back, with its vertices, before the usual fill
+        [Fact]
+        public void ALargeFlatHole_WhoseFlatMeshIsDeclined_GetsTheUsualFill()
+        {
+            DMesh3 m = Tube(400);
+            var f = new SmoothedHoleFill(m, Hole(m)) { DeclineFlatForTests = true };
+            Assert.True(f.Apply());
+            Assert.False(f.FilledInPlane);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            foreach (int vid in m.VertexIndices())
+                Assert.True(m.GetVtxEdgeCount(vid) > 0);
+        }
+
+        // a flat round hole with 200 equal edges ended with the bare triangulation at the rim's edge length
+        [Fact]
+        public void AFlatHole_WhoseSmoothFillBlowsUp_GetsInnerVertices()
+        {
+            DMesh3 input = Tube(200, 0.5);
+            Fill(input, null, out SmoothedHoleFill f);
+            Assert.True(f.RefinedAndFaired);
+            Assert.True(f.FillVertices.Length > 100);
+        }
     }
 }
