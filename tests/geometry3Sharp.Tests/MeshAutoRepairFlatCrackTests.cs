@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ExactPipelines_GetTheFillAsBefore()
         {
-            var repair = new MeshAutoRepair(CreaseTJunctionBox()) { KeepIntersectingFills = true, PostRepairCleanup = false };
+            var repair = new MeshAutoRepair(CreaseTJunctionBox()) { KeepIntersectingFills = true };
             Assert.True(repair.Apply());
             Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(repair.Mesh));
         }

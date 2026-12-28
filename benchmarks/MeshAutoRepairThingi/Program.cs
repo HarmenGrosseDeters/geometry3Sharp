@@ -150,7 +150,7 @@ static class Program
             } else {
                 var repair = new MeshAutoRepair(mesh);
                 if (modeName == "default") {
-                    // Library defaults: ToleranceMode = Relative, PostRepairCleanup = true,
+                    // Library defaults: ToleranceMode = Relative, PostRepairCleanup = false,
                     // HoleFillMode = Minimal, CutOrientationSeams = true, ErosionIterations = 5, RemoveMode = None.
                 } else if (modeName == "cleanup") {
                     repair.PostRepairCleanup = true;

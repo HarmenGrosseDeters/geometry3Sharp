@@ -6,7 +6,7 @@ Independent real-data benchmark for `gs.MeshAutoRepair` on unseen broken Thingi1
 
 Each broken Thingi10K mesh is loaded once via `StandardMeshReader.ReadMergedMesh` (standard user entry point), optionally transformed for the coordinate/scale stress split, exported as raw IEEE-754 float64/int32 binary (`G3AR`), and repaired on a fresh `DMesh3` copy under three configurations:
 
-1. `default` — `new MeshAutoRepair(mesh)` with library defaults (`ToleranceMode = Relative`, `PostRepairCleanup = true` since #3423 (earlier results below ran with it off), `HoleFillMode = Minimal`, `CutOrientationSeams = true`, `ErosionIterations = 5`, `RemoveMode = None`).
+1. `default` — `new MeshAutoRepair(mesh)` with library defaults (`ToleranceMode = Relative`, `PostRepairCleanup = false`, `HoleFillMode = Minimal`, `CutOrientationSeams = true`, `ErosionIterations = 5`, `RemoveMode = None`).
 2. `cleanup` — `PostRepairCleanup = true`, `HoleFillMode = Minimal`.
 3. `cleanup_liepa` — `PostRepairCleanup = true`, `HoleFillMode = Liepa`.
 

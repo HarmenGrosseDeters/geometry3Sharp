@@ -17,7 +17,7 @@ namespace gs
     /// boundary edges, hole filling (SimpleHoleFiller / MinimalHoleFill / SmoothedHoleFill), bowtie
     /// disconnection, and as a last resort repeated erosion of boundary triangles (ErosionIterations) before
     /// filling again. Finally tiny edges are collapsed (MinEdgeLengthTol), the global orientation is solved (walls of
-    /// hollow spaces stay turned inward, see KeepHollowSpaces) and MeshPostRepairCleanup runs (PostRepairCleanup).
+    /// hollow spaces stay turned inward, see KeepHollowSpaces) and optionally MeshPostRepairCleanup runs.
     ///
     /// Behaviour: the input mesh is modified in place, and at the end <see cref="Mesh"/> is replaced by a new,
     /// compacted copy with vertex normals, so always read the result from <see cref="Mesh"/>.
@@ -178,11 +178,11 @@ namespace gs
 		public RemoveModes RemoveMode = MeshAutoRepair.RemoveModes.None;
 
         /// <summary>
-        /// If true (default), run MeshPostRepairCleanup at the end of Apply(). Removes duplicate triangles and
+        /// If true, run MeshPostRepairCleanup at the end of Apply(). Removes duplicate triangles and
         /// bowties that the pipeline leaves behind, and fixes many of the degenerate triangles, folds
         /// and inside-out components it introduces (mostly during hole filling).
         /// </summary>
-        public bool PostRepairCleanup = true;
+        public bool PostRepairCleanup = false;
         /// <summary>
         /// PostRepairCleanup: the diagonal of its degenerate area (MeshPostRepairCleanup.ReferenceDiagonal) instead of that of
         /// all triangles, if finite and positive; NaN (default): all triangles. For meshes with parts far apart compared to

@@ -103,8 +103,8 @@ namespace gs
             for (int k = 0; k < WeldDistances.Length && !lossyInputs.Contains(i) && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
                 if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
                     continue;
-                // (cleanup and check off: the pipeline checks each copy itself, and its results stay as they were when the defaults changed, #3423)
-                var auto = new MeshAutoRepair(new DMesh3(input)) { KeepIntersectingFills = true, PostRepairCleanup = false, CheckSelfIntersections = false };
+                // (check off: the pipeline checks each copy itself, #3423)
+                var auto = new MeshAutoRepair(new DMesh3(input)) { KeepIntersectingFills = true, CheckSelfIntersections = false };
                 if (k > 0)
                     auto.RelativeRepairTolerance = WeldDistances[k];
                 auto.Apply();

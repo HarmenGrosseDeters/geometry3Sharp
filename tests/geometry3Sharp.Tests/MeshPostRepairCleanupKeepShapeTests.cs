@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The cleanup of MeshAutoRepair adds no crossing and keeps thin parts (#3423): without KeepShape it took a clean plate 0.0001 thick to one that crosses
+    /// The cleanup of MeshAutoRepair (PostRepairCleanup = true) adds no crossing and keeps thin parts (#3423): without KeepShape it took a clean plate 0.0001 thick to one that crosses
     /// itself, and a needle collapse in a row moved a surface or took a fifth of a thin pin's volume.
     /// </summary>
     public class MeshPostRepairCleanupKeepShapeTests
@@ -38,6 +38,18 @@ namespace geometry3Sharp.Tests
             Assert.True(cleaned.IsClosed());
             double volume = Invariance.Volume(before);
             Assert.InRange(Invariance.Volume(cleaned), volume * (1 - 1.001e-4), volume * (1 + 1.001e-4));
+        }
+
+        [Theory]
+        [InlineData(12, 1e-4, 6)]
+        [InlineData(12, 2e-3, 6)]
+        public void TheCleanupStepKeepsAThinPlate(double x, double y, double z)
+        {
+            double volume = Invariance.Volume(Repaired(Slab(x, y, z)));
+            var repair = new MeshAutoRepair(Slab(x, y, z)) { PostRepairCleanup = true };
+            Assert.True(repair.Apply());
+            Assert.False(repair.ResultSelfIntersects);
+            Assert.InRange(Invariance.Volume(repair.Mesh), volume * (1 - 1.001e-4), volume * (1 + 1.001e-4));
         }
 
         [Fact]
@@ -75,7 +87,7 @@ namespace geometry3Sharp.Tests
                 foreach (int vid in copy.VertexIndices())
                     copy.SetVertex(vid, turn * copy.GetVertex(vid) + jitter * new Vector3d(rng.NextDouble(), rng.NextDouble(), rng.NextDouble()));
                 double volume = Invariance.Volume(Repaired(copy));
-                var repair = new MeshAutoRepair(new DMesh3(copy));
+                var repair = new MeshAutoRepair(new DMesh3(copy)) { PostRepairCleanup = true };
                 Assert.True(repair.Apply());
                 Assert.True(repair.Mesh.IsClosed());
                 double result = Invariance.Volume(repair.Mesh);
@@ -103,7 +115,7 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(a, b + 1, a + 1);
                 m.AppendTriangle(top, a + 1, b + 1);
             }
-            var repair = new MeshAutoRepair(m);
+            var repair = new MeshAutoRepair(m) { PostRepairCleanup = true };
             var watch = System.Diagnostics.Stopwatch.StartNew();
             Assert.True(repair.Apply());
             Assert.True(repair.Mesh.IsClosed());

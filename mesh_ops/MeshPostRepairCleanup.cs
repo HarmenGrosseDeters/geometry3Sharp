@@ -74,13 +74,13 @@ namespace gs
         /// </summary>
         public double CreaseAngleDeg = 20;
         /// <summary>
-        /// if true (default false; MeshAutoRepair sets it for its cleanup step), a collapse or flip is refused where it would add a crossing, take the surface farther than
+        /// if true (set by MeshAutoRepair for its cleanup step, off otherwise), a collapse or flip is refused where it would add a crossing, take the surface farther than
         /// MaxCollapseDisplacement from where it was before Apply() (steps in a row add up), or change the volume of a closed
         /// component by more than MaxVolumeChange (#3423)
         /// </summary>
-        public bool KeepShape = false;
+        internal bool KeepShape = false;
         /// <summary> KeepShape: the largest change of the volume of a closed component, as a share of it, in all over an Apply() </summary>
-        public double MaxVolumeChange = 1e-4;
+        internal double MaxVolumeChange = 1e-4;
         /// <summary> maximum number of degenerate-triangle / fold passes (stops earlier when a pass changes nothing) </summary>
         public int MaxPasses = 10;
 
