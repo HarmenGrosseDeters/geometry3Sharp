@@ -1039,7 +1039,7 @@ R1226-1 (#4168 or revert), R1226-2 (Nightly and daily net48 green), R1226-3 (boo
 ## 2026-12-28 12:20 (Berlin): Reducer default, ReadMesh, no waiting for the beta
 
 - Harmen, card, 12:16: "Check, repeat only if needed". The Reducer checks its result and repeats with protection only if it finds crossings, by default; clean results stay as they are. The 137-model run confirms it before the merge. The Remesher cannot do this; README and guides lead with GuardedRemesh. Replaces the earlier rating: Remesher and Reducer are not rated robust with plain defaults until this is merged and confirmed. Both also get a shape rating (Hausdorff and the other measures; Harmen, 12:13).
-- Harmen, 11:21: the single-mesh API supports only formats that hold one mesh. ReadMesh refuses 3MF, glTF, GLB and files with several meshes (PR 4439); note it as a break in the 2.0 changelog.
+- Harmen, 11:21: the single-mesh API supports only formats that hold one mesh. ReadMesh refuses 3MF, glTF, GLB and files with several meshes (PR 4439, not merged yet); note it as a break in the 2.0 changelog.
 - Harmen, 11:39: nothing is to wait because of the beta. Coordinator's reading: feature PRs merge as soon as they pass (review, `full-ci`; the owner-only list is unchanged).
 - PR 4393 closed (no gain on 400 web files); #4386 stays open.
 - Release list (`reports/release-gate-beta1.md`) updated.
