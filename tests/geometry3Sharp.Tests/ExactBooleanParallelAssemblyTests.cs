@@ -471,7 +471,10 @@ namespace geometry3Sharp.Tests
             bulk.ResizeLikePushBack(count);
             bulk.SetFirstRepeating(new[] { 0, 1, 2, 3, 4, 5, 6 }, count);
             Assert.Equal(pushed.Length, bulk.Length);
-            Assert.Equal(pushed.MemoryUsageBytes, bulk.MemoryUsageBytes);
+            // (#4351: single-array ResizeLikePushBack allocates exact capacity, while Add grows by 1.5x from InitialGrowCapacity)
+            Assert.Equal(count * sizeof(int), bulk.MemoryUsageBytes);
+            int maxPushedBytes = count == 0 ? 0 : Math.Max(DVector<int>.InitialGrowCapacity, (int)((long)count * 3 / 2)) * sizeof(int);
+            Assert.InRange(pushed.MemoryUsageBytes, bulk.MemoryUsageBytes, maxPushedBytes);
             if (count > 0) Assert.Equal(pushed.back, bulk.back);
             for (int i = 0; i < count; ++i) Assert.Equal(pushed[i], bulk[i]);
             for (int i = 0; i < 5; ++i) { pushed.Add(9); bulk.Add(9); }
