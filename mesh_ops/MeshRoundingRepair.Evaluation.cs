@@ -612,6 +612,10 @@ namespace g3
                 rejectedBy = RejectNewDefect;
                 accepted = false;
             }
+            if (accepted && RefuseCrossingEdits && atPosition != null && crosses_a_contact()) {
+                rejectedBy = RejectNewDefect;
+                accepted = false;
+            }
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
                 diag_note(accepted);

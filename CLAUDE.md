@@ -30,6 +30,10 @@ setup (SDK install): [docs/internal/QA.md#5-local-setup](docs/internal/QA.md#5-l
   scheduled job. The scheduled tier is `[Trait("Category", "Nightly")]` (`.github/workflows/nightly.yml`, daily on master and
   on demand; PR and master CI exclude it): only for a check whose run is the check and takes more than 10 s, with the
   reason in the test (eg the exact reference path of the 2D mesher oracle); it must still finish in the job's time budget.
+- Options (owner 2026-12-28): add one only if a caller can judge it; otherwise choose automatically. Tuning constants are
+  not public. A new option that starts switched off needs, in the same PR, an issue that names the test it must pass and a
+  date at most four weeks ahead, and its XML doc says "Experimental" with both. By that date it becomes the default, is
+  removed, or stays with one sentence on who turns it on and why. `SolidOps` carries only the options most callers set.
 - A new reader or input format is added to `ReaderFuzzTests`.
 - Licenses: implement from papers; port only from MIT / Apache / BSD / zlib sources, never from GPL code (CGAL,
   parts of TetWild). List the sources in `docs/SOURCES.md`.
@@ -139,8 +143,8 @@ posts it); in a merge train (`tools/merge_train.py`, [docs/internal/qa/ci-and-ga
 the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.py`), manual runs (without batch) and tags run everything; a PR that changes only
 tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
 cost audit, [ci-and-gates.md](docs/internal/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
-net48 tests of the changed areas (the `--quick` selection) and a fixed platform set (formatting, locale, libm, casts,
-determinism; `tools/ci_scope.py --net48 pr`); a batched master run has the same one job without the changed areas. The full
+net48 tests of the changed test classes and a fixed platform set (formatting, locale, libm, casts,
+determinism; `tools/ci_scope.py --net48 pr`); a batched master run has the same one job without the changed test classes. The full
 net48 suite, split by measured time (`tools/net48_split.py`), runs once a day (`nightly.yml`, owner 2026-12-25) and on manual
 runs and tags of `ci.yml`, so a net48-only failure can first show in the daily run. Locally:
 `dotnet test ... --filter "Category!=Slow"` for the quick set.

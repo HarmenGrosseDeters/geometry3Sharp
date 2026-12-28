@@ -182,6 +182,8 @@ namespace gs
     /// was tried and refused; Reason says which sheet and why it refused, Change what the extension did, or the helper's refusal and that the run goes on without it).
     /// "ConflictSearch" (the run failed with RoundingNotClean after all these steps and the rounding left a crossing or a contact: it is done once more with
     /// ExactMeshBoolean.RoundingConflictSearch, #2978; Change says whether it failed too).
+    /// "CrossedContacts" (after all other steps, where the run failed with RoundingNotClean and the rounding left sheets crossed in an edge where the solid touches
+    /// itself: it is done once more with the rounding's last step for them, RoundingConflictSearch as well, #3379).
     /// "RepairOnRefusal" (with the option of that name: the run refused after all other steps and is done once more with repaired copies of the inputs, or no
     /// repair was possible; the steps after it are those of that run), and "Residue" (with that option: a run that still ended in RoundingNotClean is done a last time and
     /// accepts very thin pieces that the rounding removed, Report.RoundingRemoved, and tiny triangles of an input that are unchanged, Report.InputDegenerateKept).
@@ -1056,7 +1058,7 @@ namespace gs
         }
 
         /// <summary>
-        /// Default Off (nothing changes, nothing extra is computed: bit for bit the run without this option). A sheet meant as a through cut can end a
+        /// Experimental, as <see cref="MeshSheetExtension"/>. Default Off (nothing changes, nothing extra is computed: bit for bit the run without this option). A sheet meant as a through cut can end a
         /// little short of the workpiece's surface (by about 0.1 % to 1 % of its size): the sheet role then refuses it with RimInsideWorkpiece. With
         /// StatedSheets (or AlsoAutoRoutedTools) the pipeline continues the rim of the refused sheet straight up to the first input's surface with
         /// <see cref="MeshSheetExtension"/> (limit: 5 % of the sheet's bounding box diagonal, the helper's default; its refusals are respected, among them a strip
@@ -1459,6 +1461,7 @@ namespace gs
             lastRoundingRemainingCrossedContacts = r.RemainingCrossedContacts;
             // (a repair that stopped at its effort limit never comes to the search: the run with it would be this one again, bit for bit)
             conflictLeft |= (r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0) && !r.EvaluationLimitReached;
+            crossedLeft |= r.crossed_left() > 0;
             lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0 || r.crossed_left() > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }

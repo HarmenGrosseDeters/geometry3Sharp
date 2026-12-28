@@ -116,7 +116,9 @@ namespace gs
 
     /// <summary>
     /// Continues the free rim of a sheet that ends just short of a closed workpiece's surface up to that surface, so that the sheet role of
-    /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it. Design and the spike
+    /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it.
+    /// Experimental: the class may change. On real sheets it often refuses with GrazingExit, and an accepted extension can run elsewhere than a curved surface
+    /// would, mostly without <see cref="SheetExtensionRun.CurvedExitMayGraze"/> (numbers in docs/guides/booleans-and-imprint.md). Design and the spike
     /// it follows: docs/internal/design/SHEET_EXTENSION.md, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md.
     ///
     /// What it builds. For each free edge of the sheet that meets the interior of the workpiece (chosen per edge, not per end: a long rim edge can pass through

@@ -42,6 +42,8 @@ namespace g3
         const ushort TagSubfileType = 255;
         const int MaxImagesLooked = 1024;
 
+        const ushort GeoKeyModelType = 1024;
+        const ushort ModelTypeGeographic = 2;
         const ushort GeoKeyRasterType = 1025;
 
         const ushort TypeByte = 1;
@@ -245,7 +247,7 @@ namespace g3
                     return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "unsupported TIFF Orientation " + orient);
             }
 
-            if (!TryResolvePlacement(tags, bytes, le, nx, ny, options, out double x0, out double y0, out double cellSize, out status, out msg))
+            if (!TryResolvePlacement(tags, bytes, le, nx, ny, options, out double x0, out double y0, out double cellSize, out bool geographic, out status, out msg))
                 return HeightGridReadResult.Fail(status, msg);
 
             double? noData = options.NoDataValue;
@@ -277,6 +279,11 @@ namespace g3
                     tags, bytes, le, nx, ny, bytesPerSample, compression, noData, x0, y0, cellSize);
             }
             if (result.Ok) {
+                result.GeographicPositions = geographic;
+                if (geographic) {
+                    const string note = "the positions are geographic (longitude and latitude, normally degrees), the heights are lengths: reproject before terrain work";
+                    result.Message = result.Message.Length == 0 ? note : result.Message + "; " + note;
+                }
                 string notes = UnusedContent(tags, bytes, le, ifdOffset, ifdEnd);
                 if (notes.Length > 0)
                     result.Message = result.Message.Length == 0 ? notes : notes + "; " + result.Message;
@@ -803,9 +810,11 @@ namespace g3
             out double x0,
             out double y0,
             out double cellSize,
+            out bool geographic,
             out HeightGridStatus status,
             out string msg)
         {
+            geographic = false;
             x0 = 0;
             y0 = 0;
             cellSize = 0;
@@ -912,6 +921,9 @@ namespace g3
                     ushort tiffLoc = ReadUInt16(bytes, pos + 2, le);
                     ushort count = ReadUInt16(bytes, pos + 4, le);
                     ushort valOff = ReadUInt16(bytes, pos + 6, le);
+                    // only reported: a malformed model type changes nothing
+                    if (keyId == GeoKeyModelType && tiffLoc == 0 && count == 1)
+                        geographic = valOff == ModelTypeGeographic;
                     if (keyId == GeoKeyRasterType) {
                         if (tiffLoc != 0 || count != 1) {
                             status = HeightGridStatus.UnsupportedFormat;
