@@ -170,11 +170,12 @@ def potential_defects(rows, alone_by_name, limit):
     return sorted(((n, sec, alone_by_name.get(n)) for n, sec, _, _ in rows if sec > limit), key=lambda x: -x[1])
 
 
-def ratchet(rows, backlog, base, threshold, max_seconds, fail_from=7.0):
-    """-> list of error lines (the untagged tests from threshold to fail_from are not errors: see untagged_warnings)."""
+def ratchet(rows, backlog, base, threshold, max_seconds, fail_from=7.0, unjudged=()):
+    """-> list of error lines (the untagged tests from threshold to fail_from are not errors: see untagged_warnings).
+    The rows named in `unjudged` are tests of this run, but their time is not judged."""
     errors = []
     for name, sec, _, slow in sorted(rows, key=lambda r: -r[1]):
-        if method_key(name) in backlog:
+        if method_key(name) in backlog or name in unjudged:
             continue
         if sec > max_seconds:
             errors.append(f"{sec:.1f} s > {max_seconds:g} s, not on the backlog: {name}")
@@ -215,6 +216,7 @@ def main(argv=None):
     p.add_argument("--flag-from", type=float, default=None, help="default: --threshold")
     p.add_argument("--rerun-filter", help="write a dotnet test --filter expression for the tests tagged Slow (--slow-list) and the backlog (--backlog), no trx needed, and stop")
     p.add_argument("--defect-above", type=float, default=20.0, help="tests above this many seconds in any run are listed as potential defects (default 20)")
+    p.add_argument("--unmeasured-not-judged", action="store_true", help="with --isolated: a flagged test without a passed result alone is listed, not judged on its full-run time")
     p.add_argument("--isolated", nargs="+", help="trx of the flagged tests run again alone: their times replace the full-run times")
     a = p.parse_args(argv)
 
@@ -257,6 +259,8 @@ def main(argv=None):
             f.writelines(e + "\n" for e in entries)
         print(f"{len(entries)} entries written")
         return 0
+    unjudged = {n for n, _ in missing} if a.unmeasured_not_judged else set()
+    judged = [r for r in rows if r[0] not in unjudged]
     total = sum(r[1] for r in rows)
     lines = [f"{len(rows)} tests, sum of durations {total:.0f} s" + (f" ({len(full_run)} of them as measured alone)" if full_run else ""), ""]
     def note(name):
@@ -267,7 +271,7 @@ def main(argv=None):
     lines.append(f"Slowest {a.top} tests:")
     for name, sec, outcome, slow in sorted(rows, key=lambda r: -r[1])[:a.top]:
         lines.append(f"  {sec:8.1f} s  {'Slow    ' if slow else 'untagged'}  {name}{note(name)}")
-    untagged = sorted((r for r in rows if r[1] >= a.threshold and not r[3]), key=lambda r: -r[1])
+    untagged = sorted((r for r in judged if r[1] >= a.threshold and not r[3]), key=lambda r: -r[1])
     tagged_fast = sorted((r for r in rows if r[3] and r[1] < a.threshold / 5), key=lambda r: -r[1])
     lines += ["", f"Tests of {a.threshold:g} s or more without the trait Category=Slow: {len(untagged)}"]
     for name, sec, _, _ in untagged[:50]:
@@ -278,7 +282,8 @@ def main(argv=None):
     for name, sec, _, _ in tagged_fast[:5]:
         lines.append(f"  {sec:8.1f} s  {name}")
     if missing:
-        lines += ["", f"Flagged in the full run but without a passed result in the re-run alone: {len(missing)} (judged on the full-run time)"]
+        how = "not judged this time, the next run takes them first" if a.unmeasured_not_judged else "judged on the full-run time"
+        lines += ["", f"Flagged in the full run but without a passed result in the re-run alone: {len(missing)} ({how})"]
         lines += [f"  {sec:8.1f} s  {name}" for name, sec in missing[:50]]
         if len(missing) > 50:
             lines.append(f"  ... and {len(missing) - 50} more")
@@ -293,9 +298,9 @@ def main(argv=None):
     if a.backlog:
         backlog = read_backlog(a.backlog)
         base = read_backlog(a.backlog_base) if a.backlog_base else None
-        errors = ratchet(rows, backlog, base, a.threshold, a.max_seconds, a.fail_from)
+        errors = ratchet(rows, backlog, base, a.threshold, a.max_seconds, a.fail_from, unjudged)
         errors = [e + next((note(n) for n in full_run if e.endswith(": " + n)), "") for e in errors]
-        warnings = untagged_warnings(rows, backlog, a.threshold, a.fail_from)
+        warnings = untagged_warnings(judged, backlog, a.threshold, a.fail_from)
         lines += ["", f"Ratchet: backlog of {len(backlog)} methods, {len(errors)} violations, {len(warnings)} warnings (untagged, {a.threshold:g} to {a.fail_from:g} s)"]
         lines += ["  " + e for e in errors[:50]] + ["  warning: " + w for w in warnings[:50]]
     out = "\n".join(lines)

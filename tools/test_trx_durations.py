@@ -236,6 +236,20 @@ class Isolated(unittest.TestCase):
         self.assertIn("3.0 s > 1 s, not on the backlog: N.B+C.Row(x: 1.5)  (full run 120.0 s)", buf2.getvalue())
         self.assertIn("2.0 s > 1 s, not on the backlog: N.A.SlowUntagged  (full run 7.2 s)", buf.getvalue())
 
+    def test_unmeasured_tests_are_listed_and_not_judged(self):
+        # (N.B+C.Row failed alone and N.A.SlowTagged was not run again: neither has a passed result alone)
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = t.main([self.full, "--isolated", self.alone, "--unmeasured-not-judged", "--backlog", os.devnull, "--max-seconds", "1"])
+        text = buf.getvalue()
+        self.assertEqual(1, code)                                         # N.A.SlowUntagged was measured: 2 s > 1 s
+        self.assertIn("2.0 s > 1 s, not on the backlog: N.A.SlowUntagged", text)
+        self.assertNotIn("not on the backlog: N.B+C.Row", text)
+        self.assertNotIn("not on the backlog: N.A.SlowTagged", text)
+        self.assertIn("not judged this time", text)
+        self.assertNotIn("backlog entry names no test", text)
+
     def test_a_flagged_test_missing_from_the_rerun_is_listed_and_keeps_its_time(self):
         out = os.path.join(self.dir.name, "summary.md")
         # ISOLATED has N.A.SlowUntagged (passed) and N.B+C.Row (failed); N.A.SlowTagged (90 s) was flagged but is not in it
