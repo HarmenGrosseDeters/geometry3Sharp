@@ -278,6 +278,15 @@ An optional package on top of Clipper2, whose C# 2.0.0 sources it carries (vendo
 | Filled Minkowski sum from the boundary sweep: A ⊕ B = (∂A ⊕ ∂B) ∪ (a + B) ∪ (A + b) for connected A, B | standard (eg M. de Berg et al., *Computational Geometry*, 3rd ed. 2008, ch. 13); own reasoning for the union with one copy each |
 | Exact 192-bit predicates, error-bounded `double` fast filters, single-pass Hobby integer-grid snap-rounding DCEL repair (`ClipperPlanarRepair`), and Morton spatial tree union (`TryExecuteSpatialTreeUnion`) (#2743) | own implementation from first principles and papers only: single-pass snap rounding after J. D. Hobby, *Computational Geometry* 13(4), 1999 and L. Guibas, D. Marimont, IJCGA 8, 1998; Morton Z-order decomposition |
 
+## Godot 4 adapter (`addons/geometry3Sharp.Godot`: `GodotMathInterop`, `GodotMeshData`, `GodotCollisionData`, `GodotPolygon2dInterop`, `GodotResourceExtensions`)
+
+Optional `net10.0` package providing Godot 4 C# interop. It references (does not vendor) `GodotSharp` 4.8.0; its MIT licence notice ships in the package as `THIRD-PARTY-NOTICES.txt`.
+
+| Part | Source |
+|---|---|
+| Godot 4 C# value types (`Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Basis`, `Transform3D`, `Rect2`, `Aabb`, `Plane`, `Color`) and resource bindings (`ArrayMesh`, `ConvexPolygonShape3D`, `ConcavePolygonShape3D`) | **GodotSharp 4.8.0** (https://www.nuget.org/packages/GodotSharp/4.8.0, https://github.com/godotengine/godot), MIT License; external NuGet package reference, not vendored |
+| Conversion logic, CW/CCW winding handling, multi-surface face-group export, `DPolyMesh` triangulation via existing `DPolyMesh.TriangulateFace`, UTM `OriginOffset` shifting, deterministic vertex welding | own code written against the public Godot 4 C# API documentation (no third-party code copied) |
+
 ## Batch ray and point queries (`spatial/MeshBatchQueries.cs`, #448)
 
 Design references of [BATCH_QUERIES.md](../internal/design/BATCH_QUERIES.md); papers only, no code read or ported (Embree, Apache-2.0,
@@ -389,6 +398,16 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 |---|---|
 | GLB 2.0 binary container (12-byte header, JSON and BIN chunks), node TRS/matrix transforms, accessors, bufferViews, PBR baseColorFactor / embedded image extraction, Y-up to Z-up conversion | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
 | Optional opt-in external excavator asset (never committed; fetched only on user request with pinned SHA-256) | Mint.gg, *Bucket Wheel Excavator* (<https://mint.gg/free-3d-models/bucket-wheel-excavator>, retrieved 2026-12-16, archived at <https://web.archive.org/web/20261216191541/https://mint.gg/free-3d-models/bucket-wheel-excavator>), AI-generated and released under CC0 1.0 Universal (<https://creativecommons.org/publicdomain/zero/1.0/>) |
+
+---
+
+## Core `PbrMaterial` and opt-in glTF material I/O (`io/PbrMaterial.cs`, `io/GLTFReader.cs`, `io/GLTFWriter.cs`)
+
+The core `PbrMaterial` type and opt-in `GLTFReader`/`GLTFWriter` material support have zero external dependencies.
+
+| Part | Source |
+|---|---|
+| Core `PbrMaterial` / `PbrAlphaMode` metallic-roughness factors, alpha modes, emissive factor, `doubleSided`, texture URI properties | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
 
 ---
 
