@@ -89,7 +89,7 @@ namespace g3
                 notRead.Add("vertex normals");
             if (prefix.Contains("ST"))
                 notRead.Add("texture coordinates");
-            bool faceColours = false;
+            bool faceColours = false, extraVertexValues = false;
 
             int nVertexCount = 0;
             int nTriangleCount = 0;
@@ -164,6 +164,9 @@ namespace g3
                 // further values on the line (normal, color, texture coordinates) are ignored
                 if ( tokens.Length < 3 )
                     return new IOReadResult(IOCode.FileParsingError, "found invalid OFF vertex line: " + line);
+
+                if (tokens.Length > 3 && tokens[3].StartsWith("#") == false)
+                    extraVertexValues = true;
 
                 double x = MeshIOUtil.ParseDouble(tokens[0]);
                 double y = MeshIOUtil.ParseDouble(tokens[1]);
@@ -261,6 +264,9 @@ namespace g3
 
             if (notFlat.Count > 0)
                 emit_warning("OFF: " + notFlat.Message);
+            // values that the header does not announce (colours written after a plain OFF header)
+            if (extraVertexValues && notRead.Count == 0)
+                notRead.Add("values after the vertex coordinates");
             if (faceColours)
                 notRead.Add("face colours");
             if (notRead.Count > 0)

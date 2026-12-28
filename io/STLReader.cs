@@ -570,6 +570,8 @@ namespace g3
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
                     meshes.DoubledVertices += doubledOfWeld;
+                if (builder is DMesh3Builder repeats)
+                    repeats.DiscardedDuplicates += duplicatesOfWeld;
                 // triangles that are not in the mesh and that nothing else reports: two corners at one point in the file (any weld),
                 // or welded together by a tolerance that the caller asked for (the Auto weld reports its own in restore_vanished_parts)
                 int nLeftOut = repeatedCornersOfWeld + (RebuildStrategy == Strategy.TolerantVertexWeld ? collapsed.Count : 0);
@@ -1026,6 +1028,7 @@ namespace g3
 
         // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
         int doubledOfWeld = 0;
+        int duplicatesOfWeld = 0;
 
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
@@ -1059,6 +1062,7 @@ namespace g3
                 record_source(sources, builder.AppendTriangle(a, b, c), ti);
             }
             doubledOfWeld = builder.DoubledVertices;
+            duplicatesOfWeld = builder.DiscardedDuplicates;
         }
 
 

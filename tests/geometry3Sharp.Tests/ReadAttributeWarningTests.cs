@@ -28,7 +28,8 @@ namespace geometry3Sharp.Tests
         [InlineData("NOFF", " 0 0 1", "", "vertex normals are not read")]
         [InlineData("STOFF", " 0 0", "", "texture coordinates are not read")]
         [InlineData("OFF", "", " 1 0 0", "face colours are not read")]
-        [InlineData("OFF", "", " # a comment", null)]
+        [InlineData("OFF", " # a comment", " # a comment", null)]
+        [InlineData("OFF", " 255 0 0", "", "values after the vertex coordinates are not read")]
         public void Off_NamesWhatIsNotRead(string header, string vertexExtra, string faceExtra, string expected)
         {
             string off = header + "\n3 1 0\n0 0 0" + vertexExtra + "\n1 0 0" + vertexExtra + "\n0 1 0" + vertexExtra
@@ -38,6 +39,17 @@ namespace geometry3Sharp.Tests
                 Assert.Empty(got);
             else
                 Assert.Contains(expected, Assert.Single(got));
+        }
+
+        // a repeated triangle is kept once and reported; the same triangle turned the other way is kept
+        [Theory]
+        [InlineData("off", "OFF\n3 2 0\n0 0 0\n1 0 0\n0 1 0\n3 0 1 2\n3 1 2 0\n")]
+        [InlineData("obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nf 1 2 3\n")]
+        [InlineData("stl", "solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"
+            + "facet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid a\n")]
+        public void RepeatedTriangles_AreReported(string format, string text)
+        {
+            Assert.Contains("1 triangles repeat an earlier one", Assert.Single(Read(Encoding.ASCII.GetBytes(text), format)));
         }
 
         static byte[] BinaryStl(short attribute)
