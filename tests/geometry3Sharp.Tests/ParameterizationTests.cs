@@ -747,10 +747,34 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        [Fact]
-        public void Tutte_RoundedToFlippedOrCollapsed_SaysSo_SlimDoesNotBlameTheCaller()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Tutte_RoundedMap_IsUntangled_AndSlimStartsFromIt(string name)
         {
-            DMesh3 tube = LongTube(300, 8);
+            // 1798 triangles of the plain Tutte map are flipped: they shrink to the spacing of doubles (#4534)
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 tube = Invariance.Transformed(LongTube(300, 8), sim);
+            var tutte = new TutteEmbedding(tube);
+            var r = tutte.Compute();
+            Assert.True(r.Succeeded, r.Error);
+            AssertNoFlips(tube, r);
+            Assert.Equal(0, r.Distortion.DegenerateUVTriangles);
+            var again = tutte.Compute();
+            Assert.True(again.Succeeded, again.Error);
+            foreach (int v in tube.VertexIndices()) Assert.Equal(r.UV[v], again.UV[v]);
+            if (sim.IsExact) {
+                var original = new TutteEmbedding(LongTube(300, 8)).Compute();
+                foreach (int v in tube.VertexIndices()) Assert.Equal(sim.Scale * original.UV[v], r.UV[v]);
+            }
+            var slim = new SLIMParameterization(tube) { StartMap = SLIMParameterization.StartMaps.Tutte, MaxIterations = 20 }.Compute();
+            Assert.True(slim.Succeeded, slim.Error);
+            AssertNoFlips(tube, slim);
+        }
+
+        [Fact]
+        public void Tutte_RoundedMapThatCannotBeUntangled_SaysSo_SlimDoesNotBlameTheCaller()
+        {
+            DMesh3 tube = LongTube(2000, 3);
             var r = new TutteEmbedding(tube).Compute();
             Assert.Equal(ParameterizationStatus.FlippedTriangles, r.Status);
             Assert.True(r.Distortion.FlippedTriangles + r.Distortion.DegenerateUVTriangles > 0);
@@ -758,6 +782,26 @@ namespace geometry3Sharp.Tests
             // no InitialUV was given, so the start map is not an invalid constraint of the caller
             var slim = new SLIMParameterization(tube) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
             Assert.Equal(ParameterizationStatus.SolverFailed, slim.Status);
+        }
+
+        [Theory]
+        [InlineData(1)] [InlineData(2)] [InlineData(3)]
+        public void Slim_ProxyThatDoesNotFactorize_IsDamped(int seed)
+        {
+            // the weights of very uneven triangles round the proxy matrix indefinite (#4534)
+            DMesh3 tube = LongTube(40, 8);
+            var random = new Random(seed);
+            foreach (int v in tube.VertexIndices().ToArray()) {
+                Vector3d p = tube.GetVertex(v);
+                double z = p.z + 0.15 * (2 * random.NextDouble() - 1);
+                double a = Math.Atan2(p.y, p.x) + 0.235 * (2 * random.NextDouble() - 1);
+                double radius = 1 + 0.3 * (random.NextDouble() - 0.5);
+                tube.SetVertex(v, (v < 320) ? new Vector3d(radius * Math.Cos(a), radius * Math.Sin(a), z) : new Vector3d(p.x, p.y, z));
+            }
+            var r = new SLIMParameterization(tube) { MaxIterations = 20 }.Compute();
+            Assert.True(r.Succeeded, r.Error);
+            AssertNoFlips(tube, r);
+            Assert.True(r.Energy < 100, "energy " + r.Energy);
         }
 
         // Guide claim: geodesics-and-uv#parameterisation
