@@ -756,11 +756,12 @@ namespace geometry3Sharp.Tests
         public void OverhangAnalysis_TiltedBlockAtLargeCoordinates_MatchesOrigin()
         {
             // Regression for PR #4274 review point 2:
-            // A turned L-block (base + overhanging plate) shifted to map coordinates (4.5e5, 5.6e6)
-            // must produce the same number of unsupported minima and relative heights as at the origin.
+            // An L-block (base + overhanging plate) turned by 3 degrees about (1,1,0) and shifted to map
+            // coordinates (4.5e5, 5.6e6) must produce the same number of unsupported minima (1) and relative heights
+            // as at the origin. (3 degrees about (1,1,0) also kills the flatTolRel = 0 mutant on tilted directions.)
             DMesh3 baseAtOrigin = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 2));
             MeshEditor.Append(baseAtOrigin, MakeBox(new Vector3d(1, 0, 1), new Vector3d(3, 1, 2)));
-            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(0.3, 0.7, 0.2).Normalized, 37.0);
+            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1.0, 1.0, 0.0).Normalized, 3.0);
             Vector3d buildDir = rot * Vector3d.AxisZ;
             Vector3d shift = new Vector3d(4.5e5, 5.6e6, 120.0);
 
@@ -776,8 +777,8 @@ namespace geometry3Sharp.Tests
             var oaFar = new OverhangAnalysis(mFar) { BuildDirection = buildDir };
             Assert.Equal(OverhangAnalysisStatus.Success, oa0.Compute());
             Assert.Equal(OverhangAnalysisStatus.Success, oaFar.Compute());
+            Assert.Single(oa0.UnsupportedMinima);
             Assert.Equal(oa0.UnsupportedMinima.Count, oaFar.UnsupportedMinima.Count);
-            Assert.NotEmpty(oa0.UnsupportedMinima);
             double shiftH = shift.Dot(buildDir.Normalized);
             for (int i = 0; i < oa0.UnsupportedMinima.Count; ++i)
                 Assert.Equal(oa0.UnsupportedMinima[i].Height + shiftH, oaFar.UnsupportedMinima[i].Height, 8);
@@ -856,6 +857,40 @@ namespace geometry3Sharp.Tests
             var wOa = new OverhangAnalysis(wedge) { BuildDirection = Vector3d.AxisZ, BuildPlateHeight = 0.0, MaxOverhangDegrees = 45.0 };
             Assert.Equal(OverhangAnalysisStatus.Success, wOa.Compute());
             Assert.Equal(2, wOa.OverhangTriangleIds.Count);
+        }
+
+        [Fact]
+        public void MeshSlicer_GridBoxMiddleSlice_HasNoRepeatedPoints()
+        {
+            // Mutant killer: repeated points kept in a ring.
+            // GridBox3Generator with EdgeVertices = 3 cut at its middle height has 8 distinct boundary points
+            // (16 if duplicate consecutive points are kept).
+            DMesh3 gridBox = new GridBox3Generator { EdgeVertices = 3 }.Generate().MakeDMesh();
+            var slicer = new MeshSlicer(gridBox) { SliceHeights = new[] { 0.0 } };
+            Assert.Equal(MeshSlicerStatus.Success, slicer.Compute());
+            Assert.Single(slicer.Layers);
+            Assert.Equal(0, slicer.OpenSliceCount);
+            Assert.Single(slicer.Layers[0].Polygons);
+            Polygon2d ring = slicer.Layers[0].Polygons[0].Outer;
+            Assert.Equal(8, ring.VertexCount);
+            for (int i = 0; i < ring.VertexCount; ++i) {
+                Vector2d a = ring[i], b = ring[(i + 1) % ring.VertexCount];
+                Assert.True((b - a).Length > 0.0, "Adjacent ring vertices must differ");
+            }
+        }
+
+        [Fact]
+        public void OverhangAnalysis_ThinPlateFarFromOrigin_AxisExactMinimumHas4Vertices()
+        {
+            // Mutant killer: flatness tolerance used on exact coordinate axes too.
+            // A plate 2 x 2 x 1e-8 at z = 1e7 beside a box of side 2 around the origin has a bottom minimum
+            // with 4 vertices (8 if top and bottom merge under a nonzero axis flatness tolerance).
+            DMesh3 mesh = MakeBox(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1));
+            MeshEditor.Append(mesh, MakeBox(new Vector3d(10, -1, 1e7), new Vector3d(12, 1, 1e7 + 1e-8)));
+            var oa = new OverhangAnalysis(mesh) { BuildDirection = Vector3d.AxisZ, BuildPlateHeight = -1.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, oa.Compute());
+            Assert.Single(oa.UnsupportedMinima);
+            Assert.Equal(4, oa.UnsupportedMinima[0].VertexIds.Length);
         }
     }
 }

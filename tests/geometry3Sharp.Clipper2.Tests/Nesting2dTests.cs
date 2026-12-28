@@ -492,6 +492,33 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Empty(starRes.UnplacedPartIndices);
             Assert.Equal(100, starRes.Placements.Count);
             Assert.Single(starRes.Sheets);
+            VerifyHardInvariants(stars, opts, starRes);
+        }
+
+        [Fact]
+        public void Nesting2d_200Stars_ExhaustingAttemptBudget_PlacesAllViaCornerPass()
+        {
+            // Regression for PR #4274 second look point 1:
+            // Sheet 200x200, spacing 0.5, all other options at defaults.
+            // Exhausts MaxPlacementAttempts (100,000), yet Stage A (free corner pass) fits all 200 on 1 sheet.
+            var opts = new Nesting2dOptions {
+                SheetWidth = 200,
+                SheetHeight = 200,
+                PartSpacing = 0.5
+            };
+            var rng = new Random(20261228);
+            var stars = new List<GeneralPolygon2d>(200);
+            for (int i = 0; i < 200; ++i) {
+                double rOuter = 2.0 + (rng.NextDouble() * 4.0);
+                double rInner = rOuter * 0.45;
+                stars.Add(Star(5, rOuter, rInner));
+            }
+            Nesting2dResult res = new Nesting2d().Pack(stars, opts);
+            Assert.Equal(Nesting2dStatus.Success, res.Status);
+            Assert.Empty(res.UnplacedPartIndices);
+            Assert.Equal(200, res.Placements.Count);
+            Assert.Single(res.Sheets);
+            VerifyHardInvariants(stars, opts, res);
         }
     }
 }

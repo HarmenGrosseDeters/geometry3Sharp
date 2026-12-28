@@ -16,17 +16,21 @@ namespace geometry3Sharp.Tests
         public static DMesh3 Box(Vector3d lo, Vector3d hi) =>
             new TrivialBox3Generator() { Box = new Box3d(new AxisAlignedBox3d(lo, hi)) }.Generate().MakeDMesh();
 
-        /// <summary> closed cylinder along z with centre (cx, cy), z in [z0, z1], built in doubles (CappedCylinderGenerator takes floats) </summary>
-        public static DMesh3 Cylinder(double cx, double cy, double z0, double z1, double r, int slices)
+        /// <summary>
+        /// closed cylinder along z with centre (cx, cy), z in [z0, z1], built in doubles (CappedCylinderGenerator takes floats). portable: the same points on
+        /// every platform (PortableMath), for tests of a case that the last digit of the points decides
+        /// </summary>
+        public static DMesh3 Cylinder(double cx, double cy, double z0, double z1, double r, int slices, bool portable = false)
         {
+            Func<double, double> cos = portable ? (Func<double, double>)PortableMath.Cos : Math.Cos, sin = portable ? (Func<double, double>)PortableMath.Sin : Math.Sin;
             var m = new DMesh3();
             int bc = m.AppendVertex(new Vector3d(cx, cy, z0)), tc = m.AppendVertex(new Vector3d(cx, cy, z1));
             var lo = new int[slices];
             var hi = new int[slices];
             for (int i = 0; i < slices; ++i) {
                 double a = 2 * Math.PI * i / slices;
-                lo[i] = m.AppendVertex(new Vector3d(cx + r * Math.Cos(a), cy + r * Math.Sin(a), z0));
-                hi[i] = m.AppendVertex(new Vector3d(cx + r * Math.Cos(a), cy + r * Math.Sin(a), z1));
+                lo[i] = m.AppendVertex(new Vector3d(cx + r * cos(a), cy + r * sin(a), z0));
+                hi[i] = m.AppendVertex(new Vector3d(cx + r * cos(a), cy + r * sin(a), z1));
             }
             for (int i = 0; i < slices; ++i) {
                 int j = (i + 1) % slices;

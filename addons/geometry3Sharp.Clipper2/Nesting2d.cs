@@ -559,11 +559,9 @@ namespace g3.Clipper2
                     }
                     if (cancelled)
                         return Fail(Nesting2dStatus.Cancelled, "Cancelled during placement search.");
-                    if (budgetHit)
-                        break;
                 }
 
-                if (!placed && !budgetHit && sheets.Count < options.MaxSheets) {
+                if (!placed && sheets.Count < options.MaxSheets) {
                     var newSheet = new SheetState(sheets.Count);
                     if (TryPlaceOnSheet(newSheet, part, usableMinX, usableMinY, usableMaxX, usableMaxY,
                         sharedFrame, clipOpts, options, candidates, overlaps, ref attempts, ref budgetHit, out bool cancelled)) {
@@ -576,12 +574,6 @@ namespace g3.Clipper2
 
                 if (!placed)
                     unplaced.Add(part.OriginalIndex);
-
-                if (budgetHit) {
-                    for (int k = pi + 1; k < prepared.Count; ++k)
-                        unplaced.Add(prepared[k].OriginalIndex);
-                    break;
-                }
             }
 
             unplaced.Sort();
@@ -714,7 +706,7 @@ namespace g3.Clipper2
             }
 
             // Stage B: NFP vertex-alignment refinement pass (only positions strictly needing Clipper checks count against caps).
-            if (sheet.Items.Count > 0) {
+            if (!budgetHit && sheet.Items.Count > 0) {
                 bool allPlacedAreBoxes = true;
                 for (int pi = 0; pi < sheet.Items.Count; ++pi) {
                     if (!sheet.Items[pi].ClearanceIsBox) {
@@ -722,7 +714,7 @@ namespace g3.Clipper2
                         break;
                     }
                 }
-                for (int oi = 0; oi < part.Orientations.Count; ++oi) {
+                for (int oi = 0; oi < part.Orientations.Count && !budgetHit; ++oi) {
                     OrientationData od = part.Orientations[oi];
                     if (od.ClearanceIsBox && allPlacedAreBoxes)
                         continue; // Exact box-corner pass (Stage A) already covers every valid non-overlapping box placement.
@@ -779,7 +771,7 @@ namespace g3.Clipper2
                                 break;
                             if (attempts >= options.MaxPlacementAttempts) {
                                 budgetHit = true;
-                                return bestOrient != null && CommitPlacement(sheet, part, bestOrient, bestPos);
+                                break;
                             }
                             clipperTested++;
                             attempts++;
