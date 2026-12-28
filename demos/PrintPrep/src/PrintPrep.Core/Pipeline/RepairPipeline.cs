@@ -31,6 +31,8 @@ public sealed record RepairResult(
 {
     /// <summary>Hollow spaces of the file that are solid in the part: the number by the library, and each with its volume and place (RepairForPrint).</summary>
     public int HollowSpacesFilled { get; init; }
+    public int HoleFillCount { get; init; }
+    public double LargestHoleFillShare { get; init; } = double.NaN;
     public IReadOnlyList<FilledHollows.Space> Filled { get; init; } = [];
 }
 
@@ -133,6 +135,8 @@ public static class RepairPipeline
                 null)
             {
                 HollowSpacesFilled = repair.HollowSpacesFilled,
+                HoleFillCount = repair.HoleFillCount,
+                LargestHoleFillShare = repair.LargestHoleFillShare,
                 Filled = filled
             };
         }

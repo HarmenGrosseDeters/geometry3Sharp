@@ -254,6 +254,8 @@ namespace gs
             Mesh = c.Mesh;
             ResultReason = c.ResultReason;
             ResultPath = c.ResultPath;
+            stageFillCount = c.stageFillCount;
+            stageFillShare = c.stageFillShare;
             UsedInput = c.UsedInput;
             UsedSolidify = c.UsedSolidify;
             SolidifyResolved = c.SolidifyResolved;

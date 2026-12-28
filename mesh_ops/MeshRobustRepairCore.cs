@@ -176,8 +176,13 @@ namespace gs
                     repair.RelativeMinEdgeLength *= partShare;
                     repair.CleanupDisplacementDiagonal = partDiagonal;
                 }
+                double givenArea = 0;
+                foreach (int tid in Mesh.TriangleIndices())
+                    givenArea += Mesh.GetTriArea(tid);
                 repair.Apply();
                 result = repair.Mesh;
+                stageFillCount = repair.HoleFillCount;
+                stageFillShare = givenArea > 0 ? repair.LargestHoleFillArea / givenArea : double.NaN;
             }
             end_phase("repair");
             if (CancelF())

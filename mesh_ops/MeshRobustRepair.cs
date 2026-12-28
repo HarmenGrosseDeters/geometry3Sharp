@@ -675,6 +675,16 @@ namespace gs
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;
+        int stageFillCount;
+        double stageFillShare = double.NaN;
+        bool result_has_the_fills { get { return ResultPath == ResultPaths.Repair || ResultPath == ResultPaths.ExactResolve; } }
+        /// <summary> the number of hole fills behind the result: those of the repair step (MeshAutoRepair.HoleFillCount) where ResultPath is Repair or ExactResolve, else 0 </summary>
+        public int HoleFillCount { get { return result_has_the_fills ? stageFillCount : 0; } }
+        /// <summary>
+        /// the area of the largest of these fills as a share of the surface area the repair step was given (can be above 1). A caller can read from it that a wide hole was
+        /// closed with a guess, eg 0.001 is a tenth of a percent of the surface. NaN where ResultPath is neither Repair nor ExactResolve (the solidify and the wrap fill no holes)
+        /// </summary>
+        public double LargestHoleFillShare { get { return result_has_the_fills ? stageFillShare : double.NaN; } }
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -1153,6 +1163,8 @@ namespace gs
             ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
+            stageFillCount = 0;
+            stageFillShare = double.NaN;
             PassedThroughTriangles = 0;
             LooseTrianglesLeftOut = 0;
             PassThroughFellBack = false;

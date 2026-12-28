@@ -259,6 +259,10 @@ A result that lacks more than 10 % of the input's surface is no repair of it: `A
 
 `MeasureAddedSurface = true` (off by default) sets `AddedSurfaceShare`: the share of the result's area that lies farther than 0.5 % of the diagonal (`AddedSurfaceTolerance`) from the input, eg the lid over an opening. It changes no result. The number describes and does not judge: a closed solid needs new surface wherever the input is open, and whether a lid belongs there depends on the object.
 
+### How much was closed with a guess (`LargestHoleFillShare`)
+
+`HoleFillCount` and `LargestHoleFillShare` say how many hole fills are behind a result and how large the largest one is, as a share of the surface. A wide hole has many possible fills, so a large share is worth a look. Both are set where `ResultPath` is `Repair` or `ExactResolve`; the solidify and the wrap fill no holes. `MeshAutoRepair` has the same as `HoleFillCount` and `LargestHoleFillArea`.
+
 ### Was a large open space filled (`MeasureFilledSpace`)
 
 `MeasureFilledSpace = true` (off by default) sets `FilledSpaceShare`: the share of the input's area in front of which a large space, open to the outside in the input, is solid in the result, although its opening was no hole in the surface. It changes no result.
