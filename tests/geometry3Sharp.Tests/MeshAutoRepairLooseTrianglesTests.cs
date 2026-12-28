@@ -291,6 +291,9 @@ namespace geometry3Sharp.Tests
                     triangles.AddRange(b.TriangleIndices().Select(t => new[] { b.GetTriVertex(t, 0), b.GetTriVertex(t, 1), b.GetTriVertex(t, 2) }));
                 }
                 var m = new DMesh3(false, false, false, false);
+                // (taken away again below: the numbers of the triangles have gaps)
+                for (int k = 0; k < 300; ++k)
+                    m.AppendTriangle(m.AppendVertex(new Vector3d(k, 0, -5)), m.AppendVertex(new Vector3d(k, 1, -5)), m.AppendVertex(new Vector3d(k, 0, -6)));
                 var at = new Dictionary<Vector3d, int>();
                 foreach (Vector3d[] t in triangles.OrderBy(_ => random.Next()).ToArray()) {
                     var c = new int[3];
@@ -305,12 +308,15 @@ namespace geometry3Sharp.Tests
                     int j = turned && t % 5 == 4 ? 2 : 1;
                     m.AppendTriangle(m.AppendVertex(far.GetTriVertex(t, 0)), m.AppendVertex(far.GetTriVertex(t, j)), m.AppendVertex(far.GetTriVertex(t, 3 - j)));
                 }
+                for (int t = 0; t < 300; ++t)
+                    m.RemoveTriangle(t);
                 return m;
             }
             foreach (Similarity s in Similarity.All()) {
                 double[] volumes = { 0, 0 };
                 foreach (bool turned in new[] { false, true }) {
                     DMesh3 r = Invariance.Transformed(scene(turned), s);
+                    Assert.False(r.IsTriangle(0));
                     Assert.True(new MeshAutoRepair(r).Apply(), s.Name);
                     volumes[turned ? 1 : 0] = Invariance.Volume(r) / Math.Pow(s.Scale, 3);
                 }
