@@ -7,7 +7,8 @@ namespace g3
     /// <summary>
     /// Tutte embedding (Tutte 1963; Floater 1997, 2003): the boundary is mapped to a circle by arc length and
     /// every interior vertex to the average of its neighbours. For a disc, the map is guaranteed to be
-    /// a bijection without flipped triangles (the boundary is strictly convex and the weights positive), but it
+    /// a bijection without flipped triangles in exact arithmetic (the boundary is strictly convex and the weights positive;
+    /// a rounded map with flipped or collapsed triangles has the status FlippedTriangles), but it
     /// distorts a lot; it is the initialization of SLIM.
     /// </summary>
     public class TutteEmbedding
@@ -34,7 +35,8 @@ namespace g3
                 return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, error);
             if (ScaleToSurfaceArea)
                 pm.ScaleToSurfaceArea(u, v);
-            return Result = pm.MakeResult(u, v);
+            // the map is a bijection in exact arithmetic; rounded, it can still collapse or flip triangles (long boundaries, many handles cut open)
+            return Result = ParameterizationResult.RejectFlipped(pm.MakeResult(u, v), "Tutte");
         }
 
         internal static bool Solve(ParamMesh pm, out double[] u, out double[] v, out string error)
@@ -176,8 +178,9 @@ namespace g3
                     return Result = ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, error);
             }
             if (!flipFree(pm, u, v))
-                return Result = ParameterizationResult.Failure(ParameterizationStatus.InvalidConstraints,
-                    "initial UVs have flipped or degenerate triangles");
+                return Result = InitialUV != null
+                    ? ParameterizationResult.Failure(ParameterizationStatus.InvalidConstraints, "initial UVs have flipped or degenerate triangles")
+                    : ParameterizationResult.Failure(ParameterizationStatus.SolverFailed, "the start map has flipped or degenerate triangles in floating point");
 
             int iter;
             double energy;
