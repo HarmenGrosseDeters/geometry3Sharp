@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 
@@ -91,8 +91,8 @@ namespace g3
         /// constant-time check to see if node is already in queue
         /// </summary>
         public bool Contains(T node) {
-            // after Clear(false) the array still holds old nodes; num_nodes is the inclusive upper index
-            return (node.index <= num_nodes && nodes[node.index] == node);
+            // heap is 1-based; after Clear(false) the array still holds old nodes up to old size, and empty DVector has length 0
+            return (node.index > 0 && node.index <= num_nodes && nodes[node.index] == node);
         }
 
 

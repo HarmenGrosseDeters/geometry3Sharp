@@ -712,5 +712,32 @@ namespace geometry3Sharp.Tests
             Assert.Contains("GetBytes()", byteMsg);
             Assert.Contains("gcAllowVeryLargeObjects", byteMsg);
         }
+
+        class TestPQNode : DynamicPriorityQueueNode
+        {
+            public int Id;
+        }
+
+        [Fact]
+        public void DynamicPriorityQueue_ContainsAndDebugEnqueue_OnEmptyAndClearedQueue_DoNotThrow()
+        {
+            var pq = new DynamicPriorityQueue<TestPQNode> { EnableDebugChecks = true };
+            var a = new TestPQNode { Id = 1 };
+            var b = new TestPQNode { Id = 2 };
+
+            Assert.False(pq.Contains(a));
+            pq.Enqueue(a, 1.0f);
+            Assert.True(pq.Contains(a));
+            Assert.False(pq.Contains(b));
+            Assert.Equal(a, pq.First);
+
+            pq.Clear(bFreeMemory: true);
+            Assert.False(pq.Contains(a));
+            Assert.False(pq.Contains(b));
+            pq.Enqueue(b, 2.0f);
+            Assert.True(pq.Contains(b));
+            Assert.Equal(b, pq.Dequeue());
+            Assert.False(pq.Contains(b));
+        }
     }
 }
