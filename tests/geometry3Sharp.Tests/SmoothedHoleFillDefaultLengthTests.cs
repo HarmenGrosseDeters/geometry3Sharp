@@ -1,0 +1,134 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    // TargetEdgeLength of SmoothedHoleFill and AutoHoleFill is 0 by default: the mean edge length of the hole's rim, not a fixed 2.5 that ignored
+    // the size of the model
+    public class SmoothedHoleFillDefaultLengthTests
+    {
+        // the unit sphere without its cap above 0.8, along a tilted axis; ball: a small ball below the opening that reaches through the plane of the rim,
+        // so that every flat fill cuts it and only the smooth one goes over it
+        static DMesh3 Cap(bool ball)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = 24 };
+            sphere.Generate();
+            DMesh3 m = sphere.MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            Vector3d n = new Vector3d(0.31, 0.17, 1).Normalized;
+            Assert.True(new MeshPlaneCut(m, n * 0.8, n).Cut());
+            if (ball) {
+                var small = new Sphere3Generator_NormalizedCube { EdgeVertices = 8, Radius = 0.2 };
+                small.Generate();
+                DMesh3 b = small.MakeDMesh();
+                new MergeCoincidentEdges(b).Apply();
+                MeshTransforms.Translate(b, n * 0.65);
+                MeshEditor.Append(m, b);
+            }
+            return m;
+        }
+
+        static EdgeLoop Hole(DMesh3 m) => Assert.Single(new MeshBoundaryLoops(m).Loops);
+
+        static double MeanRim(DMesh3 m, EdgeLoop l) => l.Edges.Average(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1)));
+
+        static DMesh3 Fill(DMesh3 input, double? length, out SmoothedHoleFill fill)
+        {
+            var m = new DMesh3(input);
+            fill = new SmoothedHoleFill(m, Hole(m));
+            if (length.HasValue) fill.TargetEdgeLength = length.Value;
+            Assert.True(fill.Apply());
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            Assert.True(Invariance.AllFinite(m));
+            return m;
+        }
+
+        public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void TheDefaultFill_IsTheSameAtEverySizeAndPlace(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 input = Cap(false);
+            DMesh3 here = Fill(input, null, out SmoothedHoleFill a);
+            DMesh3 there = Fill(Invariance.Transformed(input, s), null, out SmoothedHoleFill b);
+            Assert.True(a.FillVertices.Length > 100);
+            Assert.InRange(b.FillTriangles.Length, a.FillTriangles.Length * 0.9, a.FillTriangles.Length * 1.1);
+            Assert.InRange(b.FillEdgeLength / s.Scale, a.FillEdgeLength * 0.9, a.FillEdgeLength * 1.1);
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(here, Invariance.MappedBack(there, s)));
+        }
+
+        [Fact]
+        public void TheDefault_IsTheMeanEdgeOfTheRim_AndTheFieldStaysZero()
+        {
+            DMesh3 input = Cap(false);
+            DMesh3 byDefault = Fill(input, null, out SmoothedHoleFill f);
+            Assert.Equal(0, f.TargetEdgeLength);
+            var loop = Hole(input);
+            double sum = 0;
+            for (int i = 0; i < loop.Vertices.Length; ++i)
+                sum += input.GetVertex(loop.Vertices[i]).Distance(input.GetVertex(loop.Vertices[(i + 1) % loop.Vertices.Length]));
+            DMesh3 asked = Fill(input, sum / loop.Vertices.Length, out _);
+            Assert.Equal("", Invariance.Difference(byDefault, asked));
+        }
+
+        [Fact]
+        public void OneInstance_TakesTheLengthOfEachHole()
+        {
+            DMesh3 m = Cap(false), large = Cap(false);
+            MeshTransforms.Scale(large, 100);
+            MeshTransforms.Translate(large, new Vector3d(500, 0, 0));
+            MeshEditor.Append(m, large);
+            var loops = new MeshBoundaryLoops(m).Loops.OrderBy(l => MeanRim(m, l)).ToList();
+            double first = MeanRim(m, loops[0]), second = MeanRim(m, loops[1]);
+            var f = new SmoothedHoleFill(m, loops[0]);
+            Assert.True(f.Apply());
+            Assert.InRange(f.FillEdgeLength, 0.6 * first, 1.6 * first);
+            f.FillLoop = loops[1];
+            Assert.True(f.Apply());
+            Assert.InRange(f.FillEdgeLength, 0.6 * second, 1.6 * second);
+            Assert.True(m.IsClosed());
+        }
+
+        // (no length to take: every corner of the rim at one place)
+        [Fact]
+        public void ARimWithoutLength_IsRefused()
+        {
+            DMesh3 m = Cap(false);
+            EdgeLoop loop = Hole(m);
+            foreach (int v in loop.Vertices) m.SetVertex(v, new Vector3d(0, 0, 1));
+            var before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, loop);
+            Assert.False(f.Apply());
+            Assert.Equal(0, f.TargetEdgeLength);
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        [Fact]
+        public void AutoHoleFill_ReachingTheSmoothFill_IsTheSameAtEverySize()
+        {
+            DMesh3 input = Cap(true);
+            int[] added = new int[2];
+            double[] size = { 1, 256 };
+            for (int k = 0; k < 2; ++k) {
+                var m = new DMesh3(input);
+                MeshTransforms.Scale(m, size[k]);
+                int before = m.TriangleCount;
+                var f = new AutoHoleFill(m, new MeshBoundaryLoops(m).Loops[0]);
+                Assert.True(f.Apply());
+                Assert.Equal("smoothed", f.UsedFill);
+                Assert.True(m.IsClosed());
+                Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+                added[k] = m.TriangleCount - before;
+            }
+            Assert.True(added[0] > 1000);
+            Assert.Equal(added[0], added[1]);
+        }
+    }
+}

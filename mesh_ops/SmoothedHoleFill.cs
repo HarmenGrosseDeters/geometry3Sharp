@@ -13,8 +13,8 @@ namespace gs
     /// then doing a remesh, then a laplacian smooth, then a second remesh.
     ///
     /// Gives a smooth, evenly tessellated patch with new interior vertices (prefer MinimalHoleFill for flat
-    /// or CAD-like holes). The mesh is modified in place. TargetEdgeLength is absolute (model units) and its
-    /// default of 2.5 is arbitrary: set it, eg to the average edge length of the hole boundary. The surface
+    /// or CAD-like holes). The mesh is modified in place. TargetEdgeLength is absolute (model units); at its
+    /// default of 0 the fill gets the mean edge length of the hole's boundary, so it fits the model at any size. The surface
     /// around the hole is not changed (KeepSurroundings, on by default) unless no fill that stays inside the hole is possible
     /// (SurroundingsRemeshed) or OffsetDistance is set: then two rings of triangles around the hole are remeshed too, but another opening of the mesh in
     /// them keeps its rim (the vertices with their ids, the edges with new ids), and a fill that would leave the mesh with a new or a changed opening is not taken (#4178). Apply() returns
@@ -48,8 +48,11 @@ namespace gs
         public double OffsetDistance = 0.0;
 
         // remeshing parameters
-        /// <summary> target edge length (absolute, model units) of the remeshed fill </summary>
-        public double TargetEdgeLength = 2.5;
+        /// <summary>
+        /// Target edge length (absolute, model units) of the remeshed fill. 0 (default): the mean edge length of the boundary of the filled hole, computed by each
+        /// Apply() (the field stays 0; <see cref="FillEdgeLength"/> tells the length reached). Apply() is false where that mean is 0 or not finite
+        /// </summary>
+        public double TargetEdgeLength = 0;
         public double SmoothAlpha = 1.0;
         public int InitialRemeshPasses = 20;
         public bool RemeshBeforeSmooth = true;
@@ -208,9 +211,15 @@ namespace gs
             FillEdgeLength = FillRise = double.NaN;
             rim = null;
             fineBesideLarge = false;
-            bool ok = apply();
-            // (the hole is as it was: now as with KeepSurroundings = true)
-            if (!ok && fineBesideLarge && !RestoreIncomplete) ok = apply();
+            double asked = TargetEdgeLength;
+            bool ok;
+            try {
+                ok = apply();
+                // (the hole is as it was: now as with KeepSurroundings = true)
+                if (!ok && fineBesideLarge && !RestoreIncomplete) ok = apply();
+            } finally {
+                TargetEdgeLength = asked;      // (apply() replaces a 0 by the length of the rim)
+            }
             if (ok) {
                 FillEdgeLength = mean_inner_edge(FillTriangles);
                 if (!SurroundingsRemeshed) FillRise = rise_beyond(rim, FillTriangles);
@@ -252,6 +261,15 @@ namespace gs
             if (useLoop == null)
                 return false;
             rim = Array.ConvertAll(useLoop.Vertices, v => Mesh.IsVertex(v) ? Mesh.GetVertex(v) : new Vector3d(double.NaN, double.NaN, double.NaN));
+            if (TargetEdgeLength == 0) {
+                // (NaN for a loop with a vertex that the mesh no longer has, which no fill can use)
+                double sum = 0;
+                for (int i = 0; i < rim.Length; ++i)
+                    sum += rim[i].Distance(rim[(i + 1) % rim.Length]);
+                TargetEdgeLength = sum / rim.Length;
+                if (!(TargetEdgeLength > 0 && TargetEdgeLength < double.MaxValue))
+                    return false;
+            }
 
             // The interior-constrained fill is checked against its surroundings and retried from the original hole with
             // shorter edges if it folds back over the seam or intersects the mesh (#1507)
