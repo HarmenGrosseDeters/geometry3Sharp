@@ -1,10 +1,10 @@
 # Sheet extension: a cutting sheet that ends just short of the workpiece's surface
 
-Status: design, third version (2026-11-24); the helper (deliverable B) and the diagnosis (deliverable A, as `Diagnose()` of the same class) are built (`gs.MeshSheetExtension`, [guide](../../guides/booleans-and-imprint.md#a-sheet-that-ends-short-of-the-surface), PR of branch `feature/sheet-extension-helper`); the pipeline option (C) is built (`SolidBooleanPipeline.SheetExtension`, branch `feature/pipeline-sheet-extension-mode`, 2026-11-27; section 9 lists the decisions). The first version (a fixed-length strip
+Status: design, third version (2026-11-24); the helper (deliverable B) and the diagnosis (deliverable A, as `Diagnose()` of the same class) are built (`gs.MeshSheetExtension`, [guide](../../guides/booleans-cutting.md#a-sheet-that-ends-short-of-the-surface), PR of branch `feature/sheet-extension-helper`); the pipeline option (C) is built (`SolidBooleanPipeline.SheetExtension`, branch `feature/pipeline-sheet-extension-mode`, 2026-11-27; section 9 lists the decisions). The first version (a fixed-length strip
 with a four-part check of the cut) was withdrawn after an independent review built a counterexample; section 11 keeps
 what was learned. In the review the construction of section 4 was run with the public API on five cases of section 8 (the slot and the
 fin, the free pin, the chord, the rectangle short on four sides, a vertex on the surface); they end as listed there. Section 9 lists what is decided and what is open; section 10 is the plan. User-facing behaviour today:
-[booleans-and-imprint.md](../../guides/booleans-and-imprint.md#open-cutting-surface-sheet-role).
+[booleans-and-imprint.md](../../guides/booleans-cutting.md#open-cutting-surface-sheet-role).
 
 ## 1. Problem
 
@@ -207,7 +207,7 @@ Decided by the owner: opt-in; a limit of 5 % of the sheet's diagonal (2026-11-23
 missing face and for sheets with non-manifold edges.
 
 Decided for the pipeline option C (owner, 2026-11-27; built as `SolidBooleanPipeline.SheetExtension`,
-[guide](../../guides/booleans-and-imprint.md#a-short-sheet-in-the-pipeline-sheetextension)):
+[guide](../../guides/booleans-cutting.md#a-short-sheet-in-the-pipeline-sheetextension)):
 
 - Opt-in, an enum `SheetExtensionModes` on the pipeline: `Off` (default: bit for bit the run without the option),
   `StatedSheets` (only a sheet the caller stated in `InputRoles`), `AlsoAutoRoutedTools` (also an open tool that the
