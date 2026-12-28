@@ -197,15 +197,17 @@ g3cli wrap scan.obj wrapped.stl                                          # libra
 g3cli wrap assembly.off wrapped.stl --relative-alpha 40 --relative-offset 1000
 g3cli wrap scan.obj wrapped.stl --alpha 0.5 --offset 0.02 --max-steiner-points 500000
 g3cli wrap part.stl snapped.stl --snap-to-input --pull-pinch-points
+g3cli wrap part.stl fitted.stl --relative-alpha 40 --fit-to-input
 g3cli wrap dense.stl budgeted.stl --relative-alpha 100 --max-estimated-triangles 50000 --max-alpha-coarsening 2.0
 ```
 
 - **Opt-in options (library defaults off / `0`):**
   - `--snap-to-input`: moves result vertices onto the nearest input triangles under exact validity checks, returning `snap_report` with vertex movement counts, refused-move counters, angle metrics, and a certified two-sided Hausdorff interval (`hausdorff_lower`, `hausdorff_upper`, `hausdorff_converged`). If `point_limit_reached` occurs, snapping does not run and an explicit warning is emitted.
+  - `--fit-to-input` (with `--fit-tolerance <d>`, default half the used offset): moves the vertices onto the input and refines the surface where it still lies away from it (inner corners, curves). Returns `fit_report` with the mean and largest distances in both directions before and after, the triangle counts and `kept_plain_wrap` (with a warning) if the plain wrap was nearer to the input. The result no longer encloses the input; gaps the wrap closed stay closed. At `point_limit_reached` it does not run (warning).
   - `--pull-pinch-points`: resolves pinch points by pulling projected circumcenters back to separation depth (at most `2 * offset`).
   - `--max-estimated-triangles <n>` & `--max-alpha-coarsening <f>`: raw-size triangle budget coarsening `alpha` and `offset` together (`max_alpha_coarsening` is `0` or `>= 1`, requires `max_estimated_triangles > 0`).
   - `--timeout-ms <ms>`: cooperative cancellation limit wired to `MeshAlphaWrap.CancelF` (`0` = no extra limit; over MCP the server's `--timeout-ms` also applies, shorter wins); expiry returns `cancelled` (exit `5`) without writing `output`.
-- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `snap_report`, counts, and phase timings.
+- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `snap_report` and `fit_report`, counts, and phase timings.
 
 ---
 

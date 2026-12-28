@@ -1143,6 +1143,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AlphaWrapExample_WrapAndFit_FollowsTheInnerCorner()
+        {
+            MeshAlphaWrap.FitToInputReport report = AlphaWrapExample.WrapAndFit(out DMesh3 input, out DMesh3 result);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.False(report.KeptPlainWrap);
+            Assert.True(report.FittedMeanDistance < 0.1 * report.WrapMeanDistance);
+            double v = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).x;
+            Assert.Equal(12, v, 9);
+            Assert.InRange(MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x, 0.995 * v, 1.005 * v);
+        }
+
+        [Fact]
         public void SolidBooleanPipelineExample_CutsWithAnOpenSheet()
         {
             SolidBooleanPipeline pipeline = SolidBooleanPipelineExample.CutWithAnOpenSheet();
