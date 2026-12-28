@@ -471,16 +471,16 @@ namespace geometry3Sharp.Tests
 
         // where the limits of the part give a clean result that lost some of a part, those of the scene run too, and the better of both is taken
         [Theory]
-        [InlineData(3, 1e-4, 600, 33, 65)]      // after the repair stage: 14 with the limits of the part, 69 with those of the scene
-        [InlineData(4, 1e-4, 100, 33, 20)]      // after the exact step: 0 and 23
-        public void AThinPin_KeepsWhatTheLimitsOfTheSceneKeep(int edgeVertices, double half, double distance, double angle, int atLeast)
+        [InlineData(3, 1e-4, 600, 33, 65, true)]      // after the repair stage: 14 with the limits of the part, 69 with those of the scene
+        [InlineData(4, 1e-4, 100, 33, 50, false)]     // after the exact step: 0 and 23. The pin of the file as given has 54, and is taken with the limits of the part (thin_part_changed)
+        public void AThinPin_KeepsWhatTheLimitsOfTheSceneKeep(int edgeVertices, double half, double distance, double angle, int atLeast, bool bothLimits)
         {
             var repair = new MeshRobustRepair(PinScene(edgeVertices, half, distance, angle));
             for (int run = 0; run < 2; ++run) {
                 Assert.True(repair.Apply(), repair.ResultReason);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
                 Assert.InRange(PinSolid(repair.Mesh, half, angle), atLeast, 100);
-                Assert.Contains("partlimits_part_solid", repair.PhaseMilliseconds.Keys);
+                Assert.Equal(bothLimits, repair.PhaseMilliseconds.ContainsKey("partlimits_part_solid"));
                 // (a second Apply() starts with the limits of the part again)
                 repair.Mesh = PinScene(edgeVertices, half, distance, angle);
             }
