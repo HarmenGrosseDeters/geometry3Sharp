@@ -34,8 +34,16 @@ namespace geometry3Sharp.Tests
         {
             var mcc = new MeshConnectedComponents(t.Mesh);
             mcc.FindConnectedT();
+            int positiveSolids = 0;
+            for (int ci = 0; ci < mcc.Count; ++ci) {
+                int[] tris = mcc.Components[ci].Indices;
+                if (tris.Length == 0) continue;
+                Vector3d o = t.Mesh.GetVertex(t.Mesh.GetTriangle(tris[0]).a);
+                if (MeshMeasurements.VolumeArea(t.Mesh, tris, vid => t.Mesh.GetVertex(vid) - o).x > 0)
+                    ++positiveSolids;
+            }
             Assert.Equal(mcc.Count, t.ComponentCount);
-            Assert.Equal(Math.Max(0, mcc.Count - 1), t.LoosePartCount);
+            Assert.Equal(Math.Max(0, positiveSolids - 1), t.LoosePartCount);
         }
 
         [Fact]
@@ -220,8 +228,8 @@ namespace geometry3Sharp.Tests
             var mcc = new MeshConnectedComponents(t.Mesh);
             mcc.FindConnectedT();
             Assert.True(mcc.Count >= 2, "expected at least two components from disjoint spheres, got " + mcc.Count);
-            Assert.Equal(mcc.Count, t.ComponentCount);
-            Assert.Equal(mcc.Count - 1, t.LoosePartCount);
+            AssertComponentsMatch(t);
+            Assert.True(t.LoosePartCount >= 1, "expected at least one loose solid body from disjoint spheres, got " + t.LoosePartCount);
 
             // Reuse on an invalid input must reset ComponentCount, LoosePartCount, and TwoLevelSheetUsed
             t.Divisions = 1;
@@ -275,6 +283,30 @@ namespace geometry3Sharp.Tests
             reference.ParallelCompute = false;
             reference.Compute();
             Assert.Equal("", Invariance.Difference(saved, reference.Mesh));
+        }
+
+        [Fact]
+        public void Cavities_AreNotCountedAsLooseParts()
+        {
+            var neovius = new TpmsLattice {
+                Type = TpmsType.Neovius, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.3,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2))
+            };
+            neovius.Compute();
+            AssertCleanOk(neovius);
+            Assert.Equal(28, neovius.ComponentCount);   // 1 positive solid + 27 interior cavity shells
+            Assert.Equal(0, neovius.LoosePartCount);
+            AssertComponentsMatch(neovius);
+
+            var lidinoid = new TpmsLattice {
+                Type = TpmsType.Lidinoid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.3,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2))
+            };
+            lidinoid.Compute();
+            AssertCleanOk(lidinoid);
+            Assert.Equal(94, lidinoid.ComponentCount);  // 3 positive solids + 91 interior cavity shells
+            Assert.Equal(2, lidinoid.LoosePartCount);
+            AssertComponentsMatch(lidinoid);
         }
     }
 }

@@ -151,9 +151,9 @@ double exactFillVol = MeshMeasurements.VolumeArea(
 
 ## Stage 4: Massing, Hollow Gyroid Plinth & 3MF/GLB Round-Trip
 
-Uniting the extruded buildings with `DesignSolid` produces `SiteWithBuildingsSolid` (`1084` closed manifold triangles); scaling `1:200` brings the tabletop assembly into `[~0.40 x 0.30]` m where `MeshMiteredOffset` (`0.012` m inward) and `TpmsLattice` Gyroid sheet cells build a self-intersection-free watertight solid (`13226` triangles, volume `0.012986`, Gyroid core `12532` triangles / `0.001756`).
+Uniting the extruded buildings with `DesignSolid` produces `SiteWithBuildingsSolid` (`1084` closed manifold triangles); scaling `1:200` brings the tabletop assembly into `[~0.40 x 0.30]` m where `MeshMiteredOffset` (`0.012` m inward) and `TpmsLattice` Gyroid sheet cells build a self-intersection-free watertight solid (`29536` triangles, volume `0.013114`, Gyroid core `38940` triangles / `0.001972` before union trimming against the plinth frame).
 
-Here "watertight" verifies closed, oriented 2-manifold topology only (`NotCleanReason == ""`); no wall-thickness, overhang, or slicer printability check is performed (`0.080` m gyroid cell on a `~0.40` m model). Binary `.3mf` preserves full cleanliness (`NotCleanReason == ""`), whereas `float32` binary `.glb` round-trips closed within `4.174E-006%` volume delta (`NotCleanReason == "self-intersections"` on dense seams).
+Here "watertight" verifies closed, oriented 2-manifold topology only (`NotCleanReason == ""`); no wall-thickness, overhang, or slicer printability check is performed (`0.080` m gyroid cell on a `~0.40` m model). Binary `.3mf` preserves full cleanliness (`NotCleanReason == ""`), whereas `float32` binary `.glb` round-trips closed within `3.525E-006%` volume delta (`NotCleanReason == "self-intersections"` on dense seams).
 
 ![Site Model: 1:200 Cellular Plinth and Subsurface TetMesh](assets/site-model-plinth-and-tets.png)
 
@@ -267,8 +267,8 @@ All values below come verbatim from `SiteModelShowcaseTests.SiteModel_AllStagesP
 | Total 2.5D cut / fill (`SlopeDiff + PadDiff`) | `105.684` / `242.557` m³ | `AfterOverlaps == 0` on composite & pad TINs |
 | Shared `ExactMesh` cut / fill vs. 2.5D (`ExactBool`) | `105.681` / `242.547` m³ | `< 1e-4` rel (`2.591E-005` cut, `3.991E-005` fill; snap offset) |
 | Site + building union solid | `1084` tris | Closed manifold (`NotCleanReason == ""`) |
-| `1:200` watertight shell + Gyroid assembly | `13226` tris (`12532` Gyroid), `0.012986` vol | Closed manifold (`NotCleanReason == ""`; no slicer/wall check) |
-| Binary 3MF / GLB round-trip fidelity | `13226` / `13226` tris | `0.000E+000%` (`""` clean) / `4.174E-006%` (`float32` seams) |
+| `1:200` watertight shell + Gyroid assembly | `29536` tris (`38940` Gyroid pre-union), `0.013114` vol | Closed manifold (`NotCleanReason == ""`; no slicer/wall check) |
+| Binary 3MF / GLB round-trip fidelity | `29536` / `29536` tris | `0.000E+000%` (`""` clean) / `3.525E-006%` (`float32` seams) |
 | Binary STL UTM vs. local quantization error | `0.1301` m vs. `0.000E+000` m | UTM direct write fails precision; local shift exact |
 | Alpha-wrap `MeshTetrahedralization` | `3840` verts, `13405` tets, `10.02` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text (alpha `20`, offset `300`) |
 

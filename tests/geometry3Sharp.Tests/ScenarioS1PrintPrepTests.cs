@@ -145,7 +145,9 @@ namespace geometry3Sharp.Tests
         // section 9: the booleans retriangulate flat faces by kernel ears, other cocircular tie-breaks, and the inset depends on that
         // triangulation by 7.5e-6 relative, while the repaired solid is the same bit for bit; master's rotated frame alone differs by 8.2e-4);
         // a frame must be within 1e-3 of them
-        const double IdentityShellVolume = 1663.5137495151637, IdentityPartVolume = 1997.4290417398354;
+        // PartVolume updated 2026-12-28 for #4513: Gyroid sheet at Divisions = 10, VF = 0.3 (wall ~0.97 cubes) now auto-routes to
+        // TwoLevelMarchingTetrahedra (realized 0.320 of LatticeDomain = 2100.66, 0.444 of Inset = 1513.60; was 1997.4290417398354 on MC).
+        const double IdentityShellVolume = 1663.5137495151637, IdentityPartVolume = 2136.6597932125987;
 
         static readonly Lazy<Chain> Identity = new Lazy<Chain>(() => Run(Similarity.Identity));
 
@@ -167,7 +169,8 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(c.ShellVolume - (c.RepairedVolume - c.InsetVolume)) <= 1e-9 * c.RepairedVolume, $"shell {c.ShellVolume} vs {c.RepairedVolume - c.InsetVolume}");
             Assert.True(c.PartVolume < c.ShellVolume + c.LatticeVolume, $"part {c.PartVolume} vs {c.ShellVolume + c.LatticeVolume}");
             Assert.True(c.PartVolume > c.ShellVolume + 0.5 * c.LatticeVolume, $"part {c.PartVolume} vs shell {c.ShellVolume}, lattice {c.LatticeVolume}");
-            Assert.True(c.LatticeVolume > 0.1 * c.InsetVolume && c.LatticeVolume < 0.4 * c.InsetVolume, $"lattice {c.LatticeVolume} of {c.InsetVolume}");
+            // LatticeDomain is larger than InsetVolume (0.6 * Wall vs 1.0 * Wall), so a realized 0.32 of LatticeDomain is ~0.44 of InsetVolume.
+            Assert.True(c.LatticeVolume > 0.1 * c.InsetVolume && c.LatticeVolume < 0.5 * c.InsetVolume, $"lattice {c.LatticeVolume} of {c.InsetVolume}");
             // the same solids in every frame: up to the offset's world-aligned grid (measured 8e-5 of the shell) and the rounding.
             // Against the identity chain's volumes, recorded, so that a frame's test runs one chain (the identity case checks
             // them too); 2^k against the identity chain itself, bit for bit: Pow2Frames_BitForBit

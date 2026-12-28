@@ -183,27 +183,28 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedSolid(m.PrintableGyroidCore);
             AssertCleanClosedSolid(m.PrintableAssemblySolid);
             Assert.Equal(1084, m.SiteWithBuildingsSolid.TriangleCount);
-            Assert.Equal(13226, m.PrintableTriangles);
-            Assert.Equal(12532, m.PrintableGyroidCore.TriangleCount);
+            // Updated for #4513: Divisions = 8, VF = 0.42 (wall ~1.09 cubes) now auto-routes to TwoLevelMarchingTetrahedra.
+            Assert.Equal(29536, m.PrintableTriangles);
+            Assert.Equal(38940, m.PrintableGyroidCore.TriangleCount);
 
             double gyroidVol = Invariance.Volume(m.PrintableGyroidCore);
             double siteScaledVol = Invariance.Volume(m.SiteWithBuildingsSolid) * Math.Pow(0.005, 3);
             double frameVol = Invariance.Volume(m.PrintablePlinthFrame);
-            Assert.InRange(gyroidVol, 0.0017555, 0.0017565);
-            Assert.InRange(m.PrintableVolume, 0.0129855, 0.0129865);
+            Assert.InRange(gyroidVol, 0.0019715, 0.0019725);
+            Assert.InRange(m.PrintableVolume, 0.0131135, 0.0131150);
             Assert.True(m.PrintableVolume > siteScaledVol + frameVol + 0.25 * gyroidVol - 1e-4,
                 $"PrintableVolume={m.PrintableVolume} did not include Gyroid lattice contribution (gyroidVol={gyroidVol})");
-            Assert.True(m.PrintableTriangles > m.PrintableGyroidCore.TriangleCount,
-                $"PrintableTriangles={m.PrintableTriangles} should exceed Gyroid core alone ({m.PrintableGyroidCore.TriangleCount})");
+            Assert.True(m.PrintableTriangles > m.SiteWithBuildingsSolid.TriangleCount,
+                $"PrintableTriangles={m.PrintableTriangles} should exceed site + buildings alone ({m.SiteWithBuildingsSolid.TriangleCount})");
 
-            Assert.Equal(13226, m.Reloaded3mfTriangles);
-            Assert.Equal(13226, m.ReloadedGlbTriangles);
+            Assert.Equal(29536, m.Reloaded3mfTriangles);
+            Assert.Equal(29536, m.ReloadedGlbTriangles);
             AssertCleanClosedSolid(m.Reloaded3mfMesh);
             Assert.True(Invariance.AllFinite(m.ReloadedGlbMesh));
             Assert.True(m.ReloadedGlbMesh.IsClosed());
             Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(m.ReloadedGlbMesh));
             Assert.True(m.Reloaded3mfVolDiffPct <= 1e-9, $"3mfVolDiff={m.Reloaded3mfVolDiffPct}");
-            Assert.InRange(m.ReloadedGlbVolDiffPct, 4.15e-6, 4.20e-6);
+            Assert.InRange(m.ReloadedGlbVolDiffPct, 3.50e-6, 3.55e-6);
             Assert.InRange(m.DirectUtmFloat32LossMeters, 0.13005, 0.13015);
             Assert.True(m.LocalFrameFloat32LossMeters <= 1e-9, $"LocalLoss={m.LocalFrameFloat32LossMeters}");
 
@@ -436,7 +437,10 @@ namespace geometry3Sharp.Tests
                 Assert.True(Invariance.VertexDistance(fixture.PlinthFrame, backFrame) <= s.DistanceResolution(0.4));
                 Assert.True(Math.Abs(Invariance.Volume(backFrame) - refFrameVol) <= 1e-5 * refFrameVol);
 
-                Assert.True(Invariance.VertexDistance(fixture.TpmsSmallRef, backTpms) <= s.DistanceResolution(0.25) + 1e-6 * 0.080);
+                // With auto TwoLevelSheet (Divisions = 8, VF = 0.42), Box z = +-0.025 sits at +-2.5 h on the 0.5 h-shifted grid plane:
+                // scale 1 rounds z = 0.025 to -6.94e-18 inside (72 more sign-changing edges in Guard(f[2]) than exact z = 25 at scale 1e3),
+                // shifting snap/h by 1.28e-5 and z-face vertices by up to 1.12e-4 h (tris/verts identical).
+                Assert.True(Invariance.VertexDistance(fixture.TpmsSmallRef, backTpms) <= s.DistanceResolution(0.25) + 2e-4 * (0.080 / 8));
                 Assert.True(Math.Abs(Invariance.Volume(backTpms) - fixture.TpmsSmallVolume) <= 1e-5 * fixture.TpmsSmallVolume);
             }
         }

@@ -426,9 +426,9 @@ measured the alternative that is built here: the two sides of the wall as the tw
   `(fraction / AreaRatio(Type)) * (minPeriod / CellSize) * Divisions < 2.0` otherwise (with `minPeriod = Math.Min(CellSize, MinLocalCellSize)`
   for a `PhaseMap` or `Grade`). For the default Gyroid sheet (`AreaRatio = 3.094512`, `VolumeFraction = 0.3`, `Divisions = 16`), the wall is
   1.55 cubes thick, so default calls now use `TwoLevelMarchingTetrahedra` instead of marching cubes.
-- **Additive output fields:** `ComponentCount` (edge-connected triangle components via `MeshConnectedComponents.FindConnectedT`),
-  `LoosePartCount` (`max(0, ComponentCount - 1)`), and `TwoLevelSheetUsed` (`true` when the two-level path ran, explicitly or automatically).
-  All three reset to `0` / `false` at the start of `Compute()` and stay `0` unless `Status == TpmsStatus.Ok`.
+- **Additive output fields:** `ComponentCount` (edge-connected closed triangle shells via `MeshConnectedComponents.FindConnectedT`, including interior cavities),
+  `LoosePartCount` (separate solid bodies beyond the main one: edge-connected shells with positive signed volume minus one, ignoring interior cavities while counting separate bodies of a disconnected `DomainMesh`), and `TwoLevelSheetUsed` (`true` when the two-level path ran, explicitly or automatically).
+  All three reset to `0` / `false` at the start of `Compute()` and stay `0` unless `Status == TpmsStatus.Ok`. Because `TwoLevelSheet` has no refusal ratio, callers should check both `RealizedVolumeFraction` and `LoosePartCount` before printing.
 - **Internal test hook:** `internal bool DisableAutoTwoLevel;` keeps the raw marching-cubes path reachable for tests that verify the
   `NotResolved` refusal guard or compare marching cubes against `TwoLevelMarchingTetrahedra`.
 - **Default-change approval:** the 100-model comparison (86 valid closed domains, `CellSize = diag / 6`, `Divisions = 16`, `VolumeFraction = 0.3`)

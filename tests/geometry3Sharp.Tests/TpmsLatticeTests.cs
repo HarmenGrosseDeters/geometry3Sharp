@@ -621,7 +621,7 @@ namespace geometry3Sharp.Tests
                 if (s.IsExact)
                     Assert.Equal("", Invariance.Difference(reference.Mesh, back));
                 else {
-                    double tol = lattice.TwoLevelSheetUsed ? 0.01 * (L / 12) : 1e-6 * L;
+                    double tol = lattice.TwoLevelSheetUsed ? 0.001 * (L / 12) : 1e-6 * L;
                     foreach (int vid in back.VertexIndices())
                         Assert.True((back.GetVertex(vid) - reference.Mesh.GetVertex(vid)).Length < tol, s.Name);
                 }

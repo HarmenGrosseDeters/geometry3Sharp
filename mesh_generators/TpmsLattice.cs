@@ -128,9 +128,9 @@ namespace g3
         public double RealizedVolumeFraction;
         /// <summary> 2 V / A of the result (the wall thickness of a sheet; a report, not a promise). </summary>
         public double MeanWallThickness;
-        /// <summary> Number of edge-connected triangle components in <see cref="Mesh"/> (0 unless Status == Ok). </summary>
+        /// <summary> Number of edge-connected closed triangle shells in <see cref="Mesh"/>, including interior cavity shells (0 unless Status == Ok). </summary>
         public int ComponentCount;
-        /// <summary> Number of disconnected components beyond the main one, max(0, <see cref="ComponentCount"/> - 1) (0 unless Status == Ok). </summary>
+        /// <summary> Number of separate solid bodies beyond the main one (edge-connected shells with positive signed volume minus one; interior cavities are not counted, while separate bodies of a disconnected <see cref="DomainMesh"/> are counted; 0 unless Status == Ok). </summary>
         public int LoosePartCount;
         /// <summary> True when <see cref="TwoLevelMarchingTetrahedra"/> was used, either explicitly via <see cref="TwoLevelSheet"/> or automatically for a wall thinner than 2 grid cubes. </summary>
         public bool TwoLevelSheetUsed;
@@ -583,8 +583,16 @@ namespace g3
             }
             var comps = new MeshConnectedComponents(result);
             comps.FindConnectedT();
+            int solidCount = 0;
+            for (int ci = 0; ci < comps.Count; ++ci) {
+                int[] tris = comps.Components[ci].Indices;
+                if (tris.Length == 0) continue;
+                Vector3d o = result.GetVertex(result.GetTriangle(tris[0]).a);
+                if (MeshMeasurements.VolumeArea(result, tris, vid => result.GetVertex(vid) - o).x > 0)
+                    ++solidCount;
+            }
             ComponentCount = comps.Count;
-            LoosePartCount = ComponentCount > 1 ? ComponentCount - 1 : 0;
+            LoosePartCount = solidCount > 1 ? solidCount - 1 : 0;
             Mesh = result;
             Status = TpmsStatus.Ok;
         }
