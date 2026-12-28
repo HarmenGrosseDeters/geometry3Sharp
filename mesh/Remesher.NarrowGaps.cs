@@ -16,7 +16,7 @@ namespace g3
         // cosine of 45 degrees: the smallest bend of a crease whose vertices only move along it (KeepNarrowGaps)
         const double CosCrease = 0.70710678118654752;
 
-        // the three rules added when KeepNarrowGaps became the default (2026-12-23): at a flip, on a knife edge and on a crease. The remeshed copy of QuadRemesher
+        // the rules added when KeepNarrowGaps became the default (2026-12-23), at a flip, on a knife edge and on a crease, and since: the better end of a collapse and the check of its neighbours. The remeshed copy of QuadRemesher
         // (RemeshedCopyKeepsWalls) was measured without them and is made without them
         internal bool GapRulesAtBends = true;
 

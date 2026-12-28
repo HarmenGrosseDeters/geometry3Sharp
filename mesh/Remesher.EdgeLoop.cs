@@ -141,8 +141,9 @@ namespace g3 {
                     bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
                     if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
-                    bool keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
+                    bool keepA = false;
                     if (GapRulesAtBends) {
+                        keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
                         // a corner stays before a crease, a crease before the faces beside it, and a vertex on a knife edge before the one beside it. (The turn of
                         // the triangles does not see it all: a tall triangle turns little when its short side moves off the crease)
                         int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
