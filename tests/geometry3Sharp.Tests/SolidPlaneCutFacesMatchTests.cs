@@ -113,6 +113,74 @@ namespace geometry3Sharp.Tests
             Assert.False(exact.CutFacesMatch);
         }
 
+        // two balls and a bar that cross: only the exact way gives halves. They were cut with a box each, and in most frames
+        // some planes gave cut faces without a triangle in common (#4407)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ExactWay_NearlyTheSameCutFace(string frame)
+        {
+            Similarity f = Similarity.ByName(frame);
+            DMesh3 solid = SolidPlaneCutSeamTests.Box(3.4, 0.6, 0.8, new Vector3d(0.3, 0.2, 0.1), 40);
+            foreach ((double radius, Vector3d center) in new[] { (1, Vector3d.Zero), (0.8, new Vector3d(0.7, 0.3, -0.2)) }) {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+                MeshTransforms.Translate(ball, center);
+                MeshEditor.Append(solid, ball);
+            }
+            DMesh3 moved = Invariance.Transformed(solid, f);
+            var random = new Random(4407);
+            for (int i = 0; i < 10; ++i) {
+                Vector3d normal = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5), on = new Vector3d(0.21, 0.12, 0.07);
+                var cut = new SolidPlaneCut(moved, f.Apply(on), f.ApplyDirection(normal)) { TagCutFaces = true };
+                Assert.True(cut.Compute(), cut.Error);
+                Assert.True(cut.IsExact);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Kept));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
+                double face = cut.Removed.TriangleIndices().Where(t => cut.Removed.GetTriangleGroup(t) == cut.CutGroupID).Sum(cut.Removed.GetTriArea);
+                Assert.True(face > 0.1 * SolidPlaneCutSeamTests.Area(cut.Removed), "no cut face");
+                Assert.InRange(SolidPlaneCutSeamTests.SharedArea(cut.Kept, cut.Removed) / face, 0.99, 1 + 1e-9);
+                if (!f.IsExact)
+                    continue;
+                // (the same bits at a scale of 2^k)
+                var plain = new SolidPlaneCut(solid, on, normal) { TagCutFaces = true };
+                Assert.True(plain.Compute(), plain.Error);
+                Assert.True(Invariance.Transformed(plain.Removed, f).IsSameMesh(cut.Removed, true, true));
+            }
+        }
+
+        // Without Removed the exact way computes the half on the other side as a check where nothing is kept. The thin rest on the kept side, which the rounding
+        // can spoil, says nothing about the input: this cut would be refused with it.
+        [Fact]
+        public void ExactWay_NothingKept_AndRemovedNotAsked()
+        {
+            var at = new Vector3d(350000, 5650000, 100);
+            DMesh3 solid = new Sphere3Generator_NormalizedCube { Radius = 40, EdgeVertices = 4, NoSharedVertices = false }.Generate().MakeDMesh();
+            var box = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-8, -8, -60), new Vector3d(12, 12, 60))), NoSharedVertices = false };
+            MeshEditor.Append(solid, box.Generate().MakeDMesh());
+            MeshTransforms.Translate(solid, at);
+            var normal = new Vector3d(-0.5410596926528644, -0.83798017594963, -0.07101854477398918);
+            Vector3d lowest = solid.Vertices().OrderBy(v => (v - at).Dot(normal)).First();
+            foreach (bool removed in new[] { false, true }) {
+                var cut = new SolidPlaneCut(solid, lowest + 1e-12 * solid.CachedBounds.DiagonalLength * normal, normal) { SkipFastPath = true, ComputeRemoved = removed };
+                Assert.True(cut.Compute(), cut.Error);
+                Assert.True(cut.IsExact);
+                Assert.Equal(0, cut.Kept.TriangleCount);
+            }
+        }
+
+        // the box of the half-space reaches 4 diagonals below its top: for a plane further away the top stays near the solid
+        [Fact]
+        public void ExactWay_APlaneFarOutside_CutsNothingOff()
+        {
+            DMesh3 solid = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4))), NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshEditor.Append(solid, new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(1, 1, 2), new Vector3d(3, 3, 6))), NoSharedVertices = false }.Generate().MakeDMesh());
+            double d = solid.CachedBounds.DiagonalLength;
+            var cut = new SolidPlaneCut(solid, new Vector3d(2, 2, 3 + 3.9 * d), Vector3d.AxisZ);
+            Assert.True(cut.Compute(), cut.Error);
+            Assert.True(cut.IsExact);
+            Assert.Equal(0, cut.Removed.TriangleCount);
+            Assert.Equal(64 + 2 * 2 * 2, MeshMeasurements.VolumeArea(cut.Kept, cut.Kept.TriangleIndices(), cut.Kept.GetVertex).x, 9);
+        }
+
         [Fact]
         public void CutFacesHaveTheirGroupOnBothSides()
         {

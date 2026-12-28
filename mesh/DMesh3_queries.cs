@@ -33,8 +33,9 @@ namespace g3
         /// Enumerate ids of boundary edges
         /// </summary>
         public IEnumerable<int> BoundaryEdgeIndices() {
-            foreach ( int eid in edges_refcount ) {
-                if (edges[4 * eid + 3] == InvalidID)
+            int n = edges_refcount.max_index;
+            for (int eid = 0; eid < n; ++eid) {
+                if (edges_refcount.isValidUnsafe(eid) && edges[4 * eid + 3] == InvalidID)
                     yield return eid;
             }
         }

@@ -140,7 +140,7 @@ namespace gs
             if (ok && markLostSurface && UsedAlphaWrap && CancelF() == false)
                 mark_enclosed_space(given);
             lossesOfAll = ResultLosses;
-            if (ok && markLostSurface && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
+            if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
@@ -155,6 +155,11 @@ namespace gs
             // (with RefuseOpenSurfaces its reasons come first)
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
                 ok = false;
+            // (last: a mark for the reader, no step asks for it)
+            if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
+                WallsAcrossBodies = 0;
+            if (WallsAcrossBodies > 0 || WallsUnderAHole > 0)
+                ResultLosses |= Losses.UnclearHollowSpace;
             resultTree = null;
             check_read_copy();
             return ok;

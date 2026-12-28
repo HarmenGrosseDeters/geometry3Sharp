@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
         {
             string h = Hash(m);
             if (h != expected)
-                throw new Xunit.Sdk.XunitException("the test input " + fixture + " is not its pinned mesh (hash " + h + ", pinned " + expected + "): it was built with a platform-dependent step; build it with PortableMath");
+                throw new InvalidOperationException("the test input " + fixture + " is not its pinned mesh (hash " + h + ", pinned " + expected + "): it was built with a platform-dependent step; build it with PortableMath");
             return m;
         }
     }
