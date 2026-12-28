@@ -43,11 +43,12 @@ MESHFIX = {"meshfix": True, "meshfix_all": False}     # mode: remove_smallest_co
 MODES = [*PAIR] + ra.MODES + list(MESHFIX)
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
+MAX_LOST_FINE = 0.001       # the same for surface farther than 0.2 % of the diagonal (rule of 28 December on #4098, comment 8166753259); above 0 somebody looks: a missing piece of 1 % of the diagonal is wrong
 MAX_ADDED = 0.001           # share of the result's surface that may be new and close no opening
 CANARY = "canary-boxes"     # two overlapping unit boxes, union volume 1.5
 SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of the seen surface is seen from both sides
 
-LOOK = ("look_lid", "look_sheets", "look_hollow")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
+LOOK = ("look_lid", "look_sheets", "look_hollow", "look_fine")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
 NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
@@ -112,19 +113,22 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
     return rows
 
 
-def classify_robust(drv, j):
+def classify_robust(drv, j, fine=True):
     """MeshRobustRepair promises a closed result without crossings, whatever the input was: stricter than the verdict on MeshAutoRepair for crossings. For the shape only
-    surface seen from outside has to stay, because walls inside a union of bodies go on purpose."""
+    surface seen from outside has to stay, because walls inside a union of bodies go on purpose. fine=False: as before 28 December, only surface farther than 1 % of the
+    diagonal counts as lost."""
     v, detail = ra.classify_autorepair_verdict(drv, dict(j, in_exact_si_pairs=0, in_si_capped=False))
     if v not in ("right", "wrong_shape"):
         return v, detail
-    for k in ("vis_samples", "vis_lost_one", "vis_lost_two", "vis_two_sided", "add_far", "add_free", "hollow_filled"):
+    for k in ("vis_samples", "vis_lost_one", "vis_lost_one_fine", "vis_lost_two", "vis_two_sided", "add_far", "add_free", "hollow_filled"):
         if not ra._is_finite_number(j.get(k)):
             return "not_judged", f"missing_judge_key:{k}"
     if j["vis_samples"] == 0:
         return "not_judged", "no_visible_surface"
     if j["vis_lost_one"] > MAX_LOST:
         return "lost_surface", f"vis_lost_one={j['vis_lost_one']:.4f}"
+    if fine and j["vis_lost_one_fine"] > MAX_LOST_FINE:
+        return "lost_fine", f"vis_lost_one_fine={j['vis_lost_one_fine']:.4f}"
     if j["hd_out_to_in_outside_holes_rel"] > ra.HD_SYM_REL_MAX or j["hd_out_to_in_excess_rel"] > 0:
         # (a rim made of many pieces is no hole to the distance measure. The winding number says whether a lid is possible, not that nothing else was added)
         lid = j["in_boundary_edges"] > 0 and j["add_far"] > 0 and j["add_free"] <= MAX_ADDED
@@ -141,6 +145,8 @@ def classify_robust(drv, j):
         return "look_hollow", f"hollow_filled={j['hollow_filled']:.4f}"
     if j["vis_lost_two"] > MAX_LOST:
         return "lost_open_surface", f"vis_lost_two={j['vis_lost_two']:.4f}"
+    if fine and j["vis_lost_one_fine"] > 0:
+        return "look_fine", f"vis_lost_one_fine={j['vis_lost_one_fine']:.5f}"
     return "right", "ok"
 
 
@@ -222,6 +228,8 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         row["times_ms"] = [round(x) for x in times]
     if paired:
         row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
+    if mode in (*PAIR, *MESHFIX) and isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed:
+        row["coarse"] = classify_robust(drv, dict(j, out_si_capped=False), False)[0]        # (shown beside the verdict, for the comparison with earlier runs)
     if isinstance(drv, dict):
         row["library"] = str(drv.get("library"))[-40:]
         row.update({k: drv.get(k) for k in ("path", "marks", "reason", "phases", *SHARES) if drv.get(k) is not None})
@@ -425,6 +433,9 @@ def summary(paths, planned=0, shards=0, without=()):
                 print("- made by: " + ", ".join(f"{k} {v} ({sum(r['verdict'] == 'right' for r in mr if r.get('path') == k)} right)" for k, v in Counter(r.get("path", "no answer") for r in mr).most_common()))
             else:
                 print(f"- reported as a success but wrong: {share(len(wrong), len(mr + unread))}")
+            coarse = [r for r in mr if "coarse" in r]
+            if coarse:
+                print(f"- with the measure of earlier runs (only surface farther than 1 % of the diagonal counts as lost) right: {share(sum(r['coarse'] == 'right' for r in coarse), len(mr + unread))}")
             look = [r for r in mr if r["verdict"] in LOOK]
             if look:
                 print(f"- to be looked at, not counted as right: {len(look)} of {len(mr + unread)}; if all of them are right, all files: {share(len(ok) + len(look), len(mr + unread))}. "

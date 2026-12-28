@@ -70,6 +70,24 @@ class Judge(unittest.TestCase):
         dust = merge(*self.big, *box(11, 5, 5, 11.02, 5.02, 5.02))
         self.assertEqual(rr.classify_robust(OK, judged(*dust, *self.big))[0], "right")
 
+    def test_a_thin_piece_beside_something_that_stays(self):
+        # the big box (diagonal 17.3, so 0.2 % are 0.035) with a rib all along its top, in one piece; the result has no rib
+        def ribbed(wide, high):
+            section = [(0, 0), (10, 0), (10, 10), (4 + wide, 10), (4, 10), (0, 10), (4 + wide, 10 + high), (4, 10 + high)]
+            around, cap = [0, 1, 2, 3, 6, 7, 4, 5], [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5), (3, 6, 7), (3, 7, 4)]
+            v = [(x, *p) for x in (0, 10) for p in section]
+            t = [(a, c, b) for a, b, c in cap] + [(a + 8, b + 8, c + 8) for a, b, c in cap]
+            for a, b in zip(around, around[1:] + around[:1]):
+                t += [(a, b, b + 8), (a, b + 8, a + 8)]
+            return v, t
+        for wide, high, verdict in ((0.08, 0.1, "lost_fine"), (0.02, 0.045, "look_fine"), (0.08, 0.03, "right")):
+            j = judged(*ribbed(wide, high), *self.big)
+            self.assertEqual((j["vis_lost_one"], rr.classify_robust(OK, j)[0]), (0, verdict))
+            self.assertEqual(rr.classify_robust(OK, j, fine=False)[0], "right")
+            if verdict == "lost_fine":
+                self.assertAlmostEqual(j["vis_lost_one_fine"], 10 * (0.08 + 2 * 0.065) / 602, delta=0.0009)     # (70 samples, 3 times their deviation)
+                self.assertEqual(j["vis_lost_one_fine"], judged(*ribbed(wide, high), *self.big)["vis_lost_one_fine"])
+
     def test_open_sheet_is_told_apart(self):
         sheet = [(12, 0, 0), (12, 10, 0), (12, 10, 10), (12, 0, 10)]
         given = merge(*self.big, sheet, [(0, 1, 2), (0, 2, 3)])
@@ -150,7 +168,7 @@ class Judge(unittest.TestCase):
 
     def test_missing_measure_is_never_right(self):
         j = judged(*self.big, *self.big)
-        for k in ("vis_lost_one", "vis_lost_two", "vis_samples", "vis_two_sided"):
+        for k in ("vis_lost_one", "vis_lost_one_fine", "vis_lost_two", "vis_samples", "vis_two_sided"):
             self.assertEqual(rr.classify_robust(OK, {**j, k: None})[0], "not_judged")
         self.assertEqual(rr.classify_robust(OK, {**j, "vis_samples": 0})[0], "not_judged")
 
