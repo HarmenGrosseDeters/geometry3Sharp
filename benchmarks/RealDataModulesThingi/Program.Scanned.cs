@@ -37,6 +37,7 @@ static partial class Program
         var sw = Stopwatch.StartNew();
         op.Compute();
         if (tag == null) return 0;
+        row["segments"] = op.OpenBoundarySegments == null ? "" : string.Join(",", op.OpenBoundarySegments);
         double ms = sw.Elapsed.TotalMilliseconds, cl = op.PhaseMilliseconds.TryGetValue("classification", out long c) ? c : 0;
         if (verify) { row["mismatches"] = op.TracedMismatches; if (op.TracedMismatches != 0) Defect("traced_mismatch", op.TracedMismatches); }
         else {
@@ -50,9 +51,11 @@ static partial class Program
     {
         int open = mesh.BoundaryEdgeIndices().Count();
         row["boundary_edges_in"] = open;
-        // (a random quarter of the files, and every file with enough open edges for the boundary trees)
-        row["random_quarter"] = seed % 4 == 0;
-        if (seed % 4 != 0 && open < 1000) { skipped = true; return; }
+        // (a random share of the files, and every file for which a boolean builds the boundary trees: 1,000 to 20,000 open edges after joining equal points)
+        int welded = ExactMeshBoolean.BoundarySegments(mesh).Length / 2;
+        bool trees = welded >= 1000 && welded < 20000;
+        row["boundary_welded"] = welded; row["random_share"] = seed % 16 == 0;
+        if (seed % 16 != 0 && trees == false) { skipped = true; return; }
         DMesh3 rot = new DMesh3(mesh);
         MeshTransforms.Rotate(rot, mesh.CachedBounds.Center, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37));
         MeshTransforms.Translate(rot, new Vector3d(0.1, 0.05, 0.02) * diag);
