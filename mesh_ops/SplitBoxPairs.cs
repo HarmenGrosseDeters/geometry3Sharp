@@ -36,6 +36,8 @@ namespace g3
         const double HeightsPerPiece = 16;
 
         [ThreadStatic] internal static bool DisableOnThisThread;
+        // for a test whose count runs on a thread of its own and needs the slow join (it runs while no other test does)
+        internal static volatile bool DisabledForTests;
         [ThreadStatic] internal static long Activations;
 
         public readonly TriangleBoxTree Tree;
@@ -45,10 +47,11 @@ namespace g3
         readonly int[] start;       // the boxes of triangle i: start[i] up to start[i + 1]
 
         /// <summary> null where the triangles are not long enough to gain: fewer than 4 boxes per triangle on average </summary>
-        internal static SplitBoxPairs TryBuild(List<AxisAlignedBox3d> triangleBoxes, OutlierBoxPartition.GetTriangleDelegate getTri)
+        internal static SplitBoxPairs TryBuild(List<AxisAlignedBox3d> triangleBoxes, OutlierBoxPartition.GetTriangleDelegate getTri,
+            System.Threading.CancellationToken cancel)
         {
             int n = triangleBoxes.Count;
-            if (DisableOnThisThread || n < CloseLayerPairs.MinTriangles || n > MaxBoxes / 4)
+            if (DisableOnThisThread || DisabledForTests || n < CloseLayerPairs.MinTriangles || n > MaxBoxes / 4)
                 return null;
             int m = Math.Min(Sample, n);
             long overlaps = 0;
@@ -72,11 +75,15 @@ namespace g3
             double keep = total > MaxBoxes ? (double)(MaxBoxes - n) / total : 1;
             for (int i = 0; i < n; ++i)
                 start[i + 1] = start[i] + (keep < 1 ? Math.Max(1, (int)(count[i] * keep)) : count[i]);
+            // (null if cancelled: the caller asks the token before it goes on)
+            var split = new SplitBoxPairs(n, start, getTri, cancel);
+            if (cancel.IsCancellationRequested)
+                return null;
             Activations++;
-            return new SplitBoxPairs(n, start, getTri);
+            return split;
         }
 
-        SplitBoxPairs(int n, int[] start, OutlierBoxPartition.GetTriangleDelegate getTri)
+        SplitBoxPairs(int n, int[] start, OutlierBoxPartition.GetTriangleDelegate getTri, System.Threading.CancellationToken cancel)
         {
             this.start = start;
             this.getTri = getTri;
@@ -84,6 +91,8 @@ namespace g3
             var all = new List<AxisAlignedBox3d>(start[n]);
             var p = new Vector3d[3];
             for (int i = 0; i < n; ++i) {
+                if ((i & 1023) == 0 && cancel.IsCancellationRequested)
+                    return;
                 getTri(i, out p[0], out p[1], out p[2]);
                 int k = start[i + 1] - start[i];
                 for (int s = 0; s < k; ++s) {

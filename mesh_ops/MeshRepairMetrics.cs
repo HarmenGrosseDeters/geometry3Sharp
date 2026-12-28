@@ -298,7 +298,9 @@ namespace gs
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 // (#4050) many long thin triangles in all directions, which no turned frame helps: several boxes for each
                 List<AxisAlignedBox3d> turned = part == null ? ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) : null;
-                SplitBoxPairs split = part == null && turned == null ? SplitBoxPairs.TryBuild(boxes, getTri) : null;
+                SplitBoxPairs split = part == null && turned == null ? SplitBoxPairs.TryBuild(boxes, getTri, cancel) : null;
+                if (cancel.IsCancellationRequested)
+                    return pairs;
                 if (split != null) {
                     List<Index2i> tasks = split.Tree.SelfPairTasks(4096);
                     found = new List<Index2i>[tasks.Count];

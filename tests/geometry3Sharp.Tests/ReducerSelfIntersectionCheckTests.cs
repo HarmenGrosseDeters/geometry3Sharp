@@ -293,7 +293,13 @@ namespace geometry3Sharp.Tests
                         return cancel = clock.ElapsedMilliseconds > 300;
                     });
                     var whole = System.Diagnostics.Stopwatch.StartNew();
-                    r.ReduceToTriangleCount(input.TriangleCount);
+                    // (several boxes for each bar would end the count by itself: the whole boxes, so that only the cancel can)
+                    SplitBoxPairs.DisabledForTests = true;
+                    try {
+                        r.ReduceToTriangleCount(input.TriangleCount);
+                    } finally {
+                        SplitBoxPairs.DisabledForTests = false;
+                    }
                     Assert.True(cancel);
                     Assert.Equal(ReducerCheckStatus.NotChecked, r.CheckStatus);
                     Assert.True(whole.Elapsed.TotalSeconds < 2, "the count went on for " + whole.Elapsed.TotalSeconds + " s");
