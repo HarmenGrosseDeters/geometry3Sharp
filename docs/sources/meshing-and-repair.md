@@ -720,6 +720,20 @@ Own clean-room implementations using existing library building blocks (`ExactPre
 | Bottom-left-fill 2D irregular bin-packing with discrete rotations and vertex-alignment candidates (discrete no-fit-polygon subset) | E. K. Burke, G. Kendall, G. Whitwell, *A New Placement Heuristic for the Orthogonal Stock-Cutting Problem*, Operations Research 52(4), 2004; J. A. Bennell, J. F. Oliveira, *The geometry of nesting problems: A tutorial*, EJOR 184(2), 2008 (concepts only; own implementation on `Clipper2Polygons`) |
 | Additive-manufacturing overhang angle criterion (`dot(n, -buildDir) > cos(90° - maxOverhang)`) and unsupported local-minimum plateau detection | Standard AM geometry definitions; own implementation using `CoreMath.Cos` and flat-plateau BFS |
 
+---
+
+## Subdivision surfaces (`CatmullClarkSubdivision`, `LoopSubdivision`)
+
+Implemented strictly from published academic papers; no third-party or GPL code was read or ported.
+
+| Part | Source |
+|---|---|
+| Catmull-Clark face, edge, and vertex subdivision stencils on arbitrary polygon meshes | E. Catmull, J. Clark, *Recursively generated B-spline surfaces on arbitrary topological meshes*, Computer-Aided Design 10(6):350–355, 1978 |
+| Loop triangle subdivision stencils and smooth vertex weight $\beta(n)$ | C. Loop, *Smooth Subdivision Surfaces Based on Triangles*, M.S. thesis, University of Utah, 1987 |
+| Exact Catmull-Clark limit-surface positions and subdominant Fourier tangent masks | M. Halstead, M. Kass, T. DeRose, *Efficient, fair interpolation using Catmull-Clark surfaces*, SIGGRAPH 1993, pp. 35–44 |
+| Semi-sharp creases (per-level sharpness decay, linear blending between smooth and sharp rules, dart and corner classification) | T. DeRose, M. Kass, T. Truong, *Subdivision surfaces in character animation*, SIGGRAPH 1998, pp. 85–94 |
+| Boundary and crease limit-tangent masks for smooth normals at extraordinary boundary vertices | H. Biermann, A. Levin, D. Zorin, *Piecewise smooth subdivision surfaces with normal control*, SIGGRAPH 2000, pp. 113–120 |
+
 ## 3D parametric splines and twist-free rail sweeps (`NURBSCurve3`, `CatmullRomCurve3`, `RailSweepGenerator`)
 
 Clean-room implementations from published textbooks and papers only; **no external or GPL code read or ported**.

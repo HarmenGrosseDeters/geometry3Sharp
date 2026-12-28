@@ -231,6 +231,7 @@ namespace g3
             errStatus = SweepStatus.Success;
             errMsg = null;
 
+#pragma warning disable G3EXP005
             double tx = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 0, toolBox.Min.x, toolBox.Max.x);
             double ty = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 1, toolBox.Min.y, toolBox.Max.y);
             double tz = MeshMiteredOffset.ExactOriginAxis(vertsOrig, 2, toolBox.Min.z, toolBox.Max.z);
@@ -238,6 +239,7 @@ namespace g3
             double px = MeshMiteredOffset.ExactOriginAxis(dedupWaypoints, 0, pathBox.Min.x, pathBox.Max.x);
             double py = MeshMiteredOffset.ExactOriginAxis(dedupWaypoints, 1, pathBox.Min.y, pathBox.Max.y);
             double pz = MeshMiteredOffset.ExactOriginAxis(dedupWaypoints, 2, pathBox.Min.z, pathBox.Max.z);
+#pragma warning restore G3EXP005
 
             double otx, oty, otz, opx, opy, opz;
             double owx = resolve_exact_origin_sum(tx, px, out otx, out opx);
@@ -551,7 +553,9 @@ namespace g3
             if (originWorld == Vector3d.Zero) {
                 if (SafeRounding) {
                     string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+#pragma warning disable G3EXP005
                     bool pureContacts = MeshMiteredOffset.is_pure_contacts_only(res, reason);
+#pragma warning restore G3EXP005
                     if (reason != "" && !pureContacts)
                         return fail(SweepStatus.Failed, "output failed cleanliness verification: " + reason);
                     Contacts = count_contacts(res);
@@ -577,7 +581,9 @@ namespace g3
 
                     bool hasNewFalseContact = has_new_false_contact(res, prePointIds);
                     string reason = MeshRobustRepair.NotCleanReason(checkMesh, checkSelfIntersections: true);
+#pragma warning disable G3EXP005
                     bool pureContacts = !hasNewFalseContact && MeshMiteredOffset.is_pure_contacts_only(checkMesh, reason);
+#pragma warning restore G3EXP005
                     bool worldRepairOk = true;
                     bool didWorldRepair = false;
 
@@ -601,7 +607,9 @@ namespace g3
                         if (is_cancelled())
                             return fail(SweepStatus.Cancelled, "cancelled during world-coordinate rounding repair");
                         reason = checkMesh.TriangleCount > 0 ? MeshRobustRepair.NotCleanReason(checkMesh, checkSelfIntersections: true) : "";
+#pragma warning disable G3EXP005
                         pureContacts = MeshMiteredOffset.is_pure_contacts_only(checkMesh, reason);
+#pragma warning restore G3EXP005
                     }
 
                     if (didWorldRepair && checkShift != 0) {

@@ -6,7 +6,7 @@ note, not a contract: it is updated in the PR that does its work, and removed wh
 
 | Plan | Topic | Former draft PR |
 |---|---|---|
-| [week-2026-12-28.md](week-2026-12-28.md) | week plan 2026-12-28 to 2027-01-03 | — |
+| [week-2026-12-28.md](week-2026-12-28.md) | week plan 2026-12-28 to 2027-01-03: the work left before the beta | — |
 | [week-2026-12-21.md](week-2026-12-21.md) | week plan 2026-12-21 to 2026-12-27 (draft): focus on the exact core and boolean speed, then real-data defects; since 2026-12-22 core first (section 13); review and budget caps; external-goal options | — |
 | [week-2026-12-21-root-cause.md](week-2026-12-21-root-cause.md) | the same week by root cause: classes of issues with a shared proof and fix | — |
 | [release-github.md](release-github.md) | what is missing for a GitHub release; proposal for supported, usable and experimental modules | — |

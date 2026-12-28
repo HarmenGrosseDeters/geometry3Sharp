@@ -2648,6 +2648,64 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SubdivisionExample_CatmullClarkAndLoop()
+        {
+            DPolyMesh cube = SubdivisionExample.CatmullClarkCubeWithCrease(out Vector3d[] normals);
+            Assert.NotNull(cube);
+            Assert.True(cube.IsAllQuads());
+            Assert.Equal(96, cube.FaceCount);
+            Assert.Equal(cube.VertexCount, normals.Length);
+            Assert.All(normals, n => Assert.InRange(n.Length, 0.999999, 1.000001));
+            for (int v = 0; v < 4; ++v)
+                Assert.Equal(0.0, cube.GetVertex(v).z, 14);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cube.ToDMesh3(out _)));
+
+            DMesh3 oct = SubdivisionExample.LoopOctahedron();
+            Assert.NotNull(oct);
+            Assert.Equal(8 * 16, oct.TriangleCount);
+            Assert.True(oct.IsClosed());
+            Assert.True(oct.HasTriangleGroups && oct.HasVertexNormals);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(oct));
+        }
+
+        [Fact]
+        public void MeshPbrHelpersExample_TangentsLayoutAndBake()
+        {
+            var mesh = new DMesh3();
+            mesh.EnableVertexNormals(Vector3f.AxisZ);
+            mesh.EnableVertexUVs(Vector2f.Zero);
+            int v0 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.1f)));
+            int v1 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.1f)));
+            int v2 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.9f, 0.9f)));
+            int v3 = mesh.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0.1f, 0.9f)));
+            mesh.AppendTriangle(v0, v1, v2);
+            mesh.AppendTriangle(v0, v2, v3);
+
+            MeshRenderLayout layout = MeshPbrHelpersExample.BuildTangentsAndLayout(mesh, out MeshTangents tangents);
+            Assert.Equal(MeshTangentsStatus.Success, tangents.Status);
+            Assert.Equal(layout.VertexCount * 4, layout.Tangents.Length);
+            Assert.Equal(2, layout.TriangleCount);
+            Assert.InRange(Math.Abs(layout.Tangents[0] - 1.0f), 0.0f, 1e-5f);
+            Assert.Equal(1.0f, layout.Tangents[3]);
+
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 25 }.Generate().MakeDMesh();
+            DMesh3 opt = MeshPbrHelpersExample.OptimizeLayout(sphere, out MeshLayoutOptimizerStatus lStatus, out VertexCacheStats before, out VertexCacheStats after);
+            Assert.Equal(MeshLayoutOptimizerStatus.Success, lStatus);
+            Assert.Equal(sphere.TriangleCount, opt.TriangleCount);
+            Assert.True(opt.IsClosed());
+            Assert.True(after.AcmrLru < before.AcmrLru);
+            Assert.True(after.AcmrLru < 0.75);
+
+            MeshAttributeBaker baker = MeshPbrHelpersExample.BakeMaps(mesh, mesh, resolution: 32);
+            Assert.Equal(MeshAttributeBakerStatus.Success, baker.Status);
+            Assert.True(baker.CoveredTexelCount > 100);
+            Assert.Equal(32 * 32 * 3, baker.TangentSpaceNormals.Length);
+            Assert.Equal(32 * 32, baker.AmbientOcclusion.Length);
+            Assert.Equal(32 * 32, baker.SignedHeight.Length);
+            Assert.Equal(32 * 32, baker.Curvature.Length);
+        }
+
+        [Fact]
         public void BoundedMeshIOExample_LeavesStreamOpenAndEnforcesLimits()
         {
             MeshReadDiagnostics diag = BoundedMeshIOExample.RoundTripAndGuard(

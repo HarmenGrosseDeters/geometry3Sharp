@@ -80,7 +80,7 @@ so the Herne items below can run; run-A outputs (produced by the fork) and stmlf
 Research or not scheduled (not built without a new decision):
 
 - **Shewchuk's Terminator** together with a region-based oracle excuse; a spec change that lowers the guarantee near small
-  input angles ([ROADMAP](../ROADMAP.md) "Open decisions").
+  input angles ([ROADMAP](../ROADMAP.md) "Later / research").
 - **Matched shells** for T-junction wedges in the default mode (O(log 1/θ), option B of owner decision D, 2026-11-10;
   [MESHING2D_WEDGE_COST.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/MESHING2D_WEDGE_COST.md)): today's behaviour is documented, the constrained quality
   mode is the answer for such inputs (stmlf/1461: 6.8x the reference relative to the LFS yardstick, 325 662 triangles at q30

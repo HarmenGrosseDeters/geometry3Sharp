@@ -144,6 +144,7 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 
 ## Feature-Preserving Mitered Offset (`MeshMiteredOffset`)
 
+- **Experimental:** needs `#pragma warning disable G3EXP005` (see the README).
 - **Namespace & class:** `gs.MeshMiteredOffset`
 - **Paper:** Cao et al., *"Feature-Preserving Offset Meshing"* (arXiv:2412.15564 / ACM TOG, SIGGRAPH 2026).
 - **Modes (`OffsetModes`):**
@@ -258,6 +259,7 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 - **Overhang & unsupported minima (`g3.OverhangAnalysis`):** Flags triangles with `dot(n_t, -buildDir) > cos(90° - MaxOverhangDegrees)` using correctly rounded `CoreMath.Cos` (zero platform `libm` calls), optionally excluding flat triangles on `BuildPlateHeight` (`NaN` = auto min height) within `BuildPlateTolerance` (negative = `1e-5` of height span).
 - **Islands & local minima:** Groups overhang triangles into edge-connected `OverhangIslands` sorted by descending area and detects `UnsupportedMinima` (isolated vertices and connected flat plateaus strictly above the build plate with no strictly lower edge-adjacent neighbour). Models stored in single precision after rotation can show extra flat-underside minima due to `float` rounding. Reports `OverhangFraction` in `[0, 1]` from normalized-frame areas, supports `Cancel`, and is bit-identical under `2^k` scaling.
 - **2D nesting add-on (`g3.Clipper2.Nesting2d`):** Optional `geometry3Sharp.Clipper2` package packs irregular `GeneralPolygon2d` parts (with holes) onto rectangular sheets (`Margin`, `PartSpacing`, `RotationStepDegrees`, `MaxSheets`). Stage A tries free placed-box corners (no Clipper calls) using per-sheet corner lists and a box grid; Stage B refines with vertex candidates (`MaxCandidatesPerOrientation` and `MaxPlacementAttempts` bound Stage B only). `Bevel` is refused; `Round` adds arc-chord padding. See [Clipper2 README](../../addons/geometry3Sharp.Clipper2/README.md).
+- **Nesting time:** `MaxPlacementAttempts` does not bound Stage A runtime, though `Cancel` stops the search promptly. Large 90° jobs scale roughly quadratically; small rotation steps (e.g. 5°) on distinct parts remain slower.
 
 <!-- Removed documents, at an earlier commit -->
 [o1]: https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/CONSERVATIVE_MC_AUDIT.md

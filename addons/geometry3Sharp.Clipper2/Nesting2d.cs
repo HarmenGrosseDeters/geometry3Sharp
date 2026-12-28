@@ -77,7 +77,7 @@ namespace g3.Clipper2
 
         /// <summary>
         /// Global deterministic limit on Clipper-tested placement attempts across the entire pack call (must be &gt;= 1; default <c>100000</c>).
-        /// Free box-corner placements (Stage A) do not count against this limit; they use incrementally maintained per-sheet corner lists and a box grid, and check <see cref="Cancel"/> throughout.
+        /// Free box-corner placements (Stage A) do not count against this limit, so it does not bound total runtime; they use incrementally maintained per-sheet corner lists and a box grid, and check <see cref="Cancel"/> throughout.
         /// </summary>
         public int MaxPlacementAttempts { get; set; } = 100000;
 
