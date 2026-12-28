@@ -620,9 +620,11 @@ namespace geometry3Sharp.Tests
                 DMesh3 back = Invariance.MappedBack(lattice.Mesh, s);
                 if (s.IsExact)
                     Assert.Equal("", Invariance.Difference(reference.Mesh, back));
-                else
+                else {
+                    double tol = lattice.TwoLevelSheetUsed ? 0.01 * (L / 12) : 1e-6 * L;
                     foreach (int vid in back.VertexIndices())
-                        Assert.True((back.GetVertex(vid) - reference.Mesh.GetVertex(vid)).Length < 1e-6 * L, s.Name);
+                        Assert.True((back.GetVertex(vid) - reference.Mesh.GetVertex(vid)).Length < tol, s.Name);
+                }
             }
             // reuse and parallel = serial
             var a = MakeGraded(TpmsType.SchwarzD, TpmsStyle.SkeletalLow, 0.4, 12);

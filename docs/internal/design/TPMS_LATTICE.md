@@ -417,3 +417,20 @@ measured the alternative that is built here: the two sides of the wall as the tw
   agreement on thick walls, invariance over `Similarity.All()` with the 2^k scales bit for bit, reuse, parallel equals serial, both guards).
 - **Found on the way, not changed:** with a `DomainMesh`, the distance outside the bounds of the mesh is a lower bound (the box distance), so
   next to the bounds the cut lies up to a cube outside the mesh; marching cubes has the same (0.757 against a radius of 0.7 at 10 divisions).
+
+### 10.1 Automatic selection and loose-part reporting (#4513)
+
+- **Automatic routing (no new public input option):** even when `TwoLevelSheet` is left at `false`, `TpmsLattice.Compute()` routes a plain
+  constant-fraction `Sheet` lattice (no `Enclosure`, no hybrid `SecondType`, no `VolumeFractionAt`) to `TwoLevelMarchingTetrahedra` whenever
+  the estimated wall thickness falls below 2 grid cubes: `(WallThickness / CellSize) * Divisions < 2.0` when `WallThickness > 0`, or
+  `(fraction / AreaRatio(Type)) * (minPeriod / CellSize) * Divisions < 2.0` otherwise (with `minPeriod = Math.Min(CellSize, MinLocalCellSize)`
+  for a `PhaseMap` or `Grade`). For the default Gyroid sheet (`AreaRatio = 3.094512`, `VolumeFraction = 0.3`, `Divisions = 16`), the wall is
+  1.55 cubes thick, so default calls now use `TwoLevelMarchingTetrahedra` instead of marching cubes.
+- **Additive output fields:** `ComponentCount` (edge-connected triangle components via `MeshConnectedComponents.FindConnectedT`),
+  `LoosePartCount` (`max(0, ComponentCount - 1)`), and `TwoLevelSheetUsed` (`true` when the two-level path ran, explicitly or automatically).
+  All three reset to `0` / `false` at the start of `Compute()` and stay `0` unless `Status == TpmsStatus.Ok`.
+- **Internal test hook:** `internal bool DisableAutoTwoLevel;` keeps the raw marching-cubes path reachable for tests that verify the
+  `NotResolved` refusal guard or compare marching cubes against `TwoLevelMarchingTetrahedra`.
+- **Default-change approval:** the 100-model comparison (86 valid closed domains, `CellSize = diag / 6`, `Divisions = 16`, `VolumeFraction = 0.3`)
+  is recorded on issue #4513; changing the default behavior awaits owner sign-off.
+

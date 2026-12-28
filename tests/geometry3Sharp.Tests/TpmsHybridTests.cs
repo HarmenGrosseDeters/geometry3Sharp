@@ -69,7 +69,7 @@ namespace geometry3Sharp.Tests
             // Also the sliver guard must be the pure one: it uses the larger of the two GradientRatios, which is the I-WP's (pinned here, so a change of the ratios fails loudly)
             Assert.True(TpmsLattice.GradientRatio(TpmsType.IWP) >= TpmsLattice.GradientRatio(TpmsType.Gyroid));
             foreach (TpmsStyle style in new[] { TpmsStyle.Sheet, TpmsStyle.SkeletalLow, TpmsStyle.SkeletalHigh }) {
-                var pure = new TpmsLattice { Type = TpmsType.IWP, Style = style, CellSize = L, Divisions = 14, VolumeFraction = 0.35, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2)) };
+                var pure = new TpmsLattice { Type = TpmsType.IWP, Style = style, CellSize = L, Divisions = 14, VolumeFraction = 0.35, Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2, 2, 2)), DisableAutoTwoLevel = true };
                 pure.Compute();
                 AssertOk(pure);
                 var one = new TpmsLattice { Type = TpmsType.IWP, SecondType = TpmsType.Gyroid, Blend = new TpmsBlendWeight(p => 1.0, 0), Style = style, CellSize = L, Divisions = 14, VolumeFraction = 0.35, Box = pure.Box };
@@ -444,7 +444,7 @@ namespace geometry3Sharp.Tests
             ok.Blend = new TpmsBlendWeight(p => 7.0);
             ok.Compute();
             AssertOk(ok);
-            var pure = new TpmsLattice { Type = TpmsType.IWP, Style = TpmsStyle.Sheet, CellSize = L, Divisions = 12, VolumeFraction = 0.3, Box = ok.Box };
+            var pure = new TpmsLattice { Type = TpmsType.IWP, Style = TpmsStyle.Sheet, CellSize = L, Divisions = 12, VolumeFraction = 0.3, Box = ok.Box, DisableAutoTwoLevel = true };
             pure.Compute();
             // clamped to 1 but the bound differs from the pure one (the weight term of an unknown bound is left out, the phase part is the larger type's): same mesh
             Assert.Equal("", Invariance.Difference(pure.Mesh, ok.Mesh));

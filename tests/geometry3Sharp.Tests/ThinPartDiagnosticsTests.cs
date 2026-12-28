@@ -35,6 +35,7 @@ namespace geometry3Sharp.Tests
         public void ThinSheetWall_ReportsTheLostMaterial_AndTwoLevelSheetDoesNot()
         {
             var thin = Sheet(0.1);
+            thin.DisableAutoTwoLevel = true;
             thin.Compute();
             Assert.Equal(TpmsStatus.NotResolved, thin.Status);
             Assert.Null(thin.Mesh);

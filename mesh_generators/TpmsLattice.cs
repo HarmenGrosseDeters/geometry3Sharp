@@ -43,7 +43,7 @@ namespace g3
         public TpmsStyle Style = TpmsStyle.Sheet;
         /// <summary> Period of the lattice along each axis, finite and positive. </summary>
         public double CellSize = 1;
-        /// <summary> Marching cubes cubes per period, 4 to 512. The cube is CellSize / Divisions; a wall should be at least 2 cubes thick. </summary>
+        /// <summary> Marching cubes cubes per period, 4 to 512. The cube is CellSize / Divisions; plain constant-fraction Sheet walls thinner than 2 cubes automatically use TwoLevelMarchingTetrahedra. </summary>
         public int Divisions = 16;
         /// <summary> Target solid fraction of the infinite lattice, in (0, 1); clamped to [0.001, 0.999] for the level. </summary>
         public double VolumeFraction = 0.3;
@@ -94,12 +94,17 @@ namespace g3
         public const double SheetRefusalRatio = 0.5;
         /// <summary> <see cref="MinDivisionsForEnclosure"/> asks for an estimated enclosure fraction of at most this. </summary>
         public const double EnclosureEstimateTarget = 0.9;
+        // Minimum estimated sheet wall thickness (in grid cubes) for marching cubes; thinner plain constant-fraction sheets route automatically to TwoLevelMarchingTetrahedra.
+        const double AutoTwoLevelMinWallCubes = 2.0;
         /// <summary>
-        /// Sheet style only, opt-in (default off: marching cubes as before). The two sides of the wall are contoured as the two levels
+        /// Sheet style only (default false: automatic selection). The two sides of the wall are contoured as the two levels
         /// f = +t and f = -t of the surface function with <see cref="TwoLevelMarchingTetrahedra"/> instead of one level of |f| - t with
         /// marching cubes: a wall thinner than two cubes, down to a small fraction of a cube, keeps both sides and stays connected
-        /// as the grid resolves the surface itself, and the mesh has no self-intersections by construction. About 2.5 times the
-        /// triangles of marching cubes. Not with Enclosure and not with a hybrid (SecondType). See docs/internal/design/TPMS_LATTICE.md section 10.
+        /// as the grid resolves the surface itself, and the mesh has no self-intersections by construction. About 2.5 to 3 times the
+        /// triangles of marching cubes. Even when false, plain constant-fraction Sheet lattices whose estimated wall thickness is below
+        /// 2 grid cubes (without Enclosure, SecondType or VolumeFractionAt) automatically use <see cref="TwoLevelMarchingTetrahedra"/>;
+        /// check <see cref="TwoLevelSheetUsed"/> to see which path ran. Not with Enclosure and not with a hybrid (SecondType).
+        /// See docs/internal/design/TPMS_LATTICE.md section 10.
         /// </summary>
         public bool TwoLevelSheet = false;
         /// <summary> Slab-parallel field evaluation (id-identical to serial). </summary>
@@ -123,6 +128,12 @@ namespace g3
         public double RealizedVolumeFraction;
         /// <summary> 2 V / A of the result (the wall thickness of a sheet; a report, not a promise). </summary>
         public double MeanWallThickness;
+        /// <summary> Number of edge-connected triangle components in <see cref="Mesh"/> (0 unless Status == Ok). </summary>
+        public int ComponentCount;
+        /// <summary> Number of disconnected components beyond the main one, max(0, <see cref="ComponentCount"/> - 1) (0 unless Status == Ok). </summary>
+        public int LoosePartCount;
+        /// <summary> True when <see cref="TwoLevelMarchingTetrahedra"/> was used, either explicitly via <see cref="TwoLevelSheet"/> or automatically for a wall thinner than 2 grid cubes. </summary>
+        public bool TwoLevelSheetUsed;
         /// <summary> 0 for Ok; 1 when the exact check rejected the result (it stops at the first reason, so this is "at least one", not a count). </summary>
         public int SelfIntersectionsFound;
         /// <summary> Grid nodes of the successful (or last) attempt. </summary>
@@ -135,6 +146,8 @@ namespace g3
         internal double SliverGuardCubeFraction = 1.0 / 256;
         // test hook (#1596): return the mesh of a result that Compute refuses as NotResolved, for the tests of the exact enclosure proof that run at a coarse grid
         internal bool AllowUnresolved;
+        // test hook (#4513): keep the marching-cubes path for tests that verify the raw MC NotResolved refusal or compare MC against TwoLevelSheet.
+        internal bool DisableAutoTwoLevel;
         // test hooks: reject a grid attempt as if the contouring had failed; the lowest node of the grid last used
         internal Func<int, bool> RejectAttempt;
         internal Vector3d LastGridMin;
@@ -226,6 +239,7 @@ namespace g3
         public void Compute()
         {
             Mesh = null; Message = ""; NotCleanReason = ""; Level = 0; RealizedVolumeFraction = 0; MeanWallThickness = 0;
+            ComponentCount = 0; LoosePartCount = 0; TwoLevelSheetUsed = false;
             SelfIntersectionsFound = 0; CellsEvaluated = 0; GridShiftsUsed = 0; IsoValueUsed = 0; MinLocalCellSize = 0; LipschitzBoundUsed = 0; SecondLevel = 0;
             Status = TpmsStatus.InvalidOptions;
 
@@ -303,6 +317,7 @@ namespace g3
             double mapGradientRatio = 1;                  // sampled / bounded phase gradient (1 for the constant lattice)
             double jac = 1 / CellSize, phaseMax = 0;      // bound of the Jacobian of the phase (periods per length) and of its magnitude
             Func<Vector3d, Vector3d> map = Grade != null ? Grade.Map : PhaseMap;
+            double gradMax = 0;
             if (map != null) {
                 if (Grade != null) {
                     // the derived Jacobian bound holds within the transverse extent of the grade: the domain plus the grid pad (3.5 cubes:
@@ -315,7 +330,7 @@ namespace g3
                         }
                     }
                 }
-                if (!SamplePhase(map, box, CellSize / Divisions, out double gradMax, out phaseMax)) {
+                if (!SamplePhase(map, box, CellSize / Divisions, out gradMax, out phaseMax)) {
                     Fail(TpmsStatus.InvalidOptions, "the phase map must be finite on the domain"); return;
                 }
                 MinLocalCellSize = gradMax > 0 ? 1 / gradMax : double.PositiveInfinity;
@@ -323,12 +338,25 @@ namespace g3
                 if (CellSize / Divisions > MinLocalCellSize / 4) {
                     Fail(TpmsStatus.InvalidOptions, "the grid does not resolve the smallest local period " + MinLocalCellSize + ": CellSize / Divisions must be at most a quarter of it (set CellSize to the smallest period, raise Divisions)"); return;
                 }
+            }
+            // Select TwoLevelMarchingTetrahedra automatically when a plain constant-fraction sheet wall is thinner than two grid cubes.
+            bool useTwoLevel = TwoLevelSheet;
+            if (!useTwoLevel && !DisableAutoTwoLevel && Style == TpmsStyle.Sheet && !Enclosure && !hybrid && VolumeFractionAt == null && fraction > 0) {
+                double minPeriod = map != null ? Math.Min(CellSize, MinLocalCellSize) : CellSize;
+                double wallInCubes = WallThickness > 0
+                    ? (WallThickness / CellSize) * Divisions
+                    : (fraction / AreaRatio(Type)) * (minPeriod / CellSize) * Divisions;
+                if (wallInCubes < AutoTwoLevelMinWallCubes)
+                    useTwoLevel = true;
+            }
+            TwoLevelSheetUsed = useTwoLevel;
+            if (map != null) {
                 jac = Grade != null ? Grade.JacobianBound : 1.5 * gradMax;
                 // A derived bound far above the phase gradient of this domain (a LinearGrade with a wide transverse extent, or a box at the
                 // coarse end of the grade) makes the normalised field so flat that every node of the box was within Snap of the level and the
                 // solid box came back as Ok. Only the Enclosure needs the proven bound: else such a Grade is normalised as a PhaseMap is.
                 // TwoLevelSheet has its own sliver guard and keeps the bound.
-                if (Grade != null && !Enclosure && !TwoLevelSheet && jac > LooseGradeBoundFactor * 1.5 * gradMax) jac = 1.5 * gradMax;
+                if (Grade != null && !Enclosure && !useTwoLevel && jac > LooseGradeBoundFactor * 1.5 * gradMax) jac = 1.5 * gradMax;
                 mapGradientRatio = Math.Min(1, gradMax / jac);   // the guard scales with the sampled over the bounded phase gradient too
             }
             double lw = map == null ? GradientBound(Type) * k : GradientBound(Type) * 2 * Math.PI * jac;       // Lipschitz bound of g in length units
@@ -469,7 +497,7 @@ namespace g3
                                    map == null, map != null && !DisableNodeValues && (cells[0] + 4.0) * (cells[1] + 4.0) * (cells[2] + 4.0) <= NodeValueCacheMaxNodes);
                 var max = new Vector3d(min.x + h * (cells[0] - 0.5), min.y + h * (cells[1] - 0.5), min.z + h * (cells[2] - 0.5));
                 try {
-                    if (TwoLevelSheet) {
+                    if (useTwoLevel) {
                         var two = new TwoLevelMarchingTetrahedra {
                             Field = new PartFunction(field.SheetValue), HalfWidthF = field.SheetHalfWidth, Domain = new PartFunction(field.DomainValue),
                             Bounds = new AxisAlignedBox3d(min, max), CellSize = h, SliverGuard = SliverGuardCubeFraction > 0 ? 1.0 / 256 : 0,
@@ -497,7 +525,7 @@ namespace g3
                 if (field.LevelNaN) { Fail(TpmsStatus.ContouringFailed, "VolumeFractionAt returned NaN"); return; }
                 if (result.TriangleCount == 0) {
                     // a plain sheet realized nothing of the requested fraction: the extreme case of the NotResolved rule below
-                    if (!AllowUnresolved && !Enclosure && !TwoLevelSheet && Style == TpmsStyle.Sheet && !hybrid && VolumeFractionAt == null && fraction > 0) {
+                    if (!AllowUnresolved && !Enclosure && !useTwoLevel && Style == TpmsStyle.Sheet && !hybrid && VolumeFractionAt == null && fraction > 0) {
                         CellsEvaluated = MathUtil.ToLongSaturating((gridCells.x + 1.0) * (gridCells.y + 1.0) * (gridCells.z + 1.0));
                         Fail(TpmsStatus.NotResolved, "Sheet: no wall is left in this domain: the wall is thinner than about two cubes (CellSize / Divisions) and marching cubes "
                             + "loses it, or the domain is smaller than a period and lies between the walls; set TwoLevelSheet = true or raise Divisions");
@@ -546,13 +574,17 @@ namespace g3
                     + (need > 0 ? " (MinDivisionsForEnclosure: " + need + ")" : ""));
                 return;
             }
-            if (!AllowUnresolved && !Enclosure && !TwoLevelSheet && Style == TpmsStyle.Sheet && !hybrid && VolumeFractionAt == null
+            if (!AllowUnresolved && !Enclosure && !useTwoLevel && Style == TpmsStyle.Sheet && !hybrid && VolumeFractionAt == null
                 && fraction > 0 && RealizedVolumeFraction < SheetRefusalRatio * fraction) {
                 Fail(TpmsStatus.NotResolved, "Sheet: the realized volume fraction " + inv(RealizedVolumeFraction)
                     + " is less than " + inv(SheetRefusalRatio) + " of the requested " + inv(fraction)
                     + ": the wall is thinner than about two cubes (CellSize / Divisions) and marching cubes loses it; set TwoLevelSheet = true or raise Divisions");
                 return;
             }
+            var comps = new MeshConnectedComponents(result);
+            comps.FindConnectedT();
+            ComponentCount = comps.Count;
+            LoosePartCount = ComponentCount > 1 ? ComponentCount - 1 : 0;
             Mesh = result;
             Status = TpmsStatus.Ok;
         }

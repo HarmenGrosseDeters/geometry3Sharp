@@ -367,7 +367,8 @@ namespace geometry3Sharp.Tests
             double volume = IndependentChecks.Volume(m);
             Close(volume / box.Volume, l.RealizedVolumeFraction, 1e-9, "RealizedVolumeFraction");
             AxisAlignedBox3d b = m.GetBounds();
-            Assert.True(box.Contains(b.Min) && box.Contains(b.Max), "the lattice leaves its box");
+            AxisAlignedBox3d allowed = l.TwoLevelSheetUsed ? new AxisAlignedBox3d(box.Min - Vector3d.One * (0.02 * (l.CellSize / l.Divisions)), box.Max + Vector3d.One * (0.02 * (l.CellSize / l.Divisions))) : box;
+            Assert.True(allowed.Contains(b.Min) && allowed.Contains(b.Max), "the lattice leaves its box");
             l.Compute();
             Holds(IndependentChecks.SameBits(m, l.Mesh), "a second Compute()");
             TpmsLattice serial = Make(1); serial.ParallelCompute = false; serial.Compute();

@@ -336,12 +336,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(TpmsType.Gyroid, "4F00EDB94B145E10")]
+        // Updated for #4513: plain constant-fraction Sheet walls thinner than 2 grid cubes now auto-route to TwoLevelMarchingTetrahedra (SchwarzP stays >= 2 cubes).
+        [InlineData(TpmsType.Gyroid, "0F4D132109FCB301")]
         [InlineData(TpmsType.SchwarzP, "FD3763207E060B85")]
-        [InlineData(TpmsType.SchwarzD, "12C313F076B9CDAE")]
-        [InlineData(TpmsType.Neovius, "08C8D681C2DECF9D")]
-        [InlineData(TpmsType.IWP, "E0A81B927D1B7F03")]
-        [InlineData(TpmsType.Lidinoid, "C907FE9AA8FAD0A6")]
+        [InlineData(TpmsType.SchwarzD, "2F353AC93BD88402")]
+        [InlineData(TpmsType.Neovius, "18C10177C08E58F7")]
+        [InlineData(TpmsType.IWP, "E963A6E082FC2625")]
+        [InlineData(TpmsType.Lidinoid, "4C73D6206D759EAF")]
         public void DefaultLattice_MeshHash_IsPinned(TpmsType type, string expected)
         {
             // the default lattice of each type (unit box, CellSize 1, Divisions 16, Sheet, VolumeFraction 0.3): the field is the same bits on every
@@ -361,7 +362,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TpmsStatus.Ok, h.Status);
             Assert.Equal(TpmsStatus.Ok, g.Status);
             Assert.Equal("AE82CC85598BB708", MeshHash(h.Mesh));
-            Assert.Equal("F654A21511AE0B67", MeshHash(g.Mesh));
+            // Updated for #4513: graded sheet local wall < 2 cubes auto-routes to TwoLevelMarchingTetrahedra.
+            Assert.Equal("4D647A43FE0B4B9F", MeshHash(g.Mesh));
         }
     }
 }

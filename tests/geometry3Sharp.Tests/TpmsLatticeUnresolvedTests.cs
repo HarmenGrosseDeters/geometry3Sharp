@@ -64,6 +64,7 @@ namespace geometry3Sharp.Tests
         public void SheetThatLostItsWall_IsRefused(double fraction, int divisions)
         {
             var t = Lattice(TpmsStyle.Sheet, fraction, divisions);
+            t.DisableAutoTwoLevel = true;
             t.Compute();
             AssertRefused(t);
             Assert.True(t.RealizedVolumeFraction < 0.5 * fraction, "realized " + t.RealizedVolumeFraction);
@@ -71,7 +72,7 @@ namespace geometry3Sharp.Tests
 
         public static System.Collections.Generic.IEnumerable<object[]> ResolvedCases()
         {
-            yield return new object[] { TpmsStyle.Sheet, 0.3, 16, false, false };           // wall about 4.5 cubes
+            yield return new object[] { TpmsStyle.Sheet, 0.3, 16, false, false };           // wall about 1.55 cubes (auto TwoLevelSheet)
             yield return new object[] { TpmsStyle.Sheet, 0.1, 16, false, true };            // the thin wall with the option made for it
             yield return new object[] { TpmsStyle.SkeletalLow, 0.3, 16, false, false };
             yield return new object[] { TpmsStyle.SkeletalLow, 0.3, 16, true, false };      // enclosure filling 0.80 of the grown box: the voids stay
@@ -109,6 +110,7 @@ namespace geometry3Sharp.Tests
         public void Refusal_IsReusable_AndSerialEqualsParallel()
         {
             var t = Lattice(TpmsStyle.Sheet, 0.1, 12);
+            t.DisableAutoTwoLevel = true;
             t.Compute();
             AssertRefused(t);
             string message = t.Message;
@@ -131,6 +133,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(good, t.Mesh));          // and the instance gives the same mesh as before
 
             var serial = Lattice(TpmsStyle.Sheet, 0.1, 12, parallel: false);
+            serial.DisableAutoTwoLevel = true;
             serial.Compute();
             AssertRefused(serial);
             Assert.Equal(message, serial.Message);
@@ -146,7 +149,8 @@ namespace geometry3Sharp.Tests
                 var t = new TpmsLattice {
                     Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, VolumeFraction = 0.1, CellSize = s.Scale, Divisions = 12,
                     Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1) * s.Scale),
-                    Origin = s.Apply(Vector3d.Zero), Rotation = s.Rotation
+                    Origin = s.Apply(Vector3d.Zero), Rotation = s.Rotation,
+                    DisableAutoTwoLevel = true
                 };
                 t.Compute();
                 AssertRefused(t);
@@ -191,6 +195,7 @@ namespace geometry3Sharp.Tests
             var t = Lattice(TpmsStyle.Sheet, 0.3, 4, scale: scale);
             t.Type = TpmsType.SchwarzP;
             t.Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(2 * scale, 2 * scale, 2 * scale));
+            t.DisableAutoTwoLevel = true;
             t.Compute();
             Assert.True(t.Status == TpmsStatus.NotResolved, t.Status + ": " + t.Message);
             Assert.Null(t.Mesh);
