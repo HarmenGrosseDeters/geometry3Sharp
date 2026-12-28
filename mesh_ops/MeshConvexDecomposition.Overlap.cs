@@ -310,6 +310,104 @@ namespace gs
 
         const int MaxOverlapCuts = 6;
 
+        // Test seam: the number of candidate cuts evaluated side by side (0: one per core). 1 is the serial loop.
+        internal int OverlapBatchForTests;
+
+        // What one candidate plane of TryCommitOverlapSplit gives. Children is null if the pieces are no use.
+        sealed class OverlapCandidate
+        {
+            public bool Cut, LeavesFilm;
+            public long ExactCutAttempts;
+            public int ChildCount, OverlapsOther;
+            public double OverlapVolume, MaxChildConcavity;
+            public List<WorkingPiece> Children;
+            public System.Runtime.ExceptionServices.ExceptionDispatchInfo Error;
+        }
+
+        // Reads target and otherHull only, so that several candidates can run at the same time.
+        OverlapCandidate EvaluateOverlapCut(WorkingPiece target, ConvexHull3 otherHull, CuttingPlane plane, double tauWork, double contactTol)
+        {
+            var result = new OverlapCandidate();
+            try {
+                long attempts = 0;
+                bool cut = TryCommitExactCut(target.Part, new List<CuttingPlane>(1) { plane }, VolumeWeight,
+                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref attempts, cutPastFilms);
+                result.ExactCutAttempts = attempts;
+                if (!cut)
+                    return result;
+                result.Cut = true;
+                result.LeavesFilm = LeavesFilm(target.Part, negComps, posComps);
+                int childCount = result.ChildCount = negComps.Count + posComps.Count;
+
+                var children = new List<WorkingPiece>(childCount);
+                int ovWithOther = 0;
+                double ovVolume = 0.0;
+
+                // Pass 1: build hulls and check overlap first (skip immediately if no child separates from otherHull).
+                for (int side = 0; side < 2; ++side) {
+                    var comps = side == 0 ? negComps : posComps;
+                    for (int k = 0; k < comps.Count; ++k) {
+                        DMesh3 cm = comps[k];
+                        double pVol = SignedVolume(cm);
+                        if (pVol <= 0.0) return result;
+                        var ch = new ConvexHull3(cm) { BuildMesh = true, MergeCoplanarFaces = true };
+                        if (!ch.Compute() || ch.Result == null) return result;
+                        if (HullsOverlapInterior(ch, otherHull, contactTol)) {
+                            ovWithOther++;
+                            ovVolume += pVol;
+                        }
+
+                        children.Add(new WorkingPiece {
+                            Part = cm,
+                            HullObj = ch,
+                            HullMesh = ch.Result,
+                            PartVolume = pVol,
+                            HullVolume = ch.Volume,
+                            Depth = target.Depth + 1,
+                            Body = target.Body,
+                            Bounds = PointsBounds(ch.HullVertices)
+                        });
+                    }
+                }
+
+                if (ovWithOther >= childCount || (ovWithOther > 0 && ovVolume > (1.0 - MinSeparatedShare) * target.PartVolume))
+                    return result;
+
+                // Pass 2: fast Dir1 probe concavity for candidate ranking.
+                double maxChildConc = 0.0;
+                for (int k = 0; k < children.Count; ++k) {
+                    WorkingPiece wp = children[k];
+                    if (ConvexHull3.IsClosedMeshConvex(wp.Part)) {
+                        wp.Concavity = 0.0;
+                        wp.HbLow = 0.0;
+                        wp.HbHigh = 0.0;
+                        wp.Rv = 0.0;
+                        wp.Certified = true;
+                    } else {
+                        ProbeConcavityResult pr = ComputeProbeConcavity(
+                            ProbePiece.FromDMesh(wp.Part), VolumeWeight, Math.Min(SamplePointCount, 512),
+                            computeHb: true, computeDir2: false, hullOverride: wp.HullObj);
+                        wp.Concavity = pr.Concavity;
+                        wp.HbLow = pr.BoundaryHausdorff;
+                        wp.HbHigh = pr.BoundaryHausdorff;
+                        wp.Rv = pr.VolumeConcavityRv;
+                        wp.Certified = false;
+                    }
+                    if (wp.Concavity > maxChildConc)
+                        maxChildConc = wp.Concavity;
+                }
+
+                result.Children = children;
+                result.OverlapsOther = ovWithOther;
+                result.OverlapVolume = ovVolume;
+                result.MaxChildConcavity = maxChildConc;
+            } catch (Exception e) {
+                // (rethrown only if the loop reaches this candidate, as a serial loop would)
+                result.Error = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e);
+            }
+            return result;
+        }
+
         internal bool TryCommitOverlapSplit(
             List<WorkingPiece> leaves,
             int pieceLimit,
@@ -340,81 +438,40 @@ namespace gs
 
             double bestExcess = double.PositiveInfinity;
             int tryLimit = leastExcess ? candidates.Count : Math.Min(candidates.Count, MaxOverlapCuts);
-            var singlePlane = new List<CuttingPlane>(1);
+            // The candidates are cut and measured side by side, a batch of one per core, and judged one after the other in their
+            // order: the choice, the counters and the cancel checks are those of a serial loop. A batch may cut planes that the loop
+            // then does not reach; their results are dropped.
+            var outcomes = new OverlapCandidate[tryLimit];
+            int evaluated = 0;
             for (int ci = 0; ci < tryLimit; ++ci) {
                 if (IsCancelled()) { cancelled = true; return false; }
-                singlePlane.Clear();
-                singlePlane.Add(candidates[ci]);
-                if (!TryCommitExactCut(target.Part, singlePlane, VolumeWeight,
-                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref exactCutAttempts, cutPastFilms)) {
-                    continue;
+                if (ci == evaluated) {
+                    // (the first plane alone: it often separates the hulls at once, and then the others are not needed)
+                    int first = ci, batch = first == 0 && !leastExcess ? 1 : Math.Min(tryLimit - first,
+                        OverlapBatchForTests > 0 ? OverlapBatchForTests : Math.Max(1, Environment.ProcessorCount));
+                    gParallel.ForRange(batch, k => outcomes[first + k] =
+                        EvaluateOverlapCut(target, otherHull, candidates[first + k], tauWork, contactTol));
+                    evaluated = first + batch;
                 }
-                filmsCut |= LeavesFilm(target.Part, negComps, posComps);
+                OverlapCandidate outcome = outcomes[ci];
+                outcomes[ci] = null;
+                outcome.Error?.Throw();
+                exactCutAttempts += outcome.ExactCutAttempts;
+                if (!outcome.Cut)
+                    continue;
+                filmsCut |= outcome.LeavesFilm;
 
-                int childCount = negComps.Count + posComps.Count;
+                int childCount = outcome.ChildCount;
                 if (liveCount - 1 + childCount > pieceLimit) {
                     anyExceededLimit = true;
                     continue;
                 }
-
-                var children = new List<WorkingPiece>(childCount);
-                bool childrenValid = true;
-                int ovWithOther = 0;
-                double ovVolume = 0.0;
-
-                // Pass 1: build hulls and check overlap first (skip immediately if no child separates from otherHull).
-                for (int side = 0; side < 2 && childrenValid; ++side) {
-                    var comps = side == 0 ? negComps : posComps;
-                    for (int k = 0; k < comps.Count; ++k) {
-                        DMesh3 cm = comps[k];
-                        double pVol = SignedVolume(cm);
-                        if (pVol <= 0.0) { childrenValid = false; break; }
-                        var ch = new ConvexHull3(cm) { BuildMesh = true, MergeCoplanarFaces = true };
-                        if (!ch.Compute() || ch.Result == null) { childrenValid = false; break; }
-                        if (HullsOverlapInterior(ch, otherHull, contactTol)) {
-                            ovWithOther++;
-                            ovVolume += pVol;
-                        }
-
-                        children.Add(new WorkingPiece {
-                            Part = cm,
-                            HullObj = ch,
-                            HullMesh = ch.Result,
-                            PartVolume = pVol,
-                            HullVolume = ch.Volume,
-                            Depth = target.Depth + 1,
-                            Body = target.Body,
-                            Bounds = PointsBounds(ch.HullVertices)
-                        });
-                    }
-                }
-
-                if (!childrenValid || ovWithOther >= childCount || (ovWithOther > 0 && ovVolume > (1.0 - MinSeparatedShare) * target.PartVolume))
-                    continue;
-
-                // Pass 2: fast Dir1 probe concavity for candidate ranking.
-                double maxChildConc = 0.0;
-                for (int k = 0; k < children.Count; ++k) {
-                    WorkingPiece wp = children[k];
-                    if (ConvexHull3.IsClosedMeshConvex(wp.Part)) {
-                        wp.Concavity = 0.0;
-                        wp.HbLow = 0.0;
-                        wp.HbHigh = 0.0;
-                        wp.Rv = 0.0;
-                        wp.Certified = true;
-                    } else {
-                        ProbeConcavityResult pr = ComputeProbeConcavity(
-                            ProbePiece.FromDMesh(wp.Part), VolumeWeight, Math.Min(SamplePointCount, 512),
-                            computeHb: true, computeDir2: false, hullOverride: wp.HullObj);
-                        wp.Concavity = pr.Concavity;
-                        wp.HbLow = pr.BoundaryHausdorff;
-                        wp.HbHigh = pr.BoundaryHausdorff;
-                        wp.Rv = pr.VolumeConcavityRv;
-                        wp.Certified = false;
-                    }
-                    if (wp.Concavity > maxChildConc)
-                        maxChildConc = wp.Concavity;
-                }
+                List<WorkingPiece> children = outcome.Children;
+                if (children == null)
+                    continue;       // (no solid children, or none of them leaves the other hull)
+                int ovWithOther = outcome.OverlapsOther;
+                double ovVolume = outcome.OverlapVolume;
+                double maxChildConc = outcome.MaxChildConcavity;
 
                 int overTau = maxChildConc > tauWork ? 1 : 0;
                 if (leastExcess) {

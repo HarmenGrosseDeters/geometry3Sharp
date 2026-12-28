@@ -194,6 +194,45 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // The overlap step cuts its candidate planes side by side and judges them in their order: the choice and the attempt count are
+        // those of the serial loop (a batch of one). The other hull lies in the notch of the L. The first plane misses, so a batch
+        // follows; the next plane frees both arms and is taken, and the cuts behind it must neither be chosen nor counted.
+        [Theory]
+        [InlineData(0)]     // the plane x = 0.5 comes first
+        [InlineData(1)]     // the plane y = 0.5 comes first
+        public void OverlapStep_CutsSideBySide_GiveTheSerialResult(int firstAxis)
+        {
+            DMesh3 l = MeshConvexDecompositionTests.BuildLBracket();
+            var hull = new ConvexHull3(l) { BuildMesh = true };
+            Assert.True(hull.Compute());
+            var other = new ConvexHull3(MeshConvexDecompositionTests.MakeBox(0.7, 0.7, 0.2, 1.2, 1.2, 0.8)) { BuildMesh = true };
+            Assert.True(other.Compute());
+            Vector3d a = firstAxis == 0 ? Vector3d.AxisX : Vector3d.AxisY, b = firstAxis == 0 ? Vector3d.AxisY : Vector3d.AxisX;
+            var cuts = new List<MeshConvexDecomposition.CuttingPlane> {
+                new MeshConvexDecomposition.CuttingPlane(a, 5.0, 0.0, false),   // misses
+                new MeshConvexDecomposition.CuttingPlane(a, 0.5, 0.0, false),
+                new MeshConvexDecomposition.CuttingPlane(b, 0.5, 0.0, false),
+                new MeshConvexDecomposition.CuttingPlane(a, 0.3, 0.0, false) };
+            (long attempts, List<DMesh3> parts) Run(int batch)
+            {
+                var leaves = new List<MeshConvexDecomposition.WorkingPiece> { new MeshConvexDecomposition.WorkingPiece {
+                    Part = l, HullObj = hull, HullMesh = hull.Result, HullVolume = hull.Volume,
+                    PartVolume = MeshConvexDecomposition.SignedVolume(l), Bounds = l.CachedBounds } };
+                long attempts = 0;
+                Assert.True(new MeshConvexDecomposition(l) { OverlapBatchForTests = batch }.TryCommitOverlapSplit(
+                    leaves, 64, 0, other, cuts, 2, 10.0, 2.8, 2.8e-9, out bool hitBudget, out bool cancelled, ref attempts));
+                Assert.False(hitBudget || cancelled);
+                return (attempts, leaves.Where(p => p.Alive).Select(p => p.Part).ToList());
+            }
+            var serial = Run(1);
+            var wide = Run(4);      // (more at once than a machine may have cores is deliberate)
+            Assert.Equal(2L, serial.attempts);
+            Assert.Equal(serial.attempts, wide.attempts);
+            Assert.Equal(serial.parts.Count, wide.parts.Count);
+            for (int i = 0; i < serial.parts.Count; ++i)
+                MeshConvexDecompositionTests.AssertMeshesBitIdentical(serial.parts[i], wide.parts[i], $"part[{i}]");
+        }
+
         // Where the second attempt fails too, the result of the run at the limit stays.
         [Theory]
         [InlineData(5)]
