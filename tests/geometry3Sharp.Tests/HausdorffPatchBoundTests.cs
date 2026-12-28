@@ -373,7 +373,7 @@ namespace geometry3Sharp.Tests
             DMesh3 fine = Grid(0, 0, 1, 1, 101, h: (x, y) => 0.001 * Math.Sin(13 * x + 5 * y));
             DMesh3 coarse = Grid(0, 0, 1, 1, 5, h: (x, y) => 0.002);
             double tol = 1e-5;
-            var plain = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol };
+            var plain = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, PatchBound = false };
             var patch = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, PatchBound = true };
             Assert.True(plain.Compute() && plain.Converged);
             Assert.True(patch.Compute() && patch.Converged);
@@ -382,8 +382,17 @@ namespace geometry3Sharp.Tests
                 $"{plain.LowerBound}-{plain.UpperBound} / {patch.LowerBound}-{patch.UpperBound}");
             Assert.True(patch.UpperBound - patch.LowerBound <= tol);
             Assert.True(patch.Subdivisions * 10 < plain.Subdivisions, $"subdivisions {patch.Subdivisions} / {plain.Subdivisions}");
-            // the bound itself is off by default
-            Assert.False(new MeshHausdorffDistance(coarse, fine).PatchBound);
+            // the default (#4527) uses the patch bound: the same work and bits as with it set
+            var byDefault = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol };
+            Assert.True(byDefault.Compute() && byDefault.Converged);
+            Assert.Equal((patch.Subdivisions, patch.LowerBound, patch.UpperBound), (byDefault.Subdivisions, byDefault.LowerBound, byDefault.UpperBound));
+            // the certified mode keeps its results
+            var certified = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, CertifiedUpper = true };
+            var certifiedPlain = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, CertifiedUpper = true, PatchBound = false };
+            Assert.True(certified.Compute() && certifiedPlain.Compute());
+            Assert.Equal((certifiedPlain.Subdivisions, certifiedPlain.LowerBound, certifiedPlain.UpperBound), (certified.Subdivisions, certified.LowerBound, certified.UpperBound));
+            Assert.True(certified.Subdivisions > 5 * byDefault.Subdivisions);
+            // the bound on its own stays off
             Assert.False(new TriangleDeviationBounds(fine).PatchBound);
         }
 

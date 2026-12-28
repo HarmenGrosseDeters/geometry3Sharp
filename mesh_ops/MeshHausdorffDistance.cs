@@ -60,9 +60,9 @@ namespace gs
         /// <summary>
         /// also use the patch bound of TriangleDeviationBounds (target triangles under a triangle of A, along its
         /// normal): much fewer subdivisions when large triangles of A lie over many small, nearly flat triangles of B,
-        /// eg a reduced mesh against the mesh it came from. Off by default (other uses keep their bounds)
+        /// eg a reduced mesh against the mesh it came from. null (default): on, except with CertifiedUpper (#4527)
         /// </summary>
-        internal bool PatchBound = false;
+        internal bool? PatchBound;
 
         /// <summary>
         /// certify UpperBound too, rounding included (#742): the distances of the subdivision points and the bounds of the triangles are
@@ -74,7 +74,7 @@ namespace gs
         /// and LowerBound were unchanged and UpperBound within a few ulps of the coordinates. The internal patch bound, if set, is the certified one (#848). Every
         /// certified distance is at least about 2^-537 (the outward rounding), so an absolute Tolerance below that cannot converge for
         /// meshes that touch.
-        /// Off by default (the results are then as before, bit for bit; with the internal PatchBound option too, the certified patch bound gives tighter values, #848). docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md
+        /// Off by default (the results are then as before, bit for bit; the patch bound is used only without it; with the internal PatchBound option set, the certified patch bound gives tighter values, #848). docs/internal/design/HAUSDORFF_CERTIFIED_UPPER.md
         /// </summary>
         public bool CertifiedUpper = false;
 
@@ -357,7 +357,7 @@ namespace gs
                 this.from = from; this.to = spatialTo.Mesh; spatial = spatialTo;
                 certified = owner.CertifiedUpper;
                 // (with CertifiedUpper the patch bound is the certified one, TriangleDeviationBounds.certified_patch_bound, #848)
-                bounds = new TriangleDeviationBounds(to) { PatchBound = owner.PatchBound, Certified = certified, PointDistance = true };
+                bounds = new TriangleDeviationBounds(to) { PatchBound = owner.PatchBound ?? !certified, Certified = certified, PointDistance = true };
                 this.tol = tol; this.prune = prune; this.pruneCertified = pruneCertified; this.owner = owner; this.limit = limit;
                 this.stopRaw = stopRaw; this.scaleE = scaleE;
                 stopScaled = (stopRaw > 0) ? Math.Max(0, ExactInterval.Down(pow2(stopRaw, -scaleE))) : 0;
