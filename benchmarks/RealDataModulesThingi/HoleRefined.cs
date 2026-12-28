@@ -13,7 +13,7 @@ static class P{
  static double Near(DMeshAABBTree3 t,Vector3d p){int id=t.FindNearestTriangle(p);return Math.Sqrt(MeshQueries.TriangleDistance(t.Mesh,id,p).DistanceSquared);}
  static string F(double[] x)=>string.Join("/",x.Select(v=>v.ToString("G3",System.Globalization.CultureInfo.InvariantCulture)));
  public static void Hole(string name,DMesh3 holed,int[] lv,double fine,bool st,int[] w,Func<Vector3d,double> dist,Vector3d[] gone){
-  if(Clock.Elapsed.TotalSeconds>600){Console.WriteLine($"FSKIP {name}");return;}
+  if(Clock.Elapsed.TotalSeconds>600){Console.WriteLine("{\"verdict\":\"skipped\",\"hole\":\"FSKIP "+name+"\"}");return;}
   double e=0;var box=AxisAlignedBox3d.Empty;for(int i=0;i<lv.Length;i++){e+=holed.GetVertex(lv[i]).Distance(holed.GetVertex(lv[(i+1)%lv.Length]));box.Contain(holed.GetVertex(lv[i]));}e/=lv.Length;double D=box.DiagonalLength;if(!(e>0))return;
   var was=MeshRepairMetrics.SelfIntersectionPairs(holed);var old=new HashSet<string>(was.Select(x=>string.Join("|",new[]{Key(holed,x.a),Key(holed,x.b)}.OrderBy(y=>y,StringComparer.Ordinal))));
   foreach(bool keep in new[]{false,true}){string o=$"FHOLE {name} k{(keep?1:0)} rim {lv.Length}";
@@ -26,5 +26,5 @@ static class P{
      var tree=new DMeshAABBTree3(m,true);var lost=holed.TriangleIndices().Where(t=>{if(!m.IsTriangle(t))return true;for(int j=0;j<3;j++)if(m.GetTriVertex(t,j)!=holed.GetTriVertex(t,j))return true;return false;}).ToArray();
      o+=$" flat {flat} newX {nx} open {m.BoundaryEdgeIndices().Count()} edge {f.FillEdgeLength/(fine*e):F2} dV {f.VolumeChange:G2} fill {F(Q(Samples(m,f.FillTriangles,4000).Select(dist).ToList(),D))} around {F(Q(Samples(holed,lost,4000).Select(p=>Near(tree,p)).ToList(),D))} gone {F(Q(gone.Select(p=>Near(tree,p)).ToList(),D))}";}
     else if(ok&&!over&&!keep){int[] q=f.FillTriangles;var tree=new DMeshAABBTree3(m,true);o+=$" fill {F(Q(Samples(m,q,4000).Select(dist).ToList(),D))} gone {F(Q(gone.Select(p=>Near(tree,p)).ToList(),D))} edge {f.FillEdgeLength/(fine*e):F2}";}
-   }Console.WriteLine(o);}}
+   }Console.WriteLine("{\"verdict\":\"ok\",\"hole\":\""+o+"\"}");}}
 }

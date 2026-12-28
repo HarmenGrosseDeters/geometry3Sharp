@@ -166,8 +166,9 @@ def run(cases, d, out, timeout, budget, tool, deadline_s=0):
                             pass
                 if p.returncode != 0 or not got:
                     got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
-            except subprocess.TimeoutExpired:
-                got = [{"verdict": "timeout", "timeout_s": timeout}]
+            except subprocess.TimeoutExpired as e:      # (measure branch only: the rows made before the limit too)
+                partial = (e.stdout or b"").decode(errors="replace").splitlines()
+                got = [json.loads(l) for l in partial if l.startswith("{") and l.endswith("}")] + [{"verdict": "timeout", "timeout_s": timeout}]
             except FileNotFoundError:
                 got = [{"verdict": "load-failed", "error": "model file missing"}]
         for i, r in enumerate(got):
