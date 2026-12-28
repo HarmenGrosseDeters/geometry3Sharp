@@ -13,28 +13,32 @@ namespace gs
         // A fill of many times the least area can be right too, where it encloses something. A folded one encloses next to nothing: the space between it and the least one, over the area that it has
         // more, is thinner than this share of the loop's size (it is not zero: the rims of real door frames are not flat)
         const double MaxFoldThickness = 1e-2;
+        const double MaxSlit = 1e-2;        // the hole is a slit if the least fill has at most this share of the area of the folded one
         internal int FoldedFillsForTests;
 
         sealed class FoldedFill
         {
             public MinimalHoleFill Filler;
             public List<Index3i> Old = new List<Index3i>(), New;
+            public bool Slit;
             public int[] Added;     // the triangles that are in the mesh now
         }
 
         // MinimalHoleFill can close a long narrow hole that runs around an opening (the rim of a door frame) with a surface that covers the opening twice, there and
         // back. A fill of much more than the least area that the loop needs is replaced by the triangulation of least area, but not by one that meets the mesh.
-        // After replace_intersecting_fills: where the old one meets the mesh, the fill of LiepaHoleFill is the better one
+        // After replace_intersecting_fills: where the old one meets the mesh, the fill of LiepaHoleFill is the better one.
+        // The sides of a slit are so near to each other that its fill often touches the mesh beside it. The exact pipelines resolve that, and the slit stays closed; a sheet over the opening that the
+        // slit runs around would cut through the walls there (#4098)
         void replace_folded_fills(List<(EdgeLoop loop, MinimalHoleFill filler)> fills)
         {
             var folded = new List<FoldedFill>();
             foreach (var (loop, filler) in fills) {
                 if (Cancelled())
                     return;
-                List<Index3i> fill = unfolded_fill(loop, filler);
+                List<Index3i> fill = unfolded_fill(loop, filler, out bool slit);
                 if (fill == null)
                     continue;
-                var f = new FoldedFill() { Filler = filler, New = fill, Added = filler.FillTriangles };
+                var f = new FoldedFill() { Filler = filler, New = fill, Slit = slit, Added = filler.FillTriangles };
                 foreach (int tid in filler.FillTriangles)
                     f.Old.Add(Mesh.GetTriangle(tid));
                 if (exchange(f, f.New))
@@ -44,7 +48,7 @@ namespace gs
                 return;
             HashSet<int> meeting = intersecting_triangles(folded.ConvertAll(f => f.Added));
             foreach (FoldedFill f in folded) {
-                if (Array.Exists(f.Added, meeting.Contains) && exchange(f, f.Old))
+                if (!(f.Slit && KeepIntersectingFills) && Array.Exists(f.Added, meeting.Contains) && exchange(f, f.Old))
                     continue;
                 foreach (int v in f.Filler.FillVertices)
                     if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) == 0)
@@ -82,9 +86,10 @@ namespace gs
             return added.ToArray();
         }
 
-        // the fill of least area, if that of filler is folded, else null
-        List<Index3i> unfolded_fill(EdgeLoop loop, MinimalHoleFill filler)
+        // the fill of least area, if that of filler is folded, else null; slit: it closes a slit
+        List<Index3i> unfolded_fill(EdgeLoop loop, MinimalHoleFill filler, out bool slit)
         {
+            slit = false;
             int n = loop.VertexCount;
             if (n < 5 || n > MaxFoldedLoop)
                 return null;
@@ -104,6 +109,7 @@ namespace gs
             List<Index3i> fill = least_area_fill(loop.Vertices, p, new HashSet<int>(filler.FillTriangles), out double least);
             if (fill == null || !(area > MinFold * least))
                 return null;
+            slit = least <= MaxSlit * area;
             return space_between(filler.FillTriangles, fill) <= MaxFoldThickness * box.Diagonal.Length * (area - least) ? fill : null;
         }
 

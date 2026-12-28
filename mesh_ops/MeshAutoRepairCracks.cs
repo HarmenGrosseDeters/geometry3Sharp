@@ -13,6 +13,7 @@ namespace gs
         // and a fill of such a loop is no wall of the model. Returns the number of splits
         int split_cracks_alike()
         {
+            crackCorners.Clear();
             double tol = Math.Max(EffectiveRepairTolerance, fileRounding);
             var edges = new List<CrackSide>();
             foreach (int eid in Mesh.BoundaryEdgeIndices()) {
@@ -55,6 +56,7 @@ namespace gs
                     if (Mesh.SplitEdge(eid, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok)
                         break;
                     Mesh.SetVertex(info.vNew, corner.Value);
+                    crackCorners.Add(info.vNew);
                     start = info.vNew;
                     last = corner.Value;
                     ++splits;
@@ -63,11 +65,40 @@ namespace gs
             return splits;
         }
 
+        // the new corners of the last split_cracks_alike()
+        readonly List<int> crackCorners = new List<int>();
+
+        // After the crack step: a new corner whose two edges are both still open has joined nothing, eg where three open edges lie on each other. It is taken back: the hole would run along one of
+        // these edges and back, and no fill of such a loop is a wall of the model. Returns the number of corners taken back
+        int undo_useless_splits()
+        {
+            int undone = 0;
+            // (the last one first: then a corner has three edges, the two halves and the one to the opposite corner of the triangle that was split, unless another one in that triangle stays)
+            for (int i = crackCorners.Count - 1; i >= 0; --i) {
+                int v = crackCorners[i];
+                if (Mesh.IsVertex(v) == false || Mesh.GetVtxEdgeCount(v) != 3)
+                    continue;
+                int open = 0, end = DMesh3.InvalidID;
+                foreach (int eid in Mesh.VtxEdgesItr(v)) {
+                    if (Mesh.IsBoundaryEdge(eid) == false)
+                        continue;
+                    ++open;
+                    Index2i ev = Mesh.GetEdgeV(eid);
+                    end = ev.a == v ? ev.b : ev.a;
+                }
+                if (open == 2 && Mesh.CollapseEdge(end, v, out DMesh3.EdgeCollapseInfo info) == MeshResult.Ok)
+                    ++undone;
+            }
+            return undone;
+        }
+
         internal int SplitCracksForTests()
         {
             compute_tolerances();
             return split_cracks_alike();
         }
+
+        internal int UndoUselessSplitsForTests() { return undo_useless_splits(); }
 
         // w is an end of edge i, x its other end: a corner of every edge that it lies on. (The tree is asked for the point, not for the box of the edge: that of a long
         // slanted edge meets nearly all others)
