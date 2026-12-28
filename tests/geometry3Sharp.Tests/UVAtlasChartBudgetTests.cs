@@ -176,6 +176,127 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain("MaxCharts", single.Error);
         }
 
+        // the limits of the third try lowered: from limit to more
+        UVAtlasGenerator RunRetry(DMesh3 mesh, int limit, int from, int more)
+        {
+            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = limit, RetryLimitFrom = from, RetryLimit = more };
+            atlas.Compute();
+            output.WriteLine($"limit {limit}: {atlas.Status}, {atlas.ChartCount} charts at limit {atlas.ChartLimit}, {atlas.ChartsOverLimit} over, coverage {atlas.Coverage}");
+            return atlas;
+        }
+
+        // 3 of 12 charts stay over the limits at 12: the atlas at 48 is taken, the one a limit of 48 gives (#4205)
+        [Fact]
+        public void FailureAtTheDefaultLimit_IsTriedWithMoreCharts()
+        {
+            DMesh3 mesh = Bellows(8, 48, 10);
+            UVAtlasGenerator atlas = RunRetry(mesh, 12, 12, 48);
+            AssertAtlas(mesh, atlas);
+            Assert.Equal(48, atlas.ChartLimit);
+            Assert.Equal(12, atlas.MaxCharts);
+            Assert.True(atlas.ChartCount > 12, $"{atlas.ChartCount} charts");
+            Assert.Null(atlas.Error);
+            AssertSameAtlas(Run(mesh, 48), atlas);
+            var again = RunRetry(mesh, 12, 12, 48);
+            again.Compute();
+            AssertSameAtlas(atlas, again);
+        }
+
+        // the result of the second try is copied field by field: none may be forgotten, also one that is added later
+        [Fact]
+        public void EveryResultField_ComesFromTheTryWithMoreCharts()
+        {
+            DMesh3 mesh = Bellows(8, 48, 10);
+            UVAtlasGenerator direct = Run(mesh, 48), first = Run(mesh, 12), atlas = RunRetry(mesh, 12, 12, 48);
+            int differ = 0;
+            foreach (System.Reflection.FieldInfo field in typeof(UVAtlasGenerator).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)) {
+                if (field.Name == "MaxCharts" || field.Name == "Mesh")
+                    continue;
+                object expected = field.GetValue(direct), value = field.GetValue(atlas);
+                if (expected is ParameterizationDistortion d)
+                    Assert.Equal((d.MeanAreaDistortion, d.MeanConformal), (((ParameterizationDistortion)value).MeanAreaDistortion, ((ParameterizationDistortion)value).MeanConformal));
+                else if (expected is System.Collections.ICollection c)
+                    Assert.True(c.Count == ((System.Collections.ICollection)value).Count, field.Name);
+                else if (expected != null && (expected is string || expected.GetType().IsValueType))
+                    Assert.True(expected.Equals(value), $"{field.Name}: {value}, not {expected}");
+                else if (expected != null)
+                    Assert.NotSame(field.GetValue(first), value);
+                if (expected != null && !expected.Equals(field.GetValue(first)))
+                    ++differ;
+            }
+            Assert.True(differ >= 10, $"{differ} fields differ between the two limits");
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void FailureAtTheDefaultLimit_UnderSimilarity(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 mesh = Bellows(16, 16, 8, 1, 0, 3);
+            var moved = new DMesh3(mesh);
+            foreach (int v in moved.VertexIndices())
+                moved.SetVertex(v, s.Apply(moved.GetVertex(v)));
+            UVAtlasGenerator atlas = RunRetry(moved, 32, 32, 128);
+            AssertAtlas(moved, atlas);
+            Assert.Equal(128, atlas.ChartLimit);
+            if (s.IsExact)
+                AssertSameAtlas(RunRetry(mesh, 32, 32, 128), atlas);
+        }
+
+        // a caller's own limit is kept; so is the result where the try with more charts fails too, and where most charts
+        // are over the limits there is no try
+        [Theory]
+        [InlineData(8, 48, 10, 0, 12, 1024, 48)]      // (12 is not the default)
+        [InlineData(8, 48, 10, 0, 12, 12, 13)]        // 13 charts are not enough either
+        [InlineData(8, 48, 10, 0.004, 8, 8, 32)]      // 7 of 8 charts over
+        public void FailureAtALimit_KeepsItsAtlas(int ridges, int around, int perRidge, double noise, int limit, int from, int more)
+        {
+            DMesh3 mesh = Bellows(ridges, around, perRidge, 1, noise, 3);
+            UVAtlasGenerator plain = Run(mesh, limit);
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, plain.Status);
+            UVAtlasGenerator atlas = RunRetry(mesh, limit, from, more);
+            Assert.Equal(limit, atlas.ChartLimit);
+            Assert.Equal(plain.Error, atlas.Error);
+            Assert.Equal(plain.ChartsOverLimit, atlas.ChartsOverLimit);
+            AssertSameAtlas(plain, atlas);
+        }
+
+        // as on Thingi10K 56621: the large part takes all but one chart and ends with fewer in its second pass, the small
+        // part is left with one chart over the limits. The result holds fewer charts than the limit; it still stopped it
+        [Fact]
+        public void PartStarvedByAnEarlierOne_IsTriedWithMoreCharts()
+        {
+            DMesh3 mesh = Bellows(9, 12, 6, 1, 0.004, 37), small = Bellows(2, 8, 4);
+            MeshTransforms.Translate(small, new Vector3d(5, 0, 0));
+            MeshEditor.Append(mesh, small);
+            UVAtlasGenerator plain = Run(mesh, 60);
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, plain.Status);
+            Assert.True(plain.ChartCount < 60, $"{plain.ChartCount} charts");
+            UVAtlasGenerator atlas = RunRetry(mesh, 60, 60, 240);
+            AssertAtlas(mesh, atlas);
+            Assert.Equal(240, atlas.ChartLimit);
+        }
+
+        [Fact]
+        public void SuccessAtTheDefaultLimit_IsNotTriedAgain()
+        {
+            DMesh3 mesh = Bellows(8, 48, 10);
+            UVAtlasGenerator atlas = RunRetry(mesh, 128, 128, 512);
+            AssertAtlas(mesh, atlas);
+            Assert.Equal(128, atlas.ChartLimit);
+            Assert.Equal(1024, new UVAtlasGenerator(mesh).MaxCharts);
+        }
+
+        static void AssertAtlas(DMesh3 mesh, UVAtlasGenerator atlas)
+        {
+            Assert.Equal(UVAtlasStatus.Success, atlas.Status);
+            Assert.Equal(0, atlas.ChartsOverLimit);
+            Assert.Equal(mesh.TriangleCount, atlas.AtlasMesh.TriangleCount);
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
+            Assert.True(MeshDiscCut.IsDiscs(atlas.AtlasMesh, out string why), why);
+        }
+
         // needs more than 128 charts, the former default limit
         [Fact]
         public void DefaultLimit_AllowsMoreThan128Charts()
