@@ -17,7 +17,7 @@ namespace TetRealData
             if (names.Count < 2 || args[0] != "judge") { Console.WriteLine("judge <library | finished | default> <files> [-sides] | facts <file> <out.g3mesh> <id> | judge-faults"); return 2; }
             string arm = names[0];
             foreach (string name in names.Skip(1)) {
-                string id = Path.GetFileNameWithoutExtension(name); DMesh3 mesh = StandardMeshReader.ReadMesh(name);
+                string id = Path.GetFileNameWithoutExtension(name); DMesh3 mesh = StandardMeshReader.ReadMergedMesh(name);
                 Console.WriteLine($"{id} | {arm} | starts, {(Judge.IsClosed(mesh) ? "closed" : "open")}, {mesh.TriangleCount} triangles");       // (kept if the method is cut off)
                 var sw = Stopwatch.StartNew(); TetMesh3 r = Judge.Run(arm, mesh, out string note); double s = sw.Elapsed.TotalSeconds; int tets = r == null ? 0 : r.Tets.Count;
                 Console.WriteLine($"{id} | {arm} | {s:F1} s | computed, {tets} tets");       // (kept if the judge is cut off)
