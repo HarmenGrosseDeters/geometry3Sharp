@@ -10,7 +10,7 @@ namespace gs
         /// <summary>
         /// MarkLostSurface: the longest connected piece of a solid's surface that a result of any step but the alpha wrap lost, more than a quarter of a grid cell from the result: the diagonal of its bounds, as a share of the
         /// diagonal of the input. The cell is 1 / SolidifyResolution of the diagonal. Asked of the file as given: a step before the grid step can lose a piece too, eg a hole fill that runs through a corner. Where the file is open only surface
-        /// that clearly bounds a solid counts (winding numbers above 3/4 and below 1/4 beside it). A piece that is 1 / SolidifyResolution of the diagonal long or deep sets Losses.OuterSurface, or Losses.OpenSurface if all such pieces
+        /// that clearly bounds a solid counts (winding numbers above 3/4 and below 1/4 in magnitude beside it, so parts that are inside out count too). A piece that is 1 / SolidifyResolution of the diagonal long or deep sets Losses.OuterSurface, or Losses.OpenSurface if all such pieces
         /// lie on open sheets that only read like the wall of a solid because of a hole or turned triangles of a body near them. NaN if not measured
         /// </summary>
         public double LostSolidLength { get; private set; } = double.NaN;
