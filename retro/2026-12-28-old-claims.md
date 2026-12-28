@@ -36,3 +36,5 @@ Release list, same kind: "Convex decomposition: Robust" cites no run at all. Its
 2. Repair: swap in the 12-27 figures (text change only).
 3. Alpha wrap: one rerun of the 800 on today's master (existing workflow).
 4. Reading: update the row when #4439 merges.
+
+Update 12-28: the alpha wrap row is no longer suspect. A search of 12-28 (run 52269984700, efb0ac4a; 100 random Thingi10K files up to 50,000 triangles, both settings) found no fault on the real files, one distance fault on a made triangle soup (#3494 comment 8147206059). Sound for those files.
