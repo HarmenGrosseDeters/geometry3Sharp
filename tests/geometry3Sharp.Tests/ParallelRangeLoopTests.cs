@@ -58,6 +58,9 @@ namespace geometry3Sharp.Tests
             return h;
         }
 
+        // (BitConverter.SingleToInt32Bits is not in .NET Framework)
+        static int FloatBits(float f) => BitConverter.ToInt32(BitConverter.GetBytes(f), 0);
+
         static ulong HashGrid(DenseGrid3f grid)
         {
             ulong h = 1469598103934665603UL;
@@ -65,7 +68,7 @@ namespace geometry3Sharp.Tests
             add(grid.ni); add(grid.nj); add(grid.nk);
             float[] buf = grid.Buffer;
             for (int i = 0; i < buf.Length; ++i)
-                add(BitConverter.SingleToInt32Bits(buf[i]));
+                add(FloatBits(buf[i]));
             return h;
         }
 
@@ -707,7 +710,7 @@ namespace geometry3Sharp.Tests
                         gotSide[i] = tree.FastWindingFor(pts[i], 0.5) > 0.5;
                     });
                     for (int i = 0; i < nPts; ++i) {
-                        Assert.Equal(BitConverter.SingleToInt32Bits(refFloats[i]), BitConverter.SingleToInt32Bits(gotFloats[i]));
+                        Assert.Equal(FloatBits(refFloats[i]), FloatBits(gotFloats[i]));
                         Assert.Equal(refSide[i], gotSide[i]);
                     }
                 });
