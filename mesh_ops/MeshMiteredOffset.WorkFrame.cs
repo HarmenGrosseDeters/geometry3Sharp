@@ -157,7 +157,8 @@ namespace gs
             // isolated coincident-vertex triangles were already skipped during input collection).
             if (Mode == OffsetModes.DoubleSided && validFaces < nt) {
                 if (has_uncancelled_invalid_faces(tris, faceValid)) {
-                    fail(OffsetStatus.InvalidInput, "open sheet contains uncancelled degenerate or sliver triangles");
+                    string kind = ExactMeshBoolean.IsWindingClosed(workMesh) ? "closed mesh" : "open sheet";
+                    fail(OffsetStatus.InvalidInput, kind + " contains uncancelled degenerate or sliver triangles");
                     return false;
                 }
             }
