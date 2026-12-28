@@ -147,11 +147,13 @@ namespace geometry3Sharp.Tests
         {
             var p = new[] { new Vector3d(0.135, 0.244, 0.938), new Vector3d(1.893, -0.388, 1.091), new Vector3d(0, 0, 0), new Vector3d(-0.027, 0.154, 0.948), new Vector3d(0.531, 2.052, 0.654),
                 new Vector3d(2.370, 1.466, 0.803), new Vector3d(0.619, 1.894, 0.684) };
+            // (mirrored, the space lies on the other side of the fill)
+            foreach (double mirror in new[] { 1.0, -1.0 })
             foreach (int turn in new[] { 0, 1 }) {
                 var m = new DMesh3();
                 foreach (double f in new[] { 1.0, 1.5 })
                     foreach (Vector3d q in p)
-                        m.AppendVertex(new Vector3d(1, 0.8, 0.8) + f * (q - new Vector3d(1, 0.8, 0.8)));
+                        m.AppendVertex(new Vector3d(mirror, 1, 1) * (new Vector3d(1, 0.8, 0.8) + f * (q - new Vector3d(1, 0.8, 0.8))));
                 for (int i = 0; i < p.Length; ++i) {
                     int j = (i + 1) % p.Length;
                     m.AppendTriangle(turn == 0 ? new Index3i(i, j, p.Length + j) : new Index3i(j, i, p.Length + j));
