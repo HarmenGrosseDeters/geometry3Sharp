@@ -68,14 +68,12 @@ Status of the bullets below: they were last rewritten on 2026-12-08, and later m
 
 ## Open decisions (owner)
 
-Checked on **2026-12-28**. None of the decisions listed here on 2026-12-08 is still open: the merged branches were deleted on 2026-12-25 (the experiment branches were not approved for deletion and stay), `#1774`, `#2153`, `#2226`, `#2409` and `#2426` are closed, R65 is merged (`#2455`, `#2463`), and `#1047` stays a documented tail (owner 2026-11-19; the issue is open). Decided on 2026-12-28: the mesh repair bar of the beta is holes up to 0.1 % of the surface; PR 4372 (experimental marks) may merge; tetrahedra without a wrap are "Usable with stated limits, closed inputs only". The week plan is [plans/week-2026-12-28.md](plans/week-2026-12-28.md).
+Checked on **2026-12-28**. None of the decisions listed here on 2026-12-08 is still open: the merged branches were deleted on 2026-12-25 (the experiment branches were not approved for deletion and stay), `#1774`, `#2153`, `#2226`, `#2409` and `#2426` are closed, R65 is merged (`#2455`, `#2463`), and `#1047` stays a documented tail (owner 2026-11-19; the issue is open). Decided on 2026-12-28: the mesh repair bar of the beta is holes up to 0.1 % of the surface; PR 4372 (experimental marks) may merge; tetrahedra without a wrap are "Usable with stated limits, closed inputs only"; `#3379` is cured before the beta and blocks it; `Remesher` and `Reducer` count as robust, with the time on large models as a named limit (`#4171`). The week plan is [plans/week-2026-12-28.md](plans/week-2026-12-28.md).
 
 - **Repair of thin plates (PRs 4357, 4419):** merge them, although some right results on made files get a thin gap partly filled?
 - **Booleans (PR 4203):** take the narrower hollow mark? Asked after its run on web pairs.
-- **Exact boolean (`#3379`):** accept for the beta that a few results still cross themselves and are reported as not clean?
 - **`MeshAutoRepair`:** what success rate or behaviour does "robust" ask of it?
 - **Alpha wrap (`#3494`):** is the mark on wraps that may have lost solid enough for "robust"?
-- **`Remesher`, `Reducer` (`#4171`):** do runs above 20 s on large models keep them from "robust"?
 - **Do `#4386` (repair) and `#4397` (partition) block the beta?**
 - **Multi-material partition:** end its experimental status? Not needed for the beta.
 - **One array for mesh data (`#4351`):** faster for more peak memory; asked after the memory measurements.
