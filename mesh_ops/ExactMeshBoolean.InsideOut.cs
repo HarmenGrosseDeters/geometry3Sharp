@@ -32,9 +32,9 @@ namespace g3
             public double[] Volume, Area;
             public Vector3d Origin;
             public double Scale;
-            public double Limit, Resolution;        // (the refusal's: what is thin, and what the coordinates resolve)
-            public int ThinParts;                   // (of the input asked last, inside_out_parts)
-            public double ThinVolume;
+            // (of the refusal: what is thin; of the input asked last, inside_out_parts, the thin inside-out parts and their volume)
+            public double Limit, ThinVolume;
+            public int ThinParts;
         }
         InsideOutEffect insideOutEffect;
 
@@ -90,7 +90,7 @@ namespace g3
             }
             // (resolution, 2^-50 of the largest coordinate: rounding moves a point by up to sqrt(3) 2^-53 of it, the two sides of a part together by twice that, and as much again)
             e.Limit = RoundingMaxDisplacement * size;
-            e.Resolution = 8.8817841970012523e-16 * far;
+            double resolution = 8.8817841970012523e-16 * far;
             var named = new List<string>();
             for (int m = 0; m < prepared.Length; ++m) {
                 if (e.OfInput[m] == false)
@@ -99,7 +99,7 @@ namespace g3
                 // two faces that touch but for the last digits)
                 double changed = Math.Abs(e.Volume[2 * m]) + Math.Abs(e.Volume[2 * m + 1]);
                 // (thinner than the coordinates resolve: which way round such a part is, is rounding)
-                if (2 * changed <= e.Resolution * e.Area[m])
+                if (2 * changed <= resolution * e.Area[m])
                     continue;
                 double solid;
                 int parts = inside_out_parts(prepared[m].Input, m, out solid);
@@ -126,9 +126,11 @@ namespace g3
             solid = 0;
             e.ThinParts = 0;
             e.ThinVolume = 0;
-            foreach (List<int> part in closed_parts(mesh, edges)) {
-                solid += scaled_volume_and_area(mesh, part).x;
-                if (changes_by_part(mesh, m, part, triangleOf) || own_part_turned(mesh, m, part, triangleOf))
+            List<bool> joined;
+            List<List<int>> parts = closed_parts(mesh, edges, out joined);
+            for (int k = 0; k < parts.Count; ++k) {
+                solid += scaled_volume_and_area(mesh, parts[k]).x;
+                if (changes_by_part(mesh, m, parts[k], triangleOf) || (joined[k] && own_part_turned(mesh, m, parts[k], triangleOf)))
                     ++count;
             }
             // (thin parts, as thin as the rounding may move the surface: together small beside the solids of the input, they are no loss to speak of)
@@ -156,10 +158,11 @@ namespace g3
             bool there = false;
             for (int k = 0; k < part.Count && there == false; ++k)
                 there = insideOutEffect.Source[triangleOf[part[k]]];
-            // (thinner than the coordinates resolve: which way round such a part is, is rounding)
-            Vector2d size = scaled_volume_and_area(mesh, part);
-            if (2 * size.x <= insideOutEffect.Resolution * size.y || (there || encloses_a_place(mesh, m, part)) == false || is_inside_out(mesh, m, part, triangleOf) == false)
+            // (the cheap question first: a model can have thousands of hollows)
+            List<Vector3d> places = there ? null : places_in_box(mesh, m, part);
+            if ((places != null && places.Count == 0) || is_inside_out(mesh, m, part, triangleOf) == false || (places != null && encloses_one(mesh, part, places) == false))
                 return false;
+            Vector2d size = scaled_volume_and_area(mesh, part);
             if (is_thin(size.x, size.y)) {
                 insideOutEffect.ThinParts++;
                 insideOutEffect.ThinVolume += size.x;
@@ -188,15 +191,27 @@ namespace g3
                     sum += ((mesh.GetVertex(f.b) - a) * scale).Cross((mesh.GetVertex(f.c) - a) * scale).Length;
                 upTo[k] = sum;
             }
-            int negative = 0, next = 0;
-            for (int k = 0; k < part.Count; ++k)
-                for (; next < places && (next + 0.5) / places * sum < upTo[k]; ++next) {
-                    if (is_negative_in_front(m, triangleOf[part[k]], next))
-                        ++negative;
-                    if (2 * negative > places || 2 * (next + 1 - negative) >= places)
-                        return 2 * negative > places;
+            // (the places in an order that covers the whole area evenly from the start, so that a clear answer is known after a quarter of them)
+            int negative = 0;
+            for (int asked = 1; asked <= places; ++asked) {
+                int place = 0;
+                for (int bit = 1, i = asked - 1; bit < places; bit <<= 1, i >>= 1)
+                    place = 2 * place + (i & 1);
+                double at = (place + 0.5) / places * sum;
+                int low = 0, high = part.Count - 1;     // (the first triangle with upTo > at)
+                while (low < high) {
+                    int middle = (low + high) / 2;
+                    if (upTo[middle] > at)
+                        high = middle;
+                    else
+                        low = middle + 1;
                 }
-            return false;
+                if (upTo[low] > at && is_negative_in_front(m, triangleOf[part[low]], place))
+                    ++negative;
+                if (asked == places / 4 && (negative <= 2 || negative >= asked - 2))
+                    return negative > 2;
+            }
+            return 2 * negative > places;
         }
 
         // the winding number of input m in front of its triangle ti, at one of the places that a sequence of low discrepancy (steps of 0.754 and 0.570) spreads over a triangle
@@ -218,23 +233,33 @@ namespace g3
             }
         }
 
-        // does the closed part, that has no piece of the changed region itself, enclose it at one of up to 64 of its places
-        bool encloses_a_place(DMesh3 mesh, int m, List<int> part)
+        // the places of the changed region of input m in the box of a part
+        List<Vector3d> places_in_box(DMesh3 mesh, int m, List<int> part)
         {
             InsideOutEffect e = insideOutEffect;
-            var corners = new Vector3d[3 * part.Count];
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            for (int k = 0; k < part.Count; ++k) {
-                Index3i f = mesh.GetTriangle(part[k]);
-                for (int j = 0; j < 3; ++j) {
-                    corners[3 * k + j] = (mesh.GetVertex(f[j]) - e.Origin) * e.Scale;
-                    box.Contain(corners[3 * k + j]);
-                }
+            foreach (int t in part) {
+                Index3i f = mesh.GetTriangle(t);
+                for (int j = 0; j < 3; ++j)
+                    box.Contain((mesh.GetVertex(f[j]) - e.Origin) * e.Scale);
             }
             var within = new List<Vector3d>();
             foreach (Vector3d place in e.Places[m])
                 if (place.x >= box.Min.x && place.x <= box.Max.x && place.y >= box.Min.y && place.y <= box.Max.y && place.z >= box.Min.z && place.z <= box.Max.z)
                     within.Add(place);
+            return within;
+        }
+
+        // does the closed part enclose one of up to 64 of the places
+        bool encloses_one(DMesh3 mesh, List<int> part, List<Vector3d> within)
+        {
+            InsideOutEffect e = insideOutEffect;
+            var corners = new Vector3d[3 * part.Count];
+            for (int k = 0; k < part.Count; ++k) {
+                Index3i f = mesh.GetTriangle(part[k]);
+                for (int j = 0; j < 3; ++j)
+                    corners[3 * k + j] = (mesh.GetVertex(f[j]) - e.Origin) * e.Scale;
+            }
             int step = 1 + within.Count / 64;
             for (int i = 0; i < within.Count; i += step) {
                 Vector3d p = within[i];
@@ -249,7 +274,7 @@ namespace g3
 
         // The triangles of a closed mesh by parts that are closed by themselves: joined across edges with two triangles; those that end at an edge with more (solids that touch there,
         // or stored several times) joined across these edges too
-        static List<List<int>> closed_parts(DMesh3 mesh, EdgeTable edges)
+        static List<List<int>> closed_parts(DMesh3 mesh, EdgeTable edges, out List<bool> joined)
         {
             int[] triangles, start;
             edge_components(mesh, edges, out triangles, out start);
@@ -271,6 +296,7 @@ namespace g3
                     }
                 }
             var parts = new List<List<int>>();
+            joined = new List<bool>();      // (made of several of these)
             var index = new int[n];
             for (int c = 0; c < n; ++c)
                 index[c] = -1;
@@ -279,7 +305,9 @@ namespace g3
                 if (index[r] < 0) {
                     index[r] = parts.Count;
                     parts.Add(new List<int>());
-                }
+                    joined.Add(false);
+                } else
+                    joined[index[r]] = true;
                 for (int k = start[c]; k < start[c + 1]; ++k)
                     parts[index[r]].Add(triangles[k]);
             }
