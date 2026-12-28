@@ -7,7 +7,7 @@ namespace gs
     /// <summary>
     /// MeshRobustRepair.WallsAcrossBodies (#3930): walls that lie in several bodies together, in none of them alone, and run against one of them at least. The file does not say whether such a wall is that of a hollow space
     /// across the joint of the bodies or a body inside out, so they are only counted.
-    /// They are looked for at points just inside of them: all but MaxOutside of their area must lie in the bodies around, by the sum of the winding numbers (without their signs: some of the bodies can be inside
+    /// They are looked for at points just inside of them, spread over their triangles: all but MaxOutside of their area must lie in the bodies around, by the sum of the winding numbers (without their signs: some of the bodies can be inside
     /// out themselves), and no single body may have as much of it. What lies in the wall, eg a body that stands in the hollow space, is not around it. Serial, no random points.
     /// </summary>
     internal static class MeshRobustRepairWallsAcross
@@ -88,18 +88,40 @@ namespace gs
             DMesh3 m = wall.Mesh;
             var samples = new List<Sample>();
             int n = Math.Min(MaxSamples, m.TriangleCount);
+            var tids = new int[n];
+            double total = 0;
             for (int i = 0; i < n; ++i) {
-                int tid = (int)((long)i * m.TriangleCount / n);      // (a submesh: its ids have no gaps)
-                Vector3d c = m.GetTriCentroid(tid), normal = m.GetTriNormal(tid);
+                tids[i] = (int)((long)i * m.TriangleCount / n);      // (a submesh: its ids have no gaps)
+                total += m.GetTriArea(tids[i]);
+            }
+            foreach (int tid in tids) {
+                Vector3d normal = m.GetTriNormal(tid);
                 if (normal.LengthSquared < 0.5)
                     continue;
-                var ray = new Ray3d(c, -sign * normal);
+                // (a wall can have few large triangles: a part of one can reach out of the bodies, or into another one)
+                double area = m.GetTriArea(tid);
+                int count = Math.Max(1, (int)Math.Ceiling(MaxSamples * area / total));
+                Index3i v = m.GetTriangle(tid);
+                Vector3d a = m.GetVertex(v.a), ab = m.GetVertex(v.b) - a, ac = m.GetVertex(v.c) - a;
                 wall.TriangleFilterF = t => t != tid;
-                int hit = wall.FindNearestHitTriangle(ray);
+                for (int j = 0; j < count; ++j) {
+                    // (its centre, then a sequence that fills a square evenly, folded into the triangle)
+                    double x = 1.0 / 3, y = x;
+                    if (j > 0) {
+                        x = (0.5 + 0.7548776662466927 * j) % 1;
+                        y = (0.5 + 0.5698402909980532 * j) % 1;
+                        if (x + y > 1) {
+                            x = 1 - x;
+                            y = 1 - y;
+                        }
+                    }
+                    var ray = new Ray3d(a + x * ab + y * ac, -sign * normal, true);
+                    int hit = wall.FindNearestHitTriangle(ray);
+                    double way = hit == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(m, hit, ray).RayParameter;
+                    if (way > 0)
+                        samples.Add(new Sample { Point = ray.PointAt(Beside * way), Area = area / count });
+                }
                 wall.TriangleFilterF = null;
-                double way = hit == DMesh3.InvalidID ? 0 : MeshQueries.TriangleIntersection(m, hit, ray).RayParameter;
-                if (way > 0)
-                    samples.Add(new Sample { Point = c + Beside * way * ray.Direction, Area = m.GetTriArea(tid) });
             }
             return samples;
         }
