@@ -463,6 +463,10 @@ namespace g3
         // is outside {0, 1} on a side of some classified piece (it overlaps itself: 2 or more, or it is inside out: -1); null before the classification
         // ran (also after a failure before it)
         internal bool[] WindingOutsideZeroOneOfInput;
+        internal bool[] InsideOutMattersOfInput;
+        bool[] negativeSource;
+        public bool RefuseInsideOutInputs = false;
+        internal int InsideOutRefused;
         internal int[] NestingSelfIntersectingPairsOfInput;
         // tests: called with the input triangle of each component's ray before it is shot (it may throw InvalidOperationException,
         // as a ray that finds no direction does)
@@ -1318,6 +1322,7 @@ namespace g3
             ReorientedTriangles = Contacts = InsideOutCells = InsideOutUndecided = 0;
             InsideOutCellsOfInput = null;
             WindingOutsideZeroOneOfInput = null;
+            InsideOutMattersOfInput = null;
             NestingSelfIntersectingPairsOfInput = null;
             ExactWindingA = ExactWindingB = false;
             ExactWinding = null;
@@ -1627,6 +1632,7 @@ namespace g3
                 return cancelled();
             if (CountInsideOutCells)
                 InsideOutCells = count_inside_out(prepared);
+            InsideOutRefused = RefuseInsideOutInputs && InsideOutMattersOfInput != null && Array.IndexOf(InsideOutMattersOfInput, true) >= 0 ? inside_out_parts(prepared) : 0;
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             // (the box trees are read by the winding queries of the classification only: about 80 bytes per input
