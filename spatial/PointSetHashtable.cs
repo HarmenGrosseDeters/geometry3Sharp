@@ -62,10 +62,34 @@ namespace gs
 		// as asked. The steps are powers of two, so that a scaled copy gets the same cells.
 		internal void BuildForBalls(double cellSize, Vector3d origin, double radius) {
 			Build(cellSize, origin);
+			asked = indexF;
+			Refinements = 0;
 			for (int level = 0; level < MaxRefinements && cellSize > 0 && cellSize / RefineStep >= MinCellsPerRadius * radius && is_crowded(); ++level) {
 				cellSize /= RefineStep;
 				Build(cellSize, origin);
+				++Refinements;
 			}
+		}
+		ShiftGridIndexer3 asked;		// the cells asked for
+		internal int Refinements { get; private set; }		// (tests) how many times the cells were made finer
+
+		// FindInBall, with the points in the order in which the cells asked for give them: the own cell, then its neighbours, each by index. The caller's result can depend on it
+		internal bool FindInBallInOrder(Vector3d pt, double r, int[] buffer, out int count) {
+			if (FindInBall(pt, r, buffer, out count) == false)
+				return false;
+			if (Refinements > 0 && count > 1) {
+				Vector3i own = asked.ToGrid(pt);
+				var keys = new long[count];
+				for (int i = 0; i < count; ++i) {
+					Vector3i offset = asked.ToGrid(Points.GetVertex(buffer[i])) - own;
+					long cell = offset == Vector3i.Zero ? 0 : 1 + Array.IndexOf(gIndices.GridOffsets26, offset);
+					keys[i] = (cell << 32) | (uint)buffer[i];
+				}
+				Array.Sort(keys);
+				for (int i = 0; i < count; ++i)
+					buffer[i] = (int)(uint)keys[i];
+			}
+			return true;
 		}
 		const double RefineStep = 8;
 		const double MinCellsPerRadius = 4;

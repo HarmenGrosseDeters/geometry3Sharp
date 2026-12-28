@@ -786,8 +786,11 @@ namespace geometry3Sharp.Tests
         public void SmallDetailInALargeSceneIsWeldedLikeAlone(double scale)
         {
             DMesh3 scene = SmallDetailInLargeScene(40, true, scale), alone = SmallDetailInLargeScene(40, false, scale);
-            foreach (DMesh3 m in new[] { scene, alone })
-                Assert.True(new MergeCoincidentEdges(m) { MergeDistance = 1e-4 * scale }.Apply());
+            foreach (DMesh3 m in new[] { scene, alone }) {
+                var weld = new MergeCoincidentEdges(m) { MergeDistance = 1e-4 * scale };
+                Assert.True(weld.Apply());
+                Assert.Equal(m == scene, weld.SearchRefinements > 0);
+            }
             Assert.True(scene.CheckValidity(false, FailMode.ReturnOnly));
             Assert.Equal(41 * 41 + 3, scene.VertexCount);
             Assert.Equal(41 * 41, alone.VertexCount);
@@ -798,6 +801,52 @@ namespace geometry3Sharp.Tests
             var duplicates = new RemoveDuplicateTriangles(twice) { VertexTolerance = 1e-4 * scale };
             Assert.True(duplicates.Apply());
             Assert.Equal(1, duplicates.Removed);
+            Assert.True(duplicates.SearchRefinements > 0);
+        }
+
+        // (a search with cells narrower than the distance would throw)
+        [Theory]
+        [InlineData(50)]
+        [InlineData(-50)]
+        public void TheRefinedSearchKeepsToAWideDistance(double distance)
+        {
+            DMesh3 m = SmallDetailInLargeScene(20, true), n = new DMesh3(m);
+            var weld = new MergeCoincidentEdges(m) { MergeDistance = distance };
+            weld.Apply();
+            var duplicates = new RemoveDuplicateTriangles(n) { VertexTolerance = distance };
+            duplicates.Apply();
+            Assert.True(weld.SearchRefinements > 0 && duplicates.SearchRefinements > 0);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+        }
+
+        // Where more than 64 edges lie on one place, they are tried in the order in which the search finds them. Finer cells must not change it
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void RefinedCellsFindInTheSameOrder(int seed)
+        {
+            const double radius = 0.05;
+            var r = new Random(seed);
+            DMesh3 m = SmallDetailInLargeScene(1, true);
+            // (the cells asked for are 1e6 / 64 wide and start at the corner: a cluster on a border of them, and one on a border of finer cells only)
+            double border = 1000001.0 / 64, finer = 210 * border / 32768;
+            for (int i = 0; i < 3000; ++i)
+                m.AppendVertex(new Vector3d(i % 2 == 0 ? border : finer, 100, 0) + 0.15 * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, 0));
+            AxisAlignedBox3d bounds = BoundsUtil.Bounds(m);
+            PointSetHashtable asked = new PointSetHashtable(m), refined = new PointSetHashtable(m);
+            asked.Build(bounds.MaxDim / 64, bounds.Min);
+            refined.BuildForBalls(bounds.MaxDim / 64, bounds.Min, radius);
+            int[] a = new int[4096], b = new int[4096];
+            bool finerCellsGiveAnotherOrder = false;
+            foreach (int v in m.VertexIndices()) {
+                Assert.True(asked.FindInBall(m.GetVertex(v), radius, a, out int na));
+                Assert.True(refined.FindInBall(m.GetVertex(v), radius, b, out int nb));
+                finerCellsGiveAnotherOrder |= a.Take(na).SequenceEqual(b.Take(nb)) == false;
+                Assert.True(refined.FindInBallInOrder(m.GetVertex(v), radius, b, out nb));
+                Assert.Equal(a.Take(na), b.Take(nb));
+            }
+            Assert.True(finerCellsGiveAnotherOrder);
         }
 
         sealed class CountingPoints : IPointSet

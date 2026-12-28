@@ -27,6 +27,7 @@ namespace gs
 
 		/// <summary> the vertex tolerance the last Apply() used (model units) </summary>
 		public double EffectiveVertexTolerance { get; private set; }
+		internal int SearchRefinements;		// (tests) how many times the cells of the search were made finer
         /// <summary> if true, only remove duplicates whose normals agree (dot &gt;= 0.99; with VertexTolerance 0: whose corners run the same way round) </summary>
         public bool CheckOrientation = true;
 
@@ -62,6 +63,7 @@ namespace gs
             double cellSize = bounds.MaxDim / hashN;
             if (VertexTolerance > cellSize) cellSize = VertexTolerance;
             hash.BuildForBalls(cellSize, bounds.Min, Math.Abs(VertexTolerance));
+            SearchRefinements = hash.Refinements;
 
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
