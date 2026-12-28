@@ -277,6 +277,9 @@ namespace gs
                 if (cancel())
                     return null;
                 var solid = Array.IndexOf(near, true) < 0 ? null : new ResultCheck.WindingNumber(tree);
+                double all = 0;
+                for (int k = 0; k < layer.Length; ++k)
+                    all += layer[k] ? copy.GetTriArea(ids[k]) : 0;
                 gParallel.ForEach(Interval1i.Range(ids.Count), k => {
                     if (solid == null || near[k] == false || byParity && layer[k] || cancel())
                         return;
@@ -284,10 +287,12 @@ namespace gs
                     if (layer[k] && Math.Abs(solid.At(c + way)) < 0.5 && Math.Abs(solid.At(c - way)) < 0.5)
                         return;
                     // (a lid that lies on the solid around its pit: that point can be above the solid, others are above the pit. And with solid on both sides a small body can touch the face of
-                    // a large one there, whose other parts bound the solid: without that face the copy would be open)
-                    var samples = new Vector3d[FoldSamples * FoldSamples];
+                    // a large one there, whose other parts bound the solid: without that face the copy would be open. Or a sheet runs through solid there and closes a narrow slit beside it:
+                    // more points on a triangle that is large among the layers)
+                    int dim = layer[k] == false ? FoldSamples : Math.Max(FoldSamples, Math.Min(LidSamples, (int)Math.Ceiling(LidSamples * Math.Sqrt(copy.GetTriArea(ids[k]) / all))));
+                    var samples = new Vector3d[dim * dim];
                     Index3i v = copy.GetTriangle(ids[k]);
-                    MeshRobustRepairLostArea.Samples(copy.GetVertex(v.a), copy.GetVertex(v.b), copy.GetVertex(v.c), FoldSamples, samples, 0);
+                    MeshRobustRepairLostArea.Samples(copy.GetVertex(v.a), copy.GetVertex(v.b), copy.GetVertex(v.c), dim, samples, 0);
                     layer[k] = Array.Exists(samples, p => Math.Abs(solid.At(p + way)) < 0.5 && Math.Abs(solid.At(p - way)) < 0.5);
                 });
                 if (cancel())

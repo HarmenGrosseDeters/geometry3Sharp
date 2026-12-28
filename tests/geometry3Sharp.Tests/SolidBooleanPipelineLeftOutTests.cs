@@ -835,6 +835,22 @@ namespace geometry3Sharp.Tests
             Assert.InRange(d.LeftOut.Sum(x => x.Volume), 1.0, 4.0);
         }
 
+        // a sheet through solid that closes a slit 0.8 wide: 6 x 6 points of its two triangles all miss the slit
+        [Fact]
+        public void ASheetThroughSolidThatClosesANarrowSlit_IsLeftOut()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(Join(Minus(LidBlock(0, 0, 0, 10, 10, 10), LidBlock(3.1, 2, 1, 3.9, 8, 11)), BothSides(Square(0.5, 0.5, 9.5, 9.5, 9))), s);
+                SolidBooleanPipeline.CopyDifference d = SolidBooleanPipeline.CopyDifference.Find(m, m, false, () => false);
+                Assert.Equal(4, d.Parts.Sum(x => x.Triangles));
+                Assert.InRange(d.LeftOut.Sum(x => x.Volume) / Math.Pow(s.Scale, 3), 0.02 * 957, 0.1 * 957);
+            }
+            // (as given it cancels in the boolean, and the result says so)
+            var p = new SolidBooleanPipeline(Join(Minus(LidBlock(0, 0, 0, 10, 10, 10), LidBlock(3.1, 2, 1, 3.9, 8, 11)), BothSides(Square(0.5, 0.5, 9.5, 9.5, 9))), LidBlock(20, 0, 0, 21, 1, 1), Ops.Union) { RepairOnRefusalRefuseNotConfirmed = false };
+            Assert.True(p.Compute(), Text(p));
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
         // a lid of n x k cells; diagonals: which cells have the first one
         static DMesh3 Grid(double x0, double x1, double z, int n, int k, System.Func<int, bool> first, bool down)
         {
