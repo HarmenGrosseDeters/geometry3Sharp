@@ -210,7 +210,7 @@ static class Program
                 var p = new SolidBooleanPipeline(new[] { Soup(FineBox(Vector3d.Zero, new Vector3d(1, 1, 1), n)), Soup(FineBox(off, new Vector3d(1, 1, 1), n)) }, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 4 };
                 p.Compute();
                 var r = p.Report;
-                var pp = new SolidBooleanPipeline(p.Inputs, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 4, PairContacts = true };
+                var pp = new SolidBooleanPipeline(p.Inputs, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 4, PairContactsMode = SolidBooleanPipeline.PairContactsModes.On };
                 pp.Compute();
                 var q = pp.Report;
                 Console.WriteLine($"| {n} | {name} | {r.BooleanTriangles} | {r.ResultTriangles} | {r.ContactsResult} | {r.StopReason} | {r.BlockedByGuard} / {r.BlockedByQuality}, {r.BlockedAtContacts} | {q.ResultTriangles}, {q.ContactsResult}, {q.StopReason}, {q.PairedCollapses}, {Short(q.NotCleanReason)} |");
@@ -234,7 +234,7 @@ static class Program
             foreach (double f in new[] { 0.25, 0.1 }) {
                 var off = new SolidBooleanPipeline(c.Inputs, c.Op) { TargetFraction = f };
                 off.Compute();
-                var on = new SolidBooleanPipeline(c.Inputs, c.Op) { TargetFraction = f, PairContacts = true };
+                var on = new SolidBooleanPipeline(c.Inputs, c.Op) { TargetFraction = f, PairContactsMode = SolidBooleanPipeline.PairContactsModes.On };
                 on.Compute();
                 var a = off.Report; var b = on.Report;
                 if (a.ContactsBoolean == 0 && f == 0.25) { Console.WriteLine($"| {c.Name} | {a.BooleanTriangles} | 0 | (no contacts: the same result, {a.ResultTriangles} = {b.ResultTriangles} tris: {(a.ResultTriangles == b.ResultTriangles)}) |"); }

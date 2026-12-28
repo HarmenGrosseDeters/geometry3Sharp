@@ -384,7 +384,7 @@ g3cli mitered_offset part.stl part_offset.stl --distance 1.0 --mode outward --mi
 g3cli mitered_offset sheet.obj thick.stl --distance 0.5 --mode double_sided
 ```
 
-- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--outward-octree-drop` (default `false`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
+- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
 - **JSON fields:** `input`, `output`, `mode`, `distance`, `miter_limit`, `offset_status`, `polyhedra_count`, `contacts`, `rounding_clean`, `input_mesh`, `mesh`, `warnings`.
 - **Errors:** returns `empty_mesh` (with `offset_status` and `polyhedra_count`) when an inward offset consumes the entire solid; `cancelled` on cancellation; `operation_failed` for other non-success statuses.
 
