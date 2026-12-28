@@ -176,10 +176,15 @@ namespace g3cli.Tests
             Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
             Assert.InRange(D(r["gone_surface_share"]), 0.12, 0.15);
             Assert.Contains("--max-lost-surface-share", r.ToJsonString());
+            // the message ends with the next step
+            Assert.Equal(MeshRobustRepair.NextStepWrapInput, S(r["next_step"]));
+            Assert.Contains(MeshRobustRepair.NextStepWrapInput, S(r["message"]));
             Assert.False(System.IO.File.Exists(output));
             (_, r) = Run("qa", input, "--repair-mode", "robust", "--output", m.Path_("fin_qa_refused.obj"), "--compact");
             Assert.False(B(r["repair_actions"]["succeeded"]));
             Assert.Equal("surface_lost", S(r["repair_actions"]["result_code"]));
+            Assert.Equal(MeshRobustRepair.NextStepWrapInput, S(r["repair_actions"]["next_step"]));
+            Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith(MeshRobustRepair.NextStepWrapInput));
             foreach (string wrong in new[] { "-0.1", "1.5" })
                 Assert.Equal(ResultCodes.ExitCode("invalid_arguments"), Run("repair", input, output, "--max-lost-surface-share", wrong, "--compact").Item1);
 
@@ -187,6 +192,7 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal(new[] { "open_surface" }, r["result_losses"].AsArray().Select(S));
             Assert.InRange(D(r["lost_surface_share"]), 0.13, 0.15);                  // 4 of 28.4
+            Assert.Contains(r["warnings"].AsArray().Select(S), w => w.StartsWith(MeshRobustRepair.NextStepWrapInput));
             Assert.Equal(D(r["lost_surface_share"]), D(r["lost_open_surface_share"]));
             Assert.Contains(r["warnings"].AsArray().Select(S), w => w == "the repair lost open surface (eg a sheet) of the input: " +
                 (100 * D(r["lost_surface_share"])).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of its area");
@@ -729,14 +735,15 @@ namespace g3cli.Tests
             var none = new System.Text.Json.Nodes.JsonObject();
             Commands.AddLosses(none, new MeshRobustRepair(new DMesh3()));
             Assert.Null(none["input_wrap_reason"]);
+            Assert.Null(none["next_step"]);
         }
 
         [Fact]
         public void Repair_EveryResultReasonOfMeshRobustRepair_HasACode()
         {
-            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit and the InputWrap* texts of InputWrapReason, not of ResultReason)
+            // the next new reason constant must get a code in Commands.ReasonCode (the TargetLimit* texts are values of AlphaWrapTargetLimit and the InputWrap* texts of InputWrapReason and NextStepWrapInput of NextStep, not of ResultReason)
             var reasons = typeof(MeshRobustRepair).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly)
-                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit")
+                .Where(f => f.IsLiteral && f.FieldType == typeof(string) && !f.Name.StartsWith("TargetLimit") && f.Name != nameof(MeshRobustRepair.NextStepWrapInput)
                     && f.Name != nameof(MeshRobustRepair.InputWrapSurfaceFile) && f.Name != nameof(MeshRobustRepair.InputWrapLostSurface) && f.Name != nameof(MeshRobustRepair.InputWrapFilledSpace)).ToList();
             Assert.True(reasons.Count >= 9, reasons.Count + " reason constants");
             foreach (var f in reasons)

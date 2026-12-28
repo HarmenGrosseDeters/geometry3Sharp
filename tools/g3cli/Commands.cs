@@ -336,7 +336,7 @@ namespace g3cli
                         AddLosses(refused, repair);
                         throw new CommandException(ResultCodes.OperationFailed,
                             "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
-                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair), refused);
+                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair) + (repair.NextStep == "" ? "" : ". " + NextStepText(repair)), refused);
                     }
                     result = repair.Mesh;
                     o["used_exact_resolve"] = repair.UsedExactResolve;
@@ -360,6 +360,7 @@ namespace g3cli
                     string lost = LossWarning(repair);
                     if (lost != "") warnings.Add(lost);
                     if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
+                    if (repair.NextStep != "") warnings.Add(NextStepText(repair));
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -496,6 +497,7 @@ namespace g3cli
             o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
+            o["next_step"] = repair.NextStep == "" ? null : repair.NextStep;
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
@@ -518,6 +520,12 @@ namespace g3cli
             o["lost_open_surface_share"] = MeshReport.Num(repair.OpenSurface);
             o["thickened_surface_share"] = MeshReport.Num(repair.Thickened);
             o["divided_space_share"] = MeshReport.Num(repair.Divided);
+        }
+
+        /// <summary> what the user can try next (MeshRobustRepair.NextStep), and that this tool has no switch for it </summary>
+        internal static string NextStepText(MeshRobustRepair repair)
+        {
+            return repair.NextStep + " (an option of the library, not of this tool)";
         }
 
         /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
