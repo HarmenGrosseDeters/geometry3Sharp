@@ -873,6 +873,25 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a negative tolerance works as its size, also where a pair lies on both sides of a border of the finer cells
+        [Theory]
+        [InlineData(1e-2)]
+        [InlineData(-1e-2)]
+        public void DuplicatesInACrowdedScene_AreAllFound(double tolerance)
+        {
+            var r = new Random(1);
+            DMesh3 m = DMesh3.WithoutNormals();
+            for (int i = 0; i < 3200; ++i) {
+                int x = i % 40, y = i / 40 % 40;
+                var o = new Vector3d(0.301 * x + 3e-4 * (y * 7919 % 1000), 0.301 * y + 3e-4 * (x * 6421 % 1000), 0) + 5e-3 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble());
+                m.AppendTriangle(m.AppendVertex(o), m.AppendVertex(o + Vector3d.AxisX), m.AppendVertex(o + Vector3d.AxisY));
+            }
+            m.AppendTriangle(m.AppendVertex(new Vector3d(1e4, 1e4, 0)), m.AppendVertex(new Vector3d(1e4 + 1, 1e4, 0)), m.AppendVertex(new Vector3d(1e4, 1e4 + 1, 0)));
+            var duplicates = new RemoveDuplicateTriangles(m) { VertexTolerance = tolerance };
+            Assert.True(duplicates.Apply() && duplicates.SearchRefinements > 0);
+            Assert.Equal(1600, duplicates.Removed);
+        }
+
         sealed class CountingPoints : IPointSet
         {
             public DMesh3 Mesh;

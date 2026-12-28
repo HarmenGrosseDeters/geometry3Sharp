@@ -51,7 +51,7 @@ namespace gs
                 remove_exact();
                 return true;
             }
-            double merge_r2 = VertexTolerance * VertexTolerance;
+            double merge_r2 = VertexTolerance * VertexTolerance, radius = Math.Abs(VertexTolerance);
 
             // construct hash table for edge midpoints
             TriCentroids pointset = new TriCentroids() { Mesh = this.Mesh };
@@ -61,8 +61,8 @@ namespace gs
             // that span far less than hashN * VertexTolerance
             AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
             double cellSize = bounds.MaxDim / hashN;
-            if (VertexTolerance > cellSize) cellSize = VertexTolerance;
-            hash.BuildForBalls(cellSize, bounds.Min, Math.Abs(VertexTolerance));
+            if (radius > cellSize) cellSize = radius;
+            hash.BuildForBalls(cellSize, bounds.Min, radius);
             SearchRefinements = hash.Refinements;
 
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
@@ -78,7 +78,7 @@ namespace gs
 
                 Vector3d centroid = Mesh.GetTriCentroid(tid);
 				int N;
-				while (hash.FindInBall(centroid, VertexTolerance, buffer, out N) == false)
+				while (hash.FindInBall(centroid, radius, buffer, out N) == false)
 					buffer = new int[2 * buffer.Length];        // too many points for the buffer: grow it
 				if (N == 1 && buffer[0] != tid)
 					throw new Exception("RemoveDuplicateTriangles.Apply: how could this happen?!");
