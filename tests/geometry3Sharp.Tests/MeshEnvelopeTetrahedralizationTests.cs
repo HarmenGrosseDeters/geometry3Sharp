@@ -400,6 +400,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(eps < 3, found > 0);       // (at 3 nothing is far)
         }
 
+        // the same amount of work in small and in large pieces stops at the same limits, and says the same amount
+        [Fact]
+        public void TheLimitOnWork_DoesNotDependOnThePieces()
+        {
+            const int total = 126000; var said = new List<string>();
+            foreach (int piece in new[] { 1, 7, 360, 18000, 31500, 126000 }) {
+                string s = ""; foreach (long limit in new long[] { 1, 19999, 20000, 20001, 20005, 20100, 39000, 39999, 40000, 47000, 100000, 119999, 120000, 120001, 125999, 200000 }) {
+                    var work = new EnvelopeWork(null, limit); bool stopped = false; try { for (int done = 0; done < total; done += piece) work.Add(piece, "tested"); } catch (EnvelopeStop e) { stopped = !e.Cancelled; }
+                    Assert.Equal(limit < 120000, stopped); s += work.Done + " ";
+                }
+                said.Add(s);
+            }
+            Assert.All(said, s => Assert.Equal(said[0], s));
+        }
+
         // in a wall thinner than twice the tolerance every point is near the input, so its rim could move in and no limit would see it
         [Fact]
         public void TheRimOfAVeryThinFin_StaysWhereItIs()
