@@ -18,10 +18,27 @@ namespace g3
             CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            count_non_finite();
             if (check_applies())
                 reduce_and_check();
             else
                 reduce_once(true);
+        }
+
+        /// <summary>
+        /// Output: the number of vertices with a coordinate that is NaN or infinite, as the last ReduceTo... or FastCollapsePass
+        /// found them before it started. The reduction goes on around them; above 0 the mesh is not usable as it is.
+        /// </summary>
+        public int NonFiniteVertices;
+
+        void count_non_finite()
+        {
+            int n = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if (mesh.GetVertex(vid).IsFinite == false)
+                    n++;
+            }
+            NonFiniteVertices = n;
         }
 
         // one reduction, as DoReduce before the check; report: the stages go to Progress
@@ -245,6 +262,7 @@ namespace g3
             CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            count_non_finite();
 
             ensure_vertex_pairs();
             StageProgressReporter prevProgress = activeProgress;

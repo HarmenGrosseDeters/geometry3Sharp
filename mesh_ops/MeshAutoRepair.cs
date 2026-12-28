@@ -322,7 +322,7 @@ namespace gs
         /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
-        /// <returns>false if cancelled, or if the repair removed every triangle of a mesh that had some (eg no triangle shares an edge with another one), otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()) or crosses itself (see CheckSelfIntersections); throws ArgumentNullException if Mesh is null</returns>
+        /// <returns>false if cancelled, or if the repair removed every triangle of a mesh that had some (eg no triangle shares an edge with another one, or every triangle has a corner that is NaN or infinite; vertices with such a coordinate are dropped with their triangles first), otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()) or crosses itself (see CheckSelfIntersections); throws ArgumentNullException if Mesh is null</returns>
         public bool Apply()
         {
             ResultSelfIntersects = null;
@@ -330,6 +330,9 @@ namespace gs
             KeptHollowSpaces = DoubtfulHollowSpaces = UnclearHollowSpaces = 0;
             DMesh3 given = (ResultVolumeSamples > 0 || KeepHollowSpaces) && Mesh != null ? new DMesh3(Mesh, false, MeshComponents.None) : null;
             if (repair(given) == false)
+                return false;
+            // (the triangles with such a corner were dropped at the start; a result that still has one is not usable)
+            if (triangles_finite(Mesh) == false)
                 return false;
             if (CheckSelfIntersections && triangles_finite(Mesh))
                 ResultSelfIntersects = MeshRepairMetrics.HasSelfIntersections(Mesh);
@@ -346,6 +349,16 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        void drop_non_finite()
+        {
+            foreach (int vid in Mesh.VertexIndices().Where(v => Mesh.GetVertex(v).IsFinite == false).ToList()) {
+                foreach (int tid in Mesh.VtxTrianglesItr(vid).ToList())
+                    Mesh.RemoveTriangle(tid, true, false);      // (with the corners that only it had)
+                if (Mesh.IsVertex(vid))
+                    Mesh.RemoveVertex(vid);
+            }
         }
 
         // (the exact tests throw for a corner that is not finite, and the repair itself does not)
@@ -391,6 +404,9 @@ namespace gs
 
             // (joined to the mesh, a copy of a triangle takes the edges of the triangle's real neighbours, #3654)
             MeshRobustRepairRepeats.DropMistakes(Mesh);
+
+            // (a corner that is NaN or infinite has no place: its triangles are dropped, and the holes filled like any other)
+            drop_non_finite();
 
             // (from the input, before anything is removed: the same tolerances for all rounds)
             compute_tolerances();
