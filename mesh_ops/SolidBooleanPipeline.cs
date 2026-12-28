@@ -111,7 +111,7 @@ namespace gs
         public int UnclearShellsFilled;
         /// <summary>
         /// with MeshRobustRepair: walls that lie in several bodies of the input together (MeshRobustRepair.WallsAcrossBodies): hollow spaces, or bodies inside out. The input does not say which, and the
-        /// repaired copy has the one or the other. Not a fault by itself, sets no mark
+        /// repaired copy has the one or the other. Not a fault by itself; RepairLosses has UnclearHollowSpace then
         /// </summary>
         public int WallsAcrossBodies;
         /// <summary> with MeshRobustRepair: closed walls that run inward under a hole of the surface around them (MeshRobustRepair.WallsUnderAHole): hollow spaces, or bodies inside out </summary>
