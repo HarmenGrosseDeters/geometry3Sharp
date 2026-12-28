@@ -18,7 +18,7 @@ namespace gs
     internal static class MeshRobustRepairHollows
     {
         internal const int MaxShells = 1000;
-        internal const int Points = 32, MinPoints = 8, Tries = 2048;
+        const int Points = 32, MinPoints = 8, Tries = 2048;
 
         /// <summary> false if no component of mesh lies in the box of another: Count is then 0 and 0. Cheap (components and boxes) </summary>
         public static bool HasInnerShell(DMesh3 mesh)
@@ -139,6 +139,9 @@ namespace gs
         /// <summary> a gap at rounding level (owner 2026-12-23): 1 micrometre in a body of 100 mm </summary>
         const double MaxThin = 1e-5;
 
+        /// <summary> a shell that encloses less than this share of the result's volume, and has fewer than MinPoints points where the result is solid, is not asked further </summary>
+        const double MinShell = 1e-6;
+
         // HollowKept: a hollow space that the result has. Apart: most of the shell's inside is solid by the shell alone, eg a body in a hollow space
         enum Kinds { None, HollowKept, HollowFilled, SameFilled, Apart }
         struct Shell
@@ -169,6 +172,7 @@ namespace gs
                 givenTree.FastWindingNumber(Vector3d.Zero);
             }
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
+            double volume = Math.Abs(MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x);
             Action<int> judge = (k) => {
                 shells[k] = new Shell { Triangles = comps[inner[k]].Indices, Box = boxes[inner[k]] };
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
@@ -249,8 +253,16 @@ namespace gs
                 if (shells[k].Kind != Kinds.SameFilled) {
                     var filled = new ShellPoints { Box = box };
                     filled.Inside.AddRange(enclosed.FindAll(p => solid(p)));
-                    if (filled.Inside.Count >= MinPoints) {
-                        filled.Area = MeshMeasurements.VolumeArea(own.Mesh, own.Mesh.TriangleIndices(), own.Mesh.GetVertex).y;
+                    // (a body that nearly fills a hollow space leaves a gap at the wall: the random points miss it, those just inside the wall do not. A speck, as real files have them, does not matter)
+                    Vector2d size = MeshMeasurements.VolumeArea(own.Mesh, own.Mesh.TriangleIndices(), own.Mesh.GetVertex);
+                    if (filled.Inside.Count < MinPoints) {
+                        if (Math.Abs(size.x) < MinShell * volume)
+                            filled.Inside.Clear();
+                        else
+                            filled.Inside.AddRange(at_the_wall(own.Mesh).Where(p => Math.Abs(own.FastWindingNumber(p)) >= 0.75 && solid(p)));
+                    }
+                    if (filled.Inside.Count > 0) {
+                        filled.Area = size.y;
                         shells[k].Probe = filled;
                     }
                 }
@@ -287,6 +299,19 @@ namespace gs
                 if (solid(shell.GetTriCentroid(t) - off * normal)) ++yes;
             }
             return asked > 0 && 10 * yes >= 9 * asked;
+        }
+
+        // points close to the wall on both sides of up to 2 * Points of its triangles
+        static IEnumerable<Vector3d> at_the_wall(DMesh3 shell)
+        {
+            double off = 1e-6 * MeshRobustRepairLostParts.diagonal(shell.CachedBounds);
+            int n = Math.Min(2 * Points, shell.TriangleCount);
+            for (int i = 0; i < n; ++i) {
+                int t = (int)((long)i * shell.TriangleCount / n);
+                Vector3d c = shell.GetTriCentroid(t), step = off * shell.GetTriNormal(t);
+                yield return c - step;
+                yield return c + step;
+            }
         }
 
         static void mark_thin(Shell[] shells, DMesh3 reading, DMesh3 result)
