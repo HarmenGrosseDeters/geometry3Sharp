@@ -75,7 +75,7 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 
 ### Statuses and a Given Field
 
-- **Before the first `Compute()`:** `QuadRemesher.Status` and `CrossField.Status` are `NotComputed`` was never called looked usable, #1786); a `Compute()` that throws leaves `NotComputed` too (also in the second run on the refined copy of a closed input). `QuadRemesher.FieldStatus` is `NotComputed` when the run was refused before a field was computed or given.
+- **Before the first `Compute()`:** `QuadRemesher.Status` and `CrossField.Status` are `NotComputed`; a `Compute()` that throws leaves `NotComputed` too (also in the second run on the refined copy of a closed input). `QuadRemesher.FieldStatus` is `NotComputed` when the run was refused before a field was computed or given.
 - **A given `Field` or `Frames` and a coarse closed input (S4, #1786):** the retry on a refined copy requires both options to be null because a supplied `Field` or `Frames` belongs to `Mesh`. If a closed input reports `NoFaces` with either option supplied, the error explains why the retry was skipped and suggests using a finer mesh or leaving both options null.
 
   On the union of two boxes turned by 3 degrees, the supplied field gives `NoFaces` and the remesher's own field succeeds after refinement with a closed result (#2094). A box cut by a box turned by 10 degrees also gives `NoFaces` with a supplied field, and succeeds after refinement with crease preservation off.

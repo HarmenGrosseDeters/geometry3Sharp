@@ -8,7 +8,7 @@ Before the guards of issue #1578, `PreventNormalFlips` held 1 to 11 triangles fa
 
 ## Quad status before #1786
 
-(they were `Success`, so a field whose `Compute()
+Before #1786 the status before the first `Compute()` was `Success`, so a field that was never computed looked usable.
 
 ## ARAP trial iterations: former default (#2708)
 
