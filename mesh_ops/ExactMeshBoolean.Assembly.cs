@@ -639,17 +639,13 @@ namespace g3
         // positions with two or more vertices (Contacts)
         static int count_contacts(DMesh3 mesh)
         {
-            var seen = new Dictionary<Vector3d, int>();
+            var seen = new FlatVector3dIntMap(mesh.VertexCount);
             int contacts = 0;
             foreach (int v in mesh.VertexIndices()) {
                 Vector3d p = mesh.GetVertex(v);
-                // (-0.0 and 0.0 are one position: Vector3d's equality compares with ==, and double's hash is the same
-                // for both, on .NET Framework as on .NET)
-                int n;
-                seen.TryGetValue(p, out n);
-                if (n == 1)
+                // (-0.0 and 0.0 are one position: FlatVector3dIntMap normalizes -0.0 to 0.0)
+                if (seen.Increment(p) == 1)
                     contacts++;
-                seen[p] = n + 1;
             }
             return contacts;
         }

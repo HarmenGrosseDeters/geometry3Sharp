@@ -1048,7 +1048,7 @@ namespace g3
             int vertexCount = 0;
             foreach (DMesh3 mesh in Meshes)
                 vertexCount += mesh.VertexCount;
-            var index = new Dictionary<Vector3d, int>(vertexCount);
+            var index = new FlatVector3dIntMap(vertexCount);
             VertexPoints = new int[Meshes.Count][];
             coverVertexPoints = CoverMesh != null ? new int[CoverMesh.MaxVertexID] : null;
             for (int mi = 0; mi <= Meshes.Count; ++mi) {
@@ -1063,7 +1063,7 @@ namespace g3
                     int id;
                     if (index.TryGetValue(v, out id) == false) {
                         id = new_id();
-                        index[v] = id;
+                        index.Set(v, id);
                         inputCoords.Set(id, v);
                         Vector3d a = Vector3d.Zero;
                         double e = 0;
