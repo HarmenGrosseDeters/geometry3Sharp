@@ -27,7 +27,8 @@ A new real-data check needs no workflow of its own if it fits `real-data-run.yml
 
 A limit registered before a run ("at least 2 % of files", "at least 20 % faster") is the **prediction**. It is not changed afterwards, and a miss is always reported first.
 
-- **Hard limits.** A silent wrong result and a lost right result are not traded against a gain.
+- **Never traded.** A silent wrong result is not traded against any gain.
+- **Always the owner's decision.** A lost right result goes to the owner with the numbers, for example 12 results clearly better and 1 worse.
 - **Everything else is weighed as gain against cost:** how large the gain is and on how many real inputs, what gets worse (time, memory, quality, more refusals, more code and options) and by how much.
 - **A narrow miss with a clear gain goes to a decision, not to the end of the work.** The report gives the gain, the cost, the sample size and the smallest next run that would settle it. Then the work goes on or stops for a stated reason.
 - A large gain can be worth a cost above a limit (20 % more time for 60 % better results), and a gain too small to matter can be rejected although it meets one.
