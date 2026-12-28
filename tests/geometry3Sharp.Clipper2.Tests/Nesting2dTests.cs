@@ -606,6 +606,30 @@ namespace geometry3Sharp.Clipper2.Tests
                 $"Cancel lag exceeded 1s: {sw.Elapsed.TotalMilliseconds - triggerMs:F1}ms");
         }
 
+        [Fact]
+        public void Nesting2d_AllPlacedAreBoxes_BoxFitsInsideConcaveNotch()
+        {
+            // L-shape (0,0 10,0 10,4 4,4 4,10 0,10) placed first; the 5x5 square only fits inside its concave notch,
+            // so Stage B must run even though the second part is a box (kills |= in place of &= on AllPlacedAreBoxes).
+            var parts = new List<GeneralPolygon2d> {
+                LShape(10.0, 4.0),
+                Rect(0.0, 0.0, 5.0, 5.0)
+            };
+            var opts = new Nesting2dOptions {
+                SheetWidth = 10.0,
+                SheetHeight = 10.0,
+                PartSpacing = 0.0,
+                RotationStepDegrees = 0.0,
+                MaxSheets = 1
+            };
+            Nesting2dResult res = new Nesting2d().Pack(parts, opts);
+            Assert.Equal(Nesting2dStatus.Success, res.Status);
+            Assert.Equal(2, res.Placements.Count);
+            Assert.Single(res.Sheets);
+            Assert.Empty(res.UnplacedPartIndices);
+            VerifyHardInvariants(parts, opts, res);
+        }
+
         static string PlacementHash(Nesting2dResult r)
         {
             using var sha = System.Security.Cryptography.SHA256.Create();
