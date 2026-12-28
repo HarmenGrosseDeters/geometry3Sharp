@@ -39,7 +39,9 @@ static class Program
         r.Shuffle(v); r.Shuffle(t);
         DMesh3 n = DMesh3.WithoutNormals();
         var map = new int[m.MaxVertexID];
-        foreach (int x in v) map[x] = n.AppendVertex(m.GetVertex(x));
+        // (another order alone changes little on one core, so it would look free of noise: every vertex also moves by up to a thousandth of the mean edge)
+        double move = 1e-3 * m.EdgeIndices().Average(e => { Index2i ev = m.GetEdgeV(e); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); });
+        foreach (int x in v) map[x] = n.AppendVertex(m.GetVertex(x) + move * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
         foreach (int x in t) { Index3i c = m.GetTriangle(x); int k = r.Next(3); n.AppendTriangle(map[c[k]], map[c[(k + 1) % 3]], map[c[(k + 2) % 3]]); }
         return n;
     }
@@ -98,8 +100,15 @@ static class Program
 
     struct Q { public double Largest, Mean, Angle, P01, BorderAngle, BorderDistance, BorderTriangles; public int Triangles, Crossings; public string Defects; }
 
-    // over every vertex and triangle center of a (random samples miss the farthest point of a large mesh: it then looks up to twice as good)
-    static double Farthest(DMesh3 a, DMeshAABBTree3 to)
+    // the exact largest distance both ways, within 2 % (random samples miss the farthest point of a large mesh)
+    static double Farthest(DMesh3 a, DMeshAABBTree3 ta, DMesh3 b, DMeshAABBTree3 tb)
+    {
+        double some = Math.Max(FromPoints(a, tb), FromPoints(b, ta));
+        if (some < 1e-9 * a.GetBounds().DiagonalLength) return some;        // (the flat box of the canary: large flat triangles over small ones never meet a tolerance near 0)
+        var h = new MeshHausdorffDistance(a, b) { SpatialA = ta, SpatialB = tb, PatchBound = true, Tolerance = Math.Max(0.02 * some, 1e-6 * a.GetBounds().DiagonalLength) };
+        return h.Compute() && h.Converged ? Math.Max(some, h.LowerBound) : double.NaN;
+    }
+    static double FromPoints(DMesh3 a, DMeshAABBTree3 to)
     {
         Vector3d[] p = a.VertexIndices().Select(a.GetVertex).Concat(a.TriangleIndices().Select(a.GetTriCentroid)).ToArray();
         double[] d = new double[p.Length];
@@ -126,7 +135,7 @@ static class Program
         int[] at = Enumerable.Range(0, ts.Length).Where(i => near[i]).ToArray();
         double[] sorted = angle.OrderBy(x => x).ToArray();
         return new Q {
-            Largest = 100 / m.GetBounds().DiagonalLength * Math.Max(Farthest(m, new DMeshAABBTree3(c, true)), Farthest(c, tree)), Mean = k * Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh),
+            Largest = 100 / m.GetBounds().DiagonalLength * Farthest(m, tree, c, new DMeshAABBTree3(c, true)), Mean = k * Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh),
             Angle = angle.Average(), P01 = sorted[sorted.Length / 100], BorderAngle = at.Length == 0 ? 0 : at.Average(i => angle[i]),
             BorderDistance = 100 / m.GetBounds().DiagonalLength * at.Sum(i => area[i] * dist[i]) / Math.Max(1e-300, at.Sum(i => area[i])), BorderTriangles = at.Length,
             Triangles = c.TriangleCount, Crossings = MeshRepairMetrics.SelfIntersections(c), Defects = MeshRobustRepair.FindDefects(c, false).ToString()

@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: Reducer.PatchMode on fresh web models (#2229), dispatched with ref=claude/parallel-reducer-run.
+# RUN BRANCH ONLY, not for merge: Reducer.PatchMode on fresh web models (#2229), dispatched with ref=claude/parallel-reducer-run2.
 # Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
