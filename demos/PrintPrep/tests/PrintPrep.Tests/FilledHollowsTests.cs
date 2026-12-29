@@ -75,7 +75,7 @@ public class FilledHollowsTests
 
     [Theory]
     [InlineData(0.0005, 0.01, 1.5, true, false)]   // inside, a gap at rounding level: closed and told
-    [InlineData(0.6, 0.002, 0.7, false, true)]     // a dent in the top, a triangle of its wall is missing: a print shows it, so it is not filled in silence
+    [InlineData(0.6, 0.05, 0.7, false, true)]      // a dent in the top, a triangle of its wall is missing: a print shows it, so it is not filled in silence
     public void APocketThatOpensToTheOutsideIsRefused_AlsoAfterThickening(double half, double flat, double depth, bool stays, bool open)
     {
         DMesh3 file = Pocket(half, flat, depth);
@@ -90,14 +90,16 @@ public class FilledHollowsTests
         Assert.True(before.IsSameMesh(file, true));   // the repair works on a copy
     }
 
-    // The same dent with its whole wall. The repair filled it too, and the file was refused; since #4419 it keeps thin parts as the file has them, so nothing is filled and nothing is left to refuse
+    // A flatter dent with its whole wall, or without one of its narrow triangles (then a corner of it, 0.0024 mm deep, is closed). The repair filled it too, and the file was refused; since #4419 it keeps thin parts as the file has them, so nothing is filled and nothing is left to refuse
     [Theory]
-    [InlineData(0.6, 0.002, 0.7)]
-    [InlineData(1.2, 0.002, 0.5)]
-    [InlineData(0.2, 0.005, 0.9)]
-    public void ADentThatTheRepairKeepsIsNotRefused(double half, double flat, double depth)
+    [InlineData(0.6, 0.002, 0.7, false, 0.99)]
+    [InlineData(1.2, 0.002, 0.5, false, 0.99)]
+    [InlineData(0.2, 0.005, 0.9, false, 0.99)]
+    [InlineData(0.6, 0.002, 0.7, true, 0.85)]
+    public void ADentThatTheRepairKeepsIsNotRefused(double half, double flat, double depth, bool open, double kept)
     {
-        DMesh3 file = Pocket(half, flat, depth);
+        DMesh3 file = Pocket(half, flat, depth), whole = new(file);
+        if (open) file.RemoveTriangle(file.TriangleIndices().Last(), true, false);
         RepairResult r = RepairPipeline.RepairForPrint(file);
         Assert.Equal((true, "", 0, 0), (r.Applied, r.ResultReason, r.HollowSpacesFilled, r.Filled.Count));
         AssertKept(r.Mesh!);
@@ -108,10 +110,10 @@ public class FilledHollowsTests
         // the dent is empty: halfway between points of its two large faces (the last 12 triangles are its box), as far as they lie in the block
         void AssertKept(DMesh3 part)
         {
-            DMesh3 wall = Smallest(file);
+            DMesh3 wall = Smallest(whole);
             var rnd = new Random(1);
             var dent = new DMeshAABBTree3(wall, true);
-            var other = new DMesh3(file);
+            var other = new DMesh3(whole);
             foreach (int t in other.TriangleIndices().TakeLast(12).ToArray()) other.RemoveTriangle(t, true, false);
             var solid = new DMeshAABBTree3(other, true);
             var result = new DMeshAABBTree3(part, true);
@@ -123,7 +125,7 @@ public class FilledHollowsTests
                 inside++;
                 if (result.WindingNumber(p) < 0.5) empty++;
             }
-            Assert.True(inside > 1000 && empty > 0.99 * inside, empty + " of " + inside);
+            Assert.True(inside > 1000 && empty > kept * inside, empty + " of " + inside);
 
             Vector3d OnWall()
             {
@@ -143,21 +145,34 @@ public class FilledHollowsTests
         return new DSubmesh3(with, pieces.Components.OrderBy(c => c.Indices.Max(t => with.GetTriBounds(t).DiagonalLength)).First().Indices).SubMesh;
     }
 
-    // most of it is outside the top: the library counts it, its place is not found, so nobody could be told
+    // Most of the first one is outside the top. The repair left a part of these gaps empty, so they were not found and the file was refused; now they are closed, found and told
     [Fact]
-    public void WhatIsNotFoundIsRefused()
+    public void GapsAtRoundingLevelThatOpenToTheOutsideAreClosedAndTold()
     {
-        RepairResult r = RepairPipeline.RepairForPrint(Pocket(0.0005, 0.05, 0.3, x: 20, seed: 2));
-        Assert.Equal((false, 1, 0), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
+        foreach ((DMesh3 file, int gaps) in new[] { (Pocket(0.0005, 0.05, 0.3, x: 20, seed: 2), 1), (TwoGaps(0.02), 2) })
+        {
+            RepairResult r = RepairPipeline.RepairForPrint(file);
+            Assert.Equal((true, gaps, gaps), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
+            Assert.All(r.Filled, s => Assert.True(s.Thickness < 1e-5 * r.Mesh!.GetBounds().DiagonalLength && s.Volume < 1e-9, s.ToString()));
+        }
     }
 
-    // a gap at rounding level is found in the same file: it may not stand for the one that is not
-    [Fact]
-    public void AGapDoesNotStandForWhatIsNotFound()
+    // The library counts a filled space and its place is not found, so nobody could be told (the repair of a dent, asked for a file without it). A gap at rounding level that is found may not stand for it
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhatIsNotFoundMayNotStay(bool gap)
     {
-        RepairResult r = RepairPipeline.RepairForPrint(TwoGaps(0.02));
-        Assert.Equal((false, 2, 1), (r.Applied, r.HollowSpacesFilled, r.Filled.Count));
-        Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
+        DMesh3 dented = Pocket(0.6, 0.05, 0.7), without = new(dented);
+        foreach (int t in dented.TriangleIndices().TakeLast(12).ToArray()) without.RemoveTriangle(t, true, false);
+        if (gap) MeshEditor.Append(without, Smallest(Pocket(0.0005, 0.02, 1.5)));
+        dented.RemoveTriangle(dented.TriangleIndices().Last(), true, false);
+        var repair = new MeshRobustRepair(dented) { RefuseFilledHollows = false };
+        Assert.True(repair.Apply());
+        Assert.Equal((1, 0), (repair.HollowSpacesFilled, repair.ThinHollowSpacesFilled));
+        Assert.False(FilledHollows.MayStay(without, repair, out List<FilledHollows.Space> filled));
+        Assert.Equal((gap ? 1 : 0, false), (filled.Count, filled.Any(s => s.MayBeOpen)));
+        Assert.False(FilledHollows.TooMuch(without, repair.Mesh));
     }
 
     // A narrower second gap. The repair left a part of the first one empty, which was not found, and the file was refused; since #4419 it closes more of it. Both are at rounding level, are found and are told
