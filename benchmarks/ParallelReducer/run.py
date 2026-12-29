@@ -63,7 +63,8 @@ def main():
         sys.exit("canary wrong: the run is invalid")
     stop = time.time() + args.minutes * 60
     cores = os.cpu_count()
-    for k in todo[args.shard::args.shards]:
+    each = -(-len(todo) // args.shards)        # (neighbours in the list: one model of each source)
+    for k in todo[args.shard * each:(args.shard + 1) * each]:
         if time.time() > stop:
             emit({"id": k, "not_run": "time"}); continue
         path = os.path.join(d, "model" + where[k][1])
@@ -76,7 +77,7 @@ def main():
         steps += [([], ["quality", path, k, str(args.orders)] + ([args.meshopt, d] if args.meshopt else []))]
         for pre, what in steps:
             try:
-                p = subprocess.run(pre + dll + what, capture_output=True, text=True, timeout=600)
+                p = subprocess.run(pre + dll + what, capture_output=True, text=True, timeout=max(60, min(600, stop + 240 - time.time())))
                 text, code = p.stdout, p.returncode
             except subprocess.TimeoutExpired as e:
                 text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
