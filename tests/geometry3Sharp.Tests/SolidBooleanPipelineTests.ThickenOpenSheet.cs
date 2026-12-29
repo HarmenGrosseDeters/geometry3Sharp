@@ -265,7 +265,7 @@ namespace geometry3Sharp.Tests
             Assert.False(sliverPipe.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, sliverPipe.Status);
             Assert.Contains("MeshMiteredOffset", sliverPipe.Error);
-            Assert.DoesNotContain("MeshRobustRepair", sliverPipe.Error);
+            Assert.DoesNotContain("MeshRobustRepair", sliverPipe.Error.Substring(0, sliverPipe.Error.IndexOf(" RepairOnRefusal", StringComparison.Ordinal)));
 
             // 6b. Open sheet with sub-tolerance explicit half-thickness (1e-20) also refuses via MeshMiteredOffset
             var tinyPipe = new SolidBooleanPipeline(solid, plate, U) {
@@ -275,7 +275,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tinyPipe.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, tinyPipe.Status);
             Assert.Contains("MeshMiteredOffset", tinyPipe.Error);
-            Assert.DoesNotContain("MeshRobustRepair", tinyPipe.Error);
+            Assert.DoesNotContain("MeshRobustRepair", tinyPipe.Error.Substring(0, tinyPipe.Error.IndexOf(" RepairOnRefusal", StringComparison.Ordinal)));
 
             // 7. Closed inputs bypass ThickenOpenSheet (even with valid settings, zero repairs run)
             DMesh3 solid2 = new TrivialBox3Generator() {
@@ -398,13 +398,13 @@ namespace geometry3Sharp.Tests
             ccDiff.FindConnectedT();
             Assert.Equal(2, ccDiff.Count);
 
-            // 3. Precedence with SheetExtension (#1753): with both ThickenOpenSheet and SheetExtension = AlsoAutoRoutedTools
+            // 3. Precedence with SheetExtension (#1753): with both ThickenOpenSheet and SheetExtension = StatedSheets
             //    on a short-rim sheet ending 0.02 inside the cube, ThickenOpenSheet bypasses the sheet route so SheetExtension never runs.
             DMesh3 shortPlate = OpenSheetPlate(-0.5, 0.98, -0.5, 1.5, 0.5);
             var precPipe = new SolidBooleanPipeline(unitCube, shortPlate, D) {
                 InputRepair = SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet,
                 OpenSheetHalfThickness = 0.05,
-                SheetExtension = SolidBooleanPipeline.SheetExtensionModes.AlsoAutoRoutedTools
+                SheetExtension = SolidBooleanPipeline.SheetExtensionModes.StatedSheets
             };
             Assert.True(precPipe.Compute(), precPipe.Error);
             Assert.True(precPipe.Report.Clean, precPipe.Report.NotCleanReason);

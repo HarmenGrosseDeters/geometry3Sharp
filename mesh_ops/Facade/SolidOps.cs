@@ -70,7 +70,7 @@ namespace g3
         /// <summary>Collapse edges shorter than this length (mutually exclusive with <see cref="TargetTriangleCount"/>).</summary>
         public double? TargetEdgeLength { get; set; }
 
-        /// <summary>Certified one-sided maximum deviation from the input (or two-sided when <see cref="MaxDeviationTwoSided"/> is true).</summary>
+        /// <summary>Certified maximum deviation from the input, both ways unless <see cref="MaxDeviationTwoSided"/> is false.</summary>
         public double? MaxDeviation { get; set; }
 
         /// <summary>Enforce a two-sided Hausdorff deviation bound when <see cref="MaxDeviation"/> is positive (null leaves <see cref="Reducer.MaxDeviationTwoSided"/> at its default).</summary>
@@ -1044,7 +1044,7 @@ namespace g3
 
         private static string AppendUnconfirmedResultNote(string error, SolidBooleanReport? report)
         {
-            if (report != null && report.UnconfirmedResult != null)
+            if (report != null && report.UnconfirmedResult != null && !error.Contains("Report.UnconfirmedResult"))
                 return error + " An unconfirmed repaired result exists; re-run with SolidBooleanPipeline directly to inspect Report.UnconfirmedResult.";
             return error;
         }

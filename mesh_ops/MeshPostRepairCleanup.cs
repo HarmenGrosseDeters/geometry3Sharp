@@ -47,7 +47,7 @@ namespace gs
         public DMesh3 Mesh;
 
         /// <summary> triangles with area below DegenerateAreaFactor * diag^2 (diagonal of the bounds of the triangles) are degenerate </summary>
-        public double DegenerateAreaFactor = 1e-12;
+        internal double DegenerateAreaFactor = 1e-12;
         /// <summary>
         /// the diagonal diag of DegenerateAreaFactor instead of that of the bounds of the triangles, if finite and
         /// positive (NaN, the default: the bounds of the triangles). MeshRobustRepair passes the diagonal of the largest

@@ -209,8 +209,9 @@ namespace g3 {
             // some new edges. Can't see how we could efficiently prevent this.
             //
             begin_ops();
+            borderVertices = null;
 
-            ModifiedEdgesLastPass = 0;
+            ModifiedEdgesLastPass = 0; EdgesVisitedLastPass = 0;
             bool completed = true;
             if (SeparateSweeps) {
                 try {
@@ -278,19 +279,17 @@ namespace g3 {
             }
         }
 
-        // ProcessEdge for every edge of the mesh; false: cancelled
+        // ProcessEdge for every edge of the mesh that it can change; false: cancelled
         bool process_edges()
         {
             StageProgressReporter rep = activeProgress;
             int cur_eid = start_edges();
+            bool[] busy = find_busy_edges();
             if (rep == null) {
                 bool done = false;
                 do {
-                    if (mesh.IsEdge(cur_eid)) {
-                        ProcessResult result = ProcessEdge(cur_eid);
-                        if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
-                            ModifiedEdgesLastPass++;
-                    }
+                    if (mesh.IsEdge(cur_eid) && (busy == null || busy[cur_eid]))
+                        process_and_count(cur_eid, busy);
                     if (Cancelled())        // expensive to check every iter?
                         return false;
                     cur_eid = next_edge(cur_eid, out done);
@@ -307,11 +306,8 @@ namespace g3 {
             int visited = 0;
             bool doneRep = false;
             do {
-                if (mesh.IsEdge(cur_eid)) {
-                    ProcessResult result = ProcessEdge(cur_eid);
-                    if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
-                        ModifiedEdgesLastPass++;
-                }
+                if (mesh.IsEdge(cur_eid) && (busy == null || busy[cur_eid]))
+                    process_and_count(cur_eid, busy);
                 visited++;
                 rep.ReportUnits(stage, visited, total);
                 if (Cancelled())        // expensive to check every iter?

@@ -404,7 +404,7 @@ namespace gs
                           + SignedTetVolume(p2, p3, p0, p7)
                           + SignedTetVolume(p2, p5, p6, p7)
                           + SignedTetVolume(p0, p5, p7, p4)
-                          ;
+                          + SignedTetVolume(p2, p0, p5, p7);
             return 0.5 * (split1 + split2);
         }
 

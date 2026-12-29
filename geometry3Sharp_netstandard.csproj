@@ -69,6 +69,15 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="geometry3Sharp.Tests" />
+    <!-- tools and benchmarks that set the internal tuning settings (g3cli keeps its flags for them) -->
+    <InternalsVisibleTo Include="g3cli" />
+    <InternalsVisibleTo Include="g3native" />
+    <InternalsVisibleTo Include="BooleanInputOrder" />
+    <InternalsVisibleTo Include="MetamorphicBugHunt" />
+    <InternalsVisibleTo Include="OpenSoupWrapBenchmark" />
+    <InternalsVisibleTo Include="Remesh2Reference" />
+    <InternalsVisibleTo Include="SelfIntersectionUntangle" />
+    <InternalsVisibleTo Include="SmallInputWrapBenchmark" />
     <InternalsVisibleTo Include="ReaderFuzzPilot" />
     <!-- it links the tests' scenes (BooleanManySolidsCases), whose rotations use the library's correctly rounded sine and cosine -->
     <InternalsVisibleTo Include="BooleanBreeder" />

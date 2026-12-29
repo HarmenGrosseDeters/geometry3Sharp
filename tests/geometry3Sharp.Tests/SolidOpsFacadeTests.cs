@@ -744,6 +744,9 @@ namespace geometry3Sharp.Tests
             Assert.Contains("re-run", refusedRes.Error);
             Assert.Contains("SolidBooleanPipeline", refusedRes.Error);
             Assert.Contains("Report.UnconfirmedResult", refusedRes.Error);
+            // (the pipeline names it by itself, with the setting that returns it: not a second time)
+            refusedPipe.Error = "input 0 is not closed. It is in Report.UnconfirmedResult.";
+            Assert.Equal(refusedPipe.Error, SolidOps.BuildBooleanResult(refusedPipe, opts, ok: false).Error);
 
             // SolidNotClean refusal with Report.UnconfirmedResult != null also hints to re-run with SolidBooleanPipeline directly.
             var notCleanPipe = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union)
