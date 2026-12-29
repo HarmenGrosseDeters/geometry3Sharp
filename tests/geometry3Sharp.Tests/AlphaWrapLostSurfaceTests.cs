@@ -100,6 +100,19 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void SeamOfNoWidthAlongAnAxis_CannotBeSeen(int axis)
+        {
+            // two boxes side by side, 1e-9 apart (a file is rounded by more). A direction that lies exactly in the plane of the seam slides between them to the outside without a hit, although nothing can be seen there
+            Vector3d a = new Vector3d(20, 20, 20), b = Vector3d.Zero;
+            a[axis] = 10; b[axis] = 10 + 1e-9;
+            MeshAlphaWrap w = Wrap(Together(Box(0, 0, 0, a.x, a.y, a.z), Box(b.x, b.y, b.z, 20, 20, 20)));
+            Assert.Equal(0, w.LostSurfaceShare);
+        }
+
         [Fact]
         public void HiddenSurface_DoesNotDiluteTheShareOfWhatOneSees()
         {

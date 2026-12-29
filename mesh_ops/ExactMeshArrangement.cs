@@ -245,6 +245,7 @@ namespace g3
         bool[] triDegenerate;
         InputTriangle.PlaneData[] triPlanes;
         InputTriangle.Touch[] triTouch;
+        bool inCompute;
         object[] triLocks = new object[0];      // stripes (a power of two), sized by build_triangles before any parallel phase
         static object[] make_locks(int n) { var l = new object[n]; for (int i = 0; i < n; ++i) l[i] = new object(); return l; }
 
@@ -691,112 +692,145 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public void Compute()
         {
-            if (computed)
-                reset_run_state();
-            computed = true;
-            var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
-            var total = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
-            Stopped = StopReason.None;
-            PredictedPieces = 0;
-            PieceLowerBound = 0;
-            HasPiecePrediction = false;
-            TiedRuns = 0;
-            if (cancelled())
-                return;
-            build_points();
-            clock.Lap("setup.points");
-            build_triangles();
-            clock.Lap("setup.triangles");
-            total.Lap("setup");
-            if (cancelled())
-                return;
-            find_intersections(clock);
-            total.Lap("intersections");
-            if (cancelled() || CoversDoNotPay || (OnlyAskCovers && has_covers))
-                return;
-            merge_points();
-            clock.Lap("merge.points");
-            if (PostIntersectionCuller != null) {
-                PostCulled = new bool[Triangles.Count];
-                PostIntersectionCuller.PostIntersectionCullOpen();
-                clock.Lap("merge.cull_open");
+            bool prevInCompute = inCompute;
+            inCompute = true;
+            try {
+                if (computed)
+                    reset_run_state();
+                computed = true;
+                var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
+                var total = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
+                Stopped = StopReason.None;
+                PredictedPieces = 0;
+                PieceLowerBound = 0;
+                HasPiecePrediction = false;
+                TiedRuns = 0;
                 if (cancelled())
                     return;
-            }
-            // (#1775) With RegionClipping on, endpoint_budget_lower_bound excludes ghost segments via is_ghost_segment
-            // (RegionOf, flatMask and regionClipped are frozen after find_intersections), so the bound stays sound.
-            if (EnableEarlyPieceBudgetCheck && MaxPieces > 0) {
-                long lowerBound = endpoint_budget_lower_bound();
-                clock.Lap("merge.endpoint_budget");
+                build_points();
+                clock.Lap("setup.points");
+                build_triangles();
+                clock.Lap("setup.triangles");
+                total.Lap("setup");
                 if (cancelled())
                     return;
-                if (lowerBound > MaxPieces) {
-                    total.Lap("merge");
-                    if (!cancelled()) {
-                        PieceLowerBound = lowerBound;
-                        Stopped = StopReason.Budget;
+                find_intersections(clock);
+                total.Lap("intersections");
+                if (cancelled() || CoversDoNotPay || (OnlyAskCovers && has_covers))
+                    return;
+                merge_points();
+                clock.Lap("merge.points");
+                if (PostIntersectionCuller != null) {
+                    PostCulled = new bool[Triangles.Count];
+                    PostIntersectionCuller.PostIntersectionCullOpen();
+                    clock.Lap("merge.cull_open");
+                    if (cancelled())
+                        return;
+                }
+                // (#1775) With RegionClipping on, endpoint_budget_lower_bound excludes ghost segments via is_ghost_segment
+                // (RegionOf, flatMask and regionClipped are frozen after find_intersections), so the bound stays sound.
+                if (EnableEarlyPieceBudgetCheck && MaxPieces > 0) {
+                    long lowerBound = endpoint_budget_lower_bound();
+                    clock.Lap("merge.endpoint_budget");
+                    if (cancelled())
+                        return;
+                    if (lowerBound > MaxPieces) {
+                        total.Lap("merge");
+                        if (!cancelled()) {
+                            PieceLowerBound = lowerBound;
+                            Stopped = StopReason.Budget;
+                        }
+                        return;
                     }
+                }
+                int before = PointCount;
+                gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
+                    if (Cancellation.IsCancellationRequested == false)
+                        prepare_triangle(ti, scratch);
+                });
+                keyIndex = null;
+                clock.Lap("merge.crossings");
+                if (cancelled())
+                    return;
+                if (PointCount > before)
+                    merge_points();
+                clock.Lap("merge.points2");
+                if (cancelled())
+                    return;
+                PredictedPieces = predict_pieces();
+                clock.Lap("merge.predict");
+                total.Lap("merge");
+                if (cancelled()) {
+                    touchedPoints = null;
                     return;
                 }
-            }
-            int before = PointCount;
-            gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
-                if (Cancellation.IsCancellationRequested == false)
-                    prepare_triangle(ti, scratch);
-            });
-            clock.Lap("merge.crossings");
-            if (cancelled())
-                return;
-            if (PointCount > before)
-                merge_points();
-            clock.Lap("merge.points2");
-            if (cancelled())
-                return;
-            PredictedPieces = predict_pieces();
-            clock.Lap("merge.predict");
-            total.Lap("merge");
-            if (cancelled()) {
+                HasPiecePrediction = true;
+                if (MaxPieces > 0 && PredictedPieces > MaxPieces) {
+                    Stopped = StopReason.Budget;
+                    touchedPoints = null;
+                    return;
+                }
+                var pieces = new List<OutputTriangle>[Triangles.Count];
+                var constraints = new List<long>[Triangles.Count];
+                edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
+                // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
+                gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
+                    if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
+                        triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
+                });
                 touchedPoints = null;
-                return;
+                if (ReleaseTouchAfterTriangulation)
+                    ReleaseTouchTables();
+                if (cancelled())
+                    return;
+                int pieceCount = 0;
+                TriangulatedTriangles = 0;
+                for (int ti = 0; ti < Triangles.Count; ++ti) {
+                    pieceCount += (pieces[ti] != null) ? pieces[ti].Count : 1;
+                    if (pieces[ti] != null)
+                        TriangulatedTriangles++;
+                }
+                Output.Capacity = Math.Max(Output.Capacity, Output.Count + pieceCount);
+                for (int ti = 0; ti < Triangles.Count; ++ti) {
+                    InputTriangle t = Triangles[ti];
+                    if (is_culled(ti) || triangulated(t) == false)
+                        continue;
+                    if (pieces[ti] != null)
+                        Output.AddRange(pieces[ti]);
+                    else if (t.Degenerate == false)
+                        Output.Add(new OutputTriangle() { Mesh = t.Mesh, Source = ti, A = t.Corners[0], B = t.Corners[1], C = t.Corners[2] });
+                    if (constraints[ti] != null)
+                        foreach (long key in constraints[ti])
+                            ConstraintEdges.Add(key);
+                }
+                total.Lap("triangulation");
+            } finally {
+                inCompute = prevInCompute;
             }
-            HasPiecePrediction = true;
-            if (MaxPieces > 0 && PredictedPieces > MaxPieces) {
-                Stopped = StopReason.Budget;
-                touchedPoints = null;
+        }
+
+        /// <summary>
+        /// Release per-triangle touch tables (Segments, Points, Partners, Aliases) right after triangulation while keeping Coplanar.
+        /// Set by closed-mesh ExactMeshBoolean callers; left false for open-mesh booleans (CrossingGrid reads Partners),
+        /// ExactMeshImprint (reads Segments), and direct ExactMeshArrangement callers.
+        /// </summary>
+        internal bool ReleaseTouchAfterTriangulation;
+
+        internal void ReleaseTouchTables()
+        {
+            if (triTouch == null)
                 return;
-            }
-            var pieces = new List<OutputTriangle>[Triangles.Count];
-            var constraints = new List<long>[Triangles.Count];
-            edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
-            // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
-            gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
-                if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
-                    triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
-            });
-            touchedPoints = null;
-            if (cancelled())
-                return;
-            int pieceCount = 0;
-            TriangulatedTriangles = 0;
-            for (int ti = 0; ti < Triangles.Count; ++ti) {
-                pieceCount += (pieces[ti] != null) ? pieces[ti].Count : 1;
-                if (pieces[ti] != null)
-                    TriangulatedTriangles++;
-            }
-            Output.Capacity = Math.Max(Output.Capacity, Output.Count + pieceCount);
-            for (int ti = 0; ti < Triangles.Count; ++ti) {
-                InputTriangle t = Triangles[ti];
-                if (is_culled(ti) || triangulated(t) == false)
+            for (int ti = 0; ti < triTouch.Length; ++ti) {
+                var t = triTouch[ti];
+                if (t == null)
                     continue;
-                if (pieces[ti] != null)
-                    Output.AddRange(pieces[ti]);
-                else if (t.Degenerate == false)
-                    Output.Add(new OutputTriangle() { Mesh = t.Mesh, Source = ti, A = t.Corners[0], B = t.Corners[1], C = t.Corners[2] });
-                if (constraints[ti] != null)
-                    foreach (long key in constraints[ti])
-                        ConstraintEdges.Add(key);
+                t.Segments = null;
+                t.Points = null;
+                t.Partners = null;
+                t.Aliases = null;
+                if (t.Coplanar == null)
+                    triTouch[ti] = null;
             }
-            total.Lap("triangulation");
         }
 
 

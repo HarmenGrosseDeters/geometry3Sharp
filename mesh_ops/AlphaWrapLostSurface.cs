@@ -13,7 +13,7 @@ namespace gs
         /// neither side of the share, and so does surface deep in a hole that is narrow for its depth (more than about 10 times), which few ways out lead to. A sampled value: good to about a tenth of itself where it is above 1 % and
         /// at least a tenth of the input's surface can be seen, rougher elsewhere. It changes neither Result nor Status. NaN if it was not measured: no Result, no triangles with an area (eg a point
         /// cloud), or a cancel (CancelF) after the wrap was finished, which ends the measure only. NaN too for a wrap that another operation of the library made as a step (MeshRobustRepair, MeshTetrahedralization).
-        /// It does not say that the wrap failed: closing what is narrower than alpha is what a wrap is for. If the shape matters, set a smaller Alpha
+        /// It does not say that the wrap failed: closing what is narrower than alpha is what a wrap is for, and seams between parts that touch or overlap count too. If the shape matters, set a smaller Alpha
         /// </summary>
         public double LostSurfaceShare { get; private set; } = double.NaN;
         /// <summary> LostSurfaceShare is above LostSurfaceMarkShare: the wrap closed over shape that one can see in the input. false also where nothing was measured </summary>
@@ -219,12 +219,13 @@ namespace gs
         }
 
         // directions spread evenly over the sphere (Fibonacci lattice), each far from the one before: a point that can be seen mostly needs one or two
+        // (0.3: none lies in a plane along the axes. Such a direction slides along the faces of a contact between two parts, or of an inner wall, and gets out without a hit)
         static Vector3d[] sphere(int count)
         {
             var directions = new Vector3d[count];
             for (int i = 0; i < count; ++i) {
                 int k = i * 157 % count;
-                double z = 1 - (2 * k + 1.0) / count, r = Math.Sqrt(1 - z * z), angle = k * Math.PI * (3 - Math.Sqrt(5));
+                double z = 1 - (2 * k + 1.0) / count, r = Math.Sqrt(1 - z * z), angle = 0.3 + k * Math.PI * (3 - Math.Sqrt(5));
                 directions[i] = new Vector3d(r * Math.Cos(angle), r * Math.Sin(angle), z);
             }
             return directions;

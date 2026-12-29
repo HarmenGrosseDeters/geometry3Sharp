@@ -926,6 +926,8 @@ namespace g3
         internal bool CellGraphChainDedup = true;
         internal bool UsedCellGraph;
         internal int CellGraphPatches, CellGraphCells, CellGraphAnchorRays, CellGraphChainReused, CellGraphFastCase1, CellGraphFastCase2, CellGraphRadialFallbacks;
+        // for tests: keep per-triangle Segments/Points/Partners/Aliases on closed-mesh booleans after triangulation
+        internal bool KeepArrangementTouch;
         // for tests: the arrangement of the last Compute
         internal ExactMeshArrangement Arrangement { get { return arr; } }
         // for tests (the certifying checker, tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs): keep what the
@@ -1538,6 +1540,7 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             arr = new_arrangement(inputs);
+            arr.ReleaseTouchAfterTriangulation = !any_generalized() && !KeepArrangementTouch;
             if (PrecomputedSelfPairs != null) {
                 IReadOnlyList<Index2i>[] forwarded = null;
                 for (int m = 0; m < inputs.Count && m < PrecomputedSelfPairs.Length; ++m) {
