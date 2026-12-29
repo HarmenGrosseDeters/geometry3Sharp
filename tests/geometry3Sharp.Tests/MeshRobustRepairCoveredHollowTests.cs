@@ -206,6 +206,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8 + 1.8 * 1.8, Invariance.Volume(r.Mesh), 6);
         }
 
+        // a small box inside out in a larger one, and a third over all of it below x = to
+        [Theory]
+        [InlineData(0.28, false, 1)]
+        [InlineData(0.28, true, 1)]
+        [InlineData(0.05, false, 1)]
+        [InlineData(-0.05, false, 0)]       // (less than half: a hollow space with a body in it, as before)
+        [InlineData(0.5, false, 0)]         // (all of it: the third body does not cross the wall)
+        public void AWallThatAnotherBodyCrossesAndMostlyCovers_IsMarked_ForItReadsBothWays(double to, bool thirdInsideOut, int walls)
+        {
+            Vector3d a = new Vector3d(1, 1, 1), b = 0.4 * a;
+            DMesh3 m = Box(-a, a);
+            MeshEditor.Append(m, Box(-b, b, true));
+            MeshEditor.Append(m, Box(new Vector3d(-2, -0.9, -0.9), new Vector3d(to, 0.9, 0.9), thirdInsideOut));
+            foreach (Similarity s in Similarity.All()) {
+                var r = new MeshRobustRepair(Invariance.Transformed(m, s));
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(walls, r.WallsAcrossBodies);
+                Assert.Equal(walls > 0, (r.ResultLosses & MeshRobustRepair.Losses.UnclearHollowSpace) != 0);
+            }
+        }
+
         [Fact]
         public void ABodyInsideOutThatLiesInTwoTogether_IsNotTurned()
         {

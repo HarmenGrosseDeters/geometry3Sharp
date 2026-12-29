@@ -77,6 +77,9 @@ namespace gs
                 stored.FastWindingNumber(Vector3d.Zero);
                 return stored;
             });
+            // (the parts of m by themselves, each when first needed: with many hollow spaces one part is asked for all of them)
+            var boxes = new Lazy<AxisAlignedBox3d[]>(() => comps.Components.Select(c => MeshRobustRepairHollows.bounds(m, c.Indices)).ToArray());
+            Lazy<DMeshAABBTree3>[] alone = MeshRobustRepairHollows.trees_of(m, comps);
             gParallel.ForEach(Interval1i.Range(closedComps.Count), (ci) => {
                 int[] tris = closedComps[ci];
                 // area of the sampled triangles with the reference solid only on the inner side, only on the
@@ -138,7 +141,7 @@ namespace gs
                 if (mostlyCovered)
                     mostlyCovered = outer + covered.Where(s => Math.Abs(winding_beside(asStored.Value, s.At, s.Normal, s.Area, 1)) - Math.Abs(winding_beside(asStored.Value, s.At, s.Normal, s.Area, -1)) > 0.5).Sum(s => s.Area) > 0.5 * total
                         // (and a hollow space lies in one body; a body inside out can lie in several together)
-                        && comps.Components.Exists(c => c.Indices != tris && lies_mostly_in(m, tris, c.Indices));
+                        && Enumerable.Range(0, alone.Length).Any(i => comps[i].Indices != tris && lies_in(m, tris, boxes.Value[i], alone[i]));
                 if ((outer > inner && outer > 0.5 * total) || mostlyCovered)
                     flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
@@ -159,23 +162,16 @@ namespace gs
             return m;
         }
 
-        // are at least 9 of 10 of up to 64 vertices of these triangles of m in the part of the other ones?
-        static bool lies_mostly_in(DMesh3 m, int[] tris, int[] other)
+        // are up to 64 vertices of these triangles of m all in the part with this box and tree?
+        static bool lies_in(DMesh3 m, int[] tris, AxisAlignedBox3d box, Lazy<DMeshAABBTree3> other)
         {
-            var box = AxisAlignedBox3d.Empty;
-            foreach (int t in other)
-                box.Contain(m.GetTriBounds(t));
-            int n = Math.Min(64, tris.Length), inside = 0;
+            int n = Math.Min(64, tris.Length);
             for (int k = 0; k < n; ++k) {
                 Vector3d p = m.GetVertex(m.GetTriangle(tris[(int)((long)k * tris.Length / n)])[k % 3]);
-                double angle = 0;
-                if (box.Contains(p))
-                    foreach (int t in other)
-                        angle += MathUtil.TriSolidAngle(m.GetTriVertex(t, 0), m.GetTriVertex(t, 1), m.GetTriVertex(t, 2), ref p);
-                if (Math.Abs(angle) > 2 * Math.PI)
-                    ++inside;
+                if (box.Contains(p) == false || Math.Abs(other.Value.FastWindingNumber(p)) <= 0.5)
+                    return false;
             }
-            return inside >= 0.9 * n;
+            return true;
         }
 
         // the winding number of tree right beside the centre c of a triangle with this normal and area, on the side of the normal (1) or the other one (-1)

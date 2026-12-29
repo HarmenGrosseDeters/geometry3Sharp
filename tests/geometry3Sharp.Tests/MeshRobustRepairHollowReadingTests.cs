@@ -52,14 +52,14 @@ namespace geometry3Sharp.Tests
             DMesh3 angle = Joined(Box(new Vector3d(-0.5, 0, -1), new Vector3d(0.5, 1, 2)), Box(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 1, 1)), wall(0));
             DMesh3 mirror = new DMesh3(two);
             mirror.ReverseOrientation();
-            // none: in one body (another one touches it, or it lies in both), a part that reaches out, and a body inside out beside others
+            // in one body, but another one has more than half of it, too (`both`). None: in one body (another one touches it), a part that reaches out, and a body inside out beside others
             DMesh3 one = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)), wall(0));
             DMesh3 both = Joined(Box(Vector3d.Zero, new Vector3d(1, 1, 1)), Box(new Vector3d(0.6, 0, 0), new Vector3d(1, 1, 1)), wall(0));
             DMesh3 outside = Joined(Left(), Right(), wall(0.5));
             DMesh3 beside = Joined(Left(), Box(new Vector3d(0.5, 0, 0), new Vector3d(0.5, 1, 1), false), Box(new Vector3d(1.5, 0, 0), new Vector3d(0.5, 1, 1)));
             foreach (Similarity sim in Similarity.All()) {
                 IEnumerable<int> counts = new[] { two, core, pairs, angle, mirror, one, both, outside, beside }.Select(m => MeshRobustRepairWallsAcross.Count(Invariance.Transformed(m, sim), () => false));
-                Assert.Equal(sim.Name + " 1 1 2 1 1 0 0 0 0", sim.Name + " " + string.Join(" ", counts));
+                Assert.Equal(sim.Name + " 1 1 2 1 1 0 1 0 0", sim.Name + " " + string.Join(" ", counts));
                 MeshRobustRepair r = Repaired(Invariance.Transformed(two, sim), false);
                 Assert.Equal(1, r.WallsAcrossBodies);
                 Assert.InRange(Invariance.Volume(r.Mesh) / Math.Pow(sim.Scale, 3), 7.999, 8.001);      // (solid: as before)

@@ -32,11 +32,8 @@ namespace gs
             comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
             boxes = new AxisAlignedBox3d[comps.Count];
-            for (int i = 0; i < boxes.Length; ++i) {
-                boxes[i] = AxisAlignedBox3d.Empty;
-                foreach (int t in comps[i].Indices)
-                    boxes[i].Contain(mesh.GetTriBounds(t));
-            }
+            for (int i = 0; i < boxes.Length; ++i)
+                boxes[i] = bounds(mesh, comps[i].Indices);
             List<int> found = inside_another(boxes);
             // (and those in a shell that is cut into open pieces, none of which has them in its box)
             List<int> inPieces = MeshPostRepairCleanup.enclosed_by_open_together(mesh, comps.Components.Select(c => c.Indices).ToList(), boxes).Except(found).ToList();
@@ -164,19 +161,30 @@ namespace gs
             public bool UnderHole;      // see Counts
         }
 
-        // is p in a component of m other than own that runs outward (or inward) there?
-        static bool lies_in_another_like(DMesh3 m, MeshConnectedComponents comps, AxisAlignedBox3d[] boxes, int own, Vector3d p, bool outward)
+        internal static AxisAlignedBox3d bounds(DMesh3 m, int[] tris)
         {
-            for (int i = 0; i < comps.Count; ++i) {
-                if (i == own || boxes[i].Contains(p) == false)
-                    continue;
-                double w = 0;
-                foreach (int t in comps[i].Indices)
-                    w += MathUtil.TriSolidAngle(m.GetTriVertex(t, 0), m.GetTriVertex(t, 1), m.GetTriVertex(t, 2), ref p);
-                w /= 4 * Math.PI;
-                if (outward ? w > 0.5 : w < -0.5)
+            var box = AxisAlignedBox3d.Empty;
+            foreach (int t in tris)
+                box.Contain(m.GetTriBounds(t));
+            return box;
+        }
+
+        // a tree of each component of m by itself, built when first needed (also by several threads)
+        internal static Lazy<DMeshAABBTree3>[] trees_of(DMesh3 m, MeshConnectedComponents comps)
+        {
+            return comps.Components.Select(c => new Lazy<DMeshAABBTree3>(() => {
+                var part = new DMeshAABBTree3(new DSubmesh3(m, c.Indices).SubMesh, true);
+                part.FastWindingNumber(Vector3d.Zero);
+                return part;
+            })).ToArray();
+        }
+
+        // is p in a component other than own that runs outward (or inward) there?
+        static bool lies_in_another_like(Lazy<DMeshAABBTree3>[] alone, AxisAlignedBox3d[] boxes, int own, Vector3d p, bool outward)
+        {
+            for (int i = 0; i < alone.Length; ++i)
+                if (i != own && boxes[i].Contains(p) && (outward ? 1 : -1) * alone[i].Value.FastWindingNumber(p) > 0.5)
                     return true;
-            }
             return false;
         }
 
@@ -196,6 +204,7 @@ namespace gs
                 givenTree = new DMeshAABBTree3(given, true);
                 givenTree.FastWindingNumber(Vector3d.Zero);
             }
+            Lazy<DMeshAABBTree3>[] alone = trees_of(reading, comps);
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
             double volume = Math.Abs(MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x);
             Action<int> judge = (k) => {
@@ -265,7 +274,7 @@ namespace gs
                 for (; tries < (hollow > 0 && hollow + same + outside < MinPoints ? MoreTries : Tries) && hollow < Points && same < Points && outside < 2 * Points && (tries < 512 || hollow + same + covered > 0); ++tries)
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
                 // (so small a rest says nothing where another part that runs the same way as the shell reaches into it: then that one makes it empty, eg a body in two that are stored inside out)
-                if (tries > Tries && hollowPoints.RemoveAll(h => lies_in_another_like(reading, comps, boxes, inner[k], h.At, h.Outward)) > 0) {
+                if (tries > Tries && hollowPoints.RemoveAll(h => lies_in_another_like(alone, boxes, inner[k], h.At, h.Outward)) > 0) {
                     hollow = hollowPoints.Count;
                     hollowFilled = hollowPoints.Count(h => h.Filled);
                     hollowOutward = hollowPoints.Count(h => h.Outward);
