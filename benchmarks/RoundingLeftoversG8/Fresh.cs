@@ -11,7 +11,7 @@ namespace RoundingLeftoversG8
     {
         public static int Run(string[] a)
         {
-            string dir = a[0], id = a[1], other = a[2], save = a[3]; bool once = a.Length > 4 && a[4] == "once", two = once || a.Length > 4 && a[4] == "two"; int number = 0; Generators.RealTimeoutSeconds = 60;
+            string dir = a[0], id = a[1], other = a[2], save = a[3]; bool once = a.Length > 4 && a[4] == "once", two = once || a.Length > 4 && a[4] == "two"; int number = 0; Generators.RealTimeoutSeconds = 60; MeshRoundingRepair.Short = true; MeshRoundingRepair.Last = 10;
             Func<CaseSpec, double, bool, RunOutcome> run = (spec, limit, raw) => {
                 Generators.BeforeCompute = b => { b.RoundingConflictSearch = null; b.Orientation = ExactMeshBoolean.OrientationModes.Refuse; if (limit > 0) { b.RoundingLeftoverCure = true; b.RoundingLeftoverCureMaxPairTests = (long)(1e6 * limit); } };
                 return Generators.Execute(spec, thingiDir: dir, computeRaw: raw);
@@ -21,9 +21,11 @@ namespace RoundingLeftoversG8
                 foreach (bool on in new[] { false, true }) {
                     DMesh3[] ab = Bars.Sheets(seed, copies, small, far); new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, RoundingLeftoverCure = on }.Compute();
                 }
-            // (once: off and 1 million, one time each. two: only off and 1 million, each twice in the order a b b a, a changing from boolean to boolean; the shorter time counts. The first column is then the cure at 300,000, and for leftovers the middle one the same without the memory of failed defects, the last one with the first moves)
+            // (once: off and 1 million, one time each. two: only off and 1 million, each twice in the order a b b a, a changing from boolean to boolean; the shorter time counts. The first column is then the cure at 300,000, and for leftovers the middle one as in PR 4673, with the searches of single vertices first, the last one without them)
             Func<RunOutcome, RunOutcome, RunOutcome> shorter = (x, y) => { x.BooleanWithRepairMs = Math.Min(x.BooleanWithRepairMs, y.BooleanWithRepairMs); return x; };
+            Func<string, int> faces = m => m == "-" ? 0 : Generators.LoadMesh(Directory.GetFiles(dir, m + ".*").First()).TriangleCount; int own = faces(id), others = faces(other);
             foreach (CaseSpec spec in Step2Collect.Specs(id, other == "-" ? null : other, false)) {
+                Faces = Math.Max(own, spec.Family == "thingi_pair" ? others : 0);
                 RunOutcome off2 = null, on2 = null;
                 if (once) on2 = run(spec, 1, false);
                 else if (two) {
@@ -48,10 +50,13 @@ namespace RoundingLeftoversG8
             return 0;
         }
 
-        static RunOutcome First(Func<RunOutcome> f) { MeshRoundingRepair.FirstMovesOnThisThread = true; try { return f(); } finally { MeshRoundingRepair.FirstMovesOnThisThread = false; } }
+        static RunOutcome First(Func<RunOutcome> f) { MeshRoundingRepair.Last = 0; try { return f(); } finally { MeshRoundingRepair.Last = 10; } }
 
-        // the cure that tries every failed defect again after every repair
-        static RunOutcome Before(Func<RunOutcome> f) { MeshRoundingRepair.NoSampleMemoryOnThisThread = true; try { return f(); } finally { MeshRoundingRepair.NoSampleMemoryOnThisThread = false; } }
+        // (the triangles of the larger model of a boolean)
+        static int Faces;
+
+        // the cure as in PR 4673
+        static RunOutcome Before(Func<RunOutcome> f) { MeshRoundingRepair.Short = false; try { return f(); } finally { MeshRoundingRepair.Short = true; } }
 
         // the largest move of a point against the result without the option, over the diagonal and over the bound; the mean over the moved vertices over the bound; the change of the volume over the diagonal's cube (about the centre of the box) and over the volume
         // (not by the numbers of the exact points: those differ from run to run on larger models. Both are within the bound of the exact point, a vertex farther off took a free number)
@@ -79,7 +84,7 @@ namespace RoundingLeftoversG8
         static void Say(CaseSpec spec, string state, RunOutcome off, RunOutcome low, RunOutcome high, RunOutcome mini, string note, string status)
         {
             Func<RunOutcome, string> one = o => $"{(o.IsClean ? 1 : 0)}\t{D(o)}\t{o.BooleanWithRepairMs:F0}\t{Tests(o)}";
-            Console.WriteLine($"FRESH\t{spec.Id}\t{state}\t{off.FullTriangles}\t{(off.Repair != null && off.Repair.Mesh.IsClosed() ? 1 : 0)}\t{one(off)}\t{one(low)}\t{one(high)}\t{note}\t{status}\t{one(mini)}"); Console.Out.Flush();
+            Console.WriteLine($"FRESH\t{spec.Id}\t{state}\t{off.FullTriangles}\t{(off.Repair != null && off.Repair.Mesh.IsClosed() ? 1 : 0)}\t{one(off)}\t{one(low)}\t{one(high)}\t{note}\t{status}\t{one(mini)}\t{Faces}"); Console.Out.Flush();
         }
 
         static bool Same(DMesh3 x, DMesh3 y)

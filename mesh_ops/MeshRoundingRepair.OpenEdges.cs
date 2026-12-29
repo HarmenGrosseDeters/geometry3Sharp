@@ -16,7 +16,7 @@ namespace g3
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
         /// <summary> the work limit of that stage (MovePointsAtOpenEdges): exact pair tests, with the box neighbours as in MaxPairTests, on top of that limit </summary>
-        public long OpenEdgeMaxPairTests = 1000000;
+        public long OpenEdgeMaxPairTests = 300000;
         /// <summary> what of OpenEdgeMaxPairTests the last Apply used; 0 if the stage did not run </summary>
         public long OpenEdgePairTests { get; private set; }
 
@@ -70,6 +70,8 @@ namespace g3
 
         // the stage; for a crossing or a contact first the searches of ConflictSearch where they were off (one or two vertices, finer steps): they need little and clear some that
         // cost this stage much
+        [ThreadStatic] internal static bool Short;
+        [ThreadStatic] internal static int Last, Again;
         void open_edges(ref List<Index2i> pairs, ref List<int> bad)
         {
             if (left_to_others(pairs, bad)) {
@@ -85,13 +87,24 @@ namespace g3
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
             Vector3d[] from = positions_now();
-            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
+            if (Short == false && ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
                 conflict_stage(ref pairs, ref bad);
                 if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
                     joint_sample_stage(ref pairs, ref bad);
             }
             if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
                 open_edge_stage(ref pairs, ref bad, false);
+            if (Short && Last > 0 && ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false) {
+                int left = pairs.Count + bad.Count + (PointIdF != null && atPosition != null ? false_contacts().Count : 0);
+                if (left > 0 && left <= Last) {
+                    Again++;
+                    conflict_stage(ref pairs, ref bad);
+                    if (stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+                        joint_sample_stage(ref pairs, ref bad);
+                    if (stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+                        open_edge_stage(ref pairs, ref bad, false);
+                }
+            }
             smallest_moves(from, ref pairs, ref bad);
         }
 
@@ -244,7 +257,9 @@ namespace g3
             if (edges.Count == 0)
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = sampleOpenParts = NoSampleMemoryOnThisThread ? triangles_of_open_parts() : sampleOpenParts ?? triangles_of_open_parts();
+            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
+            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
+                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;

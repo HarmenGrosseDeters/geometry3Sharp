@@ -209,10 +209,15 @@ namespace g3
                 return false;
             }
             sampleRefusedFar = false;
+            sampleReach = AxisAlignedBox3d.Empty;
             if (sample_defect_core(corners, crossed, bad, from, to, contact))
                 return true;
-            if (sampleRefusedFar == false && pairTests < samplePairTestsEnd)
-                sampleFailed[at] = new SampleFailure() { Region = sample_region(corners), Changes = sampleChanges.Count };
+            if (sampleRefusedFar == false && pairTests < samplePairTestsEnd) {
+                AxisAlignedBox3d region = sample_region(corners);
+                if (check && sampleReach.Min.x <= sampleReach.Max.x && region.Contains(sampleReach) == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: a proposal reached out of the region of its defect");
+                sampleFailed[at] = new SampleFailure() { Region = region, Changes = sampleChanges.Count };
+            }
             return false;
         }
 
@@ -292,6 +297,8 @@ namespace g3
                     }
                 }
                 JointSampleProposals++;
+                if (check && sampleRemembers)
+                    sample_note_reach();
                 if (samplePoints)
                     ExactPairTests += 1 + sampleTris.Count / OpenEdgeTrianglesPerTest;
                 // (the defects of the moved triangles now: the proposal must leave fewer)
@@ -330,8 +337,14 @@ namespace g3
         // references: it holds before and after all moves (sample_valid), so it holds after each of them
         void sample_commit()
         {
-            if (sampleRemembers)
+            if (sampleRemembers) {
+                sampleReach = AxisAlignedBox3d.Empty;
+                if (check)
+                    sample_note_reach();
                 sample_note_change();
+                if (check && sampleChanges[sampleChanges.Count - 1].Contains(sampleReach) == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: a repair changed more than it noted");
+            }
             foreach (int v in sampleOrder) {
                 Vector3d p = sampleAt[v];
                 if (p == Mesh.GetVertex(v))

@@ -18,6 +18,8 @@ namespace g3
         bool sampleRemembers;
         // a proposal was refused for a part of the mesh that need not be near (moves_to_wrong_side)
         bool sampleRefusedFar;
+        // (check mode) what the proposals of a defect touch: their triangles where they are and where they would be
+        AxisAlignedBox3d sampleReach;
         internal int SampleTriesSaved;
         // for tests: every defect is tried again after every repair
         [ThreadStatic] internal static bool NoSampleMemoryOnThisThread;
@@ -28,7 +30,7 @@ namespace g3
             if (sampleFailed.TryGetValue(at, out f) == false)
                 return false;
             for (; f.Changes < sampleChanges.Count; ++f.Changes)
-                if (sampleChanges[f.Changes].Intersects(f.Region))
+                if (closed_overlap(sampleChanges[f.Changes], f.Region))
                     return false;
             SampleTriesSaved++;
             return true;
@@ -76,6 +78,19 @@ namespace g3
             }
             b.Expand(2 * most);
             return b;
+        }
+
+        void sample_note_reach()
+        {
+            foreach (int t in sampleTris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d p;
+                    sampleReach.Contain(Mesh.GetVertex(tv[k]));
+                    if (sampleAt.TryGetValue(tv[k], out p))
+                        sampleReach.Contain(p);
+                }
+            }
         }
 
         void sample_note_change()
