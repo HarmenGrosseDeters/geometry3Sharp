@@ -11,21 +11,20 @@ ANCHORS = [
     ('internal static int FloorToIntSaturating', 'internal static int ToIntSaturating', '2a792b81d4d689875033089f555adcd5b07f2d7a434d0f1b20479286df1ec75b'),
     ('internal static long FloorToLongSaturating', 'public static bool IsFinite(double', '2d6b99af710f421b0bbc21821fea00c0fce76aee26c90b652d4d77ded846829a'),
 ]
+CELL = 'implicit/GridImplicits3d.cs'
+CELL_ANCHORS = [
+    ('public static bool Find(', '/// False if the coordinate p', 'b46c8a8384a626c931343d35c70c233928cf76717622ba070d3b5dd0443fc4d6'),
+    ('static bool OnAxis(', '/// <summary> The interpolant from the corner values', 'ec642d2f3a169a54ae5696bfa21f50f30bebce511385cfe775d9096fdfebd6f5'),
+]
 GRID = 'implicit/CachingGridImplicit3d.cs'
 GRID_ANCHORS = [
-    ('int x0 = MathUtil.FloorToIntSaturating(gridPt.x);', '// convert double coords to [0,1] range', '3c98443f6b39466d4494eedffc75c138b4e8f3ba7e4cb084c39edda68e64173c'),
-    ('// zero outside the sampled region; on a max face', '// convert double coords to [0,1] range', 'd09317be37d7f13738eec3e82d48613968ad6a2ff1fd01643307f32666992bd8'),
     ('int i1 = Math.Min(i + 1, Grid.ni - 1);', 'if (fa == Invalid)', '407fc1927be2156d99dd1ba64018efe376d3815fc976b9c30e660f4ffe4a32bb'),
-]
-AXIS = 'implicit/GridImplicits3d.cs'
-AXIS_ANCHORS = [
-    ('internal static bool OnAxis(', 'public AxisAlignedBox3d Bounds()', '874a1102519fc9877c60287bb37932831097430807892de70505fc576fb40522'),
 ]
 
 def run(timeout_ms=120000):
     source_contract(SOURCE, ANCHORS)
+    source_contract(CELL, CELL_ANCHORS)
     source_contract(GRID, GRID_ANCHORS)
-    source_contract(AXIS, AXIS_ANCHORS)
     reports = {}
     for bits in (32, 64):
         limit = 2**(bits - 1)
@@ -81,26 +80,23 @@ def run(timeout_ms=120000):
         ('empty_grid_accepted_mutant', '(and (= n zero) (outside low))', 'sat'),
     ], timeout_ms)
     # The weight of the upper sample, gridCoord - cell, over the reals: g is the grid coordinate, moved onto the
-    # last sample where the point is on the max face (p_on_box) and g rounded past it. Value converts g, Gradient
-    # the moved coordinate. NaN is outside the model: it passes OnAxis, converts to 0 and gives a NaN value.
+    # last sample where the point is on the max face (p_on_box) and g rounded past it. The cell comes from
+    # the moved coordinate, which is not negative, so the cast is its floor. NaN is outside the model: it passes OnAxis, converts to 0 and gives a NaN value.
     axis = """
     (declare-const g Real)
     (declare-const n Int)
-    (declare-const f Int)
     (declare-const h Int)
     (declare-const p_on_box Bool)
     (define-fun accepted () Bool (and (>= g 0) (> n 0) (or (<= g (- n 1)) p_on_box)))
     (define-fun moved () Real (ite (> g (- n 1)) (to_real (- n 1)) g))
-    (assert (and (<= f g) (< g (+ f 1))))
     (assert (and (<= h moved) (< moved (+ h 1))))
     (define-fun cell ((x Int)) Int (ite (> (ite (< x (- n 2)) x (- n 2)) 0) (ite (< x (- n 2)) x (- n 2)) 0))
     (define-fun bad ((w Real)) Bool (or (< w 0) (> w 1)))
     """
     reports['weight'] = verify('QF_LIRA', axis, [
         ('rounded_past_face_reachable', '(and accepted (> g (- n 1)))', 'sat'),
-        ('value_weight_outside_unit', '(and accepted (bad (- moved (cell f))))', 'unsat'),
-        ('gradient_weight_outside_unit', '(and accepted (bad (- moved (cell h))))', 'unsat'),
-        ('coordinate_not_moved_mutant', '(and accepted (bad (- g (cell f))))', 'sat'),
+        ('weight_outside_unit', '(and accepted (bad (- moved (cell h))))', 'unsat'),
+        ('coordinate_not_moved_mutant', '(and accepted (bad (- g (cell h))))', 'sat'),
     ], timeout_ms)
     return dict(passed=all(r['passed'] for r in reports.values()), checks=reports)
 

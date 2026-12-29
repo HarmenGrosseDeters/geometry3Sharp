@@ -258,7 +258,7 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean kept = make();
             Assert.True(kept.SameBeforeRounding(make()));
             var other = new Action<ExactMeshBoolean>[] {
-                b => b.Operation = ExactMeshBoolean.Operations.Difference, b => b.SafeRounding = !b.SafeRounding, b => b.AllowOpenMeshes = !b.AllowOpenMeshes, b => b.CountInsideOutCells = !b.CountInsideOutCells, b => b.MaxPieces = 7,
+                b => b.Operation = ExactMeshBoolean.Operations.Difference, b => b.SafeRounding = !b.SafeRounding, b => b.AllowOpenMeshes = !b.AllowOpenMeshes, b => b.RefuseInsideOutInputs = !b.RefuseInsideOutInputs, b => b.CountInsideOutCells = !b.CountInsideOutCells, b => b.MaxPieces = 7,
                 b => b.CellGraphMinMeshes++, b => b.CellGraphMinPatches++, b => b.CullOutsideA = !b.CullOutsideA, b => b.OnlyAskCovers = true, b => b.CoverMinCrossings++, b => b.CoverMaxCrossings = 5,
                 b => b.CoversMayBeNegative = true, b => b.CoverCore = _ => null, b => b.CoreAgrees = _ => true, b => b.CoverMesh = null, b => b.MeshB = new DMesh3(), b => b.Meshes = new List<DMesh3> { b.MeshA, b.MeshB },
                 b => b.WindingPredicate = w => w[0] > 0, b => Nudge(b.MeshA), b => Nudge(b.MeshB), b => Nudge(b.CoverMesh)

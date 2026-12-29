@@ -108,7 +108,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1, 1)] [InlineData(2, 24)] [InlineData(3, 36)] [InlineData(4, 48)]
         public void Boolean_CountsTheShells_AndRepeats(int copies, int shells)
         {
-            var op = new ExactMeshBoolean(Stored(copies), Apart(), Ops.Union) { CountInsideOutCells = true, ReadOneSide = false };
+            var op = new ExactMeshBoolean(Stored(copies), Apart(), Ops.Union) { CountInsideOutCells = true, RefuseInsideOutInputs = false, ReadOneSide = false };
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(shells, op.InsideOutCells);
             Assert.True(op.Compute(), op.Error);
@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Together(Stored(2), Box(0.5, 1.5), Inverted(Box(0.5, 1.5)));
             var counts = new List<int>();
             foreach (bool each in new[] { false, true }) {
-                var op = new ExactMeshBoolean(mesh, Apart(), Ops.Union) { CountInsideOutCells = true, ReadOneSide = false, NoCancelledPatches = each };
+                var op = new ExactMeshBoolean(mesh, Apart(), Ops.Union) { CountInsideOutCells = true, RefuseInsideOutInputs = false, ReadOneSide = false, NoCancelledPatches = each };
                 Assert.True(op.Compute(), op.Error);
                 counts.Add(op.InsideOutCells);
             }

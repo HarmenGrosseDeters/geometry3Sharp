@@ -68,6 +68,9 @@ namespace g3
         /// </summary>
         public int RefusedTriangles { get; internal set; }
 
+        // triangles that AppendTriangle left out because the mesh has them already (DuplicateTriBehavior); the readers report them
+        internal int DiscardedDuplicates { get; set; }
+
         /// <summary>
         /// Number of vertices that AppendTriangle added at the position of a vertex that already had 32,766 triangles (a
         /// vertex count is a short). The later triangles of that vertex use the new one, so no surface is missing, but the
@@ -159,8 +162,8 @@ namespace g3
             if (same_tid != DMesh3.InvalidID) {
                 if (DuplicateTriBehavior == AddTriangleFailBehaviors.DuplicateAllVertices)
                     return append_duplicate_triangle(i, j, k, g);
-                else
-                    return same_tid;
+                ++DiscardedDuplicates;
+                return same_tid;
             }
 
             if (existing_tid != DMesh3.InvalidID) {

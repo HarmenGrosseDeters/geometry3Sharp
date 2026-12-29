@@ -182,7 +182,7 @@ namespace geometry3Sharp.Tests
             // the larger part keeps its orientation: 10 of 12 triangles flipped is an inverted box, whose solid is
             // outside (an empty result for Resolve)
             DMesh3 m = Flipped(Box(Vector3d.Zero, Vector3d.One), (t) => t >= 2);
-            var b = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            var b = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, RefuseInsideOutInputs = false };
             Assert.True(b.Compute(), b.Error);
             Assert.Equal(2, b.ReorientedTriangles);
             Assert.True(b.ExactWindingA);
