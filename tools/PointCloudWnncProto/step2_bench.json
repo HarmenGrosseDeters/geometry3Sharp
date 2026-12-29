@@ -1,0 +1,41 @@
+[
+  {
+    "id": "75282",
+    "raw_n": 10000,
+    "n": 10000,
+    "octree_ms": 10,
+    "wnnc_ms": 3318,
+    "orient_total_ms": 3330,
+    "surf_ms": 6925,
+    "status": "Success",
+    "wrong_frac": 0.1023,
+    "wnnc_agree": 0.9804,
+    "res_rms": 0.055
+  },
+  {
+    "id": "75282",
+    "raw_n": 25000,
+    "n": 25000,
+    "octree_ms": 3,
+    "wnnc_ms": 7899,
+    "orient_total_ms": 7903,
+    "surf_ms": 17346,
+    "status": "Success",
+    "wrong_frac": 0.05812,
+    "wnnc_agree": 0.984,
+    "res_rms": 0.0447
+  },
+  {
+    "id": "75282",
+    "raw_n": 100000,
+    "n": 100000,
+    "octree_ms": 26,
+    "wnnc_ms": 38767,
+    "orient_total_ms": 38799,
+    "surf_ms": 0,
+    "status": "orient-only",
+    "wrong_frac": 1E-05,
+    "wnnc_agree": 0.9993,
+    "res_rms": 0.0449
+  }
+]
