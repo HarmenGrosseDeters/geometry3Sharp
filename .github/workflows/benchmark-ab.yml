@@ -1,106 +1,117 @@
 name: Benchmark A/B
 
-# Alternating A/B measurement of the BooleanComparison `profile` command on Thingi10K models (owner decision 2026-12-10, for
-# #2525 and the levers after it): A and B are two library refs and/or two option strings of `profile` (a switch such as
-# `--footprint off` / `--footprint on`). With `switch` (a name of `profile --ab`, one ref): ONE process per model loads it once and
-# interleaves side A (switch off) and side B (on) in alternating order after a warm-up, so no process start, JIT or heap state
-# separates the sides. Without `switch` (two refs or two option strings): the runs alternate A, B, B, A, A, B, ... as separate
-# processes of ONE job on ONE machine, so a slow or noisy runner moves both sides alike (separate runs on different runners
-# swung by more than 15 %, #2409). Worst case time is 2 * pairs * timeout_s per model (checked against the job limit of 330 min).
-# Per model and operation: median time of each side, the ratio, whether the ranges overlap, whether the result hashes are equal;
-# the job fails on a hash difference, a failed run or a regression (B more than 2 % slower with non-overlapping ranges).
-# Manual only (workflow_dispatch). The Thingi10K meshes are fetched at run time on the GitHub-hosted runner and never committed,
-# uploaded or pushed: only model ids, times and hashes appear in the job log and the job summary. No data branch is written.
-# (Option values are passed as --name=value: a value that starts with -- would otherwise be read as an option by argparse.)
-# Report and logic: tools/benchmark_ab.py (tests: tools/test_benchmark_ab.py). Pair cases (T6, thingi-pairs) are not part of it yet:
-# the models here are paired with their rotated copy by `export`, as in the runtime watch.
+# Cure 2 (#4570) four-variant GitHub-runner benchmark on branch test/4570-cure2-four-runs only.
+# Manual only (workflow_dispatch, no other trigger). Thingi10K meshes are fetched at run time into
+# $RUNNER_TEMP/thingi, never committed or uploaded, and deleted unconditionally at the end of each job.
 on:
   workflow_dispatch:
     inputs:
-      ref_a:
-        description: 'Library and benchmark tool ref of side A (a branch, a tag or a SHA)'
-        default: 'master'
-      ref_b:
-        description: 'Library and benchmark tool ref of side B (the same as A for a switch comparison)'
-        default: 'master'
-      switch:
-        description: 'In-process A/B of this `profile --ab` switch (off = A, on = B) on ref_a; empty: two processes per pair (ref_b, args_a, args_b)'
+      job:
+        description: 'Optional single job name (empty = all 4 jobs: 76391_t4, 66480_t4, sweep_t4, bool_t4)'
         default: ''
-      args_a:
-        description: 'Options of `profile` for side A (e.g. --footprint off)'
-        default: ''
-      args_b:
-        description: 'Options of `profile` for side B (e.g. --footprint on)'
-        default: ''
-      common:
-        description: 'Options of `profile` for both sides'
-        default: '--safe-rounding'
-      ids:
-        description: 'Space-separated Thingi10K ids (numeric)'
-        default: '55928 1087141'
-      ops:
-        description: 'Operations, comma separated'
-        default: 'union,difference'
-      pairs:
-        description: 'Alternating pairs of runs (median of this many per side)'
-        default: '5'
-      timeout_s:
-        description: 'Timeout of one profile process in seconds'
-        default: '1800'
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: benchmark-ab-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  group: benchmark-ab-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
-  ab:
+  bench:
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 330
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        job:
+          - 76391_t4
+          - 66480_t4
+          - sweep_t4
+          - bool_t4
     steps:
-      - uses: actions/checkout@v4
-        with:
-          path: scripts
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref_a }}
-          path: lib_a
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.switch == '' && inputs.ref_b || inputs.ref_a }}
-          path: lib_b
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Build both sides
+      - name: Skip unselected job
+        id: sel
         run: |
-          dotnet build lib_a/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o out_a
-          dotnet build lib_b/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o out_b
-      - name: Tests of the report logic
-        run: python3 -m unittest discover -s scripts/tools -p 'test_benchmark_ab.py' -v
-      - name: Fetch and export the models
-        id: fetch
-        env:
-          IDS: ${{ inputs.ids }}
+          if [ -z "${{ inputs.job }}" ] || [ "${{ inputs.job }}" = "${{ matrix.job }}" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.sel.outputs.run == 'true'
+        with:
+          path: bench
+      - uses: actions/checkout@v4
+        if: steps.sel.outputs.run == 'true'
+        with:
+          ref: 8f1a051341a34442a4abf706dcb10531dc2881cf
+          path: lib_cure1
+      - name: Verify and log checked-out SHAs
+        id: shas
+        if: steps.sel.outputs.run == 'true'
         run: |
           set -euo pipefail
-          # (ids are checked as numbers by the script; the export of A's tool pairs each model with its rotated, shifted copy)
-          dirs=$(python3 scripts/tools/benchmark_ab.py fetch $IDS --cache "$RUNNER_TEMP/thingi" --work "$RUNNER_TEMP/cases" --export-dll "$PWD/out_a/BooleanComparison.dll" | tail -n 1)
-          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
-      - name: Measure
-        env:
-          DIRS: ${{ steps.fetch.outputs.dirs }}
-          SWITCH: ${{ inputs.switch }}
-          ARGS_A: ${{ inputs.args_a }}
-          ARGS_B: ${{ inputs.args_b }}
-          COMMON: ${{ inputs.common }}
-          OPS: ${{ inputs.ops }}
-          PAIRS: ${{ inputs.pairs }}
-          TIMEOUT_S: ${{ inputs.timeout_s }}
+          SHA_CURE1=$(git -C lib_cure1 rev-parse HEAD)
+          SHA_BENCH=$(git -C bench rev-parse HEAD)
+          echo "CHECKED_OUT lib_cure1=$SHA_CURE1"
+          echo "CHECKED_OUT bench=$SHA_BENCH"
+          test "$SHA_CURE1" = "8f1a051341a34442a4abf706dcb10531dc2881cf"
+          echo "cure1=$SHA_CURE1" >> "$GITHUB_OUTPUT"
+          echo "bench=$SHA_BENCH" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@v4
+        if: steps.sel.outputs.run == 'true'
+        with:
+          dotnet-version: 10.0.x
+      - name: Patch gParallel for per-thread busy logging
+        id: patch
+        if: steps.sel.outputs.run == 'true'
         run: |
-          python3 scripts/tools/benchmark_ab.py run --dll-a "$PWD/out_a/BooleanComparison.dll" --dll-b "$PWD/out_b/BooleanComparison.dll" \
-            --switch="$SWITCH" --args-a="$ARGS_A" --args-b="$ARGS_B" --common="$COMMON" --cases "$DIRS" --ops "$OPS" --pairs "$PAIRS" --timeout "$TIMEOUT_S" \
-            --label-a "A" --label-b "B"
+          set -euo pipefail
+          python3 bench/tools/cure2_bench/patch_gparallel.py lib_cure1/core/gParallel.cs
+          python3 bench/tools/cure2_bench/patch_gparallel.py bench/core/gParallel.cs
+          sha=$(sha256sum bench/tools/cure2_bench/patch_gparallel.py | cut -c1-16)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Build cure1 and variants
+        if: steps.sel.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          dotnet build bench/tools/cure2_bench/Bench.csproj -c Release -p:G3Root="$PWD/lib_cure1" -p:RunAnalyzers=false -o out_cure1
+          dotnet build bench/tools/cure2_bench/Bench.csproj -c Release -p:G3Root="$PWD/bench" -p:RunAnalyzers=false -o out_variants
+      - name: Run ${{ matrix.job }}
+        if: steps.sel.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          python3 bench/tools/cure2_bench/run_job.py \
+            --job "${{ matrix.job }}" \
+            --manifest bench/tools/cure2_bench/manifest.tsv \
+            --models-dir "$RUNNER_TEMP/thingi" \
+            --out-dir "$RUNNER_TEMP/out" \
+            --dll-cure1 "$PWD/out_cure1/Bench.dll" \
+            --dll-variants "$PWD/out_variants/Bench.dll" \
+            --commit-cure1 "${{ steps.shas.outputs.cure1 }}" \
+            --commit-variants "${{ steps.shas.outputs.bench }}" \
+            --patch-sha "${{ steps.patch.outputs.sha }}"
+      - name: Check artifact has no local paths or meshes
+        if: always() && steps.sel.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          if find "$RUNNER_TEMP/out" -name '*.stl' | grep -q .; then
+            echo "ERROR: STL file in artifact dir!"
+            exit 1
+          fi
+          if grep -rn "/home/runner\|/tmp/" "$RUNNER_TEMP/out"; then
+            echo "ERROR: local path in artifact dir!"
+            exit 1
+          fi
+          echo "Artifact hygiene OK."
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.sel.outputs.run == 'true'
+        with:
+          name: cure2-4runs-${{ matrix.job }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7

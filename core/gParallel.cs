@@ -222,6 +222,60 @@ namespace g3
 #endif
         }
 
+        /// <summary> ForRangeLargestFirst with per-participant local state (1 item per claim, for descending-size lists) </summary>
+        internal static void ForRangeLargestFirst<TLocal>(int count, Func<TLocal> localInit, Action<int, TLocal> body)
+        {
+            if (SerialOnThisThread) {
+                ForRange(count, localInit, body);
+                return;
+            }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForRange(count, localInit, body);
+#else
+            try {
+                caller_first_range_count(0, count, localInit, body, 1);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
+        /// <summary> ForRange with an upper cap on guided chunk size (maxChunk &lt;= 0 means uncapped) </summary>
+        internal static void ForRangeCapped(int count, Action<int> body, int maxChunk)
+        {
+            if (SerialOnThisThread) {
+                ForRange(count, body);
+                return;
+            }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForRange(count, body);
+#else
+            try {
+                caller_first_range_count(0, count, body, maxChunk);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
+        /// <summary> ForRange with per-participant local state and an upper cap on guided chunk size </summary>
+        internal static void ForRangeCapped<TLocal>(int count, Func<TLocal> localInit, Action<int, TLocal> body, int maxChunk)
+        {
+            if (SerialOnThisThread) {
+                ForRange(count, localInit, body);
+                return;
+            }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForRange(count, localInit, body);
+#else
+            try {
+                caller_first_range_count(0, count, localInit, body, maxChunk);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
 
         // ---- loops of cheap items: inline first, parallel only when the loop turns out to be long (#1502) ----
         //
@@ -815,12 +869,96 @@ namespace g3
             }
         }
 
+        sealed class CallerFirstCappedRange<TLocal> : CallerFirstLoop
+        {
+            public int From;
+            public int MaxChunk;
+            public Func<TLocal> LocalInit;
+            public Action<int, TLocal> Body;
+            public WaitCallback HelpCallback;
+
+            public void StartRange(int n, WaitCallback help, int maxChunk)
+            {
+                Count = n;
+                int maxParticipants = (MaxThreadsOnThisThread > 0) ? MaxThreadsOnThisThread : Environment.ProcessorCount;
+                MaxHelpers = Math.Max(0, Math.Min(maxParticipants - 1, n - 1));
+                Parts = MaxHelpers + 1;
+                MinChunk = Math.Max(1, Math.Min(4096, n / (64 * Parts)));
+                FixedChunk = ChunkForTestsOnThisThread;
+                MaxChunk = maxChunk;
+                if (MaxHelpers > 0) {
+                    Queued = 1;
+                    ThreadPool.QueueUserWorkItem(help);
+                }
+            }
+
+            bool TakeCapped(out int i0, out int i1)
+            {
+                while (true) {
+                    i0 = Volatile.Read(ref Next);
+                    if (i0 >= Count) {
+                        i1 = i0;
+                        return false;
+                    }
+                    int rest = Count - i0;
+                    int take;
+                    if (FixedChunk > 0) {
+                        take = FixedChunk;
+                    } else {
+                        take = Math.Max(MinChunk, rest / (2 * Parts));
+                        if (MaxChunk > 0 && take > MaxChunk)
+                            take = MaxChunk;
+                    }
+                    i1 = i0 + Math.Min(rest, take);
+                    if (Interlocked.CompareExchange(ref Next, i1, i0) == i0)
+                        return true;
+                }
+            }
+
+            public void Help(object unused)
+            {
+                if (!Enter(HelpCallback))
+                    return;
+                try { Run(); } finally { Leave(); }
+            }
+
+            public void Run()
+            {
+                try {
+                    bool haveLocal = false;
+                    TLocal local = default(TLocal);
+                    int i0, i1;
+                    while (!Stop && TakeCapped(out i0, out i1)) {
+                        if (!haveLocal) {
+                            local = LocalInit();
+                            haveLocal = true;
+                        }
+                        for (int i = i0; i < i1 && !Stop; ++i)
+                            Body(From + i, local);
+                    }
+                } catch (Exception e) {
+                    Fail(e);
+                }
+            }
+        }
+
         /// <summary> body(from + i) for every i in [0, count), caller first (no upper-bound overflow when from + count - 1 == int.MaxValue) </summary>
         static void caller_first_range_count(int from, int count, Action<int> body, int maxChunk = 0)
         {
             if (count <= 0)
                 return;
             var loop = new CallerFirstCappedRange() { From = from, Body = body };
+            loop.HelpCallback = loop.Help;
+            loop.StartRange(count, loop.HelpCallback, maxChunk);
+            loop.Run();
+            loop.Close();
+        }
+
+        static void caller_first_range_count<TLocal>(int from, int count, Func<TLocal> localInit, Action<int, TLocal> body, int maxChunk = 0)
+        {
+            if (count <= 0)
+                return;
+            var loop = new CallerFirstCappedRange<TLocal>() { From = from, LocalInit = localInit, Body = body };
             loop.HelpCallback = loop.Help;
             loop.StartRange(count, loop.HelpCallback, maxChunk);
             loop.Run();
