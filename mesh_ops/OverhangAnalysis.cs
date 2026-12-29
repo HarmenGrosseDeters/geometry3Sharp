@@ -48,7 +48,8 @@ namespace g3
 
     /// <summary>
     /// Connected vertex or flat plateau strictly above the build plate whose entire edge-adjacent neighbourhood
-    /// contains no strictly lower vertex (requires support in layer-by-layer manufacturing).
+    /// contains no strictly lower vertex and that faces downwards (not an upward-facing floor resting on solid material;
+    /// requires support in layer-by-layer manufacturing).
     /// </summary>
     public sealed class UnsupportedMinimum
     {
@@ -548,24 +549,47 @@ namespace g3
                 }
                 plateauLists[idx].Add(vid);
                 vComponent[vid] = idx;
-                minVids.Add(vid);
             }
 
             var minima = new List<UnsupportedMinimum>(plateauLists.Count);
             if (plateauLists.Count > 0) {
+                const double DownwardTolerance = 1e-12;
                 double[] plateauAreaS = new double[plateauLists.Count];
+                int[] plateauTriCount = new int[plateauLists.Count];
+                bool[] plateauHasDownInterior = new bool[plateauLists.Count];
+                bool[] plateauHasDownIncident = new bool[plateauLists.Count];
                 foreach (int tid in Mesh.TriangleIndices()) {
                     if (!nonDegTri[tid])
                         continue;
                     Index3i tv = Mesh.GetTriangle(tid);
                     int c0 = vComponent[tv.a];
-                    if (c0 >= 0 && vComponent[tv.b] == c0 && vComponent[tv.c] == c0)
+                    int c1 = vComponent[tv.b];
+                    int c2 = vComponent[tv.c];
+                    bool facesDown = triDownDot[tid] > DownwardTolerance;
+                    if (c0 >= 0 && c1 == c0 && c2 == c0) {
                         plateauAreaS[c0] += triAreaS[tid];
+                        plateauTriCount[c0]++;
+                        if (facesDown)
+                            plateauHasDownInterior[c0] = true;
+                    }
+                    if (facesDown) {
+                        if (c0 >= 0) plateauHasDownIncident[c0] = true;
+                        if (c1 >= 0) plateauHasDownIncident[c1] = true;
+                        if (c2 >= 0) plateauHasDownIncident[c2] = true;
+                    }
                 }
 
                 for (int i = 0; i < plateauLists.Count; ++i) {
+                    // A plateau with interior triangles faces the solid side opposite its interior normals;
+                    // a floor whose interior triangles face +buildDir rests on solid material (#4638).
+                    // Isolated vertices and ridge chains have no interior triangles, so check incident faces.
+                    bool hasDownwardFace = plateauTriCount[i] > 0 ? plateauHasDownInterior[i] : plateauHasDownIncident[i];
+                    if (!hasDownwardFace)
+                        continue;
+
                     List<int> plateau = plateauLists[i];
                     plateau.Sort();
+                    minVids.AddRange(plateau);
                     int r = Find(plateau[0]);
                     Vector3d sumPosS = Vector3d.Zero;
                     for (int k = 0; k < plateau.Count; ++k)

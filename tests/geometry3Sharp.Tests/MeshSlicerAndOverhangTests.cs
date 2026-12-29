@@ -570,6 +570,176 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.OverhangFraction), BitConverter.DoubleToInt64Bits(reuse.OverhangFraction));
         }
 
+        static DMesh3 MakeNoSharedBox(double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            var g = new TrivialBox3Generator {
+                Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))),
+                NoSharedVertices = false
+            };
+            g.Generate();
+            return g.MakeDMesh();
+        }
+
+        static DMesh3 MakeRotatedCopy(DMesh3 src, Matrix3d rot)
+        {
+            var m = new DMesh3(src);
+            foreach (int vid in m.VertexIndices())
+                m.SetVertex(vid, rot * m.GetVertex(vid));
+            return m;
+        }
+
+        static DMesh3 MakeClosedPyramid(double halfBase, double zBase, double zApex, bool upwardApex)
+        {
+            var m = new DMesh3();
+            int apex = m.AppendVertex(new Vector3d(0, 0, zApex));
+            int v0 = m.AppendVertex(new Vector3d(-halfBase, -halfBase, zBase));
+            int v1 = m.AppendVertex(new Vector3d(halfBase, -halfBase, zBase));
+            int v2 = m.AppendVertex(new Vector3d(halfBase, halfBase, zBase));
+            int v3 = m.AppendVertex(new Vector3d(-halfBase, halfBase, zBase));
+            if (upwardApex) {
+                // Outward normals for zApex > zBase
+                m.AppendTriangle(v0, v1, apex);
+                m.AppendTriangle(v1, v2, apex);
+                m.AppendTriangle(v2, v3, apex);
+                m.AppendTriangle(v3, v0, apex);
+                m.AppendTriangle(v0, v2, v1);
+                m.AppendTriangle(v0, v3, v2);
+            } else {
+                // Outward normals for zApex < zBase
+                m.AppendTriangle(v1, v0, apex);
+                m.AppendTriangle(v2, v1, apex);
+                m.AppendTriangle(v3, v2, apex);
+                m.AppendTriangle(v0, v3, apex);
+                m.AppendTriangle(v0, v1, v2);
+                m.AppendTriangle(v0, v2, v3);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void OverhangAnalysis_FloorsAndCavitiesExcluded_HangingPegsAndTipsKept()
+        {
+            // Exact cup reproducer from #4638: floor at z=2 rests on solid material below.
+            DMesh3 ring = SolidOps.Difference(MakeNoSharedBox(2, 2, 1, 8, 8, 4), MakeNoSharedBox(3, 3, 0.5, 7, 7, 5)).Value;
+            DMesh3 cup = SolidOps.Union(MakeNoSharedBox(0, 0, 0, 10, 10, 2), ring).Value;
+            var cupOa = new OverhangAnalysis(cup);
+            Assert.Equal(OverhangAnalysisStatus.Success, cupOa.Compute());
+            Assert.Empty(cupOa.UnsupportedMinima);
+            Assert.Empty(cupOa.UnsupportedMinimumVertexIds);
+            Assert.Equal(0.0, cupOa.OverhangArea, 12);
+
+            // Turned cup: Similarity.All() with rotated BuildDirection stays 0.
+            foreach (Similarity s in Similarity.All()) {
+                Vector3d dir = s.ApplyDirection(Vector3d.AxisZ);
+                var sOa = new OverhangAnalysis(Invariance.Transformed(cup, s)) {
+                    BuildDirection = dir,
+                    BuildPlateHeight = s.Translation.Dot(dir)
+                };
+                Assert.Equal(OverhangAnalysisStatus.Success, sOa.Compute());
+                Assert.Empty(sOa.UnsupportedMinima);
+                Assert.Empty(sOa.UnsupportedMinimumVertexIds);
+            }
+
+            // Turned cup with fixed BuildDirection = +Z (including single-vertex interior corner and vertical-wall ridges).
+            foreach (var (ax, ay) in new[] { (15.0, 0.0), (30.0, 0.0), (45.0, 0.0), (20.0, 25.0) }) {
+                Matrix3d rot = Matrix3d.AxisAngleD(Vector3d.AxisY, ay) * Matrix3d.AxisAngleD(Vector3d.AxisX, ax);
+                var rOa = new OverhangAnalysis(MakeRotatedCopy(cup, rot));
+                Assert.Equal(OverhangAnalysisStatus.Success, rOa.Compute());
+                Assert.Empty(rOa.UnsupportedMinima);
+                Assert.Empty(rOa.UnsupportedMinimumVertexIds);
+            }
+
+            // Flat floor plateau surrounded by inward-leaning (overhanging) inner walls: floor is still supported, walls still flagged.
+            var funnelCup = new DMesh3();
+            int[] bOut = {
+                funnelCup.AppendVertex(new Vector3d(0, 0, 0)),
+                funnelCup.AppendVertex(new Vector3d(10, 0, 0)),
+                funnelCup.AppendVertex(new Vector3d(10, 10, 0)),
+                funnelCup.AppendVertex(new Vector3d(0, 10, 0))
+            };
+            int[] tOut = {
+                funnelCup.AppendVertex(new Vector3d(0, 0, 4)),
+                funnelCup.AppendVertex(new Vector3d(10, 0, 4)),
+                funnelCup.AppendVertex(new Vector3d(10, 10, 4)),
+                funnelCup.AppendVertex(new Vector3d(0, 10, 4))
+            };
+            int[] tIn = {
+                funnelCup.AppendVertex(new Vector3d(4, 4, 4)),
+                funnelCup.AppendVertex(new Vector3d(6, 4, 4)),
+                funnelCup.AppendVertex(new Vector3d(6, 6, 4)),
+                funnelCup.AppendVertex(new Vector3d(4, 6, 4))
+            };
+            int[] bIn = {
+                funnelCup.AppendVertex(new Vector3d(1, 1, 2)),
+                funnelCup.AppendVertex(new Vector3d(9, 1, 2)),
+                funnelCup.AppendVertex(new Vector3d(9, 9, 2)),
+                funnelCup.AppendVertex(new Vector3d(1, 9, 2))
+            };
+            funnelCup.AppendTriangle(bOut[0], bOut[2], bOut[1]);
+            funnelCup.AppendTriangle(bOut[0], bOut[3], bOut[2]);
+            funnelCup.AppendTriangle(bIn[0], bIn[1], bIn[2]);
+            funnelCup.AppendTriangle(bIn[0], bIn[2], bIn[3]);
+            for (int k = 0; k < 4; ++k) {
+                int j = (k + 1) % 4;
+                funnelCup.AppendTriangle(bOut[k], bOut[j], tOut[j]);
+                funnelCup.AppendTriangle(bOut[k], tOut[j], tOut[k]);
+                funnelCup.AppendTriangle(tOut[k], tOut[j], tIn[j]);
+                funnelCup.AppendTriangle(tOut[k], tIn[j], tIn[k]);
+                // Inner wall slopes inward from (1..9, z=2) to (3..7, z=4): normal faces inward and downward.
+                funnelCup.AppendTriangle(tIn[k], tIn[j], bIn[j]);
+                funnelCup.AppendTriangle(tIn[k], bIn[j], bIn[k]);
+            }
+            var funnelOa = new OverhangAnalysis(funnelCup);
+            Assert.Equal(OverhangAnalysisStatus.Success, funnelOa.Compute());
+            Assert.Empty(funnelOa.UnsupportedMinima);
+            Assert.NotEmpty(funnelOa.OverhangTriangleIds);
+
+            // Peg hanging from a ceiling: still reports 1 unsupported minimum (both upright and turned).
+            DMesh3 frame = SolidOps.Union(MakeNoSharedBox(0, 0, 0, 2, 10, 6), MakeNoSharedBox(0, 0, 4, 10, 10, 6)).Value;
+            DMesh3 peg = SolidOps.Union(frame, MakeNoSharedBox(5, 4, 2, 7, 6, 4.5)).Value;
+            var pegOa = new OverhangAnalysis(peg);
+            Assert.Equal(OverhangAnalysisStatus.Success, pegOa.Compute());
+            Assert.Single(pegOa.UnsupportedMinima);
+            Assert.Equal(2.0, pegOa.UnsupportedMinima[0].Height, 12);
+            Assert.Equal(4.0, pegOa.UnsupportedMinima[0].PlateauArea, 12);
+            Assert.Equal(4, pegOa.UnsupportedMinimumVertexIds.Count);
+
+            Matrix3d pegRot = Matrix3d.AxisAngleD(Vector3d.AxisY, 25.0) * Matrix3d.AxisAngleD(Vector3d.AxisX, 20.0);
+            var pegRotOa = new OverhangAnalysis(MakeRotatedCopy(peg, pegRot));
+            Assert.Equal(OverhangAnalysisStatus.Success, pegRotOa.Compute());
+            Assert.Equal(2, pegRotOa.UnsupportedMinima.Count);
+            Vector3d expectedRoofCorner = pegRot * new Vector3d(10, 0, 4);
+            Vector3d expectedPegCorner = pegRot * new Vector3d(7, 4, 2);
+            Assert.Contains(pegRotOa.UnsupportedMinima, m => m.Position.Distance(expectedRoofCorner) < 1e-9);
+            Assert.Contains(pegRotOa.UnsupportedMinima, m => m.Position.Distance(expectedPegCorner) < 1e-9);
+
+            // Single-point pit (cavity pointing downward into solid block): 0 unsupported minima.
+            DMesh3 pit = MakeClosedPyramid(halfBase: 2.0, zBase: 5.5, zApex: 2.0, upwardApex: false);
+            MeshTransforms.Translate(pit, new Vector3d(5, 5, 0));
+            DMesh3 pitBlock = SolidOps.Difference(MakeNoSharedBox(0, 0, 0, 10, 10, 5), pit).Value;
+            var pitOa = new OverhangAnalysis(pitBlock);
+            Assert.Equal(OverhangAnalysisStatus.Success, pitOa.Compute());
+            Assert.Empty(pitOa.UnsupportedMinima);
+            Assert.Empty(pitOa.UnsupportedMinimumVertexIds);
+
+            // Single-point hanging tip (pyramid hanging below ceiling): 1 unsupported minimum with PlateauArea == 0.
+            DMesh3 tip = MakeClosedPyramid(halfBase: 1.5, zBase: 4.5, zApex: 2.0, upwardApex: false);
+            MeshTransforms.Translate(tip, new Vector3d(6, 5, 0));
+            DMesh3 tipPart = SolidOps.Union(frame, tip).Value;
+            var tipOa = new OverhangAnalysis(tipPart);
+            Assert.Equal(OverhangAnalysisStatus.Success, tipOa.Compute());
+            Assert.Single(tipOa.UnsupportedMinima);
+            Assert.Equal(2.0, tipOa.UnsupportedMinima[0].Height, 12);
+            Assert.Equal(0.0, tipOa.UnsupportedMinima[0].PlateauArea, 12);
+            Assert.Single(tipOa.UnsupportedMinimumVertexIds);
+
+            // Floating thin plate tilted 30 degrees: top faces point up, bottom faces point down -> lowest edge still reported.
+            DMesh3 tiltedPlate = MakeRotatedCopy(MakeNoSharedBox(0, 0, 5, 4, 4, 5.2), Matrix3d.AxisAngleD(Vector3d.AxisX, 30.0));
+            var plateOa = new OverhangAnalysis(tiltedPlate) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, plateOa.Compute());
+            Assert.Single(plateOa.UnsupportedMinima);
+        }
+
         [Fact]
         public void MeshSlicer_ReviewRegressions_AreaParity_Modes_EdgeCases_AndParallelCancel()
         {
