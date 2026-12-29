@@ -180,7 +180,8 @@ namespace g3
             if (OptimalPointReach == 0)
                 return true;
             double away = p.DistanceSquared(mid) / (OptimalPointReach * OptimalPointReach * quadricScale * quadricScale);
-            Vector3d m = mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5;
+            Vector3d va = mesh.GetVertex(ea), m = va * 0.5 + mesh.GetVertex(eb) * 0.5;
+            if (away <= m.DistanceSquared(va)) return true;        // (nearly always)
             foreach (int v in mesh.VtxVerticesItr(ea))
                 if (away <= m.DistanceSquared(mesh.GetVertex(v))) return true;
             foreach (int v in mesh.VtxVerticesItr(eb))
