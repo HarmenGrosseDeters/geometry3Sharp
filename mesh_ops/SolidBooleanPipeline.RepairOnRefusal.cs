@@ -95,7 +95,7 @@ namespace gs
         /// <summary>
         /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
         /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default true; false: such a result is returned, marked.
-        /// A refused result is in Report.UnconfirmedResult
+        /// A refused result is in Report.UnconfirmedResult, and Error names it and this option
         /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts, LeftOutParts), except one of the step Residue that lost a tiny part of an input
         /// </summary>
         public bool RepairOnRefusalRefuseNotConfirmed = true;
@@ -388,6 +388,22 @@ namespace gs
             return box.DiagonalLength;
         }
 
+        // what a caller can set to get the answer that RepairOnRefusal did not give (SolidBooleanRouteStep.Note)
+        const string returnsMarked = " RepairOnRefusalRefuseNotConfirmed = false returns it with the mark Report.RepairVolumeNotConfirmed: check it then.";
+        const string triesMarked = " With RepairOnRefusalRefuseNotConfirmed = false the repair is tried, and a result, if it finds one, is returned with the mark Report.RepairVolumeNotConfirmed: check it then.";
+        const string mayClose = " RepairOnRefusalNewSurface = true lets the repair close the openings by a guess, and with RepairOnRefusalRefuseNotConfirmed = false such a result is returned with the mark"
+            + " Report.RepairVolumeNotConfirmed: check it then.";
+
+        // Error says what RepairOnRefusal did, behind the text of the first refusal (which only names the defect of the input)
+        void addRepairNote()
+        {
+            string note = Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal")?.Note;
+            if (string.IsNullOrEmpty(note) || string.IsNullOrEmpty(Error))
+                return;
+            string first = Error.TrimEnd();
+            Error = first + (first.EndsWith(".", StringComparison.Ordinal) ? " " : ". ") + note;
+        }
+
         // The run with repaired copies of the inputs, after a run that was refused, or (notClean) after one whose result has a defect (SolidNotClean: a component that the rounding turned
         // inside out, #1786 pair 307). That result stays unless the new one is a clean solid or has only contacts, and the check against the inputs as given does not mark it
         bool repairedRun(Stopwatch total, bool notClean)
@@ -428,6 +444,7 @@ namespace gs
             }
             if (copies == null) {
                 s.Change = refused + ", so " + kept;
+                s.Note = "RepairOnRefusal gave no answer: " + refused.Replace(" (RepairOnRefusalRefuseNotConfirmed)", "") + "." + (refused.Contains("(RepairOnRefusalRefuseNotConfirmed)") ? triesMarked : refused.Contains(MeshRobustRepair.NewSurfaceNeeded) ? mayClose : "");
                 firstReport.RepairResultRefused = hopeless && !noAnswer;
                 firstReport.RepairMilliseconds += repairMs;
                 firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
@@ -484,6 +501,8 @@ namespace gs
                 sheetExtMs += firstExtMs;
                 return done;
             }
+            s.Note = notConfirmed ? "RepairOnRefusal found a result with repaired copies of the inputs that is not confirmed by the inputs as given (" + notConfirmedText(repairs) + "). It is in Report.UnconfirmedResult." + returnsMarked
+                : "The run with repaired copies of the inputs (RepairOnRefusal) gave no answer either: " + (rejected ?? Status + ": " + Error);
             s.Change = before + "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + "); " + (rejected != null
                 ? rejected + ", so it is rejected and " + kept
                 : "it failed too (" + Status + ": " + Error + "), so " + kept);
