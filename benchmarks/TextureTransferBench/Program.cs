@@ -683,7 +683,7 @@ sealed class Program
             }
             else if (mode == "closest")
             {
-                hitTid = src.Tree.FindNearestTriangle(pLow, out double dSq, new IMeshSpatial.QueryOptions { MaxDistance = maxRayDist });
+                hitTid = src.Tree.FindNearestTriangle(pLow, out double dSq, maxRayDist);
                 if (hitTid != DMesh3.InvalidID)
                 {
                     hitDist = Math.Sqrt(dSq);
