@@ -275,7 +275,9 @@ namespace geometry3Sharp.Tests
         [InlineData("open contact")]
         public void OnOpenSheets_OnlyThePointsThatMustMoveDo(string name)
         {
-            ExactMeshBoolean off = Union(name, false), first = FirstMoves(() => Union(name, true)), on = Union(name, true);
+            // (the open contact needs more than the default limit)
+            Action<ExactMeshBoolean> most = op => op.RoundingLeftoverCureMaxPairTests = 1000000;
+            ExactMeshBoolean off = Union(name, false), first = FirstMoves(() => Union(name, true, most)), on = Union(name, true, most);
             AssertClean(on);
             Assert.True(LargestMove(off, on) <= LargestMove(off, first));
             Assert.True(Moved(off, on) < 0.8 * Moved(off, first), Moved(off, on) + " of " + Moved(off, first));
