@@ -146,6 +146,9 @@ namespace gs
             // (with RefuseOpenSurfaces its reasons come first)
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
                 ok = false;
+            // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
+            if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
+                mark_lost_solid(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;

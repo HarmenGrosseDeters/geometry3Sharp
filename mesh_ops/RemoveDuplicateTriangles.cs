@@ -27,6 +27,7 @@ namespace gs
 
 		/// <summary> the vertex tolerance the last Apply() used (model units) </summary>
 		public double EffectiveVertexTolerance { get; private set; }
+		internal int SearchRefinements;		// (tests) how many times the cells of the search were made finer
         /// <summary> if true, only remove duplicates whose normals agree (dot &gt;= 0.99; with VertexTolerance 0: whose corners run the same way round) </summary>
         public bool CheckOrientation = true;
 
@@ -50,7 +51,7 @@ namespace gs
                 remove_exact();
                 return true;
             }
-            double merge_r2 = VertexTolerance * VertexTolerance;
+            double merge_r2 = VertexTolerance * VertexTolerance, radius = Math.Abs(VertexTolerance);
 
             // construct hash table for edge midpoints
             TriCentroids pointset = new TriCentroids() { Mesh = this.Mesh };
@@ -60,8 +61,9 @@ namespace gs
             // that span far less than hashN * VertexTolerance
             AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
             double cellSize = bounds.MaxDim / hashN;
-            if (VertexTolerance > cellSize) cellSize = VertexTolerance;
-            hash.Build(cellSize, bounds.Min);
+            if (radius > cellSize) cellSize = radius;
+            hash.BuildForBalls(cellSize, bounds.Min, radius);
+            SearchRefinements = hash.Refinements;
 
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             Vector3d x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
@@ -76,7 +78,7 @@ namespace gs
 
                 Vector3d centroid = Mesh.GetTriCentroid(tid);
 				int N;
-				while (hash.FindInBall(centroid, VertexTolerance, buffer, out N) == false)
+				while (hash.FindInBall(centroid, radius, buffer, out N) == false)
 					buffer = new int[2 * buffer.Length];        // too many points for the buffer: grow it
 				if (N == 1 && buffer[0] != tid)
 					throw new Exception("RemoveDuplicateTriangles.Apply: how could this happen?!");
