@@ -271,7 +271,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, name=""):
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     if "df_lost" in row and mode == "robust" and to_inspect(row, name):     # (what the decision needs is measured here, so that no file has to be opened elsewhere)
-        for command, key in (("lost", "lo_"), ("places", "pl_"), ("shells", "sh_")):
+        for command, key in (("lost", "lo_"), ("places", "pl_"), ("shells", "sh_"), ("rays", "ry_")):
             d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, command, in_g3ar, out], JUDGE_TIMEOUT_S)
             row.update({k: v for k, v in d.items() if k.startswith(key)} if isinstance(d, dict) and not dl and not dc else {key + "error": "timeout" if dl else "crash"})
     return row

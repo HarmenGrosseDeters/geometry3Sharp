@@ -52,6 +52,8 @@ static class Program
                     return RunLost(args);
                 case "places":
                     return RunPlaces(args);
+                case "rays":
+                    return RunRays(args);
                 case "shells":
                     return RunShells(args);
                 case "differ":
@@ -306,6 +308,43 @@ static class Program
 
     /// <summary>(run branch) What the file has where the result is solid and the file is not: the largest such place where its winding number is near 0 (added) and where it is not (unclear), each with the
     /// winding number of the file there and that of every part alone. A body stored inside out has -1 of its own in both; a hollow space has -1 inside a body only</summary>
+    // where the solids of file and result differ: is the place inside by the number of times a ray crosses the file's surface? That does not depend on the direction of its triangles, so it can say
+    // which of the two is right where some of them run the wrong way. (Bodies that overlap count twice: a place in two of them is outside by it)
+    static int RunRays(string[] args)
+    {
+        DMesh3 file = ReadG3ar(args[1], out _), result = ReadG3ar(args[2], out _);
+        var ofFile = new DMeshAABBTree3(file, true);
+        var ofResult = new DMeshAABBTree3(result, true);
+        ofFile.FastWindingNumber(Vector3d.Zero);
+        ofResult.FastWindingNumber(Vector3d.Zero);
+        AxisAlignedBox3d box = file.GetBounds();
+        const int Tries = 60000, Most = 1500, Rays = 15;
+        var at = new List<Vector3d>();
+        var rnd = new Random(5);
+        for (int i = 0; i < Tries && at.Count < Most; ++i) {
+            Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+            if ((ofFile.FastWindingNumber(p) > 0.5) != (ofResult.FastWindingNumber(p) > 0.5))
+                at.Add(p);
+        }
+        int result_right = 0, file_right = 0, unsure = 0;
+        foreach (Vector3d p in at) {
+            int odd = 0;
+            for (int i = 0; i < Rays; ++i) {
+                Vector3d d;
+                do
+                    d = new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
+                while (d.LengthSquared > 1 || d.LengthSquared < 0.01);
+                odd += ofFile.FindAllHitTriangles(new Ray3d(p, d.Normalized)) & 1;
+            }
+            if (odd > 3 && odd < 12) ++unsure;
+            else if ((odd >= 12) == (ofResult.FastWindingNumber(p) > 0.5)) ++result_right;
+            else ++file_right;
+        }
+        Console.WriteLine(JsonObj(new (string, string)[] { ("ry_points", at.Count.ToString(CultureInfo.InvariantCulture)), ("ry_result", result_right.ToString(CultureInfo.InvariantCulture)),
+            ("ry_file", file_right.ToString(CultureInfo.InvariantCulture)), ("ry_unsure", unsure.ToString(CultureInfo.InvariantCulture)) }));
+        return 0;
+    }
+
     static int RunPlaces(string[] args)
     {
         DMesh3 file = ReadG3ar(args[1], out _), result = ReadG3ar(args[2], out _);
