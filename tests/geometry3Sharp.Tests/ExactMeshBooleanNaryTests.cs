@@ -203,7 +203,12 @@ namespace geometry3Sharp.Tests
             // winding numbers add up: with c inside out the sum is 1 inside the box
             DMesh3 inv = Box(0, 0, 0, 1, 1, 1);
             inv.ReverseOrientation();
-            Assert.Equal(0, Run(new[] { a, b, inv }, Ops.Intersection).TriangleCount);
+            var common = new ExactMeshBoolean(new[] { a, b, inv }, Ops.Intersection);
+            Assert.False(common.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, common.Status);
+            common.RefuseInsideOutInputs = false;
+            Assert.True(common.Compute(), common.Error);
+            Assert.Equal(0, common.Result.TriangleCount);
             Assert.Equal(1.0, Volume(Run(new[] { a, b, inv }, (w) => w[0] + w[1] + w[2] == 1)), 12);
             Assert.Equal(12, Run(new[] { a, b, inv }, Ops.Union).TriangleCount);
         }

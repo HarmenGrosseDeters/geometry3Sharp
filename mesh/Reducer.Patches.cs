@@ -138,7 +138,7 @@ namespace g3
             if (GetType() != typeof(Reducer)) return "subclass";
             if (ReduceMode == TargetModes.VertexCount) return "ReduceToVertexCount";
             if (ReduceMode == TargetModes.MinEdgeLength) return "ReduceToEdgeLength";
-            if (MaxDeviation > 0 || MaxDeviationTwoSided) return "MaxDeviation";
+            if (MaxDeviation > 0) return "MaxDeviation";       // (MaxDeviationTwoSided does nothing without it)
             if (SampleDeviation > 0) return "SampleDeviation";
             if (PairCoincidentVertices) return "PairCoincidentVertices";
             if (KeepClearOf != null) return "KeepClearOf";
