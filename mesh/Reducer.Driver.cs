@@ -49,8 +49,9 @@ namespace g3
         public double LargestErrorEstimate { get; private set; }
 
         /// <summary>
-        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, every part was reduced as far as it goes, and the result
-        /// can be far from the input (see LargestErrorEstimate): a mesh of many small parts can't have fewer than about 4 triangles for each closed one.
+        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, some parts can't have fewer triangles (a closed part keeps at least 4), and
+        /// the result is the last one with LargestErrorEstimate at or below 1 % of the diagonal of the mesh, or one with 1.25 times the fewest triangles (vertices) it can be reduced to if that is less.
+        /// Going on would cost the large parts their shape and miss the count all the same. With MaxDeviation, and in a derived class, it is the one with the fewest.
         /// True after the other ReduceTo... functions.
         /// </summary>
         public bool TargetReached { get; private set; } = true;
@@ -59,10 +60,15 @@ namespace g3
         void note_error(int vid)
         {
             QuadricError q = vertQuadrics[vid];
-            double weight = q.Axx + q.Ayy + q.Azz;
-            double e = Math.Sqrt(evaluate(ref q, mesh.GetVertex(vid)) / weight) / quadricScale;
+            double e = error_estimate(ref q, mesh.GetVertex(vid));
             if (e > LargestErrorEstimate)       // (not for a NaN: no planes, or an error below zero by rounding)
                 LargestErrorEstimate = e;
+        }
+
+        double error_estimate(ref QuadricError q, Vector3d p)
+        {
+            double weight = q.Axx + q.Ayy + q.Azz;
+            return Math.Sqrt(evaluate(ref q, p) / weight) / quadricScale;
         }
 
         void count_non_finite()
@@ -137,6 +143,7 @@ namespace g3
                     return;
             }
             int collapsedOps = 0;
+            begin_step_back();
             bowtieState = new sbyte[mesh.MaxVertexID];
             bowtieStamp = mesh.ShapeTimestamp;
             try {
@@ -162,6 +169,8 @@ namespace g3
                 if (Cancelled())
                     return;
 
+                hold_before_large_error(eid);
+                Index2i ends = mesh.GetEdgeV(eid);
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
@@ -186,11 +195,13 @@ namespace g3
                         pairKept2 = -1;
                         note_error(vKept);
                         note_error(kept2);
+                        log_for_step_back(vKept, pairRemoved1, kept2, pairRemoved2);
                         UpdateNeighbours(vKept);
                         UpdateNeighbours(kept2);
                     } else {
                         vertQuadrics[vKept] = EdgeQuadrics[eid].q;
                         note_error(vKept);
+                        log_for_step_back(vKept, ends.a == vKept ? ends.b : ends.a, -1, -1);
                         UpdateNeighbours(vKept);
                         // (the quadric of an edge at the twin includes this vertex's: its edges are stale now)
                         if (pairTwin != null && pairTwin[vKept] >= 0)
@@ -220,6 +231,7 @@ namespace g3
             if (Cancelled())
                 return;
 
+            step_back_if_missed();
             Reproject();
 
             end_pass();
