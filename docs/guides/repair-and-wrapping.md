@@ -166,8 +166,8 @@ Full text: [Hole filling and wrapping reference](filling-and-wrapping-reference.
 
 ## `MeshAlphaWrap`
 
-Wraps a mesh or point cloud in a closed surface from outside. Gaps narrower than alpha are closed; the offset adds volume.
-`LostSurfaceShare` says how much of the visible shape was closed over, `LostSurface` whether that is worth a look.
+Wraps a mesh or point cloud in a closed surface from outside. Gaps narrower than about twice alpha are closed; the offset adds volume.
+With `MeasureLostSurface = true`, `LostSurfaceShare` says how much of the visible shape was closed over and `LostSurface` whether that is worth a look. Which alpha is right depends on the purpose, see [Choosing alpha](filling-and-wrapping-reference.md#choosing-alpha).
 
 Full text: [Hole filling and wrapping reference](filling-and-wrapping-reference.md#meshalphawrap).
 

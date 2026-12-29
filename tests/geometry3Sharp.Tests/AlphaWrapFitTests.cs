@@ -553,11 +553,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cancel_AtAnyQuestion_EvenIfCancelFReturnsTrueOnlyOnce()
         {
-            // CancelF true on the n-th call after the wrap only: whatever step asks, the cancel is kept (up to the finished result: a cancel in the measure after it leaves the result, AlphaWrapLostSurfaceTests)
+            // CancelF true on the n-th call after the wrap only: whatever step asks, the cancel is kept
             int calls = 0, at = int.MaxValue;
             bool following = false;
             DMesh3 input = LShape();
-            var w = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1, Points = input.Vertices().ToList(), MeasureLostSurface = false };
+            var w = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1, Points = input.Vertices().ToList() };
             AlphaWrapSnapPass snap = null; AlphaWrapFitPass fit = null;
             w.ConfigureSnap = p => { following = true; snap = p; };
             w.ConfigureFit = p => fit = p;

@@ -267,7 +267,7 @@ namespace gs
         }
         MeshAlphaWrap wrap_of(DMesh3 given, double diagonal, double coarser)
         {
-            var wrap = new MeshAlphaWrap(given) { Alpha = coarser * SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads, MeasureLostSurface = false,
+            var wrap = new MeshAlphaWrap(given) { Alpha = coarser * SurfaceWrapAlpha * diagonal, Offset = SurfaceWrapOffset * diagonal, CancelF = CancelF, MaxThreads = WrapMaxThreads,
                 MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget };
             wrap.Compute();
             return wrap;

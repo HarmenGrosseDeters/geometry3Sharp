@@ -134,22 +134,36 @@ if (wrap.Compute()) {
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
 
-### How much shape the wrap closed over (`LostSurfaceShare`)
+### Choosing alpha
 
-A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. That is its purpose, so `Compute()` still returns `true`. `LostSurfaceShare` says how much of the shape it cost.
+There is no alpha that is right for everyone: it depends on the input and on what the wrap is for. The wrap closes gaps narrower than about `2 * Alpha`; that can be the aim or a loss. The default is a coarse start value, not a recommendation.
 
-- **The value:** the share of the input's surface, of what one can see from outside, that `Result` does not follow: it is farther away than the offset plus 0.5 % of the diagonal (`LostSurfaceDepth`), or near only on the far side of a wall, as in a thin box that was filled. `0`: no such place. `0.08`: 8 % of the visible surface is closed over, eg the walls of a slot. `NaN`: not measured (a point cloud, or cancelled after the wrap was finished).
+| Purpose | `Alpha` | What real files showed (Thingi10K and web models) |
+|---|---|---|
+| Rough hull, closed gaps are wanted | diagonal / 20 (default) or larger | Closes gaps below about a tenth of the diagonal: 21 % and 29 % of the visible surface on the median file. |
+| Close gaps up to a known width | at least half that width | Gaps wider than about `2 * (Alpha + Offset)` stay open |
+| Keep the overall shape, close small gaps | diagonal / 100 | Closes gaps below about a fiftieth of the diagonal: 1.0 % and 4.0 % on the median file |
+| Keep the shape for 3D printing | at most 0.25 mm | Closes gaps below about 0.5 mm: 0 and 0.6 % on the median file |
+
+A smaller alpha costs time and triangles, both roughly with `1 / Alpha²`. The shares are `LostSurfaceShare`, on the files of the table below.
+
+### How much shape the wrap closed over (`MeasureLostSurface`)
+
+A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. That is its purpose, so `Compute()` still returns `true`. With `MeasureLostSurface = true` (default `false`), `LostSurfaceShare` says how much was closed over; whether that matters only you can tell. It is meant for tuning `Alpha`, and for code that uses a wrap as a step and has to know what it closed.
+
+- **The value:** the share of the input's surface, of what one can see from outside, that `Result` does not follow: it is farther away than the offset plus 0.5 % of the diagonal (`LostSurfaceDepth`), or near only on the far side of a wall, as in a thin box that was filled. `0`: no such place. `0.08`: 8 % of the visible surface is closed over, eg the walls of a slot. `NaN`: not measured (not asked for, a point cloud, or cancelled after the wrap was finished).
 - **The mark:** `LostSurface` is `true` above 0.15 % (`LostSurfaceMarkShare`).
-- **A hint to look, no verdict:** the mark also names seams between parts that touch or overlap, which the wrap closes and nobody misses. Files put together from many parts often have it for that reason.
+- **A hint to look, no verdict:** closed gaps can be what you want. The mark also names seams between parts that touch or overlap, which the wrap closes and nobody misses. Files put together from many parts often have it for that reason.
+- **Off (default)** it takes no time, the value is `NaN` and the mark `false`. The wrap is the same either way.
 - **What to do:** if the shape matters, set a smaller `Alpha` and read the value again. `FitToInput` brings back rounded corners, but not a slot that was closed.
 - **Hidden surface does not count,** eg a closed hollow, parts inside a housing, or the bottom of a hole more than about ten times as deep as wide. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
 - **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
 - **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
 - **Not seen either: a filled space inside a single sheet,** eg a box modelled without wall thickness that the wrap turns into a block. The sheet counts as kept as soon as the wrap follows one of its two sides, so the value is `0` or too low. For such models compare the volume of `Result` with what you expect. At a fine alpha that happened unnoticed on 1 of 91 web models and on none of 197 Thingi10K files; a coarse alpha fills more.
-- **Cost:** 0.1 to 0.6 s on the median file, up to 6 s where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column). A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
+- **Cost:** 0.1 to 0.6 s on the median file, up to 6 s where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column).
 
 ```csharp
-var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 100 };
+var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 100, MeasureLostSurface = true };
 if (wrap.Compute() && wrap.LostSurface)
     Console.WriteLine($"{wrap.LostSurfaceShare:P1} of the visible surface is closed over: try a smaller alpha");
 ```

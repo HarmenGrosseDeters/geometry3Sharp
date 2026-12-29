@@ -502,7 +502,7 @@ namespace gs
             }
             AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
                 MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, GuardNarrowPassages = WrapGuardNarrowPassages,
-                MaxThreads = WrapMaxThreads, MeasureLostSurface = false };
+                MaxThreads = WrapMaxThreads };
             int pointCap = wrap_point_cap();
             AlphaWrap.MaxSteinerPoints = Math.Min(AlphaWrap.MaxSteinerPoints, MaxWrapSteinerPointsForTests);
             bool capped = pointCap < AlphaWrap.MaxSteinerPoints;

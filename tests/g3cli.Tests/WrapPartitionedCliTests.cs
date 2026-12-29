@@ -106,11 +106,16 @@ namespace g3cli.Tests
             MeshTransforms.Translate(other, 2.1 * Vector3d.AxisX);
             MeshEditor.Append(two, other);
             StandardMeshWriter.WriteMesh(m.Path_("two.obj"), two, WriteOptions.Defaults);
-            var (_, gap) = Run("wrap", m.Path_("two.obj"), m.Path_("wl.obj"), "--alpha", "0.2", "--offset", "0.02", "--compact");
+            var (_, gap) = Run("wrap", m.Path_("two.obj"), m.Path_("wl.obj"), "--alpha", "0.2", "--offset", "0.02", "--measure-lost-surface", "--compact");
             Assert.True(D(gap["lost_surface_share"]) > MeshAlphaWrap.LostSurfaceMarkShare);
             Assert.True(B(gap["lost_surface"]));
             Assert.Contains(gap["warnings"].AsArray(), w => S(w).Contains("visible surface"));
-            var (_, cube) = Run("wrap", m.Cube, m.Path_("wn.obj"), "--compact");
+            // not asked for (the default): the same file, no value, no mark, no warning
+            var (_, off) = Run("wrap", m.Path_("two.obj"), m.Path_("wo.obj"), "--alpha", "0.2", "--offset", "0.02", "--compact");
+            Assert.False(off.ContainsKey("lost_surface_share") || off.ContainsKey("lost_surface"));
+            Assert.DoesNotContain(off["warnings"]?.AsArray() ?? new System.Text.Json.Nodes.JsonArray(), w => S(w).Contains("visible surface"));
+            Assert.Equal(System.IO.File.ReadAllText(m.Path_("wl.obj")), System.IO.File.ReadAllText(m.Path_("wo.obj")));
+            var (_, cube) = Run("wrap", m.Cube, m.Path_("wn.obj"), "--measure-lost-surface", "--compact");
             Assert.Equal(0, D(cube["lost_surface_share"]));
             Assert.False(B(cube["lost_surface"]));
             Assert.DoesNotContain(cube["warnings"].AsArray(), w => S(w).Contains("visible surface"));

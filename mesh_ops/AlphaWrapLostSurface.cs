@@ -7,24 +7,27 @@ namespace gs
     public partial class MeshAlphaWrap
     {
         /// <summary>
-        /// How much of the input's shape the wrap closed over: the share of the input's surface that one can see from outside and that Result does not follow: it is not within the offset plus LostSurfaceDepth
+        /// MeasureLostSurface: how much of the input's shape the wrap closed over: the share of the input's surface that one can see from outside and that Result does not follow: it is not within the offset plus LostSurfaceDepth
         /// times the diagonal of the input, or only on the far side of a wall. Eg the walls of a slot narrower than about 2 * UsedAlpha, or a corner that a large alpha rounds. 0: none of that was found; a loss that is less deep than that is not seen, nor is a space inside a single sheet that the wrap filled (eg a box
         /// without wall thickness): the sheet is there as soon as the wrap follows one of its two sides. Surface that is hidden inside the input counts on
         /// neither side of the share, and so does surface deep in a hole that is narrow for its depth (more than about 10 times), which few ways out lead to. A sampled value: good to about a tenth of itself where it is above 1 % and
-        /// at least a tenth of the input's surface can be seen, rougher elsewhere. It changes neither Result nor Status. NaN if it was not measured: no Result, no triangles with an area (eg a point
-        /// cloud), or a cancel (CancelF) after the wrap was finished, which ends the measure only. NaN too for a wrap that another operation of the library made as a step (MeshRobustRepair, MeshTetrahedralization).
-        /// It does not say that the wrap failed: closing what is narrower than alpha is what a wrap is for, and seams between parts that touch or overlap count too. If the shape matters, set a smaller Alpha
+        /// at least a tenth of the input's surface can be seen, rougher elsewhere. It changes neither Result nor Status. NaN if it was not measured: MeasureLostSurface is false, no Result, no triangles with an area (eg a point
+        /// cloud), or a cancel (CancelF) after the wrap was finished, which ends the measure only.
+        /// It does not say that the wrap failed: there is no right alpha for every purpose, closed gaps can be what is wanted, and seams between parts that touch or overlap count too. If the shape matters, set a smaller Alpha
         /// </summary>
         public double LostSurfaceShare { get; private set; } = double.NaN;
-        /// <summary> LostSurfaceShare is above LostSurfaceMarkShare: the wrap closed over shape that one can see in the input. false also where nothing was measured </summary>
+        /// <summary> MeasureLostSurface: LostSurfaceShare is above LostSurfaceMarkShare: the wrap closed over shape that one can see in the input. false also where nothing was measured </summary>
         public bool LostSurface { get { return LostSurfaceShare > LostSurfaceMarkShare; } }
         /// <summary> the share above which LostSurface is true (chosen on 292 real files, #4466) </summary>
         public const double LostSurfaceMarkShare = 0.0015;
         /// <summary> LostSurfaceShare: surface counts as lost from this depth on, beyond the offset, relative to the diagonal of the input </summary>
         public const double LostSurfaceDepth = 0.005;
 
-        // (a stage of another operation has its own measures, or none that needs this one)
-        internal bool MeasureLostSurface = true;
+        /// <summary>
+        /// opt-in (default false): measure LostSurfaceShare after the wrap. For who tunes Alpha, and for code that uses a wrap as a step and has to know what it closed over. Off, it takes no time, LostSurfaceShare is NaN
+        /// and LostSurface false. Result and Status are the same either way
+        /// </summary>
+        public bool MeasureLostSurface = false;
         [ThreadStatic] internal static int LostSurfaceMeasuresOnThisThread;     // for the tests
 
         // on the final Result, in the coordinates of the input
