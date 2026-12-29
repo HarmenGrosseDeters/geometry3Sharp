@@ -200,7 +200,9 @@ static class Program
             sw.Restart();
             DMesh3 result = null; bool ok = false; string status = "";
             try {
-                if (path.StartsWith("pipeline")) {
+                if (path == "two_readings") {
+                    ok = TwoReadings(A, B, op, o, out result, out status);
+                } else if (path.StartsWith("pipeline")) {
                     var p = new SolidBooleanPipeline(A, B, op);
                     if (path == "pipeline_repair") {
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
@@ -258,6 +260,44 @@ static class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         return 0;
+    }
+
+    // #1786: a part of a file that can be read in two ways. The answer of reading 1, with what is needed to see whether reading 2 agrees (nothing is decided here)
+    static bool TwoReadings(DMesh3 A, DMesh3 B, ExactMeshBoolean.Operations op, Dictionary<string, object> o, out DMesh3 result, out string status)
+    {
+        var flag = typeof(SolidBooleanPipeline).GetField("ReadingForMeasurement", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        var r = new DMesh3[2]; var runs = new object[2]; bool ok = false; status = ""; bool named = false;
+        for (int k = 0; k < 2; ++k) {
+            var clock = Stopwatch.StartNew();
+            var p = new SolidBooleanPipeline(new DMesh3(A), new DMesh3(B), op) { RepairOnRefusalRefuseNotConfirmed = false };
+            if (k == 1) p.DoubledPartsMode = SolidBooleanPipeline.DoubledPartsModes.Report;
+            flag.SetValue(null, k + 1);
+            bool done; try { done = p.Compute(); } finally { flag.SetValue(null, 0); }
+            r[k] = done ? p.Result ?? new DMesh3() : null;
+            var step = p.Report.Route.LastOrDefault(x => x.Name == "RepairOnRefusal");
+            bool clean = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
+            runs[k] = new { ok = done, clean, status = p.Status + " " + p.Report.ResultKind, marked = p.Report.RepairVolumeNotConfirmed, error = Finite(p.Report.RepairResultError), lost = p.Report.RepairLostParts,
+                left_out = Finite(p.Report.LeftOutVolumeShare), filled = p.Report.InputsWithFilledHollows.Count, open = p.Report.RepairedInputs.Select(x => Finite(x.OpenShare)), iou = p.Report.RepairedInputs.Select(x => Finite(x.VolumeIoU)), open_lost = p.Report.RepairedInputs.Sum(x => x.OpenPartsLost),
+                shells = p.Report.RepairedInputs.Sum(x => x.UnclearShellsFilled), step = step == null ? null : NoCoordinates(step.Change), ms = clock.ElapsedMilliseconds };
+            if (k == 0) { ok = done && clean; status = p.Status + " " + p.Report.ResultKind; }
+            else if (!(done && clean)) r[1] = null;
+        }
+        result = ok ? r[0] : null;
+        o["readings"] = runs;
+        if (ok && r[1] != null) {
+            double v0 = Math.Abs(MeshMeasurements.VolumeArea(r[0], r[0].TriangleIndices(), r[0].GetVertex).x), v1 = Math.Abs(MeshMeasurements.VolumeArea(r[1], r[1].TriangleIndices(), r[1].GetVertex).x);
+            o["volumes"] = new[] { v0, v1 };
+            double diff = 0;
+            if (r[0].TriangleCount == 0 || r[1].TriangleCount == 0) diff = v0 + v1;
+            else for (int k = 0; k < 2; ++k) {
+                var d = new ExactMeshBoolean(r[k], r[1 - k], ExactMeshBoolean.Operations.Difference);
+                bool can = d.Compute();
+                if (!can && d.Result == null) { diff = double.NaN; o["diff_failed"] = d.Status.ToString(); break; }
+                diff += d.Result.TriangleCount == 0 ? 0 : Math.Abs(MeshMeasurements.VolumeArea(d.Result, d.Result.TriangleIndices(), d.Result.GetVertex).x);
+            }
+            o["differ"] = double.IsNaN(diff) ? null : (object)(Math.Max(v0, v1) > 0 ? diff / Math.Max(v0, v1) : 0);
+        }
+        return ok;
     }
 
     static readonly Dictionary<DMesh3, bool> bothSigns = new Dictionary<DMesh3, bool>();

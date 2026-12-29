@@ -110,12 +110,15 @@ namespace gs
         // markRepaired: a shell that the repair took for solid may be a hollow space that was meant
         bool mayFillHollow;
 
+        // (measurement for #1786, never merged) 0: as in the library, 1: parts that may be either are turned to solids, 2: they stay as given. 1 and 2 do not refuse for them
+        internal static int ReadingForMeasurement = 0;
+
         // does the reading of the inputs mark the result: a side or a part that is a guess
         bool readingNotConfirmed(List<SolidBooleanInputRepair> repairs)
         {
             // (where the input was repaired, the checks of the repaired copy have compared the result with the file, except for a part that may be either)
-            return DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides)
-                || readTurned.Exists(u => u.PartsBetween > 0 || (u.UnclearParts > 0 && !repairs.Exists(r => r.Index == u.Index)));
+            return ReadingForMeasurement == 0 && DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides)
+                || readTurned.Exists(u => ReadingForMeasurement == 0 && u.PartsBetween > 0 || (u.UnclearParts > 0 && !repairs.Exists(r => r.Index == u.Index)));
         }
 
         // why a result with repaired copies of these inputs would be marked whatever the repair does (then it need not run), else null. noAnswer: there would be no result at all, also without
@@ -124,7 +127,7 @@ namespace gs
         {
             noAnswer = false;
             const string end = ": a result with repaired copies cannot be confirmed (RepairOnRefusalRefuseNotConfirmed)";
-            if (DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides) || readTurned.Exists(u => u.PartsBetween > 0))
+            if (ReadingForMeasurement == 0) if (DoubledPartsMode == DoubledPartsModes.ReadOneSide && readDoubled.Exists(d => d.UnclearSides) || readTurned.Exists(u => u.PartsBetween > 0))
                 return "a part of an input can be read in two ways" + end;
             for (int i = 0; i < given.Count; ++i) {
                 // (an open tool of a Difference may stay as it is, a cutting surface: repairSolids)

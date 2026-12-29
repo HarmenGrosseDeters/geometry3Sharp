@@ -62,6 +62,7 @@ namespace gs
                 for (int k = 0; k < parts.Count; ++k)
                     closedIn[k] = (volumes[k] < 0 || IsFlat(mesh, parts[k], volumes[k])) && IsClosed(mesh, vid, parts[k]);
                 bool blocked = false;
+                var either = new List<int>();
                 ResultCheck.WindingNumber file = null, outward = null;
                 for (int k = 0; k < parts.Count; ++k) {
                     if (closedIn[k] == false || IsFlat(mesh, parts[k], volumes[k]))
@@ -76,12 +77,22 @@ namespace gs
                     } else if (2 * negative > inside || solid < Wall * inside) {
                         unclear++;
                         blocked = true;
-                        if (solid > (1 - Wall) * inside && solid < Wall * inside)
+                        if (solid > (1 - Wall) * inside && solid < Wall * inside) {
                             between++;
+                            either.Add(k);
+                        }
                     } else if (ComesOut(mesh, parts[k], outward, Depth * boxes[k].DiagonalLength)) {
                         unclear++;
                         between++;
+                        either.Add(k);
                     }
+                }
+                if (ReadingForMeasurement == 1 && either.Count > 0 && either.Count == unclear) {
+                    turn.AddRange(either);
+                    foreach (int k in turn)
+                        volume -= volumes[k];
+                    unclear = between = 0;
+                    return turn.ConvertAll(k => parts[k]);
                 }
                 // (one that would cancel a part that stays, eg an open one that is inside out)
                 if (blocked == false && overlaps.Exists(o => o.Count > 0)) {
