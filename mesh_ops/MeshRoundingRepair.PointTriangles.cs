@@ -126,7 +126,7 @@ namespace g3
             Index3i te = Mesh.GetTriEdges(t);
             for (int k = 0; k < 3; ++k) {
                 Index2i ev = Mesh.GetEdgeV(te[k]);
-                if (te[k] != from && (ids[ev.a] != ids[ev.b] || Mesh.GetVertex(ev.a) != Mesh.GetVertex(ev.b)))
+                if (te[k] != from && ids[ev.a] != ids[ev.b])
                     return te[k];
             }
             return -1;
