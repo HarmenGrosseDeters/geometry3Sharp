@@ -16,7 +16,7 @@ namespace gs
         /// (components whose boxes meet are one part). ResultLosses has Body then, unless it names lost surface already.
         /// (2) A thin plate or pin (closed, thickness below 1 % of its size) lost more than 5 % of the points in its middle, eg a pin so thin that its ends come out pointed: OuterSurface.
         /// (3) A thin gap has more than 5 % of these points solid now: NarrowSpace.
-        /// -1 if not measured, eg with more than 4096 components that share no corner and no change found by (2) or (3). Sheets and open bowls are no such parts, (1) does not ask a part whose box meets another part of the
+        /// 0 says that none was found; -1 if not measured, eg for a refused result, or with more than 4096 components that share no corner and no change found by (2) or (3). Sheets and open bowls are no such parts, (1) does not ask a part whose box meets another part of the
         /// result, and (2) and (3) are asked only where the result keeps the triangles of the input (ResultPaths Repair and ExactResolve)
         /// </summary>
         public int PartsChanged { get; private set; } = -1;

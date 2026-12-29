@@ -348,6 +348,17 @@ namespace g3
                 if (nRead < totalTris)
                     return fail("binary STL declares " + totalTris + " triangles but the file holds only " + nRead + " (the file is truncated or damaged)");
 
+                if (WantPerTriAttribs == false) {
+                    int nAttributed = 0;
+                    for (int i = 0; i < tri_attribs.Length; ++i) {
+                        if (tri_attribs[i] != 0)
+                            nAttributed++;
+                    }
+                    if (nAttributed > 0)
+                        emit_warning("binary STL: " + nAttributed + " triangles have attribute bytes (some writers store a colour there), "
+                            + "which are not read; STLReader.WantPerTriAttribs reads them");
+                }
+
                 if (Objects.Count == 1)
                     Objects[0].TriAttribs = tri_attribs;
 
@@ -595,6 +606,7 @@ namespace g3
         {
             if (RebuildStrategy != Strategy.NoProcessing) {
                 doubledOfWeld = 0;
+                duplicatesOfWeld = 0;
                 repeatedCornersOfWeld = 0;
                 collapsed.Clear();
                 sourceTriangles.Clear();
@@ -613,6 +625,8 @@ namespace g3
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
                     meshes.DoubledVertices += doubledOfWeld;
+                if (builder is DMesh3Builder repeats)
+                    repeats.DiscardedDuplicates += duplicatesOfWeld;
                 // triangles that are not in the mesh and that nothing else reports: two corners at one point in the file (any weld),
                 // or welded together by a tolerance that the caller asked for (the Auto weld reports its own in restore_vanished_parts)
                 int nLeftOut = repeatedCornersOfWeld + (RebuildStrategy == Strategy.TolerantVertexWeld ? collapsed.Count : 0);
@@ -701,7 +715,7 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
-            int doubledOfFastWeld = doubledOfWeld;
+            int doubledOfFastWeld = doubledOfWeld, duplicatesOfFastWeld = duplicatesOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
@@ -720,6 +734,7 @@ namespace g3
                     return tolWeldMesh;
                 }
                 doubledOfWeld = doubledOfFastWeld;
+                duplicatesOfWeld = duplicatesOfFastWeld;
 
             }
 
@@ -1089,6 +1104,7 @@ namespace g3
 
         // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
         int doubledOfWeld = 0;
+        int duplicatesOfWeld = 0;
 
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
@@ -1122,6 +1138,7 @@ namespace g3
                 record_source(sources, builder.AppendTriangle(a, b, c), ti);
             }
             doubledOfWeld = builder.DoubledVertices;
+            duplicatesOfWeld = builder.DiscardedDuplicates;
         }
 
 

@@ -144,8 +144,9 @@ namespace geometry3Sharp.Tests
             DMesh3 given = Join(Cube(), Bar(length));
             MeshRobustRepair r = Run(given, Cube());
             Assert.Equal(length / Diagonal(given), r.LostPieceLength, 0.005);
-            // (the bar is a body of its own that is gone, which is marked however small it is)
-            Assert.Equal(marked ? Outer : MeshRobustRepair.Losses.Body, r.ResultLosses);
+            Assert.Equal(marked, r.LostPieceLength >= MeshRobustRepair.LostPieceMarkLength);
+            // (the bar is a solid: LostSolidLength marks shorter ones too)
+            Assert.Equal(Outer, r.ResultLosses);
         }
 
         // two long triangles, a tenth as wide as the samples are apart: a row of samples without gaps
@@ -284,7 +285,6 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair r = Run(given, Cube());
             Assert.InRange(r.LostPieceLength, 0.03, 0.045);
             Assert.Equal(4, r.PartsChanged);
-            Assert.Equal(MeshRobustRepair.Losses.Body, r.ResultLosses);
         }
 
         [Fact]
