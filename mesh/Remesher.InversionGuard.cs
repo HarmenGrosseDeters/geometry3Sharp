@@ -12,6 +12,7 @@ namespace g3 {
         {
             public Index2i Counts;          // components with a positive (a) and a negative (b) volume
             public double Volume, AbsVolume;    // the sum of the signed volumes of the closed components, and of their absolute values
+            public double OpenArea;         // the area of the components with a border
             public sbyte[] VertexSign;      // per vertex id: the sign of its closed component (0: open, no volume, no vertex)
         }
 
@@ -92,6 +93,26 @@ namespace g3 {
         /// </summary>
         public bool LostVolume { get { return Math.Abs(ClosedVolumeRatio - 1) > gs.RemeshLoss.MaxVolumeChange; } }
 
+        double openAreaFirst = double.NaN;       // before the first pass
+
+        /// <summary>
+        /// status: the area of the parts with a border as the mesh is now, divided by that before the first pass (#4613): remeshing can eat an open mesh from its
+        /// borders and holes, and for such parts ClosedVolumeRatio says nothing. Summed when it is read, for the mesh of that moment, so changes by the caller count.
+        /// Below 1 is not always a loss: folds and noise that are smoothed away take area with them. One number for the whole mesh, as ClosedVolumeRatio.
+        /// NaN before the first pass, without a part that has a border, and with RejectInvertingPasses off.
+        /// </summary>
+        public double OpenAreaRatio {
+            get {
+                if (!(openAreaFirst > 0))
+                    return double.NaN;
+                update_component_signs();
+                return signsCached.OpenArea / openAreaFirst;
+            }
+        }
+
+        /// <summary> the area of the parts of mesh that have a border </summary>
+        internal static double OpenAreaOf(DMesh3 mesh) => compute_component_signs(mesh, null, null, out _).OpenArea;
+
         // during a guarded pass: the vertex ids that a collapse removed (by id, up to the MaxVertexID before the pass). The
         // mesh reuses a removed id for a vertex that a later split makes, possibly on another component, so such an id no
         // longer stands for the vertex it was before the pass and does not vote in end_inversion_guard (#1801). Null outside one
@@ -106,6 +127,8 @@ namespace g3 {
             if (RejectInvertingPasses == false)
                 return null;
             update_component_signs();
+            if (double.IsNaN(openAreaFirst))
+                openAreaFirst = signsCached.OpenArea;
             if (signsCached.Counts.a == 0 && signsCached.Counts.b == 0)
                 return null;
             guardRemovedVertices = new bool[mesh.MaxVertexID];
@@ -314,15 +337,20 @@ namespace g3 {
             int[] origin = new int[NT];
             double[] volume = new double[NT], area = new double[NT];
             long[] votes = (before != null) ? new long[NT] : null;
+            double openArea = 0;
             for (int t = 0; t < NT; ++t)
                 origin[t] = -1;
             for (int t = 0; t < NT; ++t) {
                 if (trisRef.isValidUnsafe(t) == false)
                     continue;
                 int r = find(t);
-                if (isOpen[r])
-                    continue;
                 int va = tris[3 * t], vb = tris[3 * t + 1], vc = tris[3 * t + 2];
+                if (isOpen[r]) {
+                    double x = verts[3 * va], y = verts[3 * va + 1], z = verts[3 * va + 2];
+                    openArea += new Vector3d(verts[3 * vb] - x, verts[3 * vb + 1] - y, verts[3 * vb + 2] - z)
+                        .Cross(new Vector3d(verts[3 * vc] - x, verts[3 * vc + 1] - y, verts[3 * vc + 2] - z)).Length;
+                    continue;
+                }
                 if (origin[r] < 0)
                     origin[r] = va;
                 int o = 3 * origin[r];
@@ -353,7 +381,7 @@ namespace g3 {
                 if (votes != null && votes[r] != 0 && Math.Sign(votes[r]) != sign[r])
                     componentChanged = true;
             }
-            var result = new ComponentSigns() { Counts = new Index2i(nPositive, nNegative), Volume = total, AbsVolume = totalAbs, VertexSign = new sbyte[mesh.MaxVertexID] };
+            var result = new ComponentSigns() { Counts = new Index2i(nPositive, nNegative), Volume = total, AbsVolume = totalAbs, OpenArea = openArea / 2, VertexSign = new sbyte[mesh.MaxVertexID] };
             for (int t = 0; t < NT; ++t) {
                 if (trisRef.isValidUnsafe(t) == false)
                     continue;
