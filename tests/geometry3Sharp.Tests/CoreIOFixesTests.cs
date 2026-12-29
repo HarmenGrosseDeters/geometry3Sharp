@@ -532,7 +532,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 5 }, v.ToArray());
         }
 
-        // (#3201: insertAt past the end, as DMesh3 adds triangles, copied the list of blocks at every new block: 61 MB on top of 32 MB here)
+        // (#3201, updated #4351: with single-array 1.5x geometric growth, growing from 0 to N allocates ~3 * finalCapacity
+        // (~3.06 * 4 * N = 98.1 MB for 32.0 MB here); quadratic per-step copying would allocate >60 GB)
         [Fact]
         public void DVector_FillingByInsertAtPastTheEnd_DoesNotCopyTheBlockListEachTime()
         {
@@ -549,7 +550,7 @@ namespace geometry3Sharp.Tests
             bool same = true;
             for (int i = 0; i < N; ++i) same &= v[i] == i;
             Assert.True(same);
-            Assert.True(allocated < 1.2 * 4 * N, $"{allocated} bytes for {4L * N} bytes of data");
+            Assert.True(allocated < 3.2 * 4 * N, $"{allocated} bytes for {4L * N} bytes of data");
         }
 
         [Fact]
@@ -756,7 +757,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, mesh.VertexCount);
             Assert.Equal(1, mesh.TriangleCount);
             Assert.Equal(new Vector3d(0, 1, 2), mesh.GetVertex(2));
-            Assert.Empty(warnings);
+            // colours and normals are named as left out (#4551)
+            if (off.StartsWith("COFF") || off.StartsWith("NOFF") || off.StartsWith("CNOFF"))
+                Assert.Contains("are not read", Assert.Single(warnings));
+            else
+                Assert.Empty(warnings);
         }
 
         [Theory]

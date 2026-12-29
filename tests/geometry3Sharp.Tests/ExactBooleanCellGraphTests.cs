@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean Make(bool enableCellGraph)
             {
                 var b = new ExactMeshBoolean(CloneAll(meshes), op) {
-                    RecordCertificate = true,
+                    RecordCertificate = true, RefuseInsideOutInputs = false,
                     TrackFaceProvenance = trackProvenance,
                     RegionClipping = regionClipping,
                     CullOutsideA = cullOutsideA,

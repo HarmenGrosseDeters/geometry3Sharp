@@ -85,6 +85,27 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(first.Grid[i] * (float)scale, sdf.Grid[i]);
             }
         }
+
+        [Fact]
+        public void TwoOverlappingBoxes_TheInsideModeDecidesTheOverlap()
+        {
+            // a row into the overlap enters twice: CrossingCount goes by odd and even, so the overlap is outside there; ParityCount counts the direction
+            // (a winding number), so it is inside. A sample in one box only is inside in both
+            DMesh3 mesh = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, 0.5 * Vector3d.One) }.Generate().MakeDMesh();
+            MeshEditor.Append(mesh, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.05, 0.03), 0.5 * Vector3d.One) }.Generate().MakeDMesh());
+            foreach (bool parity in new[] { true, false }) {
+                var grid = new MeshSignedDistanceGrid(mesh, 0.1) { InsideMode = parity ? MeshSignedDistanceGrid.InsideModes.ParityCount : MeshSignedDistanceGrid.InsideModes.CrossingCount };
+                grid.Compute();
+                var caching = new CachingMeshSDF(mesh, 0.1f, new DMeshAABBTree3(mesh, true)) { InsideMode = parity ? CachingMeshSDF.InsideModes.ParityCount : CachingMeshSDF.InsideModes.CrossingCount };
+                caching.Initialize();
+                foreach (var (p, inOverlap) in new[] { (new Vector3d(0.25, 0, 0), true), (new Vector3d(-0.25, 0, 0), false), (new Vector3d(0.75, 0, 0), false) }) {
+                    bool inside = parity || !inOverlap;
+                    Vector3d a = (p - grid.GridOriginD) / grid.CellSize, b = (p - caching.GridOriginD) / caching.CellSize;
+                    Assert.Equal(inside, grid[new Vector3i((int)Math.Round(a.x), (int)Math.Round(a.y), (int)Math.Round(a.z))] < 0);
+                    Assert.Equal(inside, caching.GetValue(new Vector3i((int)Math.Round(b.x), (int)Math.Round(b.y), (int)Math.Round(b.z))) < 0);
+                }
+            }
+        }
     }
 
 

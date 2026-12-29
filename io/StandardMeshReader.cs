@@ -170,7 +170,7 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                Index2i counts = builder_counts();
+                Index3i counts = builder_counts();
                 var result = useReader.ReadFile(sFilename, MeshBuilder, options, on_warning);
                 normalize_limit_result(ref result, limits);
                 report_builder_changes(ref result, counts);
@@ -219,7 +219,7 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                Index2i counts = builder_counts();
+                Index3i counts = builder_counts();
                 IOReadResult result;
                 if (useReader is OBJFormatReader objReader)
                     result = objReader.ReadFromStreamWithPath(stream, sFilename, MeshBuilder, options, on_warning);
@@ -300,7 +300,7 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                Index2i counts = builder_counts();
+                Index3i counts = builder_counts();
                 IOReadResult result;
                 if (wrapStream) {
                     using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.EffectiveFileBytesCap, limits.Cancel, limits, unlimitedWhenZero: !limits.StrictZeroFileBytes))
@@ -334,22 +334,24 @@ namespace g3
 
 
 
-        // what the builder has counted so far: (triangles it left out, vertices it doubled)
-        Index2i builder_counts()
+        // what the builder has counted so far: (triangles it left out, vertices it doubled, repeated triangles it kept once)
+        Index3i builder_counts()
         {
-            return (MeshBuilder is DMesh3Builder b) ? new Index2i(b.RefusedTriangles, b.DoubledVertices) : Index2i.Zero;
+            return (MeshBuilder is DMesh3Builder b) ? new Index3i(b.RefusedTriangles, b.DoubledVertices, b.DiscardedDuplicates) : Index3i.Zero;
         }
 
         // a read whose mesh is not what the file says must not look like it: warning and result message say what differs
-        void report_builder_changes(ref IOReadResult result, Index2i before)
+        void report_builder_changes(ref IOReadResult result, Index3i before)
         {
             if (result.code != IOCode.Ok)
                 return;
-            Index2i n = builder_counts();
+            Index3i n = builder_counts();
             if (n.a > before.a)
                 report(ref result, (n.a - before.a) + " triangles are missing from the mesh: they name a vertex that does not exist");
             if (n.b > before.b)
                 report(ref result, (n.b - before.b) + " vertices were doubled: a vertex can have at most 32766 triangles, so the mesh has an open seam there");
+            if (n.c > before.c)
+                report(ref result, (n.c - before.c) + " triangles repeat an earlier one (same corners, same direction) and are in the mesh once");
         }
 
         void report(ref IOReadResult result, string message)
@@ -902,7 +904,12 @@ namespace g3
         {
             ThreeMFReader reader = new ThreeMFReader();
             reader.warningEvent += messages;
-            return reader.Read(stream, options, builder);
+            IOReadResult result = reader.Read(stream, options, builder);
+            if (result.code == IOCode.Ok && reader.Extensions.PropertyGroups.Count > 0) {
+                messages?.Invoke("3MF: colours and base materials are not in the meshes read this way; "
+                    + "ThreeMFReader gives them in Extensions", null);
+            }
+            return result;
         }
     }
 

@@ -309,8 +309,9 @@ Cost: about 160-210 us per output vertex on smooth inputs of about 10k output ve
 
 - **Namespace & classes:** `g3.Reducer`, `gs.PartitionedReducer`, `gs.MeshEnvelope`
 - **Input / mutability:** `Reducer` modifies `DMesh3` in place. `PartitionedReducer` returns a new simplified mesh without attributes.
+- **NaN or infinite coordinates:** `Reducer` reduces around such vertices and reports how many it found in `NonFiniteVertices`; check it, the mesh is not usable as it is.
 - **Self-intersections (`CheckSelfIntersections`, default on):** the `ReduceTo...` methods check their result exactly. Only if it has more crossing pairs than the input, the mesh is restored and reduced again with `PreventSelfIntersections`; every other result is that of the plain reduction, bit for bit. `CheckStatus` says `Clean`, `Repeated`, `CrossingsLeft` (with `CrossingPairsLeft`) or `NotChecked`.
-  - `CrossingsLeft` means no more crossing pairs than in the input, not that they are the input's own: new ones can be there where old ones vanished. Pairs are counted up to 100,000 (a `CrossingPairsLeft` of 100,001 means more); if input and result both have more, there is no repeat.
+  - `CrossingsLeft` means no more crossing pairs than in the input, not that they are the input's own: new ones can be there where old ones vanished. Pairs are counted up to 100,000 (a `CrossingPairsLeft` of 100,001 means more); if input and result both have more, there is no repeat. A cancel of `Progress` ends a count that is under way (`NotChecked`); shapes of many long thin parts close together can take over a minute there.
   - The repeat is several times slower than the plain reduction and may end with more triangles than the target. The check needs a copy of the mesh in memory.
   - `NotChecked`: with `PreventSelfIntersections` already set, `FastCollapsePass`, subclasses, `PartitionedReducer`, a non-finite coordinate, a cancel, and a second reduction on one instance with `MaxDeviationTwoSided`.
   - The check finds crossings only. A part that moves into or out of another one without a crossing is refused by `PreventSelfIntersections`, not found by the check.

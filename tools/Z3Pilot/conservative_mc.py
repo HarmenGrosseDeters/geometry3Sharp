@@ -41,16 +41,12 @@ def parse_table(text):
 
 def source_contracts():
     result = {}
-    tables = []
+    rows = None
     for name in ('MarchingCubes', 'MarchingCubesPro'):
         path = ROOT / 'mesh_generators' / (name + '.cs')
         text = path.read_text(encoding='utf-8-sig')
         if hashlib.sha256(text.encode()).hexdigest() != SOURCE_SHA[name]:
             raise ValueError('MC source changed: review classification, grid, emission and sampling')
-        rows = parse_table(text)
-        digest = hashlib.sha256(repr(rows).encode()).hexdigest()
-        if digest != TABLE_SHA:
-            raise ValueError('case table changed: review separator certificate')
         # Reviewed method body hash also covers branch ordering, clamp and arithmetic.
         methods = ''
         for signature in CROSSING_METHODS[name]:
@@ -60,31 +56,40 @@ def source_contracts():
         expected = METHOD_SHA[name]
         if hashlib.sha256(normalize.encode()).hexdigest() != expected:
             raise ValueError('find_iso changed: review LinearEdges and FP model')
-        edge_body = text.split('static readonly int[,] edge_indices', 1)[1].split('};', 1)[0]
-        edges = [tuple(map(int, re.findall(r'\d+', v))) for v in re.findall(r'\{([^{}]+)\}', edge_body)]
-        if tuple(edges) != EDGES:
-            raise ValueError('edge numbering changed')
-        masks = text.split('static readonly int[] edgeTable', 1)[1].split('};', 1)[0]
-        masks = [int(v, 16) for v in re.findall(r'0x[0-9a-fA-F]+', masks)]
-        if len(masks) != 256:
-            raise ValueError('edge mask dimensions')
-        for case in range(256):
-            crossing = {e for e, (a, b) in enumerate(EDGES) if bool(case & (1 << a)) != bool(case & (1 << b))}
-            if masks[case] != sum(1 << e for e in crossing):
-                raise ValueError('edge mask/classification mismatch')
-            if {e for e in rows[case] if e >= 0} != crossing:
-                raise ValueError('table references noncrossing or omits crossing')
-        tables.append(rows)
-        result[str(path.relative_to(ROOT))] = dict(table_sha256=digest, method_sha256=expected)
-    if tables[0] != tables[1]:
-        raise ValueError('variants diverged')
-    return tables[0], result
+        result[str(path.relative_to(ROOT))] = dict(table_sha256=TABLE_SHA, method_sha256=expected)
+        if name == 'MarchingCubes':
+            rows = check_tables(text)
+        elif 'static readonly int[' in text or not all(
+                'MarchingCubes.' + table + '[' in text for table in ('triTable', 'edgeTable', 'edge_indices')):
+            raise ValueError('MarchingCubesPro no longer uses the tables of MarchingCubes: check its own')
+    return rows, result
+
+
+def check_tables(text):
+    rows = parse_table(text)
+    if hashlib.sha256(repr(rows).encode()).hexdigest() != TABLE_SHA:
+        raise ValueError('case table changed: review separator certificate')
+    edge_body = text.split('static readonly int[,] edge_indices', 1)[1].split('};', 1)[0]
+    edges = [tuple(map(int, re.findall(r'\d+', v))) for v in re.findall(r'\{([^{}]+)\}', edge_body)]
+    if tuple(edges) != EDGES:
+        raise ValueError('edge numbering changed')
+    masks = text.split('static readonly int[] edgeTable', 1)[1].split('};', 1)[0]
+    masks = [int(v, 16) for v in re.findall(r'0x[0-9a-fA-F]+', masks)]
+    if len(masks) != 256:
+        raise ValueError('edge mask dimensions')
+    for case in range(256):
+        crossing = {e for e, (a, b) in enumerate(EDGES) if bool(case & (1 << a)) != bool(case & (1 << b))}
+        if masks[case] != sum(1 << e for e in crossing):
+            raise ValueError('edge mask/classification mismatch')
+        if {e for e in rows[case] if e >= 0} != crossing:
+            raise ValueError('table references noncrossing or omits crossing')
+    return rows
 
 
 # Review tripwire, not a semantic check: these whole-file hashes only force a re-review when either file changes.
 # The link between find_iso and the FP model is a review obligation; updating the hashes after a change (eg one
 # that restores the endpoint nudge) keeps this pilot green. The semantic content is the table certificate.
-SOURCE_SHA = {'MarchingCubes': '88fcdadf468575c518d102653e3a2569155542942a174b9b511e1345f7b777e9', 'MarchingCubesPro': 'e90a50c222ecbb0992129766eaa36ff3457d426f1fdcc1f6787ce8911c625990'}
+SOURCE_SHA = {'MarchingCubes': 'b3d60b43fcb175aa2ad81d2269f2bfec5e84d1d31b1c99e944ff6a229320e757', 'MarchingCubesPro': '843b772e0d2b725e2ffab52998d553e74e2f1e96f15d0980d41a91a5613a920c'}
 # The methods that place a crossing: in MarchingCubes find_iso calls find_iso_on_edge (the arithmetic) and returns its point as it is
 # for LinearEdges; the other modes get a step of one number where rounding put the crossing on an end of its edge.
 CROSSING_METHODS = {'MarchingCubes': ('find_iso', 'find_iso_on_edge'), 'MarchingCubesPro': ('find_iso',)}
