@@ -94,6 +94,7 @@ namespace g3
             MeshConstraints constraintsFirst = constraints == null ? null : constraints.Copy();
             List<Index2i> logFirst = collapseLog;
             List<Vector3d> positionsFirst = collapsePositions;
+            double errorFirst = LargestErrorEstimate;
             mesh.Copy(original);
             if (constraints != null)
                 constraints.CopyFrom(constraintsBefore);
@@ -116,6 +117,7 @@ namespace g3
                     constraints.CopyFrom(constraintsFirst);
                 collapseLog = logFirst;
                 collapsePositions = positionsFirst;
+                LargestErrorEstimate = errorFirst;
                 // (a later reduction goes on from the first run's deviation state)
                 (deviationTarget, deviationBounds, reverseCoverage) = referenceFirst;
                 if (reverseCoverage != null)

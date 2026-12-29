@@ -58,6 +58,12 @@ namespace g3
         /// </summary>
         internal double BoundaryQuadricWeight = 100;
 
+        /// <summary> an edge can be the rim of a sheet with two sides if the normals of its triangles have a smaller dot product than this (-1: none is), see find_rims </summary>
+        internal double RimDot = -0.99;
+
+        /// <summary> the planes of BoundaryQuadricWeight without PreserveBoundaryShape: boundary vertices can move and go, but the boundary stays about where it is </summary>
+        internal bool HoldBoundaryByPlanes = false;
+
         /// <summary>
         /// If > 0, edges whose triangle normals differ by more than this angle (degrees) are feature edges.
         /// The planes of both their triangles are added to the quadrics of the edge vertices with weight
