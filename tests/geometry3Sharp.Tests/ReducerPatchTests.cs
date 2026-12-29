@@ -612,6 +612,18 @@ namespace geometry3Sharp.Tests
             check("PreventSelfIntersections on several parts", r => r.PreventSelfIntersections = true);
         }
 
+        // MaxDeviationTwoSided asks for something only together with MaxDeviation
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ATwoSidedLimitThatIsNotSetLeavesThePatchesOn(bool twoSided)
+        {
+            Reducer r = Make(Bumpy());
+            r.MaxDeviationTwoSided = twoSided;
+            r.ReduceToTriangleCount(4000);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+        }
+
         [Fact]
         public void OffIsTheDefaultAndAutomaticGoesByTheSizeOnly()
         {
