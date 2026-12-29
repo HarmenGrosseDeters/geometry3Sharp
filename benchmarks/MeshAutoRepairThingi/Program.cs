@@ -178,6 +178,14 @@ static class Program
         return 0;
     }
 
+    static AxisAlignedBox3d BoundsOf(DMesh3 mesh, int[] tris)
+    {
+        AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+        foreach (int t in tris)
+            b.Contain(mesh.GetTriBounds(t));
+        return b;
+    }
+
     /// <summary>(run branch) The parts of the file that run the other way round in the result, or are not in it with as many triangles at their place. For each: triangles, size, signed volume in the file and in
     /// the result, open edges, and the winding number of the other parts around it (least, mean, largest of up to 200 of its triangles) in the file and in the result</summary>
     static int RunShells(string[] args)
@@ -218,7 +226,35 @@ static class Program
                 continue;
             turned.Add($"[{p.count}, {FmtDouble(p.size / diagonal)}, {FmtDouble(p.volume / Math.Pow(diagonal, 3))}, {(there.Count > 0 ? FmtDouble(there[0].volume / Math.Pow(diagonal, 3)) : "null")}, {p.open}, {p.around}, {(there.Count > 0 ? there[0].around : "null")}]");
         }
+        // the smallest one that was turned: the components around it (connected by shared corners' edges) in the welded file and after MeshAutoRepair: triangles, open edges, volume, winding number at its middle,
+        // share of its triangles that lie in it, does its surface meet; and is it one that is to be turned by the parity rule
+        var steps = new List<string>();
+        var small = before.Where(p => { var q = after.Where(r => r.count == p.count && (r.center - p.center).Length < 0.01 * p.size).ToList(); return q.Count > 0 && (q[0].volume < 0) != (p.volume < 0); })
+            .OrderBy(p => p.size).ToList();
+        if (small.Count > 0) {
+            var welded = new DMesh3(file);
+            new MergeCoincidentEdges(welded).Apply();
+            var auto = new MeshAutoRepair(new DMesh3(file));
+            auto.Apply();
+            foreach ((string name, DMesh3 mesh) in new[] { ("welded", welded), ("auto", auto.Mesh) }) {
+                var comps = new MeshConnectedComponents(mesh);
+                comps.FindConnectedT();
+                var all = comps.Components.Select(c => (tris: c.Indices, box: BoundsOf(mesh, c.Indices))).ToList();
+                var me = all.OrderBy(c => (c.box.Center - small[0].center).Length + (c.tris.Length == small[0].count ? 0 : diagonal)).First();
+                bool flagged = MeshPostRepairCleanup.FindInvertedComponents(mesh).Any(l => l.Contains(me.tris[0]));
+                DMesh3 mine = new DSubmesh3(mesh, me.tris).SubMesh;
+                var around = new List<string>();
+                foreach (var c in all.Where(c => c.tris != me.tris && c.box.Intersects(me.box)).OrderByDescending(c => c.tris.Length).Take(12)) {
+                    DMesh3 other = new DSubmesh3(mesh, c.tris).SubMesh;
+                    var tree = new DMeshAABBTree3(other, true);
+                    double share = mine.TriangleIndices().Count(t => Math.Abs(tree.WindingNumber(mine.GetTriCentroid(t))) > 0.5) / (double)mine.TriangleCount;
+                    around.Add($"[{c.tris.Length}, {other.EdgeIndices().Count(e => other.IsBoundaryEdge(e))}, {(c.box.Contains(me.box) ? 1 : 0)}, {FmtDouble(MeshMeasurements.VolumeArea(other, other.TriangleIndices(), other.GetVertex).x / Math.Pow(diagonal, 3))}, {FmtDouble(tree.WindingNumber(me.box.Center))}, {FmtDouble(share)}, {(tree.TestIntersection(new DMeshAABBTree3(mine, true)) ? 1 : 0)}]");
+                }
+                steps.Add($"[\"{name}\", {all.Count}, {mine.TriangleCount}, {FmtDouble(MeshMeasurements.VolumeArea(mine, mine.TriangleIndices(), v => mine.GetVertex(v) - me.box.Center).x / Math.Pow(diagonal, 3))}, {(flagged ? 1 : 0)}, [{string.Join(", ", around)}]]");
+            }
+        }
         Console.WriteLine(JsonObj(new (string, string)[] {
+            ("sh_steps", "[" + string.Join(", ", steps) + "]"),
             ("sh_parts", before.Count.ToString(CultureInfo.InvariantCulture)), ("sh_parts_result", after.Count.ToString(CultureInfo.InvariantCulture)),
             ("sh_inward", inward.ToString(CultureInfo.InvariantCulture)), ("sh_inward_result", inwardAfter.ToString(CultureInfo.InvariantCulture)),
             ("sh_changed", "[" + string.Join(", ", turned.Take(20)) + "]") }));
