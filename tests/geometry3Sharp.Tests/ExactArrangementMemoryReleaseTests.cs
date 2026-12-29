@@ -13,6 +13,7 @@ namespace geometry3Sharp.Tests
     /// releasing triTouch.{Segments, Points, Partners, Aliases} after triangulation for closed meshes (keeping Coplanar),
     /// and in-place parallel ExactMeshEdgeGroups.SortByKeyParallel for non-decreasing items.
     /// </summary>
+    [Collection("EdgeGroupsHooks")]
     public class ExactArrangementMemoryReleaseTests
     {
         static DMesh3 Box(Vector3d lo, Vector3d hi)

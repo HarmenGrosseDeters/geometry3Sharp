@@ -615,6 +615,47 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ProvenanceHook_DoubleSidedCoveredCutLines_SurfacesApart_KeepsSplitPieces()
+        {
+            double[] xyz = { 0, 0, 0, 5.51, 0, 0, 5.64, 6.63, -0, -11.52, 18.5, -0.01, -3.62, 0.02, 0, -2.33, -3.22, -0, 3.37, -8.14, -0, -0.54, 1.57, -3.58 };
+            int[] triangles = { 1, 0, 2, 2, 7, 1, 2, 0, 3, 3, 7, 2, 3, 0, 4, 4, 7, 3, 4, 0, 5, 5, 7, 4, 5, 0, 6, 6, 7, 5, 6, 0, 1, 1, 7, 6 };
+            var mesh = new DMesh3();
+            for (int i = 0; i < xyz.Length; i += 3)
+                mesh.AppendVertex(new Vector3d(xyz[i], xyz[i + 1], xyz[i + 2]));
+            for (int i = 0; i < triangles.Length; i += 3)
+                mesh.AppendTriangle(triangles[i], triangles[i + 1], triangles[i + 2]);
+
+            var tracked = new MeshMiteredOffset {
+                Mesh = mesh,
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 1,
+                MiterLimit = 1.2,
+                MinBoxOverlaps = 0,
+                MinCrossings = 0
+            };
+            var prov = MiteredOffsetProvenance.ComputeWithProvenance(tracked, out bool ok);
+            Assert.True(ok && tracked.Status == MeshMiteredOffset.OffsetStatus.Success, tracked.Status + " " + tracked.Error);
+            Assert.True(tracked.UsedCoveredLines, "expected UsedCoveredLines to be true so surfaces_apart() runs");
+            Assert.True(prov.Captured);
+            Assert.True(prov.TotalSplitPieces > 0, "CoveredLines_DS: expected split pieces > 0 after surfaces_apart()");
+            // When surfaces_apart() fires, ArrangementProvenanceHook inspects outerOp before innerOp runs and adds its pieces to BooleanPieces.
+            Assert.True(prov.TotalPieces > 0 && prov.TotalPieces <= tracked.BooleanPieces);
+            Assert.Equal(prov.TotalPieces, prov.PiecesByHostKind.Sum());
+            Assert.Equal(prov.TotalPieces, prov.TotalUnsplitPieces + prov.TotalSplitPieces);
+            Assert.Equal(prov.TotalUnsplitPieces, prov.UnsplitPiecesByKind.Sum());
+            Assert.Equal(prov.TotalSplitPieces, prov.SplitPiecesByHostKind.Sum());
+            long attrSum = 0;
+            long pureSum = 0;
+            for (int a = 0; a < MiteredOffsetProvenance.KindCount; ++a)
+                for (int b = a; b < MiteredOffsetProvenance.KindCount; ++b) {
+                    attrSum += prov.AttributedPiecesByPair[a, b];
+                    pureSum += prov.PurePairPieces[a, b];
+                }
+            Assert.Equal(prov.TotalSplitPieces, attrSum);
+            Assert.Equal(prov.TotalSplitPieces, pureSum + prov.MultiPartnerPiecesByHost.Sum());
+        }
+
+        [Fact]
         public void ProvenanceCounter_DeterministicSerialEqualsParallelAndReuseSafe()
         {
             DMesh3 cone = MakeFlangedCone(8);
