@@ -130,8 +130,8 @@ Cases where the library reports success and the result can be wrong:
   rounding made, and the result still says `RoundingClean`. About 50 of 28,000 generated scenes had one, none of 335 real
   scenes. Where this matters, move one solid slightly so that no faces share a plane
   ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
-- `Reducer` at plain defaults can report success with some vertices far outside the model, up to 0.66 of the diagonal
-  (4 of 84 web models, [#4622](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4622)).
+- `Reducer` at plain defaults can report success with some vertices far outside the model, up to 5 times its diagonal
+  (4 of 84 web models more than 20 % away, [#4622](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4622)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start stays by design. `TerrainLeftAtToe` and `Message` name
   such places within `Tolerance` of the toe; the status is `Success`.
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
