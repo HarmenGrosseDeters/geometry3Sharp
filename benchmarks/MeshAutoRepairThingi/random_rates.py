@@ -260,7 +260,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
                 row["mesh_sha"] = hashlib.sha256(f.read()).hexdigest()[:16]
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
-    if os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
+    if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
         d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
         row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
