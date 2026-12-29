@@ -75,7 +75,7 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 
 ## 2. Adaptive Sizing (`RemeshSizing` + `RemesherPro`)
 
-Uniform coarse remeshing applies a single edge target across curved domes and thin walls: on `CreatePlateWithFinAndBoss` (`174` triangles), a uniform target of `2.10` leaves `242` triangles and a two-sided Hausdorff distance of `0.7825` (exceeding a `0.50` band). Note that `FromCurvature`'s `maxDeviation` parameter sets a curvature-derived sizing target rather than an enforced error bound; pair it with `RemeshCertificate` to verify the actual result.
+Uniform coarse remeshing applies a single edge target across curved domes and thin walls: on `CreatePlateWithFinAndBoss` (`174` triangles), a uniform target of `2.10` leaves `284` triangles and a two-sided Hausdorff distance of `0.395`. Note that `FromCurvature`'s `maxDeviation` parameter sets a curvature-derived sizing target rather than an enforced error bound; pair it with `RemeshCertificate` to verify the actual result.
 
 Combining `RemeshSizing.FromCurvature(maxDeviation: 0.09)` and `RemeshSizing.FromWallThickness(fraction: 0.90)` via `TargetEdgeLengthF` (passing `minEdgeLength: 0.48` directly to the sizing helpers while keeping global `SetTargetEdgeLength(2.10)` intact) concentrates triangles on high-curvature regions and thin walls:
 
@@ -101,7 +101,7 @@ aRemesh.FastestRemesh(3);
 ```
 <!-- /snippet -->
 
-In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `978` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.454` on the thin fin (`0.60` wall thickness), `0.891` on the spherical boss, and `1.658` on the flat underside, reducing two-sided Hausdorff distance `4.15x` from `0.7825` to `0.1884`.
+In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `1364` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.395` on the thin fin (`0.60` wall thickness), `0.753` on the spherical boss, and `1.604` on the flat underside, reducing two-sided Hausdorff distance `3.2x` from `0.395` to `0.124`.
 
 ![Tutorial 3: Remeshing Safeguards, Quality Pass, and Adaptive Sizing](assets/t03-remesh-safe-and-quality.png)
 
