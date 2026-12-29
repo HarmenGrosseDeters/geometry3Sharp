@@ -270,6 +270,7 @@ namespace geometry3Sharp.Tests
             f.OffsetDistance = distance;
             f.OffsetDirection = direction ?? Vector3d.AxisZ;
             f.OffsetMaxTriangles = limit;
+            f.OffsetHoleShares = 0;         // (the limit alone, without what the hole needs)
             return f;
         }
 
@@ -327,12 +328,113 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Corners(before), Corners(b));
         }
 
+        // the limit ends the first remeshing and the one with the surroundings, not only the later ones
+        [Theory]
+        [InlineData(1000, 4000)]
+        [InlineData(11800, 14500)]
+        public void TheLimit_EndsEachRemeshing(int limit, int most)
+        {
+            SmoothedHoleFill f = OffsetFill(Horn(2, false), 0.1, limit);
+            Assert.False(f.Apply());
+            Assert.Equal(2, f.EndedRemeshings);
+            Assert.InRange(f.PeakTriangles, limit + 1, most);
+        }
+
+        // only the copy that stays inside the hole grows beyond this limit: the reason is that of the whole Apply()
+        [Fact]
+        public void TheFailureReason_IsAlsoThatOfTheCopyInsideTheHole()
+        {
+            SmoothedHoleFill f = OffsetFill(Horn(2, false), 0.1, 13000);
+            Assert.False(f.Apply());
+            Assert.Equal(1, f.EndedRemeshings);
+            Assert.Contains("beyond 13,000 triangles", f.FailureReason);
+        }
+
+        // the surroundings are large triangles beside a short rim: their remeshing ends, and the fill inside the hole is taken
+        [Fact]
+        public void AnOffsetFill_ThatALaterAttemptMakes_HasNoFailureReason()
+        {
+            const int n = 60;
+            var m = new DMesh3();
+            foreach (double r in new[] { 1.0, 4.0 })
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(r * Math.Cos(2 * Math.PI * i / n), r * Math.Sin(2 * Math.PI * i / n), 0));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(i, n + i, n + j);
+                m.AppendTriangle(i, n + j, j);
+            }
+            EdgeLoop rim = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.All(v => v < n));
+            var f = new SmoothedHoleFill(m, rim) { OffsetDistance = 0.05, OffsetDirection = Vector3d.AxisZ, OffsetMaxTriangles = 1000, OffsetHoleShares = 0 };
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed);
+            Assert.True(f.EndedRemeshings > 0);
+            Assert.Equal("", f.FailureReason);
+        }
+
+        [Fact]
+        public void AFailureOfAnotherKind_HasNoFailureReason()
+        {
+            DMesh3 m = Horn(2, false);
+            SmoothedHoleFill f = OffsetFill(m, 0.1, 3000);
+            Assert.False(f.Apply());
+            Assert.NotEqual("", f.FailureReason);
+            int gone = Assert.Single(new MeshBoundaryLoops(m)).Vertices[0];
+            Assert.Equal(MeshResult.Ok, m.RemoveVertex(gone));
+            Assert.False(f.Apply());
+            Assert.Equal("", f.FailureReason);
+        }
+
+        // without an offset, or with a remesher set up by the caller, there is no such limit
+        [Theory]
+        [InlineData(0.0, false)]
+        [InlineData(0.1, true)]
+        public void TheLimit_IsOnlyForTheOwnRemeshingOfAnOffsetFill(double distance, bool configured)
+        {
+            DMesh3 m = Horn(2, false), whole = Horn(2, false);
+            SmoothedHoleFill f = OffsetFill(m, distance, 100), unlimited = OffsetFill(whole, distance, int.MaxValue);
+            if (configured)
+                f.ConfigureRemesherF = unlimited.ConfigureRemesherF = (r, first) => { };
+            Assert.Equal(unlimited.Apply(), f.Apply());
+            Assert.Equal(0, f.EndedRemeshings);
+            Assert.Equal(Corners(whole), Corners(m));
+        }
+
+        // the limit grows with the hole: ten times the triangles of a flat fill and of a wall of OffsetDistance on the rim, where that is more than 200,000
+        [Theory]
+        [InlineData(200000)]
+        [InlineData(100)]
+        public void TheLimit_GrowsWithWhatTheHoleNeeds(int least)
+        {
+            DMesh3 m = Horn(2, false);
+            EdgeLoop rim = Assert.Single(new MeshBoundaryLoops(m));
+            double around = rim.Edges.Sum(e => { Index2i v = m.GetEdgeV(e); return m.GetVertex(v.a).Distance(m.GetVertex(v.b)); });
+            double length = around / rim.Edges.Length;
+            var f = new SmoothedHoleFill(m, rim) { OffsetDistance = 0.1, OffsetDirection = Vector3d.AxisZ, TargetEdgeLength = length, OffsetMaxTriangles = least };
+            f.Apply();
+            double ofTheHole = 10 * (around * around / (4 * Math.PI) + around * 0.1) / (0.25 * Math.Sqrt(3) * length * length);
+            Assert.Equal(Math.Max(least, ofTheHole), f.OffsetLimit, 1e-6 * f.OffsetLimit);
+        }
+
+        [Fact]
+        public void AFill_ThatItsHoleNeeds_GrowsBeyondTheFixedNumber()
+        {
+            DMesh3 m = Horn(2, false), whole = Horn(2, false);
+            SmoothedHoleFill f = OffsetFill(m, 0.1, 100), unlimited = OffsetFill(whole, 0.1, int.MaxValue);
+            f.OffsetHoleShares = 1000;
+            Assert.True(unlimited.Apply());
+            Assert.True(f.Apply());
+            Assert.Equal(Corners(whole), Corners(m));
+        }
+
         [Fact]
         public void TheCopyThatStaysInsideTheHole_HasTheSameLimit()
         {
             DMesh3 m = Horn(2, false);
             SmoothedHoleFill f = OffsetFill(m, 0.1, 1234);
-            Assert.Equal(1234, f.constrained_copy(Assert.Single(new MeshBoundaryLoops(m))).OffsetMaxTriangles);
+            SmoothedHoleFill c = f.constrained_copy(Assert.Single(new MeshBoundaryLoops(m)));
+            Assert.Equal(1234, c.OffsetMaxTriangles);
+            Assert.Equal(0, c.OffsetHoleShares);
         }
 
         // a fill with an offset is meant to leave the surface: the limits of the other fills do not end it
