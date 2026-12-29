@@ -68,6 +68,7 @@ namespace gs
             if (UseParallel) gParallel.ForIndex(gone.Length, look);
             else for (int v = 0; v < gone.Length; ++v) look(v);
             var joined = new DMesh3();
+            joined.ReserveCapacity(old.VertexCount, old.TriangleCount);
             var map = new int[old.MaxVertexID];
             var seam = new Dictionary<Vector3d, int>();
             for (int v = 0; v < map.Length; ++v) map[v] = -1;

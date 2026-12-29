@@ -281,6 +281,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, r.LostArea);
             Assert.Empty(r.LostTriangleIds);
             Assert.True(r.LostAreaMaxDistance <= r.UsedLostAreaTolerance);
+            // (a wrap is not asked for lost pieces: it stays away from every edge)
+            Assert.True(double.IsNaN(r.LostSolidLength));
         }
 
         [Fact]
