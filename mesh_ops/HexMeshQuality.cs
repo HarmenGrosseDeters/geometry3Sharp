@@ -394,7 +394,7 @@ namespace gs
         /// <summary>
         /// Exact validity check for a single hexahedron: all 8 vertices finite, all 8 corner tetrahedra and the 9th
         /// principal-axes triple strictly positive (exact orientations, with power-of-two scaled filter and BigInteger fallback),
-        /// and Verdict <see cref="ScaledJacobian"/> strictly positive.
+        /// strictly positive scaled floating-point 5-tetrahedron <see cref="HexVolume"/> (not exact BigInteger), and Verdict <see cref="ScaledJacobian"/> strictly positive.
         /// </summary>
         public static bool IsHexValid(
             in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
@@ -417,6 +417,9 @@ namespace gs
                 return false;
 
             if (PrincipalAxesSign(p0, p1, p2, p3, p4, p5, p6, p7) <= 0)
+                return false;
+
+            if (!HasPositiveScaledVolume(p0, p1, p2, p3, p4, p5, p6, p7, out _))
                 return false;
 
             double sj = ScaledJacobian(p0, p1, p2, p3, p4, p5, p6, p7);
@@ -539,13 +542,13 @@ namespace gs
                 if (PrincipalAxesSign(p0, p1, p2, p3, p4, p5, p6, p7) <= 0)
                     return "hex " + hid + " has a non-positive principal-axes orientation";
 
-                double sj = ScaledJacobian(p0, p1, p2, p3, p4, p5, p6, p7);
-                if (!IsFinite(sj) || sj <= 0.0)
-                    return "hex " + hid + " has non-positive ScaledJacobian (" + sj + ")";
-
                 double vol;
                 if (!HasPositiveScaledVolume(p0, p1, p2, p3, p4, p5, p6, p7, out vol))
                     return "hex " + hid + " has non-positive volume (" + vol + ")";
+
+                double sj = ScaledJacobian(p0, p1, p2, p3, p4, p5, p6, p7);
+                if (!IsFinite(sj) || sj <= 0.0)
+                    return "hex " + hid + " has non-positive ScaledJacobian (" + sj + ")";
 
                 for (int f = 0; f < 6; f++) {
                     int[] lf = LocalFaces[f];
@@ -620,8 +623,10 @@ namespace gs
         public static HexQualityStatistics Measure(IReadOnlyList<Vector3d> vertices, IReadOnlyList<int[]> hexes)
         {
             var stats = new HexQualityStatistics();
-            if (vertices == null || hexes == null || hexes.Count == 0)
+            if (vertices == null || hexes == null || hexes.Count == 0) {
+                stats.MinScaledJacobian = -1.0;
                 return stats;
+            }
 
             int n = hexes.Count;
             stats.Hexes = n;
