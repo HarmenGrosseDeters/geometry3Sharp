@@ -38,9 +38,10 @@ namespace g3
         // minimum of the rounded sum, and the vertex that has swallowed the most has the largest sums and so the lowest values. Taken by those values it is chosen again
         // and again, up to a star of 26,000 edges, and each collapse there walks through all of them: minutes instead of seconds (#4644). So errors of 0 or less are
         // one and the same, before all others, and among them the edge whose vertices have the fewest edges goes first; that spreads the collapses over the flat area
+        internal bool QueueByRounding = false;       // (run branch only) the order before #4644
         float queue_priority(int eid, double err)
         {
-            if (!(err <= 0))
+            if (!(err <= 0) || QueueByRounding)
                 return priority(err);
             Index2i ev = mesh.GetEdgeV(eid);
             return -1.0f / (mesh.GetVtxEdgeCount(ev.a) + mesh.GetVtxEdgeCount(ev.b));
