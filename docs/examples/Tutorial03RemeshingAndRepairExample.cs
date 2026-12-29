@@ -75,7 +75,7 @@ namespace g3.Examples
             public DMesh3 SoupAutoRepair;
             public DMesh3 SoupRobustSolidify;
             public DMesh3 SoupWrapRaw;
-            public DMesh3 SoupWrapSnapped;
+            public DMesh3 SoupWrapFitted;
 
             public int CrackedTriangles;
             public bool CrackedAutoClosed;
@@ -104,12 +104,11 @@ namespace g3.Examples
             public string SoupWrapRawNotClean;
             public double SoupWrapUsedAlpha;
             public double SoupWrapUsedOffset;
-            public int SoupWrapSnappedTriangles;
-            public double SoupWrapSnappedMovedShare;
-            public double SoupWrapSnappedHausdorffUpper;
-            public bool SoupWrapSnappedHausdorffConverged;
-            public double SoupWrapSnappedMinAngleDeg;
-            public string SoupWrapSnappedNotClean;
+            public int SoupWrapFittedTriangles;
+            public double SoupWrapMeanDistance;
+            public double SoupWrapFittedMeanDistance;
+            public bool SoupWrapKeptPlain;
+            public string SoupWrapFittedNotClean;
         }
 
         /// <summary>
@@ -470,7 +469,7 @@ namespace g3.Examples
             DMesh3 robustResult = robust.Mesh;
             // </snippet:t03-repair-then-and-now>
 
-            // Stage 3: open unwelded CAD soup (auto-repair fails -> robust repair solidifies; alpha wrap encloses & snaps)
+            // Stage 3: open unwelded CAD soup (auto-repair fails -> robust repair solidifies; alpha wrap encloses, or follows the input)
             DMesh3 soupInput = CreateBrokenSoup(scale);
             var soupAuto = new MeshAutoRepair(new DMesh3(soupInput));
             if (!soupAuto.Apply())
@@ -484,24 +483,23 @@ namespace g3.Examples
             if (!soupSolidify.Apply())
                 throw new InvalidOperationException("soupSolidify failed: " + soupSolidify.ResultReason);
 
-            // <snippet:t03-alpha-wrap-snap>
+            // <snippet:t03-alpha-wrap-fit>
             double diag = soupInput.CachedBounds.DiagonalLength;
             var wrapRawOp = new MeshAlphaWrap(soupInput) {
                 Alpha = diag / 18.0,
-                Offset = diag / 180.0,
-                SnapToInput = false
+                Offset = diag / 180.0
             };
             if (!wrapRawOp.Compute() || wrapRawOp.Result == null)
                 throw new InvalidOperationException("wrapRawOp failed: " + wrapRawOp.Status + " " + wrapRawOp.Error);
 
-            var wrapSnapOp = new MeshAlphaWrap(soupInput) {
+            var wrapFitOp = new MeshAlphaWrap(soupInput) {
                 Alpha = diag / 18.0,
                 Offset = diag / 180.0,
-                SnapToInput = true
+                FitToInput = true
             };
-            if (!wrapSnapOp.Compute() || wrapSnapOp.Result == null)
-                throw new InvalidOperationException("wrapSnapOp failed: " + wrapSnapOp.Status + " " + wrapSnapOp.Error);
-            // </snippet:t03-alpha-wrap-snap>
+            if (!wrapFitOp.Compute() || wrapFitOp.Result == null)
+                throw new InvalidOperationException("wrapFitOp failed: " + wrapFitOp.Status + " " + wrapFitOp.Error);
+            // </snippet:t03-alpha-wrap-fit>
 
             return new RepairEscalationComparison {
                 AssemblyInput = assemblyInput,
@@ -511,7 +509,7 @@ namespace g3.Examples
                 SoupAutoRepair = soupAuto.Mesh,
                 SoupRobustSolidify = soupSolidify.Mesh,
                 SoupWrapRaw = wrapRawOp.Result,
-                SoupWrapSnapped = wrapSnapOp.Result,
+                SoupWrapFitted = wrapFitOp.Result,
 
                 CrackedTriangles = cracked.TriangleCount,
                 CrackedAutoClosed = crackedAuto.Mesh.IsClosed(),
@@ -540,12 +538,11 @@ namespace g3.Examples
                 SoupWrapRawNotClean = MeshRobustRepair.NotCleanReason(wrapRawOp.Result),
                 SoupWrapUsedAlpha = wrapRawOp.UsedAlpha,
                 SoupWrapUsedOffset = wrapRawOp.UsedOffset,
-                SoupWrapSnappedTriangles = wrapSnapOp.Result.TriangleCount,
-                SoupWrapSnappedMovedShare = wrapSnapOp.SnapReport != null ? wrapSnapOp.SnapReport.MovedFullyShare : 0,
-                SoupWrapSnappedHausdorffUpper = wrapSnapOp.SnapReport != null ? wrapSnapOp.SnapReport.HausdorffUpper : double.NaN,
-                SoupWrapSnappedHausdorffConverged = wrapSnapOp.SnapReport != null && wrapSnapOp.SnapReport.HausdorffConverged,
-                SoupWrapSnappedMinAngleDeg = wrapSnapOp.SnapReport != null ? wrapSnapOp.SnapReport.MinAngleDegrees : double.NaN,
-                SoupWrapSnappedNotClean = MeshRobustRepair.NotCleanReason(wrapSnapOp.Result)
+                SoupWrapFittedTriangles = wrapFitOp.Result.TriangleCount,
+                SoupWrapMeanDistance = wrapFitOp.FitReport.WrapMeanDistance,
+                SoupWrapFittedMeanDistance = wrapFitOp.FitReport.FittedMeanDistance,
+                SoupWrapKeptPlain = wrapFitOp.FitReport.KeptPlainWrap,
+                SoupWrapFittedNotClean = MeshRobustRepair.NotCleanReason(wrapFitOp.Result)
             };
         }
     }
