@@ -188,7 +188,7 @@ On 50 closed Thingi10K models (`Alpha = diagonal / 40`, `Offset = diagonal / 600
 
 ## `PassageWrap` (Clearance-Certified Wrapping)
 
-- **Namespace & classes:** `gs.PassageWrap`, `gs.PassagePin`
+- **Namespace & classes:** `PassageWrap`, `PassagePin` (namespace `gs`)
 - **Input / mutability:** Read-only input; writes new `DMesh3` to `Result`.
 - **Guarantees & limits:** Wraps an input while guaranteeing specified bores, channels, or blind holes (`Pins`: polyline axis + radius) stay open. Computes the coarsest `Alpha` satisfying the analytical carving bound `sqrt((r - offset)^2 - alpha^2) >= pinRadius` from the certified input clearance `r`, wraps, simplifies, and verifies each pin's clearance interval `[ClearanceLow, ClearanceHigh]` and winding number (`PinResults`).
 - **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs)
