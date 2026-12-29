@@ -78,11 +78,13 @@ namespace g3
 
         /// <summary>
         /// See IsBinaryFile(). If max_search_len is -1, the whole stream is searched.
+        /// The search starts at the current position of the stream, which must be seekable, and leaves it there.
         /// </summary>
         static public bool IsBinaryStream(Stream streamIn, int max_search_len = -1)
         {
             int i = 0, ch = 0;
             int sequential_null = 0;
+            long start = streamIn.Position;     // (the file need not begin where the stream does)
             StreamReader stream = new StreamReader(streamIn);
             bool is_binary = false;
             while ((ch = stream.Read()) != -1) {
@@ -103,7 +105,7 @@ namespace g3
         decided_yes:
             is_binary = true;
         decided_no:
-            streamIn.Seek(0, SeekOrigin.Begin); // reset stream
+            streamIn.Seek(start, SeekOrigin.Begin); // reset stream
             return is_binary;
         }
 

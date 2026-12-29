@@ -284,6 +284,7 @@ namespace geometry3Sharp.Tests
             DMesh3 given = Join(Cube(), Bar(0.07, 0.1), Bar(0.07, 0.25), Bar(0.07, 0.4), Bar(0.07, 0.1, 0.7));
             MeshRobustRepair r = Run(given, Cube());
             Assert.InRange(r.LostPieceLength, 0.03, 0.045);
+            Assert.Equal(4, r.PartsChanged);
         }
 
         [Fact]

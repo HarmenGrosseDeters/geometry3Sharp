@@ -202,6 +202,8 @@ Implemented from the papers, no code taken over. Hu et al.'s implementation buil
 
 `Remesher.KeepNarrowGaps`: smoothing within the tangent plane is the tangential relaxation of the same paper; a limit on the turn of the normals in a collapse is common in mesh simplification (eg J. Cohen et al., *Simplification Envelopes*, SIGGRAPH 1996, and the flip test of M. Garland, P. S. Heckbert, SIGGRAPH 1997; cited from memory, not read again). The angle of 20 degrees was chosen on ten models and checked on 200.
 
+`Remesher.KeepOpenBorders`: that border vertices are not smoothed and are kept before the vertices inside is the rule of the uniform remeshing in the pmp library (MIT license; `remeshing.cpp` was read, no code was ported). That corners of the border stay before the rest of it is this library's own.
+
 The rerun of `GuardedRemesh` (run a pass, test the whole mesh, undo and repeat it with the guard near the crossings) is this library's own. Related: *PaMO: Parallel Mesh Optimization for Intersection-Free Low-Poly Modeling on the GPU*, arXiv 2509.05595, 2025, undoes the edge collapses of a parallel step that made crossings and tests again until none is left; only the paper was looked at.
 
 ## Curvature-adaptive remesh sizing (`RemeshSizing.FromCurvature`)

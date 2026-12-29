@@ -386,7 +386,7 @@ namespace g3
         public Func<int[], bool> WindingPredicate;
 
         /// <summary> seed of the far points of the rays (FarRng, SplitMix64): the result does not depend on it for closed inputs; for open inputs a value near a tie can, as a function of Seed alone </summary>
-        public int Seed = 31337;
+        internal int Seed = 31337;
 
         /// <summary> the result of Compute(): a new mesh (closed and manifold for closed inputs), or null if Compute() failed or SkipMeshOutput is true </summary>
         public DMesh3 Result;
@@ -567,7 +567,8 @@ namespace g3
         /// RoundingMaxDisplacement of the diagonal, up to this many units in the last place of the largest coordinate, or this absolute
         /// distance (docs/internal/design/SAFE_ROUNDING.md section 5)
         /// </summary>
-        public double RoundingUlpFactor = 256, RoundingAbsoluteTolerance = 0;
+        public double RoundingAbsoluteTolerance = 0;
+        internal double RoundingUlpFactor = 256;
         /// <summary>
         /// SafeRounding's relative bound (MeshRoundingRepair.MaxDisplacement): the longest edge contracted and the
         /// farthest the surface moves, relative to the diagonal of the largest connected component (not of the
@@ -591,7 +592,7 @@ namespace g3
         /// </summary>
         public long RoundingMaxPairTests = 5000000;
         /// <summary> SafeRounding's growth of the budget with the defects (MeshRoundingRepair.PairTestsDefectScale) </summary>
-        public double RoundingPairTestsDefectScale = 20000;
+        internal double RoundingPairTestsDefectScale = 20000;
         /// <summary>
         /// SafeRounding retry (#2641): where the repair ends with a few degenerate triangles (1 to 5), no intersecting pair, no contact and no stop on its
         /// effort limit, it is run again from the same exact result with another edit order (MeshRoundingRepair.OrderVariant 1, 2, 3), at most this many
@@ -635,7 +636,7 @@ namespace g3
         internal readonly List<int> RetryOrdersForTests = new List<int>();
         internal int RetryCrossingLeftForTests = 0;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
-        public double RoundingPairTestsMaxGrowth = 4;
+        internal double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
         /// SafeRounding within the relative bound only (no ulp or absolute term); if its result is not clean, Compute()
         /// fails with Status RoundingNotClean instead of returning a result with defects (Result null; Rounding and

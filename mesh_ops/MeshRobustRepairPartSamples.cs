@@ -21,6 +21,10 @@ namespace gs
 
         /// <summary> per part the points taken (0: the part has no solid) </summary>
         public int[] Count;
+        /// <summary> the boxes of the parts </summary>
+        public AxisAlignedBox3d[] Bounds;
+        /// <summary> points on the surface that were asked: of a closed part nearly all have solid </summary>
+        public int Asked;
         Vector3d[] points;
         int[] partOf;
 
@@ -145,7 +149,7 @@ namespace gs
             int n;
             int[] componentOf = parts_by_position(mesh, out n);
             var made = new MeshRobustRepairPartSamples() { Count = new int[n] };
-            var boxes = new AxisAlignedBox3d[n];
+            var boxes = made.Bounds = new AxisAlignedBox3d[n];
             var tris = new List<int>[n];
             var area = new double[n];
             for (int i = 0; i < n; ++i)
@@ -194,6 +198,7 @@ namespace gs
                     part.Add(c);
                 }
             }
+            made.Asked = from.Count;
             var middle = new Vector3d[from.Count];
             var solid = new bool[from.Count];
             if (from.Count > 0) {

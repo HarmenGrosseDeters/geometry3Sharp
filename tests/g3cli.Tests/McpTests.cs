@@ -62,9 +62,7 @@ namespace g3cli.Tests
                 Assert.NotNull(t["annotations"]);
             }
             JsonNode wrapTool = tools.First(t => S(t["name"]) == "wrap");
-            Assert.Equal("boolean", S(wrapTool["inputSchema"]["properties"]["snap_to_input"]["type"]));
             Assert.Equal("boolean", S(wrapTool["inputSchema"]["properties"]["fit_to_input"]["type"]));
-            Assert.Equal("number", S(wrapTool["inputSchema"]["properties"]["fit_tolerance"]["type"]));
             Assert.Equal("boolean", S(wrapTool["inputSchema"]["properties"]["pull_pinch_points"]["type"]));
             Assert.Equal("integer", S(wrapTool["inputSchema"]["properties"]["max_estimated_triangles"]["type"]));
             Assert.Equal("number", S(wrapTool["inputSchema"]["properties"]["max_alpha_coarsening"]["type"]));
@@ -242,14 +240,14 @@ namespace g3cli.Tests
         {
             var server = Server();
             JsonObject r = Handle(server, Call(1, "wrap", new JsonObject() {
-                ["input"] = m.Cube, ["output"] = m.Path_("mcp_wrap_snap.stl"),
-                ["relative_alpha"] = 10.0, ["relative_offset"] = 100.0, ["snap_to_input"] = true, ["pull_pinch_points"] = true,
+                ["input"] = m.Cube, ["output"] = m.Path_("mcp_wrap_fit.stl"),
+                ["relative_alpha"] = 10.0, ["relative_offset"] = 100.0, ["fit_to_input"] = true, ["pull_pinch_points"] = true,
                 ["max_estimated_triangles"] = 10000, ["max_alpha_coarsening"] = 2.0 }));
             Assert.False(B(r["result"]["isError"]), r.ToJsonString());
             JsonNode sc = r["result"]["structuredContent"];
             Assert.Equal("success", S(sc["wrap_status"]));
-            Assert.NotNull(sc["snap_report"]);
-            Assert.True(I(sc["snap_report"]["moved_fully"]) > 0);
+            Assert.NotNull(sc["fit_report"]);
+            Assert.True(I(sc["fit_report"]["wrap_triangles"]) > 0);
 
             string pwOut = m.Path_("mcp_pw.stl");
             r = Handle(server, Call(2, "passage_wrap", new JsonObject() {
