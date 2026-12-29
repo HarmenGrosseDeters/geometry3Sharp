@@ -41,6 +41,9 @@ def run_child(cmd, timeout, env=None):
 def ours(mesh_path, mode, fraction, out_path, timeout, variant):
     cmd = ["dotnet", DRIVER, mesh_path, mode, str(fraction), "--no-ref", "--plain-defaults", "--dump", out_path] + (["--refine", "--fallback"] if variant == "refine" else [])
     rc, out, err, s, rss = run_child(cmd, timeout, CASE_ENV)
+    for l in (err or "").splitlines():          # the driver's check of its settings against the defaults belongs in the job log
+        if l.startswith(("setting differs", "settings compared")):
+            print(l, flush=True)
     row = None
     for l in (out or "").splitlines():
         if l.startswith("{"):
