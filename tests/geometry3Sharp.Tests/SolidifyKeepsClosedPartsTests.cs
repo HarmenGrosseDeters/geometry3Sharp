@@ -100,6 +100,47 @@ namespace geometry3Sharp.Tests
             Assert.True(tree.WindingNumber(new Vector3d(1.0, 0.1, 0.05)) > 0.5);
         }
 
+        // the measure turns its reference the same way: the right result matches it, and in an inside-out file the closed part is still turned
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Fidelity_TurnsTheReferenceLikeTheSolid(bool closedPartInwardToo)
+        {
+            DMesh3 reference = Box(Vector3d.Zero, 0.5);
+            if (closedPartInwardToo)
+                reference.ReverseOrientation();
+            MeshEditor.Append(reference, OpenInsideOut(new Vector3d(5, 0, 0), 1.5, 3));
+            DMesh3 right = Box(Vector3d.Zero, 0.5);
+            MeshEditor.Append(right, Box(new Vector3d(5, 0, 0), 1.5));
+
+            var metrics = new MeshFidelityMetrics(reference, right);
+            Assert.True(metrics.Compute());
+
+            Assert.True(metrics.VolumeIoU > 0.99, "VolumeIoU " + metrics.VolumeIoU);
+        }
+
+        // the closed group is judged by its volume as a whole: the hollow space alone runs inward
+        [Fact]
+        public void Fidelity_KeepsACorrectSolidWithItsHollowSpace()
+        {
+            DMesh3 reference = Scene(3, true);
+            DMesh3 filled = Box(Vector3d.Zero, 0.5);
+            MeshEditor.Append(filled, Box(new Vector3d(5, 0, 0), 1.5));
+            DMesh3 right = Box(Vector3d.Zero, 0.5);
+            DMesh3 space = Box(Vector3d.Zero, 0.2);
+            space.ReverseOrientation();
+            MeshEditor.Append(right, space);
+            MeshEditor.Append(right, Box(new Vector3d(5, 0, 0), 1.5));
+
+            var metrics = new MeshFidelityMetrics(reference, right);
+            Assert.True(metrics.Compute());
+            var other = new MeshFidelityMetrics(reference, filled);
+            Assert.True(other.Compute());
+
+            Assert.True(metrics.VolumeIoU > 0.999, "VolumeIoU " + metrics.VolumeIoU);
+            Assert.True(other.VolumeIoU < metrics.VolumeIoU, "filled " + other.VolumeIoU);
+        }
+
         [Fact]
         public void Solidify_KeepsTheClosedPart()
         {

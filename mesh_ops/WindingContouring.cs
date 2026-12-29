@@ -181,6 +181,16 @@ namespace gs
         {
             if (InsideOutAsAWhole(mesh) == false)
                 return false;
+            TurnAsAWhole(mesh, true);
+            return true;
+        }
+
+        /// <summary>
+        /// The reversal of ReverseIfInsideOut. Without the flips (flipsHaveRun false, a mesh as given) the closed parts the open ones do not enclose keep
+        /// their direction only together and only if their volume is positive: a solid with its hollow spaces as it should be, else turned with the rest
+        /// </summary>
+        internal static void TurnAsAWhole(DMesh3 mesh, bool flipsHaveRun)
+        {
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
             var closed = new List<int[]>();
@@ -198,11 +208,24 @@ namespace gs
                     if (enclosed_by(tree, mesh, tris) == false)
                         keep.Add(tris);
             }
+            if (flipsHaveRun == false && keep.Sum(tris => signed_volume(mesh, tris)) <= 0)
+                keep.Clear();
             mesh.ReverseOrientation(false);
             foreach (int[] tris in keep)
                 foreach (int t in tris)
                     mesh.ReverseTriOrientation(t);
-            return true;
+        }
+
+        // of a closed set of triangles (about its first corner)
+        static double signed_volume(DMesh3 mesh, int[] tris)
+        {
+            Vector3d o = mesh.GetVertex(mesh.GetTriangle(tris[0]).a), a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            double six = 0;
+            foreach (int t in tris) {
+                mesh.GetTriVertices(t, ref a, ref b, ref c);
+                six += (a - o).Dot((b - o).Cross(c - o));
+            }
+            return six / 6;
         }
 
         // does the surface of the tree wind around most of these triangles (up to nine of them, spread over the list)?
