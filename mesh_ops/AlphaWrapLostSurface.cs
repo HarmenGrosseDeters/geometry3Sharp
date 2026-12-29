@@ -8,7 +8,8 @@ namespace gs
     {
         /// <summary>
         /// How much of the input's shape the wrap closed over: the share of the input's surface that one can see from outside and that Result does not follow: it is not within the offset plus LostSurfaceDepth
-        /// times the diagonal of the input, or only on the far side of a wall. Eg the walls of a slot narrower than about 2 * UsedAlpha, or a corner that a large alpha rounds. 0: none of that was found; a loss that is less deep than that is not seen. Surface that is hidden inside the input counts on
+        /// times the diagonal of the input, or only on the far side of a wall. Eg the walls of a slot narrower than about 2 * UsedAlpha, or a corner that a large alpha rounds. 0: none of that was found; a loss that is less deep than that is not seen, nor is a space inside a single sheet that the wrap filled (eg a box
+        /// without wall thickness): the sheet is there as soon as the wrap follows one of its two sides. Surface that is hidden inside the input counts on
         /// neither side of the share, and so does surface deep in a hole that is narrow for its depth (more than about 10 times), which few ways out lead to. A sampled value: good to about a tenth of itself where it is above 1 % and
         /// at least a tenth of the input's surface can be seen, rougher elsewhere. It changes neither Result nor Status. NaN if it was not measured: no Result, no triangles with an area (eg a point
         /// cloud), or a cancel (CancelF) after the wrap was finished, which ends the measure only. NaN too for a wrap that another operation of the library made as a step (MeshRobustRepair, MeshTetrahedralization).
@@ -50,7 +51,7 @@ namespace gs
     internal static class AlphaWrapLostSurface
     {
         internal const int Samples = 40000, Directions = 256;
-        const double GoldenRatio = 0.6180339887498949;
+        const double GoldenRatio = 0.6180339887498949, Rounding = 1.0 / (1L << 49);     // Rounding: 8 units in the last place
         // Whether a point can be seen takes one or two rays where it can and Directions of them where it is hidden, so only some are asked: one in NearStride of those that are there, which only
         // tell how much there is to see, and about MaxFar of the lost ones
         const int NearStride = 64, MaxFar = 1000;
@@ -70,7 +71,8 @@ namespace gs
                 return System.Threading.Volatile.Read(ref stopped);
             };
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
-            double step = 1e-6 * box.DiagonalLength;
+            // (far from the origin at least a few roundings of a coordinate: a point, and the result that was fitted to it, lie that far off the input)
+            double step = Math.Max(1e-6 * box.DiagonalLength, Rounding * Math.Max(box.Min.MaxAbs, box.Max.MaxAbs));
             var far = new bool[Samples];
             var behind = new bool[Samples];     // far, and the result is within reach but behind a wall
             var inputTree = new DMeshAABBTree3(input, true);
@@ -145,7 +147,7 @@ namespace gs
             var q = new DistPoint3Triangle3(p, new Triangle3d(a, b, c));
             if (q.GetSquared() > reach * reach)
                 return false;
-            // (the length of the way itself, not of the squared distance: far from the origin the two round differently, and the ray needs a unit direction)
+            // (the length of the way itself, not of the squared distance: far from the origin the way can round to 0 where the distance does not, and then there is no direction for a ray)
             Vector3d way = q.TriangleClosest - p;
             double distance = way.Length;
             // (p lies on the input up to rounding, and a fitted result does too)

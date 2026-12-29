@@ -311,6 +311,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SpaceInsideASingleSheet_IsNotSeen_AKnownLimit()
+        {
+            // the same box without wall thickness is filled too, and reads 0: the wrap follows the outer side of the sheet (named in the docs of LostSurfaceShare)
+            DMesh3 box = Together(Quad(0, 0, 9, 20, 20), Quad(11, 0, 20, 20, 20), Quad(9, 0, 11, 9, 20), Quad(9, 11, 11, 20, 20));
+            DMesh3 rest = Box(0, 0, 0, 20, 20, 20);
+            foreach (int t in rest.TriangleIndices().Where(t => rest.GetTriCentroid(t).z > 19.9).ToList())
+                rest.RemoveTriangle(t, true, false);
+            var w = new MeshAlphaWrap(Together(box, rest));
+            Assert.True(w.Compute());
+            Assert.True(MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x > 8000);
+            Assert.Equal(0, w.LostSurfaceShare);
+            Assert.False(w.LostSurface);
+        }
+
+        [Fact]
         public void SurfaceThatTheWrapReachesPastAnEdge_IsThere()
         {
             // a floor, a roof 0.05 above half of it, and a result 0.1 above the floor: nearest to the floor below the roof is the place straight above, behind the roof. Within the reach of 0.5 one gets there past the
@@ -357,6 +372,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, AlphaWrapLostSurface.Share(input, input, 5, null, () => false));
             double truth = (double)gone / parts;
             Assert.InRange(AlphaWrapLostSurface.Share(input, Together(all.Skip(2 * gone).ToArray()), 5, null, () => false), 0.93 * truth, 1.07 * truth);
+        }
+
+        [Theory]
+        [InlineData(3e10)]
+        [InlineData(6e10)]
+        public void FittedFarFromTheOrigin_IsMeasured(double shift)
+        {
+            // a fitted surface so far out that the place on it nearest to a point is rounded to the point itself, although their distance is not 0: that way has no direction
+            DMesh3 box = Box(-1, -2, -3, 1, 2, 3);
+            var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 1);
+            foreach (int v in box.VertexIndices())
+                box.SetVertex(v, turn * box.GetVertex(v) + new Vector3d(shift, 9 * shift, shift / 7));
+            Assert.Equal(0, Wrap(box, x => { x.RelativeAlpha = 10; x.RelativeOffset = 100; x.FitToInput = true; }).LostSurfaceShare);
         }
 
         [Fact]

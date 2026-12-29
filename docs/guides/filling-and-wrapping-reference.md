@@ -138,6 +138,7 @@ A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. 
 - **Hidden surface does not count,** eg a closed hollow, parts inside a housing, or the bottom of a hole more than about ten times as deep as wide. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
 - **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
 - **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
+- **Not seen either: a filled space inside a single sheet,** eg a box modelled without wall thickness that the wrap turns into a block. The sheet counts as kept as soon as the wrap follows one of its two sides, so the value is `0` or too low. For such models compare the volume of `Result` with what you expect. At a fine alpha that happened unnoticed on 1 of 91 web models and on none of 197 Thingi10K files; a coarse alpha fills more.
 - **Cost:** 0.1 to 0.6 s on the median file, up to 6 s where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column). A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
 
 ```csharp
