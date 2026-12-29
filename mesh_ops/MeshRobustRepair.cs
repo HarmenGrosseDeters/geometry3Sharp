@@ -1796,6 +1796,7 @@ namespace gs
             UsedSurfaceThickness = 0;
             InputWrapReason = "";
             NextStep = "";
+            ThinPartsChanged = -1;
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
             LostParts = new LostPart[0];
