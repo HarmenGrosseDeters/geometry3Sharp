@@ -907,6 +907,16 @@ namespace gs
             if (reversed)
                 given.ReverseOrientation(false);
             bool ok;
+            // (whether CancelF ever said true in this call is remembered, so that it is not asked again and a CancelF that says so only once counts; its answers go through unchanged)
+            Func<bool> userCancel = CancelF;
+            bool cancelSeen = false;
+            if (userCancel != null)
+                CancelF = () => {
+                    bool cancel = userCancel();
+                    if (cancel)
+                        cancelSeen = true;
+                    return cancel;
+                };
             try {
                 ok = apply_unreversed();
             } catch {
@@ -914,6 +924,7 @@ namespace gs
                     given.ReverseOrientation(false);
                 throw;
             } finally {
+                CancelF = userCancel;
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
@@ -928,8 +939,9 @@ namespace gs
             }
             InputReversedAsAWhole = reversed;
             // (a false without a reason of its own, after a cancel. A refusal that was settled before, eg one that retries could not cure, keeps its reason)
-            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && CancelF != null && CancelF())
+            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && cancelSeen)
                 ResultReason = "cancelled";
+            CutShortByCancel = ok && cancelSeen;
             return ok;
         }
 
@@ -944,6 +956,12 @@ namespace gs
 
         /// <summary> true if the last Apply() reversed its input as a whole (CheckInsideOut and the input was inside out); false for a failed Apply() that left the input in Mesh </summary>
         public bool InputReversedAsAWhole { get; private set; }
+
+        /// <summary>
+        /// true if the last Apply() returned true although CancelF had said true during it. The result in Mesh is as described, but something after or beside it may be
+        /// missing: a mark in ResultLosses, a measure of a report, or the check that refuses a result as SurfaceLost. To rely on those, run again without a cancel.
+        /// </summary>
+        public bool CutShortByCancel { get; private set; }
 
         bool apply_unreversed()
         {

@@ -40,6 +40,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal("cancelled", repair.ResultReason);
         }
 
+        // a CancelF that says so only once is not asked again for the reason
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void Repair_CancelSaidOnce_SaysSo(int call)
+        {
+            int n = 0;
+            Func<bool> once = () => n++ == call;
+            var repair = new MeshRobustRepair(TwoSpheres()) { CancelF = once };
+            // the cancel ends the whole call, or only a part of it and a later stage still succeeds: either way the caller can tell
+            bool ok = repair.Apply();
+            Assert.Equal(ok, repair.CutShortByCancel);
+            Assert.Equal(ok ? "" : "cancelled", repair.ResultReason);
+            Assert.Same(once, repair.CancelF);
+        }
+
         [Theory]
         [InlineData(0)]
         [InlineData(5)]
@@ -59,6 +76,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tet.Status);
             Assert.Contains("close it first, eg with MeshRobustRepair", tet.Error);
             Assert.DoesNotContain("finer wrap (RelativeAlpha", tet.Error);
+        }
+
+        // closed input, also as a triangle soup: a finer wrap is the advice, not closing it
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Tetrahedralization_ClosedInputNotFollowed_AdvisesAFinerWrap(bool soup)
+        {
+            // a block with a groove that the coarse wrap fills
+            DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+                => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)) }.Generate().MakeDMesh();
+            var groove = new ExactMeshBoolean(Box(0, 0, 0, 40, 38, 10), Box(-1, 19, 7, 41, 21, 11), ExactMeshBoolean.Operations.Difference);
+            Assert.True(groove.Compute());
+            DMesh3 input = groove.Result;
+            if (soup) {
+                var split = new DMesh3();
+                foreach (int t in input.TriangleIndices()) {
+                    Index3i tri = input.GetTriangle(t);
+                    split.AppendTriangle(split.AppendVertex(input.GetVertex(tri.a)), split.AppendVertex(input.GetVertex(tri.b)), split.AppendVertex(input.GetVertex(tri.c)));
+                }
+                input = split;
+            }
+            var tet = new MeshTetrahedralization(input) { RelativeAlpha = 15, RelativeOffset = 900, Improve = false, FidelityRetries = 0 };
+            Assert.False(tet.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tet.Status);
+            Assert.Contains("finer wrap (RelativeAlpha", tet.Error);
+            Assert.DoesNotContain("close it first", tet.Error);
         }
 
         [Theory]

@@ -112,7 +112,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tm.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
             Assert.Null(tm.Result);
-            Assert.Null(tm.Error);
+            Assert.Equal("cancelled", tm.Error);
         }
 
         // no cavity: both shells inside out with the same orientation (a box in a box, reversed as a whole), and a flat closed sliver (four

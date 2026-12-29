@@ -312,6 +312,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Bits(Run(BoxWithFin(1), mark: false).Mesh), Bits(r.Mesh));
             Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
             Assert.True(double.IsNaN(r.LostSurfaceShare));
+            Assert.True(r.CutShortByCancel);      // (the success lacks the mark: the caller can tell)
+
+            r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true, MaxLostSurfaceShare = 1 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.False(r.CutShortByCancel);
         }
 
         [Theory]
