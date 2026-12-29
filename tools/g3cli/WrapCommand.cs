@@ -144,7 +144,7 @@ namespace g3cli
                 o["lost_surface_share"] = Val(wrapper.LostSurfaceShare);
                 o["lost_surface"] = wrapper.LostSurface;
                 if (wrapper.LostSurface)
-                    warnings.Add("the wrap closed over " + (100 * wrapper.LostSurfaceShare).ToString("0.0#", CultureInfo.InvariantCulture) + " % of the input's visible surface (gaps narrower than about 2 * alpha, rounded inner corners); if that shape matters, use a smaller alpha");
+                    warnings.Add("the wrap closed over " + (100 * wrapper.LostSurfaceShare).ToString("0.0#", CultureInfo.InvariantCulture) + " % of the input's visible surface (gaps narrower than about 2 * alpha, rounded inner corners, also seams between parts that touch): a hint to look at the result; if that shape matters, use a smaller alpha");
                 if (wrapper.FitReport != null) {
                     MeshAlphaWrap.FitToInputReport fr = wrapper.FitReport;
                     o["fit_report"] = new JsonObject() {

@@ -140,6 +140,7 @@ A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. 
 
 - **The value:** the share of the input's surface, of what one can see from outside, that `Result` does not follow: it is farther away than the offset plus 0.5 % of the diagonal (`LostSurfaceDepth`), or near only on the far side of a wall, as in a thin box that was filled. `0`: no such place. `0.08`: 8 % of the visible surface is closed over, eg the walls of a slot. `NaN`: not measured (a point cloud, or cancelled after the wrap was finished).
 - **The mark:** `LostSurface` is `true` above 0.15 % (`LostSurfaceMarkShare`).
+- **A hint to look, no verdict:** the mark also names seams between parts that touch or overlap, which the wrap closes and nobody misses. Files put together from many parts often have it for that reason.
 - **What to do:** if the shape matters, set a smaller `Alpha` and read the value again. `FitToInput` brings back rounded corners, but not a slot that was closed.
 - **Hidden surface does not count,** eg a closed hollow, parts inside a housing, or the bottom of a hole more than about ten times as deep as wide. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
 - **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
@@ -161,7 +162,7 @@ Real files ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/
 | diagonal / 100 | 80 % and 88 % | 1.0 % and 4.0 % | 34 % and 52 % | 28 % and 52 % |
 | at most 0.25 mm, for 3D printing | 32 % and 64 % | 0 and 0.6 % | 3 % and 8 % | 5 % and 12 % |
 
-In the last row an independent comparison of the shapes had judged each file: the mark was on 85 of 94 files that had lost shape and on 5 of 150 right ones. These rates are preliminary: the limit was chosen on the same files, and the check on fresh ones is still to come.
+In the last row an independent comparison of the shapes had judged each file: the mark was on 85 of 94 files that had lost shape and on 5 of 150 right ones. The limit was chosen on these files. On 400 files read for the first time it was on 123 of 133 and on 18 of 191 (3 of 140 closed files, 15 of 51 open ones).
 
 ### Narrow gaps (`GuardNarrowPassages`, default `true`)
 
