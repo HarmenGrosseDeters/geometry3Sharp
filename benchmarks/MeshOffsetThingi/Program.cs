@@ -35,6 +35,7 @@ static class Program
     const int NotCleanSelfIntMaxTris = 1_000_000;   // #3193: above 1M tris skip NotCleanReason's self-intersection pass and trust MeshOffset.SelfIntersectionFree
     static double bandTolOverD = 0;
     static bool optRefine, optFallback, optCoarser, optRepairFirst, optLfs;      // (--refine, --fallback, --coarser, --repair-first, --lfs)
+    static bool plainDefaults;                // (--plain-defaults: the library defaults, RefineMissingSurface on; run 2 of #4466)
     static string dumpPath;                  // (--dump <file>: the Success result as a G3M1 file for the shared checker, benchmarks/OffsetBlackbox)
 
     static int Main(string[] args)
@@ -70,6 +71,7 @@ static class Program
         optRefine = Array.IndexOf(args, "--refine") >= 0; optFallback = Array.IndexOf(args, "--fallback") >= 0;
         optCoarser = Array.IndexOf(args, "--coarser") >= 0; optRepairFirst = Array.IndexOf(args, "--repair-first") >= 0;
         optLfs = Array.IndexOf(args, "--lfs") >= 0;
+        plainDefaults = Array.IndexOf(args, "--plain-defaults") >= 0;
         int di = Array.IndexOf(args, "--dump");
         if (di >= 0 && di + 1 < args.Length) dumpPath = args[di + 1];
         var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = args[1], ["fraction"] = frac };
@@ -158,7 +160,8 @@ static class Program
     static MeshOffset RunOffset(DMesh3 input, double signedDistance, Dictionary<string, object> row, string p)
     {
         var sw = Stopwatch.StartNew();
-        var op = new MeshOffset(new DMesh3(input), signedDistance) { RefineMissingSurface = false };      // (RefineMissing below runs the default)
+        var op = new MeshOffset(new DMesh3(input), signedDistance);
+        if (!plainDefaults || p != "") op.RefineMissingSurface = false;      // (RefineMissing below runs the default)
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         if (p == "") { op.RefineUncertified = optRefine; op.FallbackToFinerCell = optFallback; op.AllowCoarserCell = optCoarser; }
         bool ok = op.Compute();

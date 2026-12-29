@@ -39,7 +39,7 @@ def run_child(cmd, timeout, env=None):
     return rc, out, err, time.time() - t0, rss
 
 def ours(mesh_path, mode, fraction, out_path, timeout, variant):
-    cmd = ["dotnet", DRIVER, mesh_path, mode, str(fraction), "--no-ref", "--dump", out_path] + (["--refine", "--fallback"] if variant == "refine" else [])
+    cmd = ["dotnet", DRIVER, mesh_path, mode, str(fraction), "--no-ref", "--plain-defaults", "--dump", out_path] + (["--refine", "--fallback"] if variant == "refine" else [])
     rc, out, err, s, rss = run_child(cmd, timeout, CASE_ENV)
     row = None
     for l in (out or "").splitlines():
