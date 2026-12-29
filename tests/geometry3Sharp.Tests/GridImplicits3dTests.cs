@@ -150,5 +150,24 @@ namespace geometry3Sharp.Tests
             }
             Assert.InRange(inside, 5000, 19000);
         }
+
+        // the bounds of the caching implicits reached one cell past the last sample, where the value is Outside
+        [Fact]
+        public void Bounds_EndAtTheLastSample()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = Box3d.UnitZeroCentered }.Generate().MakeDMesh();
+            var sdf = new CachingMeshSDF(box, 0.25f, new DMeshAABBTree3(box, true));
+            sdf.Initialize();
+            var meshSdf = new CachingMeshSDFImplicit(sdf);
+            foreach (BoundedImplicitFunction3d f in new[] { Make(0, new Vector3d(1, 2, 3), 0.5, new Vector3i(4, 5, 6)), Make(1, new Vector3d(1, 2, 3), 0.5, new Vector3i(4, 5, 6)), meshSdf }) {
+                AxisAlignedBox3d bounds = f.Bounds();
+                Vector3d first = sdf.GridOriginD, cells = new Vector3d(sdf.Grid.ni - 1, sdf.Grid.nj - 1, sdf.Grid.nk - 1);
+                Assert.Equal(f == meshSdf ? new AxisAlignedBox3d(first, first + sdf.CellSize * cells) : new AxisAlignedBox3d(1, 2, 3, 2.5, 4, 5.5), bounds);
+                for (int corner = 0; corner < 8; ++corner) {
+                    Vector3d p = bounds.Corner(corner);
+                    Assert.True(f.Value(ref p) < 1e6, f.GetType().Name + " corner " + corner);
+                }
+            }
+        }
     }
 }

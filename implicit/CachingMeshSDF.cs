@@ -337,9 +337,9 @@ namespace g3
                 return AxisAlignedBox3d.Empty;
             return new AxisAlignedBox3d(
                 GridOrigin.x, GridOrigin.y, GridOrigin.z,
-                GridOrigin.x + CellSize * SDF.Grid.ni,
-                GridOrigin.y + CellSize * SDF.Grid.nj,
-                GridOrigin.z + CellSize * SDF.Grid.nk);
+                GridOrigin.x + CellSize * (SDF.Grid.ni - 1),
+                GridOrigin.y + CellSize * (SDF.Grid.nj - 1),
+                GridOrigin.z + CellSize * (SDF.Grid.nk - 1));
         }
 
 
