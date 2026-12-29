@@ -355,7 +355,7 @@ namespace gs
                     }
                 }
                 double offset = alpha / OffsetRatio;
-                var wrap = new MeshAlphaWrap(Mesh) { Alpha = alpha, Offset = offset, MaxThreads = MaxThreads, PullPinchPoints = PullPinchPoints, CancelF = CancelF };
+                var wrap = new MeshAlphaWrap(Mesh) { Alpha = alpha, Offset = offset, MaxThreads = MaxThreads, PullPinchPoints = PullPinchPoints, CancelF = CancelF, MeasureLostSurface = false };
                 bool ok = wrap.Compute();
                 WrapStatus = wrap.Status;
                 WrapCounts = new Dictionary<string, long>(wrap.Counts);
