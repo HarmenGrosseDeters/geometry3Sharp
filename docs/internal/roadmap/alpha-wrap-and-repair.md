@@ -449,6 +449,11 @@ better; 0.75 is 1.09-1.22x.
 
 ### Done / history
 
+#### Alpha wrap: how much shape was lost (#4466, 2026-12-29)
+
+Owner 2026-12-29: a mark before the beta. `MeshAlphaWrap.LostSurfaceShare` and `LostSurface`. Depth 0.5 % of the diagonal beyond the offset and limit 0.15 % of the visible surface, chosen on the 292 files of rating run 1:
+77 of 94 lost shapes found (31 of 35 that both judges saw), 3 of 150 right files marked (runs 52487712809, 52490720585). Missed: wide losses 0.25 to 0.5 % deep. Same idea as `MeshRobustRepair`'s `LostSurfaceShare`, but only surface one can see counts and the offset is taken off.
+
 #### Alpha wrap: one switch, `FitToInput` (#4474, 2026-12-28)
 
 Owner 2026-12-28: the enclosing wrap stays the default, `FitToInput` is the one switch for the model itself as a clean solid; `SnapToInput`, `SnapReport` and `FitTolerance` were removed before the first release.

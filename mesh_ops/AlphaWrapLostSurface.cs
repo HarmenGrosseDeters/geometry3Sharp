@@ -39,16 +39,18 @@ namespace gs
     }
 
     /// <summary>
-    /// The share of the surface of an input, of what one can see of it from outside, that is farther than reach from a result (MeshAlphaWrap.LostSurfaceShare). Points spread evenly over the area; one can be seen if a
+    /// The share of the surface of an input, of what one can see of it from outside, that a result has lost (MeshAlphaWrap.LostSurfaceShare). Points spread evenly over the area. One is there if the result comes within reach
+    /// of it and the straight way between them does not pass through the input: the result on the far side of a thin wall says nothing about this side. One can be seen if a
     /// ray from it in one of a fixed set of directions leaves the input without a hit. No triangle direction and no winding number is used, so the input can be any soup. The points and directions are fixed, and the sums are
     /// of whole numbers: the same value for any number of threads, and for an input scaled by a power of two.
     /// </summary>
     internal static class AlphaWrapLostSurface
     {
         internal const int Samples = 40000, Directions = 256;
-        // Whether a point can be seen takes one or two rays where it can and Directions of them where it is hidden, so only some are asked: every NearStride-th of those that are not lost, which only
-        // tell how much there is to see, and at most MaxFar of the others
-        const int NearStride = 32, MaxFar = 4000;
+        const double GoldenRatio = 0.6180339887498949;
+        // Whether a point can be seen takes one or two rays where it can and Directions of them where it is hidden, so only some are asked: one in NearStride of those that are there, which only
+        // tell how much there is to see, and about MaxFar of the lost ones
+        const int NearStride = 64, MaxFar = 1000;
         const int Chunk = 1024, AskedChunk = 64;
 
         /// <summary> NaN if nothing can be seen or if cancelled </summary>
@@ -64,28 +66,32 @@ namespace gs
                     System.Threading.Volatile.Write(ref stopped, true);
                 return System.Threading.Volatile.Read(ref stopped);
             };
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
+            double step = 1e-6 * box.DiagonalLength;
             var far = new bool[Samples];
+            var inputTree = new DMeshAABBTree3(input, true);
             var resultTree = new DMeshAABBTree3(result, true);
             AlphaWrapVertexRounds.Run(team, (Samples + Chunk - 1) / Chunk, chunk => {
                 if (stop()) return;
                 int end = Math.Min(Samples, (chunk + 1) * Chunk);
                 for (int i = chunk * Chunk; i < end; ++i)
-                    far[i] = resultTree.FindNearestTriangle(points[i], reach) == DMesh3.InvalidID;
+                    far[i] = is_there(resultTree, inputTree, points[i], reach, step) == false;
             });
             if (stop())
                 return double.NaN;
             int farCount = 0;
             foreach (bool f in far)
                 if (f) ++farCount;
-            var inputTree = new DMeshAABBTree3(input, true);
-            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
-            double step = 1e-6 * box.DiagonalLength;
             Vector3d[] directions = sphere(Directions);
-            int farStride = (farCount + MaxFar - 1) / MaxFar, atFar = 0, atNear = 0;
+            // (not every n-th: that falls in step with an input of equal parts, and always asks the same place of each)
+            double farPart = Math.Min(1.0, (double)MaxFar / Math.Max(1, farCount)), nearPart = 1.0 / NearStride;
+            int atFar = 0, atNear = 0, askedFar = 0;
             var asked = new List<KeyValuePair<int, int>>();     // (cell, point)
             for (int i = 0; i < Samples; ++i)
-                if (far[i] ? atFar++ % farStride == 0 : atNear++ % NearStride == 0)
+                if (far[i] ? fraction(atFar++ * GoldenRatio) < farPart : fraction(atNear++ * GoldenRatio) < nearPart) {
                     asked.Add(new KeyValuePair<int, int>(cell_of(points[i], box), i));
+                    if (far[i]) ++askedFar;
+                }
             asked.Sort((x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : x.Value.CompareTo(y.Value));
             var seen = new bool[asked.Count];
             using (var blocked = new System.Threading.ThreadLocal<int[]>(() => { var none = new int[Directions]; for (int k = 0; k < Directions; ++k) none[k] = DMesh3.InvalidID; return none; })) {
@@ -98,13 +104,44 @@ namespace gs
             }
             if (stop())
                 return double.NaN;
-            long lost = 0, there = 0;
+            int seenFar = 0, seenNear = 0;
             for (int k = 0; k < seen.Length; ++k)
                 if (seen[k]) {
-                    if (far[asked[k].Value]) lost += farStride;
-                    else there += NearStride;
+                    if (far[asked[k].Value]) ++seenFar;
+                    else ++seenNear;
                 }
-            return lost + there > 0 ? (double)lost / (lost + there) : double.NaN;
+            double lost = seenFar == 0 ? 0 : (double)farCount * seenFar / askedFar;
+            double there = seenNear == 0 ? 0 : (double)(Samples - farCount) * seenNear / (asked.Count - askedFar);
+            return lost / (lost + there);      // (0 / 0 is NaN)
+        }
+
+        // the result has a triangle within reach of p whose nearest point can be reached from p in a straight line that does not pass through the input
+        static bool is_there(DMeshAABBTree3 result, DMeshAABBTree3 input, Vector3d p, double reach, double step)
+        {
+            int nearest = result.FindNearestTriangle(p, reach);
+            if (nearest == DMesh3.InvalidID)
+                return false;
+            if (is_open(result.Mesh, nearest, input, p, reach, step))
+                return true;
+            // behind a wall: is there any other?
+            bool found = false;
+            result.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                NextBoxDF = (b, depth) => found == false && b.DistanceSquared(p) <= reach * reach,
+                NextTriangleF = t => { if (found == false && t != nearest) found = is_open(result.Mesh, t, input, p, reach, step); }
+            });
+            return found;
+        }
+
+        static bool is_open(DMesh3 result, int t, DMeshAABBTree3 input, Vector3d p, double reach, double step)
+        {
+            Vector3d a = result.GetTriVertex(t, 0), b = result.GetTriVertex(t, 1), c = result.GetTriVertex(t, 2);
+            var q = new DistPoint3Triangle3(p, new Triangle3d(a, b, c));
+            double distance = Math.Sqrt(q.GetSquared());
+            if (distance > reach)
+                return false;
+            Vector3d way = q.TriangleClosest - p;
+            // (p lies on the input up to rounding, and a fitted result does too)
+            return distance <= 2 * step || input.FindNearestHitTriangle(new Ray3d(p + (step / distance) * way, way / distance, true), distance - 2 * step) == DMesh3.InvalidID;
         }
 
         // the place of p along a curve through the box that keeps near points together (Morton order): the points are asked in this order, as neighbours are mostly blocked by the same triangles
