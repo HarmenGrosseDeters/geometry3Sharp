@@ -54,14 +54,12 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["04046b98ccb34d98bfa69a74eeb5fc69", "14eaca46438d4dd5a433df553c3aa45a", "1ec922cc805c421f92c7b07edcdd1178", "1f38e984fc38404bb9a750c7e33bf233",
-         "276e685db9fc4dfe9c9e35b855d05731", "2e6ba06a2f434fd89e25a709520b8d57", "3f3ff54b367b4b8e8cdafc4f58be6ad2", "41fd24a279554867babd67649d344ee8",
-         "42217ab12c0d4e93bec237582bf450ec", "4364a676faf947f89080d16c7766b709", "49bcfde2f0d94129b9ae508056280b77", "69b618a385094ebca280aafee0165b2f",
-         "7f43ee34d51e48c88af60793e9db1f6c", "8320fd99df134a30a712934c5a91551c", "88d002fa4ac7434d8856b7c81039973b", "8d3150ff360c423ba67e7e6acfa0d659",
-         "8e300e2efc5d44e89b5445378ff7fd90", "99a222c692c845c6afd98b309087b38d", "a60a00cb4200489bbfac4b8a970860f9", "ab400527a251461d942f006c8537682b",
-         "ad4ed11afbed42c6a009603d2d782bef", "b5b003b1996249d49ae103b52c5a131f", "ca3fb677a69b4772b1994e104f8b748c", "dc3622d6635e481397506dfbd416fa62",
-         "e0834846a03d4387b92438c55ce37ee7", "e2ebac887edc4d2e83b6a899b5dbeef6", "ef33f311f2e341389dde1696f77660a0", "fe35b3196ab046899dd377b06106c0ff",
-         "ffff94bccdc9420ba9c41253d32ba7ba"]     # (run branch, #4576: the web files in which the first rule for covered hollow spaces turned a part)
+PILOT = ["edbbe38fa8574fb781ca895ee5448aad",
+         "1200c6948d79410a9fa822f9421ad7cd",
+         "d358cce4a8b0488fae0a2c0dbf02277d",
+         "661e5eb72ba94a5e8ecb1b9db25036ec",
+         "1abbb454980e4e45a531756edf9cff4d",
+         "75c9e68d988a44cd8d21075292df8df4"]     # (run branch, #4098 and #4576: doubted results of the fresh sample without a mark)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
@@ -262,7 +260,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
                 row["mesh_sha"] = hashlib.sha256(f.read()).hexdigest()[:16]
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
-    if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
+    if os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
         d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
         row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
