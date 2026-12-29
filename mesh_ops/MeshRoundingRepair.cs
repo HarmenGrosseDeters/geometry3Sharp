@@ -1295,7 +1295,8 @@ namespace g3
             ConflictSearchProposals = 0;
             JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
             OpenEdgePairTests = 0;
-            SingleVerticesFirst = 0;
+            SearchesGivenUp = 0;
+            giveUpAfter = 0;
             SmallerMoves = 0;
             SmallestMovePairTests = 0;
             openEdgesLeft = openEdgesTried = false;

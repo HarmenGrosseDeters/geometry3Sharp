@@ -69,10 +69,17 @@ namespace g3
         bool has_false_contacts() { return PointIdF != null && atPosition != null && false_contacts().Count > 0; }
 
         // the stage; for a crossing or a contact first the searches of ConflictSearch where they were off (one or two vertices, finer steps): they need little and clear some that
-        // cost this stage much. Only with this many defects at most: with hundreds they took most of the time and repaired next to nothing (#4491)
-        internal int SingleVerticesFirstMostDefects = 100;
-        // (for tests: how often they ran)
-        internal int SingleVerticesFirst;
+        // cost this stage much. With hundreds of defects they can take most of the time and repair next to nothing: with more than this many defects each of the two
+        // gives up after this many pair tests without a repair (#4491)
+        internal int PatientSearchMostDefects = 100;
+        internal long GiveUpPairTests = 200000;
+        // (0: never)
+        long giveUpAfter;
+        // (for tests: how often a search gave up)
+        internal int SearchesGivenUp;
+
+        // the end of a search's work: end, or sooner without a repair from here on
+        long give_up_at(long end) { return giveUpAfter > 0 ? Math.Min(end, pairTests + giveUpAfter) : end; }
 
         void open_edges(ref List<Index2i> pairs, ref List<int> bad)
         {
@@ -89,12 +96,12 @@ namespace g3
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
             Vector3d[] from = positions_now();
-            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())
-                && pairs.Count + bad.Count + contactsBeforeOpenEdges <= SingleVerticesFirstMostDefects) {
-                SingleVerticesFirst++;
+            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
+                giveUpAfter = pairs.Count + bad.Count + contactsBeforeOpenEdges > PatientSearchMostDefects ? GiveUpPairTests : 0;
                 conflict_stage(ref pairs, ref bad);
                 if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
                     joint_sample_stage(ref pairs, ref bad);
+                giveUpAfter = 0;
             }
             if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
                 open_edge_stage(ref pairs, ref bad, false);

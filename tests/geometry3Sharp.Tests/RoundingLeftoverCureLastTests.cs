@@ -482,13 +482,13 @@ namespace geometry3Sharp.Tests
         [InlineData("near", 3938)]
         [InlineData("near", 4261)]
         [InlineData("hollow", 2578)]
-        public void SingleVerticesFirst_CleanWhatTheStageAloneLeaves(string kind, int seed)
+        public void SingleVerticesFirst_CleanWhatWholePointsLeave(string kind, int seed)
         {
             ExactMeshBoolean on = SceneByDefault(kind, seed), without = SceneByDefault(kind, seed);
             Assert.True(on.Compute());
             Assert.True(on.RoundingClean);
             Assert.Equal("", BooleanOracle.CleanReason(on.Result));
-            Assert.Equal(1, on.Rounding.SingleVerticesFirst);
+            Assert.Equal(0, on.Rounding.SearchesGivenUp);
             MeshRoundingRepair.NoConflictSearchOnThisThread = true;
             try {
                 Assert.True(without.Compute());
@@ -506,39 +506,82 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        /// <summary> with many defects only the stage of whole points runs: the searches before it took most of the time there </summary>
-        [Fact]
-        public void SingleVerticesFirst_NotWithManyDefects()
-        {
-            foreach (var (seed, count, runs) in new[] { (410, 10, 1), (300, 40, 0) }) {
-                ExactMeshBoolean on = NearlyEqualBodiesInARow(seed, count);
-                Assert.True(on.Compute());
-                Assert.Equal(runs == 0, DefectsBefore(on.Rounding) > 100);
-                Assert.Equal(runs, on.Rounding.SingleVerticesFirst);
-                Assert.Equal(runs > 0, on.Rounding.ConflictSearchProposals > 0);
-            }
-        }
-
         static int DefectsBefore(MeshRoundingRepair r) { return r.pairsBeforeOpenEdges + r.badBeforeOpenEdges + r.contactsBeforeOpenEdges; }
 
-        /// <summary> exactly at the limit they run, one defect above it they do not; crossings, degenerate triangles and contacts count </summary>
-        [Theory]
-        [InlineData("near", 3938)]
-        [InlineData("hollow", 2578)]
-        public void SingleVerticesFirst_UpToTheLimit(string kind, int seed)
+        static ExactMeshBoolean InARow(string kind, int seed, int count)
         {
-            ExactMeshBoolean off = SceneByDefault(kind, seed);
+            var parts = BooleanManySolidsCases.Make(kind, seed, out _).ToList();
+            double step = Math.Ceiling(1.25 * (parts.Max(m => m.CachedBounds.Max.x) - parts.Min(m => m.CachedBounds.Min.x)));
+            return new ExactMeshBoolean(parts.Select(m => {
+                var row = new DMesh3();
+                for (int k = 0; k < count; k++)
+                    MeshEditor.Append(row, Moved(m, p => p + new Vector3d(k * step, 0, 0)));
+                return row;
+            }).ToList(), w => w.Count(x => x > 0) % 2 == 1);
+        }
+
+        // the repair with the cure on what a boolean leaves without it; more than most defects: a search gives up after giveUp pair tests without a repair
+        static Func<int, long, MeshRoundingRepair> GivingUp(ExactMeshBoolean off)
+        {
             off.RoundingLeftoverCure = false;
             Assert.True(off.Compute());
-            Func<int, MeshRoundingRepair> run = most => {
-                var r = new MeshRoundingRepair(new DMesh3(off.Result)) { SharedPositionsTouch = true, MovePointsAtOpenEdges = true, PointIdF = off.Rounding.PointIdF, SingleVerticesFirstMostDefects = most };
+            return (most, giveUp) => {
+                var r = new MeshRoundingRepair(new DMesh3(off.Result)) { SharedPositionsTouch = true, MovePointsAtOpenEdges = true, PointIdF = off.Rounding.PointIdF, PatientSearchMostDefects = most, GiveUpPairTests = giveUp };
                 r.Apply();
                 return r;
             };
-            MeshRoundingRepair none = run(0);
-            Assert.True(none.badBeforeOpenEdges > 0 && none.contactsBeforeOpenEdges > 0 && (kind == "near" || none.pairsBeforeOpenEdges > 0));
-            Assert.Equal(0, run(DefectsBefore(none) - 1).SingleVerticesFirst);
-            Assert.Equal(1, run(DefectsBefore(none)).SingleVerticesFirst);
+        }
+
+        static int DefectsLeft(MeshRoundingRepair r) { return r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts; }
+
+        /// <summary> exactly at the limit a search does not give up, one defect above it it does; crossings, degenerate triangles and contacts count </summary>
+        [Fact]
+        public void ASearch_GivesUpOnlyWithManyDefects()
+        {
+            Func<int, long, MeshRoundingRepair> run = GivingUp(SceneByDefault("hollow", 2578));
+            MeshRoundingRepair any = run(0, 1);
+            Assert.True(any.pairsBeforeOpenEdges > 0 && any.badBeforeOpenEdges > 0 && any.contactsBeforeOpenEdges > 0);
+            MeshRoundingRepair above = run(DefectsBefore(any) - 1, 1), at = run(DefectsBefore(any), 1);
+            Assert.True(above.SearchesGivenUp > 0 && above.IsClean == false);
+            Assert.True(at.SearchesGivenUp == 0 && at.IsClean);
+        }
+
+        /// <summary> each repair gives the search its whole stretch again: here the stretch is shorter than the work of the whole search, and the result is that of a search that never gives up </summary>
+        [Fact]
+        public void ARepair_GivesTheSearchNewPatience()
+        {
+            Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 10));
+            MeshRoundingRepair patient = run(1000, 1), some = run(0, 20000), little = run(0, 5000);
+            Assert.True(patient.ConflictMoves > 1 && patient.SearchesGivenUp == 0);
+            Assert.Equal(0, some.SearchesGivenUp);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(patient.Mesh, some.Mesh, 1));
+            Assert.True(little.SearchesGivenUp > 0 && little.ConflictMoves == 0);
+            run = GivingUp(InARow("near", 3555, 14));
+            some = run(0, 100000);
+            Assert.True(some.IsClean, some.NotCleanReason);
+            Assert.False(run(0, 50000).IsClean);
+        }
+
+        /// <summary> a search that repairs nothing more ends early: the same number of defects for less than half of the work </summary>
+        [Fact]
+        public void GivingUp_SavesWork()
+        {
+            Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 20));
+            long stretch = new MeshRoundingRepair(new DMesh3()).GiveUpPairTests;
+            MeshRoundingRepair patient = run(1000, stretch), some = run(0, stretch);
+            Assert.True(some.SearchesGivenUp > 0 && some.ExactPairTests < patient.ExactPairTests / 2, some.ExactPairTests + " of " + patient.ExactPairTests);
+            Assert.Equal(DefectsLeft(patient), DefectsLeft(some));
+        }
+
+        /// <summary> by default: more than 100 defects, which whole points alone leave as they are, and a clean result </summary>
+        [Fact]
+        public void WithManyDefects_TheSearchesStillCome()
+        {
+            ExactMeshBoolean on = InARow("near", 3564, 52);
+            Assert.True(on.Compute());
+            Assert.True(DefectsBefore(on.Rounding) > 100);
+            Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
+            Assert.Equal("", BooleanOracle.CleanReason(on.Result));
         }
 
         /// <summary> the search for contacts passes over points where only open parts meet, not over those where an open part touches a closed one (in check mode the
@@ -598,10 +641,10 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual("", BooleanFuzzCheck.SameBits(given, flat, 1));
             // coarse coordinates can lead to an edit without a defect
             DMesh3 far = Moved(box, p => p + new Vector3d(1e12, 0, 0));
-            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++, SingleVerticesFirst = 5 };
+            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++, SearchesGivenUp = 5 };
             repair.Apply();
             Assert.Equal(2, calls);
-            Assert.Equal(0, repair.SingleVerticesFirst);
+            Assert.Equal(0, repair.SearchesGivenUp);
         }
 
         static void EveryTime(ExactMeshBoolean b)
