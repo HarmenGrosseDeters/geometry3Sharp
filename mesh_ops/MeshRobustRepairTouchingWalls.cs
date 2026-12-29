@@ -177,10 +177,7 @@ namespace gs
                 return null;
 
             var apart = new DMesh3(false, false, false, false);
-            var ofVertex = new int[welded.MaxVertexID];
-            var ofCorner = new int[3 * ids.Count];
-            Array.Fill(ofVertex, -1);
-            Array.Fill(ofCorner, -1);
+            int[] ofVertex = none(welded.MaxVertexID), ofCorner = none(3 * ids.Count);
             foreach (int t in welded.TriangleIndices())
                 if (replaced.Contains(t) == false) {
                     Index3i n = welded.GetTriangle(t);
@@ -190,6 +187,13 @@ namespace gs
             foreach (int i in added)
                 append(apart, m, m.GetTriangle(ids[i]), ref ofCorner[find(3 * i)], ref ofCorner[find(3 * i + 1)], ref ofCorner[find(3 * i + 2)]);
             return apart;
+        }
+        static int[] none(int count)
+        {
+            var a = new int[count];
+            for (int i = 0; i < count; ++i)
+                a[i] = -1;
+            return a;
         }
         static bool closed_inward(DMesh3 m, int[] triangles)
         {
