@@ -306,6 +306,45 @@ namespace geometry3Sharp.Tests
             Assert.True(op.RoundingClean && op.Rounding.MovePointsAtOpenEdges);
         }
 
+        /// <summary> what the cure leaves is not repaired from the start again, by the orders for crossed sheets either, and its many small repairs share one search tree </summary>
+        [Fact]
+        public void WhatTheCureLeaves_IsNotRepairedAgain()
+        {
+            ExactMeshBoolean some = Union("crossing", true, op => op.RoundingLeftoverCureMaxPairTests = 100000);
+            Assert.True(some.Rounding.RemainingDegenerate > 0 && some.Rounding.RemainingIntersections == 0 && some.Rounding.InitialCrossedContacts > 0, some.Rounding.NotCleanReason);
+            Assert.Equal(0, some.RetryRunsForTests);
+            Assert.False(some.Counts.ContainsKey("rounding_leftover_cure"));
+            Assert.InRange(some.Rounding.KeptTreeSearches, 5, 100);
+        }
+
+        /// <summary> a crossing or a contact first gets the searches of RoundingConflictSearch, where the call has them off (without the cure: none) </summary>
+        [Fact]
+        public void TheOtherSearches_RunBeforeTheCure()
+        {
+            Func<bool, ExactMeshBoolean> run = (cure) => {
+                var op = new ExactMeshBoolean(BooleanManySolidsCases.Make("hollow", 2555, out _).ToList(), w => w.Count(x => x > 0) % 2 == 1) { RoundingLeftoverCure = cure };
+                Assert.True(op.Compute(), op.Error);
+                return op;
+            };
+            ExactMeshBoolean off = run(false), on = run(true);
+            Assert.True(off.Rounding.RemainingFalseContacts > 0 && off.Rounding.ConflictSearchProposals == 0);
+            Assert.False(on.Rounding.ConflictSearch);
+            Assert.True(on.Rounding.ConflictMoves > 0);
+            AssertClean(on);
+        }
+
+        /// <summary> what other steps can answer is left to them, and too much of it is not tried after them either </summary>
+        [Fact]
+        public void WhatOthersCanAnswer_IsLeftToThem()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            Func<int, int, MeshRoundingRepair> repair = (leave, most) => Again(off, r => { r.LeaveDegenerateToOthers = leave; r.OpenEdgeMaxDefects = most; });
+            MeshRoundingRepair left = repair(12, 12), tooMuch = repair(12, 11), tried = repair(11, 12);
+            Assert.True(left.OpenEdgesLeftToOthers && left.OpenEdgePairTests == 0 && left.RemainingDegenerate == 12);
+            Assert.False(tooMuch.OpenEdgesLeftToOthers);
+            Assert.True(tried.IsClean && tried.OpenEdgesLeftToOthers == false, tried.NotCleanReason);
+        }
+
         /// <summary> triangles that no move can open: the others are repaired by moves, those are taken out (#4491), and little work is spent on them </summary>
         [Fact]
         public void TrianglesAtOnePoint_AreTakenOut()

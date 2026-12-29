@@ -1488,7 +1488,7 @@ namespace g3
             pendingFromMesh = PendingBoxesFromMeshOnThisThread;
             DirtyTreeBuilds = 0;
             MaxPendingScanned = 0;
-            FullPairSearches = IncrementalPairSearches = UnchangedPairSearches = 0;
+            FullPairSearches = IncrementalPairSearches = UnchangedPairSearches = KeptTreeSearches = 0;
             ProposalsPastTheLimit = 0;
             PairTestsChecked = FilterDecisions = 0;
             checkedThreads.Clear();
