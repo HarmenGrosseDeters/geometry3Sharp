@@ -29,7 +29,7 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_autorepair as ra
 
-LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
+LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv", "small": "objaverse_all_shards.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
 SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "PartsChanged")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
@@ -71,6 +71,20 @@ def group(d):
     return "small_holes" if small else "large_hole"
 
 
+# (run branch, #4098: the fast rounds. Small web files, chosen by the face count of their metadata before anything is fetched, and hard ones by what the file itself holds)
+SMALL, SMALL_FROM, SMALL_TO = 20000, 1000, 5575
+def small_files(web):
+    """the rows 2000 to 3999 of the random list over all shards, then 4000 to 5574, then 1000 to 1999, with at most SMALL faces and not in the other web list (the proof sample lies there)"""
+    with open(os.path.join(ra.REPO_ROOT, "benchmarks", "RealDataModulesThingi", LISTS["small"]), newline="", encoding="utf-8") as f:
+        rows = [(i, r) for i, r in enumerate(csv.DictReader(f)) if SMALL_FROM <= i < SMALL_TO and int(r["faces"]) <= SMALL and r["uid"] not in web]
+    return [{"idx": 100000 + i, "source": "web", "id": r["uid"], "path": f"glbs/{r['shard']}/{r['uid']}.glb", "small": True} for i, r in sorted(rows, key=lambda x: (x[0] - 2000) % 100000)]
+
+
+def hard(d):
+    """damaged lightly (closed, or the largest hole at most LID of the surface) and with something that repair has to decide"""
+    return group(d) in ("none", "overlaps", "small_holes", "turned_small") and any(d.get("dmg_" + k) for k in ("crossings", "copies", "many_edges", "turned_edges", "open_edges", "inward", "thin"))
+
+
 def to_look(r):
     """why somebody has to look at this result with cuts (a list; empty if nothing speaks against it). Marks are not asked: a marked result says something about itself already"""
     if r.get("verdict") == "refused":
@@ -102,9 +116,11 @@ def to_inspect(r, name):
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
     if source == "web" and first == 1997 and count == len(PILOT):
         ids = PILOT
-    path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
+    path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS["web" if source == "small" else source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
+    if source == "small":
+        rows = small_files({r["id"] for r in rows})
     if ids:
         by_id = {r["id"]: r for r in rows}
         if source == "web":     # (run branch: also the 400 web files of the earlier comparisons)
@@ -398,6 +414,11 @@ def run(cases, out, data, modes):
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
             kind = group(damage)
             damage["group"] = kind
+            if c.get("small") and (load["tris"] > SMALL or not hard(damage)):
+                emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_small" if load["tris"] > SMALL else "not_hard" if group(damage) not in ("large_hole", "turned", "unknown") else "not_in_group", **damage})
+                continue
+            if c.get("small"):
+                modes = ["robust"]
             if kind in ("large_hole", "turned") and c["id"] not in PILOT and not set(PAIR) <= set(modes):      # (run branch: only light damage is repaired; old against new: every file)
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
                 continue
@@ -589,6 +610,8 @@ def main(argv=None):
         modes = a.modes.split(",")
         if any(m not in MODES for m in modes):
             sys.exit(f"modes are {MODES}")
+        if "robust_old" in modes and any(json.loads(x).get("small") for x in open(a.cases) if x.strip()):
+            modes = ["robust"]
         if "robust_old" in modes and not os.path.exists(OLD_DLL):
             build_old()
         global REPAIR_TIMEOUT_S, JUDGE_TIMEOUT_S

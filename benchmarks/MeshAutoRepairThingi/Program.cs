@@ -160,6 +160,19 @@ static class Program
         double longestRim = rims.Count == 0 ? 0 : rims.Values.Max(b => b.DiagonalLength);
         double lid = lids.Values.Sum(v => v.Length), largest = lids.Count == 0 ? 0 : lids.Values.Max(v => v.Length);
         int parts = tris.Select(t => root(part, t.a)).Distinct().Count();
+        // (run branch: parts that enclose a negative volume, and parts thinner than 1 % of the diagonal: twice the volume by the area. Closed parts only)
+        var solid = new Dictionary<int, (double volume, double area, bool open)>();
+        foreach (Index3i t in tris) {
+            int r = root(part, t.a);
+            solid.TryGetValue(r, out var sum);
+            Vector3d a = at[t.a] - at[r], b = at[t.b] - at[r], c = at[t.c] - at[r];
+            bool rimHere = false;
+            for (int j = 0; j < 3; ++j)
+                rimHere |= edges[t[j] < t[(j + 1) % 3] ? (t[j], t[(j + 1) % 3]) : (t[(j + 1) % 3], t[j])].n == 1;
+            solid[r] = (sum.volume + a.Dot(b.Cross(c)) / 6, sum.area + 0.5 * (b - a).Cross(c - a).Length, sum.open || rimHere);
+        }
+        int inward = solid.Values.Count(v => !v.open && v.volume < -1e-6 * v.area * whole.DiagonalLength);
+        int thin = solid.Values.Count(v => !v.open && 2 * Math.Abs(v.volume) < 0.01 * v.area * whole.DiagonalLength);
         // (crossings: the number of triangle pairs that meet beyond their common corners, up to a limit)
         const int Limit = 200000;
         object pairs = typeof(MeshRepairMetrics).GetMethod("SelfIntersectionsByPosition", BindingFlags.Static | BindingFlags.NonPublic)?.Invoke(null, new object[] { mesh, Limit, System.Threading.CancellationToken.None });
@@ -177,6 +190,8 @@ static class Program
             ("dmg_copies", share(copies, mesh.TriangleCount)),
             ("dmg_no_area", share(degenerate, mesh.TriangleCount)),
             ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_inward", inward.ToString(CultureInfo.InvariantCulture)),
+            ("dmg_thin", thin.ToString(CultureInfo.InvariantCulture)),
             ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
             ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
         return 0;

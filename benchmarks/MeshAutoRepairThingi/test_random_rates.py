@@ -250,6 +250,18 @@ class Script(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 rr.plan(f, "web", 0, 1, ids=["nothing"])
 
+    def test_small_files_and_hard_ones(self):
+        with tempfile.TemporaryDirectory() as td:
+            f = os.path.join(td, "c")
+            rows = rr.plan(f, "small", 0, 2300)
+            self.assertEqual(len({r["id"] for r in rows}), 2300)
+            self.assertFalse({r["id"] for r in rows} & {r["id"] for r in rr.plan(f, "web", 0, 3640)})
+        light = {"dmg_largest_lid": 0, "dmg_turned_edges": 0, "dmg_open_edges": 0, "dmg_crossings": 0}
+        self.assertFalse(rr.hard(light))
+        for k in ("crossings", "copies", "inward", "thin", "many_edges"):
+            self.assertTrue(rr.hard({**light, "dmg_" + k: 1}), k)
+        self.assertFalse(rr.hard({**light, "dmg_largest_lid": 0.01, "dmg_open_edges": 0.1}))
+
     def test_a_file_that_no_run_could_judge_is_measured_itself(self):
         with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()):
             c, out = os.path.join(td, "c"), os.path.join(td, "r")
