@@ -535,11 +535,24 @@ namespace g3
             int tc = 3 * triangles[ti + 2];
             Vector3d c = new Vector3d(vertices[tc], vertices[tc + 1], vertices[tc + 2]);
             if ( i == 0 )
-                return (b-a).Normalized.AngleR((c-a).Normalized);
+                return unit_edge(b-a).AngleR(unit_edge(c-a));
             else if ( i == 1 )
-                return (a-b).Normalized.AngleR((c-b).Normalized);
+                return unit_edge(a-b).AngleR(unit_edge(c-b));
             else
-                return (a-c).Normalized.AngleR((b-c).Normalized);
+                return unit_edge(a-c).AngleR(unit_edge(b-c));
+        }
+
+        // e.Normalized, also where that gives zero for a tiny edge or where the squared length overflows: such an edge is first
+        // scaled by a power of two (the angle does not depend on it)
+        static Vector3d unit_edge(Vector3d e)
+        {
+            double length = e.Length;
+            if (length > MathUtil.Epsilon && length < double.MaxValue)
+                return e.Normalized;
+            double max = Math.Max(Math.Abs(e.x), Math.Max(Math.Abs(e.y), Math.Abs(e.z)));
+            if (!(max > 0 && max <= double.MaxValue))
+                return e.Normalized;
+            return (e * Math.Pow(2, -MathUtil.FloorLog2(max) / 2) * Math.Pow(2, -MathUtil.FloorLog2(max) + MathUtil.FloorLog2(max) / 2)).Normalized;
         }
 
 

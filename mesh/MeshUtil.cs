@@ -153,6 +153,16 @@ namespace g3 {
             int oa = a, ob = b;
             IndexUtil.orient_tri_edge(ref oa, ref ob, ref tri_v);
             Vector3d vOA = mesh.GetVertex(oa), vOB = mesh.GetVertex(ob);
+            // the dot products below are of fourth order in the edge length: scale a very small or large pair of triangles
+            // by a power of two, which leaves every sign as it is (in two steps, one factor alone could overflow)
+            double size = Math.Max(Math.Max((vC - vOA).MaxAbs, (vD - vOA).MaxAbs), (vOB - vOA).MaxAbs);
+            if (size > 0 && size <= double.MaxValue) {
+                int e = MathUtil.FloorLog2(size);
+                if (e > 200 || e < -200) {
+                    double s0 = Math.Pow(2, -e / 2), s1 = Math.Pow(2, -e + e / 2);
+                    vC = vC * s0 * s1; vD = vD * s0 * s1; vOA = vOA * s0 * s1; vOB = vOB * s0 * s1;
+                }
+            }
             Vector3d n0 = MathUtil.FastNormalDirection(ref vOA, ref vOB, ref vC);
             Vector3d n1 = MathUtil.FastNormalDirection(ref vOB, ref vOA, ref vD);
             Vector3d f0 = MathUtil.FastNormalDirection(ref vC, ref vD, ref vOB);
