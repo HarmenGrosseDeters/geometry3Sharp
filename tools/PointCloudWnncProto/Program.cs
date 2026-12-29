@@ -35,6 +35,11 @@ namespace WnncProto
             return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
         }
 
+        static object Finite(double v, int digits = 4)
+        {
+            return double.IsFinite(v) ? (object)Math.Round(v, digits) : null;
+        }
+
         static int RunStep1(string csvPath, string meshDir, string outJson)
         {
             var lines = File.ReadAllLines(csvPath);
@@ -327,10 +332,10 @@ namespace WnncProto
                 rows.Add(new Dictionary<string, object> {
                     ["trap"] = name, ["pts"] = pts.Length, ["path"] = pr.PathUsed, ["legacy_status"] = pr.LegacyNormalsStatus,
                     ["final_status"] = pr.FinalStatus, ["refused_ok"] = ok,
-                    ["pca_med"] = Math.Round(pr.PcaAlignMedian, 4), ["pca_gt05"] = Math.Round(pr.PcaAlignGt05Frac, 4),
-                    ["wnnc_agree"] = Math.Round(pr.WnncAgreeFrac, 4), ["res_rms"] = Math.Round(pr.ResidualRms, 4),
-                    ["res_mean"] = Math.Round(pr.ResidualMean, 4), ["far_area"] = Math.Round(pr.FarAreaFrac, 4),
-                    ["uncov"] = Math.Round(pr.UncoveredFrac, 4), ["total_ms"] = pr.TotalMs
+                    ["pca_med"] = Finite(pr.PcaAlignMedian), ["pca_gt05"] = Finite(pr.PcaAlignGt05Frac),
+                    ["wnnc_agree"] = Finite(pr.WnncAgreeFrac), ["res_rms"] = Finite(pr.ResidualRms),
+                    ["res_mean"] = Finite(pr.ResidualMean), ["far_area"] = Finite(pr.FarAreaFrac),
+                    ["uncov"] = Finite(pr.UncoveredFrac), ["total_ms"] = pr.TotalMs
                 });
                 Console.WriteLine($"TRAP {name,-24}: {(ok ? "REFUSED" : "LEAKED!")} [{pr.PathUsed} / {pr.FinalStatus}] pca={pr.PcaAlignMedian:F3} agree={pr.WnncAgreeFrac:F3} resRms={pr.ResidualRms:F3} resMean={pr.ResidualMean:F3} far={pr.FarAreaFrac:F3} ({pr.TotalMs}ms)");
             }
@@ -389,23 +394,23 @@ namespace WnncProto
                             ["legacy_surf"] = pr.LegacySurfaceStatus, ["final_status"] = pr.FinalStatus,
                             ["bit_identical"] = pr.PathUsed == "legacy-success" ? (object)pr.BitIdenticalToLegacy : null,
                             ["verdict"] = verdict,
-                            ["norm_pass"] = nv.Pass, ["wrong_frac"] = Math.Round(nv.WrongSignFrac, 5),
-                            ["thick_wrong_frac"] = Math.Round(nv.ThickWrongSignFrac, 5),
-                            ["mean_abs_dot"] = Math.Round(nv.MeanAbsDot, 4),
-                            ["p_co"] = Math.Round(pCo, 5), ["ae_pcd"] = Math.Round(aePcd, 5),
-                            ["p05_wall_s"] = Math.Round(nv.P05WallOverSpacing, 3),
-                            ["min_wall_s"] = Math.Round(nv.MinWallOverSpacing, 3),
+                            ["norm_pass"] = nv.Pass, ["wrong_frac"] = Finite(nv.WrongSignFrac, 5),
+                            ["thick_wrong_frac"] = Finite(nv.ThickWrongSignFrac, 5),
+                            ["mean_abs_dot"] = Finite(nv.MeanAbsDot),
+                            ["p_co"] = Finite(pCo, 5), ["ae_pcd"] = Finite(aePcd, 5),
+                            ["p05_wall_s"] = Finite(nv.P05WallOverSpacing, 3),
+                            ["min_wall_s"] = Finite(nv.MinWallOverSpacing, 3),
                             ["surf_pass"] = sv?.Pass ?? false, ["surf_reason"] = sv?.Reason ?? "",
-                            ["vol_rel_err"] = sv != null ? Math.Round(sv.VolRelErr, 5) : 0,
-                            ["p95_out_s"] = sv != null ? Math.Round(sv.P95DistOutToInOverSpacing, 3) : 0,
-                            ["p95_in_s"] = sv != null ? Math.Round(sv.P95DistInToOutOverSpacing, 3) : 0,
+                            ["vol_rel_err"] = sv != null ? Finite(sv.VolRelErr, 5) : 0,
+                            ["p95_out_s"] = sv != null ? Finite(sv.P95DistOutToInOverSpacing, 3) : 0,
+                            ["p95_in_s"] = sv != null ? Finite(sv.P95DistInToOutOverSpacing, 3) : 0,
                             ["crossings"] = sv?.CrossingPairs ?? 0, ["open_edges"] = sv?.OpenEdges ?? 0,
-                            ["pca_med"] = double.IsNaN(pr.PcaAlignMedian) ? (object)null : Math.Round(pr.PcaAlignMedian, 4),
-                            ["wnnc_agree"] = double.IsNaN(pr.WnncAgreeFrac) ? (object)null : Math.Round(pr.WnncAgreeFrac, 4),
-                            ["res_rms"] = double.IsNaN(pr.ResidualRms) ? (object)null : Math.Round(pr.ResidualRms, 4),
-                            ["res_mean"] = double.IsNaN(pr.ResidualMean) ? (object)null : Math.Round(pr.ResidualMean, 4),
-                            ["far_area"] = double.IsNaN(pr.FarAreaFrac) ? (object)null : Math.Round(pr.FarAreaFrac, 4),
-                            ["uncov"] = double.IsNaN(pr.UncoveredFrac) ? (object)null : Math.Round(pr.UncoveredFrac, 4),
+                            ["pca_med"] = Finite(pr.PcaAlignMedian),
+                            ["wnnc_agree"] = Finite(pr.WnncAgreeFrac),
+                            ["res_rms"] = Finite(pr.ResidualRms),
+                            ["res_mean"] = Finite(pr.ResidualMean),
+                            ["far_area"] = Finite(pr.FarAreaFrac),
+                            ["uncov"] = Finite(pr.UncoveredFrac),
                             ["legacy_ms"] = pr.LegacyMs, ["octree_ms"] = pr.OctreeMs, ["wnnc_ms"] = pr.WnncMs,
                             ["surf_ms"] = pr.SurfaceMs, ["total_ms"] = pr.TotalMs
                         };
@@ -426,7 +431,7 @@ namespace WnncProto
             var rows = new List<Dictionary<string, object>>();
             foreach (int n in sizes) {
                 var cloud = Samplers.Sample(rm, n, "even", 0.0, 101);
-                var uniq = ProtoPipeline.UniquePoints(cloud.Points, out _);
+                var uniq = ProtoPipeline.UniquePoints(cloud.Points, out int[] map);
                 var pcn = new PointCloudNormals(cloud.Points) { Orient = false, Parallel = true };
                 pcn.Compute();
                 var sw = Stopwatch.StartNew();
@@ -442,15 +447,15 @@ namespace WnncProto
                 }
                 int wrong = 0;
                 for (int i = 0; i < cloud.TrueNormals.Length; i++) {
-                    if (wnnc.UnitNormals[i].Dot(cloud.TrueNormals[i]) < 0) wrong++;
+                    if (wnnc.UnitNormals[map[i]].Dot(cloud.TrueNormals[i]) < 0) wrong++;
                 }
                 var row = new Dictionary<string, object> {
-                    ["id"] = id, ["n"] = uniq.Length, ["octree_ms"] = wnnc.OctreeMs,
+                    ["id"] = id, ["raw_n"] = cloud.Points.Length, ["n"] = uniq.Length, ["octree_ms"] = wnnc.OctreeMs,
                     ["wnnc_ms"] = wnnc.SolveMs, ["orient_total_ms"] = orientTotal,
                     ["surf_ms"] = surfMs, ["status"] = status,
-                    ["wrong_frac"] = Math.Round((double)wrong / cloud.TrueNormals.Length, 5),
-                    ["wnnc_agree"] = Math.Round(wnnc.WnncAgreeFrac, 4),
-                    ["res_rms"] = Math.Round(wnnc.ResidualRms, 4)
+                    ["wrong_frac"] = Finite((double)wrong / cloud.TrueNormals.Length, 5),
+                    ["wnnc_agree"] = Finite(wnnc.WnncAgreeFrac),
+                    ["res_rms"] = Finite(wnnc.ResidualRms)
                 };
                 rows.Add(row);
                 Console.WriteLine($"BENCH {id} N={uniq.Length,6}: octree={wnnc.OctreeMs}ms wnnc={wnnc.SolveMs}ms orient_total={orientTotal}ms surf={surfMs}ms wrong={(double)wrong / cloud.TrueNormals.Length:P2} status={status}");
