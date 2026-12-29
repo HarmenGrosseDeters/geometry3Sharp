@@ -145,8 +145,30 @@ namespace g3
                 }
             }
 
-            // [TODO] if we have constraints, we should apply them here, for same reason as bdry above...
+            // the same for constraints: the error has to be that of the point CollapseEdge() will use, else an edge that would pull a crease to a fixed vertex
+            // inside a flat face counts as free
+            IProjectionTarget onto = null;
+            if (constraints != null && CostConstrainedPoint) {
+                VertexConstraint ca = constraints.GetVertexConstraint(ea), cb = constraints.GetVertexConstraint(eb);
+                if (ca.Fixed != cb.Fixed)
+                    return mesh.GetVertex(ca.Fixed ? ea : eb);
+                if (ca.Fixed == false && ca.Target != cb.Target && (ca.Target == null || cb.Target == null))
+                    return mesh.GetVertex(ca.Target != null ? ea : eb);
+                if (ca.Fixed == false)
+                    onto = ca.Target;       // (both on one target: the collapse puts the best point onto it)
+            }
+            Vector3d best = free_optimum(ref q, ea, eb);
+            if (onto == null)
+                return best;
+            lock (constraints)          // (the first queue is filled in parallel, and a target may keep a state)
+                return onto.Project(best, eb);
+        }
 
+        /// <summary> (tests) false: edges with a constrained end are ranked by the point they would have without it, the old rule </summary>
+        internal bool CostConstrainedPoint = true;
+
+        Vector3d free_optimum(ref QuadricError q, int ea, int eb)
+        {
 			if (MinimizeQuadricPositionError == false) {
 				return project(mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5);
 			} else {
