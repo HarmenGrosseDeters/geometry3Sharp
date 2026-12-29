@@ -589,6 +589,7 @@ namespace gs
             var wallOf = new Dictionary<DMesh3, int[]>();
             foreach (Shell s in filled) {
                 DMesh3 wall = cancelF() ? null : closed_outward(reading, s.Triangles, cancelF, ofAWall, keep);
+                MeshRobustRepair.Trace.Add("wall " + s.Triangles.Length + (wall == null ? " cannot be closed" : " " + wall.TriangleCount));
                 if (wall == null)
                     continue;
                 walls.Add(wall);
@@ -607,6 +608,7 @@ namespace gs
             int tries = MaxTries;
             Func<List<DMesh3>, Func<List<DMesh3>, DMesh3>, bool> take = (group, with) => {
                 DMesh3 next = group.Count > 0 && tries-- > 0 ? with(group) : null;
+                MeshRobustRepair.Trace.Add("try " + group.Count + (group.Count == 1 ? " (" + group[0].TriangleCount + ")" : "") + (next == null ? " no" : keeps(next, insides, group) ? " yes" : " loses a body"));
                 if (next == null || keeps(next, insides, group) == false)
                     return false;
                 all = next;
@@ -1049,6 +1051,7 @@ namespace gs
             // (contentsToo false: does the wall by itself fit?)
             Shell[] kept = contentsToo ? shells : new Shell[0];
             List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall, keep), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall, keep);
+            MeshRobustRepair.Trace.Add("back: removed " + (result.TriangleCount - outer.TriangleCount) + " bodies " + (bodies == null ? -1 : bodies.Count) + " hollows " + (hollows == null ? -1 : hollows.Count));
             if (bodies == null || hollows == null)
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
@@ -1061,6 +1064,7 @@ namespace gs
                 MeshEditor.AppendKeepingNormals(outer, hollow);
             }
             var whole = new DMesh3(outer, true);
+            MeshRobustRepair.Trace.Add("clean? " + MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections));
             return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
         }
 

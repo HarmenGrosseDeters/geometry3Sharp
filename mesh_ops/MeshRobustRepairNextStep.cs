@@ -13,6 +13,8 @@ namespace gs
         /// </summary>
         public string NextStep { get; private set; } = "";
         /// <summary> NextStep: the wrap of the file as given goes around what a repair cannot close: wide openings, open sheets, parts that do not join exactly </summary>
+        /// <summary> (run branch) what the step for hollow spaces did </summary>
+        public static readonly List<string> Trace = new List<string>();
         public const string NextStepWrapInput = "the file has wide openings, open sheets or parts that do not join exactly, which a repair cannot close or keep reliably. Next step: MeshRobustRepair.WrapInput = InputWraps.SurfaceFilesAndFailures gives an outer shape "
             + "that follows the file in place of the repair: a solid around its surfaces, with thin walls where the file is open. It closes narrow gaps (up to about 0.7 % of the diagonal) and can fill rooms with small doors";
 

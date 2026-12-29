@@ -264,13 +264,14 @@ static class Program
                 DMesh3 m = new DSubmesh3(mesh, near[0].p).SubMesh;
                 return $"{m.TriangleCount}, {Math.Sign(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), v => m.GetVertex(v) - near[0].box.Center).x)}, {FmtDouble((near[0].box.Center - small[0].center).Length / small[0].size)}";
             }
-            foreach ((string name, bool hollows, bool cleanup, bool seams) in new[] { ("plain", false, false, true), ("cleanup", false, true, true), ("hollows", true, false, true), ("both", true, true, true), ("cleanup_no_seams", false, true, false) }) {
-                var one = new MeshAutoRepair(new DMesh3(file)) { KeepHollowSpaces = hollows, PostRepairCleanup = cleanup, CutOrientationSeams = seams, CheckSelfIntersections = false };
-                one.Apply();
-                var robust = new MeshRobustRepair(new DMesh3(file)) { ConfigureRepair = r => { r.KeepHollowSpaces = hollows; r.PostRepairCleanup = cleanup; r.CutOrientationSeams = seams; } };
-                bool ok = robust.Apply();
-                options.Add($"[\"{name}\", {direction(one.Mesh)}, {(ok ? 1 : 0)}, {direction(robust.Mesh)}, {robust.HollowSpacesFilled}, {(robust.HollowSpacesPutBack ? 1 : 0)}]");
-            }
+            MeshRobustRepair.Trace.Clear();
+            var robust = new MeshRobustRepair(new DMesh3(file));
+            bool ok = robust.Apply();
+            options.Add($"[\"robust\", {(ok ? 1 : 0)}, {direction(robust.Mesh)}, {robust.HollowSpacesFilled}, {(robust.HollowSpacesPutBack ? 1 : 0)}]");
+            options.AddRange(MeshRobustRepair.Trace.Take(80).Select(x => JsonStr(x)));
+            DMesh3 tiny = new DSubmesh3(file, PartsByPosition(file).OrderBy(p => (BoundsOf(file, p.ToArray()).Center - small[0].center).Length).First()).SubMesh;
+            new MergeCoincidentEdges(tiny).Apply();
+            options.Add($"[\"tiny\", {tiny.TriangleCount}, {JsonStr(MeshRobustRepair.NotCleanReason(tiny))}, {FmtDouble(tiny.EdgeIndices().Min(e => tiny.GetEdgePoint(e, 0).Distance(tiny.GetEdgePoint(e, 1))) / small[0].size)}, {FmtDouble(tiny.TriangleIndices().Min(t => tiny.GetTriArea(t)) / (small[0].size * small[0].size))}]");
         }
         Console.WriteLine(JsonObj(new (string, string)[] {
             ("sh_options", "[" + string.Join(", ", options) + "]"),
