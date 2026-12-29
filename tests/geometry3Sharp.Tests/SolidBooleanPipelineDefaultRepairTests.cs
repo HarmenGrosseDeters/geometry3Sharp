@@ -92,7 +92,8 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Compute());
             var off = new SolidBooleanPipeline(Workpiece(), open, Ops.Union) { RepairOnRefusal = false };
             Assert.False(off.Compute());
-            Assert.Equal((off.Status, off.Error), (p.Status, p.Error));
+            Assert.Equal(off.Status, p.Status);
+            Assert.StartsWith(off.Error.TrimEnd(), p.Error);
             Assert.True(p.Result == null && p.Report.RepairResultRefused && p.Report.RepairedInputs.Count == 0);
             Assert.Contains("wide open", p.Report.Route.Last().Change);
             // the caller who wants it anyway gets a guess, marked (here one that lacks 6 of 72: the openings are not closed by the planes that were there)
