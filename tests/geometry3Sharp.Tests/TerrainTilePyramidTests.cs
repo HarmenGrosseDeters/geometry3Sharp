@@ -864,13 +864,13 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Compute());
             Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
 
-            // Invalid CellSize / origin
+            // Invalid CellSize / origin (mutated via field / initializer to bypass HeightGrid constructor check)
             foreach (double badCell in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity }) {
-                p.Grid = new HeightGrid(new double[25], 5, 5, 0, 0, badCell);
+                p.Grid = new HeightGrid { Z = new double[25], NX = 5, NY = 5, CellSize = badCell };
                 Assert.False(p.Compute());
                 Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
             }
-            p.Grid = new HeightGrid(new double[25], 5, 5, double.NaN, 0, 1.0);
+            p.Grid = new HeightGrid { Z = new double[25], NX = 5, NY = 5, X0 = double.NaN, Y0 = 0, CellSize = 1.0 };
             Assert.False(p.Compute());
             Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
 
