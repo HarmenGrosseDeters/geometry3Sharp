@@ -251,16 +251,28 @@ namespace g3
                         bool nearMeet = false;
                         Vector2d nearEnd = default(Vector2d);
                         if (kind == 0 && grid == null && b.EndWithinTolerance(s1, s2, out nearEnd)) { kind = 2; nearMeet = true; }
-                        var apex = nearMeet ? new Vector2d(ExactPoint3.ScaleB(nearEnd.x - s1.AX, -ex), ExactPoint3.ScaleB(nearEnd.y - s1.AY, -ex))
-                            : new Vector2d(t1 * d1x, t1 * d1y);
+                        Vector2d apex;
+                        if (nearMeet) {
+                            apex = new Vector2d(ExactPoint3.ScaleB(nearEnd.x - s1.AX, -ex), ExactPoint3.ScaleB(nearEnd.y - s1.AY, -ex));
+                        } else if (kind == 1) {
+                            // exact shared endpoint: matters where two segments both end at the shared vertex at ~1e-9..1e-12 rad with nearby vertices (avoids t1 * d1 rounding off the vertex)
+                            var s1a = new Vector2d(s1.AX, s1.AY);
+                            var s1b = new Vector2d(s1.BX, s1.BY);
+                            var s2a = new Vector2d(s2.AX, s2.AY);
+                            var s2b = new Vector2d(s2.BX, s2.BY);
+                            var sharedEnd = (s1a == s2a || s1a == s2b) ? s1a : s1b;
+                            apex = new Vector2d(ExactPoint3.ScaleB(sharedEnd.x - s1.AX, -ex), ExactPoint3.ScaleB(sharedEnd.y - s1.AY, -ex));
+                        } else {
+                            apex = new Vector2d(t1 * d1x, t1 * d1y);
+                        }
                         if (kind > 0) {
                             pair.Meets = true; pair.Kind = kind; pair.Scale = ex;
                             pair.From = new Vector2d(s1.AX, s1.AY); pair.Apex = apex;
                         }
                         // for SpansSmallAngle: the apex is on both segments, an input angle, not two lines that would meet far away
-                        // (slightly stricter than the oracle's exact test, so that rounding never exempts what it would not); or the
-                        // chains meet at an end within the tolerance
-                        if (nearMeet || !(t1 < 1e-12 && t1 != 0 || t1 > 1 || t2 < 1e-12 && t2 != 0 || t2 > 1 || t1 < 0 || t2 < 0)) {
+                        // (slightly stricter than the oracle's exact test, so that rounding never exempts what it would not); or exact
+                        // shared endpoint (kind == 1); or the chains meet at an end within the tolerance
+                        if (nearMeet || kind == 1 || !(t1 < 1e-12 && t1 != 0 || t1 > 1 || t2 < 1e-12 && t2 != 0 || t2 > 1 || t1 < 0 || t2 < 0)) {
                             pair.Small = true; pair.Scale = ex;
                             pair.From = new Vector2d(s1.AX, s1.AY); pair.Apex = apex;
                         }

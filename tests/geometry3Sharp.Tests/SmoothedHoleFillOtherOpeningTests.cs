@@ -143,7 +143,7 @@ namespace geometry3Sharp.Tests
             f.ConstrainToHoleInterior = way == "inside";
             int calls = 0;
             f.ConfigureRemesherF = (r, first) => {
-                if (first == firstRemesh) { r.SetExternalConstraints(new MeshConstraints()); calls++; }
+                if (first == firstRemesh) { r.SetExternalConstraints(new MeshConstraints()); r.KeepOpenBorders = false; calls++; }
             };
             bool ok = f.Apply();
             Assert.True(calls > 0);
@@ -209,6 +209,7 @@ namespace geometry3Sharp.Tests
             bool active = true;
             f.ConfigureRemesherF = (r, first) => {
                 if (active == false || first != firstRemesh) return;
+                r.KeepOpenBorders = false;      // (else the rim stays although nothing holds it)
                 var region = ((RegionRemesher)r).Region;
                 if (change != "wider")
                     r.EnableFlips = r.EnableSplits = r.EnableCollapses = false;

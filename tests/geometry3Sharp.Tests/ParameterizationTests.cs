@@ -726,6 +726,108 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ParameterizationStatus.InvalidTopology, new TutteEmbedding(FlatAnnulus()).Compute().Status);
         }
 
+        // a long closed tube, open at one end: the embedding shrinks ring by ring below what doubles resolve
+        static DMesh3 LongTube(int rings, int sides)
+        {
+            var m = new DMesh3();
+            for (int k = 0; k < rings; ++k)
+                for (int j = 0; j < sides; ++j) {
+                    double a = 2 * Math.PI * j / sides;
+                    m.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), k * 0.5));
+                }
+            int apex = m.AppendVertex(new Vector3d(0, 0, rings * 0.5));
+            for (int k = 0; k + 1 < rings; ++k)
+                for (int j = 0; j < sides; ++j) {
+                    int a = k * sides + j, b = k * sides + (j + 1) % sides;
+                    m.AppendTriangle(a, b, b + sides);
+                    m.AppendTriangle(a, b + sides, a + sides);
+                }
+            for (int j = 0; j < sides; ++j)
+                m.AppendTriangle((rings - 1) * sides + j, (rings - 1) * sides + (j + 1) % sides, apex);
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Tutte_RoundedMap_IsUntangled_AndSlimStartsFromIt(string name)
+        {
+            // 1798 triangles of the plain Tutte map are flipped: they shrink to the spacing of doubles (#4534)
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 tube = Invariance.Transformed(LongTube(300, 8), sim);
+            var tutte = new TutteEmbedding(tube);
+            var r = tutte.Compute();
+            Assert.True(r.Succeeded, r.Error);
+            AssertNoFlips(tube, r);
+            Assert.Equal(0, r.Distortion.DegenerateUVTriangles);
+            var again = tutte.Compute();
+            Assert.True(again.Succeeded, again.Error);
+            foreach (int v in tube.VertexIndices()) Assert.Equal(r.UV[v], again.UV[v]);
+            if (sim.IsExact) {
+                var original = new TutteEmbedding(LongTube(300, 8)).Compute();
+                foreach (int v in tube.VertexIndices()) Assert.Equal(sim.Scale * original.UV[v], r.UV[v]);
+            }
+            var slim = new SLIMParameterization(tube) { StartMap = SLIMParameterization.StartMaps.Tutte, MaxIterations = 20 }.Compute();
+            Assert.True(slim.Succeeded, slim.Error);
+            AssertNoFlips(tube, slim);
+        }
+
+        [Fact]
+        public void Tutte_RoundedMapThatCannotBeUntangled_SaysSo_SlimDoesNotBlameTheCaller()
+        {
+            DMesh3 tube = LongTube(2000, 3);
+            var r = new TutteEmbedding(tube).Compute();
+            Assert.Equal(ParameterizationStatus.FlippedTriangles, r.Status);
+            Assert.True(r.Distortion.FlippedTriangles + r.Distortion.DegenerateUVTriangles > 0);
+            Assert.NotNull(r.UV);
+            // no InitialUV was given, so the start map is not an invalid constraint of the caller
+            var slim = new SLIMParameterization(tube) { StartMap = SLIMParameterization.StartMaps.Tutte }.Compute();
+            Assert.Equal(ParameterizationStatus.SolverFailed, slim.Status);
+        }
+
+        [Theory]
+        [InlineData(1)] [InlineData(2)] [InlineData(3)]
+        public void Slim_ProxyThatDoesNotFactorize_IsDamped(int seed)
+        {
+            // the weights of very uneven triangles round the proxy matrix indefinite (#4534)
+            DMesh3 tube = LongTube(40, 8);
+            var random = new Random(seed);
+            foreach (int v in tube.VertexIndices().ToArray()) {
+                Vector3d p = tube.GetVertex(v);
+                double z = p.z + 0.15 * (2 * random.NextDouble() - 1);
+                double a = Math.Atan2(p.y, p.x) + 0.235 * (2 * random.NextDouble() - 1);
+                double radius = 1 + 0.3 * (random.NextDouble() - 0.5);
+                tube.SetVertex(v, (v < 320) ? new Vector3d(radius * Math.Cos(a), radius * Math.Sin(a), z) : new Vector3d(p.x, p.y, z));
+            }
+            var r = new SLIMParameterization(tube) { MaxIterations = 20 }.Compute();
+            Assert.True(r.Succeeded, r.Error);
+            AssertNoFlips(tube, r);
+            Assert.True(r.Energy < 100, "energy " + r.Energy);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void StronglyDistortedMap_IsMarked_AtEveryScale(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            // a tube 150 long and 1 in radius flattened onto a disc: flip-free, far from the surface's shape
+            DMesh3 tube = Invariance.Transformed(LongTube(300, 8), sim), cap = Invariance.Transformed(Hemisphere(0.8), sim);
+            foreach (bool toArea in new[] { true, false }) {
+                var bad = new TutteEmbedding(tube) { ScaleToSurfaceArea = toArea }.Compute();
+                Assert.True(bad.Succeeded, bad.Error);
+                Assert.True(bad.StronglyDistorted);
+                Assert.Contains("strongly distorted", bad.Warning);
+                Assert.Null(bad.Error);
+                var good = new TutteEmbedding(cap) { ScaleToSurfaceArea = toArea }.Compute();
+                Assert.True(good.Succeeded, good.Error);
+                Assert.False(good.StronglyDistorted);
+                Assert.Null(good.Warning);
+            }
+            // a map that failed is not marked: its status says more
+            var failed = new TutteEmbedding(Invariance.Transformed(LongTube(2000, 3), sim)).Compute();
+            Assert.False(failed.Succeeded);
+            Assert.False(failed.StronglyDistorted);
+        }
+
         // Guide claim: geodesics-and-uv#parameterisation
         [Fact]
         public void SLIM_Hemisphere_FlipFree_LowEnergy()

@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
             AssertSame(def, Pass(input, eps, false, 0.05 * diag));
             Assert.Equal("1D3355FCFD57C06E", Digest(def));
             var one = new DMesh3(input);
-            new Reducer(one) { MaxDeviation = eps }.FastCollapsePass(0.05 * diag, 5);
+            new Reducer(one) { MaxDeviation = eps, MaxDeviationTwoSided = false }.FastCollapsePass(0.05 * diag, 5);
             Assert.Equal("FFD7DC95EE512CB6", Digest(one));
         }
 

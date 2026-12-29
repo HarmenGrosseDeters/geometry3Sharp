@@ -14,12 +14,41 @@ namespace g3
         /// </summary>
         public virtual void DoReduce()
         {
+            NonFiniteVertices = 0;
+            CheckStatus = ReducerCheckStatus.NotChecked;
+            CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            count_non_finite();
+            if (check_applies())
+                reduce_and_check();
+            else
+                reduce_once(true);
+        }
+
+        /// <summary>
+        /// Output: the number of vertices with a coordinate that is NaN or infinite, as the last ReduceTo... or FastCollapsePass
+        /// found them before it started. The reduction goes on around them; above 0 the mesh is not usable as it is.
+        /// </summary>
+        public int NonFiniteVertices;
+
+        void count_non_finite()
+        {
+            int n = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if (mesh.GetVertex(vid).IsFinite == false)
+                    n++;
+            }
+            NonFiniteVertices = n;
+        }
+
+        // one reduction, as DoReduce before the check; report: the stages go to Progress
+        void reduce_once(bool report)
+        {
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             StageProgressReporter prevProgress = activeProgress;
-            activeProgress = prevProgress ?? CreateProgressReporter();
+            activeProgress = report ? prevProgress ?? CreateProgressReporter() : null;
             try {
             begin_pass();
             start_collapse_log();
@@ -229,8 +258,13 @@ namespace g3
         /// </summary>
         public virtual void FastCollapsePass(double fMinEdgeLength, int nRounds = 1, bool MeshIsClosedHint = false)
         {
+            NonFiniteVertices = 0;
+            // (this pass is not checked: nothing of an earlier reduction is left standing)
+            CheckStatus = ReducerCheckStatus.NotChecked;
+            CrossingPairsLeft = 0;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            count_non_finite();
 
             ensure_vertex_pairs();
             StageProgressReporter prevProgress = activeProgress;
@@ -355,6 +389,14 @@ namespace g3
             deviationTarget = new DMeshAABBTree3(new DMesh3(reference), true);
             deviationBounds = new TriangleDeviationBounds(deviationTarget.Mesh) { PatchBound = DeviationPatchBound, PatchTouchingEdges = DeviationPatchBound, PatchMinTargetSize = DeviationPatchBound ? 1 : 0 };
             reverseCoverage = null;     // (the reverse direction refers to the mesh at its start: MaxDeviationTwoSided then refuses)
+        }
+
+        // as before the first reduction with MaxDeviation on a mesh without a reference of its own (the check's repeat)
+        void drop_deviation_reference()
+        {
+            deviationTarget = null;
+            deviationBounds = null;
+            reverseCoverage = null;
         }
 
         /// <summary> (internal) has a MaxDeviation reference been set (SetDeviationReference)? </summary>

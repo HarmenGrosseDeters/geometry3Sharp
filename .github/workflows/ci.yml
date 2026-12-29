@@ -369,6 +369,27 @@ jobs:
           dotnet run --project tests/GodotPackageSmokeTest -c Release
           -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
           -- artifacts/geometry3Sharp.Godot.1.0.0-ci.${{ github.run_number }}.nupkg
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-results
+          path: |
+            artifacts/
+            test-results/
+
+  # The steps that need no pack: the fuzz harness tests, the CI script tests and the print preparation demo (owner 2026-12-28, merge builds of
+  # 20 minutes: `linux-packages` took 28 min in the first merge build with them and was its longest job). A failure fails the status `full-ci`
+  # (full-ci-status needs it) and, on master, tools/master_batch.py (NEWER) counts it.
+  linux-harnesses:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Test the reader fuzz harness (without a fuzz campaign)
         if: (github.event_name != 'pull_request' || needs.scope.outputs.reader_fuzz == 'true')
         run: |
@@ -394,6 +415,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_dispatch_guard.py' -v
           python3 -m unittest discover -s tools -p 'test_net48_split.py' -v
           python3 -m unittest discover -s tools -p 'test_linux_split.py' -v
+          python3 -m unittest discover -s tools -p 'test_time_rule_rerun.py' -v
           python3 tools/check_docs.py
       # the print preparation demo with its tests (demos/PrintPrep, owner 2026-12-21): always built (an API change that breaks it shows)
       - name: Build the print preparation demo (demos/PrintPrep)
@@ -405,13 +427,6 @@ jobs:
         run: |
           python3 -m unittest discover -s demos/PrintPrep/tools -p 'test_*.py' -v
           dotnet test demos/PrintPrep/tests/PrintPrep.Tests -c Release --no-build
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: linux-results
-          path: |
-            artifacts/
-            test-results/
 
   # The benchmark, predicate-compiler, error-bound-audit, 2D-mesher-gate and benchmark-analysis steps (about 6 min) were steps of leg b of the job
   # `linux` since 2026-12-07; a job of their own runs them in parallel with the test legs, so the legs are only tests (owner 2026-12-14, the
@@ -581,17 +596,35 @@ jobs:
         if: steps.flagged.outputs.run == 'true'
         with:
           dotnet-version: 10.0.x
-      # (a failure here does not end the job: a test without a passed result alone stays judged on its full-run time, and the report lists it)
-      - name: Run them alone (one test class at a time)
+      # what the last master run could not fit into its time (tools/time_rule_rerun.py); without it, the longest tests go first
+      - name: What the last run left
+        if: steps.flagged.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=time-rule-pending&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "master")][0].archive_download_url // empty')
+          if [ -n "$url" ]; then gh api "$url" > pending.zip; unzip -o pending.zip -d last; fi
+      # (no chunk starts after 38 minutes and the one running at 43 is killed, so the step ends by itself; a test not started yet
+      # is not judged in this run and goes first in the next one)
+      - name: Run them alone (one test class at a time, as many as fit)
         if: steps.flagged.outputs.run == 'true'
         continue-on-error: true
         timeout-minutes: 45
-        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "Category!=Nightly&($(cat flagged.txt))" --logger "trx;LogFileName=flagged.trx" --results-directory flagged-results -- xUnit.ParallelizeTestCollections=false
+        run: >
+          python3 tools/time_rule_rerun.py full/*.trx --isolated alone/test-results/alone.trx --pending last/pending.txt
+          --pending-out pending.txt --not-judged-out not-judged.txt --results flagged-results --budget-seconds 2280 --stop-seconds 2580
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.flagged.outputs.run == 'true'
+        with:
+          name: time-rule-pending
+          path: pending.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always() && steps.flagged.outputs.run == 'true'
         with:
           name: flagged-alone-results
-          path: flagged-results/flagged.trx
+          path: flagged-results/
           if-no-files-found: ignore
       - name: Judge
         run: |
@@ -607,8 +640,9 @@ jobs:
           iso=(); slow=()
           if [ -f alone/test-results/alone.trx ]; then iso=(alone/test-results/alone.trx)
           else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): its tests are run alone in this job instead; one without a passed result stays on its full-run time."; fi
-          if [ -f flagged-results/flagged.trx ]; then iso+=(flagged-results/flagged.trx); fi
-          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}"); fi
+          if ls flagged-results/*.trx > /dev/null 2>&1; then iso+=(flagged-results/*.trx); fi
+          # (not-judged.txt is missing when the re-run step failed: every test is judged)
+          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}" --not-judged not-judged.txt); fi
           if [ -f alone/slow-tests.txt ]; then slow=(--slow-list alone/slow-tests.txt)
           else note "slow-tests.txt is missing: the Slow tags are not known, untagged tests of 5 s or more are reported without them."; fi
           base=()
@@ -869,7 +903,7 @@ jobs:
   # run is the gate: a dispatch has no base, so it cannot run new-tests-on-base or the determinism comparison, and must not turn a red
   # status of the PR green). A leg skipped by design is fine, a failed one gives `failure`.
   full-ci-status:
-    needs: [scope, linux, linux-packages, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]
+    needs: [scope, linux, linux-packages, linux-harnesses, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]
     # (!cancelled(): a run that a newer one cancelled posts nothing; the newer one posts for its head)
     if: ${{ !cancelled() && needs.scope.result == 'success' && ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) || (github.event_name == 'workflow_dispatch' && !inputs.batch)) }}
     runs-on: ubuntu-latest
@@ -887,6 +921,7 @@ jobs:
       LINUX: ${{ needs.linux.result }}
       LINUX_TOOLS: ${{ needs.linux-tools.result }}
       LINUX_PACKAGES: ${{ needs.linux-packages.result }}
+      LINUX_HARNESSES: ${{ needs.linux-harnesses.result }}
       NETSTANDARD: ${{ needs.netstandard.result }}
       WINDOWS_NET10: ${{ needs.windows-net10.result }}
       ISOLATED: ${{ needs.isolated.result }}
@@ -910,11 +945,11 @@ jobs:
           fi
           if [ "$FULL" != true ]; then
             state=pending; desc="label full-ci not set (a push removes it): the full matrix has not run on this head"
-          elif [ "$LINUX" = success ] && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM" && ok "$LINUX_TOOLS" && ok "$LINUX_PACKAGES"; then
+          elif [ "$LINUX" = success ] && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM" && ok "$LINUX_TOOLS" && ok "$LINUX_PACKAGES" && ok "$LINUX_HARNESSES"; then
             state=success; desc="full matrix passed on this head"
             [ "$EVENT" = workflow_dispatch ] && desc="manual full run passed on this head (no PR: new-tests-on-base and determinism not run)"
           else
-            state=failure; desc="linux $LINUX, linux-packages $LINUX_PACKAGES, linux-tools $LINUX_TOOLS, netstandard $NETSTANDARD, windows-net10 $WINDOWS_NET10, new-tests $NEW_TESTS (bugfix $BUGFIX), isolated $ISOLATED, time-rule $TIME_RULE, determinism $DETERMINISM"
+            state=failure; desc="linux $LINUX, linux-packages $LINUX_PACKAGES, linux-harnesses $LINUX_HARNESSES, linux-tools $LINUX_TOOLS, netstandard $NETSTANDARD, windows-net10 $WINDOWS_NET10, new-tests $NEW_TESTS (bugfix $BUGFIX), isolated $ISOLATED, time-rule $TIME_RULE, determinism $DETERMINISM"
             desc="${desc:0:140}"
           fi
           echo "full-ci: $state ($desc)"

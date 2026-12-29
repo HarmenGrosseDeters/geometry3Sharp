@@ -999,5 +999,55 @@ namespace g3
                 }
             }
         }
+
+        /// <summary>
+        /// Updates leaf boxes in place from <paramref name="newBoxes"/> (indexed by the original box indices) and
+        /// refits every internal node box bottom-up while keeping the tree topology intact. Safe for both serial
+        /// and parallel-built trees; empty boxes (+inf..-inf) stay empty and are skipped by overlap tests.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal void Refit(List<AxisAlignedBox3d> newBoxes)
+        {
+            int n = order.Length;
+            for (int i = 0; i < n; ++i)
+                put(leafBox, i, newBoxes[order[i]]);
+            if (nodeCount > 0)
+                refit_node(0);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void refit_node(int node)
+        {
+            int left = nodeLeft[node];
+            int o = 6 * node;
+            if (left < 0) {
+                double x0 = double.PositiveInfinity, y0 = double.PositiveInfinity, z0 = double.PositiveInfinity;
+                double x1 = double.NegativeInfinity, y1 = double.NegativeInfinity, z1 = double.NegativeInfinity;
+                for (int i = nodeStart[node], e = nodeStart[node] + nodeSize[node]; i < e; ++i) {
+                    int lo = 6 * i;
+                    double lx0 = leafBox[lo], ly0 = leafBox[lo + 1], lz0 = leafBox[lo + 2];
+                    double lx1 = leafBox[lo + 3], ly1 = leafBox[lo + 4], lz1 = leafBox[lo + 5];
+                    if (lx0 < x0) x0 = lx0; if (ly0 < y0) y0 = ly0; if (lz0 < z0) z0 = lz0;
+                    if (lx1 > x1) x1 = lx1; if (ly1 > y1) y1 = ly1; if (lz1 > z1) z1 = lz1;
+                }
+                nodeBox[o] = x0; nodeBox[o + 1] = y0; nodeBox[o + 2] = z0;
+                nodeBox[o + 3] = x1; nodeBox[o + 4] = y1; nodeBox[o + 5] = z1;
+                return;
+            }
+            int right = nodeRight[node];
+            refit_node(left);
+            refit_node(right);
+            int l = 6 * left, r = 6 * right;
+            double ax0 = nodeBox[l], ay0 = nodeBox[l + 1], az0 = nodeBox[l + 2];
+            double ax1 = nodeBox[l + 3], ay1 = nodeBox[l + 4], az1 = nodeBox[l + 5];
+            double bx0 = nodeBox[r], by0 = nodeBox[r + 1], bz0 = nodeBox[r + 2];
+            double bx1 = nodeBox[r + 3], by1 = nodeBox[r + 4], bz1 = nodeBox[r + 5];
+            nodeBox[o] = ax0 < bx0 ? ax0 : bx0;
+            nodeBox[o + 1] = ay0 < by0 ? ay0 : by0;
+            nodeBox[o + 2] = az0 < bz0 ? az0 : bz0;
+            nodeBox[o + 3] = ax1 > bx1 ? ax1 : bx1;
+            nodeBox[o + 4] = ay1 > by1 ? ay1 : by1;
+            nodeBox[o + 5] = az1 > bz1 ? az1 : bz1;
+        }
     }
 }

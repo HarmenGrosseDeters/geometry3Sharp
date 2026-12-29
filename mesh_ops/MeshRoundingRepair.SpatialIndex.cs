@@ -47,8 +47,11 @@ namespace g3
             foreach (AxisAlignedBox3d bx in boxes)
                 all.Contain(bx);
             double areaSize = all.DiagonalLength;
-            if (boxes.Count == 0 || double.IsNaN(size) || !(areaSize <= FarApart * size))
+            bool withinFarApart = boxes.Count > 0 && !double.IsNaN(size) && areaSize <= FarApart * size;
+            if (!withinFarApart)
                 areaSize = size;
+            degenerateUsesAllBox = DegenerateAreaDiagonal <= 0 && withinFarApart;
+            degenerateAreaSize = areaSize;
             for (int c = 0; c < boxes.Count; ++c) {
                 AxisAlignedBox3d bounds = boxes[c];
                 double diag = size;
