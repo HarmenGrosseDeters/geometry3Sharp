@@ -258,5 +258,61 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(allocated < 3L * n, $"expected < {3L * n:N0} bytes allocated for in-place SortByKey on n={n:N0}, got {allocated:N0}");
         }
+
+        [Fact]
+        public void SortByKey_InPlace_BucketAboveMaxBucketScratch_SortsEqualKeyItems()
+        {
+            const int n = 1_100_000;
+            var keys0 = new long[n];
+            var items0 = new int[n];
+            for (int i = 0; i < n; ++i) {
+                keys0[i] = ((long)(i % 7) << 32) | (long)(i % 3);
+                items0[i] = i / 3;
+            }
+            keys0[n - 1] = (long)int.MaxValue << 32;
+            var expected = keys0.Select((k, idx) => (k, it: items0[idx], idx)).OrderBy(p => p.k).ThenBy(p => p.idx).ToArray();
+            var k = (long[])keys0.Clone();
+            var it = (int[])items0.Clone();
+            WithBlocks(1, 8192, () => ExactMeshEdgeGroups.SortByKey(k, it));
+            Assert.Equal(expected.Select(p => p.k).ToArray(), k);
+            Assert.Equal(expected.Select(p => p.it).ToArray(), it);
+        }
+
+        [Fact]
+        public void SortByKey_InPlace_TailWritesToFirstGapBeforeSecondGap()
+        {
+            const int n = 6420;
+            var r = new Random(3);
+            var keys0 = new long[n];
+            var items0 = new int[n];
+            for (int i = 0; i < n; ++i) {
+                keys0[i] = r.Next(100) < 97 ? (5L << 32) : ((long)r.Next(1000) << 32);
+                items0[i] = i / 3;
+            }
+            var expected = keys0.Select((k, idx) => (k, it: items0[idx], idx)).OrderBy(p => p.k).ThenBy(p => p.idx).ToArray();
+            var k = (long[])keys0.Clone();
+            var it = (int[])items0.Clone();
+            WithBlocks(1, 1000, () => ExactMeshEdgeGroups.SortByKey(k, it));
+            Assert.Equal(expected.Select(p => p.k).ToArray(), k);
+            Assert.Equal(expected.Select(p => p.it).ToArray(), it);
+        }
+
+        [Fact]
+        public void SortByKey_InPlace_IsNonDecreasingDetectsDropAtBlockBorder()
+        {
+            const int n = 8000;
+            var keys0 = new long[n];
+            var items0 = new int[n];
+            for (int i = 0; i < n; ++i) {
+                keys0[i] = (long)(i % 50) << 32;
+                items0[i] = i < 4000 ? i + 4000 : i - 4000;
+            }
+            var expected = keys0.Select((k, idx) => (k, it: items0[idx], idx)).OrderBy(p => p.k).ThenBy(p => p.idx).ToArray();
+            var k = (long[])keys0.Clone();
+            var it = (int[])items0.Clone();
+            WithBlocks(1, 1000, () => ExactMeshEdgeGroups.SortByKey(k, it));
+            Assert.Equal(expected.Select(p => p.k).ToArray(), k);
+            Assert.Equal(expected.Select(p => p.it).ToArray(), it);
+        }
     }
 }
