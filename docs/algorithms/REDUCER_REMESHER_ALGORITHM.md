@@ -73,7 +73,7 @@ scale all errors by one power of two, so that float priorities keep their resolu
 sort, then insert
 ```
 
-The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). It is used only if it lies at most half as far from the midpoint as the farthest neighbour of the two ends (`OptimalPointReach`); otherwise, or if there is no minimum, the best of the two ends and the midpoint is taken. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
+The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). It is used only if it lies no farther from the midpoint than the farthest neighbour of the two ends, or than the edge is long; otherwise, or if there is no minimum, the best of the two ends and the midpoint is taken. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
 
 **Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `IndexPriorityQueue`, `QuadricRegularization`.
 

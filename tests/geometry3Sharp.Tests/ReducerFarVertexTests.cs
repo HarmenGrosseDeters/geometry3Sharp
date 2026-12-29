@@ -50,7 +50,7 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static void Old(Reducer r) { r.RimDot = -1; r.OptimalPointReach = 0; }
+        static void Old(Reducer r) { r.RimDot = -1; r.LimitOptimalPoint = false; }
 
         // the largest distance between the two surfaces as a share of the first one's size
         static double Largest(DMesh3 a, DMesh3 b)
@@ -92,14 +92,11 @@ namespace geometry3Sharp.Tests
             {
                 Index2i ev = mesh.GetEdgeV(e);
                 Vector3d mid = 0.5 * (mesh.GetVertex(ev.a) + mesh.GetVertex(ev.b));
-                double ring = mesh.VtxVerticesItr(ev.a).Concat(mesh.VtxVerticesItr(ev.b)).Max(v => mesh.GetVertex(v).Distance(mid));
+                double allowed = Math.Max(mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)), mesh.VtxVerticesItr(ev.a).Concat(mesh.VtxVerticesItr(ev.b)).Max(v => mesh.GetVertex(v).Distance(mid)));
                 ProcessResult result = base.CollapseEdge(e, p, out kept);
                 if (result == ProcessResult.Ok_Collapsed) {
                     Collapses++;
-                    // (an end of the edge is always allowed)
-                    Vector3d q = mesh.GetVertex(kept);
-                    if (q != p || q.Distance(mid) > 0.5 * ring)
-                        Farthest = Math.Max(Farthest, q == p ? q.Distance(mid) / ring : 0);
+                    Farthest = Math.Max(Farthest, mesh.GetVertex(kept).Distance(mid) / allowed);
                 }
                 return result;
             }
@@ -110,10 +107,10 @@ namespace geometry3Sharp.Tests
         public void NewVertex_StaysNearItsEdge()
         {
             DMesh3 m = Leaves(20, 12, 6, 0.3);
-            Watch now = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false, OptimalPointReach = 0 };
+            Watch now = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false, LimitOptimalPoint = false };
             now.ReduceToTriangleCount(m.TriangleCount / 3);
             old.ReduceToTriangleCount(m.TriangleCount / 3);
-            Assert.True(now.Collapses > 500 && now.Farthest <= 1, $"{now.Farthest}");
+            Assert.True(now.Collapses > 500 && now.Farthest <= 1 + 1e-9, $"{now.Farthest}");
             Assert.True(old.Farthest > 1.5, $"{old.Farthest}");
         }
 

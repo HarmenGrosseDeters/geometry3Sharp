@@ -170,18 +170,21 @@ namespace g3
 			}
 		}
 
-        // how far from the middle of an edge its optimal point may lie, as a share of the distance to the farthest neighbour of its ends (0: anywhere, the old rule)
-        internal double OptimalPointReach = 0.5;
+        /// <summary> (tests) without the limit of stays_near, the old rule </summary>
+        internal bool LimitOptimalPoint = true;
 
         // The quadric measures the distance to planes, not to triangles. Where the planes are nearly parallel, or belong to sheets that cross each other, they can meet
-        // far outside the mesh at almost no error (#4622). p and mid are in the frame of the quadrics
+        // far outside the mesh at almost no error (#4622). The new point may lie as far from the middle of the edge as the edge is long, or as its farthest neighbour.
+        // p and mid are in the frame of the quadrics
         bool stays_near(ref Vector3d p, ref Vector3d mid, int ea, int eb)
         {
-            if (OptimalPointReach == 0)
+            if (LimitOptimalPoint == false)
                 return true;
-            double away = p.DistanceSquared(mid) / (OptimalPointReach * OptimalPointReach * quadricScale * quadricScale);
-            Vector3d va = mesh.GetVertex(ea), m = va * 0.5 + mesh.GetVertex(eb) * 0.5;
-            if (away <= m.DistanceSquared(va)) return true;        // (nearly always)
+            double away = p.DistanceSquared(mid) / (quadricScale * quadricScale);
+            Vector3d a = mesh.GetVertex(ea), b = mesh.GetVertex(eb);
+            if (away <= a.DistanceSquared(b))       // (nearly always)
+                return true;
+            Vector3d m = a * 0.5 + b * 0.5;
             foreach (int v in mesh.VtxVerticesFast(ea))
                 if (away <= m.DistanceSquared(mesh.GetVertex(v))) return true;
             foreach (int v in mesh.VtxVerticesFast(eb))
