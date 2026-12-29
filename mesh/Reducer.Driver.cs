@@ -43,7 +43,8 @@ namespace g3
         /// new vertex to the planes of the original triangles it stands for. The true largest distance is usually 2 to 4 times as large, and a single
         /// spot in a large flat area can be missed; measure it with MeshHausdorffDistance. A value of some percent of the model's size means that whole parts
         /// have lost their shape, which happens when TargetReached is false or the target is close to the fewest triangles the mesh can have.
-        /// With PreserveBoundaryShape = false it does not see an open border that shrinks along its own surface. 0 after FastCollapsePass.
+        /// With PreserveBoundaryShape = false it does not see an open border that shrinks along its own surface.
+        /// It does not see either a thin part whose edge draws back along its own faces, eg a sheet whose two sides are slightly apart. 0 after FastCollapsePass.
         /// </summary>
         public double LargestErrorEstimate { get; private set; }
 
@@ -169,7 +170,14 @@ namespace g3
                 } finally {
                     enforceQuadricBudget = false;
                 }
-                if (result == ProcessResult.Ok_Collapsed) {
+                if (result == ProcessResult.Ignored_TooFarOutside) {
+                    // (back into the queue with the best point on the edge, which is never too far outside)
+                    Index2i ev = mesh.GetEdgeV(eid);
+                    QuadricError q = EdgeQuadrics[eid].q;
+                    Vector3d onEdge = best_on_edge(ref q, ev.a, ev.b);
+                    EdgeQuadrics[eid] = new QEdge(eid, ref q, ref onEdge);
+                    EdgeQueue.Insert(eid, priority(evaluate(ref q, onEdge)));
+                } else if (result == ProcessResult.Ok_Collapsed) {
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
                         vertQuadrics[vKept] = new QuadricError(ref vertQuadrics[vKept], ref vertQuadrics[pairRemoved1]);

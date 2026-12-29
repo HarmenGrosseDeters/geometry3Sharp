@@ -145,8 +145,7 @@ namespace g3
 		{
             quadricOrigin = mesh.CachedBounds.Center;
             quadricScale = frame_scale_for(mesh.CachedBounds);
-            Vector3d size = mesh.CachedBounds.Diagonal * quadricScale;
-            farthestPoint = 0.5 * size + 0.05 * size.Length * Vector3d.One;
+            set_reach_box();
 
 			int NT = mesh.MaxTriangleID;
 			int NV = mesh.MaxVertexID;
@@ -217,9 +216,10 @@ namespace g3
         const double RimGap = 0.01;
 
         // The rims of sheets with two sides: edges whose triangles lie back to back and belong to two sides of the same sheet. That a triangle has a double is
-        // seen at its third vertex: another vertex, not joined to it by an edge, lies at its place (the sides may be cut into triangles differently; a third vertex
-        // that is on the rim itself has none, so the one of the other triangle counts as well). Without this, folds in closed meshes (noise, scans) and thin edges of solids would be held as well, and the surface around
-        // them would give way instead
+        // seen at its third vertex: at its place lies another vertex of the same part, not joined to it by an edge, whose triangles face the other way (the sides
+        // may be cut into triangles differently; a third vertex that is on the rim itself has no double, so the one of the other triangle counts as well).
+        // Without this, folds in closed meshes (noise, scans) and thin edges of solids would be held as well, and the surface around them would give way
+        // instead. A body stored twice has doubles everywhere, but they belong to its copy.
         internal List<int> find_rims()
         {
             var rims = new List<int>();
@@ -231,18 +231,18 @@ namespace g3
             if (rims.Count == 0)
                 return rims;
 
-            // the vertices in order along a direction that is square to no usual face, so that few of them are at the same height
-            Vector3d along = new Vector3d(0.5341, 0.6173, 0.5777);
-            int n = 0;
-            int[] ids = new int[mesh.VertexCount];
-            double[] heights = new double[mesh.VertexCount];
-            foreach (int vid in mesh.VertexIndices()) {
-                if (mesh.GetVtxEdgeCount(vid) == 0)
-                    continue;
-                ids[n] = vid;
-                heights[n++] = in_frame(vid).Dot(along);
+            // the vertices part by part, and within a part in order along three directions square to each other (and to no usual face): where many are at the
+            // same height in one of them, as in a flat model, they are not in another
+            Vector3d[] along = { new Vector3d(0.5341, 0.6173, 0.5777), new Vector3d(0.5705, 0.2412, -0.7851), new Vector3d(-0.624, 0.7489, -0.2233) };
+            int[] byPart = vertices_by_part(out int[] partOf, out List<int> starts);
+            var ids = new int[3][];
+            var heights = new double[3][];
+            for (int d = 0; d < 3; ++d) {
+                ids[d] = (int[])byPart.Clone();
+                heights[d] = Array.ConvertAll(byPart, vid => in_frame(vid).Dot(along[d]));
+                for (int i = 0; i + 1 < starts.Count; ++i)
+                    Array.Sort(heights[d], ids[d], starts[i], starts[i + 1] - starts[i]);
             }
-            Array.Sort(heights, ids, 0, n);
             rims.RemoveAll(eid => {
                 Index2i ev = mesh.GetEdgeV(eid), other = mesh.GetEdgeOpposingV(eid);
                 Vector3d a = in_frame(ev.a), edge = in_frame(ev.b) - a;
@@ -252,21 +252,74 @@ namespace g3
 
             Vector3d in_frame(int vid) => (mesh.GetVertex(vid) - quadricOrigin) * quadricScale;
 
+            Vector3d facing(int vid)
+            {
+                Vector3d sum = Vector3d.Zero;
+                foreach (int tid in mesh.VtxTrianglesFast(vid))
+                    sum += tri_normal(tid);
+                return sum;
+            }
+
+            // the first place from lo to hi in the sorted list with a value of at least x
+            int first_at(double[] sorted, int lo, int hi, double x)
+            {
+                while (lo < hi) {
+                    int mid = lo + (hi - lo) / 2;
+                    if (sorted[mid] < x)
+                        lo = mid + 1;
+                    else
+                        hi = mid;
+                }
+                return lo;
+            }
+
             bool has_double(int v, Vector3d a, Vector3d edge)
             {
                 Vector3d p = in_frame(v);
-                double r = RimGap * (edge.Cross(p - a).Length / edge.Length), h = p.Dot(along), reach = r + 1e-14 * (Math.Abs(p.x) + Math.Abs(p.y) + Math.Abs(p.z));    // (and the rounding of the heights)
-                int k = Array.BinarySearch(heights, 0, n, h - reach);
-                if (k < 0)
-                    k = ~k;
-                while (k > 0 && heights[k - 1] >= h - reach)       // (the search finds any of several equal heights)
-                    k--;
-                for (; k < n && heights[k] <= h + reach; ++k) {
-                    if (ids[k] != v && p.DistanceSquared(in_frame(ids[k])) <= r * r && mesh.FindEdge(v, ids[k]) == DMesh3.InvalidID)
+                double r = RimGap * (edge.Cross(p - a).Length / edge.Length), reach = 1.001 * r + 1e-14 * (Math.Abs(p.x) + Math.Abs(p.y) + Math.Abs(p.z));    // (and the rounding of the heights)
+                int best = 0, from = 0, to = int.MaxValue, start = starts[partOf[v]], end = starts[partOf[v] + 1];
+                for (int d = 0; d < 3; ++d) {
+                    double h = p.Dot(along[d]);
+                    int lo = first_at(heights[d], start, end, h - reach), hi = first_at(heights[d], lo, end, h + reach);
+                    if (hi - lo < to - from)
+                        (best, from, to) = (d, lo, hi);
+                }
+                Vector3d facingV = facing(v);
+                for (int k = from; k < to; ++k) {
+                    int o = ids[best][k];
+                    if (o != v && p.DistanceSquared(in_frame(o)) <= r * r && mesh.FindEdge(v, o) == DMesh3.InvalidID && facing(o).Dot(facingV) < 0)
                         return true;
                 }
                 return false;
             }
+        }
+
+        // the vertices with edges, those connected by edges one after the other: part i is from starts[i] to starts[i + 1]
+        int[] vertices_by_part(out int[] partOf, out List<int> starts)
+        {
+            partOf = new int[mesh.MaxVertexID];
+            starts = new List<int>();
+            var found = new List<int>(mesh.VertexCount);
+            for (int i = 0; i < partOf.Length; ++i)
+                partOf[i] = -1;
+            foreach (int first in mesh.VertexIndices()) {
+                if (partOf[first] >= 0 || mesh.GetVtxEdgeCount(first) == 0)
+                    continue;
+                int part = starts.Count;
+                starts.Add(found.Count);
+                partOf[first] = part;
+                found.Add(first);
+                for (int next = starts[part]; next < found.Count; ++next) {
+                    foreach (int v in mesh.VtxVerticesFast(found[next])) {
+                        if (partOf[v] < 0) {
+                            partOf[v] = part;
+                            found.Add(v);
+                        }
+                    }
+                }
+            }
+            starts.Add(found.Count);
+            return found.ToArray();
         }
 
         // the plane through an edge, perpendicular to its triangle t, at both ends

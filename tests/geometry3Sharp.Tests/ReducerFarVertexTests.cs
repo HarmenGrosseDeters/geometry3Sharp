@@ -126,16 +126,7 @@ namespace geometry3Sharp.Tests
         [InlineData(100, 1.3, 0.03, true)]
         public void FoldsInAClosedMesh_AreReducedAsBefore(int every, double push, double share, bool shortEdges)
         {
-            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 40 }.Generate().MakeDMesh();
-            new MergeCoincidentEdges(m).Apply();
-            m = new DMesh3(m, true);
-            var rnd = new Random(1);
-            foreach (int v in m.VertexIndices().ToArray()) {
-                if (rnd.Next(every) != 0)
-                    continue;
-                Vector3d w = m.GetVertex(m.VtxVerticesItr(v).First());
-                m.SetVertex(v, w + push * (w - m.GetVertex(v)));
-            }
+            DMesh3 m = FoldedBall(every, push);
             if (shortEdges) {       // (a vertex close to the third one, but joined to it: no second side)
                 bool folded(int e) { Index2i t = m.GetEdgeT(e); return m.GetTriNormal(t.a).Dot(m.GetTriNormal(t.b)) < -0.99; }
                 foreach (int v in m.EdgeIndices().Where(folded).Select(e => m.GetEdgeOpposingV(e).a).Distinct().ToArray()) {
@@ -149,6 +140,106 @@ namespace geometry3Sharp.Tests
             Reducer r = Reduce(now, share, x => x.CheckSelfIntersections = true), before = Reduce(old, share, x => { x.CheckSelfIntersections = true; Old(x); });
             Assert.Equal(before.CheckStatus, r.CheckStatus);
             Assert.Equal("", Invariance.Difference(old, now));
+        }
+
+        static DMesh3 FoldedBall(int every, double push)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 40 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            m = new DMesh3(m, true);
+            var rnd = new Random(1);
+            foreach (int v in m.VertexIndices().ToArray()) {
+                if (rnd.Next(every) != 0)
+                    continue;
+                Vector3d w = m.GetVertex(m.VtxVerticesItr(v).First());
+                m.SetVertex(v, w + push * (w - m.GetVertex(v)));
+            }
+            return m;
+        }
+
+        // the same ball stored twice at one place, also with the copy inside out: each vertex has a double, but it belongs to the copy
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FoldsInABodyStoredTwice_AreReducedAsBefore(bool insideOut)
+        {
+            DMesh3 m = FoldedBall(30, 1.3), copy = new DMesh3(m);
+            if (insideOut)
+                copy.ReverseOrientation();
+            MeshEditor.Append(m, copy);
+            Assert.True(Rim(m) > 0);
+            Assert.Empty(new Reducer(m).find_rims());
+            DMesh3 now = new DMesh3(m), old = new DMesh3(m);
+            Reduce(now, 0.03);
+            Reduce(old, 0.03, Old);
+            Assert.Equal("", Invariance.Difference(old, now));
+        }
+
+        // the search by sorted directions finds what a look at every pair of vertices finds: leaves with exact and with slightly moved sides, a ball with folds,
+        // a ribbon that runs back over itself
+        [Theory]
+        [InlineData(0)]
+        [InlineData(0.004)]
+        [InlineData(0.02)]
+        [InlineData(0.05)]
+        public void Rims_AreThoseOfThePlainSearch(double move)
+        {
+            DMesh3 m = Leaves(6, 12, 6, 0.3), ball = FoldedBall(30, 0.3);
+            var rnd = new Random(8);
+            MeshEditor.Append(m, ball);
+            MeshEditor.Append(m, Ribbon(40, 2));
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + 0.1 * move * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
+            var part = new int[m.MaxVertexID];
+            var parts = new MeshConnectedComponents(m);
+            parts.FindConnectedT();
+            for (int i = 0; i < parts.Count; ++i)
+                foreach (int t in parts[i].Indices)
+                    foreach (int v in m.GetTriangle(t).array)
+                        part[v] = i;
+            Vector3d facing(int v) => m.VtxTrianglesItr(v).Select(m.GetTriNormal).Aggregate(Vector3d.Zero, (x, y) => x + y);
+            bool isDouble(int v, int e) {
+                var line = new Line3d(m.GetEdgePoint(e, 0), (m.GetEdgePoint(e, 1) - m.GetEdgePoint(e, 0)).Normalized);
+                double gap = 0.01 * Math.Sqrt(line.DistanceSquared(m.GetVertex(v)));
+                return m.VertexIndices().Any(o => o != v && part[o] == part[v] && m.GetVertex(o).Distance(m.GetVertex(v)) <= gap && m.FindEdge(o, v) == DMesh3.InvalidID && facing(o).Dot(facing(v)) < 0);
+            }
+            var plain = m.EdgeIndices().Where(e => !m.IsBoundaryEdge(e) && m.GetTriNormal(m.GetEdgeT(e).a).Dot(m.GetTriNormal(m.GetEdgeT(e).b)) < -0.99
+                && (isDouble(m.GetEdgeOpposingV(e).a, e) || isDouble(m.GetEdgeOpposingV(e).b, e))).ToList();
+            Assert.True(plain.Count > (move > 0.01 ? 0 : 150), $"{plain.Count}");
+            Assert.Equal(plain, new Reducer(m).find_rims());
+        }
+
+        // a flat ribbon of n pieces in the plane square to the first direction of the search, welded along both long sides; layers: it runs back over itself
+        static DMesh3 Ribbon(int n, int layers = 1)
+        {
+            var m = new DMesh3(false);
+            Vector3d along = new Vector3d(0.5341, 0.6173, 0.5777), x = along.UnitCross(Vector3d.AxisZ), y = along.UnitCross(x);
+            int[,] front = new int[n * layers + 1, 3], back = new int[n * layers + 1, 3];
+            for (int i = 0; i <= n * layers; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    int k = i % (2 * n);
+                    Vector3d p = 0.1 * ((k <= n ? k : 2 * n - k) * x + j * y);
+                    front[i, j] = m.AppendVertex(p);
+                    back[i, j] = j == 1 ? m.AppendVertex(p) : front[i, j];
+                }
+            for (int i = 0; i < n * layers; ++i)
+                for (int j = 0; j < 2; ++j)
+                    foreach (int[,] g in new[] { front, back }) {
+                        int a = g[i, j], b = g[i + 1, j], c = g[i + 1, j + 1], d = g[i, j + 1];
+                        foreach (Index3i t in j == 0 ? new[] { new Index3i(a, b, c), new Index3i(a, c, d) } : new[] { new Index3i(a, b, d), new Index3i(b, c, d) })
+                            Assert.True((g == front ? m.AppendTriangle(t.a, t.b, t.c) : m.AppendTriangle(t.a, t.c, t.b)) >= 0);
+                    }
+            return m;
+        }
+
+        // all vertices are at one height of a search direction: the search must not look at all of them for each rim edge (it took a minute)
+        [Fact]
+        public void Rims_AreFoundFastInAFlatModel()
+        {
+            DMesh3 m = Ribbon(25000);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Equal(50000, new Reducer(m).find_rims().Count);
+            Assert.True(watch.Elapsed.TotalSeconds < 2, $"{watch.Elapsed.TotalSeconds:F1} s");
         }
 
         // a thin solid with a sharp edge all round is no sheet: its edge may move with its faces
@@ -188,19 +279,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the lower part of a steep pyramid, open at the top: with its border free, the planes of its sides meet at the missing tip, at no error
+        // the lower part of a pyramid, open at the top: with its border free, the planes of its sides meet at the missing tip, at no error. The tip is taken if it is
+        // outside the box by less than a tenth of the diagonal
         [Theory]
-        [InlineData(0.0, 1)]
-        [InlineData(0.4, 1)]
-        [InlineData(0.4, 1024)]
-        [InlineData(0.4, 1 / 1099511627776.0)]
-        public void NewVertex_StaysInsideTheBoxOrNearIt(double turn, double scale)
+        [InlineData(0.0, 1, 24)]
+        [InlineData(0.4, 1, 24)]
+        [InlineData(0.4, 1024, 24)]
+        [InlineData(0.4, 1 / 1099511627776.0, 24)]
+        [InlineData(0.0, 1, 0.13 * 3)]
+        [InlineData(0.0, 1 / 1099511627776.0, 0.13 * 3)]
+        [InlineData(0.0, 1, 0.08 * 3)]
+        [InlineData(0.0, 1 / 1099511627776.0, 0.08 * 3)]
+        public void NewVertex_StaysInsideTheBoxOrNearIt(double turn, double scale, double tipAboveBox)
         {
             const int n = 8;
             var m = new DMesh3(false);
             for (int j = 0; j <= n; ++j)
                 for (int i = 0; i < 4 * n; ++i) {
-                    double r = 1 - 0.04 * j / n, t = 2.0 * (i % n) / n - 1;
+                    double r = 1 - j / (n * (1 + tipAboveBox)), t = 2.0 * (i % n) / n - 1;
                     Vector2d q = i < n ? new Vector2d(t, -1) : i < 2 * n ? new Vector2d(1, t) : i < 3 * n ? new Vector2d(-t, 1) : new Vector2d(-1, -t);
                     m.AppendVertex(scale * new Vector3d(30 + r * (q.x * Math.Cos(turn) - q.y * Math.Sin(turn)), r * (q.x * Math.Sin(turn) + q.y * Math.Cos(turn)), (double)j / n));
                 }
@@ -213,9 +309,12 @@ namespace geometry3Sharp.Tests
             Watch now = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false, LimitOptimalPoint = false };
             now.ReduceToTriangleCount(8);
             old.ReduceToTriangleCount(8);
-            // (a step may reach four times as far as the mesh around the edge)
-            Assert.True(now.Farthest <= 0.05 + 1e-9, $"{now.Farthest}");
-            Assert.True(old.Farthest > 2, $"{old.Farthest}");
+            double tip = tipAboveBox * scale / m.GetBounds().DiagonalLength;
+            Assert.InRange(old.Farthest, 0.9 * tip, 1.1 * tip);
+            if (tip < 0.1)
+                Assert.Equal(old.Farthest, now.Farthest);
+            else
+                Assert.True(now.Farthest <= 0.1 + 1e-9, $"{now.Farthest}");
         }
 
         [Fact]
