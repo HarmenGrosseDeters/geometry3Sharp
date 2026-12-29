@@ -19,11 +19,16 @@ namespace PrintPartsShowcase
         public int LooseParts;
         public bool SelfCrossings;
         public double MinWallMm = double.NaN;
+        public double WallP1Mm = double.NaN;
+        public double WallUnder04Pct = double.NaN;
+        public string WallMethodName = "";
         public int WallNanCount;
         public double OverhangAreaMm2;
         public double OverhangFrac;
         public int UnsupportedMinima;
         public double VolumeMm3;
+        public bool ReadBackOk;
+        public string ReadBackStatus = "skipped";
         public long BuildMs;
         public long LatticeMs;
         public long CheckTopoMs;
@@ -31,21 +36,28 @@ namespace PrintPartsShowcase
         public long CheckWallMs;
         public long CheckOverhangMs;
         public long WriteMs;
+        public long ReadBackMs;
         public string ThreeMFPath;
         public string Notes = "";
     }
 
     static class Program
     {
+        static void PrintUsage()
+        {
+            Console.Error.WriteLine("Usage: print-parts-showcase [--part all|lamp|bracket|heatsink] [--out <dir>] [--lattice-div N] [--cell-size MM] [--vf F] [--wall-method inscribed|ray|sdf] [--skip-wall]");
+        }
+
         static int Main(string[] args)
         {
             string partArg = "all";
-            string outDir = "out";
-            int latticeDiv = 16;
+            string outDir = Path.Combine(Path.GetTempPath(), "print_parts_showcase");
+            int latticeDiv = 20;
             double cellSize = 20.0;
             double vf = 0.34;
             bool skipWall = false;
             var wallMethod = MeshWallThickness.Methods.InscribedSphere;
+            string wallMethodName = "inscribed";
 
             for (int i = 0; i < args.Length; ++i) {
                 switch (args[i]) {
@@ -56,26 +68,49 @@ namespace PrintPartsShowcase
                         outDir = args[++i];
                         break;
                     case "--lattice-div" when i + 1 < args.Length:
-                        latticeDiv = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                        string divStr = args[++i];
+                        if (!int.TryParse(divStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out latticeDiv) || latticeDiv < 4) {
+                            Console.Error.WriteLine($"Invalid --lattice-div value '{divStr}' (expected integer >= 4).");
+                            PrintUsage();
+                            return 2;
+                        }
                         break;
                     case "--cell-size" when i + 1 < args.Length:
-                        cellSize = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                        string csStr = args[++i];
+                        if (!double.TryParse(csStr, NumberStyles.Float, CultureInfo.InvariantCulture, out cellSize) || !(cellSize > 0)) {
+                            Console.Error.WriteLine($"Invalid --cell-size value '{csStr}' (expected number > 0).");
+                            PrintUsage();
+                            return 2;
+                        }
                         break;
                     case "--vf" when i + 1 < args.Length:
-                        vf = double.Parse(args[++i], CultureInfo.InvariantCulture);
+                        string vfStr = args[++i];
+                        if (!double.TryParse(vfStr, NumberStyles.Float, CultureInfo.InvariantCulture, out vf) || !(vf > 0 && vf < 1)) {
+                            Console.Error.WriteLine($"Invalid --vf value '{vfStr}' (expected 0 < vf < 1).");
+                            PrintUsage();
+                            return 2;
+                        }
                         break;
                     case "--wall-method" when i + 1 < args.Length:
-                        string wm = args[++i].ToLowerInvariant();
-                        wallMethod = wm == "ray" ? MeshWallThickness.Methods.Ray
-                            : wm == "sdf" ? MeshWallThickness.Methods.ShapeDiameter
-                            : MeshWallThickness.Methods.InscribedSphere;
+                        wallMethodName = args[++i].ToLowerInvariant();
+                        if (wallMethodName == "inscribed")
+                            wallMethod = MeshWallThickness.Methods.InscribedSphere;
+                        else if (wallMethodName == "ray")
+                            wallMethod = MeshWallThickness.Methods.Ray;
+                        else if (wallMethodName == "sdf")
+                            wallMethod = MeshWallThickness.Methods.ShapeDiameter;
+                        else {
+                            Console.Error.WriteLine($"Invalid --wall-method value '{wallMethodName}' (expected inscribed|ray|sdf).");
+                            PrintUsage();
+                            return 2;
+                        }
                         break;
                     case "--skip-wall":
                         skipWall = true;
                         break;
                     default:
                         Console.Error.WriteLine($"Unknown argument: {args[i]}");
-                        Console.Error.WriteLine("Usage: print-parts-showcase [--part all|lamp|bracket|heatsink] [--out <dir>] [--lattice-div N] [--cell-size MM] [--vf F] [--wall-method inscribed|ray|sdf] [--skip-wall]");
+                        PrintUsage();
                         return 2;
                 }
             }
@@ -92,6 +127,7 @@ namespace PrintPartsShowcase
 
             if (builders.Count == 0) {
                 Console.Error.WriteLine($"Unknown --part value: {partArg}");
+                PrintUsage();
                 return 2;
             }
 
@@ -113,6 +149,7 @@ namespace PrintPartsShowcase
                         Name = name,
                         BuildMs = swBuild.ElapsedMilliseconds,
                         Defects = "BUILD_FAILED",
+                        ReadBackStatus = "not written",
                         Notes = ex.Message
                     });
                     exitCode = 1;
@@ -120,12 +157,17 @@ namespace PrintPartsShowcase
                 }
                 swBuild.Stop();
 
-                var r = CheckAndWrite(name, mesh, outDir, swBuild.ElapsedMilliseconds, latticeMs, note, wallMethod, skipWall);
+                var r = CheckAndWrite(name, mesh, outDir, swBuild.ElapsedMilliseconds, latticeMs, note, wallMethod, wallMethodName, skipWall);
                 reports.Add(r);
+                if (!r.Closed || r.Defects != "none" || r.LooseParts > 0 || r.SelfCrossings || !r.ReadBackOk)
+                    exitCode = 1;
             }
 
             Console.WriteLine();
-            PrintTable(reports);
+            PrintTable(reports, skipWall ? "skipped" : wallMethodName);
+            if (!skipWall && wallMethod == MeshWallThickness.Methods.InscribedSphere) {
+                Console.WriteLine("Note: InscribedSphere under-reports thickness near convex 90-degree edges (#4647); pass --wall-method ray for edge-to-edge thickness.");
+            }
             return exitCode;
         }
 
@@ -326,11 +368,12 @@ namespace PrintPartsShowcase
         static PartReport CheckAndWrite(
             string name, DMesh3 mesh, string outDir,
             long buildMs, long latticeMs, string note,
-            MeshWallThickness.Methods wallMethod, bool skipWall)
+            MeshWallThickness.Methods wallMethod, string wallMethodName, bool skipWall)
         {
             var r = new PartReport {
                 Name = name,
                 Triangles = mesh.TriangleCount,
+                WallMethodName = skipWall ? "skipped" : wallMethodName,
                 BuildMs = buildMs,
                 LatticeMs = latticeMs,
                 Notes = note
@@ -359,7 +402,7 @@ namespace PrintPartsShowcase
             sw.Stop();
             r.CheckCrossMs = sw.ElapsedMilliseconds;
 
-            // Wall thickness.
+            // Wall thickness (minimum, area-weighted 1st percentile, and share of area below 0.4 mm).
             if (!skipWall) {
                 sw.Restart();
                 var wt = new MeshWallThickness(mesh) {
@@ -369,16 +412,38 @@ namespace PrintPartsShowcase
                 };
                 if (wt.Compute() && wt.TriangleThickness != null) {
                     double minW = double.PositiveInfinity;
+                    double totalArea = 0.0;
+                    double thinArea = 0.0;
                     int nans = 0;
+                    var samples = new List<(double Thick, double Area)>(mesh.TriangleCount);
                     foreach (int tid in mesh.TriangleIndices()) {
                         double t = wt.TriangleThickness[tid];
-                        if (double.IsNaN(t) || double.IsInfinity(t) || t <= 0)
+                        if (double.IsNaN(t) || double.IsInfinity(t) || t <= 0) {
                             nans++;
-                        else if (t < minW)
-                            minW = t;
+                            continue;
+                        }
+                        double area = mesh.GetTriArea(tid);
+                        if (t < minW) minW = t;
+                        totalArea += area;
+                        if (t < 0.4) thinArea += area;
+                        samples.Add((t, area));
                     }
                     r.MinWallMm = double.IsPositiveInfinity(minW) ? double.NaN : minW;
                     r.WallNanCount = nans;
+                    if (totalArea > 0 && samples.Count > 0) {
+                        samples.Sort((a, b) => a.Thick.CompareTo(b.Thick));
+                        double target = 0.01 * totalArea;
+                        double acc = 0.0;
+                        r.WallP1Mm = samples[samples.Count - 1].Thick;
+                        foreach (var s in samples) {
+                            acc += s.Area;
+                            if (acc >= target) {
+                                r.WallP1Mm = s.Thick;
+                                break;
+                            }
+                        }
+                        r.WallUnder04Pct = 100.0 * thinArea / totalArea;
+                    }
                 }
                 sw.Stop();
                 r.CheckWallMs = sw.ElapsedMilliseconds;
@@ -416,19 +481,46 @@ namespace PrintPartsShowcase
             r.WriteMs = sw.ElapsedMilliseconds;
             r.ThreeMFPath = path;
 
+            // Read back the written 3MF and verify it matches the in-memory checks.
+            sw.Restart();
+            var rbIssues = new List<string>();
+            List<DMesh3> rbMeshes = StandardMeshReader.ReadMeshes(path);
+            if (rbMeshes == null || rbMeshes.Count != 1 || rbMeshes[0] == null || rbMeshes[0].TriangleCount == 0) {
+                rbIssues.Add(rbMeshes == null ? "read failed" : $"objects={rbMeshes.Count}");
+            } else {
+                DMesh3 rbMesh = rbMeshes[0];
+                if (!rbMesh.IsClosed()) rbIssues.Add("open");
+                var rbDefects = MeshRobustRepair.FindDefects(rbMesh, checkSelfIntersections: false);
+                if (rbDefects != MeshRobustRepair.Defects.None)
+                    rbIssues.Add(MeshRobustRepair.DescribeDefects(rbDefects));
+                var rbCc = new MeshConnectedComponents(rbMesh);
+                rbCc.FindConnectedT();
+                if (rbCc.Count != 1) rbIssues.Add($"parts={rbCc.Count}");
+                if (MeshRepairMetrics.HasSelfIntersections(rbMesh)) rbIssues.Add("self-cross");
+                double rbVol = MeshMeasurements.VolumeArea(rbMesh, rbMesh.TriangleIndices(), rbMesh.GetVertex).x;
+                double volRel = Math.Abs(rbVol - r.VolumeMm3) / Math.Max(Math.Abs(r.VolumeMm3), 1e-12);
+                if (volRel > 1e-4) rbIssues.Add(string.Format(CultureInfo.InvariantCulture, "dvol={0:E2}", volRel));
+            }
+            sw.Stop();
+            r.ReadBackMs = sw.ElapsedMilliseconds;
+            r.ReadBackOk = rbIssues.Count == 0;
+            r.ReadBackStatus = r.ReadBackOk ? "ok" : string.Join(",", rbIssues);
+
             return r;
         }
 
-        static void PrintTable(List<PartReport> reports)
+        static void PrintTable(List<PartReport> reports, string wallLabel)
         {
-            Console.WriteLine("| Part | Tris | Closed | Defects | Parts (Loose) | Self-Cross | Min Wall (mm) | Overhang (mm² / %) | Unsup. Min | Volume (cm³) | Build / Lat / Topo / Cross / Wall / OH / Write (ms) | Notes |");
-            Console.WriteLine("| --- | ---: | :---: | --- | ---: | :---: | ---: | ---: | ---: | ---: | --- | --- |");
+            Console.WriteLine($"| Part | Tris | Closed | Defects | Parts (Loose) | Self-Cross | ReadBack | Wall[{wallLabel}] min/p1/<0.4mm | Overhang (mm² / %) | Unsup. Min | Volume (cm³) | Build / Lat / Topo / Cross / Wall / OH / Write / RB (ms) | Notes |");
+            Console.WriteLine("| --- | ---: | :---: | --- | ---: | :---: | :---: | ---: | ---: | ---: | ---: | --- | --- |");
             foreach (var r in reports) {
-                string minWall = double.IsNaN(r.MinWallMm) ? "n/a" : string.Format(CultureInfo.InvariantCulture, "{0:F2} (nan:{1})", r.MinWallMm, r.WallNanCount);
+                string wall = double.IsNaN(r.MinWallMm)
+                    ? "n/a"
+                    : string.Format(CultureInfo.InvariantCulture, "{0:F2}/{1:F2}/{2:F2}% (nan:{3})", r.MinWallMm, r.WallP1Mm, r.WallUnder04Pct, r.WallNanCount);
                 string oh = string.Format(CultureInfo.InvariantCulture, "{0:F1} ({1:F1}%)", r.OverhangAreaMm2, r.OverhangFrac * 100.0);
                 string vol = string.Format(CultureInfo.InvariantCulture, "{0:F2}", r.VolumeMm3 / 1000.0);
-                string times = $"{r.BuildMs} / {r.LatticeMs} / {r.CheckTopoMs} / {r.CheckCrossMs} / {r.CheckWallMs} / {r.CheckOverhangMs} / {r.WriteMs}";
-                Console.WriteLine($"| {r.Name} | {r.Triangles} | {(r.Closed ? "yes" : "NO")} | {r.Defects} | {r.Parts} ({r.LooseParts}) | {(r.SelfCrossings ? "YES" : "no")} | {minWall} | {oh} | {r.UnsupportedMinima} | {vol} | {times} | {r.Notes} |");
+                string times = $"{r.BuildMs} / {r.LatticeMs} / {r.CheckTopoMs} / {r.CheckCrossMs} / {r.CheckWallMs} / {r.CheckOverhangMs} / {r.WriteMs} / {r.ReadBackMs}";
+                Console.WriteLine($"| {r.Name} | {r.Triangles} | {(r.Closed ? "yes" : "NO")} | {r.Defects} | {r.Parts} ({r.LooseParts}) | {(r.SelfCrossings ? "YES" : "no")} | {r.ReadBackStatus} | {wall} | {oh} | {r.UnsupportedMinima} | {vol} | {times} | {r.Notes} |");
             }
         }
     }
