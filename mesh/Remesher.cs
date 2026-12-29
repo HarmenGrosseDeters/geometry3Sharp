@@ -24,13 +24,16 @@ namespace g3 {
 	/// walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, also with a projection target, three of them without
 	/// any defect in the result. Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
 	/// <see cref="gs.RemeshLoss"/>. PreventNormalFlips is off by default. The default (buffered) parallel smoothing
-	/// gives the same result as the serial one; only EnableSmoothInPlace with parallel smoothing depends on the
-	/// thread timing.
+	/// gives the same result as the serial one; EnableSmoothInPlace always runs on one thread.
 	///
 	/// See <see cref="gs.RemesherPro"/> for a faster variant (queue-based passes and a FastestRemesh/SharpEdgeReprojectionRemesh
 	/// driver), <see cref="RegionRemesher"/> to remesh only part of a mesh, and <see cref="Reducer"/> for
 	/// simplification to a triangle count or error (Remesher only targets edge lengths).
 	///
+    /// The passes do not check their result for self-intersections: with the default settings it can cross itself, and nothing
+    /// reports it. Use GuardedRemesh (checks and repeats), set PreventSelfIntersections, or test the result with
+    /// MeshRepairMetrics.HasSelfIntersections.
+    ///
 	/// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere):
 	/// works from 2^-250 to 2^500, the mesh turns invalid at 2^700.
 	/// </summary>
@@ -114,7 +117,7 @@ namespace g3 {
         ///    eighth step, or rejected (the next pass gets closer);
         ///  - the buffered smoothing and projection passes revert the moves of every triangle the moves together
         ///    would still flip; the projection pass is then buffered too, so the result does not depend on the order
-        ///    or thread timing (not with EnableSmoothInPlace, whose parallel pass reads positions being written);
+        ///    or thread timing (not with EnableSmoothInPlace, whose result depends on the order of the vertices);
         ///  - an edge whose triangle pair contains a triangle below this quality is flipped if that at least doubles
         ///    the pair's minimum quality and keeps the orientation;
         ///  - an edge with a flat neighbouring triangle (its opposite vertex on the edge) is not split, which would
