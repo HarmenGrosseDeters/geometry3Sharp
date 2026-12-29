@@ -27,8 +27,8 @@ namespace g3
         public double Padding = 0.005;
         /// <summary> Scale each chart so its UV area matches its 3D surface area. </summary>
         public bool ScaleChartsToSurfaceArea = true;
-        /// <summary> Coarse occupancy grid resolution (cells per unit-square side). </summary>
-        public int GridResolution = 512;
+        /// <summary> Coarse occupancy grid resolution (cells per unit-square side). Default 192 (3 exact 64-bit words per row, cell size 0.00521 >= default 0.005 padding). </summary>
+        public int GridResolution = 192;
         /// <summary> Try 4 proper rotations (0, 90, 180, 270 deg) instead of 2 (0, 90 deg). </summary>
         public bool AllowFourRotations = true;
         /// <summary> Number of binary-search iterations on the uniform chart scale. </summary>
@@ -162,12 +162,12 @@ namespace g3
                 double d = Math.Max(c.W, c.H);
                 if (d > maxDim) maxDim = d;
             }
-            double sMaxDim = maxDim > 0 ? (usable - 1.0) / (G * maxDim) : sMaxArea;
+            double sMaxDim = maxDim > 0 ? (usable - 1e-9) / (G * maxDim) : sMaxArea;
             double hi = Math.Min(sMaxArea, sMaxDim);
             // Start lo slightly below sBase because coarse rounding can differ by ~1 cell.
             double lo = sBase * 0.99;
 
-            if (!(hi > lo)) {
+            if (!(hi > sBase)) {
                 return UseBaseline(baseline, baseRes, "no scale room above baseline");
             }
 
@@ -197,12 +197,14 @@ namespace g3
             int[] curRot = new int[charts.Count];
 
             // Binary search directly in [lo, hi] for strictly > baseline.Coverage.
+            bool unitDilation = padCellsF > 0 && padCellsF <= 1.0;
+            var rowFreeX = new int[G];
             for (int it = 0; it < ScaleSearchIterations; ++it) {
-                if (haveBest && hi - lo <= 0.002 * sBase)
+                if (hi <= sBase || hi - lo <= 0.005 * sBase)
                     break;
                 double mid = 0.5 * (lo + hi);
                 BinarySearchSteps++;
-                if (TryPackAtScale(charts, mid, G, margin, atlasWords, atlas, dilateOffsets, rotCount, curX, curY, curRot)) {
+                if (TryPackAtScale(charts, mid, G, margin, atlasWords, atlas, rowFreeX, dilateOffsets, unitDilation, rotCount, curX, curY, curRot)) {
                     haveBest = true;
                     bestScale = mid;
                     Array.Copy(curX, bestX, charts.Count);
@@ -400,7 +402,7 @@ namespace g3
                 for (int dx = -r; dx <= r; ++dx) {
                     int ax = dx < 0 ? -dx : dx;
                     double mx = ax > 1 ? ax - 1 : 0;
-                    if (mx * mx + my * my < r2)
+                    if ((dx == 0 && dy == 0) || mx * mx + my * my < r2)
                         offs.Add(new Index2i(dx, dy));
                 }
             }
@@ -408,10 +410,19 @@ namespace g3
         }
 
         bool TryPackAtScale(
-            List<Chart> charts, double scale, int G, int margin, int atlasWords, ulong[] atlas,
-            List<Index2i> dilateOffsets, int rotCount, int[] outX, int[] outY, int[] outRot)
+            List<Chart> charts, double scale, int G, int margin, int atlasWords, ulong[] atlas, int[] rowFreeX,
+            List<Index2i> dilateOffsets, bool unitDilation, int rotCount, int[] outX, int[] outY, int[] outRot)
         {
             Array.Clear(atlas, 0, atlas.Length);
+            for (int i = 0; i < G; ++i) rowFreeX[i] = margin;
+            int dilatePadY = 1;
+            if (!unitDilation) {
+                dilatePadY = 0;
+                for (int i = 0; i < dilateOffsets.Count; ++i) {
+                    int ay = dilateOffsets[i].b < 0 ? -dilateOffsets[i].b : dilateOffsets[i].b;
+                    if (ay > dilatePadY) dilatePadY = ay;
+                }
+            }
             double sg = scale * G;
             int maxCoord = G - margin;
             int usedW = margin;
@@ -427,9 +438,12 @@ namespace g3
                 if (margin + w0 > maxCoord && margin + h0 > maxCoord) return false;
                 if (margin + Math.Min(w0, h0) > maxCoord) return false;
 
+                // 1x1 charts are invariant under rotation.
+                int rc = (w0 == 1 && h0 == 1) ? 1 : rotCount;
+
                 // Build masks for rotations (0, 90, 180, 270 deg).
                 masks[0] = RasterizeChart(c, sg, w0, h0, 0);
-                for (int r = 1; r < rotCount; ++r)
+                for (int r = 1; r < rc; ++r)
                     masks[r] = RotateMask(masks[0], r);
 
                 // First chart goes directly at (margin, margin).
@@ -440,7 +454,9 @@ namespace g3
                     outX[0] = margin;
                     outY[0] = margin;
                     outRot[0] = r0;
-                    StampDilated(atlas, atlasWords, G, m0, margin, margin, dilateOffsets);
+                    if (unitDilation) StampDilatedUnit(atlas, atlasWords, G, m0, margin, margin);
+                    else StampDilated(atlas, atlasWords, G, m0, margin, margin, dilateOffsets);
+                    UpdateRowFreeX(atlas, atlasWords, G, rowFreeX, margin - dilatePadY, margin + m0.H - 1 + dilatePadY, maxCoord);
                     usedW = margin + m0.W;
                     usedH = margin + m0.H;
                     continue;
@@ -452,32 +468,33 @@ namespace g3
                 int bestArea = int.MaxValue;
                 int bestMax = int.MaxValue;
 
-                for (int r = 0; r < rotCount && !placed; ++r) {
+                for (int r = 0; r < rc && !placed; ++r) {
                     Mask m = masks[r];
                     int limX = usedW - m.W;
                     int limY = usedH - m.H;
                     if (limX < margin || limY < margin) continue;
                     int pRow = m.ProbeRow, pCol = m.ProbeCol;
                     for (int y = margin; y <= limY && !placed; ++y) {
+                        int x = Math.Max(margin, rowFreeX[y + pRow] - pCol);
+                        if (x > limX) continue;
                         int aRowBase = (y + pRow) * atlasWords;
-                        int x = margin;
                         while (x <= limX) {
-                            x = NextFreeX(atlas, aRowBase, x + pCol, limX + pCol) - pCol;
-                            if (x > limX) break;
+                            int nx = NextFreeX(atlas, aRowBase, x + pCol, limX + pCol) - pCol;
+                            if (nx > limX) break;
                             PlacementChecks++;
-                            if (CanPlace(atlas, atlasWords, m, x, y)) {
-                                bx = x; by = y; br = r;
+                            if (CanPlace(atlas, atlasWords, m, nx, y)) {
+                                bx = nx; by = y; br = r;
                                 placed = true;
                                 break;
                             }
-                            x++;
+                            x = nx + 1;
                         }
                     }
                 }
 
                 // Step 2: if no interior gap fit, search only the expansion border minimizing max(usedW, x+w)*max(usedH, y+h).
                 if (!placed) {
-                    for (int r = 0; r < rotCount; ++r) {
+                    for (int r = 0; r < rc; ++r) {
                         Mask m = masks[r];
                         int maxX = maxCoord - m.W;
                         int maxY = maxCoord - m.H;
@@ -491,8 +508,9 @@ namespace g3
                             if (xStart > maxX) continue;
                             int minNw = Math.Max(usedW, xStart + m.W) - margin;
                             if (nh * minNw > bestArea) { if (y > intLimY) break; continue; }
+                            int x = Math.Max(xStart, rowFreeX[y + pRow] - pCol);
+                            if (x > maxX) continue;
                             int aRowBase = (y + pRow) * atlasWords;
-                            int x = xStart;
                             while (x <= maxX) {
                                 int nw = Math.Max(usedW, x + m.W) - margin;
                                 int area = nw * nh;
@@ -508,7 +526,6 @@ namespace g3
                                     bestMax = mx;
                                     bx = x; by = y; br = r;
                                     placed = true;
-                                    // For fixed y, larger x can only increase or keep area.
                                     break;
                                 }
                                 x++;
@@ -522,11 +539,35 @@ namespace g3
                 outX[ci] = bx;
                 outY[ci] = by;
                 outRot[ci] = br;
-                StampDilated(atlas, atlasWords, G, chosen, bx, by, dilateOffsets);
+                if (unitDilation) StampDilatedUnit(atlas, atlasWords, G, chosen, bx, by);
+                else StampDilated(atlas, atlasWords, G, chosen, bx, by, dilateOffsets);
+                UpdateRowFreeX(atlas, atlasWords, G, rowFreeX, by - dilatePadY, by + chosen.H - 1 + dilatePadY, maxCoord);
                 if (bx + chosen.W > usedW) usedW = bx + chosen.W;
                 if (by + chosen.H > usedH) usedH = by + chosen.H;
             }
             return true;
+        }
+
+        static void UpdateRowFreeX(ulong[] atlas, int atlasWords, int G, int[] rowFreeX, int y0, int y1, int maxCoord)
+        {
+            if (y0 < 0) y0 = 0;
+            if (y1 >= G) y1 = G - 1;
+            for (int y = y0; y <= y1; ++y) {
+                int x = rowFreeX[y];
+                if (x >= maxCoord) continue;
+                int rb = y * atlasWords;
+                while (x < maxCoord) {
+                    int wi = x >> 6;
+                    int sh = x & 63;
+                    ulong free = ~atlas[rb + wi] >> sh;
+                    if (free != 0) {
+                        x += BitIndex(free & (ulong)-(long)free);
+                        break;
+                    }
+                    x = (wi + 1) << 6;
+                }
+                rowFreeX[y] = x > maxCoord ? maxCoord : x;
+            }
         }
 
         static Mask RasterizeChart(Chart c, double sg, int w, int h, int rot)
@@ -713,6 +754,34 @@ namespace g3
                         int left = -sx;
                         if (left < 64) atlas[rb] |= b >> left;
                     }
+                }
+            }
+        }
+
+        // Exact 3x3 Minkowski dilation for 0 < padCellsF <= 1.0 (matches BuildDilateOffsets without 9 loops).
+        // Since ox >= margin >= 1 and oy >= margin >= 1, sx = ox + (word << 6) >= 1 and ay in [1, G-2].
+        static void StampDilatedUnit(ulong[] atlas, int atlasWords, int G, Mask m, int ox, int oy)
+        {
+            NonZeroWord[] nz = m.NonZero;
+            for (int i = 0; i < nz.Length; ++i) {
+                int ay = oy + nz[i].Row;
+                int sx = ox + (nz[i].Word << 6);
+                ulong b = nz[i].Bits;
+                int wi = sx >> 6;
+                int sh = sx & 63;
+                ulong lo = b << sh;
+                ulong hi = sh != 0 ? (b >> (64 - sh)) : 0UL;
+                // Since sh in [0, 63], bit 63 of hi is always 0, so hi >> 63 is always 0.
+                ulong wPrev = lo << 63;
+                ulong wCur = lo | (lo << 1) | (lo >> 1) | (hi << 63);
+                ulong wNext = hi | (hi << 1) | (hi >> 1) | (lo >> 63);
+                int y0 = ay > 0 ? ay - 1 : 0;
+                int y1 = ay + 1 < G ? ay + 1 : G - 1;
+                for (int y = y0; y <= y1; ++y) {
+                    int rb = y * atlasWords;
+                    if (wPrev != 0 && wi > 0) atlas[rb + wi - 1] |= wPrev;
+                    if (wCur != 0 && wi < atlasWords) atlas[rb + wi] |= wCur;
+                    if (wNext != 0 && wi + 1 < atlasWords) atlas[rb + wi + 1] |= wNext;
                 }
             }
         }
