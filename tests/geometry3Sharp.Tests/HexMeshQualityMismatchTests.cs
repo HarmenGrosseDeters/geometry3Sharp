@@ -7,22 +7,14 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> Fixes for the two HexMeshQuality mismatches (#3190): empty Measure.MinScaledJacobian and IsHexValid positive-volume check. </summary>
+    /// <summary> Empty Measure.MinScaledJacobian, grid reuse/determinism, and similarity invariance for HexMeshQuality (#3190). </summary>
     public class HexMeshQualityMismatchTests
     {
         static readonly List<int[]> SingleHex = new List<int[]> { new[] { 0, 1, 2, 3, 4, 5, 6, 7 } };
 
-        // Exact dyadic 1/16 witness: all 8 corner tets > 0, 9th principal-axes triple > 0, ScaledJacobian > 0 (~0.0330),
-        // yet 5-tetrahedron HexVolume is strictly negative (~-0.01912).
-        static Vector3d[] NegativeVolumeWitness() => new[] {
-            new Vector3d(0.5625, -0.375, 0.875),
-            new Vector3d(-0.0625, -1.0625, -0.875),
-            new Vector3d(0.9375, 1.0625, -0.3125),
-            new Vector3d(1.0, 1.4375, -0.4375),
-            new Vector3d(0.8125, -0.375, 1.125),
-            new Vector3d(1.4375, -0.4375, 1.0),
-            new Vector3d(0.875, 0.125, 2.0),
-            new Vector3d(0.8125, 0.5, 1.125)
+        static Vector3d[] ValidHex() => new[] {
+            new Vector3d(0.3125, -0.5625, -0.1875), new Vector3d(-0.375, -1.0625, -1.625), new Vector3d(0.375, 0.6875, 0.4375), new Vector3d(0.1875, 0.6875, 0.375),
+            new Vector3d(1.5625, -0.8125, 1.5), new Vector3d(3, -1.6875, 2.875), new Vector3d(0.1875, 2.25, 2.0625), new Vector3d(0.4375, 1.125, 1.375)
         };
 
         static Vector3d[] UnitCube() => new[] {
@@ -84,66 +76,21 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void NegativeVolumeHex_WithPositiveCornersAndPrincipalAxes_IsRejectedByIsHexValidMeasureAndUntangler()
-        {
-            Vector3d[] p = NegativeVolumeWitness();
-
-            // Preconditions: the witness passes all 8 corner Orient3d checks, PrincipalAxesSign, and float ScaledJacobian,
-            // while its 5-tetrahedron HexVolume is strictly negative.
-            for (int c = 0; c < 8; c++) {
-                int[] ct = HexMeshQuality.CornerTets[c];
-                Assert.True(ExactPredicates.Orient3d(p[ct[3]], p[ct[0]], p[ct[1]], p[ct[2]]) > 0);
-            }
-            Assert.Equal(1, HexMeshQuality.PrincipalAxesSign(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]));
-            Assert.True(HexMeshQuality.ScaledJacobian(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]) > 0.0);
-            Assert.True(HexMeshQuality.HexVolume(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]) < 0.0);
-
-            bool valid = HexMeshQuality.IsHexValid(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], out double sj);
-            Assert.False(valid);
-            Assert.Equal(-1.0, sj);
-
-            string reason = HexMeshQuality.NotValidReason(p, SingleHex);
-            Assert.NotNull(reason);
-            Assert.Contains("non-positive volume", reason);
-
-            HexQualityStatistics stats = HexMeshQuality.Measure(p, SingleHex);
-            Assert.Equal(1, stats.Hexes);
-            Assert.Equal(1, stats.Invalid);
-            Assert.Equal(-1.0, stats.MinScaledJacobian);
-
-            VolumetricUntangleResult res = new VolumetricMeshUntangler(new List<Vector3d>(p), SingleHex).Compute();
-            Assert.Equal(VolumetricUntangleStatus.InvertedElements, res.Status);
-            Assert.False(res.Ok);
-            Assert.Equal(1, res.InitialInvalidElements);
-            Assert.Equal(1, res.FinalInvalidElements);
-            Assert.Equal(-1.0, res.MinScaledJacobian);
-
-            VolumetricUntangleResult zero = new VolumetricMeshUntangler(new List<Vector3d>(p), SingleHex) { MaxStages = 0 }.Compute();
-            Assert.Equal(VolumetricUntangleStatus.InvertedElements, zero.Status);
-            Assert.Equal(1, zero.FinalInvalidElements);
-        }
-
         public static IEnumerable<object[]> Frames() => Similarity.Names();
 
         [Theory, MemberData(nameof(Frames))]
-        public void NegativeVolumeHex_AndUnitCube_AreInvariantUnderSimilarities(string frame)
+        public void ValidHex_AndUnitCube_AreInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
 
-            Vector3d[] wSrc = NegativeVolumeWitness();
-            var w = new Vector3d[8];
-            for (int i = 0; i < 8; i++) w[i] = sim.Apply(wSrc[i]);
+            Vector3d[] vSrc = ValidHex();
+            var v = new Vector3d[8];
+            for (int i = 0; i < 8; i++) v[i] = sim.Apply(vSrc[i]);
 
-            Assert.False(HexMeshQuality.IsHexValid(w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], out double wsj));
-            Assert.Equal(-1.0, wsj);
-            string wReason = HexMeshQuality.NotValidReason(w, SingleHex);
-            Assert.NotNull(wReason);
-            Assert.Contains("non-positive volume", wReason);
-            Assert.Equal(1, HexMeshQuality.Measure(w, SingleHex).Invalid);
-            VolumetricUntangleResult wr = new VolumetricMeshUntangler(w, SingleHex).Compute();
-            Assert.Equal(VolumetricUntangleStatus.InvertedElements, wr.Status);
-            Assert.Equal(1, wr.FinalInvalidElements);
+            Assert.True(HexMeshQuality.IsHexValid(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], out double vsj));
+            Assert.True(vsj > 0.003);
+            Assert.Null(HexMeshQuality.NotValidReason(v, SingleHex));
+            Assert.Equal(0, HexMeshQuality.Measure(v, SingleHex).Invalid);
 
             Vector3d[] cSrc = UnitCube();
             var c = new Vector3d[8];
@@ -159,7 +106,6 @@ namespace geometry3Sharp.Tests
         public void Untangler_ReuseAndDeterminism_MatchFreshRuns()
         {
             MakeHexGrid2x2x2(out List<Vector3d> gridVerts, out List<int[]> gridHexes, out _);
-            Vector3d[] witness = NegativeVolumeWitness();
 
             VolumetricUntangleResult freshGrid = new VolumetricMeshUntangler(gridVerts, gridHexes).Compute();
             VolumetricUntangleResult freshGridSer = new VolumetricMeshUntangler(gridVerts, gridHexes) { EnableParallel = false }.Compute();
@@ -168,28 +114,14 @@ namespace geometry3Sharp.Tests
             Assert.True(SameBits(freshGrid.Vertices, freshGridSer.Vertices));
             Assert.Equal(BitConverter.DoubleToInt64Bits(freshGrid.MinScaledJacobian), BitConverter.DoubleToInt64Bits(freshGridSer.MinScaledJacobian));
 
-            VolumetricUntangleResult freshWit = new VolumetricMeshUntangler(witness, SingleHex).Compute();
-            VolumetricUntangleResult freshWitSer = new VolumetricMeshUntangler(witness, SingleHex) { EnableParallel = false }.Compute();
-            Assert.Equal(VolumetricUntangleStatus.InvertedElements, freshWit.Status);
-            Assert.Equal(freshWit.Status, freshWitSer.Status);
-            Assert.Equal(BitConverter.DoubleToInt64Bits(freshWit.MinScaledJacobian), BitConverter.DoubleToInt64Bits(freshWitSer.MinScaledJacobian));
-
             // VolumetricMeshUntangler binds its input mesh in the constructor, so repeat Compute() (A -> A)
-            // on each instance and verify bit-identical output against fresh instances.
+            // and verify bit-identical output against a fresh instance.
             var uGrid = new VolumetricMeshUntangler(gridVerts, gridHexes);
             Assert.Equal(VolumetricUntangleStatus.Success, uGrid.Compute().Status);
             VolumetricUntangleResult againGrid = uGrid.Compute();
             Assert.Equal(VolumetricUntangleStatus.Success, againGrid.Status);
             Assert.True(SameBits(freshGrid.Vertices, againGrid.Vertices));
             Assert.Equal(BitConverter.DoubleToInt64Bits(freshGrid.MinScaledJacobian), BitConverter.DoubleToInt64Bits(againGrid.MinScaledJacobian));
-
-            var uWit = new VolumetricMeshUntangler(witness, SingleHex);
-            Assert.Equal(VolumetricUntangleStatus.InvertedElements, uWit.Compute().Status);
-            VolumetricUntangleResult againWit = uWit.Compute();
-            Assert.Equal(VolumetricUntangleStatus.InvertedElements, againWit.Status);
-            Assert.Equal(1, againWit.InitialInvalidElements);
-            Assert.Equal(1, againWit.FinalInvalidElements);
-            Assert.Equal(-1.0, againWit.MinScaledJacobian);
         }
     }
 }

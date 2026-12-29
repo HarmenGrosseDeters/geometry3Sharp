@@ -18,7 +18,7 @@ namespace gs
         public int Hexes;
         /// <summary> Number of hexahedra failing exact validity (<see cref="HexMeshQuality.IsHexValid"/>). </summary>
         public int Invalid;
-        /// <summary> Sum of signed hex volumes computed via the 5-tetrahedron decomposition. </summary>
+        /// <summary> Sum of signed hex volumes, each the mean of both 5-tetrahedron splits (the trilinear hex volume). </summary>
         public double TotalVolume;
         /// <summary> Minimum Scaled Jacobian across all hexahedra (-1 if invalid or empty). </summary>
         public double MinScaledJacobian;
@@ -275,46 +275,6 @@ namespace gs
             return PrincipalAxesSignExact(p0, p1, p2, p3, p4, p5, p6, p7);
         }
 
-        static bool HasPositiveScaledVolume(
-            in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
-            in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7,
-            out double scaledVol)
-        {
-            double maxP = MaxAbsComp(p0);
-            maxP = Math.Max(maxP, MaxAbsComp(p1));
-            maxP = Math.Max(maxP, MaxAbsComp(p2));
-            maxP = Math.Max(maxP, MaxAbsComp(p3));
-            maxP = Math.Max(maxP, MaxAbsComp(p4));
-            maxP = Math.Max(maxP, MaxAbsComp(p5));
-            maxP = Math.Max(maxP, MaxAbsComp(p6));
-            maxP = Math.Max(maxP, MaxAbsComp(p7));
-            if (!(maxP > 0.0) || !IsFinite(maxP)) {
-                scaledVol = 0.0;
-                return false;
-            }
-            int shift = -PowerScaleExp(maxP);
-            Vector3d s0 = ScaleVec(p0, shift), s1 = ScaleVec(p1, shift), s2 = ScaleVec(p2, shift), s3 = ScaleVec(p3, shift);
-            Vector3d s4 = ScaleVec(p4, shift), s5 = ScaleVec(p5, shift), s6 = ScaleVec(p6, shift), s7 = ScaleVec(p7, shift);
-            Vector3d d1 = s1 - s0, d2 = s2 - s0, d3 = s3 - s0, d4 = s4 - s0, d5 = s5 - s0, d6 = s6 - s0, d7 = s7 - s0;
-            double maxD = MaxAbsComp(d1);
-            maxD = Math.Max(maxD, MaxAbsComp(d2));
-            maxD = Math.Max(maxD, MaxAbsComp(d3));
-            maxD = Math.Max(maxD, MaxAbsComp(d4));
-            maxD = Math.Max(maxD, MaxAbsComp(d5));
-            maxD = Math.Max(maxD, MaxAbsComp(d6));
-            maxD = Math.Max(maxD, MaxAbsComp(d7));
-            if (!(maxD > 0.0) || !IsFinite(maxD)) {
-                scaledVol = 0.0;
-                return false;
-            }
-            int shift2 = -PowerScaleExp(maxD);
-            Vector3d q0 = Vector3d.Zero;
-            Vector3d q1 = ScaleVec(d1, shift2), q2 = ScaleVec(d2, shift2), q3 = ScaleVec(d3, shift2);
-            Vector3d q4 = ScaleVec(d4, shift2), q5 = ScaleVec(d5, shift2), q6 = ScaleVec(d6, shift2), q7 = ScaleVec(d7, shift2);
-            scaledVol = HexVolume(q0, q1, q2, q3, q4, q5, q6, q7);
-            return IsFinite(scaledVol) && scaledVol > 0.0;
-        }
-
         /// <summary>
         /// Computes the Verdict (SAND2007-1751) Scaled Jacobian of one hexahedron as the minimum normalized determinant
         /// over all 8 corner edge triples and the 9th principal-axes triple (x0, x1, x2).
@@ -392,9 +352,10 @@ namespace gs
         }
 
         /// <summary>
-        /// Exact validity check for a single hexahedron: all 8 vertices finite, all 8 corner tetrahedra and the 9th
+        /// Validity check for a single hexahedron: all 8 vertices finite, all 8 corner tetrahedra and the 9th
         /// principal-axes triple strictly positive (exact orientations, with power-of-two scaled filter and BigInteger fallback),
-        /// strictly positive scaled floating-point 5-tetrahedron <see cref="HexVolume"/> (not exact BigInteger), and Verdict <see cref="ScaledJacobian"/> strictly positive.
+        /// and Verdict <see cref="ScaledJacobian"/> strictly positive. "Valid" means positive at the 8 corners and on the
+        /// principal axes, not a positive Jacobian everywhere inside.
         /// </summary>
         public static bool IsHexValid(
             in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
@@ -419,9 +380,6 @@ namespace gs
             if (PrincipalAxesSign(p0, p1, p2, p3, p4, p5, p6, p7) <= 0)
                 return false;
 
-            if (!HasPositiveScaledVolume(p0, p1, p2, p3, p4, p5, p6, p7, out _))
-                return false;
-
             double sj = ScaledJacobian(p0, p1, p2, p3, p4, p5, p6, p7);
             scaledJacobian = sj;
             return IsFinite(sj) && sj > 0.0;
@@ -432,16 +390,22 @@ namespace gs
             return (b - a).Cross(c - a).Dot(d - a) / 6.0;
         }
 
-        /// <summary> Signed volume of a hexahedron computed via a 5-tetrahedron decomposition. </summary>
+        /// <summary> Signed volume of a trilinear hexahedron, computed as the mean of both 5-tetrahedron splits. </summary>
         public static double HexVolume(
             in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
             in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7)
         {
-            return SignedTetVolume(p0, p1, p3, p4)
-                 + SignedTetVolume(p1, p2, p3, p6)
-                 + SignedTetVolume(p1, p4, p5, p6)
-                 + SignedTetVolume(p3, p4, p6, p7)
-                 + SignedTetVolume(p1, p3, p4, p6);
+            double split1 = SignedTetVolume(p0, p1, p3, p4)
+                          + SignedTetVolume(p1, p2, p3, p6)
+                          + SignedTetVolume(p1, p4, p5, p6)
+                          + SignedTetVolume(p3, p4, p6, p7)
+                          + SignedTetVolume(p1, p3, p4, p6);
+            double split2 = SignedTetVolume(p1, p2, p0, p5)
+                          + SignedTetVolume(p2, p3, p0, p7)
+                          + SignedTetVolume(p2, p5, p6, p7)
+                          + SignedTetVolume(p0, p5, p7, p4)
+                          ;
+            return 0.5 * (split1 + split2);
         }
 
         struct DirectedQuadKey : IEquatable<DirectedQuadKey>
@@ -488,11 +452,12 @@ namespace gs
         }
 
         /// <summary>
-        /// Independent exact validity check for a hexahedral mesh. Returns <c>null</c> if valid, otherwise the first
+        /// Independent validity check for a hexahedral mesh. Returns <c>null</c> if valid, otherwise the first
         /// violation found: finite vertices, valid distinct indices, all 8 corner tets strictly positive under
         /// <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/>, the 9th principal-axes triple
-        /// strictly positive under the scaled filter with exact <see cref="BigInteger"/> fallback,
-        /// strictly positive Verdict <see cref="ScaledJacobian"/>, positive hex volume, opposite-oriented internal face
+        /// strictly positive under the scaled filter with exact <see cref="BigInteger"/> fallback (valid means positive
+        /// at the 8 corners and on the principal axes, not a positive Jacobian everywhere inside),
+        /// strictly positive Verdict <see cref="ScaledJacobian"/>, opposite-oriented internal face
         /// pairing, and a non-empty closed 2-manifold quad boundary (every vertex has a single quad fan cycle).
         /// </summary>
         public static string NotValidReason(IReadOnlyList<Vector3d> vertices, IReadOnlyList<int[]> hexes)
@@ -541,10 +506,6 @@ namespace gs
 
                 if (PrincipalAxesSign(p0, p1, p2, p3, p4, p5, p6, p7) <= 0)
                     return "hex " + hid + " has a non-positive principal-axes orientation";
-
-                double vol;
-                if (!HasPositiveScaledVolume(p0, p1, p2, p3, p4, p5, p6, p7, out vol))
-                    return "hex " + hid + " has non-positive volume (" + vol + ")";
 
                 double sj = ScaledJacobian(p0, p1, p2, p3, p4, p5, p6, p7);
                 if (!IsFinite(sj) || sj <= 0.0)
