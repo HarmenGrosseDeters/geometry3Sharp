@@ -142,6 +142,24 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(r.LargestErrorEstimate / size, 0.5 * r0.LargestErrorEstimate / m.GetBounds().DiagonalLength, 2 * r0.LargestErrorEstimate / m.GetBounds().DiagonalLength);
         }
 
+        // beyond an extent of 2^32 the quadrics are in a frame of their own
+        [Theory]
+        [InlineData(1099511627776.0)]
+        [InlineData(1 / 1099511627776.0)]
+        public void ExtremeSizes_GiveTheScaledResult(double scale)
+        {
+            DMesh3 m = Leaves(10, 12, 6, 0.3), reference = new DMesh3(m), scaled = new DMesh3(m);
+            foreach (int v in m.VertexIndices())
+                scaled.SetVertex(v, scale * m.GetVertex(v));
+            Reducer r0 = Reduce(reference, 0.4), r = Reduce(scaled, 0.4);
+            foreach (int v in scaled.VertexIndices())
+                scaled.SetVertex(v, scaled.GetVertex(v) / scale);
+            Assert.True(r0.LargestErrorEstimate > 0);
+            Assert.Equal(r0.LargestErrorEstimate, r.LargestErrorEstimate / scale, 1e-9 * r0.LargestErrorEstimate);
+            Assert.Equal(reference.TriangleCount, scaled.TriangleCount);
+            Assert.True(Largest(m, scaled) < 0.004);
+        }
+
         [Fact]
         public void Estimate_FollowsTheTrueDistance()
         {
