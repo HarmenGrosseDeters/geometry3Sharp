@@ -232,16 +232,6 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // all vertices are at one height of a search direction: the search must not look at all of them for each rim edge (it took a minute)
-        [Fact]
-        public void Rims_AreFoundFastInAFlatModel()
-        {
-            DMesh3 m = Ribbon(25000);
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            Assert.Equal(50000, new Reducer(m).find_rims().Count);
-            Assert.True(watch.Elapsed.TotalSeconds < 2, $"{watch.Elapsed.TotalSeconds:F1} s");
-        }
-
         // a thin solid with a sharp edge all round is no sheet: its edge may move with its faces
         [Fact]
         public void ThinEdgeOfASolid_IsNoRim()
@@ -336,38 +326,6 @@ namespace geometry3Sharp.Tests
             AxisAlignedBox3d box = m.GetBounds();
             double d = c.Vertices().Max(p => box.Distance(p)) / box.DiagonalLength;
             Assert.True(d < 0.25, $"{d}, {c.TriangleCount} triangles");
-        }
-
-        // the target of a constraint takes the middle row of a sheet far out of its box: the edges between such vertices are never too far outside (they would come
-        // back into the queue forever)
-        [Fact]
-        public void RowOnATargetFarAway_IsReduced()
-        {
-            const int n = 12;
-            var m = new DMesh3(false);
-            for (int j = 0; j <= n; ++j)
-                for (int i = 0; i <= n; ++i)
-                    m.AppendVertex(new Vector3d(i, j, 0) / n);
-            for (int j = 0; j < n; ++j)
-                for (int i = 0; i < n; ++i) {
-                    int a = j * (n + 1) + i;
-                    m.AppendTriangle(a, a + 1, a + n + 2);
-                    m.AppendTriangle(a, a + n + 2, a + n + 1);
-                }
-            var constraints = new MeshConstraints();
-            var plane = new FarPlane();
-            for (int i = 1; i < n; ++i) {
-                int v = n / 2 * (n + 1) + i;
-                constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(plane));
-                if (i > 1)
-                    constraints.SetOrUpdateEdgeConstraint(m.FindEdge(v - 1, v), new EdgeConstraint(EdgeRefineFlags.NoConstraint, plane));
-            }
-            var watch = System.Diagnostics.Stopwatch.StartNew();
-            var r = new Reducer(m) { MinimizeQuadricPositionError = false, CheckSelfIntersections = false, Progress = new ProgressCancel(() => watch.Elapsed.TotalSeconds > 3) };
-            r.SetExternalConstraints(constraints);
-            r.ReduceToTriangleCount(4);
-            Assert.True(watch.Elapsed.TotalSeconds < 3, $"{m.TriangleCount} left");
-            Assert.True(m.Vertices().Count(p => p.z == 5) is > 0 and < 3, $"{m.Vertices().Count(p => p.z == 5)} on the target");
         }
 
         class FarPlane : IProjectionTarget
@@ -563,6 +521,53 @@ namespace geometry3Sharp.Tests
         {
             public double Height, Wave;
             public Vector3d Project(Vector3d p, int id = -1) => new Vector3d(0.9 * p.x, 0.9 * p.y, Height + Wave * Math.Sin(5 * p.x + 7 * p.y));
+        }
+
+        // (assertions on wall time run alone, WallClockGuardTests)
+        [Collection(WallClockCollection.Name)]
+        public class OnTheClock
+        {
+            // all vertices are at one height of a search direction: the search must not look at all of them for each rim edge (it took a minute)
+            [Fact]
+            public void Rims_AreFoundFastInAFlatModel()
+            {
+                DMesh3 m = Ribbon(25000);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Equal(50000, new Reducer(m).find_rims().Count);
+                Assert.True(watch.Elapsed.TotalSeconds < 2, $"{watch.Elapsed.TotalSeconds:F1} s");
+            }
+
+            // the target of a constraint takes the middle row of a sheet far out of its box: the edges between such vertices are never too far outside (they would come
+            // back into the queue forever)
+            [Fact]
+            public void RowOnATargetFarAway_IsReduced()
+            {
+                const int n = 12;
+                var m = new DMesh3(false);
+                for (int j = 0; j <= n; ++j)
+                    for (int i = 0; i <= n; ++i)
+                        m.AppendVertex(new Vector3d(i, j, 0) / n);
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) {
+                        int a = j * (n + 1) + i;
+                        m.AppendTriangle(a, a + 1, a + n + 2);
+                        m.AppendTriangle(a, a + n + 2, a + n + 1);
+                    }
+                var constraints = new MeshConstraints();
+                var plane = new FarPlane();
+                for (int i = 1; i < n; ++i) {
+                    int v = n / 2 * (n + 1) + i;
+                    constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(plane));
+                    if (i > 1)
+                        constraints.SetOrUpdateEdgeConstraint(m.FindEdge(v - 1, v), new EdgeConstraint(EdgeRefineFlags.NoConstraint, plane));
+                }
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var r = new Reducer(m) { MinimizeQuadricPositionError = false, CheckSelfIntersections = false, Progress = new ProgressCancel(() => watch.Elapsed.TotalSeconds > 3) };
+                r.SetExternalConstraints(constraints);
+                r.ReduceToTriangleCount(4);
+                Assert.True(watch.Elapsed.TotalSeconds < 3, $"{m.TriangleCount} left");
+                Assert.True(m.Vertices().Count(p => p.z == 5) is > 0 and < 3, $"{m.Vertices().Count(p => p.z == 5)} on the target");
+            }
         }
     }
 }

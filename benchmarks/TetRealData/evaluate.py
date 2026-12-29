@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The rates of the tet meshers on real models (#2964) from the rows of run.sh. Usage: evaluate.py [--class=<arm>] <rows files or job logs>
-Right: the method says success within 900 s, the judge says SOLVED with both surfaces at most 2 % of the diagonal apart, and the second check passes (the default has the judge only). Rates are of closed inputs.
+Right: the method says success within 900 s, the judge says SOLVED with both surfaces at most 2 % of the diagonal apart, and the second check passes (the wrap has the judge only). Rates are of closed inputs.
 --class: the arm to read as the class, where a run called it otherwise; its rows with the arm `library` are then left out. Of several rows of one model and arm the last ones count."""
 import math
 import re
@@ -8,8 +8,8 @@ import statistics
 import sys
 from math import comb, sqrt
 
-ARMS = ("library", "finished", "default")
-NAMES = {"library": "MeshEnvelopeTetrahedralization", "finished": "SurfaceTolerance", "default": "default"}
+ARMS = ("library", "finished", "wrap")
+NAMES = {"library": "MeshEnvelopeTetrahedralization", "finished": "SurfaceTolerance", "wrap": "wrap"}
 CANARY = ("218730", "tets 4827,", "DA99F21DFF80")
 SECONDS = 900
 
@@ -64,7 +64,7 @@ def judged_right(r, limit=2.0):
 
 
 def right(r, limit=2.0):
-    return judged_right(r, limit) and (r["arm"] == "default" or r.get("sides", "").startswith("PASSES"))
+    return judged_right(r, limit) and (r["arm"] == "wrap" or r.get("sides", "").startswith("PASSES"))
 
 
 def wilson(k, n, z=1.96):
@@ -100,7 +100,7 @@ def main(paths, the_class="library"):
     # (none of these goes without a word: the first two are in no rate, the last two count as not right)
     for text, them in (("not known whether closed, in no rate:", [i for i in ids if not state(i, rows, facts)]), ("closed without a volume, in no rate:", [i for i in ids if state(i, rows, facts) == "no volume"]),
                        ("no result:", [(i, a) for i in closed for a in arms if "judge" not in get(i, a)]),
-                       ("right by the judge, without a second check:", [(i, a) for i in closed for a in arms if a != "default" and judged_right(get(i, a)) and "sides" not in get(i, a)])):
+                       ("right by the judge, without a second check:", [(i, a) for i in closed for a in arms if a != "wrap" and judged_right(get(i, a)) and "sides" not in get(i, a)])):
         if them:
             print(f"{len(them)} {text}", them)
     if not closed:

@@ -1189,7 +1189,7 @@ def source_contract():
     norm = lambda x: re.sub(r'\s+', '', re.sub(r'//[^\n]*', '', x))
     # the further parts of the class hold no code that writes a position or a drift record, proposes a moved vertex or judges
     # an edit: the facts below are read from CLASS_FILES only
-    for part in ('PairTests', 'HubIndex', 'Components'):
+    for part in ('PairTests', 'HubIndex', 'Components', 'PointTriangles'):
         code = re.sub(r'//[^\n]*', '', (ROOT / ('mesh_ops/MeshRoundingRepair.%s.cs' % part)).read_text(encoding='utf-8-sig'))
         found = re.search(r'Mesh\.Set|\bset_vertex\(|\bmoved(V|V2|Pos|Pos2)\s*=[^=]|\bimproves(_core)?\(|\bcommit_drift\b|'
                           r'\bproposed_drift\b|\bwithin_bound\b|\bAllowedPositionF\b|\btry_move_pair\b|\brefCarry\b|'

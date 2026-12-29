@@ -25,10 +25,11 @@ namespace g3cli.Tests
         [Fact]
         public void ThinSheet_IsRefusedAsNotResolved_AndWritesNothing()
         {
-            // a wall far thinner than two cubes: marching cubes loses most of it, TpmsLattice returns NotResolved (#1596), the CLI reports it and writes no file
+            // SchwarzP sheet at VF = 0.5, Divisions = 12 stays on marching cubes (wall >= 2 cubes),
+            // and a 0.25-period box loses its wall so TpmsLattice returns NotResolved (#1596); the CLI reports it and writes no file
             string output = m.Path_("tpms_thin.obj");
             File.Delete(output);
-            var (exit, r) = Run("tpms", output, "--wall-thickness", "0.04", "--divisions", "12", "--compact");
+            var (exit, r) = Run("tpms", output, "--type", "schwarz_p", "--volume-fraction", "0.5", "--divisions", "12", "--box-max", "0.25,0.25,0.25", "--compact");
             AssertError(exit, r, "operation_failed", "not_resolved");
             Assert.Contains("thinner than about two cubes", S(r["message"]));
             Assert.Contains("raise divisions", S(r["message"]));

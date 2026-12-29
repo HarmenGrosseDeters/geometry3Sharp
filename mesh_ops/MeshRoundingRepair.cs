@@ -960,7 +960,7 @@ namespace g3
         // the box tree's hits of a query in near (reused)
         readonly List<int> hits = new List<int>();
         // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test (outside check mode
-        // without those that query_group_triangle never found)
+        // without those that query_group_triangle never found); only of the searches with ExactVertexF, the others don't count them (LastSharedSearchAxes)
         internal long AxisApartPairs;
         // for tests: Apply on this thread tests every box pair of a full pair search (no separating axes: the reference,
         // the results must be the same)
@@ -969,9 +969,11 @@ namespace g3
         // a full pair search over more triangles than this takes no separating axes (20 doubles per triangle in one
         // array; the search then tests every box pair, as before). The limit keeps the array at 1 GiB (int.MaxValue / 16
         // doubles), below every runtime's limit for one object (2 GB on .NET Framework, Array.MaxLength on .NET Core) and
-        // below int offsets, so that above it the search is the same on all runtimes. For tests: set lower
+        // below int offsets, so that above it the search is the same on all runtimes
         internal const int DefaultMaxAxesTriangles = (int.MaxValue / 16) / TriangleSeparatingAxes.Stride;
-        internal static volatile int MaxAxesTriangles = DefaultMaxAxesTriangles;
+        // for tests: a lower limit for Apply on this thread (0: the default)
+        [ThreadStatic] internal static int MaxAxesTrianglesOnThisThread;
+        static int max_axes_triangles() { return MaxAxesTrianglesOnThisThread > 0 ? MaxAxesTrianglesOnThisThread : DefaultMaxAxesTriangles; }
         // for tests: the queries of near compared with a scan (CheckOnThisThread)
         internal long NearChecks;
         // for tests: the builds of the tree of the changed triangles in the last Apply
@@ -1027,6 +1029,8 @@ namespace g3
         [ThreadStatic] internal static int HubDegreeOverrideOnThisThread;
         // for tests: hub vertices and fallback all-pair stars handled in the last full pair search that used hubs
         internal int LastFullSearchHubs, LastFullSearchStarsAllPairs;
+        // for tests: the triangles that got separating axes in the last search shared with MeshRepairMetrics
+        internal int LastSharedSearchAxes;
         // for tests: the passes go on proposing edits past the effort limit, as before the stop (every one is rejected at
         // the limit, so the mesh is the same; only SmallestRejectedDrift can be smaller)
         internal bool ProposePastTheLimit;
@@ -1262,7 +1266,7 @@ namespace g3
             ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = PartJumpsRefused = 0;
             EarlyRemovedAllDoomed = false;
-            LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
+            LastFullSearchHubs = LastFullSearchStarsAllPairs = LastSharedSearchAxes = 0;
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
@@ -1288,6 +1292,10 @@ namespace g3
             ConflictSearchProposals = 0;
             JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
             OpenEdgePairTests = 0;
+            SmallerMoves = 0;
+            SmallestMovePairTests = 0;
+            openEdgesLeft = openEdgesTried = false;
+            PointTrianglesRemoved = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
@@ -1486,7 +1494,7 @@ namespace g3
             pendingFromMesh = PendingBoxesFromMeshOnThisThread;
             DirtyTreeBuilds = 0;
             MaxPendingScanned = 0;
-            FullPairSearches = IncrementalPairSearches = UnchangedPairSearches = 0;
+            FullPairSearches = IncrementalPairSearches = UnchangedPairSearches = KeptTreeSearches = 0;
             ProposalsPastTheLimit = 0;
             PairTestsChecked = FilterDecisions = 0;
             checkedThreads.Clear();
@@ -1599,14 +1607,16 @@ namespace g3
                 && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                 joint_sample_stage(ref pairs, ref bad);
             // the same with whole points, those at open edges too (only where asked for)
-            if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || (PointIdF != null && false_contacts().Count > 0)))
-                open_edge_stage(ref pairs, ref bad, false);
+            if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+                open_edges(ref pairs, ref bad);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
-            if ((MovePointsAtOpenEdges || CureCrossedContacts) && MaxPasses > 0 && pairs.Count == 0 && crossed_left() > 0
-                && (bad.Count == 0 || (MovePointsAtOpenEdges == false && CureCrossedBesideDegenerate))) {
+            if (LeaveCrossedToOthers && openEdgesTried == false && crossed_left() > 0)
+                openEdgesLeft = true;
+            if ((moves_open_edges() || CureCrossedContacts) && MaxPasses > 0 && pairs.Count == 0 && crossed_left() > 0
+                && (bad.Count == 0 || (moves_open_edges() == false && CureCrossedBesideDegenerate))) {
                 int before = InitialCrossedContacts;
                 open_edge_stage(ref pairs, ref bad, true);
                 contact_order_stage(false);
@@ -1623,6 +1633,9 @@ namespace g3
                 measure_now();
             measureDue = false;
             drop_snapshot();
+            // last what no move of points can cure (only where asked for): no vertex moves after it
+            if (moves_open_edges() && MaxPasses > 0 && bad.Count > 0 && stopped == false)
+                take_out_point_triangles(pairs, bad);
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
             degenerateLeft = bad;
