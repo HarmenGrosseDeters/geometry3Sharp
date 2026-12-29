@@ -29,9 +29,21 @@ namespace g3
         // exactly by a power of two, so the order is the old one wherever the floats did not overflow or underflow. Set by InitializeQueue, fixed for a run.
         protected double PriorityScale = 1;
 
-        float priority(double err)
+        internal float priority(double err)
         {
             return (float)(err * PriorityScale);
+        }
+
+        // An error is a sum of squares: below zero it is only rounding, and means 0. In a flat area nearly all errors are such rounding, because the best point is the
+        // minimum of the rounded sum, and the vertex that has swallowed the most has the largest sums and so the lowest values. Taken by those values it is chosen again
+        // and again, up to a star of 26,000 edges, and each collapse there walks through all of them: minutes instead of seconds (#4644). So errors of 0 or less are
+        // one and the same, before all others, and among them the edge whose vertices have the fewest edges goes first; that spreads the collapses over the flat area
+        internal virtual float queue_priority(int eid, double err)
+        {
+            if (!(err <= 0))
+                return priority(err);
+            Index2i ev = mesh.GetEdgeV(eid);
+            return -1.0f / (mesh.GetVtxEdgeCount(ev.a) + mesh.GetVtxEdgeCount(ev.b));
         }
 
         // 2^-e for the median of the positive finite errors in [2^e, 2^(e+1)); 1 if there is none
@@ -67,6 +79,8 @@ namespace g3
                     return;
             }
 
+            bool[] onTarget = constraints != null ? new bool[MaxEID] : null;
+
             // vertex quadrics can be computed in parallel
             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
                 if (rep != null && Cancelled())
@@ -74,6 +88,10 @@ namespace g3
                 for (int eid = start_eid; eid <= end_eid; eid++) {
                     if (is_queued(eid)) {
                         Index2i ev = mesh.GetEdgeV(eid);
+                        if (onTarget != null && both_on_one_target(ev.a, ev.b)) {
+                            onTarget[eid] = true;
+                            continue;
+                        }
                         QuadricError Q = edge_quadric(ev.a, ev.b);
                         Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
                         errors[eid] = evaluate(ref Q, opt);
@@ -86,10 +104,21 @@ namespace g3
             if (rep != null && Cancelled())
                 return;
 
+            // (these ask the caller's target: on this thread and in the order of the ids, since a target may keep a state)
+            for (int eid = 0; onTarget != null && eid < MaxEID; ++eid) {
+                if (onTarget[eid] == false)
+                    continue;
+                Index2i ev = mesh.GetEdgeV(eid);
+                QuadricError Q = edge_quadric(ev.a, ev.b);
+                Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
+                errors[eid] = evaluate(ref Q, opt);
+                EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
+            }
+
             PriorityScale = priority_scale_for(errors);
             float[] edgeErrors = new float[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
-                edgeErrors[i] = priority(errors[i]);
+                edgeErrors[i] = is_queued(i) ? queue_priority(i, errors[i]) : 0;
 
             // sorted pq insert is faster, so sort edge errors array and index map
             int[] indices = new int[MaxEID];
@@ -145,8 +174,34 @@ namespace g3
                 }
             }
 
-            // [TODO] if we have constraints, we should apply them here, for same reason as bdry above...
+            // the same for constraints: the error has to be that of the point CollapseEdge() will use, else an edge that would pull a crease to a fixed vertex
+            // inside a flat face counts as free
+            if (constraints != null && CostConstrainedPoint) {
+                VertexConstraint ca = constraints.GetVertexConstraint(ea), cb = constraints.GetVertexConstraint(eb);
+                if (ca.Fixed != cb.Fixed)
+                    return mesh.GetVertex(ca.Fixed ? ea : eb);
+                if (ca.Fixed == false && ca.Target != cb.Target && (ca.Target == null || cb.Target == null))
+                    return mesh.GetVertex(ca.Target != null ? ea : eb);
+                if (both_on_one_target(ea, eb))
+                    return ca.Target.Project(free_optimum(ref q, ea, eb), eb);      // (the collapse puts the best point onto it)
+            }
+            return free_optimum(ref q, ea, eb);
+        }
 
+        // the caller's target is asked for the point of such an edge, so never from several threads
+        bool both_on_one_target(int ea, int eb)
+        {
+            if (constraints == null || CostConstrainedPoint == false)
+                return false;
+            VertexConstraint ca = constraints.GetVertexConstraint(ea), cb = constraints.GetVertexConstraint(eb);
+            return ca.Target != null && ca.Target == cb.Target && ca.Fixed == false && cb.Fixed == false;
+        }
+
+        /// <summary> false: edges with a constrained end are ranked by the point they would have without it, the old rule (tests, and PartitionedReduction for its own cuts) </summary>
+        internal bool CostConstrainedPoint = true;
+
+        Vector3d free_optimum(ref QuadricError q, int ea, int eb)
+        {
 			if (MinimizeQuadricPositionError == false) {
 				return project(mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5);
 			} else {
@@ -222,9 +277,9 @@ namespace g3
 				double err = evaluate(ref Q, opt);
                 EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
 				if ( EdgeQueue.Contains(eid) ) {
-					EdgeQueue.Update(eid, priority(err));
+					EdgeQueue.Update(eid, queue_priority(eid, err));
 				} else {
-					EdgeQueue.Insert(eid, priority(err));
+					EdgeQueue.Insert(eid, queue_priority(eid, err));
 				}
 			}			
 		}

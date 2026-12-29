@@ -42,6 +42,7 @@ namespace g3
                 List<List<int>> groups = moved_groups(from);
                 if (groups.Count == 0)
                     return;
+                sampleOpenParts = null;
                 sample_find_contacts();
                 // (most points can go back alone, which costs little: they leave few for the rest)
                 foreach (List<int> g in groups) {

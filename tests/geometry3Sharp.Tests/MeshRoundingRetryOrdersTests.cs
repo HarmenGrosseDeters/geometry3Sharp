@@ -91,7 +91,8 @@ namespace geometry3Sharp.Tests
         {
             return new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) {
                 SafeRounding = true, StrictRounding = true, RoundingRetryOrders = retries, FirstRepairMaxPassesForTests = firstPasses,
-                RetryMaxPassesForTests = retryPasses, RoundingMaxPairTests = maxPairTests
+                RetryMaxPassesForTests = retryPasses, RoundingMaxPairTests = maxPairTests,
+                RoundingLeftoverCure = false
             };
         }
 

@@ -90,7 +90,7 @@ namespace gs
         public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
 
         /// <summary>
-        /// "" or NestingAmbiguous, EmptyResult or SelfIntersectingResult after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it; the other failures (see Compute()) leave it empty
+        /// "", NestingAmbiguous, EmptyResult, SelfIntersectingResult or "cancelled" (CancelF ended Compute() or FinishPostProcess()) after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it; the other failures (see Compute()) leave it empty
         /// </summary>
         public string ResultReason { get; private set; } = "";
 
@@ -301,6 +301,14 @@ namespace gs
         /// (also after an earlier success); true otherwise.
         /// </returns>
         public bool Compute()
+        {
+            bool ok = compute_framed();
+            if (ok == false && cancelSeen)
+                ResultReason = "cancelled";
+            return ok;
+        }
+
+        bool compute_framed()
         {
             // always on a copy scaled by a power of two to an extent in [1, 2) (exact; an extent that is already in [1, 2) is used as it
             // is): the grid takes a float cell size (infinite above 3e38, 0 below 1e-45), the squares of lengths overflow, and the
@@ -607,7 +615,7 @@ namespace gs
             bool empty = cancelled == false && (finished == null || finished.TriangleCount == 0) && has_volume(Mesh, MeshRepairMetrics.TriangleBounds(Mesh));
             if (cancelled || empty) {
                 Result = null;
-                if (empty) ResultReason = EmptyResult;
+                ResultReason = cancelled ? "cancelled" : EmptyResult;
                 StoppedOnSelfIntersections = false;
                 return;
             }

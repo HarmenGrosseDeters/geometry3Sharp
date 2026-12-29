@@ -248,7 +248,7 @@ namespace gs
                 bounds.Contain(v);
             }
             if (Mesh.TriangleCount == 0 || !Mesh.IsClosed())
-                return fail(CutStatus.OpenInput, "the mesh is not closed");
+                return fail(CutStatus.OpenInput, "the mesh is not closed: weld and repair it first (MeshRobustRepair), or cut the open surface with MeshPlaneCut");
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(Mesh) > 0)
                 return fail(CutStatus.InconsistentOrientation, "the triangles are not consistently oriented");
 
