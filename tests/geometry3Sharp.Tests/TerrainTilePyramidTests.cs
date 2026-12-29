@@ -348,14 +348,17 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            // Confirm bottomZ is strictly below every valid surface vertex on every shared seam at every level.
+            // Confirm bottomZ is strictly below every valid shared-step seam node (ignoring unused orphan nodes and one-sided coastlines).
             for (int sy = 1; sy < p.TilesY; ++sy) {
                 for (int tx = 0; tx < p.TilesX; ++tx) {
                     double bot = p.SeamBottomH[tx, sy];
                     if (double.IsNaN(bot)) continue;
                     int gy = sy * p.TileSize, gi0 = tx * p.TileSize, gi1 = Math.Min(gi0 + p.TileSize, g.NX - 1);
-                    for (int i = gi0; i <= gi1; ++i)
-                        if (HeightGrid.IsData(g[i, gy])) Assert.True(bot < g[i, gy]);
+                    for (int i = gi0; i < gi1; ++i)
+                        if (CellOk(g, i, gy - 1) && CellOk(g, i, gy)) {
+                            Assert.True(bot < g[i, gy]);
+                            Assert.True(bot < g[i + 1, gy]);
+                        }
                 }
             }
             for (int ty = 0; ty < p.TilesY; ++ty) {
@@ -363,8 +366,11 @@ namespace geometry3Sharp.Tests
                     double bot = p.SeamBottomV[sx, ty];
                     if (double.IsNaN(bot)) continue;
                     int gx = sx * p.TileSize, gj0 = ty * p.TileSize, gj1 = Math.Min(gj0 + p.TileSize, g.NY - 1);
-                    for (int j = gj0; j <= gj1; ++j)
-                        if (HeightGrid.IsData(g[gx, j])) Assert.True(bot < g[gx, j]);
+                    for (int j = gj0; j < gj1; ++j)
+                        if (CellOk(g, gx - 1, j) && CellOk(g, gx, j)) {
+                            Assert.True(bot < g[gx, j]);
+                            Assert.True(bot < g[gx, j + 1]);
+                        }
                 }
             }
         }
