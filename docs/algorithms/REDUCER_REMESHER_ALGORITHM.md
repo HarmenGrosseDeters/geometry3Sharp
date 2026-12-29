@@ -175,6 +175,8 @@ Each has its own guards: with `MinTriangleQuality` above 0 (default 0.2) no oper
 
 **Separate sweeps** (`SeparateSweeps`, default on). The pass goes over all edges three times: splits only, then collapses only, then flips only. A collapse that would leave an edge longer than the upper bound is refused. In a single walk such a collapse cuts across thin walls and the edge is split again later, which was the source of most crossings on long thin models.
 
+Each sweep first finds the edges it can change, in the order of their ids and on all cores: too short, too long, or a flip that improves the numbers of edges at the vertices or a thin triangle (`may_change`, the first tests of `ProcessEdge`). Then it visits only those and the edges beside each change, in the usual order. The result is the same bit for bit as visiting every edge. A subclass with its own `ProcessEdge` still sees every edge.
+
 **Keeping narrow gaps** (`KeepNarrowGaps`, default on) changes three things: a collapse moves onto one of its ends and not to the midpoint; a collapse may not turn a neighbouring triangle by more than 20 degrees; and smoothing moves vertices only along the surface. It also has rules at sharp bends: a flip may not turn a triangle by more than 30 degrees; at a knife edge (two sides meeting at less than about 26 degrees) a collapse keeps the edge's vertex and smoothing leaves it in place; and a vertex on a crease (a bend of 45 degrees or more) moves only along it.
 
 Two further rules need separate sweeps and the quality bound. An edge beside a longer edge that may not be split is not split if that would give a flat triangle. And a move may not turn a flat triangle against its neighbours.
