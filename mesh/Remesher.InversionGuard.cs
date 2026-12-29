@@ -99,7 +99,7 @@ namespace g3 {
         /// status: the area of the parts with a border as the mesh is now, divided by that before the first pass (#4613): remeshing can eat an open mesh from its
         /// borders and holes, and for such parts ClosedVolumeRatio says nothing. Summed when it is read, for the mesh of that moment, so changes by the caller count.
         /// Below 1 is not always a loss: folds and noise that are smoothed away take area with them. One number for the whole mesh, as ClosedVolumeRatio.
-        /// NaN before the first pass, without a part that has a border, and with RejectInvertingPasses off.
+        /// NaN before the first pass, if no part had a border then, and with RejectInvertingPasses off.
         /// </summary>
         public double OpenAreaRatio {
             get {

@@ -76,6 +76,17 @@ namespace g3cli.Tests
             }
         }
 
+        // a loss of more than 25 % has the warning about the lost shape, and not a second one for the same loss
+        [Fact]
+        public void Remesh_ThatLosesTheShape_SaysSoOnce()
+        {
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("lost.obj"), "--edge-length", "1.6", "--crease-angle", "0", "--compact");
+            Assert.Equal(0, exit);
+            Assert.True((bool)r["surface_lost"] && (double)r["volume_ratio"] < 0.75, $"{r["volume_ratio"]}");
+            Assert.Single(Warn(r), w => w.Contains("volume"));
+            Assert.DoesNotContain(Warn(r), w => w.Contains("a smaller edge length keeps more"));
+        }
+
         [Fact]
         public void Simplify_ReachableTarget_HasNoWarning()
         {
