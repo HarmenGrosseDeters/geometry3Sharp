@@ -68,7 +68,7 @@ namespace gs
                     loss.InputDistanceFound = largest;
                 } else {
                     // rare, so the exact answer may cost more: how far it is, and whether only the depth of the subdivision ran out
-                    var distance = new MeshHausdorffDistance(input, result) { Symmetric = false, Tolerance = 0.05 * targetEdgeLength, SpatialB = tree };
+                    var distance = new MeshHausdorffDistance(input, result) { Symmetric = false, Tolerance = 0.05 * targetEdgeLength, SpatialB = tree, PatchBound = false };
                     bool ok = distance.Compute();
                     loss.InputDistanceFound = ok ? distance.LowerBound : double.NaN;
                     loss.SurfaceLost = !ok || !(distance.UpperBound <= targetEdgeLength);

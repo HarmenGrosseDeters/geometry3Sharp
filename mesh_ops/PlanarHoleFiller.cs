@@ -124,12 +124,19 @@ namespace g3
 
         /// <summary>
         /// Compute the fill mesh and append it.
-        /// This returns false if anything went wrong, eg a hole loop that is not cut out (DroppedHoleLoops). 
+        /// This returns false if anything went wrong, eg a hole loop that is not cut out (DroppedHoleLoops). A loop vertex with a
+        /// coordinate that is NaN or infinite is refused, and the mesh is not changed.
         /// The Error Feedback properties (.OutputHasCracks, etc) will provide more info.
         /// </summary>
         public bool Fill()
         {
             OutputHasCracks = false;
+            foreach (FillLoop loop in Loops) {
+                foreach (int vid in loop.edgeLoop.Vertices) {
+                    if (Mesh.IsVertex(vid) && Mesh.GetVertex(vid).IsFinite == false)
+                        return false;
+                }
+            }
             compute_polygons();
 
             // translate/scale fill loops to unit box. This will improve

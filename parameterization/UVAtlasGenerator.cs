@@ -66,9 +66,20 @@ namespace g3
         /// <summary>
         /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
         /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
-        /// charts mean longer seams and less coverage
+        /// charts mean longer seams and less coverage. At the default, DefaultMaxCharts, a computation that fails at the
+        /// limit is tried once more with four times as many charts (see ChartLimit); any other value is never exceeded
         /// </summary>
-        public int MaxCharts = 1024;
+        public int MaxCharts = DefaultMaxCharts;
+
+        /// <summary> the default of MaxCharts </summary>
+        public const int DefaultMaxCharts = 1024;
+
+        /// <summary>
+        /// the chart limit of the result: MaxCharts, or 4 * DefaultMaxCharts where MaxCharts is the default, the atlas at it
+        /// exceeded the distortion limits with the limit reached and at most a quarter of its charts over them, and the try
+        /// with the higher limit was a Success (#4205). Where that try fails too, the result at MaxCharts is kept
+        /// </summary>
+        public int ChartLimit;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
         public double FeatureWeight = 1;
         /// <summary> cones: see ConeFlattening.MaxScaleFactor and MaxCones </summary>
@@ -208,13 +219,61 @@ namespace g3
 
         public bool Compute()
         {
+            bool limitReached;
+            if (computeAtMaxCharts(out limitReached))
+                return true;
+            // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
+            // multiple of the time already spent (#4205)
+            if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
+                || !limitReached || 4L * ChartsOverLimit > ChartCount)
+                return false;
+            // a copy computes, so that a failure leaves the result at MaxCharts
+            var more = (UVAtlasGenerator)MemberwiseClone();
+            more.MaxCharts = RetryLimit;
+            if (!more.compute(LocalFrom))
+                return false;
+            take(more);
+            return true;
+        }
+
+        bool limitStopped;          // a component had charts over the limits with its share of MaxCharts used up
+        /// <summary> the value of MaxCharts that allows the try with more charts (tests lower it) </summary>
+        internal int RetryLimitFrom = DefaultMaxCharts;
+        /// <summary> the limit of that try (tests lower it) </summary>
+        internal int RetryLimit = 4 * DefaultMaxCharts;
+
+        // the result of another computation on the same input
+        void take(UVAtlasGenerator other)
+        {
+            Status = other.Status; Error = other.Error; AtlasMesh = other.AtlasMesh; UV = other.UV;
+            AtlasToInputVertex = other.AtlasToInputVertex; AtlasToInputTriangle = other.AtlasToInputTriangle;
+            TriangleChart = other.TriangleChart; ChartCount = other.ChartCount; ChartsOverLimit = other.ChartsOverLimit;
+            ChartLimit = other.ChartLimit; ConeCount = other.ConeCount; ComponentCount = other.ComponentCount;
+            ConeComponents = other.ConeComponents; SeamLength = other.SeamLength;
+            CollapsedTriangleCount = other.CollapsedTriangleCount; StoredOverlap = other.StoredOverlap;
+            FloatRoundingDefects = other.FloatRoundingDefects; Overlap = other.Overlap; Distortion = other.Distortion;
+            Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
+            Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
+            DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
+        }
+
+        // the atlas with at most MaxCharts charts; limitReached: a computation used all of them
+        bool computeAtMaxCharts(out bool limitReached)
+        {
+            limitReached = false;
             // Large components are segmented by local growing (#3452), which is faster but can need more charts for the
             // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
             // every chart: only successful atlases differ from that way.
             int localPasses = MeshChartSegmentation.LocalPasses;
             if (compute(LocalFrom))
                 return true;
-            return MeshChartSegmentation.LocalPasses != localPasses && compute(int.MaxValue);
+            limitReached = limitStopped;
+            if (MeshChartSegmentation.LocalPasses == localPasses)
+                return false;
+            if (compute(int.MaxValue))
+                return true;
+            limitReached |= limitStopped;
+            return false;
         }
 
         /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
@@ -222,7 +281,7 @@ namespace g3
 
         bool compute(int localFrom)
         {
-            Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
+            Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
@@ -391,6 +450,9 @@ namespace g3
                 return false;
             used = result.Count;
             double over = areaOverLimits(result);
+            // (a later pass can end with fewer charts than the budget, and so can a component whose share of it is used up)
+            if (over > 0 && used >= budget)
+                limitStopped = true;
             // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
             // surface is over the limits it cannot close the gap, at several times the work of the first
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
@@ -891,7 +953,8 @@ namespace g3
                     + (overflow ? ", UVs out of the float range" : "");
             } else if (ChartsOverLimit > 0) {
                 Status = UVAtlasStatus.DistortionLimitExceeded;
-                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits";
+                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits"
+                    + (Method != Methods.SingleChart && ChartCount >= MaxCharts ? "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help" : "");
             } else
                 Error = null;   // a chart attempt that failed and was replaced (eg a disc cut, then a split) is not an error of the result
             if (scaleExp != 0) {

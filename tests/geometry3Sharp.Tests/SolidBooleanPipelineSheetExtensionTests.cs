@@ -137,7 +137,6 @@ namespace geometry3Sharp.Tests
             Assert.Single(p.Report.SheetExtensions);
             SolidBooleanSheetExtension e = p.Report.SheetExtensions[0];
             Assert.Equal(1, e.Input);
-            Assert.True(e.Stated);
             Assert.Equal(Status.Success, e.Status);
             Assert.True(e.Applied);
             Assert.True(e.InResult);
@@ -155,7 +154,7 @@ namespace geometry3Sharp.Tests
         // ---- stated or routed ----
 
         [Fact]
-        public void StatedSheets_DoesNotExtendAnAutoRoutedTool_ButAlsoAutoRoutedToolsDoes()
+        public void AnAutoRoutedTool_IsNeverExtended_AndTheSameSheetStatedIs()
         {
             foreach (Modes mode in new[] { Modes.Off, Modes.StatedSheets }) {
                 var no = Make(new[] { Cube(), Short(0.005) }, mode, false);
@@ -164,20 +163,15 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("SheetRole,Grid,Fallback,Refused", Names(no));
                 Assert.Empty(no.Report.SheetExtensions);
             }
-            var p = Make(new[] { Cube(), Short(0.005) }, Modes.AlsoAutoRoutedTools, false);
+            // the value that extended routed tools too was removed (2): it is refused, not read as some other mode
+            var gone = Make(new[] { Cube(), Short(0.005) }, (Modes)2, false);
+            Assert.False(gone.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, gone.Status);
+            var p = Make(new[] { Cube(), Short(0.005) }, Modes.StatedSheets, true);
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertCut(p, Kept);
-            // (the grid retry comes first and does not help; then the extension; the sheet is routed again for the run with the extended sheet)
-            Assert.Equal("SheetRole,Grid,SheetExtension,SheetRole", Names(p));
-            SolidBooleanSheetExtension e = p.Report.SheetExtensions.Single();
-            Assert.False(e.Stated);
-            Assert.True(e.InResult);
-            Assert.Contains("routed to the sheet role", p.Report.Route[2].Reason);
-            // a sheet that is stated is extended in this mode too
-            var stated = Make(new[] { Cube(), Short(0.005) }, Modes.AlsoAutoRoutedTools, true);
-            Assert.True(stated.Compute(), stated.Error);
-            AssertCut(stated, Kept);
-            Assert.True(stated.Report.SheetExtensions.Single().Stated);
+            Assert.Equal("SheetExtension", Names(p));
+            Assert.True(p.Report.SheetExtensions.Single().InResult);
         }
 
         // ---- what stays refused: the run continues as without the option ----
@@ -234,12 +228,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.08, false)]
-        [InlineData(0.08, true)]
-        public void ASheetBeyondTheDepthLimit_IsRefused_WithTheHelpersReason_AndTheRunGoesOnAsWithoutTheOption(double share, bool stated)
+        [InlineData(0.08)]
+        public void ASheetBeyondTheDepthLimit_IsRefused_WithTheHelpersReason_AndTheRunGoesOnAsWithoutTheOption(double share)
         {
-            Modes mode = Modes.AlsoAutoRoutedTools;
-            var p = Make(new[] { Cube(), Short(share) }, mode, stated);
+            const bool stated = true;
+            var p = Make(new[] { Cube(), Short(share) }, Modes.StatedSheets, stated);
             var without = Without(new[] { Cube(), Short(share) }, stated);
             Assert.False(p.Compute());
             Assert.False(without.Compute());
@@ -255,22 +248,38 @@ namespace geometry3Sharp.Tests
             Assert.Contains("refused: DepthAboveLimit", step.Change);
             Assert.Contains("the run goes on without it", step.Change);
             // (the steps of a run that was not done are not kept)
-            Assert.Equal(stated ? "SheetExtension" : "SheetRole,Grid,SheetExtension,Fallback,Refused", Names(p));
+            Assert.Equal("SheetExtension", Names(p));
         }
 
         [Fact]
-        public void ARefusedExtension_StillLetsTheHoleFillFallbackRun()
+        public void ARoutedShortSheet_AfterAStatedOne_IsNotExtendedInTheSameLoop()
         {
-            // the open tool, refused as a sheet and not extended (too deep), goes to the repair of InputRepair as without the option
+            // a stated short sheet, and a box without its lid near the surface that the pipeline routes itself: the run with the first strip names the box, whose extension
+            // would give an open pocket (volume 414.5) with Success instead of the closed box's 415.3
+            DMesh3 box = SheetGeometry.Box(3, 3, 7, 7, 7, 9.95);
+            foreach (int t in box.TriangleIndices().ToArray())
+                if (box.GetTriCentroid(t).z > 9.9) box.RemoveTriangle(t, true);
+            var p = Make(new[] { Cube(), Short(0.005), box }, Modes.StatedSheets, false, q => {
+                q.InputRoles = new Roles(new[] { Sol, S });
+                q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;
+            });
+            Assert.False(p.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, p.Status);
+            Assert.Equal(1, p.Report.SheetExtensions.Single().Input);
+        }
+
+        [Fact]
+        public void ARoutedShortSheet_GoesToTheRepair_AsWithoutTheOption()
+        {
             Action<SolidBooleanPipeline> repair = q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;
-            var p = Make(new[] { Cube(), Short(0.08) }, Modes.AlsoAutoRoutedTools, false, repair);
-            var without = Without(new[] { Cube(), Short(0.08) }, false, repair);
+            var p = Make(new[] { Cube(), Short(0.005) }, Modes.StatedSheets, false, repair);
+            var without = Without(new[] { Cube(), Short(0.005) }, false, repair);
             bool a = p.Compute(), b = without.Compute();
             Assert.Equal(b, a);
             AssertSameAsWithout(p, without);
             Assert.Contains("Fallback", Names(p));
             Assert.Contains("InputRepair", Names(p));
-            Assert.Equal(Status.DepthAboveLimit, p.Report.SheetExtensions.Single().Status);
+            Assert.Empty(p.Report.SheetExtensions);
         }
 
         [Fact]
@@ -344,17 +353,15 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(true)]
-        [InlineData(false)]
         public void OnlyTheRefusedSheetIsContinued_ASheetThatCutsIsNotTouched(bool stated)
         {
             // sheet 1 reaches through the cube (it cuts as it is), sheet 2 ends short
             DMesh3 through = SheetGeometry.Grid(new[] { -2.3, 5.0, 12.1 }, Ys, (x, y) => 3 + 0.3 * Math.Max(0, x - 5), true);
-            var p = Make(new[] { Cube(), through, Short(0.005, 7, false) }, Modes.AlsoAutoRoutedTools, stated);
+            var p = Make(new[] { Cube(), through, Short(0.005, 7, false) }, Modes.StatedSheets, stated);
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             AssertCut(p, 400);
             SolidBooleanSheetExtension e = p.Report.SheetExtensions.Single();
             Assert.Equal(2, e.Input);
-            Assert.Equal(stated, e.Stated);
             Assert.True(e.InResult);
         }
 
@@ -375,14 +382,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(false)]
         [InlineData(true)]
         public void ASheetThatIsRefusedAgainAfterItsExtension_IsNotExtendedAgain(bool stated)
         {
             // ConfigureBoolean puts the sheet as given back into every boolean (a stand-in for a run that does not accept what the helper accepted)
             DMesh3 original = Short(0.005);
             int configured = 0;
-            Modes mode = Modes.AlsoAutoRoutedTools;
+            Modes mode = Modes.StatedSheets;
             var p = Make(new[] { Cube(), Short(0.005) }, mode, stated, q => {
                 q.AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None;
                 q.ConfigureBoolean = op => { ++configured; op.Meshes[1] = original; };
@@ -390,7 +396,7 @@ namespace geometry3Sharp.Tests
             var without = Without(new[] { Cube(), Short(0.005) }, stated, q => q.AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None);
             Assert.False(p.Compute());
             Assert.False(without.Compute());
-            Assert.Equal(2 + (stated ? 0 : 1), configured);                 // the first cut, the cut with the extended sheet, and for a routed tool the fallback
+            Assert.Equal(2, configured);                 // the first cut and the cut with the extended sheet
             SolidBooleanSheetExtension e = p.Report.SheetExtensions.Single();
             Assert.True(e.Applied);
             Assert.False(e.InResult);
@@ -427,7 +433,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFlushRim_IsCuredByTheGridRetryFirst_TheExtensionIsNotReached()
         {
-            var p = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D) { RepairOnRefusal = false, SheetExtension = Modes.AlsoAutoRoutedTools };
+            var p = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D) { RepairOnRefusal = false, SheetExtension = Modes.StatedSheets };
             var without = new SolidBooleanPipeline(new List<DMesh3> { FlushBlock(), FlushCutter() }, D) { RepairOnRefusal = false };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             Assert.True(without.Compute(), without.Error);
@@ -483,22 +489,15 @@ namespace geometry3Sharp.Tests
             Assert.InRange(m.Area, 0.5 * p.Report.SheetExtensions[0].AddedArea, 2 * p.Report.SheetExtensions[0].AddedArea);
         }
 
-        // ---- MinThickness and thin inputs: measured on the inputs as given ----
+        // ---- MinThickness and thin inputs: a stated sheet is a cutting surface, not a thin solid ----
 
         [Fact]
-        public void MinThickness_MeasuresTheSheetAsGiven_NotWithTheStrip()
+        public void MinThickness_DoesNotCountAStatedSheetAsThin_AlsoWhereItIsExtended()
         {
-            Action<SolidBooleanPipeline> thin = q => q.MinThickness = 1;
-            var p = Make(new[] { Cube(), Short(0.005) }, Modes.AlsoAutoRoutedTools, false, thin);
-            var without = Without(new[] { Cube(), Short(0.005) }, false, thin);
+            var p = Make(new[] { Cube(), Short(0.005) }, Modes.StatedSheets, true, q => q.MinThickness = 1);
             Assert.True(p.Compute(), p.Status + " " + p.Error);
-            Assert.False(without.Compute());
-            Assert.Equal(Short(0.005).TriangleCount, p.Report.InputTriangles[1]);
-            SolidBooleanThinInput a = p.Report.ThinInputs.Single(t => t.Index == 1), b = without.Report.ThinInputs.Single(t => t.Index == 1);
-            Assert.Equal(b.Area, a.Area);
-            Assert.Equal(b.Volume, a.Volume);
-            Assert.Equal(b.Thickness, a.Thickness);
-            Assert.False(a.Closed);
+            AssertCut(p, Kept);
+            Assert.DoesNotContain(p.Report.ThinInputs, t => t.Index == 1);
         }
 
         // ---- UncutSide is passed through ----
@@ -605,15 +604,15 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Frames))]
-        public void ARimAtEightPercent_IsRefusedInEveryFrame_AndARimAtHalfAPercentIsExtendedInAutoRoutedMode(string frame)
+        public void ARimAtEightPercent_IsRefusedInEveryFrame_AndARimAtHalfAPercentIsExtended(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            var deep = Make(InFrame(s, Cube(), Short(0.08)).ToArray(), Modes.AlsoAutoRoutedTools, false);
+            var deep = Make(InFrame(s, Cube(), Short(0.08)).ToArray(), Modes.StatedSheets, true);
             Assert.False(deep.Compute());
             Assert.Equal(Status.DepthAboveLimit, deep.Report.SheetExtensions.Single().Status);
-            var shallow = Make(InFrame(s, Cube(), Short(0.005)).ToArray(), Modes.AlsoAutoRoutedTools, false);
+            var shallow = Make(InFrame(s, Cube(), Short(0.005)).ToArray(), Modes.StatedSheets, true);
             Assert.True(shallow.Compute(), s.Name + ": " + shallow.Error);
-            Assert.Equal("SheetRole,Grid,SheetExtension,SheetRole", Names(shallow));
+            Assert.Equal("SheetExtension", Names(shallow));
         }
 
         // The depth limit is a share of the sheet's bounding box diagonal, which a rotation changes: a rim at 5.5 % of the diagonal in the frame of the axes is above the 5 %,
@@ -742,9 +741,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ALidlessBoxTool_IsContinuedAndCutAsAnOpenPocket_InAutoRoutedMode_WhereTheRepairWouldGiveACavity()
+        public void ALidlessBoxTool_IsNotCutAsAnOpenPocket_ButRepairedToTheCavity()
         {
-            // pinned behaviour of AlsoAutoRoutedTools (see the enum): a closed body that lost its top face just under the surface is continued to the surface
+            // a closed body that lost its top face just under the surface looks like a sheet with a short rim: it is not continued to the surface (that would give a
+            // pocket of volume 872.0 with Success), the tool goes to the repair
             var tool = new DMesh3(SheetGeometry.Box(3, 3, 2, 7, 7, 9.95));
             foreach (int t in tool.TriangleIndices().ToArray()) {
                 Vector3d c = tool.GetTriCentroid(t);
@@ -754,53 +754,26 @@ namespace geometry3Sharp.Tests
             var repaired = Make(new[] { Cube(), tool }, Modes.Off, false, q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair);
             Assert.True(repaired.Compute(), repaired.Error);
             Assert.InRange(Volume(repaired.Result), 872.7, 872.9);
-            var p = Make(new[] { Cube(), tool }, Modes.AlsoAutoRoutedTools, false, q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair);
+            var p = Make(new[] { Cube(), tool }, Modes.StatedSheets, false, q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair);
             Assert.True(p.Compute(), p.Error);
-            AssertCut(p, 872.0);
-            SolidBooleanSheetExtension e = p.Report.SheetExtensions.Single();
-            Assert.False(e.Stated);
-            Assert.True(e.AddedArea > 0);
-            // StatedSheets does not do it: the tool goes to the repair
-            var stated = Make(new[] { Cube(), tool }, Modes.StatedSheets, false, q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair);
-            Assert.True(stated.Compute(), stated.Error);
-            Assert.Empty(stated.Report.SheetExtensions);
-            Assert.InRange(Volume(stated.Result), 872.7, 872.9);
+            Assert.Empty(p.Report.SheetExtensions);
+            Assert.InRange(Volume(p.Result), 872.7, 872.9);
         }
 
         [Fact]
-        public void TheHelperTime_IsInTheReport_AlsoWhereTheRunWentOnToTheFallback()
+        public void TheHelperTime_IsInTheReport_AlsoWhereTheExtensionIsRefused()
         {
-            // the too-deep routed tool on a round workpiece (the helper takes a few milliseconds there): the helper ran and refused, the fallback's run has its own report; the time is carried over
+            // the too-deep sheet on a round workpiece (the helper takes a few milliseconds there): the helper ran and refused, the fallback's run has its own report; the time is carried over
             DMesh3 ball = SheetGeometry.Sphere(new Vector3d(0, 0, 0), 5, 40);
             DMesh3 sheet = SheetGeometry.Grid(new[] { -6.3, -2, 0, 2, 3.5 }, new[] { -6.3, -3, 0, 3, 6.3 }, (x, y) => 0, true);
-            var p = Make(new[] { ball, sheet }, Modes.AlsoAutoRoutedTools, false, q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair);
+            var p = Make(new[] { ball, sheet }, Modes.StatedSheets, true);
             p.Compute();
-            Assert.Contains("Fallback", Names(p));
             Assert.Equal(Status.DepthAboveLimit, p.Report.SheetExtensions.Single().Status);
-            Assert.True(p.Report.SheetExtensionMilliseconds > 0, "the helper time is carried over to the report of the fallback run");
+            Assert.True(p.Report.SheetExtensionMilliseconds > 0, "the helper time is in the report of the first run");
         }
 
         // A refused extension gives the run without the option, bit for bit: the result mesh, every report field but the clock, and every route step but SheetExtension
-        // (AssertSameAsWithout). The cases: too deep with a repair that succeeds (a non-empty result), the strip through a tool, the two-sheet strip check in both orders
-        [Fact]
-        public void ARefusedExtension_GivesTheRunWithoutTheOption_BitForBit_AlsoWhereTheFallbackSucceeds()
-        {
-            Action<SolidBooleanPipeline> repair = q => q.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;
-            Func<DMesh3> lidless = () => {
-                var t = new DMesh3(SheetGeometry.Box(3, 3, 2, 7, 7, 8));
-                foreach (int id in t.TriangleIndices().ToArray()) if (t.GetTriCentroid(id).z > 7.9) t.RemoveTriangle(id, true);
-                return t;
-            };
-            var p = Make(new[] { Cube(), lidless() }, Modes.AlsoAutoRoutedTools, false, repair);
-            var without = Without(new[] { Cube(), lidless() }, false, repair);
-            Assert.True(p.Compute(), p.Error);
-            Assert.True(without.Compute(), without.Error);
-            Assert.NotNull(p.Result);
-            Assert.Equal(Status.DepthAboveLimit, p.Report.SheetExtensions.Single().Status);
-            AssertSameAsWithout(p, without);
-            Assert.InRange(Volume(p.Result), 1000 - 16 * 6 - 0.2, 1000 - 16 * 6 + 0.2);     // the closed cavity of the repair
-        }
-
+        // (AssertSameAsWithout). The cases: the strip through a tool, the two-sheet strip check in both orders
         [Fact]
         public void TheStripCheckRefusal_GivesTheRunWithoutTheOption_BitForBit_InBothOrders()
         {

@@ -72,16 +72,14 @@ namespace geometry3Sharp.Tests
 
         // ---- the texts of the steps ----
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void TheExtensionStep_SaysWhichSheetAndWhatWasDone_InExactWords(bool stated)
+        [Fact]
+        public void TheExtensionStep_SaysWhichSheetAndWhatWasDone_InExactWords()
         {
-            var p = Make(new[] { Cube(), Short(0.005) }, Modes.AlsoAutoRoutedTools, stated);
+            var p = Make(new[] { Cube(), Short(0.005) }, Modes.StatedSheets, true);
             Assert.True(p.Compute(), p.Status + " " + p.Error);
             SolidBooleanRouteStep step = p.Report.Route.Single(s => s.Name == "SheetExtension");
             SolidBooleanSheetExtension e = p.Report.SheetExtensions.Single();
-            string which = stated ? "input 1, a sheet stated in InputRoles," : "input 1, an open tool that the pipeline routed to the sheet role,";
+            string which = "input 1, a sheet stated in InputRoles,";
             Assert.Equal(which + " is refused by the sheet role with RimInsideWorkpiece (a free edge of the sheet lies inside the workpiece)", step.Reason);
             string depthPercent = (100 * e.DepthRelative).ToString("0.###", CultureInfo.InvariantCulture);
             Assert.Equal("the rim is continued up to the workpiece's surface by a strip of " + e.AddedTriangles + " triangles (the rim is at most " + R(e.Depth) + " inside, "
