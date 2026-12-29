@@ -138,7 +138,7 @@ A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. 
 - **Hidden surface does not count,** eg a closed hollow or parts inside a housing. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
 - **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
 - **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
-- **Cost:** a few percent of the wrap's time at a fine alpha; about a second on one thread where much surface is hidden. A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
+- **Cost:** 4 % of the wrap's time in sum at the fine alpha of the table; where much surface is hidden or the wrap itself is quick, up to a few seconds on top. A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
 
 ```csharp
 var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 100 };
@@ -151,10 +151,10 @@ Real files ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/
 | `Alpha` | Files with the mark | Median `LostSurfaceShare` |
 |---|---|---|
 | diagonal / 20 (default) | 97 % and 98 % | 21 % and 28 % |
-| diagonal / 100 | 78 % and 85 % | 0.9 % and 1.9 % |
-| at most 0.25 mm, for 3D printing | 30 % and 53 % | |
+| diagonal / 100 | 79 % and 86 % | 0.9 % and 1.9 % |
+| at most 0.25 mm, for 3D printing | 31 % and 52 % | 0 and 0.2 % |
 
-In the last row an independent comparison of the shapes had judged each file. The limit was chosen on these files: the mark was on 77 of 94 files that had lost shape and on 2 of 150 right ones.
+In the last row an independent comparison of the shapes had judged each file. The limit was chosen on these files: the mark was on 77 of 94 files that had lost shape and on 3 of 150 right ones.
 
 ### Narrow gaps (`GuardNarrowPassages`, default `true`)
 
