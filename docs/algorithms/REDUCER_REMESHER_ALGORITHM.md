@@ -183,7 +183,7 @@ Each sweep first finds the edges it can change, in the order of their ids and on
 
 Two further rules need separate sweeps and the quality bound. An edge beside a longer edge that may not be split is not split if that would give a flat triangle. And a move may not turn a flat triangle against its neighbours.
 
-`SeparateSweeps` and `KeepNarrowGaps` are off in `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro`. The quad mesher first makes its remeshed copy with both (without these rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
+`SeparateSweeps` and `KeepNarrowGaps` are also on in `RegionRemesher` and `RemesherPro` (#4607), where the queued passes of `RemesherPro` keep one walk over the edges and take only the limit on collapses. They are off in `EdgeLoopRemesher` and the hole fills. The quad mesher first makes its remeshed copy with both (without these rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
 
 **Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `collapse_creates_flat`, `collapse_stays_near`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_improves_poor`, `flip_turns_triangle`, `border_rank`, `has_flat_neighbour`, `split_flattens_at_fixed_edge`, `split_creates_intersection_counted`, `update_after_split`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
