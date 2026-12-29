@@ -218,5 +218,74 @@ namespace geometry3Sharp.Tests
             Reduce(old, line(), 0.3, true);
             Assert.True(Largest(m, now) < 1e-6 && Largest(m, old) > 0.01, $"{Largest(m, now)} {Largest(m, old)}");
         }
+
+        // records what it is asked, and its answer depends a little on the last one
+        class Remembering : IProjectionTarget
+        {
+            public readonly List<Vector3d> Asked = new List<Vector3d>();
+            public readonly HashSet<int> Threads = new HashSet<int>();
+            Vector3d last;
+            public Vector3d Project(Vector3d p, int identifier = -1)
+            {
+                lock (Asked) {
+                    Asked.Add(p);
+                    Threads.Add(Environment.CurrentManagedThreadId);
+                    last = p.Normalized * (1 + 1e-3 * last.x);
+                    return last;
+                }
+            }
+        }
+
+        // the caller's target is asked on the caller's thread and in one order, also while the queue is filled in parallel, and for the best point, not the middle of the edge
+        [Fact]
+        public void Target_IsAskedInOrderOnTheCallersThread_ForTheBestPoint()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 20 }.Generate().MakeDMesh();
+            // (edges on the target that share no triangle, else none of them could collapse)
+            var used = new HashSet<int>();
+            var line = new List<int>();
+            foreach (int e in m.EdgeIndices()) {
+                Index2i v = m.GetEdgeV(e);
+                int[] around = new[] { v.a, v.b }.Concat(m.VtxVerticesItr(v.a)).Concat(m.VtxVerticesItr(v.b)).ToArray();
+                if (around.Any(used.Contains))
+                    continue;
+                used.UnionWith(around);
+                line.Add(e);
+            }
+            Assert.True(line.Count > 50);
+            Func<DMesh3, Remembering> run = c => {
+                var target = new Remembering();
+                var cons = new MeshConstraints();
+                foreach (int e in line) {
+                    Index2i v = m.GetEdgeV(e);
+                    cons.SetOrUpdateEdgeConstraint(e, new EdgeConstraint(EdgeRefineFlags.NoFlip, target));
+                    cons.SetOrUpdateVertexConstraint(v.a, new VertexConstraint(target));
+                    cons.SetOrUpdateVertexConstraint(v.b, new VertexConstraint(target));
+                }
+                long before = gParallel.SmallLoopBudgetTicksOnThisThread;
+                gParallel.SmallLoopBudgetTicksOnThisThread = -1;        // (the parallel path)
+                try {
+                    var r = new Reducer(c);
+                    r.SetExternalConstraints(cons);
+                    r.ReduceToTriangleCount(m.TriangleCount / 3);
+                } finally {
+                    gParallel.SmallLoopBudgetTicksOnThisThread = before;
+                }
+                Assert.Equal(new[] { Environment.CurrentManagedThreadId }, target.Threads);
+                return target;
+            };
+            DMesh3 first = new DMesh3(m);
+            Remembering asked = run(first);
+            Assert.True(line.Count(first.IsEdge) < line.Count, "no edge on the target was collapsed");
+            for (int i = 0; i < line.Count; ++i) {
+                Vector3d middle = m.GetEdgePoint(line[i], 0.5), p = asked.Asked[i];
+                Assert.True(p.Distance(middle) < 0.05 && p.Length > middle.Length + 1e-4, $"{i}: {p} at the edge around {middle}");
+            }
+            for (int k = 0; k < 3; ++k) {
+                DMesh3 again = new DMesh3(m);
+                run(again);
+                Assert.Equal("", Invariance.Difference(first, again));
+            }
+        }
     }
 }
