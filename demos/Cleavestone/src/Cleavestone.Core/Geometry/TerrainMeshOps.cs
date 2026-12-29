@@ -896,7 +896,6 @@ public static class TerrainMeshOps
         var offsetOp = new MeshOffset(targetComponent, distance)
         {
             RelativeCellSize = 0.5,
-            MaxCellRefinements = 1,
             MaxGridNodes = 250000,
             RefineMissingSurface = false     // a coarse shell for show: thin leftovers would need up to a million triangles
         };

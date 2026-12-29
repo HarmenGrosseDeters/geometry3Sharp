@@ -39,7 +39,13 @@ Traps, dead ends and a symptom table that the code does not show, for [BOOLEAN_A
 - The cell graph is tested against the per-piece path.
 - `BooleanCertificate` is the only check of a whole result from the inputs alone.
 
-More dropped ideas are in [the reflection report](../research/BOOLEAN_REFLECTION.md). "s3" to "s8" in the speed ledger are section numbers of the long paper as of commit `0771d22c`.
+More dropped ideas are in [the reflection report](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/5236e5c4bcfe501f87bfd9454726c41b0561fa7f/docs/internal/research/BOOLEAN_REFLECTION.md). "s3" to "s8" in the speed ledger are section numbers of the long paper as of commit `0771d22c`.
+
+## Effort and triangulation details
+
+- **What the neighbours count (#2478):** The neighbours counted are those the edit does not remove and the star filter does not take; the hub index lists little more than these, so a repair at a vertex of thousands of edges stops later or not at all.
+- **The scan charge (#2478 lever B):** A query that the hub index or the batch answers is also charged the vertex-star size of its hub, at 1/1024 pair test per triangle, so that the effort follows the mesh and not the structure that lists the star. The contract and the pinned ledger tests: [ROUNDING_EFFORT_CHARGE.md](ROUNDING_EFFORT_CHARGE.md).
+A face of an input mesh that is cut at more than 64 points is re-triangulated with its points inserted in a biased randomized order along a Hilbert curve (BRIO, Amenta, Choi, Rote 2003) instead of the sorted order, which made the work grow quadratically on a wall crossed by thousands of nearly collinear points (a rotated box wall cut by a fan cylinder of 128k triangles: the triangulation phase 5.3 s to 0.85 s, edge flips 4.9 million to 0.13 million). The points, the constraint edges and the topology do not change; flat regions whose points lie on a common circle can have other diagonals, and the triangle order of such a face can differ (#2451). Faces with 64 points or fewer are unchanged.
 
 ## Open
 
@@ -56,6 +62,7 @@ If that result is closed, oriented and has the right volume (`IndependentChecks.
 | Symptom | Phase it points to | First diagnostic |
 |---|---|---|
 | `InvalidInput`, `OpenInput`, `InconsistentOrientation`, `SelfIntersectingInconsistent`, `SheetRefused` | P0 (`OpenInput`, `SheetRefused` can also come from P5) | `Status`, `Error`, `ReorientedTriangles`, `ExactWinding` |
+| `InsideOutInput` | P5 (`ExactMeshBoolean.InsideOut.cs`: the pieces whose decision changes with the absolute values of the negative winding numbers, then the parts of negative volume they belong to) | `Error`; the same run with `RefuseInsideOutInputs = false` and `CountInsideOutCells = true` |
 | `BudgetExceeded`, or a huge piece count | P2 or P3 | `Counts["predicted_pieces"]`, `["piece_lower_bound"]`, `["pieces"]`; `PhaseMilliseconds["merge.*"]` |
 | Time in `intersections` | P2 | `Counts["candidate_pairs"]`, `["intersecting_pairs"]`, `["coplanar_tests"]`, `["used_linear_coplanar_pairs"]`, `["path_choice_*"]` |
 | Time in `merge.points2` or memory growth | P3 | `Counts["merged_points"]`, `["points"]` (many equal implicit points) |

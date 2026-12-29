@@ -49,7 +49,6 @@ namespace geometry3Sharp.Tests
             if (tm.BoundarySlideFactor > 0) {
                 imp.InputTree = new DMeshAABBTree3(input, true);
                 imp.BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset;
-                imp.TangentOnly = tm.BoundaryMovesTangentOnly;
             }
             cfg(imp);
             imp.Run();

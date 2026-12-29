@@ -27,7 +27,7 @@ namespace gs
         /// Why not the repair first: a repair can change a solid that the boolean takes as it is, and on real files that order gave more wrong solids (#1786).
         ///
         /// An open tool of a Difference may be a cutting surface, and its closed copy a solid that the caller did not mean (#1211). OpenShare decides: up to
-        /// RepairOnRefusalMarkOpenShare it is repaired as a solid with holes; above RepairOnRefusalMaxOpenShare it stays the cutting surface that the pipeline takes it for, next to
+        /// an open share of 0.25 it is repaired as a solid with holes; above an open share of 0.45 it stays the cutting surface that the pipeline takes it for, next to
         /// the repaired first input; between them it stays that too, but if that run is refused as well, it is closed into a solid and the result is always marked
         /// (SolidBooleanInputRepair.ClosedSurface, Report.RepairVolumeNotConfirmed). Give a cutting surface the role Sheet
         /// </summary>
@@ -37,27 +37,27 @@ namespace gs
         /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this is taken as a cutting surface and never closed.
         /// The default lies below an open half sphere (0.5), a U-shaped sheet and a flat one (1); six open web models that are meant as solids have 0.27 to 0.42 (#1786). 1 or more: never refused
         /// </summary>
-        public double RepairOnRefusalMaxOpenShare = 0.45;
+        internal double RepairOnRefusalMaxOpenShare = 0.45;
 
         /// <summary>
         /// RepairOnRefusal: a result with the repaired copy of an input whose OpenShare is above this is marked (Report.RepairVolumeNotConfirmed): nobody can know the missing part, and
-        /// VolumeIoU does not show it. An open tool of a Difference above this (and not above RepairOnRefusalMaxOpenShare) is tried as a cutting surface first. The default lies above a box without one of its six faces (0.2)
+        /// VolumeIoU does not show it. An open tool of a Difference above this (and not above an open share of 0.45) is tried as a cutting surface first. The default lies above a box without one of its six faces (0.2)
         /// </summary>
-        public double RepairOnRefusalMarkOpenShare = 0.25;
+        internal double RepairOnRefusalMarkOpenShare = 0.25;
 
         /// <summary>
         /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where the result differs from the operation on the inputs as given by more than this share of the solid that the
         /// operation should give (Report.RepairResultError, estimated by sample points), or where it differs and this cannot be excluded. It marks a result and refuses none. With InputRepair
         /// a result that is clearly wrong by more than this is refused with OpenInput (where MeshRobustRepair, which makes a new surface, gave the only closed copy, only if a part is missing too).
-        /// The other mark is RepairOnRefusalMarkOpenShare
+        /// The other mark is an OpenShare above 0.25
         /// </summary>
-        public double RepairOnRefusalMaxResultError = 0.01;
+        internal double RepairOnRefusalMaxResultError = 0.01;
 
         /// <summary>
         /// RepairOnRefusal with a cutting surface among the inputs, where there is no solid to compare the result with: Report.RepairVolumeNotConfirmed is set where a repaired copy shares
         /// less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU). The default is that of MeshRobustRepair.MinVolumeIoU
         /// </summary>
-        public double RepairOnRefusalMinVolumeIoU = 0.99;
+        internal double RepairOnRefusalMinVolumeIoU = 0.99;
 
         /// <summary>
         /// RepairOnRefusal: keeps the repaired copies for further runs with the same input meshes, so that a Union, an Intersection and a Difference of the same two inputs repair each of them once
@@ -94,8 +94,8 @@ namespace gs
 
         /// <summary>
         /// RepairOnRefusal: refuse a result of the repair that would be marked with Report.RepairVolumeNotConfirmed, so that every result with repaired copies is one that the check against the inputs as given
-        /// confirms. An input that is open by more than RepairOnRefusalMarkOpenShare is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default true; false: such a result is returned, marked.
-        /// A refused result is in Report.UnconfirmedResult
+        /// confirms. An input that is open by more than 0.25 is not repaired at all. The first refusal is the result then, Report.RepairResultRefused is set, and the step RepairOnRefusal of the route says what was not confirmed. Default true; false: such a result is returned, marked.
+        /// A refused result is in Report.UnconfirmedResult, and Error names it and this option
         /// A result without a repair is not refused, also where it has a mark of its own (DoubledPartsMode, turned parts, LeftOutParts), except one of the step Residue that lost a tiny part of an input
         /// </summary>
         public bool RepairOnRefusalRefuseNotConfirmed = true;
@@ -388,6 +388,30 @@ namespace gs
             return box.DiagonalLength;
         }
 
+        // what a caller can set to get the answer that RepairOnRefusal did not give (SolidBooleanRouteStep.Note)
+        const string checkMark = " with the mark Report.RepairVolumeNotConfirmed: check it then.";
+        const string returnsMarked = " SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false returns it" + checkMark;
+        const string triesMarked = " SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false (enough alone where the openings are flat) together with SolidBooleanPipeline.RepairOnRefusalNewSurface = true,"
+            + " which closes openings by a guess, lets the repair try it and returns a result, if there is one," + checkMark;
+        const string mayClose = " SolidBooleanPipeline.RepairOnRefusalNewSurface = true lets the repair close the openings by a guess, and with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false such a result is returned" + checkMark;
+
+        // the reason why there are no repaired copies, with the settings that may give an answer
+        static string withSettings(string refused)
+        {
+            const string option = " (RepairOnRefusalRefuseNotConfirmed)";
+            return refused.Replace(option, "") + "." + (refused.Contains(option) ? triesMarked : refused.Contains(MeshRobustRepair.NewSurfaceNeeded) ? mayClose : "");
+        }
+
+        // Error says what RepairOnRefusal did, behind the text of the first refusal (which only names the defect of the input). Not where a later step was cancelled or refused for another reason
+        void addRepairNote()
+        {
+            SolidBooleanRouteStep s = Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
+            if (string.IsNullOrEmpty(s?.Note) || s.Reason != Status + ": " + Error)
+                return;
+            string first = Error.TrimEnd();
+            Error = first + (first.EndsWith(".", StringComparison.Ordinal) ? " " : ". ") + s.Note;
+        }
+
         // The run with repaired copies of the inputs, after a run that was refused, or (notClean) after one whose result has a defect (SolidNotClean: a component that the rounding turned
         // inside out, #1786 pair 307). That result stays unless the new one is a clean solid or has only contacts, and the check against the inputs as given does not mark it
         bool repairedRun(Stopwatch total, bool notClean)
@@ -428,6 +452,7 @@ namespace gs
             }
             if (copies == null) {
                 s.Change = refused + ", so " + kept;
+                s.Note = "RepairOnRefusal gave no answer: " + withSettings(refused);
                 firstReport.RepairResultRefused = hopeless && !noAnswer;
                 firstReport.RepairMilliseconds += repairMs;
                 firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
@@ -484,6 +509,8 @@ namespace gs
                 sheetExtMs += firstExtMs;
                 return done;
             }
+            s.Note = notConfirmed ? "RepairOnRefusal found a result with repaired copies of the inputs that is not confirmed by the inputs as given (" + notConfirmedText(repairs) + "). It is in Report.UnconfirmedResult." + returnsMarked
+                : "The run with repaired copies of the inputs (RepairOnRefusal) gave no answer either: " + (rejected ?? (refused != null ? withSettings(refused) : Status + ": " + Error));
             s.Change = before + "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + "); " + (rejected != null
                 ? rejected + ", so it is rejected and " + kept
                 : "it failed too (" + Status + ": " + Error + "), so " + kept);
@@ -620,7 +647,7 @@ namespace gs
                     double open = OpenShare(given[i]);
                     if (open > RepairOnRefusalMaxOpenShare) {
                         kept += "; input " + i + " is a tool of the Difference and looks like a cutting surface, not like a solid with holes (caps over its boundary would have "
-                            + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, RepairOnRefusalMaxOpenShare is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): it is not repaired";
+                            + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, the limit is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): it is not repaired";
                         continue;
                     }
                     if (open > RepairOnRefusalMarkOpenShare) {

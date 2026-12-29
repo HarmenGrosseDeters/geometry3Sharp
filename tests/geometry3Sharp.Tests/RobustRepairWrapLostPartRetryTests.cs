@@ -272,7 +272,7 @@ namespace geometry3Sharp.Tests
             "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput", "wrapEntry",
             "ApplyCacheOrientedCopyHits" };       // (counted by the cache of the whole run)
         // what Apply() lets go at its end, so that an instance that is kept holds no copy of the input: the retry ran without Apply(), so it still has them
-        static readonly string[] ReleasedFields = { "readCopy", "readCopyOf", "inputSolid", "inputSolidOf", "coreReference" };
+        static readonly string[] ReleasedFields = { "readCopy", "readCopyOf", "inputSolid", "inputSolidOf", "coreReference", "repairedMesh" };
         static string Differences(MeshRobustRepair a, MeshRobustRepair b)
         {
             var sb = new System.Text.StringBuilder();

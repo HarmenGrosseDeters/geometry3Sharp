@@ -327,6 +327,8 @@ namespace g3
             bool bHaveUVs = bUVPerVertex || namedUV != null;
 
             int meshID = builder.AppendNewMesh(bHaveNormals, bHaveColors, bHaveUVs, m_bOBJHasTriangleGroups);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(nVertices, vTriangles.Length);
             for (int k = 0; k < nVertices; ++k) {
                 if (limits != null && (k & 1023) == 0 && limits.Cancel.IsCancellationRequested)
                     return limits.CancelRead();

@@ -57,14 +57,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DefaultIsOn_ExceptInTheUnmeasuredSubclasses()
+        public void DefaultIsOn_ExceptInTheEdgeLoopRemesher()
         {
             Assert.True(new Remesher(new DMesh3()).SeparateSweeps && new Remesher(new DMesh3()).KeepNarrowGaps);
             DMesh3 tube = Tube();
             int[] region = tube.TriangleIndices().Take(20).ToArray();
-            AssertBothOff(new RemesherPro(tube));
-            AssertBothOff(new RegionRemesher(tube, region));
-            AssertBothOff(new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region));
+            foreach (Remesher r in new Remesher[] { new RemesherPro(tube), new RegionRemesher(tube, region), new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region) })
+                Assert.True(r.SeparateSweeps && r.KeepNarrowGaps);
             tube.RemoveTriangle(0);
             AssertBothOff(new EdgeLoopRemesher(tube, new MeshBoundaryLoops(tube).Loops[0]));
         }
