@@ -176,6 +176,9 @@ namespace g3 {
                         iKeep = b; iCollapse = a;
                         vNewPos = vB;
                     }
+                    // (the border may be cut short across a corner, but not through another piece of border there)
+                    if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
+                        goto abort_collapse;
                 }
 
                 if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
@@ -373,6 +376,8 @@ namespace g3 {
                         check_split_vertex(splitInfo.vNew, vMid);
                     if (MaxDeviation > 0)
                         check_split_vertex_band(splitInfo.vNew, vMid);
+                    if (bIsBoundaryEdge)
+                        add_border_vertex(splitInfo.vNew);
                     OnEdgeSplit(edgeID, a, b, splitInfo);
                     DoDebugChecks();
 					return ProcessResult.Ok_Split;
