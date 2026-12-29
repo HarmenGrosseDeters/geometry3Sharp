@@ -46,7 +46,6 @@ namespace geometry3Sharp.Tests
 
         /// <summary> the retries of the caller come first too: what one of them cleans is the same with the option </summary>
         [Theory]
-        [InlineData(1050)]
         [InlineData(1103)]
         [InlineData(1239)]
         public void TheCallersRetries_ComeFirst(int seed)
@@ -63,10 +62,12 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> what they leave is cured then, and the result says so </summary>
-        [Fact]
-        public void WhatTheRetriesLeave_IsCured()
+        [Theory]
+        [InlineData(1050)]
+        [InlineData(1146)]
+        public void WhatTheRetriesLeave_IsCured(int seed)
         {
-            ExactMeshBoolean off = Odd(1146, false, op => op.RoundingRetryOrders = 3), on = Odd(1146, true, op => op.RoundingRetryOrders = 3);
+            ExactMeshBoolean off = Odd(seed, false, op => op.RoundingRetryOrders = 3), on = Odd(seed, true, op => op.RoundingRetryOrders = 3);
             Assert.False(off.RoundingClean);
             Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
             Assert.Equal(1, on.Counts["rounding_leftover_cure"]);
