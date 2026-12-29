@@ -143,11 +143,11 @@ Nearly coincident inputs can create exact vertices that round to colliding `doub
 - **Volume change:** The bound is on the distance, not on the volume: a repair that moves the surface by `MaxDrift` changes the volume by up to that distance times the area (seen: 6.5e-9 on a body of volume 44 after a cut that starts on the face of the previous cut, #2571), so `V(A - B)` can differ from `V(A) - V(A n B)` by far more than rounding (1e-15).
 
   `ExactMeshBoolean.Rounding.VolumeChange` (`VolumeAfter - VolumeBefore`) is that change (including minus the volume of any component the repair removed as tiny or thin, `Rounding.RemovedComponents`); it is 0 when the repair changed nothing. Callers that need the volume of the exact solid use `SafeRounding = false` or `ResultExactVertices`.
-- **Tiny features and chains (#4682, #4688):** Below a size of about `2e-6` of the diagonal of all inputs (2 micrometres on a part of 1 m) don't expect a feature to survive: triangles with less than `1e-12 * diagonal^2` of area count as degenerate and are collapsed.
+- **Tiny features and chains (#4682, #4688):** Below a size of about `2e-6` of the diagonal of the result (2 micrometres on a part of 1 m; with several parts in one result, the box around all of them counts) don't expect a feature to survive: triangles with less than `1e-12 * diagonal^2` of area count as degenerate and are collapsed.
 
   A tiny body beside the part can then lose its shape, or vanish, and a tiny box on a face bends that face by up to the bound. `RoundingClean` is `false` where a body vanished, but stays `true` for the other two. Example: a box of `1e-6` on a unit cube bends the cube's face by `5e-7`.
 
-  A feature that is turned against the face can cut it into thin triangles and bend it a little at larger sizes too (made examples: 15 of 60 at `6e-6` of the diagonal, 3 to 5 of 60 up to `3e-5`, none at `6e-5`). The bend stays within the bound.
+  A feature that is turned against the face can cut it into thin triangles and bend it a little at larger sizes too. In made examples nearly every one did at `3e-6` of the diagonal, about half at `6e-6`, 1 in 9 at `2e-5`, 1 in 40 at `1e-4` and 1 of 600 at `1e-3`. The bend stays within the bound (0.01 mm on a part of 1 m).
 
   The bound holds for one operation, against its own inputs. Many such features in one operation do not add up at one place. In a chain they can, by up to one bound per step, where a new feature is placed on a surface that an earlier step has bent (seen: 3 bounds after 60 steps). The volume errors of all steps add up.
 
