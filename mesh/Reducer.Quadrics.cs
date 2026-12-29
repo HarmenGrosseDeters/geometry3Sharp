@@ -223,79 +223,49 @@ namespace g3
         internal List<int> find_rims()
         {
             var rims = new List<int>();
-            // the third vertices whose double is looked for: in cells of a power of two about as large as the search distance, listed in each cell that they reach
-            var searched = new List<(int v, double r, int rim)>();
-            var cells = new Dictionary<(double size, double x, double y, double z), List<int>>();
-            var sizes = new List<double>();
-            var held = new List<bool>();
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
-                if (et.b == DMesh3.InvalidID || is_rim(et.a, et.b) == false)
+                if (et.b != DMesh3.InvalidID && is_rim(et.a, et.b))
+                    rims.Add(eid);
+            }
+            if (rims.Count == 0)
+                return rims;
+
+            // the vertices in order along a direction that is square to no usual face, so that few of them are at the same height
+            Vector3d along = new Vector3d(0.5341, 0.6173, 0.5777);
+            int n = 0;
+            int[] ids = new int[mesh.VertexCount];
+            double[] heights = new double[mesh.VertexCount];
+            foreach (int vid in mesh.VertexIndices()) {
+                if (mesh.GetVtxEdgeCount(vid) == 0)
                     continue;
-                rims.Add(eid);
-                Index2i other = mesh.GetEdgeOpposingV(eid);
-                held.Add(false);
-                Index2i ev = mesh.GetEdgeV(eid);
-                Vector3d a = in_frame(ev.a), along = in_frame(ev.b) - a;
-                double length = along.Length;
-                foreach (int v in new[] { other.a, other.b }) {
-                    double r = RimGap * (along.Cross(in_frame(v) - a).Length / length);
-                    if (MathUtil.IsFinite(r))
-                        search(v, r, rims.Count - 1);
-                }
+                ids[n] = vid;
+                heights[n++] = in_frame(vid).Dot(along);
             }
-            if (searched.Count > 0) {
-                foreach (int vid in mesh.VertexIndices()) {
-                    if (mesh.GetVtxEdgeCount(vid) == 0)
-                        continue;
-                    Vector3d p = in_frame(vid);
-                    foreach (double size in sizes) {
-                        if (cells.TryGetValue((size, cell(p.x, size), cell(p.y, size), cell(p.z, size)), out List<int> near) == false)
-                            continue;
-                        for (int k = near.Count - 1; k >= 0; --k) {
-                            var (v, r, rim) = searched[near[k]];
-                            if (held[rim])
-                                near.RemoveAt(k);       // (many copies of a sheet at one place: each is asked for once)
-                            else if (v != vid && p.DistanceSquared(in_frame(v)) <= r * r && mesh.FindEdge(v, vid) == DMesh3.InvalidID)
-                                held[rim] = true;
-                        }
-                    }
-                }
-            }
-            var result = new List<int>();
-            for (int i = 0; i < rims.Count; ++i) {
-                if (held[i])
-                    result.Add(rims[i]);
-            }
-            return result;
+            Array.Sort(heights, ids, 0, n);
+            rims.RemoveAll(eid => {
+                Index2i ev = mesh.GetEdgeV(eid), other = mesh.GetEdgeOpposingV(eid);
+                Vector3d a = in_frame(ev.a), edge = in_frame(ev.b) - a;
+                return has_double(other.a, a, edge) == false && has_double(other.b, a, edge) == false;
+            });
+            return rims;
 
             Vector3d in_frame(int vid) => (mesh.GetVertex(vid) - quadricOrigin) * quadricScale;
-            double cell(double x, double size) => Math.Floor(x / size) + 0.0;        // (+ 0.0: no -0, which has another hash code)
 
-            void search(int v, double r, int rim)
+            bool has_double(int v, Vector3d a, Vector3d edge)
             {
-                double size = 1;
-                while (size < 2 * r) size *= 2;
-                while (size > 4 * r && size > 1e-300) size *= 0.5;
-                if (sizes.Contains(size) == false)
-                    sizes.Add(size);
-                searched.Add((v, r, rim));
                 Vector3d p = in_frame(v);
-                Vector3d lo = new Vector3d(cell(p.x - r, size), cell(p.y - r, size), cell(p.z - r, size)), hi = new Vector3d(cell(p.x + r, size), cell(p.y + r, size), cell(p.z + r, size));
-                foreach (double x in ends(lo.x, hi.x))
-                    foreach (double y in ends(lo.y, hi.y))
-                        foreach (double z in ends(lo.z, hi.z)) {
-                            if (cells.TryGetValue((size, x, y, z), out List<int> list) == false)
-                                cells[(size, x, y, z)] = list = new List<int>();
-                            list.Add(searched.Count - 1);
-                        }
-            }
-
-            // (a cell is at least twice the search distance wide, so the search reaches at most two)
-            IEnumerable<double> ends(double lo, double hi)
-            {
-                yield return lo;
-                if (hi != lo) yield return hi;
+                double r = RimGap * (edge.Cross(p - a).Length / edge.Length), h = p.Dot(along), reach = r + 1e-14 * (Math.Abs(p.x) + Math.Abs(p.y) + Math.Abs(p.z));    // (and the rounding of the heights)
+                int k = Array.BinarySearch(heights, 0, n, h - reach);
+                if (k < 0)
+                    k = ~k;
+                while (k > 0 && heights[k - 1] >= h - reach)       // (the search finds any of several equal heights)
+                    k--;
+                for (; k < n && heights[k] <= h + reach; ++k) {
+                    if (ids[k] != v && p.DistanceSquared(in_frame(ids[k])) <= r * r && mesh.FindEdge(v, ids[k]) == DMesh3.InvalidID)
+                        return true;
+                }
+                return false;
             }
         }
 

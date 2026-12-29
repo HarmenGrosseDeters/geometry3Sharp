@@ -92,6 +92,10 @@ namespace geometry3Sharp.Tests
             foreach (bool turned in new[] { false, true }) {
                 m = Leaves(20, 12, 6, 0.3, 3, turned);
                 Assert.Equal(20 * (2 * 12 + 6), new Reducer(m).find_rims().Count);
+                var other = new DMesh3(false);      // (the other side's triangles first)
+                foreach (int v in m.VertexIndices()) other.AppendVertex(m.GetVertex(v));
+                foreach (int t in m.TriangleIndices().Reverse()) other.AppendTriangle(m.GetTriangle(t));
+                Assert.Equal(20 * (2 * 12 + 6), new Reducer(other).find_rims().Count);
             }
         }
 
