@@ -12,8 +12,8 @@ namespace g3
         // the border turns by more than 45 degrees at a corner
         const double CosBorderCorner = 0.70710678118654752;
 
-        // a collapse along the border moves it by at most this part of MinEdgeLength; a bend beyond that keeps its short edges
-        const double MaxBorderCut = 0.2;
+        // a collapse moves the border, or a crease, by at most this part of MinEdgeLength; a bend beyond that keeps its short edges
+        const double MaxCut = 0.2;
 
         // 0: inside, or held by a constraint of the caller; 1: on an open border; 2: at a corner of the border, or where it passes more than once
         internal int border_rank(int vid)
@@ -38,13 +38,14 @@ namespace g3
             return count == 2 && -first.Dot(second) >= CosBorderCorner * first.Length * second.Length ? 1 : 2;
         }
 
-        // How far (squared) the border moves away from its vertex gone when that is collapsed onto its border neighbour keep
-        internal double border_cut_squared(int gone, int keep)
+        // How far (squared) the border, or the creases, move away from their vertex gone when that is collapsed onto its neighbour keep: each piece from gone to a next
+        // vertex on them then runs to keep
+        internal double cut_squared(int gone, int keep, bool border)
         {
             Vector3d p = mesh.GetVertex(gone), end = mesh.GetVertex(keep);
             double cut = 0;
             foreach (int eid in mesh.VtxEdgesFast(gone)) {
-                if (mesh.IsBoundaryEdge(eid) == false)
+                if (border ? mesh.IsBoundaryEdge(eid) == false : bent_edge_side(mesh, eid, CosCrease, out _) == 0)
                     continue;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int w = ev.a == gone ? ev.b : ev.a;

@@ -149,6 +149,9 @@ namespace g3 {
                         int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
                         if (creasesA != creasesB)
                             keepA = creasesA > creasesB;
+                        // (among equals the short edges of a small step or of the rim of a thin plate would go one by one, and take its corners with them)
+                        if ((keepA ? creasesB : creasesA) > 0 && cut_squared(keepA ? b : a, keepA ? a : b, false) > MaxCut * MaxCut * MinEdgeLength * MinEdgeLength)
+                            goto abort_collapse;
                     }
                     if (keepA) {
                         iKeep = a; iCollapse = b;
@@ -178,7 +181,7 @@ namespace g3 {
                     }
                     // (now that either end may go, a bend of the border would go wherever one of the two collapses is allowed)
                     if (KeepNarrowGaps && bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0
-                            && border_cut_squared(iCollapse, iKeep) > MaxBorderCut * MaxBorderCut * MinEdgeLength * MinEdgeLength)
+                            && cut_squared(iCollapse, iKeep, true) > MaxCut * MaxCut * MinEdgeLength * MinEdgeLength)
                         goto abort_collapse;
                     // (the border may be cut short across a corner, but not through another piece of border there)
                     if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))

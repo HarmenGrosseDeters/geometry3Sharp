@@ -64,6 +64,45 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
+        // a plate thinner than the asked edges: the short edges of the rim went one by one onto each other, and with them the corners (4 to 13 % of the area)
+        [Theory]
+        [InlineData(0.6, 2.5)]
+        [InlineData(0.6, 3.5)]
+        [InlineData(1, 3.5)]
+        [InlineData(1, 5)]
+        [InlineData(1.4, 5)]
+        public void AThinPlateKeepsItsCorners(double height, double edge)
+        {
+            DMesh3 input = Plate(height), m = Remeshed(input, edge);
+            Assert.InRange(Invariance.Area(m) / Invariance.Area(input), 1 - 1e-9, 1 + 1e-9);
+            foreach (double x in new[] { 0.0, 12 }) foreach (double y in new[] { 0.0, 12 }) foreach (double z in new[] { 0, height })
+                Assert.Contains(new Vector3d(x, y, z), m.Vertices());
+            Assert.True(m.TriangleCount < 0.6 * input.TriangleCount, $"{m.TriangleCount} of {input.TriangleCount} triangles");
+        }
+
+        // 12 x 12 x height, in cells of 1 x 1 x height
+        static DMesh3 Plate(double height)
+        {
+            const int n = 12;
+            var m = new DMesh3();
+            for (int z = 0; z < 2; ++z) for (int i = 0; i <= n; ++i) for (int j = 0; j <= n; ++j)
+                m.AppendVertex(new Vector3d(i, j, z * height));
+            int at(int i, int j, int z) => (z * (n + 1) + i) * (n + 1) + j;
+            void quad(int a, int b, int c, int d) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    quad(at(i, j, 1), at(i + 1, j, 1), at(i + 1, j + 1, 1), at(i, j + 1, 1));
+                    quad(at(i, j, 0), at(i, j + 1, 0), at(i + 1, j + 1, 0), at(i + 1, j, 0));
+                }
+                quad(at(i, 0, 0), at(i + 1, 0, 0), at(i + 1, 0, 1), at(i, 0, 1));
+                quad(at(i + 1, n, 0), at(i, n, 0), at(i, n, 1), at(i + 1, n, 1));
+                quad(at(0, i + 1, 0), at(0, i, 0), at(0, i, 1), at(0, i + 1, 1));
+                quad(at(n, i, 0), at(n, i + 1, 0), at(n, i + 1, 1), at(n, i, 1));
+            }
+            Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            return m;
+        }
+
         // a corner stays before a point of an edge, and that before a point of a face: else the box loses 2 % of its volume at its edges
         [Fact]
         public void ABoxKeepsItsEdges()

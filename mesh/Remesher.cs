@@ -62,7 +62,7 @@ namespace g3 {
 		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness. On by default. Smoothing (with
 		/// SmoothType, not with a CustomSmoothF) moves a vertex only within its tangent plane; a collapse goes to one of the two vertices instead of
 		/// the middle of the edge, and is refused if it would turn a triangle by more than 20 degrees; a flip is refused if a new triangle turns by more than 30 degrees from both old ones. A vertex
-		/// on a knife edge, where two sides meet at less than about 26 degrees (the rim of a flat lens), is not smoothed and does not collapse onto a vertex beside it; one on a crease (two of its edges bend by more than 45 degrees the same way) moves only along it. Needs about an eighth more triangles, as
+		/// on a knife edge, where two sides meet at less than about 26 degrees (the rim of a flat lens), is not smoothed and does not collapse onto a vertex beside it; one on a crease (two of its edges bend by more than 45 degrees the same way) moves only along it, and by at most a fifth of MinEdgeLength per collapse. Needs about an eighth more triangles, as
 		/// some short edges at bends stay. Also on in RegionRemesher and RemesherPro; EdgeLoopRemesher starts with false. Noise stays: smooth a noisy mesh after remeshing it, with LaplacianMeshSmoother. No guarantee: count the crossings, or measure the distance, to be sure.
 		/// </summary>
 		public bool KeepNarrowGaps = true;
