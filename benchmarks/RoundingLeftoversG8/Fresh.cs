@@ -33,10 +33,11 @@ namespace RoundingLeftoversG8
                 }
                 RunOutcome off = off2 ?? run(spec, 0, false);
                 if (off.Repair == null) { Say(spec, "none", off, off, off, off, "", off.BoolOp == null ? off.Note : off.BoolOp.Status.ToString()); continue; }
-                RunOutcome low = on2 ?? run(spec, 3, false), high = off.IsClean || once ? low : two ? shorter(run(spec, 3, false), run(spec, 3, false)) : run(spec, 12.5, false), one = off.IsClean || two ? low : run(spec, 1, false);   // (1 million: an extra arm of the second half)
+                RunOutcome low = on2 ?? run(spec, 3, false), high = off.IsClean || once ? low : two ? First(() => shorter(run(spec, 1, false), run(spec, 1, false))) : run(spec, 12.5, false), one = off.IsClean || two ? low : run(spec, 1, false);   // (1 million: an extra arm of the second half)
                 string note = low.Repair == null || high.Repair == null || one.Repair == null ? "NO RESULT WITH THE OPTION" : off.IsClean ? (Same(off.BoolOp.Result, low.BoolOp.Result) ? "same" : "CHANGED") : "";
                 Say(spec, off.IsClean ? "clean" : off.HasGeometricDefect ? "leftover" : "marked", off, low, high, one, note, off.BoolOp.Status.ToString());
                 if (off.IsClean) continue;
+                if (two && low.Repair != null && high.Repair != null) { DMesh3 raw = run(spec, 0, true).RawBeforeRepair; Console.WriteLine($"MOVE\t{spec.Id}\t{Move(off, low)}\t{Move(off, high)}\t{low.Repair.SmallerMoves}\t{low.Repair.SmallestMovePairTests}\t{Tests(low)}\t{Exact(raw, off)}\t{Exact(raw, low)}\t{Exact(raw, high)}"); }
                 RunOutcome b = null;
                 foreach (var (tag, on) in new[] { ("3", low), ("12.5", high), ("1", one) })
                     if (on.Repair != null && on.IsClean && (tag == "3" || (two == false || tag == "12.5") && (low.IsClean == false || Same(low.BoolOp.Result, on.BoolOp.Result) == false))) {     // (the same mesh is audited once)
@@ -45,6 +46,26 @@ namespace RoundingLeftoversG8
                     }
             }
             return 0;
+        }
+
+        // the cure with the first moves it finds (before the smallest ones)
+        static RunOutcome First(Func<RunOutcome> f) { MeshRoundingRepair.FirstMovesOnThisThread = true; try { return f(); } finally { MeshRoundingRepair.FirstMovesOnThisThread = false; } }
+
+        // the largest move of a point against the result without the option, over the diagonal and over the bound; the vertices moved; the change of the volume over the diagonal's cube (about the centre of the box) and over the volume
+        static string Move(RunOutcome off, RunOutcome on)
+        {
+            DMesh3 x = off.BoolOp.Result, y = on.BoolOp.Result; if (x == null || y == null) return "-\t-\t-\t-\t-"; double most = 0, d = x.CachedBounds.DiagonalLength; int n = 0; Vector3d o = x.CachedBounds.Center;
+            foreach (int v in x.VertexIndices()) if (y.IsVertex(v) && off.Repair.PointIdF(v) == on.Repair.PointIdF(v)) { double m = x.GetVertex(v).Distance(y.GetVertex(v)); if (m > 0) n++; most = Math.Max(most, m); }
+            double a = Vol(x, o), b = Vol(y, o); return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:G4}\t{1:G4}\t{2}\t{3:G4}\t{4:G4}", most / d, most / on.Repair.MaxLength, n, Math.Abs(a - b) / (d * d * d), Math.Abs(a - b) / Math.Abs(a));
+        }
+
+        static double Vol(DMesh3 m, Vector3d o) { double q = 0; foreach (int t in m.TriangleIndices()) { Index3i c = m.GetTriangle(t); q += (m.GetVertex(c.a) - o).Dot((m.GetVertex(c.b) - o).Cross(m.GetVertex(c.c) - o)) / 6; } return q; }
+
+        // the change of the volume against the exact result, whose points are only rounded, over the diagonal's cube
+        static string Exact(DMesh3 raw, RunOutcome on)
+        {
+            if (raw == null) return "-"; Vector3d o = raw.CachedBounds.Center; double d = raw.CachedBounds.DiagonalLength;
+            return (Math.Abs(Vol(raw, o) - Vol(on.BoolOp.Result, o)) / (d * d * d)).ToString("G4", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         // (the work of the cure, also where its result was not taken)

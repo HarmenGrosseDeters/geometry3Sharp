@@ -23,7 +23,7 @@ def tool(a, args, timeout, dll=None):
 
 def model(a, d, m, other, out, mode=""):
     save = os.path.join(d, "audit"); os.makedirs(save, exist_ok=True); t0 = time.time()
-    text, end = tool(a, ["fresh", os.path.join(d, "m"), m, other, save] + ([mode] if mode else []), 360); rows = [l for l in text.splitlines() if l.startswith("FRESH\t")]
+    text, end = tool(a, ["fresh", os.path.join(d, "m"), m, other, save] + ([mode] if mode else []), 360); rows = [l for l in text.splitlines() if l.startswith(("FRESH\t", "MOVE\t"))]
     if mode and a.old:      # the version before on the same model: only its rows, for the comparison
         with tempfile.TemporaryDirectory() as s2: rows += ["OLD" + l[5:] for l in tool(a, ["fresh", os.path.join(d, "m"), m, other, s2, "once"], 240, a.old)[0].splitlines() if l.startswith("FRESH\t")]
     for f in sorted(os.listdir(save))[:2 if mode else None]:     # (an audit takes up to a minute: with both versions two per model)
@@ -70,11 +70,12 @@ def wilson(k, n):
 
 
 def total(a):
-    F, A, M, O = [], [], [], {}
+    F, A, M, O, V = [], [], [], {}, []
     for p in a.rows:
         for l in open(p):
             f = l.rstrip("\n").split("\t"); 
             if f[0] == "OLD": O[f[1]] = f; continue
+            if f[0] == "MOVE": V.append(f); continue
             (F if f[0] == "FRESH" else A if f[0] == "AUDIT" else M).append(f)
     web = lambda f: len(f[1].split("_")[0]) == 32
     F = [f for f in F if web(f)]; A = [f for f in A if web(f)]; M = [f for f in M if len(f[1]) == 32]
@@ -84,7 +85,7 @@ def total(a):
     L = by["leftover"]; one = {}
     for f in L: one.setdefault(f[1].split("_")[0], f)
     allL, allF, allM = L, F, by["marked"]
-    for name, c in ((("1 million", 9), ("3 million", 13)) if O else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
+    for name, c in ((("smallest moves", 9), ("first moves", 13)) if V else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
         L = [f for f in allL if len(f) > c]; F = [f for f in allF if len(f) > c]; by["marked"] = [f for f in allM if len(f) > c]; one = {}
         for f in L: one.setdefault(f[1].split("_")[0], f)
         for what, X in (("all leftovers", L), ("one per model", list(one.values())), ("open", [f for f in L if f[4] == "0"]), ("closed", [f for f in L if f[4] == "1"])):
@@ -98,6 +99,18 @@ def total(a):
         P = [(f, O[f[1]]) for f in allL if f[1] in O]; both = sum(f[19] == "1" and o[19] == "1" for f, o in P)
         print("old and new version on the same %d leftovers: old clean %d, new clean %d, both %d; only old: %s" % (len(P), sum(o[19] == "1" for f, o in P), sum(f[19] == "1" for f, o in P), both, [f[1][:8] + f[1][32:] for f, o in P if o[19] == "1" and f[19] != "1"]))
         print("without the option different between the versions:", sum(f[2] != o[2] or f[6] != o[6] for f, o in P), "; old version added %.0f s to these, new %.0f s" % (sum(int(o[21]) - int(o[7]) for f, o in P) / 1000, sum(int(f[21]) - int(f[7]) for f, o in P) / 1000))
+    ok = {f[1]: f for f in allL if f[9] == "1" and f[13] == "1"}; med = lambda x: sorted(x)[len(x) // 2] if x else 0.0
+    V = [f for f in V if f[1] in ok and "-" not in f[2:12]]
+    for name, i in (("largest move over the diagonal", 0), ("largest move over the bound", 1), ("points moved", 2), ("volume change over the diagonal cubed", 3), ("volume change over the volume", 4)):
+        n, o = [float(f[2 + i]) for f in V], [float(f[7 + i]) for f in V]; print("%s, %d cured by both: smallest moves median %.3g, 90 %% %.3g, most %.3g; first moves median %.3g, 90 %% %.3g, most %.3g; larger than with the first moves: %d" % (name, len(V), med(n), (sorted(n) or [0])[int(len(n) * .9)], max(n, default=0), med(o), (sorted(o) or [0])[int(len(o) * .9)], max(o, default=0), sum(p > q for p, q in zip(n, o))))
+    X = [f for f in V if len(f) > 17 and "-" not in f[15:18]]
+    for name, i in (("without the cure", 15), ("smallest moves", 16), ("first moves", 17)):
+        n = sorted(float(f[i]) for f in X); print("volume against the exact result over the diagonal cubed, %d, %s: median %.3g, 90 %% %.3g, most %.3g" % (len(X), name, med(n), (n or [0])[int(len(n) * .9)], max(n, default=0)))
+    long = [f for f in V if float(f[3]) > float(f[8]) / 2]; print("move more than half as long as the first one: %d" % len(long))
+    for f in long: print("  %s: move %s of the bound (first %s); volume against the exact result %s without, %s smallest, %s first" % (f[1], f[3], f[8], *f[15:18]))
+    for name, c in (("smallest moves", 11), ("first moves", 15)):
+        for what, Y in (("all booleans", allF), ("where the cure acts", allL + allM)):
+            t, d2 = sum(int(f[7]) for f in Y), sum(int(f[c]) - int(f[7]) for f in allL + allM); print("time, %s, %s: %.0f s, added %.1f s = %.1f %%" % (name, what, t / 1000, d2 / 1000, 100 * d2 / max(1, t)))
     print("clean ones: %.0f s off, %.0f s on" % (sum(int(f[7]) for f in by["clean"]) / 1000, sum(int(f[11]) for f in by["clean"]) / 1000))
     bad = [f for f in A if f[2] != "PASS"]; print("audited %d, not passed %d" % (len(A), len(bad)))
     for f in bad: print("  ", f)
