@@ -189,6 +189,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [TerrainSafetySlope](TerrainSafetySlope/README.md) | Safety lines on steep ramps: the longest-first refinement against the queue order, and the certificate's work budget (#2044) |
 | [PathSectionBench](PathSectionBench/README.md) | `PathSection` (#3923): procedural exact-judge verification, `20k–320k` scaling before/after `g3.DoubleWord` ratio filter, and real-data runner for USGS 3DEP DEM windows and web `.glb` models |
 | [PolygonStatisticsBench](PolygonStatisticsBench/README.md) | `TerrainPolygonStatistics`: areas, heights and integrals in plan polygons, checked by `tools/PolygonStatisticsJudge` on generated and real terrain windows, with time and expected time |
+| [TerrainTilesBenchmark](TerrainTilesBenchmark/README.md) | Stage 1 spike for tiled multi-LOD terrain (#4635): E1 vs E2 seams, crack closure (a)/(b)/(c), 2^level vs 4^level view SSE, float32 UTM crack checks, determinism |
 | [Clipper2Benchmark](Clipper2Benchmark/README.md) | 2D polygon offsets and booleans via `addons/geometry3Sharp.Clipper2` |
 | [Clipper64ReuseBenchmark](Clipper64ReuseBenchmark/README.md) | Procedural before/after wall-time and allocation benchmark for `[ThreadStatic] Clipper64` reuse in `Clipper2Polygons` (#2845) |
 | [SparseCholeskyBenchmark](SparseCholeskyBenchmark/README.md) | `SparseCholesky` AMD ordering, symbolic/numeric factorization, and solve timings |

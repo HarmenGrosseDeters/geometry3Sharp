@@ -146,6 +146,8 @@
     <InternalsVisibleTo Include="ConvexDecompositionBenchmark" />
     <!-- Flat-array FindNearestTriangle experiment (#3369) -->
     <InternalsVisibleTo Include="FlatNearestBenchmark" />
+    <!-- Stage 1 spike for tiled multi-LOD terrain (#4635) -->
+    <InternalsVisibleTo Include="TerrainTilesBenchmark" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;

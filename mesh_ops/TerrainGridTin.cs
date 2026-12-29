@@ -62,6 +62,21 @@ namespace gs
     }
 
     /// <summary>
+    /// Internal seam-freezing hook for tiled terrain builds. When null (all existing callers),
+    /// <see cref="TerrainGridTin"/> behaves identically bit-for-bit.
+    /// </summary>
+    internal sealed class TerrainGridTinSeamHook
+    {
+        public double GlobalX0, GlobalY0;
+        public int GlobalNX, GlobalNY;
+        public int OriginI, OriginJ;
+        public int[] FrozenSouth; // sorted local i offsets along j = 0
+        public int[] FrozenNorth; // sorted local i offsets along j = ny - 1
+        public int[] FrozenWest;  // sorted local j offsets along i = 0
+        public int[] FrozenEast;  // sorted local j offsets along i = nx - 1
+    }
+
+    /// <summary>
     /// TIN of a height grid (DGM) with a guaranteed vertical error and breaklines (docs/internal/design/TERRAIN_DGM_TO_TIN.md, method B2).
     /// The guarantee is the **surface error**: the exact maximum of |TIN - S| over the whole TIN, where S is the grid TIN
     /// (<see cref="HeightGrid.Height"/>: fixed diagonal, no-data cells have no surface), at most <see cref="Epsilon"/>.
@@ -85,6 +100,8 @@ namespace gs
         public List<TerrainBreakline> Breaklines = new List<TerrainBreakline>();
         public int MaxRounds = 200;
         public Func<bool> CancelF = () => false;
+        /// <summary> Internal hook for tiled terrain seam freezing; null for all normal calls. </summary>
+        internal TerrainGridTinSeamHook SeamHook;
 
         // outputs
         public TerrainGridTinStatus Status { get; private set; }
@@ -114,7 +131,7 @@ namespace gs
         sealed class Req { public int Kind; public int Node = -1; public int Crease = -1; public int Seg = -1; public double X, Y, Err, Px, Py; }
         // Kind: 0 nothing to do, 1 select a node, 2 split a segment at (X, Y), 3 lock a crease
 
-        const int KindBreakline = 0, KindBoundary = 1, KindCrease = 2;
+        const int KindBreakline = 0, KindBoundary = 1, KindCrease = 2, KindFrozenSeam = 3;
 
         /// <summary> Computes the TIN. Returns true on Ok. </summary>
         public bool Compute()
@@ -157,8 +174,36 @@ namespace gs
             var segKind = new List<int>();
             void AddSeg(int a, int b, int kind) { segs.Add((a, b)); segKind.Add(kind); }
 
-            // boundary of the cells with data: maximal straight runs along grid lines
+            // boundary of the cells with data: maximal straight runs along grid lines (or frozen seam chains when SeamHook is set)
+            TerrainGridTinSeamHook hook = SeamHook;
+            bool EmitFrozenSide(int[] offsets, bool isVert, int fixedIdx)
+            {
+                for (int k = 0; k + 1 < offsets.Length; ++k) {
+                    int a = offsets[k], b = offsets[k + 1];
+                    if (b <= a) continue;
+                    bool edge = isVert ? (Ok(fixedIdx, a) != Ok(fixedIdx - 1, a)) : (Ok(a, fixedIdx) != Ok(a, fixedIdx - 1));
+                    for (int s = a + 1; s < b; ++s) {
+                        bool es = isVert ? (Ok(fixedIdx, s) != Ok(fixedIdx - 1, s)) : (Ok(s, fixedIdx) != Ok(s, fixedIdx - 1));
+                        if (es != edge) return false;
+                    }
+                    if (!edge) continue;
+                    if (isVert) AddSeg(AddNode(fixedIdx, a), AddNode(fixedIdx, b), KindFrozenSeam);
+                    else AddSeg(AddNode(a, fixedIdx), AddNode(b, fixedIdx), KindFrozenSeam);
+                }
+                return true;
+            }
+            if (hook != null) {
+                if (hook.FrozenSouth != null && !EmitFrozenSide(hook.FrozenSouth, false, 0))
+                    return Fail(TerrainGridTinStatus.InvalidInput, "frozen south seam crosses a data/no-data transition");
+                if (hook.FrozenNorth != null && !EmitFrozenSide(hook.FrozenNorth, false, ny - 1))
+                    return Fail(TerrainGridTinStatus.InvalidInput, "frozen north seam crosses a data/no-data transition");
+                if (hook.FrozenWest != null && !EmitFrozenSide(hook.FrozenWest, true, 0))
+                    return Fail(TerrainGridTinStatus.InvalidInput, "frozen west seam crosses a data/no-data transition");
+                if (hook.FrozenEast != null && !EmitFrozenSide(hook.FrozenEast, true, nx - 1))
+                    return Fail(TerrainGridTinStatus.InvalidInput, "frozen east seam crosses a data/no-data transition");
+            }
             for (int j = 0; j <= ny - 1; ++j) {
+                if (hook != null && ((j == 0 && hook.FrozenSouth != null) || (j == ny - 1 && hook.FrozenNorth != null))) continue;
                 int run = -1;
                 for (int i = 0; i <= nx - 1; ++i) {
                     bool edge = i < nx - 1 && (Ok(i, j) != Ok(i, j - 1));
@@ -167,6 +212,7 @@ namespace gs
                 }
             }
             for (int i = 0; i <= nx - 1; ++i) {
+                if (hook != null && ((i == 0 && hook.FrozenWest != null) || (i == nx - 1 && hook.FrozenEast != null))) continue;
                 int run = -1;
                 for (int j = 0; j <= ny - 1; ++j) {
                     bool edge = j < ny - 1 && (Ok(i, j) != Ok(i - 1, j));
@@ -174,6 +220,11 @@ namespace gs
                     if (!edge && run >= 0) { AddSeg(AddNode(i, run), AddNode(i, j), KindBoundary); run = -1; }
                 }
             }
+            Func<int, int, bool> isFrozenNode = hook == null ? (Func<int, int, bool>)null : (fi, fj) =>
+                (fj == 0 && hook.FrozenSouth != null) ||
+                (fj == ny - 1 && hook.FrozenNorth != null) ||
+                (fi == 0 && hook.FrozenWest != null) ||
+                (fi == nx - 1 && hook.FrozenEast != null);
             // breaklines in index coordinates; segments with an end point or the middle outside the cells with data are dropped
             foreach (TerrainBreakline bl in Breaklines ?? new List<TerrainBreakline>()) {
                 int prev = -1; Vector2d prevP = default(Vector2d); bool hasPrev = false;
@@ -206,7 +257,7 @@ namespace gs
             double zmax = 0;
             foreach (double z in g.Z) if (HeightGrid.IsData(z)) zmax = Math.Max(zmax, Math.Abs(z));
             double margin = 64 * 2.220446049250313e-16 * (1 + zmax) * Math.Max(nx, ny);      // rounding of the scan in index space
-            margin += WorldRoundingMargin(g);
+            margin += WorldRoundingMargin(g, hook);
             if (Epsilon <= 2 * margin)
                 return Fail(TerrainGridTinStatus.InvalidInput, "Epsilon " + Epsilon + " is below the rounding margin of the computation (" + 2 * margin + ")");
             double act = Epsilon - margin;               // a violation is an error above this
@@ -274,7 +325,7 @@ namespace gs
                             zs[c] = double.IsNaN(vz[v]) ? VertexZ(g, m.Vertices[v].x, m.Vertices[v].y) : vz[v];
                         }
                     }
-                    reqs[k] = ScanTriangle(g, m.Vertices[tr.a], m.Vertices[tr.b], m.Vertices[tr.c], new[] { tr.a, tr.b, tr.c }, sel, edgeSeg, lockedCreases, chainCreases, act, out double wn, out double ws, out double wl, out double wd, zs, round < SingleRequestRounds ? 1 : MaxRequestsPerTriangle, fixedEdges);
+                    reqs[k] = ScanTriangle(g, m.Vertices[tr.a], m.Vertices[tr.b], m.Vertices[tr.c], new[] { tr.a, tr.b, tr.c }, sel, edgeSeg, lockedCreases, chainCreases, act, out double wn, out double ws, out double wl, out double wd, zs, round < SingleRequestRounds ? 1 : MaxRequestsPerTriangle, fixedEdges, isFrozenNode: isFrozenNode, segKinds: hook != null ? segKind : null);
                     loc[0] = Math.Max(loc[0], wn); loc[1] = Math.Max(loc[1], ws); loc[2] = Math.Max(loc[2], wl); loc[3] = Math.Max(loc[3], wd);
                 });
                 foreach (double[] loc in locals) { nodeMax = Math.Max(nodeMax, loc[0]); surfMax = Math.Max(surfMax, loc[1]); loopMax = Math.Max(loopMax, loc[2]); devMax = Math.Max(devMax, loc[3]); }
@@ -347,7 +398,9 @@ namespace gs
             {
                 if (vmap[v] < 0) {
                     Vector2d p = lastMesh.Vertices[v];
-                    vmap[v] = mesh.AppendVertex(new Vector3d(g.X0 + p.x * g.CellSize, g.Y0 + p.y * g.CellSize, lastVz != null && !double.IsNaN(lastVz[v]) ? lastVz[v] : VertexZ(g, p.x, p.y)));
+                    double wx = hook != null ? hook.GlobalX0 + (hook.OriginI + p.x) * g.CellSize : g.X0 + p.x * g.CellSize;
+                    double wy = hook != null ? hook.GlobalY0 + (hook.OriginJ + p.y) * g.CellSize : g.Y0 + p.y * g.CellSize;
+                    vmap[v] = mesh.AppendVertex(new Vector3d(wx, wy, lastVz != null && !double.IsNaN(lastVz[v]) ? lastVz[v] : VertexZ(g, p.x, p.y)));
                 }
                 return vmap[v];
             }
@@ -378,11 +431,15 @@ namespace gs
         /// difference of two neighbouring nodes with data) and the Lipschitz constant is at most sqrt(2) D / CellSize. A factor 2 covers the rounding of
         /// this computation itself.
         /// </summary>
-        static double WorldRoundingMargin(HeightGrid g)
+        static double WorldRoundingMargin(HeightGrid g, TerrainGridTinSeamHook hook = null)
         {
             const double u = 1.1102230246251565e-16;
-            double extX = (g.NX - 1) * g.CellSize, extY = (g.NY - 1) * g.CellSize;
-            double dx = u * (Math.Abs(g.X0) + 2 * extX), dy = u * (Math.Abs(g.Y0) + 2 * extY);
+            double gx0 = hook != null ? hook.GlobalX0 : g.X0;
+            double gy0 = hook != null ? hook.GlobalY0 : g.Y0;
+            int gnx = hook != null ? hook.GlobalNX : g.NX;
+            int gny = hook != null ? hook.GlobalNY : g.NY;
+            double extX = (gnx - 1) * g.CellSize, extY = (gny - 1) * g.CellSize;
+            double dx = u * (Math.Abs(gx0) + 2 * extX), dy = u * (Math.Abs(gy0) + 2 * extY);
             double delta = Math.Sqrt(dx * dx + dy * dy);
             double d = 0;
             int nx = g.NX, ny = g.NY;
@@ -688,7 +745,8 @@ namespace gs
         /// zs: the heights of the corners (null: the grid surface there). surfaceOnly: nodes and grid lines with data but no cell with data beside them do not count.
         /// </summary>
         static List<Req> ScanTriangle(HeightGrid g, Vector2d a, Vector2d b, Vector2d c, int[] vid, bool[] sel, Dictionary<long, int> edgeSeg, HashSet<int> lockedSet, HashSet<int> chainSet,
-            double act, out double nodeErr, out double surfErr, out double loopErr, out double devErr, double[] zs = null, int maxRequests = MaxRequestsPerTriangle, HashSet<long> fixedEdges = null, bool surfaceOnly = false)
+            double act, out double nodeErr, out double surfErr, out double loopErr, out double devErr, double[] zs = null, int maxRequests = MaxRequestsPerTriangle, HashSet<long> fixedEdges = null, bool surfaceOnly = false,
+            Func<int, int, bool> isFrozenNode = null, List<int> segKinds = null)
         {
             bool devMode = fixedEdges != null;
             int nx = g.NX;
@@ -729,8 +787,12 @@ namespace gs
                     if (e > act) {
                         int seg = -1;
                         if (onEdge >= 0 && edgeSeg.TryGetValue(Key(vid[onEdge], vid[(onEdge + 1) % 3]), out int sg)) seg = sg;
-                        if (seg >= 0) top.Offer(new Req { Kind = 2, Seg = seg, X = i, Y = j, Err = e });
-                        else top.Offer(new Req { Kind = 1, Node = i + nx * j, Err = e });
+                        if (seg >= 0) {
+                            if (segKinds == null || seg >= segKinds.Count || segKinds[seg] != KindFrozenSeam)
+                                top.Offer(new Req { Kind = 2, Seg = seg, X = i, Y = j, Err = e });
+                        } else if (isFrozenNode == null || !isFrozenNode(i, j)) {
+                            top.Offer(new Req { Kind = 1, Node = i + nx * j, Err = e });
+                        }
                     }
                 }
             surfErr = Math.Max(surfErr, nodeErr);
@@ -760,7 +822,11 @@ namespace gs
                         if (e > surfErr) surfErr = e;
                         if (e > loopErr) loopErr = e;
                         if (!(e > act)) continue;
-                        if (isLocked) { top.Offer(new Req { Kind = 2, Seg = segOfEdge, X = x, Y = y, Err = e }); continue; }
+                        if (isLocked) {
+                            if (segKinds == null || segOfEdge >= segKinds.Count || segKinds[segOfEdge] != KindFrozenSeam)
+                                top.Offer(new Req { Kind = 2, Seg = segOfEdge, X = x, Y = y, Err = e });
+                            continue;
+                        }
                         int ci = Math.Min(MathUtil.FloorToIntSaturating(x), g.NX - 2), cj = Math.Min(MathUtil.FloorToIntSaturating(y), g.NY - 2);
                         // a point on a grid line belongs to the cells on both sides
                         int cellsN = 1; int c2x = 0, c2y = 0;
@@ -772,7 +838,7 @@ namespace gs
                             for (int dj = 0; dj <= 1; ++dj)
                                 for (int di = 0; di <= 1; ++di) {
                                     int kk = (cx + di) + nx * (cy + dj);
-                                    if (sel[kk] || !HeightGrid.IsData(g[cx + di, cy + dj])) continue;
+                                    if (sel[kk] || !HeightGrid.IsData(g[cx + di, cy + dj]) || (isFrozenNode != null && isFrozenNode(cx + di, cy + dj))) continue;
                                     double d2 = (cx + di - x) * (cx + di - x) + (cy + dj - y) * (cy + dj - y);
                                     if (d2 < bd) { bd = d2; cand = kk; }
                                 }
@@ -782,7 +848,13 @@ namespace gs
                         if (kind == 2) crease = 3 * (ci + nx * cj);
                         else if (kind == 0) { int jj = MathUtil.FloorToIntSaturating(y); if (jj >= 0 && jj < g.NY - 1 && y != jj) crease = 3 * (ci + nx * jj) + 2; }
                         else { int ii = MathUtil.FloorToIntSaturating(x); if (ii >= 0 && ii < g.NX - 1 && x != ii) crease = 3 * (ii + nx * cj) + 1; }
-                        if (crease >= 0 && !lockedSet.Contains(crease) && !chainSet.Contains(crease)) top.Offer(new Req { Kind = 3, Crease = crease, Err = e });
+                        if (crease >= 0 && !lockedSet.Contains(crease) && !chainSet.Contains(crease)) {
+                            if (isFrozenNode != null) {
+                                var ce = CreaseEnds(crease, nx);
+                                if (!sel[ce.a.x + nx * ce.a.y] || !sel[ce.b.x + nx * ce.b.y]) continue;
+                            }
+                            top.Offer(new Req { Kind = 3, Crease = crease, Err = e });
+                        }
                     }
                 }
             }
