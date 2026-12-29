@@ -63,6 +63,7 @@ namespace g3
         // (tests and benchmarks may set these; a different value is a different result)
         internal int PatchTriangles = 16000;
         internal double PatchFirstRoundShare = 0.75;
+        internal double PatchCheapShare = 1.0 / 1024;
         /// <summary> (tests) sees the mesh after the patches, before the check </summary>
         internal Action<DMesh3> AfterPatches;
         /// <summary> (tests) how many patches the last round had </summary>
@@ -497,12 +498,17 @@ namespace g3
                     return false;
             }
             double error = 0;
-            int[] localOf = null;
+            int[] localOf = null, seam = null;
             // Rounds over the whole mesh, each with other cuts. One that has less than a factor of 4 to go does it inside the patches, and the round after it, the
             // last, works only near its borders. One that has more goes a share of the way. A mesh that has become small is left to the common queue
             bool nearBorders = false, last = false;
             for (int round = 0; !last; ++round) {
                 last = nearBorders;
+                if (round > 0 && toCount) {
+                    reduce_what_every_cut_holds(seam, localOf, error);
+                    if (Cancelled())
+                        return false;
+                }
                 if (!last && round > 0 && toCount && mesh.TriangleCount <= 2 * PatchTriangles)
                     break;
                 int before = mesh.TriangleCount;
@@ -520,7 +526,7 @@ namespace g3
                 int K = parts.Count;
                 if (round == 0 && K < 2)
                     break;
-                int[] seam = PatchCuts.Seam(mesh, owner);
+                seam = PatchCuts.Seam(mesh, owner);
                 PatchCount = K;
                 PatchBorder = new List<int>();
                 for (int v = 0; v < seam.Length; ++v) if (seam[v] > 0) { PatchBorder.Add(v); BorderPositions?.Add(mesh.GetVertex(v)); }
@@ -625,6 +631,40 @@ namespace g3
                 rep.CompleteStage("collapse in patches", units);
             return true;
         }
+
+        // Triangles that run across the whole mesh (eg the flat bottom of a relief: two rows of vertices far apart) have their ends in different patches wherever the
+        // cut is, so all their vertices are held in every round. Between two rounds, where many edges at the last borders are far cheaper than the limit reached
+        // (one core would have taken them long ago), the surroundings of all borders become one patch without a cut, and it takes these collapses only
+        void reduce_what_every_cut_holds(int[] seam, int[] localOf, double limit)
+        {
+            const int Steps = 3;
+            const int Few = 100;            // (a handful of cheap edges is no loss, and small meshes go to the common queue)
+            double Cheap = PatchCheapShare;
+            int edges = 0;
+            foreach (int a in PatchBorder) {
+                if (!mesh.IsVertex(a))
+                    continue;
+                foreach (int b in mesh.VtxVerticesFast(a)) {
+                    if (b < a || seam[b] == 0)
+                        continue;
+                    QuadricError q = edge_quadric(a, b);
+                    if (Math.Min(evaluate(ref q, mesh.GetVertex(a)), evaluate(ref q, mesh.GetVertex(b))) <= Cheap * limit)
+                        ++edges;
+                }
+            }
+            if (2 * edges / 3 <= Math.Max(Few, TargetCount / 200))      // (a collapse takes 2 triangles and 3 edges)
+                return;
+            int[] near = PatchCuts.Near(mesh, PatchBorder, Steps);
+            var owner = new int[mesh.MaxTriangleID];
+            for (int t = 0; t < owner.Length; ++t) owner[t] = -1;
+            foreach (int t in near) owner[t] = 0;
+            var patch = new PatchReducer(this, near, new Index2i(0, near.Length), PatchCuts.Seam(mesh, owner), localOf);
+            patch.Continue(Cheap * limit, Math.Max(1, TargetCount - (mesh.TriangleCount - near.Length)));
+            TakenWithoutCut += near.Length - patch.Triangles;
+            patch.ApplyTo(this);
+        }
+        /// <summary> (tests) how many triangles reduce_what_every_cut_holds took </summary>
+        internal int TakenWithoutCut;
 
         // body(k) for every patch, in parallel, one at a time (ForIndex takes a patch as soon as a thread is free); the exception of a single patch as it is
         static void for_each_patch(int count, Action<int> body)
