@@ -13,7 +13,7 @@ namespace PrintPartsFea
     {
         static int Main(string[] args)
         {
-            string outDir = "fea_out";
+            string outDir = Path.Combine(Path.GetTempPath(), "print_parts_fea");
             string partArg = "all";
             for (int i = 0; i < args.Length; ++i) {
                 switch (args[i]) {

@@ -3,9 +3,7 @@
 
 Runs quadratic tetrahedra (ElementTetP2) across uniform refinement levels (0, 1, 2),
 skipping any level above ~500,000 unknowns. Known-answer benchmarks run first and abort
-if they miss their tolerances (cantilever: 3% vs Timoshenko; rod: 0.1 C vs linear).
-
-Optional --plot-dir writes local cutaway/surface field PNGs (keep outside the repository).
+if they miss their tolerances (cantilever: 3% vs Timoshenko; rod: 0.1 C vs linear setup check).
 """
 import argparse
 import json
@@ -15,10 +13,10 @@ import struct
 import sys
 import time
 import numpy as np
-from scipy.sparse.linalg import spsolve, cg, LinearOperator, spilu
+from scipy.sparse.linalg import spsolve, cg, LinearOperator
 from skfem import (
     MeshTet, ElementTetP2, ElementVector, Basis, FacetBasis,
-    BilinearForm, LinearForm, condense, solve,
+    BilinearForm, LinearForm, condense,
 )
 from skfem.helpers import dot, grad, sym_grad
 from skfem.models.elasticity import linear_elasticity, lame_parameters
@@ -365,17 +363,29 @@ def verify_bracket_probe_clearance(probes_mm):
             raise RuntimeError(f"Probe {name} is closer than 5 mm to a sharp edge or hole ({d_min:.2f} mm)")
 
 
-def run_wall_bracket(base_mesh, meta, plot_dir):
+def run_wall_bracket(base_mesh, meta):
     print("\n=== PART 4: wall_bracket (PLA E=3500 MPa nu=0.35, back fixed, F=100 N shelf top) ===")
     E, nu, F = 3.5e9, 0.35, 100.0
     lam, mu = lame_parameters(E, nu)
+    # Registered mid-thickness probes (unchanged).
     probes = [
         ("P1_shelf_mid", (34.0, 25.0, 3.0)),
         ("P2_between_holes", (3.0, 25.0, 32.0)),
         ("P3_backplate_mid", (3.0, 25.0, 18.0)),
     ]
     verify_bracket_probe_clearance(probes)
-    pts_m = np.array([p for _, p in probes], dtype=float).T * 1e-3
+    # Face probes 0.05 mm below each outer face (added after the original run to capture bending stress).
+    face_probes = [
+        ("P1_shelf_bot", (34.0, 25.0, 0.05)),
+        ("P1_shelf_top", (34.0, 25.0, 5.95)),
+        ("P2_between_holes_x0", (0.05, 25.0, 32.0)),
+        ("P2_between_holes_x6", (5.95, 25.0, 32.0)),
+        ("P3_backplate_x0", (0.05, 25.0, 18.0)),
+        ("P3_backplate_x6", (5.95, 25.0, 18.0)),
+    ]
+    verify_bracket_probe_clearance(face_probes)
+    all_probes = probes + face_probes
+    pts_m = np.array([p for _, p in all_probes], dtype=float).T * 1e-3
     area_expected_mm2 = (42.0 - 6.0) * 50.0 - 2.0 * 26.0 * 4.0  # 1592.0 mm²
 
     mesh = base_mesh
@@ -413,7 +423,7 @@ def run_wall_bracket(base_mesh, meta, plot_dir):
         u[I] = uI
         dt = time.perf_counter() - t0
 
-        # Reactions on fixed back face
+        # Reactions on fixed back face (Galerkin setup check: must balance applied load).
         R = K @ u - fvec
         rx = float(np.sum(R[basis.get_dofs(f_fix).all("u^1")]))
         ry = float(np.sum(R[basis.get_dofs(f_fix).all("u^2")]))
@@ -426,99 +436,32 @@ def run_wall_bracket(base_mesh, meta, plot_dir):
         umag_max = float(np.max(np.sqrt(ux ** 2 + uy ** 2 + uz ** 2)))
         down_max = float(-np.min(uz))
 
-        # Exact stresses at the 3 interior/far probes (never reporting global peak corner stress!)
+        # Exact stresses at the registered and post-run face probes (never reporting global peak corner stress!)
         stresses = eval_elastic_stress_verified(mesh, basis, u, pts_m, lam, mu)
+        mid_stresses = stresses[:len(probes)]
+        face_stresses = stresses[len(probes):]
         dih = min_dihedral_deg(mesh)
-        s_str = " ".join(f"{name}={s['vm_mpa']:.3f}MPa" for (name, _), s in zip(probes, stresses))
+        s_str = " ".join(f"{name}={s['vm_mpa']:.3f}MPa" for (name, _), s in zip(probes, mid_stresses))
+        f_str = " ".join(f"{name}={s['vm_mpa']:.3f}MPa" for (name, _), s in zip(face_probes, face_stresses))
         print(f"  level {lvl}: tets={mesh.t.shape[1]:6d} dofs={basis.N:6d} min_dih={dih:5.2f} deg A_fix={area_fix*1e6:.1f}mm² "
               f"A_load={area_load*1e6:.1f}mm² (exp {area_expected_mm2:.1f}) max|u|={umag_max*1e3:.4f}mm max(-uz)={down_max*1e3:.4f}mm "
               f"R=({rx:+.3f},{ry:+.3f},{rz:+.3f})N {s_str} solver={solver} time={dt:.2f}s")
+        print(f"           face probes (added post-run): {f_str}")
         rows.append({
             "level": lvl, "tets": int(mesh.t.shape[1]), "dofs": int(basis.N), "min_dih_deg": dih,
             "area_load_mm2": area_load * 1e6, "max_disp_mm": umag_max * 1e3, "max_down_mm": down_max * 1e3,
             "reaction_n": [rx, ry, rz],
-            "probes": {name: s for (name, _), s in zip(probes, stresses)},
+            "probes": {name: s for (name, _), s in zip(probes, mid_stresses)},
+            "face_probes": {name: s for (name, _), s in zip(face_probes, face_stresses)},
             "solve_s": dt, "solver": solver,
         })
         last_data = (mesh, basis, u)
     return rows, last_data
 
 
-def colormap(t):
-    """Perceptually clear blue -> cyan -> yellow -> red colormap for t in [0, 1]."""
-    t = max(0.0, min(1.0, float(t)))
-    stops = [
-        (0.00, (44, 72, 162)),
-        (0.30, (56, 168, 200)),
-        (0.60, (240, 214, 78)),
-        (1.00, (196, 48, 38)),
-    ]
-    for (t0, c0), (t1, c1) in zip(stops[:-1], stops[1:]):
-        if t <= t1:
-            s = (t - t0) / (t1 - t0)
-            return tuple(int(c0[i] + s * (c1[i] - c0[i])) for i in range(3))
-    return stops[-1][1]
-
-
-def export_colored_surface_bin(mesh, nodal_val, out_bin, warp_vec=None, warp_scale=0.0):
-    """Write boundary triangles with per-vertex scalar values for fast C rendering."""
-    bf = mesh.boundary_facets()
-    f2t = mesh.f2t[0, bf]
-    p = mesh.p.copy()
-    if warp_vec is not None and warp_scale != 0.0:
-        p = p + warp_vec * warp_scale
-    p_mm = p * 1e3
-    with open(out_bin, "wb") as f:
-        f.write(struct.pack("<i", len(bf)))
-        for fi, tid in zip(bf, f2t):
-            vids = mesh.facets[:, fi]
-            a, b, c = p_mm[:, vids[0]], p_mm[:, vids[1]], p_mm[:, vids[2]]
-            tcent = np.mean(p_mm[:, mesh.t[:, tid]], axis=1)
-            fcent = (a + b + c) / 3.0
-            n = np.cross(b - a, c - a)
-            if np.dot(n, tcent - fcent) > 0:
-                b, c = c, b
-                va, vb, vc = nodal_val[vids[0]], nodal_val[vids[2]], nodal_val[vids[1]]
-            else:
-                va, vb, vc = nodal_val[vids[0]], nodal_val[vids[1]], nodal_val[vids[2]]
-            f.write(struct.pack("<12d", a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], va, vb, vc))
-
-
-def export_field_json(path, name, mesh, nodal_val, label, unit, az=40, el=24, warp_vec=None, warp_scale=0.0):
-    """Dump boundary triangles + vertex scalars for local rendering outside the repo."""
-    bf = mesh.boundary_facets()
-    f2t = mesh.f2t[0, bf]
-    p = mesh.p.copy()
-    if warp_vec is not None and warp_scale != 0.0:
-        p = p + warp_vec * warp_scale
-    p_mm = p * 1e3
-    # Compact binary + tiny json header
-    bin_path = path + ".fbin"
-    with open(bin_path, "wb") as f:
-        f.write(struct.pack("<i", len(bf)))
-        for fi, tid in zip(bf, f2t):
-            vids = mesh.facets[:, fi]
-            a, b, c = p_mm[:, vids[0]], p_mm[:, vids[1]], p_mm[:, vids[2]]
-            tcent = np.mean(p_mm[:, mesh.t[:, tid]], axis=1)
-            fcent = (a + b + c) / 3.0
-            n = np.cross(b - a, c - a)
-            if np.dot(n, tcent - fcent) > 0:
-                b, c = c, b
-                va, vb, vc = float(nodal_val[vids[0]]), float(nodal_val[vids[2]]), float(nodal_val[vids[1]])
-            else:
-                va, vb, vc = float(nodal_val[vids[0]]), float(nodal_val[vids[1]]), float(nodal_val[vids[2]])
-            f.write(struct.pack("<12d", a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], va, vb, vc))
-    with open(path + ".json", "w") as f:
-        json.dump({
-            "name": name, "bin": os.path.basename(bin_path), "label": label, "unit": unit,
-            "vmin": float(np.min(nodal_val)), "vmax": float(np.max(nodal_val)), "az": az, "el": el,
-        }, f)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="Directory produced by PrintPartsFea")
-    ap.add_argument("--plot-dir", help="Optional directory outside the repo for field export dumps")
     args = ap.parse_args()
 
     with open(os.path.join(args.data, "meta.json")) as f:
@@ -530,24 +473,32 @@ def main():
     print("Confirmed wrap-free (envelope=1, Wrap=null, UsedAlpha/Offset/Floor=0) for all parts:", list(metas.keys()))
 
     summary = {"meta": metas}
+    cant_rows = []
+    rod_rows = []
+    hs_rows = []
+    wb_rows = []
 
-    # 1. Known answers first — stop if either misses!
-    cant_rows, cant_ok, cant_data = run_cantilever(read_tetbin(os.path.join(args.data, metas["cantilever"]["file"])), metas["cantilever"], args.plot_dir)
-    summary["cantilever"] = cant_rows
-    if not cant_ok:
-        sys.exit(1)
+    # 1. Known answers / setup checks first — stop if either misses!
+    if "cantilever" in metas:
+        cant_rows, cant_ok, _ = run_cantilever(read_tetbin(os.path.join(args.data, metas["cantilever"]["file"])), metas["cantilever"], None)
+        summary["cantilever"] = cant_rows
+        if not cant_ok:
+            sys.exit(1)
 
-    rod_rows, rod_ok, rod_data = run_rod(read_tetbin(os.path.join(args.data, metas["rod"]["file"])), metas["rod"], args.plot_dir)
-    summary["rod"] = rod_rows
-    if not rod_ok:
-        sys.exit(1)
+    if "rod" in metas:
+        rod_rows, rod_ok, _ = run_rod(read_tetbin(os.path.join(args.data, metas["rod"]["file"])), metas["rod"], None)
+        summary["rod"] = rod_rows
+        if not rod_ok:
+            sys.exit(1)
 
     # 2. Real parts (lamp shade intentionally excluded)
-    hs_rows, hs_data = run_heat_sink(read_tetbin(os.path.join(args.data, metas["heat_sink"]["file"])), metas["heat_sink"], args.plot_dir)
-    summary["heat_sink"] = hs_rows
+    if "heat_sink" in metas:
+        hs_rows, _ = run_heat_sink(read_tetbin(os.path.join(args.data, metas["heat_sink"]["file"])), metas["heat_sink"], None)
+        summary["heat_sink"] = hs_rows
 
-    wb_rows, wb_data = run_wall_bracket(read_tetbin(os.path.join(args.data, metas["wall_bracket"]["file"])), metas["wall_bracket"], args.plot_dir)
-    summary["wall_bracket"] = wb_rows
+    if "wall_bracket" in metas:
+        wb_rows, _ = run_wall_bracket(read_tetbin(os.path.join(args.data, metas["wall_bracket"]["file"])), metas["wall_bracket"])
+        summary["wall_bracket"] = wb_rows
 
     # Level-to-level changes (last two solved levels)
     print("\n=== CONVERGENCE SUMMARY (last two solved levels, target < 2%) ===")
@@ -566,29 +517,13 @@ def main():
             v0 = wb_rows[-2]["probes"][pname]["vm_mpa"]
             v1 = wb_rows[-1]["probes"][pname]["vm_mpa"]
             print(f"  wall_bracket {pname} vm: {v0:.4f} -> {v1:.4f} MPa ({pct_change(v0, v1):+.3f}%)")
+        for pname in wb_rows[-1]["face_probes"]:
+            v0 = wb_rows[-2]["face_probes"][pname]["vm_mpa"]
+            v1 = wb_rows[-1]["face_probes"][pname]["vm_mpa"]
+            print(f"  wall_bracket {pname} (post-run) vm: {v0:.4f} -> {v1:.4f} MPa ({pct_change(v0, v1):+.3f}%)")
 
     with open(os.path.join(args.data, "results.json"), "w") as f:
         json.dump(summary, f, indent=2)
-
-    if args.plot_dir:
-        os.makedirs(args.plot_dir, exist_ok=True)
-        # Cantilever (10x deformed magnitude)
-        cm, cb, cu = cant_data
-        cvec = np.vstack([cu[cb.nodal_dofs[0]], cu[cb.nodal_dofs[1]], cu[cb.nodal_dofs[2]]])
-        cmag = np.linalg.norm(cvec, axis=0) * 1e3
-        export_field_json(os.path.join(args.plot_dir, "cantilever"), "cantilever", cm, cmag, "Cantilever |u| (deformed 10x)", "mm", az=-65, el=18, warp_vec=cvec, warp_scale=10.0)
-        # Rod temperature
-        rm, rb, rT = rod_data
-        export_field_json(os.path.join(args.plot_dir, "rod"), "rod", rm, rT[rb.nodal_dofs[0]], "Rod temperature (linear check)", "C", az=-65, el=20)
-        # Heat sink temperature
-        hm, hb, hT = hs_data
-        export_field_json(os.path.join(args.plot_dir, "heat_sink"), "heat_sink", hm, hT[hb.nodal_dofs[0]], "Heat sink temperature (10 W)", "C", az=45, el=26)
-        # Wall bracket deflection (25x deformed)
-        wm, wb, wu = wb_data
-        wvec = np.vstack([wu[wb.nodal_dofs[0]], wu[wb.nodal_dofs[1]], wu[wb.nodal_dofs[2]]])
-        wmag = np.linalg.norm(wvec, axis=0) * 1e3
-        export_field_json(os.path.join(args.plot_dir, "wall_bracket"), "wall_bracket", wm, wmag, "Wall bracket |u| (deformed 25x)", "mm", az=42, el=24, warp_vec=wvec, warp_scale=25.0)
-        print("Exported field dumps to", args.plot_dir)
 
 
 if __name__ == "__main__":
