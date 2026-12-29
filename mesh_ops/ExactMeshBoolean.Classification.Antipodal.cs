@@ -66,8 +66,10 @@ namespace g3
         {
             internal const int LeafSegments = 4;
             /// <summary> a node is taken whole only if the remainder of its dipole is below this angle (12.6 is a winding number of 1): the error of the value is otherwise larger than its distance
-            /// from the threshold, and the full sum has to run (#4548) </summary>
-            internal const double MaxRemainder = 1e-3;
+            /// from the threshold, and the full sum has to run (#4548). The full sum costs as much as the mesh has segments: with less than ManySegments a looser limit, which saves more visits than
+            /// it costs full sums. The limit changes no decision, only what it costs </summary>
+            public double MaxRemainder;
+            internal const int ManySegments = 6000;
             // per chain position, the segment's first index k in the segment array (its ends k and k + 1)
             public int[] Seg;
             public int[] Roots, Lo, Hi, Left, Right;
@@ -94,7 +96,7 @@ namespace g3
                     indegree.TryGetValue(g[2 * s + 1], out c);
                     indegree[g[2 * s + 1]] = c + 1;
                 }
-                var t = new AntipodalTree();
+                var t = new AntipodalTree { MaxRemainder = n < ManySegments ? 1e-2 : 3e-3 };
                 var used = new bool[n];
                 var order = new List<int>(n);
                 var chains = new List<int>();
@@ -341,6 +343,7 @@ namespace g3
             long terms = 0;
             // (the displacement of p: its rounding and pointError, as a distance)
             double delta = 2.3e-16 * pm + pointError;
+            double maxRemainder = t.MaxRemainder;
             foreach (int root in t.Roots) {
                 int sp = 0;
                 stack[sp++] = root;
@@ -361,7 +364,7 @@ namespace g3
                         double rd = r / d, cosA = Math.Sqrt(1 - rd * rd);
                         double minusX1U = -(x1.x * dx + x1.y * dy + x1.z * dz) / dn;
                         double dr2 = dr * dr, remainder = 2 * t.Mom[k] / (dr2 * dr);
-                        if (minusX1U < cosA - eps && remainder < AntipodalTree.MaxRemainder) {
+                        if (minusX1U < cosA - eps && remainder < maxRemainder) {
                             th = te = 0;
                             if (t.Group[k] == false && tree_term(segments[t.Seg[t.Lo[k]]], segments[t.Seg[t.Hi[k] - 1] + 1], p, pm, x1, pointError, directionError, out th, out te) != 0)
                                 return 3;
