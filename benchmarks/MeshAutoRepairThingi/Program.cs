@@ -253,7 +253,27 @@ static class Program
                 steps.Add($"[\"{name}\", {all.Count}, {mine.TriangleCount}, {FmtDouble(MeshMeasurements.VolumeArea(mine, mine.TriangleIndices(), v => mine.GetVertex(v) - me.box.Center).x / Math.Pow(diagonal, 3))}, {(flagged ? 1 : 0)}, [{string.Join(", ", around)}]]");
             }
         }
+        // which option of the first step turns it, and does the robust repair come through with it
+        var options = new List<string>();
+        if (small.Count > 0) {
+            string direction(DMesh3 mesh)
+            {
+                var near = PartsByPosition(mesh).Select(p => (p, box: BoundsOf(mesh, p.ToArray()))).Where(c => (c.box.Center - small[0].center).Length < 0.1 * small[0].size).ToList();
+                if (near.Count == 0)
+                    return "0, 0, 0";
+                DMesh3 m = new DSubmesh3(mesh, near[0].p).SubMesh;
+                return $"{m.TriangleCount}, {Math.Sign(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), v => m.GetVertex(v) - near[0].box.Center).x)}, {FmtDouble((near[0].box.Center - small[0].center).Length / small[0].size)}";
+            }
+            foreach ((string name, bool hollows, bool cleanup, bool seams) in new[] { ("plain", false, false, true), ("cleanup", false, true, true), ("hollows", true, false, true), ("both", true, true, true), ("cleanup_no_seams", false, true, false) }) {
+                var one = new MeshAutoRepair(new DMesh3(file)) { KeepHollowSpaces = hollows, PostRepairCleanup = cleanup, CutOrientationSeams = seams, CheckSelfIntersections = false };
+                one.Apply();
+                var robust = new MeshRobustRepair(new DMesh3(file)) { ConfigureRepair = r => { r.KeepHollowSpaces = hollows; r.PostRepairCleanup = cleanup; r.CutOrientationSeams = seams; } };
+                bool ok = robust.Apply();
+                options.Add($"[\"{name}\", {direction(one.Mesh)}, {(ok ? 1 : 0)}, {direction(robust.Mesh)}, {robust.HollowSpacesFilled}, {(robust.HollowSpacesPutBack ? 1 : 0)}]");
+            }
+        }
         Console.WriteLine(JsonObj(new (string, string)[] {
+            ("sh_options", "[" + string.Join(", ", options) + "]"),
             ("sh_steps", "[" + string.Join(", ", steps) + "]"),
             ("sh_parts", before.Count.ToString(CultureInfo.InvariantCulture)), ("sh_parts_result", after.Count.ToString(CultureInfo.InvariantCulture)),
             ("sh_inward", inward.ToString(CultureInfo.InvariantCulture)), ("sh_inward_result", inwardAfter.ToString(CultureInfo.InvariantCulture)),
