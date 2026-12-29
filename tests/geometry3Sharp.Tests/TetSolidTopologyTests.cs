@@ -22,7 +22,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Plate(double hole) => Less(Box(0, 0, 0, 40, 40, 10), Box(10, 10, -1, 10 + hole, 10 + hole, 11));
         static DMesh3 Bar => Box(25, 25, -5, 32, 32, 15);
         // (the comparison is what is tested here, so it is only reported unless a test asks for more; the refusal by default: TetShapeLimitsDefaultTests)
-        static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m) { RequireSameSolid = false, MaxWholeDistance = 0 }; set?.Invoke(t); t.Compute(); return t; }
+        static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m) { Method = MeshTetrahedralization.TetMethod.AlphaWrap, RequireSameSolid = false, MaxWholeDistance = 0 }; set?.Invoke(t); t.Compute(); return t; }
         static void AssertShape(TetMeshFidelity.ShapeCounts? s, int parts, int holes, int hollows)
         {
             Assert.True(s.HasValue); Assert.Equal((parts, holes, hollows), (s.Value.Parts, s.Value.ThroughHoles, s.Value.Hollows));
@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void EqualNumbersOfShells_WhereFacesCross_AreNotTakenForTheSame()
         {
-            DMesh3 input = Together(Plate(0.8), Box(25, 25, -5, 32, 32, 15)); var one = new MeshTetrahedralization(Box(0, 0, 0, 40, 40, 10)); Assert.True(one.Compute());
+            DMesh3 input = Together(Plate(0.8), Box(25, 25, -5, 32, 32, 15)); var one = new MeshTetrahedralization(Box(0, 0, 0, 40, 40, 10)) { Method = MeshTetrahedralization.TetMethod.AlphaWrap }; Assert.True(one.Compute());
             var ring = Less(Box(60, 0, 0, 80, 20, 10), Box(65, 5, -1, 75, 15, 11)); DMesh3 both = Together(input, ring);
             // shells: three with two holes. The tets: made for three separate boxes with two holes elsewhere have the same Euler number, the solid has two parts
             MeshTetrahedralization t = Tets(Together(Plate(8), Box(60, 0, 0, 80, 20, 10), Less(Box(60, 40, 0, 80, 60, 10), Box(65, 45, -1, 75, 55, 11))));
