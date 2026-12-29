@@ -12,7 +12,7 @@ using gs;
 static class Program
 {
     static readonly double[] Ratios = { 0.5, 0.25, 0.1 };
-    static readonly (string name, double reach, double rim)[] Arms = { ("today", 0, -1), ("limit", 0.5, -1), ("rim", 0, -0.99), ("both", 0.5, -0.99) };
+    static readonly (string name, bool limit, double rim)[] Arms = { ("today", false, -1), ("limit", true, -1), ("rim", false, -0.99), ("both", true, -0.99) };
 
     static DMesh3 Load(string file)
     {
@@ -65,16 +65,18 @@ static class Program
     static double Reduce(DMesh3 c, int count, int arm, out Reducer r)
     {
         var s = Stopwatch.StartNew();
-        r = new Reducer(c) { OptimalPointReach = Arms[arm].reach, RimDot = Arms[arm].rim };
+        r = new Reducer(c) { LimitOptimalPoint = Arms[arm].limit, RimDot = Arms[arm].rim };
         r.ReduceToTriangleCount(count);
         return s.Elapsed.TotalSeconds;
     }
 
     static string F(double x) => double.IsFinite(x) ? x.ToString("G5", CultureInfo.InvariantCulture) : "null";
 
+    static bool Same(DMesh3 a, DMesh3 b) => a.VertexCount == b.VertexCount && a.TriangleCount == b.TriangleCount && a.Vertices().SequenceEqual(b.Vertices()) && a.Triangles().SequenceEqual(b.Triangles());
+
     static int Rims(DMesh3 m) => m.EdgeIndices().Count(e => { Index2i t = m.GetEdgeT(e); return t.b >= 0 && m.GetTriNormal(t.a).Dot(m.GetTriNormal(t.b)) < -0.99; });
 
-    static void Row(string id, DMesh3 m, DMeshAABBTree3 tree, double q, int copy, int arm, DMesh3 c, Reducer r, double seconds)
+    static void Row(string id, DMesh3 m, DMeshAABBTree3 tree, double q, int copy, int arm, DMesh3 c, Reducer r, double seconds, bool same)
     {
         AxisAlignedBox3d box = m.GetBounds();
         double D = box.DiagonalLength;
@@ -82,7 +84,7 @@ static class Program
         f.Compute();
         Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"reduce\",\"arm\":\"{Arms[arm].name}\",\"ratio\":{F(q)},\"copy\":{copy},\"asked\":{(int)(m.TriangleCount * q)},\"out\":{c.TriangleCount},\"reached\":{(r.TargetReached ? 1 : 0)},"
             + $"\"estimate\":{F(r.LargestErrorEstimate / D)},\"largest\":{F(Farthest(m, tree, c, new DMeshAABBTree3(c, true)) / D)},\"mean\":{F(Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh) * f.Size / D)},"
-            + $"\"outside\":{F(c.Vertices().Max(p => box.Distance(p)) / D)},\"check\":\"{r.CheckStatus}\",\"crossings\":{MeshRepairMetrics.SelfIntersections(c)},\"defects\":\"{MeshRobustRepair.FindDefects(c, false)}\",\"s\":{F(seconds)}}}");
+            + $"\"same\":{(same ? 1 : 0)},\"outside\":{F(c.Vertices().Max(p => box.Distance(p)) / D)},\"check\":\"{r.CheckStatus}\",\"crossings\":{MeshRepairMetrics.SelfIntersections(c)},\"defects\":\"{MeshRobustRepair.FindDefects(c, false)}\",\"s\":{F(seconds)}}}");
     }
 
     static void Run(DMesh3 input, string id, int copies)
@@ -101,7 +103,7 @@ static class Program
                         c[arm] = new DMesh3(m);
                         s[arm] = Math.Min(s[arm], Reduce(c[arm], (int)(m.TriangleCount * q), arm, out r[arm]));
                     }
-                for (int arm = 0; arm < 4; ++arm) Row(id, m, tree, q, copy, arm, c[arm], r[arm], s[arm]);
+                for (int arm = 0; arm < 4; ++arm) Row(id, m, tree, q, copy, arm, c[arm], r[arm], s[arm], Same(c[0], c[arm]));
             }
         }
     }
@@ -136,7 +138,7 @@ static class Program
         DMesh3 m = Leaves(40, 12, 6, 0.3); double D = m.GetBounds().DiagonalLength; var tree = new DMeshAABBTree3(m, true);
         double[] far = new double[4];
         for (int arm = 0; arm < 4; ++arm) {
-            var c = new DMesh3(m); new Reducer(c) { OptimalPointReach = Arms[arm].reach, RimDot = Arms[arm].rim, CheckSelfIntersections = false }.ReduceToTriangleCount(m.TriangleCount / 2);
+            var c = new DMesh3(m); new Reducer(c) { LimitOptimalPoint = Arms[arm].limit, RimDot = Arms[arm].rim, CheckSelfIntersections = false }.ReduceToTriangleCount(m.TriangleCount / 2);
             far[arm] = Farthest(m, tree, c, new DMeshAABBTree3(c, true)) / D;
         }
         if (!(far[0] > 0.01 && far[2] < 0.001 && far[3] < 0.001)) bad.Add("leaves " + string.Join(" ", far.Select(F)));
