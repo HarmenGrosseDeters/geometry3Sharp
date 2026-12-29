@@ -60,9 +60,10 @@ def compare_hard(rows_path, path=HARD_LIST):
         for c in csv.DictReader(f):
             r = now.get(c["file_id"])
             seen = "not run" if r is None else r["verdict"] + ("" if r.get("marks", "None") == "None" else " [" + r["marks"] + "]")
-            differs = r is not None and seen != c["last_result"]
+            differs = r is not None and c["last_result"] != "" and seen != c["last_result"]
             changed += differs
-            print(f"| {c['file_id']} | {c['kind']} | {c['last_result']} ({c['last_commit']}) | {seen}{' CHANGED' if differs else ''} |")
+            before = f"{c['last_result']} ({c['last_commit']})" if c["last_result"] else "no baseline"
+            print(f"| {c['file_id']} | {c['kind']} | {before} | {seen}{' CHANGED' if differs else ''} |")
     print(f"{changed} of {len(now)} files run differ from the catalogue")
     return changed
 
