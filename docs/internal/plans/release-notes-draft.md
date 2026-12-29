@@ -47,7 +47,7 @@ nothing fails. "Clean" means closed, manifold, no self-intersection, no degenera
 
 **Usable with a stated limit:** hole filling **[open: run with larger holes]**; `MeshOffset` **[open: run beside OpenVDB]**
 (slow at small distances); tetrahedral meshing **[open: run on 200 models]** (the default fills an alpha wrap and is less
-accurate in volume); `Remesher` (use `GuardedRemesh`, which checks its result); `Reducer` (checks for crossings only); 2D quality meshing (33 of 100 real models stop at the point limit and still report success); deformation (a motion can cross
+accurate in volume); `Remesher` (use `GuardedRemesh`, which checks its result); `Reducer` (checks for crossings only); 2D quality meshing (17 of 100 cross-sections given as plain segments stop at the point limit; the status is still success, `SteinerLimitReached` says so); deformation (a motion can cross
 the mesh over itself); TPMS lattices (some domains refused; on 20 of 100 real domains too little solid or loose pieces with status `Ok`); exact geodesics (97 of 100 answered; needs triangles with
 area); heat geodesics (approximate); UV atlas (38 of 100 real models beyond our own limits for charts or distortion, with success); plane cut; terrain (243 of 253 slope designs right on 100 tiles without
 `LocalFrame`); convex decomposition (slow on some models); sweep along a line (120 of 120 clean); Minkowski sum with one
