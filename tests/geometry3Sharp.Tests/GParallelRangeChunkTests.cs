@@ -40,5 +40,39 @@ namespace geometry3Sharp.Tests
                 Assert.True(all, "items waited behind item " + slow);
             }
         }
+
+        [Fact]
+        public void ForRangeOneByOne_ItemsSideBySide_AreSharedByTheThreads()
+        {
+            if (Environment.ProcessorCount < 2)
+                return;
+            // item 0 waits until item 1 has run: with a chunk of several items one thread has both. (ForRange takes 1000 / (2 threads) here)
+            const int n = 1000;
+            using var next = new ManualResetEventSlim();
+            bool shared = false;
+            var runs = new int[n];
+            gParallel.ForRangeOneByOne(n, (i) => {
+                if (i == 0) shared = next.Wait(TimeSpan.FromSeconds(3));
+                if (i == 1) next.Set();
+                Interlocked.Increment(ref runs[i]);
+            });
+            Assert.True(shared, "item 1 waited behind item 0");
+            Assert.All(runs, r => Assert.Equal(1, r));
+            gParallel.ForRangeOneByOne(0, (i) => throw new InvalidOperationException());
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ForRangeOneByOne_AnExceptionComesAsItIs(bool serial)
+        {
+            gParallel.SerialOnThisThread = serial;
+            try {
+                var e = Assert.Throws<InvalidOperationException>(() => gParallel.ForRangeOneByOne(100, (i) => {
+                    if (i == 7) throw new InvalidOperationException("seven");
+                }));
+                Assert.Equal("seven", e.Message);
+            } finally { gParallel.SerialOnThisThread = false; }
+        }
     }
 }

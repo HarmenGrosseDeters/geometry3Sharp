@@ -199,6 +199,27 @@ namespace g3
 #endif
         }
 
+        /// <summary>
+        /// ForRange(count, body) for up to a few thousand items of very unequal cost: a thread takes one item at a time, so costly
+        /// items that lie side by side (the place where two parts of a mesh cross) are shared by all threads
+        /// </summary>
+        internal static void ForRangeOneByOne(int count, Action<int> body)
+        {
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForRange(count, body);
+#else
+            if (SerialOnThisThread) {
+                ForRange(count, body);
+                return;
+            }
+            try {
+                caller_first_range_count(0, count, body, 1);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
 
         // ---- loops of cheap items: inline first, parallel only when the loop turns out to be long (#1502) ----
         //

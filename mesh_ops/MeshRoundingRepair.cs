@@ -960,7 +960,7 @@ namespace g3
         // the box tree's hits of a query in near (reused)
         readonly List<int> hits = new List<int>();
         // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test (outside check mode
-        // without those that query_group_triangle never found)
+        // without those that query_group_triangle never found); only of the searches with ExactVertexF, the others ask no axes
         internal long AxisApartPairs;
         // for tests: Apply on this thread tests every box pair of a full pair search (no separating axes: the reference,
         // the results must be the same)
