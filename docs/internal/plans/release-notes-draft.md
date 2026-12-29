@@ -80,7 +80,7 @@ now be refused or differ.
 - `Reducer.CheckSelfIntersections` is on: if a `ReduceTo...` method made new crossings, the input is reduced again with
   `PreventSelfIntersections`. Set it to `false` for the old results.
 
-- `Remesher.SeparateSweeps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`): all splits run first,
+- `Remesher.SeparateSweeps` is on, also in `RemesherPro` and `RegionRemesher` (off in `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.
 - The default tet mesher reports `Success` only if the volume is within 5 % of the input (`MaxVolumeError`), the parts
   and holes match (`RequireSameTopology`, `RequireSameSolid`) and the surfaces are at most 2 % of the diagonal apart
@@ -97,7 +97,7 @@ now be refused or differ.
 - `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`). A result that lacks more than 10 % of the surface is refused, with the mesh and the reason (`MaxLostSurfaceShare`).
 - `ExactMeshBoolean` refuses a closed input that is stored inside out where the result would lack that solid
   (`InsideOutInput`, `RefuseInsideOutInputs`).
-- `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
+- `Remesher.KeepNarrowGaps` is on, also in `RemesherPro` and `RegionRemesher` (off in `EdgeLoopRemesher`).
 - `Remesher.KeepOpenBorders` is on: the open borders of a mesh no longer shrink (also `RemesherPro` and `RegionRemesher`; off in `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
@@ -138,8 +138,6 @@ Cases where the library reports success and the result can be wrong:
   confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
 - `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success. `ResultLosses` and
   `LostSurfaceShare` say so.
-- `RemesherPro` and `RegionRemesher` with plain defaults can eat a mesh away ([#4607](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4607)), and `Remesher` and
-  `GuardedRemesh` eat the border of an open mesh. Nothing reports it ([#4590](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4590)).
 - `MeshRobustRepair` can fill the hollow of a thin-walled box that crosses a larger box, without a mark ([#4576](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4576)).
 - A NaN or infinite coordinate is not refused: `MeshAutoRepair` returns `true` and the vertex stays ([#4579](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4579)).
 - `GeoTiffReader` reads a file with positions in degrees without saying so, and terrain tools then give wrong results
