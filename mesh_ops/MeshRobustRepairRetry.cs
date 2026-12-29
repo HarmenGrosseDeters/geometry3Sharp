@@ -34,6 +34,7 @@ namespace gs
                 MeshRobustRepair c = cluster_instance(clusters[i]);
                 c.wrapWorkBudget = MaxClusterCountedWorkForTests - ClusterCountedWork;
                 c.plainReadingOnly = FullReading == false;
+                c.wholeScene = scene;
                 bool ok = c.apply_reported();
                 ClusterInstanceTestHook?.Invoke(c);
                 reports.Add(new ClusterReport() { Repaired = ok, ResultPath = c.ResultPath, ResultReason = c.ResultReason, SolidifyReason = c.SolidifyReason,
