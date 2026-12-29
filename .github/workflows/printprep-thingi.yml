@@ -279,7 +279,7 @@ jobs:
           TOOLS: ${{ inputs.tools }}
         run: |
           python3 demos/PrintPrep/tools/compare_tools.py run --cli demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli \
-            --meshes "$RUNNER_TEMP/meshes" --sets "$SHARD_SETS" --out "$RUNNER_TEMP/compare.jsonl" --tools "$TOOLS" --one-thread
+            --meshes "$RUNNER_TEMP/meshes" --sets "$SHARD_SETS" --out "$RUNNER_TEMP/compare.jsonl" --tools "$TOOLS"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
