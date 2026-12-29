@@ -37,7 +37,7 @@ reducer.ReduceToTriangleCount(1000);   // changes mesh
 Console.WriteLine($"{mesh.TriangleCount} tris (target 1000)");
 ```
 
-Open or non-manifold inputs can stop well above the target, so check `mesh.TriangleCount`. When `PreventSelfIntersections = true`, `CheckStatus` stays `NotChecked` by design (it reports the post-hoc check used when `PreventSelfIntersections` is `false`). More: [simplification](#mesh-simplification-reducer-partitionedreducer-meshenvelope).
+It can stop above the target, so check `mesh.TriangleCount`. More: [simplification](#mesh-simplification-reducer-partitionedreducer-meshenvelope).
 
 ### Quads
 
