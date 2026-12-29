@@ -354,6 +354,7 @@ namespace g3
             bool explicitTwoLevel = TwoLevelSheet;
             bool plainConstantSheet = Style == TpmsStyle.Sheet && !Enclosure && !hybrid && VolumeFractionAt == null && fraction > 0;
             double wallInCubes = double.PositiveInfinity;
+            const int MaxDivisions = 512;
             int minDivisionsForTwoCells = 0;
             if (plainConstantSheet) {
                 double minPeriod = map != null ? Math.Min(CellSize, MinLocalCellSize) : CellSize;
@@ -361,8 +362,12 @@ namespace g3
                     ? (WallThickness / CellSize) * Divisions
                     : (fraction / AreaRatio(Type)) * (minPeriod / CellSize) * Divisions;
                 if (wallInCubes > 0) {
-                    int needed = (int)Math.Ceiling(AutoTwoLevelMinWallCubes * Divisions / wallInCubes);
-                    minDivisionsForTwoCells = (wallInCubes < AutoTwoLevelMinWallCubes && needed <= Divisions) ? Divisions + 1 : needed;
+                    double needed = Math.Ceiling(AutoTwoLevelMinWallCubes * Divisions / wallInCubes);
+                    if (needed <= MaxDivisions) {
+                        int neededInt = (int)needed;
+                        int candidate = (wallInCubes < AutoTwoLevelMinWallCubes && neededInt <= Divisions) ? Divisions + 1 : neededInt;
+                        minDivisionsForTwoCells = candidate <= MaxDivisions ? candidate : 0;
+                    }
                 }
             }
             bool autoFallbackEligible = !explicitTwoLevel && !DisableAutoTwoLevel && plainConstantSheet && wallInCubes < AutoTwoLevelMinWallCubes;
@@ -413,10 +418,11 @@ namespace g3
             if (explicitTwoLevel) {
                 PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
                 if (plainConstantSheet && twoExplicit.Status == TpmsStatus.Ok && !IsSheetAccepted(in twoExplicit, domainBodies, fraction)) {
+                    string advice = FormatTwoCellAdvice(Divisions, minDivisionsForTwoCells, wallInCubes, includeFallback: false);
                     twoExplicit.Message = "TwoLevelSheet: kept with Status Ok, but outside sheet acceptance (realized volume fraction "
                         + Inv(twoExplicit.RealizedVolumeFraction) + " vs requested " + Inv(fraction)
                         + ", loose parts " + twoExplicit.LoosePartCount + ", domain bodies " + domainBodies + ")"
-                        + (minDivisionsForTwoCells > Divisions ? "; raise Divisions to at least " + minDivisionsForTwoCells + " for a wall of at least 2 cells" : "");
+                        + (advice.Length > 0 ? "; " + advice : "");
                 }
                 ApplyOutcome(twoExplicit);
                 return;
@@ -437,13 +443,23 @@ namespace g3
                     ApplyOutcome(two);
                     return;
                 }
-                ApplyOutcome(BuildNotResolvedFallbackOutcome(in mc, in two, fraction, domainBodies, Divisions, minDivisionsForTwoCells));
+                ApplyOutcome(BuildNotResolvedFallbackOutcome(in mc, in two, fraction, domainBodies, Divisions, minDivisionsForTwoCells, wallInCubes));
                 return;
             }
             ApplyOutcome(TwoLevelIsBetter(mc, two, fraction) ? two : mc);
         }
 
         static string Inv(double x) { return x.ToString("R", System.Globalization.CultureInfo.InvariantCulture); }
+
+        static string FormatTwoCellAdvice(int currentDivisions, int minDivisionsForTwoCells, double wallInCubes, bool includeFallback)
+        {
+            if (wallInCubes < AutoTwoLevelMinWallCubes) {
+                return (minDivisionsForTwoCells > currentDivisions && minDivisionsForTwoCells <= 512)
+                    ? "raise Divisions to at least " + minDivisionsForTwoCells + " for a wall of at least 2 cells"
+                    : "use a thicker wall or a smaller CellSize (a wall of at least 2 cells needs more than 512 Divisions)";
+            }
+            return includeFallback ? "raise Divisions" : "";
+        }
 
         static bool IsSheetAccepted(in PassOutcome o, int domainBodies, double targetFraction)
         {
@@ -458,14 +474,13 @@ namespace g3
             double targetFraction,
             int domainBodies,
             int currentDivisions,
-            int minDivisionsForTwoCells)
+            int minDivisionsForTwoCells,
+            double wallInCubes)
         {
             bool useTwo = two.Status == TpmsStatus.Ok || two.RealizedVolumeFraction > mc.RealizedVolumeFraction;
             PassOutcome better = useTwo ? two : mc;
             int betterLoose = better.SolidBodyCount > 1 ? better.SolidBodyCount - 1 : 0;
-            string divAdvice = minDivisionsForTwoCells > currentDivisions
-                ? "raise Divisions to at least " + minDivisionsForTwoCells + " for a wall of at least 2 cells"
-                : "raise Divisions";
+            string divAdvice = FormatTwoCellAdvice(currentDivisions, minDivisionsForTwoCells, wallInCubes, includeFallback: true);
             string msg = "Sheet: marching cubes returned NotResolved and TwoLevelSheet did not meet sheet acceptance "
                 + "(best attempt realized volume fraction " + Inv(better.RealizedVolumeFraction)
                 + " vs requested " + Inv(targetFraction)

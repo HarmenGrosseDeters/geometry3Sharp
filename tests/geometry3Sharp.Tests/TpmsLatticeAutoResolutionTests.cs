@@ -564,5 +564,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, lidinoid.LoosePartCount);
             AssertComponentsMatch(lidinoid);
         }
+
+        [Theory]
+        [InlineData(0.0, 0.001)]
+        [InlineData(0.0, 0.01)]
+        [InlineData(0.001, 0.0)]
+        [InlineData(1e-12, 0.0)]
+        public void ImpossibleDivisionsAdvice_AdvisesThickerWallOrSmallerCellSize(double wallThickness, double volumeFraction)
+        {
+            var auto = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
+                WallThickness = wallThickness, VolumeFraction = volumeFraction > 0 ? volumeFraction : 0.3,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
+            };
+            auto.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, auto.Status);
+            Assert.Null(auto.Mesh);
+            Assert.DoesNotContain("raise Divisions to at least", auto.Message);
+            Assert.Contains("thicker wall", auto.Message);
+            Assert.Contains("smaller CellSize", auto.Message);
+            Assert.Contains("512", auto.Message);
+
+            var explicitTwo = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16,
+                WallThickness = wallThickness, VolumeFraction = volumeFraction > 0 ? volumeFraction : 0.3,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), TwoLevelSheet = true
+            };
+            explicitTwo.Compute();
+            Assert.Equal(TpmsStatus.Ok, explicitTwo.Status);
+            Assert.DoesNotContain("raise Divisions to at least", explicitTwo.Message);
+            Assert.Contains("thicker wall", explicitTwo.Message);
+            Assert.Contains("smaller CellSize", explicitTwo.Message);
+            Assert.Contains("512", explicitTwo.Message);
+        }
+
+        [Fact]
+        public void CancelDuringSecondPass_ReturnsCancelled()
+        {
+            int pass1CancelCalls = 0;
+            var mcOnly = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One),
+                DisableAutoTwoLevel = true, ParallelCompute = false,
+                CancelF = () => { pass1CancelCalls++; return false; }
+            };
+            mcOnly.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, mcOnly.Status);
+            Assert.True(pass1CancelCalls > 0);
+
+            int autoCancelCalls = 0;
+            var auto = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One),
+                ParallelCompute = false,
+                CancelF = () => {
+                    autoCancelCalls++;
+                    return autoCancelCalls > pass1CancelCalls;
+                }
+            };
+            auto.Compute();
+            Assert.True(autoCancelCalls > pass1CancelCalls, "expected CancelF to fire during the second (two-level) pass");
+            Assert.Equal(TpmsStatus.Cancelled, auto.Status);
+            Assert.Null(auto.Mesh);
+            Assert.True(auto.TwoLevelSheetUsed);
+        }
     }
 }

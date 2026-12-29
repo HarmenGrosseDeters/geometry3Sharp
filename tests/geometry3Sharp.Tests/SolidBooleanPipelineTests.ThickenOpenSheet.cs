@@ -265,7 +265,7 @@ namespace geometry3Sharp.Tests
             Assert.False(sliverPipe.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, sliverPipe.Status);
             Assert.Contains("MeshMiteredOffset", sliverPipe.Error);
-            Assert.DoesNotContain("MeshRobustRepair", sliverPipe.Error);
+            Assert.DoesNotContain("MeshRobustRepair", sliverPipe.Error.Substring(0, sliverPipe.Error.IndexOf(" RepairOnRefusal", StringComparison.Ordinal)));
 
             // 6b. Open sheet with sub-tolerance explicit half-thickness (1e-20) also refuses via MeshMiteredOffset
             var tinyPipe = new SolidBooleanPipeline(solid, plate, U) {
@@ -275,7 +275,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tinyPipe.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, tinyPipe.Status);
             Assert.Contains("MeshMiteredOffset", tinyPipe.Error);
-            Assert.DoesNotContain("MeshRobustRepair", tinyPipe.Error);
+            Assert.DoesNotContain("MeshRobustRepair", tinyPipe.Error.Substring(0, tinyPipe.Error.IndexOf(" RepairOnRefusal", StringComparison.Ordinal)));
 
             // 7. Closed inputs bypass ThickenOpenSheet (even with valid settings, zero repairs run)
             DMesh3 solid2 = new TrivialBox3Generator() {

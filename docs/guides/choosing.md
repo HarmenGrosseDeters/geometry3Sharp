@@ -39,7 +39,7 @@ Details and the other boolean classes: [Booleans & Imprinting](booleans-and-impr
 | To keep the triangles of a mostly good mesh | `MeshAutoRepair` | `HoleFillMode` |
 | A closed shell around anything, also a point cloud | `MeshAlphaWrap` | `RelativeAlpha` (detail), `RelativeOffset` (distance to the input) |
 
-Check a result with `MeshRobustRepair.NotCleanReason`. Details: [Which Repair or Wrap Class?](repair-and-wrapping.md#decision-tree-which-repair-or-wrap-class)
+Check a result with `MeshRobustRepair.NotCleanReason`. Details: [Mesh Repair, Hole Filling & Wrapping](repair-and-wrapping.md)
 
 ## Fewer or better triangles
 
