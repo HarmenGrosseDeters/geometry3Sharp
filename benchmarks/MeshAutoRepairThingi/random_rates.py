@@ -53,8 +53,17 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded", "aca943b2846e42a7a64a182f1df8b4cb", "c57f52ed54f942e2a693a8749baa516c", "d4cfe553f7d24427bf9d97c9f20d7acf",
-         "e87e4439d16c4ce2ba91970037ef3a98", "1f03128bb10e4bb49d4ca6f0200db935"]     # (the last two: slow ones, for the time of each step)
+PILOT = ["1200c6948d79410a9fa822f9421ad7cd",
+         "d358cce4a8b0488fae0a2c0dbf02277d",
+         "661e5eb72ba94a5e8ecb1b9db25036ec",
+         "edbbe38fa8574fb781ca895ee5448aad",
+         "1abbb454980e4e45a531756edf9cff4d",
+         "c72983becf164a05b24f60624502cd78",
+         "8c7f3ac252c340cfa579e227f072ba3d",
+         "2a558cfc64d340748f5e34b7741f82ab",
+         "4f7190b5dc7c48f693d15202c09656cb",
+         "e7c9ad3240ab4f10b3447917d5625e7b",
+         "8e300e2efc5d44e89b5445378ff7fd90"]     # (run branch, #4098: files whose repair lost parts, and doubted results without a mark; the last one was looked at before)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
@@ -251,6 +260,9 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
     if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
         d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
         row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
+        if mode == "robust":      # (run branch: the parts that are gone, and the step that lost them)
+            d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "stages", in_g3ar], JUDGE_TIMEOUT_S)
+            row.update({k: v for k, v in d.items() if k.startswith("st_")} if isinstance(d, dict) and not dl and not dc else {"st_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row
@@ -534,7 +546,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust,meshfix,meshfix_all")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     p = sp.add_parser("meshfix-tool"); p.add_argument("mode", choices=sorted(MESHFIX)); p.add_argument("input"); p.add_argument("out")

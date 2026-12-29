@@ -48,6 +48,8 @@ static class Program
                     return RunRepair(args);
                 case "damage":
                     return RunDamage(args);
+                case "stages":
+                    return RunStages(args);
                 case "differ":
                     return RunDiffer(args);
                 default:
@@ -171,6 +173,99 @@ static class Program
             ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
             ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
             ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
+        return 0;
+    }
+
+    /// <summary>The parts of a file that its repair loses, with the step that loses them (run branch): numbers only, one row per part and one for the file. Lengths are shares of the file's diagonal</summary>
+    static int RunStages(string[] args)
+    {
+        DMesh3 file = ReadG3ar(args[1], out _);
+        double diagonal = file.GetBounds().DiagonalLength;
+        DMesh3 stage = null;
+        void set(MeshAutoRepair a, string name, bool to) { typeof(MeshAutoRepair).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(a, to); }
+        var first = new MeshAutoRepair(new DMesh3(file)) { KeepHollowSpaces = false, PostRepairCleanup = true, CheckSelfIntersections = false };
+        set(first, "KeepIntersectingFills", true);
+        set(first, "KeepThinVolume", false);
+        first.Apply();
+        stage = first.Mesh;
+        var robust = new MeshRobustRepair(new DMesh3(file));
+        bool ok = robust.Apply();
+        DMeshAABBTree3 ofStage = new DMeshAABBTree3(stage, true), ofResult = new DMeshAABBTree3(robust.Mesh, true), ofFile = new DMeshAABBTree3(file, true);
+        var parts = PartsByPosition(file);
+        double all = file.TriangleIndices().Sum(t => file.GetTriArea(t));
+        string head = JsonObj(new (string, string)[] {
+            ("ok", ok ? "true" : "false"), ("path", JsonStr(robust.ResultPath.ToString())), ("from_input", robust.UsedInput ? "true" : "false"), ("why_not_plain", JsonStr(robust.FallbackReason)), ("marks", JsonStr(robust.ResultLosses.ToString())),
+            ("parts", parts.Count.ToString(CultureInfo.InvariantCulture)), ("lost", FmtDouble(robust.LostSurfaceShare)), ("lost_open", FmtDouble(robust.LostOpenSurfaceShare)) });
+        var rows = new List<string>();
+        var pieces = new MeshConnectedComponents(stage);
+        pieces.FindConnectedT();
+        int written = 0;
+        foreach ((List<int> part, double size) in parts.Select(p => (p, size: SizeOf(file, p))).OrderByDescending(p => p.size).Take(5000)) {
+            int n = 400;
+            double[] far = Outside(file, part.ToArray(), n, ofResult, 3), farStage = Outside(file, part.ToArray(), n, ofStage, 3);
+            double limit = Math.Min(0.02 * size, 0.001 * diagonal), gone = far.Count(d => d > limit) / (double)n;
+            if (gone <= 0.1 || ++written > 60)
+                continue;
+            // the part alone: open edges, and what a repair of it alone gives
+            var ids = new Dictionary<Vector3d, int>();
+            var alone = new DMesh3();
+            var edges = new Dictionary<(int, int), (int n, int turn)>();
+            double area = 0;
+            foreach (int t in part) {
+                var w = new Index3i();
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d p = file.GetTriVertex(t, j) + Vector3d.Zero;
+                    if (!ids.TryGetValue(p, out int id))
+                        ids[p] = id = ids.Count;
+                    w[j] = id;
+                }
+                area += file.GetTriArea(t);
+                alone.AppendTriangle(alone.AppendVertex(file.GetTriVertex(t, 0)), alone.AppendVertex(file.GetTriVertex(t, 1)), alone.AppendVertex(file.GetTriVertex(t, 2)));     // (loose, so that none is rejected)
+                for (int j = 0; j < 3; ++j) {
+                    int a = w[j], b = w[(j + 1) % 3];
+                    var key = a < b ? (a, b) : (b, a);
+                    edges.TryGetValue(key, out var e);
+                    edges[key] = (e.n + 1, e.turn + (a < b ? 1 : -1));
+                }
+            }
+            var rest = new DMesh3(file);
+            foreach (int t in part)
+                rest.RemoveTriangle(t);
+            var ofRest = new DMeshAABBTree3(rest, true);
+            double around = part.Take(200).Average(t => rest.TriangleCount == 0 ? 0 : ofRest.FastWindingNumber(file.GetTriCentroid(t)));
+            Vector3d normal = Vector3d.Zero;
+            foreach (int t in part)
+                normal += file.GetTriNormal(t) * file.GetTriArea(t);
+            var points = part.SelectMany(t => new[] { file.GetTriVertex(t, 0), file.GetTriVertex(t, 1), file.GetTriVertex(t, 2) }).ToList();
+            var fit = new OrthogonalPlaneFit3(points);
+            double thick = points.Max(p => (p - fit.Origin).Dot(fit.Normal)) - points.Min(p => (p - fit.Origin).Dot(fit.Normal));
+            var single = new MeshRobustRepair(alone);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool closes = written <= 1 && single.Apply() && single.Mesh.TriangleCount > 0;       // (a few: it can take seconds for each)
+            double volume = closes ? MeshMeasurements.VolumeArea(single.Mesh, single.Mesh.TriangleIndices(), single.Mesh.GetVertex).x : 0;
+            // (the largest body that the first step made in the part's box)
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (Vector3d p in points)
+                box.Contain(p);
+            box.Expand(1e-6 * diagonal);
+            double firstArea = 0, firstVolume = 0;
+            int firstOpen = 0;
+            foreach (MeshConnectedComponents.Component c in pieces.Components) {
+                if (box.Contains(stage.GetTriVertex(c.Indices[0], 0)) == false || c.Indices.All(t => box.Contains(stage.GetTriCentroid(t))) == false)
+                    continue;
+                Vector2d va = MeshMeasurements.VolumeArea(stage, c.Indices, stage.GetVertex);
+                if (va.y > firstArea)
+                    (firstArea, firstVolume, firstOpen) = (va.y, va.x, c.Indices.Sum(t => Enumerable.Range(0, 3).Count(j => stage.IsBoundaryEdge(stage.GetTriEdge(t, j)))));
+            }
+            rows.Add(JsonObj(new (string, string)[] {
+                ("tris", part.Count.ToString(CultureInfo.InvariantCulture)), ("size", FmtDouble(size / diagonal)), ("area", FmtDouble(area / all)),
+                ("open_edges", edges.Values.Count(e => e.n == 1).ToString(CultureInfo.InvariantCulture)), ("many_edges", edges.Values.Count(e => e.n > 2).ToString(CultureInfo.InvariantCulture)),
+                ("turned_edges", edges.Values.Count(e => e.n == 2 && e.turn != 0).ToString(CultureInfo.InvariantCulture)),
+                ("bent", FmtDouble(1 - normal.Length / area)), ("depth", FmtDouble(thick / size)), ("in_the_rest", FmtDouble(around)),
+                ("gone", FmtDouble(gone)), ("first_area", FmtDouble(firstArea / area)), ("first_thickness", FmtDouble(firstArea > 0 ? 2 * firstVolume / firstArea / size : 0)), ("first_open", firstOpen.ToString(CultureInfo.InvariantCulture)), ("gone_after_first_step", FmtDouble(farStage.Count(d => d > limit) / (double)n)), ("alone_ms", clock.ElapsedMilliseconds.ToString(CultureInfo.InvariantCulture)), ("alone_reason", JsonStr(single.ResultReason)), ("alone_marks", JsonStr(single.ResultLosses.ToString())), ("alone_closes", written > 1 ? "null" : closes ? "true" : "false"), ("alone_path", JsonStr(single.ResultPath.ToString())),
+                ("alone_thickness", FmtDouble(area > 0 ? 2 * volume / area / size : 0)) }));
+        }
+        Console.WriteLine("{\"st_file\":" + head + ",\"st_gone\":" + written.ToString(CultureInfo.InvariantCulture) + ",\"st_parts\":[" + string.Join(",", rows) + "]}");
         return 0;
     }
 
