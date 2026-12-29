@@ -43,6 +43,12 @@ namespace TerrainTilesBenchmark
             if (mode == "stage1")
                 return Stage1Runner.Run(dataDir, resultsDir, includeBaselineVerify: true);
 
+            if (mode == "diag")
+            {
+                Diagnose.Run(dataDir);
+                return 0;
+            }
+
             if (mode == "fetch")
             {
                 var entries = await UsgsFetcher.FetchAllAsync(dataDir);

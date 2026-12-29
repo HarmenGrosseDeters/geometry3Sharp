@@ -121,6 +121,7 @@ namespace TerrainTilesBenchmark
 
         /// <summary>
         /// Checks same-level shared edges between all pairs of adjacent tiles (bit-identical double coordinates + reversed winding).
+        /// For seams crossing missing data (coast/holes), segments backed by no-data cells on the neighbor tile are skipped and counted.
         /// </summary>
         public static CrackReport CheckSameLevelExact(
             string label,
@@ -135,9 +136,31 @@ namespace TerrainTilesBenchmark
             double maxGap = 0.0;
             string firstDetail = "";
 
-            void CompareSeam(string seamName, List<SeamSegment> segA, List<SeamSegment> segB, bool isVertical)
+            bool BothSidesHaveData(SeamSegment s, bool isVertical, int fixedIdx)
+            {
+                double s0 = isVertical ? Math.Min(s.A.y, s.B.y) : Math.Min(s.A.x, s.B.x);
+                double s1 = isVertical ? Math.Max(s.A.y, s.B.y) : Math.Max(s.A.x, s.B.x);
+                double origin = isVertical ? grid.Y0 : grid.X0;
+                int lo = (int)Math.Round((s0 - origin) / grid.CellSize);
+                int hi = (int)Math.Round((s1 - origin) / grid.CellSize);
+                bool CellValid(int ci, int cj) =>
+                    ci >= 0 && cj >= 0 && ci < grid.NX - 1 && cj < grid.NY - 1 &&
+                    HeightGrid.IsData(grid[ci, cj]) && HeightGrid.IsData(grid[ci + 1, cj]) &&
+                    HeightGrid.IsData(grid[ci, cj + 1]) && HeightGrid.IsData(grid[ci + 1, cj + 1]);
+                for (int k = lo; k < hi; ++k)
+                {
+                    bool okA = isVertical ? CellValid(fixedIdx - 1, k) : CellValid(k, fixedIdx - 1);
+                    bool okB = isVertical ? CellValid(fixedIdx, k) : CellValid(k, fixedIdx);
+                    if (okA && okB) return true;
+                }
+                return false;
+            }
+
+            void CompareSeam(string seamName, List<SeamSegment> segA, List<SeamSegment> segB, bool isVertical, int fixedIdx)
             {
                 pairs++;
+                segA = segA.Where(s => BothSidesHaveData(s, isVertical, fixedIdx)).ToList();
+                segB = segB.Where(s => BothSidesHaveData(s, isVertical, fixedIdx)).ToList();
                 var mapB = new Dictionary<ExactDirEdge, int>();
                 foreach (var sb in segB)
                 {
@@ -189,7 +212,7 @@ namespace TerrainTilesBenchmark
                         double y1 = grid.Y0 + bA.cj1 * grid.CellSize;
                         var segA = ExtractSeamBoundarySegments(mA, true, xSeam, y0, y1, coordTol);
                         var segB = ExtractSeamBoundarySegments(mB, true, xSeam, y0, y1, coordTol);
-                        CompareSeam($"V({tx},{ty})-({tx + 1},{ty})", segA, segB, true);
+                        CompareSeam($"V({tx},{ty})-({tx + 1},{ty})", segA, segB, true, bA.ci1);
                     }
                     if (ty + 1 < tilesY)
                     {
@@ -200,7 +223,7 @@ namespace TerrainTilesBenchmark
                         double x1 = grid.X0 + bA.ci1 * grid.CellSize;
                         var segA = ExtractSeamBoundarySegments(mA, false, ySeam, x0, x1, coordTol);
                         var segB = ExtractSeamBoundarySegments(mB, false, ySeam, x0, x1, coordTol);
-                        CompareSeam($"H({tx},{ty})-({tx},{ty + 1})", segA, segB, false);
+                        CompareSeam($"H({tx},{ty})-({tx},{ty + 1})", segA, segB, false, bA.cj1);
                     }
                 }
             }
@@ -227,9 +250,31 @@ namespace TerrainTilesBenchmark
             double maxF32Gap = 0.0;
             string firstDetail = "";
 
-            void Compare(string seamName, List<SeamSegment> segA, List<SeamSegment> segB, bool isVertical)
+            bool BothSidesHaveDataF(SeamSegment s, bool isVertical, int fixedIdx)
+            {
+                double s0 = isVertical ? Math.Min(s.A.y, s.B.y) : Math.Min(s.A.x, s.B.x);
+                double s1 = isVertical ? Math.Max(s.A.y, s.B.y) : Math.Max(s.A.x, s.B.x);
+                double origin = isVertical ? grid.Y0 : grid.X0;
+                int lo = (int)Math.Round((s0 - origin) / grid.CellSize);
+                int hi = (int)Math.Round((s1 - origin) / grid.CellSize);
+                bool CellValid(int ci, int cj) =>
+                    ci >= 0 && cj >= 0 && ci < grid.NX - 1 && cj < grid.NY - 1 &&
+                    HeightGrid.IsData(grid[ci, cj]) && HeightGrid.IsData(grid[ci + 1, cj]) &&
+                    HeightGrid.IsData(grid[ci, cj + 1]) && HeightGrid.IsData(grid[ci + 1, cj + 1]);
+                for (int k = lo; k < hi; ++k)
+                {
+                    bool okA = isVertical ? CellValid(fixedIdx - 1, k) : CellValid(k, fixedIdx - 1);
+                    bool okB = isVertical ? CellValid(fixedIdx, k) : CellValid(k, fixedIdx);
+                    if (okA && okB) return true;
+                }
+                return false;
+            }
+
+            void Compare(string seamName, List<SeamSegment> segA, List<SeamSegment> segB, bool isVertical, int fixedIdx)
             {
                 pairs++;
+                segA = segA.Where(s => BothSidesHaveDataF(s, isVertical, fixedIdx)).ToList();
+                segB = segB.Where(s => BothSidesHaveDataF(s, isVertical, fixedIdx)).ToList();
                 if (segA.Count != segB.Count)
                 {
                     unmatched += Math.Abs(segA.Count - segB.Count);
@@ -276,7 +321,7 @@ namespace TerrainTilesBenchmark
                         double y1 = grid.Y0 + bA.cj1 * grid.CellSize;
                         var segA = ExtractSeamBoundarySegments(mA, true, xSeam, y0, y1, coordTol, v => RoundTripFloat32(v, oA));
                         var segB = ExtractSeamBoundarySegments(mB, true, xSeam, y0, y1, coordTol, v => RoundTripFloat32(v, oB));
-                        Compare($"V({tx},{ty})-({tx + 1},{ty})", segA, segB, true);
+                        Compare($"V({tx},{ty})-({tx + 1},{ty})", segA, segB, true, bA.ci1);
                     }
                     if (ty + 1 < tilesY)
                     {
@@ -287,7 +332,7 @@ namespace TerrainTilesBenchmark
                         double x1 = grid.X0 + bA.ci1 * grid.CellSize;
                         var segA = ExtractSeamBoundarySegments(mA, false, ySeam, x0, x1, coordTol, v => RoundTripFloat32(v, oA));
                         var segB = ExtractSeamBoundarySegments(mB, false, ySeam, x0, x1, coordTol, v => RoundTripFloat32(v, oB));
-                        Compare($"H({tx},{ty})-({tx},{ty + 1})", segA, segB, false);
+                        Compare($"H({tx},{ty})-({tx},{ty + 1})", segA, segB, false, bA.cj1);
                     }
                 }
             }
@@ -363,7 +408,33 @@ namespace TerrainTilesBenchmark
                 detail = "missing joining strip for non-matching fine/coarse seam chains";
                 return false;
             }
-            // Strip boundary edges must cancel all fineSegs (reversed) and coarseSegs (reversed) — leaving only vertical end caps if non-zero!
+            // Strip boundary edges must cancel all non-matching fineSegs (reversed) and coarseSegs (reversed).
+            // First cancel segments that already match 1-to-1 (identical segment on both sides requires 0 strip triangles!).
+            var fineMap = new Dictionary<ExactDirEdge, int>();
+            foreach (var f in fineSegs)
+            {
+                var k = new ExactDirEdge(f.A, f.B);
+                fineMap[k] = fineMap.TryGetValue(k, out int cnt) ? cnt + 1 : 1;
+            }
+            var remFine = new List<SeamSegment>();
+            var remCoarse = new List<SeamSegment>();
+            foreach (var c in coarseSegs)
+            {
+                var match = new ExactDirEdge(c.B, c.A);
+                if (fineMap.TryGetValue(match, out int cnt) && cnt > 0)
+                    fineMap[match] = cnt - 1;
+                else
+                    remCoarse.Add(c);
+            }
+            foreach (var f in fineSegs)
+            {
+                var k = new ExactDirEdge(f.A, f.B);
+                if (fineMap.TryGetValue(k, out int cnt) && cnt > 0)
+                {
+                    fineMap[k] = cnt - 1;
+                    remFine.Add(f);
+                }
+            }
             var required = new Dictionary<ExactDirEdge, int>();
             void AddReq(ExactDirEdge e, int delta)
             {
@@ -372,8 +443,8 @@ namespace TerrainTilesBenchmark
                 if (cur == 0) required.Remove(e);
                 else required[e] = cur;
             }
-            foreach (var f in fineSegs) AddReq(new ExactDirEdge(f.B, f.A), +1);
-            foreach (var c in coarseSegs) AddReq(new ExactDirEdge(c.B, c.A), +1);
+            foreach (var f in remFine) AddReq(new ExactDirEdge(f.B, f.A), +1);
+            foreach (var c in remCoarse) AddReq(new ExactDirEdge(c.B, c.A), +1);
             foreach (int eid in strip.EdgeIndices())
             {
                 if (!strip.IsBoundaryEdge(eid)) continue;

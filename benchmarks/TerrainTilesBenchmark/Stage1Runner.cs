@@ -415,9 +415,25 @@ namespace TerrainTilesBenchmark
                     if (!double.IsInfinity(vGap) && vGap > worstVertGap) worstVertGap = vGap;
 
                     if (lA == lB) continue;
-                    // For joining strip (a), finer level is the smaller index!
-                    var fineSegs = lA < lB ? segA : segB;
-                    var coarseSegs = lA < lB ? segB : segA;
+                    // For joining strip (a), finer level is the smaller index! Also ignore coastline-only edges backed by NaN on the neighbor tile.
+                    bool BothHaveData(SeamSegment s)
+                    {
+                        double sa = isVert ? Math.Min(s.A.y, s.B.y) : Math.Min(s.A.x, s.B.x);
+                        double sb = isVert ? Math.Max(s.A.y, s.B.y) : Math.Max(s.A.x, s.B.x);
+                        double org = isVert ? res.Grid.Y0 : res.Grid.X0;
+                        int lo = (int)Math.Round((sa - org) / res.Grid.CellSize);
+                        int hi = (int)Math.Round((sb - org) / res.Grid.CellSize);
+                        bool Ok(int ci, int cj) =>
+                            ci >= 0 && cj >= 0 && ci < res.Grid.NX - 1 && cj < res.Grid.NY - 1 &&
+                            HeightGrid.IsData(res.Grid[ci, cj]) && HeightGrid.IsData(res.Grid[ci + 1, cj]) &&
+                            HeightGrid.IsData(res.Grid[ci, cj + 1]) && HeightGrid.IsData(res.Grid[ci + 1, cj + 1]);
+                        for (int k = lo; k < hi; ++k)
+                            if ((isVert ? Ok(fixedIdx - 1, k) : Ok(k, fixedIdx - 1)) && (isVert ? Ok(fixedIdx, k) : Ok(k, fixedIdx)))
+                                return true;
+                        return false;
+                    }
+                    var fineSegs = (lA < lB ? segA : segB).Where(BothHaveData).ToList();
+                    var coarseSegs = (lA < lB ? segB : segA).Where(BothHaveData).ToList();
                     if (fineSegs.Count == 0 && coarseSegs.Count == 0) continue;
                     DMesh3 strip = CrackClosure.BuildJoiningStrip(fineSegs, coarseSegs, isVert);
                     if (!CrackChecker.CheckJoiningStripClosed(strip, fineSegs, coarseSegs, out string err))
