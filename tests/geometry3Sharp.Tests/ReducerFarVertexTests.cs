@@ -33,8 +33,7 @@ namespace geometry3Sharp.Tests
                     for (int j = 0; j < nv; ++j)
                         foreach (int[,] g in new[] { front, back }) {
                             int a = g[i, j], b = g[i + 1, j], c = g[i + 1, j + 1], d = g[i, j + 1];
-                            bool corner = (i == 0 || i == nu - 1) && (j == 0 || j == nv - 1);
-                            bool first = (i < nu / 2.0) == (j < nv / 2.0) != (otherDiagonals && g == back && !corner);      // (no triangle with three vertices on the rim)
+                            bool first = (i < nu / 2.0) == (j < nv / 2.0) != (otherDiagonals && g == back);     // (else no triangle has three vertices on the rim)
                             foreach (Index3i t in first ? new[] { new Index3i(a, b, c), new Index3i(a, c, d) } : new[] { new Index3i(a, b, d), new Index3i(b, c, d) })
                                 Assert.True((g == front ? m.AppendTriangle(t.a, t.b, t.c) : m.AppendTriangle(t.a, t.c, t.b)) >= 0);
                         }
@@ -89,15 +88,39 @@ namespace geometry3Sharp.Tests
             Reduce(old, 0.5, Old);
             double d = Largest(m, now), before = Largest(m, old);
             Assert.True(d < 0.0025 && before > 5 * d, $"{before} before, {d} now");
+            // (each edge of the rim is found, also beside a triangle whose three vertices are on it)
+            foreach (bool turned in new[] { false, true }) {
+                m = Leaves(20, 12, 6, 0.3, 3, turned);
+                Assert.Equal(20 * (2 * 12 + 6), new Reducer(m).find_rims().Count);
+            }
+        }
+
+        // the sides are not exactly at the same places, eg after a conversion or a slight move of every vertex
+        [Theory]
+        [InlineData(0.001)]
+        [InlineData(0.004)]
+        public void SidesThatDifferALittle_KeepTheirRimToo(double move)
+        {
+            DMesh3 m = Leaves(20, 12, 6, 0.3);
+            var rnd = new Random(5);
+            double edge = 0.1;
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + move * edge * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5));
+            DMesh3 now = new DMesh3(m), old = new DMesh3(m);
+            Reduce(now, 0.5);
+            Reduce(old, 0.5, Old);
+            double d = Largest(m, now), before = Largest(m, old);
+            Assert.True(d < 0.0025 && before > 5 * d, $"{before} before, {d} now");
         }
 
         // a closed ball where single vertices were pushed over a neighbour, as in scans and noisy meshes: triangles lie back to back there too, but nothing has two
         // sides. Held like rims, the folds stayed and crossed the surface around them, and the ball lost up to a quarter of its volume
         [Theory]
-        [InlineData(300, 0.3, 0.1)]
-        [InlineData(100, 1.3, 0.03)]
-        [InlineData(30, 1.3, 0.03)]
-        public void FoldsInAClosedMesh_AreReducedAsBefore(int every, double push, double share)
+        [InlineData(300, 0.3, 0.1, false)]
+        [InlineData(100, 1.3, 0.03, false)]
+        [InlineData(30, 1.3, 0.03, false)]
+        [InlineData(100, 1.3, 0.03, true)]
+        public void FoldsInAClosedMesh_AreReducedAsBefore(int every, double push, double share, bool shortEdges)
         {
             DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 40 }.Generate().MakeDMesh();
             new MergeCoincidentEdges(m).Apply();
@@ -108,6 +131,14 @@ namespace geometry3Sharp.Tests
                     continue;
                 Vector3d w = m.GetVertex(m.VtxVerticesItr(v).First());
                 m.SetVertex(v, w + push * (w - m.GetVertex(v)));
+            }
+            if (shortEdges) {       // (a vertex close to the third one, but joined to it: no second side)
+                bool folded(int e) { Index2i t = m.GetEdgeT(e); return m.GetTriNormal(t.a).Dot(m.GetTriNormal(t.b)) < -0.99; }
+                foreach (int v in m.EdgeIndices().Where(folded).Select(e => m.GetEdgeOpposingV(e).a).Distinct().ToArray()) {
+                    int f = m.VtxEdgesItr(v).OrderByDescending(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))).First();
+                    Assert.Equal(MeshResult.Ok, m.SplitEdge(f, out _, m.GetEdgeV(f).a == v ? 0.001 : 0.999));
+                }
+                Assert.Empty(new Reducer(m).find_rims());
             }
             Assert.True(m.IsClosed() && Rim(m) > 0);
             DMesh3 now = new DMesh3(m), old = new DMesh3(m);
@@ -139,35 +170,48 @@ namespace geometry3Sharp.Tests
 
         class Watch : Reducer
         {
-            public double Farthest;
-            public int Collapses;
-            public Watch(DMesh3 m) : base(m) { CheckSelfIntersections = false; }
+            public double Farthest;     // outside the box, as a share of its diagonal
+            readonly AxisAlignedBox3d box;
+            public Watch(DMesh3 m) : base(m) { CheckSelfIntersections = false; box = m.GetBounds(); }
             protected override ProcessResult CollapseEdge(int e, Vector3d p, out int kept)
             {
-                Index2i ev = mesh.GetEdgeV(e);
-                Vector3d mid = 0.5 * (mesh.GetVertex(ev.a) + mesh.GetVertex(ev.b));
-                double allowed = 4 * Math.Max(mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)), mesh.VtxVerticesItr(ev.a).Concat(mesh.VtxVerticesItr(ev.b)).Max(v => mesh.GetVertex(v).Distance(mid)));
                 ProcessResult result = base.CollapseEdge(e, p, out kept);
                 if (result == ProcessResult.Ok_Collapsed) {
-                    Collapses++;
-                    Farthest = Math.Max(Farthest, mesh.GetVertex(kept).Distance(mid) / allowed);
+                    Vector3d d = mesh.GetVertex(kept) - box.Center, half = 0.5 * box.Diagonal;
+                    Farthest = Math.Max(Farthest, Math.Max(Math.Abs(d.x) - half.x, Math.Max(Math.Abs(d.y) - half.y, Math.Abs(d.z) - half.z)) / box.DiagonalLength);
                 }
                 return result;
             }
         }
 
-        // every single collapse, whatever its planes are: with the rims free, the planes of the leaves meet far away
+        // the lower part of a steep pyramid, open at the top: with its border free, the planes of its sides meet at the missing tip, at no error
         [Theory]
-        [InlineData(0.1)]
-        [InlineData(1.0)]
-        public void NewVertex_StaysNearItsEdge(double bend)
+        [InlineData(0.0, 1)]
+        [InlineData(0.4, 1)]
+        [InlineData(0.4, 1024)]
+        [InlineData(0.4, 1 / 1099511627776.0)]
+        public void NewVertex_StaysInsideTheBoxOrNearIt(double turn, double scale)
         {
-            DMesh3 m = Leaves(20, 12, 6, bend, 4);
-            Watch now = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false, LimitOptimalPoint = false };
-            now.ReduceToTriangleCount(m.TriangleCount / 3);
-            old.ReduceToTriangleCount(m.TriangleCount / 3);
-            Assert.True(now.Collapses > 500 && now.Farthest <= 1 + 1e-9, $"{now.Farthest}");
-            Assert.True(old.Farthest > 1.5, $"{old.Farthest}");
+            const int n = 8;
+            var m = new DMesh3(false);
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i < 4 * n; ++i) {
+                    double r = 1 - 0.04 * j / n, t = 2.0 * (i % n) / n - 1;
+                    Vector2d q = i < n ? new Vector2d(t, -1) : i < 2 * n ? new Vector2d(1, t) : i < 3 * n ? new Vector2d(-t, 1) : new Vector2d(-1, -t);
+                    m.AppendVertex(scale * new Vector3d(30 + r * (q.x * Math.Cos(turn) - q.y * Math.Sin(turn)), r * (q.x * Math.Sin(turn) + q.y * Math.Cos(turn)), (double)j / n));
+                }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < 4 * n; ++i) {
+                    int a = j * 4 * n + i, b = j * 4 * n + (i + 1) % (4 * n);
+                    m.AppendTriangle(a, b, b + 4 * n);
+                    m.AppendTriangle(a, b + 4 * n, a + 4 * n);
+                }
+            Watch now = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false, LimitOptimalPoint = false };
+            now.ReduceToTriangleCount(8);
+            old.ReduceToTriangleCount(8);
+            // (a step may reach four times as far as the mesh around the edge)
+            Assert.True(now.Farthest <= 0.05 + 1e-9, $"{now.Farthest}");
+            Assert.True(old.Farthest > 2, $"{old.Farthest}");
         }
 
         [Fact]

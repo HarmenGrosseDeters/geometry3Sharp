@@ -152,10 +152,10 @@ namespace g3
 			} else {
                 Vector3d result = Vector3d.Zero;
                 Vector3d mid = (mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5 - quadricOrigin) * quadricScale;
-                if (q.OptimalPoint(ref result, mid, QuadricRegularization) && stays_near(ref result, ref mid, ea, eb))
+                if (q.OptimalPoint(ref result, mid, QuadricRegularization) && inside_reach(ref result, ref mid, ea, eb))
                     return project(result * (1.0 / quadricScale) + quadricOrigin);
 
-                // degenerate matrix, or a point far from the edge: evaluate quadric at edge end and midpoints
+                // degenerate matrix, or a point far outside the mesh: evaluate quadric at edge end and midpoints
 				// (could do line search here...)
 				Vector3d va = mesh.GetVertex(ea);
 				Vector3d vb = mesh.GetVertex(eb);
@@ -170,28 +170,30 @@ namespace g3
 			}
 		}
 
-        /// <summary> (tests) without the limit of stays_near, the old rule </summary>
+        /// <summary> (tests) without the limit of inside_reach, the old rule </summary>
         internal bool LimitOptimalPoint = true;
 
         // The quadric measures the distance to planes, not to triangles. Where the planes are nearly parallel, or belong to sheets that cross each other, they can meet
-        // far outside the mesh at almost no error (#4622). The new point may lie four times as far from the middle of the edge as the edge is long, or as its
-        // farthest neighbour. (Once as far is too little: on a flattish face the best point is often a corner some edges away, and simplified wraps kept more triangles.)
-        // p and mid are in the frame of the quadrics
-        bool stays_near(ref Vector3d p, ref Vector3d mid, int ea, int eb)
+        // far outside the mesh at almost no error (#4622). A new point outside the box of the mesh by more than 5 % of its diagonal is taken only if it is at most
+        // four times as far from the edge as the edge is long, or as its farthest neighbour. (Neither limit does alone: on a flattish face the best point is often a corner many edges away,
+        // and it is right; and a rounded wrap gets its sharp corners back outside its box.) p and mid are in the frame of the quadrics
+        bool inside_reach(ref Vector3d p, ref Vector3d mid, int ea, int eb)
         {
-            if (LimitOptimalPoint == false)
-                return true;
+            if (LimitOptimalPoint == false || (Math.Abs(p.x) <= farthestPoint.x && Math.Abs(p.y) <= farthestPoint.y && Math.Abs(p.z) <= farthestPoint.z))
+                return true;        // (nearly always)
             double away = p.DistanceSquared(mid) / (16 * quadricScale * quadricScale);
-            Vector3d a = mesh.GetVertex(ea), b = mesh.GetVertex(eb);
-            if (away <= a.DistanceSquared(b))       // (nearly always)
+            Vector3d a = mesh.GetVertex(ea), b = mesh.GetVertex(eb), m = a * 0.5 + b * 0.5;
+            if (away <= a.DistanceSquared(b))
                 return true;
-            Vector3d m = a * 0.5 + b * 0.5;
             foreach (int v in mesh.VtxVerticesFast(ea))
                 if (away <= m.DistanceSquared(mesh.GetVertex(v))) return true;
             foreach (int v in mesh.VtxVerticesFast(eb))
                 if (away <= m.DistanceSquared(mesh.GetVertex(v))) return true;
             return false;
         }
+
+        // half the size of the box of the mesh before the reduction, whose centre is the origin of the frame, plus 5 % of its diagonal
+        Vector3d farthestPoint;
 
         Vector3d project(Vector3d pos) {
             if (EnableInlineProjection && target != null) {
