@@ -81,6 +81,16 @@ namespace g3
             if (header.Length > 1 && header[1] == "BINARY")
                 return new IOReadResult(IOCode.FormatNotSupportedError, "binary OFF is not supported");
 
+            string prefix = header[0].Substring(0, header[0].Length - 3);
+            var notRead = new List<string>();
+            if (prefix.Contains("C"))
+                notRead.Add("vertex colours");
+            if (prefix.Contains("N"))
+                notRead.Add("vertex normals");
+            if (prefix.Contains("ST"))
+                notRead.Add("texture coordinates");
+            bool faceColours = false, extraVertexValues = false;
+
             int nVertexCount = 0;
             int nTriangleCount = 0;
 
@@ -155,6 +165,9 @@ namespace g3
                 if ( tokens.Length < 3 )
                     return new IOReadResult(IOCode.FileParsingError, "found invalid OFF vertex line: " + line);
 
+                if (tokens.Length > 3 && tokens[3].StartsWith("#") == false)
+                    extraVertexValues = true;
+
                 double x = MeshIOUtil.ParseDouble(tokens[0]);
                 double y = MeshIOUtil.ParseDouble(tokens[1]);
                 double z = MeshIOUtil.ParseDouble(tokens[2]);
@@ -197,6 +210,10 @@ namespace g3
                     if (limits.MaxElements > 0 && totalTris > limits.MaxElements - nVertexCount)
                         return limits.Exceed("OFF element count exceeds MaxElements ({0})", limits.MaxElements);
                 }
+
+                // values after the indices of a face are its colour
+                if (tokens.Length > nV + 1 && tokens[nV + 1].StartsWith("#") == false)
+                    faceColours = true;
 
                 // polygons with more than 3 vertices are triangulated as a fan, one with an inward corner by ears
                 int[] poly = new int[nV];
@@ -247,6 +264,13 @@ namespace g3
 
             if (notFlat.Count > 0)
                 emit_warning("OFF: " + notFlat.Message);
+            // values that the header does not announce (colours written after a plain OFF header)
+            if (extraVertexValues && notRead.Count == 0)
+                notRead.Add("values after the vertex coordinates");
+            if (faceColours)
+                notRead.Add("face colours");
+            if (notRead.Count > 0)
+                emit_warning("OFF: " + string.Join(", ", notRead) + " are not read");
 
             if (limits != null && limits.Cancel.IsCancellationRequested)
                 return limits.CancelRead();

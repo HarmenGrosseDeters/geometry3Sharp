@@ -76,6 +76,9 @@ static class RoundingSearch
         Case("ball", Ball(160), runs);
         Case("two crossing balls", Both(Ball(80), Turned(Ball(80, 1.01), 20)), runs);
         Case("turned pipe", Turned(Pipe(5000), 33), runs);
+        DMesh3 beside = Ball(40);
+        MeshTransforms.Translate(beside, new Vector3d(5, 0, 0));
+        Case("turned pipe beside a ball", Both(Turned(Pipe(1500), 33), beside), runs);
         Case("two crossing turned pipes", Both(Turned(Pipe(3000), 33), Turned(Pipe(3000), 70)), runs);
         Case("close layers", Layers(24, 24, -1), runs);
         Case("close layers, one turned", Layers(24, 20, 7), runs);

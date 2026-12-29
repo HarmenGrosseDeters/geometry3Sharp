@@ -47,28 +47,12 @@ namespace gs
             return changed;
         }
 
-        /// <summary>
-        /// MarkLostSurface: the number of thin closed parts of the input (thickness below 1 % of their size) that the result has not kept: more than 5 % of the points in the middle of such a plate or pin are not solid any more, or
-        /// of a thin gap are solid now. Eg a pin so thin that its ends are too small for a clean mesh of the whole size comes out pointed. Above 0, ResultLosses has OuterSurface or NarrowSpace.
-        /// Asked where the result keeps the triangles of the input (ResultPaths Repair and ExactResolve), else -1
-        /// </summary>
-        public int ThinPartsChanged { get; private set; } = -1;
-
-        // After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only
-        void mark_thin_parts(DMesh3 given)
+        // The volume alone would name parts that overlap others: they count twice in the input. So points in the middle of such a part are asked in both meshes. lost: the boxes of the plates and
+        // pins of which more than 5 % of the points are not solid any more; filled: the number of gaps of which more than 5 % are solid now. False if cancelled
+        internal static bool thin_parts_not_kept(DMesh3 input, DMesh3 result, Func<bool> cancelF, out List<AxisAlignedBox3d> lost, out int filled)
         {
-            int lost, filled;
-            if (thin_parts_not_kept(given, Mesh, CancelF, out lost, out filled)) {
-                ThinPartsChanged = lost + filled;
-                ResultLosses |= (lost > 0 ? Losses.OuterSurface : Losses.None) | (filled > 0 ? Losses.NarrowSpace : Losses.None);
-            }
-            end_phase("thin_parts");
-        }
-
-        // The volume alone would name parts that overlap others: they count twice in the input. So points in the middle of such a part are asked in both meshes. False if cancelled
-        internal static bool thin_parts_not_kept(DMesh3 input, DMesh3 result, Func<bool> cancelF, out int lost, out int filled)
-        {
-            lost = filled = 0;
+            lost = new List<AxisAlignedBox3d>();
+            filled = 0;
             if (cancelF())
                 return false;
             Solids given = Solids.Of(input);
@@ -83,7 +67,7 @@ namespace gs
             for (int i = 0; i < after.Length; ++i) {
                 double margin = MeshRobustRepairPartSamples.Margin * samples.Count[i];
                 if (before[i] - after[i] > margin)
-                    ++lost;
+                    lost.Add(samples.Bounds[i]);
                 else if (after[i] - before[i] > margin)
                     ++filled;
             }

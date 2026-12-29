@@ -264,7 +264,7 @@ namespace g3
 
         static double distance(DMesh3 a, DMesh3 b, double maxEdge)
         {
-            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.25 * maxEdge };
+            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.25 * maxEdge, PatchBound = false };
             hausdorff.Compute();
             return hausdorff.UpperBound;
         }

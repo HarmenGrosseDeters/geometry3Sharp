@@ -199,19 +199,22 @@ namespace g3
 #endif
         }
 
+
         /// <summary>
-        /// ForRange(count, body) for up to a few thousand items of very unequal cost: a thread takes one item at a time, so costly
-        /// items that lie side by side (the place where two parts of a mesh cross) are shared by all threads
+        /// ForRange for few items of very different and long run times (above about 10 us) that the caller has sorted by size, the
+        /// largest first: the items are handed out one at a time. ForRange hands out large blocks of neighbouring items first,
+        /// so with this order one thread would get all the large items and the others would wait for it (#4537). Also for up to a few
+        /// thousand items in another order whose large ones are neighbours (the join of MeshRepairMetrics where two parts of a mesh cross, #4018)
         /// </summary>
-        internal static void ForRangeOneByOne(int count, Action<int> body)
+        internal static void ForRangeLargestFirst(int count, Action<int> body)
         {
-#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            ForRange(count, body);
-#else
             if (SerialOnThisThread) {
                 ForRange(count, body);
                 return;
             }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForRange(count, body);
+#else
             try {
                 caller_first_range_count(0, count, body, 1);
             } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {

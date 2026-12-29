@@ -310,7 +310,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
             double shared = deep ? 0.5 * thickness * 0.67 * 0.29 : 0;
             Assert.InRange((Invariance.Volume(repair.Mesh) - side * side * side + shared) / Invariance.Volume(plate), 0.999, 1.001);
-            Assert.Equal((0, MeshRobustRepair.Losses.None), (repair.ThinPartsChanged, repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface));
+            Assert.Equal((0, MeshRobustRepair.Losses.None), (repair.PartsChanged, repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface));
         }
 
         [Fact]
@@ -346,18 +346,18 @@ namespace geometry3Sharp.Tests
                 repair.Mesh = new DMesh3(m);
                 Assert.True(repair.Apply(), repair.ResultReason);
                 Assert.InRange(VolumeAt(repair.Mesh, pin) / Invariance.Volume(pin), 0.3, 0.95);
-                Assert.Equal(mark ? 1 : -1, repair.ThinPartsChanged);
+                Assert.Equal(mark ? 1 : -1, repair.PartsChanged);
                 Assert.Equal(mark ? MeshRobustRepair.Losses.OuterSurface : MeshRobustRepair.Losses.None, repair.ResultLosses);
             }
             // (the next input has nothing to say)
             repair.Mesh = PlateBesideAnOpenBox(3e-5, 1.0 / 3, out _);
             Assert.True(repair.Apply());
-            Assert.Equal(mark ? 0 : -1, repair.ThinPartsChanged);
+            Assert.Equal(mark ? 0 : -1, repair.PartsChanged);
             Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
             // (and a clean one, which passes through, is not asked)
             repair.Mesh = Box(Vector3d.Zero, Vector3d.One, 1);
             Assert.True(repair.Apply());
-            Assert.Equal(-1, repair.ThinPartsChanged);
+            Assert.Equal(-1, repair.PartsChanged);
         }
 
         // a pin whose ends are too small for the exact step at the size of the whole: as the file has it, it would be lost altogether there. So it stays as the repair stage made it, and is named
@@ -377,7 +377,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Rotate(m, Vector3d.Zero, q);
             var repair = new MeshRobustRepair(m);
             Assert.True(repair.Apply(), repair.ResultReason);
-            Assert.Equal((1, MeshRobustRepair.Losses.OuterSurface), (repair.ThinPartsChanged, repair.ResultLosses));
+            Assert.Equal((1, MeshRobustRepair.Losses.OuterSurface), (repair.PartsChanged, repair.ResultLosses));
             var tree = new DMeshAABBTree3(repair.Mesh, true);
             Assert.InRange(Enumerable.Range(0, 100).Count(i => tree.WindingNumber(q * new Vector3d(-0.495 + 0.01 * i, 0, 0)) > 0.5), 40, 100);
         }
@@ -409,7 +409,7 @@ namespace geometry3Sharp.Tests
             var repair = new MeshRobustRepair(m);
             Assert.True(repair.Apply(), repair.ResultReason);
             Assert.InRange(VolumeAt(repair.Mesh, washer) / Invariance.Volume(washer), 0.9999, 1.0001);
-            Assert.Equal((0, MeshRobustRepair.Losses.None), (repair.ThinPartsChanged, repair.ResultLosses));
+            Assert.Equal((0, MeshRobustRepair.Losses.None), (repair.PartsChanged, repair.ResultLosses));
         }
 
         // a thin gap that the result has filled in part is counted by Apply too
@@ -424,7 +424,7 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(filled, smallGap);
             var repair = new MeshRobustRepair(input) { RepairF = _ => filled, ExactResolve = false, MinVolumeIoU = 0, PassThroughCleanParts = false };
             Assert.True(repair.Apply(), repair.ResultReason);
-            Assert.Equal((1, MeshRobustRepair.Losses.NarrowSpace), (repair.ThinPartsChanged, repair.ResultLosses & MeshRobustRepair.Losses.NarrowSpace));
+            Assert.Equal((1, MeshRobustRepair.Losses.NarrowSpace), (repair.PartsChanged, repair.ResultLosses & MeshRobustRepair.Losses.NarrowSpace));
         }
 
         // on meshes made by hand: what is asked in the middle of the thin parts
@@ -437,8 +437,8 @@ namespace geometry3Sharp.Tests
                     DMesh3 a = new DMesh3(input), b = new DMesh3(result);
                     MeshTransforms.Scale(a, scale);
                     MeshTransforms.Scale(b, scale);
-                    Assert.True(MeshRobustRepair.thin_parts_not_kept(a, b, () => false, out int l, out int f));
-                    Assert.Equal((lost, filled), (l, f));
+                    Assert.True(MeshRobustRepair.thin_parts_not_kept(a, b, () => false, out List<AxisAlignedBox3d> l, out int f));
+                    Assert.Equal((lost, filled), (l.Count, f));
                 }
             }
             DMesh3 Join(params DMesh3[] parts)

@@ -298,15 +298,16 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
+                align_outliers(part, getTri);
                 if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes;
+                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _, alongEdges: true) ?? boxes;
                     var tree = new TriangleBoxTree(joinBoxes);
                     // (#4050) many layers close together: without the pairs that are apart along a normal
                     CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, joinBoxes, getTri);
                     List<Index2i> tasks = layers != null ? layers.Tasks : tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
-                    gParallel.ForRangeOneByOne(tasks.Count, (k) => {
+                    gParallel.ForRangeLargestFirst(tasks.Count, (k) => {
                         if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
                         List<Index2i> local = null;
                         long w = 0;
@@ -340,6 +341,34 @@ namespace gs
             return pairs;
         }
 
+        // the sampled boxes of align_outliers
+        const int AlignSample = 512;
+
+        // Gives the partition's outliers a tree in their own aligned frame (OutlierBoxPartition.AlignedOutTree) where that is far better than the
+        // slabs on the world axes: at most 1/16 of the sampled overlapping box pairs of their whole boxes, as many as the slabs can save at best (#2230)
+        static void align_outliers(OutlierBoxPartition part, OutlierBoxPartition.GetTriangleDelegate getTri)
+        {
+            if (part == null)
+                return;
+            int[] outliers = part.OutlierIndices;
+            OutlierBoxPartition.GetTriangleDelegate getOutlier = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => getTri(outliers[idx], out v0, out v1, out v2);
+            List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(part.OutlierBoxes, getOutlier, out _, alongEdges: true);
+            if (aligned == null)
+                return;
+            int count = outliers.Length, n = Math.Min(AlignSample, count);
+            long world = 0, turned = 0;
+            for (int i = 0; i < n; ++i) {
+                int a = ExactMeshAlignedBoxes.sample_index(i, n, count);
+                for (int j = i + 1; j < n; ++j) {
+                    int b = ExactMeshAlignedBoxes.sample_index(j, n, count);
+                    if (part.OutlierBoxes[a].Intersects(part.OutlierBoxes[b])) world++;
+                    if (aligned[a].Intersects(aligned[b])) turned++;
+                }
+            }
+            if (turned <= world / 16)
+                part.AlignedOutTree = new TriangleBoxTree(aligned);
+        }
+
         // (#2359 Stage 1) partitioned self-join when hubList == null: disjoint (N,N), (O,N), (O,O) items in fixed order
         static List<Index2i>[] outlier_join(List<int> tids, OutlierBoxPartition part, CloseLayerPairs layers, OutlierBoxPartition.GetTriangleDelegate getTri,
             int maxPairs, Func<int, int, bool> decide, System.Threading.CancellationToken cancel, ref int count, ref long work)
@@ -364,7 +393,7 @@ namespace gs
             AxisAlignedBox3d[] outBoxes = part.OutlierBoxes;
             double[] outAxes = part.OutlierAxes;
 
-            gParallel.ForRangeOneByOne(totalItems, (item) => {
+            gParallel.ForRangeLargestFirst(totalItems, (item) => {
                 if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
                 List<Index2i> local = null;
                 long w = 0;
@@ -512,6 +541,7 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
+                align_outliers(partN, getNoHubTri);
                 if (partN != null) {
                     if (cancel.IsCancellationRequested)
                         return new List<Index2i>[0];
@@ -526,7 +556,7 @@ namespace gs
                 boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
-                }, out frame) ?? boxes;
+                }, out frame, alongEdges: true) ?? boxes;
                 if (withoutHub.Count > 0) {
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);
@@ -551,7 +581,7 @@ namespace gs
             var starTris = new int[nh][];
             var starKeys = new long[nh][];
             var starAll = new bool[nh];
-            gParallel.ForRangeOneByOne(nh, h => {
+            gParallel.ForRangeLargestFirst(nh, h => {
                 int hv = hubVertices[h];
                 var list = new List<int>();
                 foreach (int tid in mesh.VtxTrianglesItr(hv)) {
@@ -631,7 +661,7 @@ namespace gs
             int cnt = count;
             long wk = 0;
             Func<int, int, int> sharedHub = (li, lj) => shared_hub(mesh.GetTriangle(tids[li]), mesh.GetTriangle(tids[lj]), hubIndex);
-            gParallel.ForRangeOneByOne(items.Count, k => {
+            gParallel.ForRangeLargestFirst(items.Count, k => {
                 if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
                 JoinItem it = items[k];
                 List<Index2i> local = null;

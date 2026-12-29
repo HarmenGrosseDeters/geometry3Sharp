@@ -54,4 +54,4 @@ Traps and dead ends that the code does not show, for [REPAIR_ALGORITHM.md](../..
 - Nested shells follow the nonzero rule: 16 of 17 inward shells in the test set were real hollow spaces (#2609).
 - The workflow `repair-fidelity-thingi.yml` is the real-data check behind the "Measured" table.
 
-The earlier reasoning is in [the reflection report](../research/REPAIR_REFLECTION.md), which uses old phase names: R0 reading, R1 pass-through, R2 cluster split, R3 repair, R4 exact resolve, R5 solidify, R6 wrap, R7 final checks, R9 result.
+The earlier reasoning is in [the reflection report](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/5236e5c4bcfe501f87bfd9454726c41b0561fa7f/docs/internal/research/REPAIR_REFLECTION.md), which uses old phase names: R0 reading, R1 pass-through, R2 cluster split, R3 repair, R4 exact resolve, R5 solidify, R6 wrap, R7 final checks, R9 result.

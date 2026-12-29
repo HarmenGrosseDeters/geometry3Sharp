@@ -105,7 +105,7 @@ Limits: thin fins in two directions (250 fins, 98,500 triangles) still take 1.1 
 
 The separating axes, which the rounding computed for all triangles and tested before each pair, are now computed only for a triangle that was asked about more than 32 others (`axes_if_often_asked`). Balls, terrains and pipes stay below that or lose no time, and there the filter of the pair test alone is cheaper. A flat ring of thin triangles needs the axes: many boxes meet in one plane and no two triangles do. Without them a ring of 48,000 triangles took 567 ms instead of 194 ms.
 
-**Work side by side.** The work items of the join are in the order of the tree, so where two bundles of long triangles cross, the costly items are neighbours. `ForRange` gives a thread up to an eighth of all items at once, and one thread got nearly all of the work (2.4 s of time for 2.6 s of processor time on 4 cores). `gParallel.ForRangeOneByOne` hands them out one at a time. This also helps the metrics (`HasSelfIntersections`, `SelfIntersections`).
+**Work side by side.** The work items of the join are in the order of the tree, so where two bundles of long triangles cross, the costly items are neighbours. `ForRange` gives a thread up to an eighth of all items at once, and one thread got nearly all of the work (2.4 s of time for 2.6 s of processor time on 4 cores). `gParallel.ForRangeLargestFirst` hands them out one at a time. This also helps the metrics (`HasSelfIntersections`, `SelfIntersections`).
 
 Measured (4 cores, least of 2 times 5 runs, both versions in turn, `SelfIntersectionBenchmark -- rounding`; the same pairs in all cases):
 
@@ -127,4 +127,4 @@ Limit: large flat rings that lie in an axis plane take the rounding up to 1.6 ti
 
 Ten web models of 24,000 to 250,000 triangles with 3 to 1.15 million pairs: 3,640 to 3,230 ms for all full searches of the rounding, the same pairs.
 
-Tests: `RoundingSharedPairSearchTests` (the pairs of the plain search in every frame of `Similarity.All()`, on every path and on flat rings), `GParallelRangeChunkTests`.
+Tests: `RoundingSharedPairSearchTests` (the pairs of the plain search in every frame of `Similarity.All()`, on every path and on flat rings), `GParallelLargestFirstTests`.
