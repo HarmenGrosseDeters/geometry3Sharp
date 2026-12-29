@@ -959,6 +959,8 @@ namespace gs
                 if (inputChecked && !twoSided)
                     leave_out_covered(booleanOp, combined, Mode);
             }
+            if (trackProv)
+                booleanOp.KeepArrangementTouch = true;
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = run_boolean(booleanOp, workMesh, dWork);
             if (!booleanOk && surfaces_apart != null && booleanOp.UsedCovers) {

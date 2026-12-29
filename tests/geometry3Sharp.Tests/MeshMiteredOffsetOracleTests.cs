@@ -462,6 +462,8 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(12, prov.WedgePolyCount);
                     Assert.Equal(8, prov.CornerPolyCount);
                     Assert.Equal(0, prov.CornerOverlapSlabTris);
+                } else if (label == "Box_DS") {
+                    Assert.True(prov.TotalSplitPieces > 0, "Box_DS: expected split pieces > 0");
                 } else if (label == "Box_In_Gen") {
                     Assert.Equal(12, prov.PrismPolyCount);
                     Assert.Equal(0, prov.WedgePolyCount);
@@ -470,10 +472,12 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(0, prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOuter]);
                     Assert.Equal(0, prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOverlapSlab]);
                     Assert.True(prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.Prism] > 0);
+                    Assert.True(prov.TotalSplitPieces > 0, "Box_In_Gen: expected split pieces > 0");
                 } else if (label == "WaveSheet4x4_DS") {
                     Assert.Equal(0, prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.WorkMesh]);
                     Assert.True(prov.CornerPolyCount > 0);
                     Assert.True(prov.CornerOverlapSlabTris > 0);
+                    Assert.True(prov.TotalSplitPieces > 0, "WaveSheet4x4_DS: expected split pieces > 0");
                 }
             }
         }
@@ -484,7 +488,7 @@ namespace geometry3Sharp.Tests
             // 1. Two coplanar triangles sharing only an edge (meets_only_at_shared) inside a single closed box:
             //    no intersection segments and no interior points -> every triangle must be classified as Unsplit.
             DMesh3 singleBox = MakeBox(1.0, 1.0, 1.0);
-            var boolCoplanar = new ExactMeshBoolean(singleBox, new DMesh3(), ExactMeshBoolean.Operations.Union);
+            var boolCoplanar = new ExactMeshBoolean(singleBox, new DMesh3(), ExactMeshBoolean.Operations.Union) { KeepArrangementTouch = true };
             Assert.True(boolCoplanar.Compute());
             var coplanarKinds = new byte[singleBox.MaxTriangleID];
             for (int i = 0; i < coplanarKinds.Length; ++i)
@@ -509,7 +513,7 @@ namespace geometry3Sharp.Tests
             tet.AppendTriangle(tv0, tv3, tv2);
             tet.AppendTriangle(tv0, tv1, tv3);
             tet.AppendTriangle(tv1, tv2, tv3);
-            var boolPoint = new ExactMeshBoolean(MakeBox(1.0, 1.0, 1.0), tet, ExactMeshBoolean.Operations.Union);
+            var boolPoint = new ExactMeshBoolean(MakeBox(1.0, 1.0, 1.0), tet, ExactMeshBoolean.Operations.Union) { KeepArrangementTouch = true };
             Assert.True(boolPoint.Compute());
             var boxKinds = new byte[12];
             var tetKinds = new byte[4];
