@@ -191,6 +191,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(rp.CollapseLog, r.CollapseLog);
             Assert.Equal(ConstrainedEdges(input, plainSet), ConstrainedEdges(input, constraints));
             Assert.Equal(rp.CollapsePositions, r.CollapsePositions);
+            Assert.Equal((rp.LargestErrorEstimate, rp.TargetReached), (r.LargestErrorEstimate, r.TargetReached));
             // the next reduction goes on as after a plain run: the deviation state is the first run's
             cancel = false;
             r.Progress = null;              // (a ProgressCancel stays cancelled)

@@ -200,10 +200,20 @@ namespace g3
 		}
 
 
+        // do these triangles lie back to back? (most pairs end at the sign, without a square root)
+        bool is_rim(int t0, int t1)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero, d = Vector3d.Zero, e = Vector3d.Zero, f = Vector3d.Zero;
+            mesh.GetTriVertices(t0, ref a, ref b, ref c);
+            mesh.GetTriVertices(t1, ref d, ref e, ref f);
+            Vector3d n0 = ((b - a) * quadricScale).Cross((c - a) * quadricScale), n1 = ((e - d) * quadricScale).Cross((f - d) * quadricScale);
+            return n0.Dot(n1) < 0 && tri_normal(t0).Dot(tri_normal(t1)) < RimDot;
+        }
+
         // see BoundaryQuadricWeight and FeatureAngle
         protected virtual void add_boundary_and_feature_quadrics(double[] triAreas)
         {
-            bool doBoundary = PreserveBoundaryShape && BoundaryQuadricWeight > 0;
+            bool doBoundary = (PreserveBoundaryShape || HoldBoundaryByPlanes) && BoundaryQuadricWeight > 0;
             bool doFeatures = FeatureAngle > 0 && FeatureQuadricWeight > 0;
             // (the rim of a sheet that has the same triangles on both sides has no boundary edge, but the planes of the triangles leave it as free as a
             // boundary. It is held whatever PreserveBoundaryShape says: it is no boundary, and its vertices can still move)
@@ -218,8 +228,7 @@ namespace g3
                 // weight comparable to a triangle plane: area-like (edge length^2) or 1
                 double w = AreaWeightedQuadrics ? ((b - a) * quadricScale).LengthSquared : 1.0;
 
-                bool rim = doRims && et.b != DMesh3.InvalidID && tri_normal(et.a).Dot(tri_normal(et.b)) < RimDot;
-                if (et.b == DMesh3.InvalidID ? doBoundary : rim) {
+                if (et.b == DMesh3.InvalidID ? doBoundary : doRims && is_rim(et.a, et.b)) {
                     Vector3d n = tri_normal(et.a);
                     Vector3d fe = (b - a) * quadricScale;       // (in the frame: an edge length above 1e154 or below 1e-154 over- or underflows in Length)
                     Vector3d m = fe.Cross(n);

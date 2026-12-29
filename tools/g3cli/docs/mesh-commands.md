@@ -169,9 +169,9 @@ g3cli simplify scan.ply scan_small.stl --triangles 5000
 g3cli simplify big.ply big_small.ply --max-error 1e-6 --partitioned --threads 4
 ```
 
-- `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; does not preserve boundary shape).
+- `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; boundaries stay near their place, but their vertices move).
 - **Self-intersection check:** if the reduced mesh has more crossings than the input, the input is reduced again with the guard (`Reducer.CheckSelfIntersections`); `self_intersection_check` says `Clean`, `Repeated`, `CrossingsLeft` or `NotChecked`. Not with `--partitioned`.
-- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above a `--triangles` target, `warnings` says so (exit code unchanged, 0).
+- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or `largest_error_estimate` (`Reducer.LargestErrorEstimate`) is over 2 % of the model's size, `warnings` says so (exit code unchanged, 0).
 
 ---
 
