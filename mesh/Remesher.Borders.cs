@@ -35,6 +35,22 @@ namespace g3
             return count == 2 && -first.Dot(second) >= CosBorderCorner * first.Length * second.Length ? 1 : 2;
         }
 
+        // How far the border moves when border vertex gone is collapsed onto its border neighbour keep
+        internal double border_cut(int gone, int keep)
+        {
+            Vector3d p = mesh.GetVertex(gone), b = mesh.GetVertex(keep);
+            double cut = 0;
+            foreach (int eid in mesh.VtxEdgesFast(gone)) {
+                if (mesh.IsBoundaryEdge(eid) == false)
+                    continue;
+                Index2i ev = mesh.GetEdgeV(eid);
+                int w = ev.a == gone ? ev.b : ev.a;
+                if (w != keep)
+                    cut = Math.Max(cut, new Segment3d(mesh.GetVertex(w), b).DistanceSquared(p));
+            }
+            return Math.Sqrt(cut);
+        }
+
         // Border vertex gone is collapsed onto its border neighbour keep: the border then runs straight from the next border vertex w to keep, and the mesh gains or loses the
         // triangle w, gone, keep. True if another border vertex lies in it: that piece of border would be cut, by a filled notch or by a hole opened to the side.
         // (On a flat sheet the test is complete: border that enters the triangle can leave it only where it came in, so it has a vertex there)

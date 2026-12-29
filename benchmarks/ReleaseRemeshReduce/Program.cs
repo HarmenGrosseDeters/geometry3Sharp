@@ -52,6 +52,59 @@ static class Program
             foreach (var op in DefaultOps) RunDefault(m, args[2], op);
             return 0;
         }
+        if (args.Length == 3 && args[0] == "area") {
+            DMesh3 m = Load(args[1]); double a0 = MeshMeasurements.AreaT(m, m.TriangleIndices());
+            foreach (string name in new[] { "remesh_def", "remesh_defnew" }) {
+                Op op = System.Linq.Enumerable.First(DefaultOps, o => o.Name == name);
+                string t = args[2].Substring(0, Math.Min(8, args[2].Length)) + " " + name;
+                for (int k = -6; k <= 6; k += 2) {
+                    Scale s = ScaleOf(m); s.H *= 1 + 0.01 * k; s.Row = new Dictionary<string, object>();
+                    DMesh3 r = op.Apply(m, s).Mesh; t += string.Format(" {0:0.0}", 100 * (MeshMeasurements.AreaT(r, r.TriangleIndices()) / a0 - 1));
+                }
+                Console.WriteLine(t);
+            }
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "parts") {
+            DMesh3 m = Load(args[1]);
+            void P(string t, DMesh3 r) { var c = new MeshConnectedComponents(r); c.FindConnectedT();
+                var l = new List<(double, string)>(); foreach (var x in c.Components) { AxisAlignedBox3d b = AxisAlignedBox3d.Empty; foreach (int i in x.Indices) b.Contain(r.GetTriBounds(i)); double A = MeshMeasurements.AreaT(r, x.Indices); l.Add((-A, string.Format("{0:0.000}[{1}]@{2:0.00},{3:0.00},{4:0.00} size {5:0.00},{6:0.00},{7:0.00}", A, x.Indices.Length, b.Center.x, b.Center.y, b.Center.z, b.Width, b.Height, b.Depth))); }
+                l.Sort(); Console.WriteLine(t + " parts " + l.Count + " diag " + r.GetBounds().DiagonalLength); for (int i = 0; i < Math.Min(14, l.Count); ++i) Console.WriteLine("   " + l[i].Item2); }
+            P("input", m);
+            foreach (string name in new[] { "remesh_def", "remesh_defnew" }) { Scale s = ScaleOf(m); s.Row = new Dictionary<string, object>(); P(name + " H " + s.H, System.Linq.Enumerable.First(DefaultOps, o => o.Name == name).Apply(m, s).Mesh); }
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "border") {
+            DMesh3 m = Load(args[1]); double diag = m.GetBounds().DiagonalLength, a0 = MeshMeasurements.AreaT(m, m.TriangleIndices());
+            foreach (string len in new[] { "def", "twice", "four" })
+                foreach (string rule in new[] { "", "new", "lim" }) {
+                    Remesher.LimitCut = rule == "lim"; double sh = 0;
+                    Op op = System.Linq.Enumerable.First(DefaultOps, o => o.Name == "remesh_" + len + (rule == "" ? "" : "new"));
+                    double b = 0, bm = 0, ar = 0, tr = 0, cr = 0; string t = "";
+                    for (int k = -6; k <= 6; k += 2) {
+                        Scale s = ScaleOf(m); s.H *= 1 + 0.01 * k; s.Row = new Dictionary<string, object>();
+                        DMesh3 r = op.Apply(m, s).Mesh; double d = 100 * BorderDistance(m, r) / diag;
+                        b += d / 7; bm = Math.Max(bm, d); ar += 100 * (MeshMeasurements.AreaT(r, r.TriangleIndices()) / a0 - 1) / 7; tr += r.TriangleCount / 7.0; cr += MeshRepairMetrics.SelfIntersections(r) / 7.0;
+                        int ns = 0; foreach (int e in r.EdgeIndices()) { Index2i ev = r.GetEdgeV(e); if (r.GetVertex(ev.a).Distance(r.GetVertex(ev.b)) < 0.5 * s.H * op.Longer) ++ns; } sh += 100.0 * ns / r.EdgeCount / 7;
+                    }
+                    Console.WriteLine(string.Format("{0} {1} {2} {3:0.000} {4:0.000} {5:0.00} {6:0} {7:0.0} {8:0.0}", args[2].Substring(0, Math.Min(8, args[2].Length)), len, rule == "" ? "old" : rule, b, bm, ar, tr, cr, sh));
+                }
+            Remesher.LimitCut = true;
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "vary") {     // crossing or not at 17 edge lengths around the usual one
+            DMesh3 m = Load(args[1]);
+            foreach (string name in new[] { "remesh_guide", "remesh_guidenew", "remesh_guideeq", "remesh_def", "remesh_defnew", "remesh_defeq" }) {
+                Op op = System.Linq.Enumerable.First(DefaultOps, o => o.Name == name);
+                var c = new List<int>();
+                for (int k = -8; k <= 8; ++k) {
+                    Scale s = ScaleOf(m); s.H *= 1 + 0.01 * k; s.Row = new Dictionary<string, object>();
+                    c.Add(MeshRepairMetrics.SelfIntersections(op.Apply(m, s).Mesh));
+                }
+                Console.WriteLine(args[2] + " " + name + " " + string.Join(" ", c));
+            }
+            return 0;
+        }
         Console.Error.WriteLine("usage: screen <mesh> | run <mesh> <id> | canary");
         return 2;
     }

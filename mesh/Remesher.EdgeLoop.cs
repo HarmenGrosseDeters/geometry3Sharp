@@ -188,6 +188,8 @@ namespace g3 {
                         iKeep = b; iCollapse = a;
                         vNewPos = vB;
                     }
+                    if (FixedEnd == false && LimitCut && bIsBoundaryEdge && KeepNarrowGaps && (iCollapse == a ? borderA : borderB) > 0 && border_cut(iCollapse, iKeep) > 0.2 * MinEdgeLength)
+                        goto abort_collapse;
                     // (the border may be cut short across a corner, but not through another piece of border there)
                     if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
                         goto abort_collapse;
@@ -442,7 +444,7 @@ namespace g3 {
         const int GradeDepth = 32;
 
         // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
-        public static bool FixedEnd;
+        public static bool FixedEnd, LimitCut = true;
         double longest_edge_after(int v, int other, ref Vector3d p)
         {
             double longest = 0;
