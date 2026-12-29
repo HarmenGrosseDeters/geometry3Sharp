@@ -38,7 +38,7 @@ namespace g3
         // Border vertex gone is collapsed onto its border neighbour keep: the border then runs straight from the next border vertex w to keep, and the mesh gains or loses the
         // triangle w, gone, keep. True if another border vertex lies in it: that piece of border would be cut, by a filled notch or by a hole opened to the side.
         // (On a flat sheet the test is complete: border that enters the triangle can leave it only where it came in, so it has a vertex there)
-        bool border_would_cross(int gone, int keep)
+        internal bool border_would_cross(int gone, int keep)
         {
             Vector3d a = mesh.GetVertex(gone), b = mesh.GetVertex(keep);
             foreach (int eid in mesh.VtxEdgesFast(gone)) {
