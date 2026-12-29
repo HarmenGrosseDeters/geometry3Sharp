@@ -59,7 +59,10 @@ namespace g3
         /// the grid, not of the input).
         /// </summary>
         public IReadOnlyList<int> InputAngleExemptedTriangles { get; internal set; } = new int[0];
-        /// <summary> Refinement stopped at the Steiner limit: the mesh is valid, its quality is not guaranteed (spec O7, Q11). </summary>
+        /// <summary>
+        /// Refinement stopped at the Steiner limit with a point still to insert: the mesh is valid, its quality is not guaranteed
+        /// (spec O7, Q11). False where the limit is used up and nothing remains that could be split.
+        /// </summary>
         public bool SteinerLimitReached { get; internal set; }
         /// <summary> input points and segments (indices) that quality refinement left in no triangle: parts of the domain narrower than the
         /// automatic tolerance; reported in the diagnostics too (internal: the tests read them) </summary>
@@ -468,7 +471,7 @@ namespace g3
         /// <summary> On failure, a coordinate where the problem was found. </summary>
         public Vector2d? ProblemCoordinate { get; }
         public string FailureDetail { get; }
-        /// <summary> The mesh on Success or Empty, null on Failed. </summary>
+        /// <summary> The mesh on Success, PointLimit or Empty, null on Failed. </summary>
         public ConstrainedMesh2 Mesh { get; }
         /// <summary> Inputs that were ignored or adjusted, with the reason (seeds on constraints, conflicting heights, ...). </summary>
         public IReadOnlyList<string> Diagnostics { get; }

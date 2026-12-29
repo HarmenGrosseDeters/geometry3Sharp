@@ -56,6 +56,92 @@ namespace geometry3Sharp.Tests
             Assert.False(f.LostVolume);
         }
 
+        static double Area(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).y;
+
+        static DMesh3 Sheet(double size, int n = 13)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(size * i / (n - 1), size * j / (n - 1), 0));
+            for (int j = 0; j + 1 < n; ++j)
+                for (int i = 0; i + 1 < n; ++i) {
+                    m.AppendTriangle(j * n + i, j * n + i + 1, j * n + n + i + 1);
+                    m.AppendTriangle(j * n + i, j * n + n + i + 1, j * n + n + i);
+                }
+            return m;
+        }
+
+        // a sheet that shrinks from its border (KeepOpenBorders off), beside a closed part whose area must not count
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        public void OpenAreaRatio_IsTheAreaLeftOfTheOpenParts(bool keepBorders, bool withSphere)
+        {
+            DMesh3 sheet = Sheet(1), m = new DMesh3(sheet);
+            if (withSphere)
+                MeshEditor.Append(m, Beside(Sphere(0.5)));
+            var r = new Remesher(m) { SmoothSpeedT = 0.5, KeepOpenBorders = keepBorders };
+            r.SetTargetEdgeLength(0.12);
+            Assert.True(double.IsNaN(r.OpenAreaRatio));
+            for (int k = 0; k < 6; ++k) {
+                Passes(r, 2);
+                DMesh3 open = new DMesh3(m);
+                MeshConnectedComponents parts = new MeshConnectedComponents(open);
+                parts.FindConnectedT();
+                double left = 0;
+                foreach (var part in parts)
+                    if (System.Linq.Enumerable.Any(part.Indices, t => open.IsBoundaryTriangle(t)))
+                        left += System.Linq.Enumerable.Sum(part.Indices, t => open.GetTriArea(t));
+                Assert.Equal(left / Area(sheet), r.OpenAreaRatio, 10);
+            }
+            Assert.True(keepBorders ? r.OpenAreaRatio > 0.99 : r.OpenAreaRatio < 0.8, $"{r.OpenAreaRatio}");
+            if (withSphere == false)
+                Assert.True(double.IsNaN(r.ClosedVolumeRatio));
+            // for the mesh as it is when read
+            MeshTransforms.Scale(m, 2);
+            double before = r.OpenAreaRatio;
+            MeshTransforms.Scale(m, 0.5);
+            Assert.Equal(4, before / r.OpenAreaRatio, 9);
+        }
+
+        static DMesh3 Beside(DMesh3 m)
+        {
+            MeshTransforms.Translate(m, new Vector3d(5, 0, 0));
+            return m;
+        }
+
+        [Fact]
+        public void OpenAreaRatio_WithoutAnOpenPart_OrWithoutTheCheck_IsNaN()
+        {
+            DMesh3 ball = Sphere(1);
+            Remesher r = Make(ball, 0.3);
+            Passes(r, 2);
+            Assert.True(double.IsNaN(r.OpenAreaRatio));
+            var off = new Remesher(Sheet(1)) { RejectInvertingPasses = false };
+            off.SetTargetEdgeLength(0.1);
+            Passes(off, 2);
+            Assert.True(double.IsNaN(off.OpenAreaRatio));
+        }
+
+        // RemesherPro too, and the 2^k scales give the same number
+        [Fact]
+        public void OpenAreaRatio_RemesherPro_AndScales()
+        {
+            double first = double.NaN;
+            foreach (Similarity s in new[] { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large }) {
+                DMesh3 m = Invariance.Transformed(Sheet(1), s), input = new DMesh3(m);
+                var r = new RemesherPro(m) { SmoothSpeedT = 0.5, KeepOpenBorders = false };
+                r.SetTargetEdgeLength(0.12 * s.Scale);
+                r.FastestRemesh(6, true);
+                Assert.Equal(Area(m) / Area(input), r.OpenAreaRatio, 10);
+                Assert.True(r.OpenAreaRatio < 0.95, $"{r.OpenAreaRatio}");
+                first = double.IsNaN(first) ? r.OpenAreaRatio : first;
+                Assert.Equal(first, r.OpenAreaRatio);
+            }
+        }
+
         // the default (KeepNarrowGaps) without kept features: the rims lose a little, not most of the plate
         // Guide claim: remeshing-and-deformation#thin-parts-need-kept-features
         [Theory]

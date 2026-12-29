@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
             input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 0.3), new Vector2d(0, 0.3) });
             for (int i = 0; i < 4; ++i) input.Segments.Add(new Mesh2Segment(i, (i + 1) % 4, 0, false));
             var result = new QualityMesh2 { MinAngle = 30, SteinerLimit = 2 }.Compute(input);
-            Assert.Equal(Triangulation2Status.Success, result.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, result.Status);
             Assert.True(result.Mesh.SteinerLimitReached);
             Assert.NotEmpty(result.Mesh.BadTriangles);
             Assert.Empty(result.Mesh.InputAngleExemptedTriangles);
