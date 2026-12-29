@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
 using System;
 using System.Collections.Generic;
 using g3;
@@ -691,6 +691,97 @@ namespace geometry3Sharp.Tests
             triMats[t1] = 0;
             Assert.True(baker.Compute(), baker.Error);
             Assert.Equal(0, baker.ConflictingMaterialTriangleCount);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_ThinWallSharedVertex_UsesFaceNormalForOrientationTieBreak()
+        {
+            // Two opposite-facing parallel source walls separated by a thin gap:
+            // red front (+Z) at z = +0.00105, blue back (-Z) at z = -0.00100.
+            // Because the back wall is slightly closer, closest-point matching only picks
+            // the red front wall if the orientation tie-break sees the front triangle's +Z normal.
+            DMesh3 src = new DMesh3();
+            src.EnableVertexUVs(Vector2f.Zero);
+            int AddSrcQuad(double z, bool flip, Vector2f u0, Vector2f u1)
+            {
+                int a = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, z)) { bHaveUV = true, uv = u0 });
+                int b = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, z)) { bHaveUV = true, uv = new Vector2f(u1.x, u0.y) });
+                int c = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, z)) { bHaveUV = true, uv = u1 });
+                int d = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, z)) { bHaveUV = true, uv = new Vector2f(u0.x, u1.y) });
+                if (!flip)
+                {
+                    src.AppendTriangle(a, b, c);
+                    src.AppendTriangle(a, c, d);
+                }
+                else
+                {
+                    src.AppendTriangle(a, c, b);
+                    src.AppendTriangle(a, d, c);
+                }
+                return src.MaxTriangleID - 2;
+            }
+
+            int frontStart = AddSrcQuad(0.00105, flip: false, new Vector2f(0, 0), new Vector2f(1, 1));
+            int backStart = AddSrcQuad(-0.00100, flip: true, new Vector2f(0, 0), new Vector2f(1, 1));
+            var triMats = new int[src.MaxTriangleID];
+            triMats[frontStart] = 0;
+            triMats[frontStart + 1] = 0;
+            triMats[backStart] = 1;
+            triMats[backStart + 1] = 1;
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            // Low-poly mesh has NO vertex normals, so BuildNormalizedCopy synthesizes normals via
+            // position-grouped averaging. Two extra -Z flap triangles share positions (0,0,0),
+            // (1,0,0), and (0,1,0) with the +Z target triangle, pulling its synthesized vertex
+            // normals to -Z even though its geometric face normal is +Z.
+            DMesh3 low = new DMesh3();
+            low.EnableVertexUVs(Vector2f.Zero);
+            int AddLowTri(Vector3d p0, Vector3d p1, Vector3d p2, Vector2f u0, Vector2f u1, Vector2f u2)
+            {
+                int a = low.AppendVertex(new NewVertexInfo(p0) { bHaveUV = true, uv = u0 });
+                int b = low.AppendVertex(new NewVertexInfo(p1) { bHaveUV = true, uv = u1 });
+                int c = low.AppendVertex(new NewVertexInfo(p2) { bHaveUV = true, uv = u2 });
+                return low.AppendTriangle(a, b, c);
+            }
+
+            AddLowTri(
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0),
+                new Vector2f(0.05f, 0.05f), new Vector2f(0.45f, 0.05f), new Vector2f(0.05f, 0.45f));
+            // Two -Z triangles sharing the exact 3D corners so posAccum sums 1*(+Z) + 2*(-Z) = -Z.
+            AddLowTri(
+                new Vector3d(0, 0, 0), new Vector3d(0, 1, 0), new Vector3d(1, 0, 0),
+                new Vector2f(0.55f, 0.55f), new Vector2f(0.55f, 0.95f), new Vector2f(0.95f, 0.55f));
+            AddLowTri(
+                new Vector3d(0, 0, 0), new Vector3d(0, 1, 0), new Vector3d(1, 0, 0),
+                new Vector2f(0.55f, 0.05f), new Vector2f(0.55f, 0.45f), new Vector2f(0.95f, 0.05f));
+
+            var baker = new MeshAttributeBaker(src, low)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = triMats,
+                Parallel = false
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+
+            // Sample well inside the +Z target triangle (UV ~ (0.15, 0.15)): must match red front wall.
+            int tx = 10, ty = 10;
+            int idx = ty * 64 + tx;
+            Assert.True(baker.CoverageMask[idx]);
+            Assert.True(baker.BaseColor[4 * idx] > 0.9f, $"Expected red front wall, got ({baker.BaseColor[4 * idx]:F2},{baker.BaseColor[4 * idx + 1]:F2},{baker.BaseColor[4 * idx + 2]:F2})");
+            Assert.True(baker.BaseColor[4 * idx + 2] < 0.1f);
+
+            // Parallel execution must remain bit-identical to serial.
+            var ser = (float[])baker.BaseColor.Clone();
+            baker.Parallel = true;
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(ser, baker.BaseColor);
         }
     }
 }

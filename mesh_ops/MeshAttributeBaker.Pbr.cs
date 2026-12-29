@@ -11,7 +11,7 @@ namespace g3
     /// Texture coordinate wrapping mode used when sampling <see cref="BakeTexture"/> payloads (matches glTF 2.0).
     /// Experimental: API may change while #4634 texture transfer matures.
     /// </summary>
-    [Experimental("G3EXP006")]
+    [Experimental("G3EXP007")]
     public enum TextureWrapMode
     {
         /// <summary>Repeat modulo 1 (glTF <c>REPEAT</c>, 10497).</summary>
@@ -27,7 +27,7 @@ namespace g3
     /// (zero external dependencies; no image decoding in the core library).
     /// Experimental: API may change while #4634 texture transfer matures.
     /// </summary>
-    [Experimental("G3EXP006")]
+    [Experimental("G3EXP007")]
     public sealed class BakeTexture
     {
         static readonly double[] SrgbToLinearLut = BuildSrgbToLinearLut();
@@ -187,7 +187,7 @@ namespace g3
     /// Defaults match the glTF 2.0 specification.
     /// Experimental: API may change while #4634 texture transfer matures.
     /// </summary>
-    [Experimental("G3EXP006")]
+    [Experimental("G3EXP007")]
     public sealed class BakeMaterial
     {
         /// <summary>Linear RGBA base color multiplier in <c>[0, 1]</c> (default (1, 1, 1, 1)).</summary>
@@ -238,9 +238,9 @@ namespace g3
         /// Experimental (#4634): source PBR materials used when baking <see cref="BakeChannels.BaseColor"/>,
         /// <see cref="BakeChannels.MetallicRoughness"/>, or <see cref="BakeChannels.Emissive"/>.
         /// </summary>
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
         public IReadOnlyList<BakeMaterial>? SourceMaterials { get; set; }
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
 
         /// <summary>
         /// Experimental (#4634): optional per-triangle index into <see cref="SourceMaterials"/>
@@ -320,11 +320,11 @@ namespace g3
             var rgba = new byte[count * 4];
             for (int i = 0; i < count; ++i) {
                 int d = 4 * i;
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
                 rgba[d] = BakeTexture.LinearToSrgbByte(BaseColor[d]);
                 rgba[d + 1] = BakeTexture.LinearToSrgbByte(BaseColor[d + 1]);
                 rgba[d + 2] = BakeTexture.LinearToSrgbByte(BaseColor[d + 2]);
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
                 rgba[d + 3] = FloatToByte01(BaseColor[d + 3]);
             }
             return rgba;
@@ -356,11 +356,11 @@ namespace g3
             for (int i = 0; i < count; ++i) {
                 int s = 3 * i;
                 int d = 4 * i;
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
                 rgba[d] = BakeTexture.LinearToSrgbByte(Emissive[s]);
                 rgba[d + 1] = BakeTexture.LinearToSrgbByte(Emissive[s + 1]);
                 rgba[d + 2] = BakeTexture.LinearToSrgbByte(Emissive[s + 2]);
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
                 rgba[d + 3] = 255;
             }
             return rgba;
@@ -385,7 +385,7 @@ namespace g3
             ConflictingMaterialTriangleCount = 0;
         }
 
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
         static string? ValidateSourceMaterials(IReadOnlyList<BakeMaterial>? mats)
         {
             if (mats == null || mats.Count == 0)
@@ -581,7 +581,7 @@ namespace g3
                 res <<= 1;
             return res;
         }
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
 
         struct DistSample
         {

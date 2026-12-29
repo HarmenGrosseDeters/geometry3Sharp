@@ -271,9 +271,9 @@ namespace g3
 
             Vector2d[]? highCornerUvsIn = HighPolyCornerUVs;
             int[]? highTriMatIdsIn = HighPolyTriangleMaterialIds;
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
             IReadOnlyList<BakeMaterial>? sourceMats = SourceMaterials;
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
             if (wantPbr) {
                 string? matErr = ValidateSourceMaterials(sourceMats);
                 if (matErr != null)
@@ -548,9 +548,9 @@ namespace g3
             int w = Width;
             int h = Height;
             if (wantPbr && (w == 0 || h == 0)) {
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
                 int autoRes = ComputeAutoResolution(highWork, compactHighCornerUvs, compactHighTriMats, sourceMats!, lowWork, tangents.ResolvedCornerUVs);
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
                 if (w == 0) w = autoRes;
                 if (h == 0) h = autoRes;
             }
@@ -573,6 +573,7 @@ namespace g3
             var triNormA = new Vector3d[numLowTris];
             var triNormB = new Vector3d[numLowTris];
             var triNormC = new Vector3d[numLowTris];
+            Vector3d[]? lowFaceNormals = useClosestPoint ? new Vector3d[numLowTris] : null;
             var triTanA = new Vector4f[numLowTris];
             var triTanB = new Vector4f[numLowTris];
             var triTanC = new Vector4f[numLowTris];
@@ -591,6 +592,8 @@ namespace g3
                 triPosA[tid] = vA;
                 triPosB[tid] = vB;
                 triPosC[tid] = vC;
+                if (lowFaceNormals != null)
+                    lowFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(vA, vB, vC);
                 if (wantCurvature) {
                     double triArea2 = (vB - vA).Cross(vC - vA).Length;
                     if (triArea2 > 0.0 && MathUtil.IsFinite(triArea2))
@@ -859,8 +862,11 @@ namespace g3
                             bool haveClosestBary = false;
 
                             if (useClosestPoint) {
+                                Vector3d matchNormal = lowFaceNormals![tid];
+                                if (matchNormal == Vector3d.Zero)
+                                    matchNormal = nLow;
                                 hitTid = FindClosestSourceTriangle(
-                                    highWork, highTree, highFaceNormals, pLow, nLow, maxRayDistLocal, workDiag, out double hitDistLocal);
+                                    highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, workDiag, out double hitDistLocal);
                                 if (hitTid != DMesh3.InvalidID) {
                                     if (hitDistLocal > certainMatchDistLocal)
                                         texelUncertain = true;
@@ -945,11 +951,11 @@ namespace g3
                                     suv = Vector2d.Zero;
                                 }
                                 int matIdx = compactHighTriMats != null ? compactHighTriMats[hitTid] : 0;
-#pragma warning disable G3EXP006
+#pragma warning disable G3EXP007
                                 EvaluateSourceMaterial(
                                     sourceMats![matIdx], suv, wantBaseColor, wantMr, wantEmissive,
                                     out Vector4d bc, out double rough, out double metal, out Vector3d em);
-#pragma warning restore G3EXP006
+#pragma warning restore G3EXP007
                                 if (wantBaseColor) {
                                     sumBcRgbPremul += new Vector3d(bc.x * bc.w, bc.y * bc.w, bc.z * bc.w);
                                     sumBcRgbRaw += new Vector3d(bc.x, bc.y, bc.z);
