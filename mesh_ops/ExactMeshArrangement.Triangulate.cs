@@ -36,7 +36,12 @@ namespace g3
             public readonly HashSet<long> Seen = new HashSet<long>(EdgeKeyComparer.Instance);
             public readonly List<SegmentKey> SegKeys = new List<SegmentKey>(32);
             public readonly SegmentKeyComparer SegComparer;
-            public PrepareScratch(ExactMeshArrangement arr) { SegComparer = new SegmentKeyComparer(arr); }
+            public readonly KeyCache Cache;
+            public PrepareScratch(ExactMeshArrangement arr, int keyCacheSize = 0)
+            {
+                SegComparer = new SegmentKeyComparer(arr);
+                Cache = keyCacheSize > 0 ? new KeyCache(keyCacheSize) : null;
+            }
             public void ResetForNext()
             {
                 Seen.Clear();
@@ -177,17 +182,17 @@ namespace g3
                 Segment s = unique[k];
                 grid.Add(s.P, s.Q);
             }
-            grid.ForEachCrossing(t, ti, unique);
+            grid.ForEachCrossing(t, ti, unique, scratch.Cache);
             if (ghosts != null)
                 foreach (Segment g in ghosts)
-                    ghost_points(t, ti, g, grid, unique);
+                    ghost_points(t, ti, g, grid, unique, scratch.Cache);
             System.Threading.Interlocked.Add(ref CandidateTests, grid.Examined);
             for (int k = 0; k < 3; ++k)
                 t.Points.Remove(t.Corners[k]);
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void test_segment_crossing(InputTriangle t, int ti, List<Segment> unique, int i, int j)
+        void test_segment_crossing(InputTriangle t, int ti, List<Segment> unique, int i, int j, KeyCache cache = null)
         {
             Segment a = unique[i], b = unique[j];
             if (a.P == b.P || a.P == b.Q || a.Q == b.P || a.Q == b.Q)
@@ -196,7 +201,7 @@ namespace g3
             if (o1 * o2 >= 0) return;
             int o3 = Orient(t, b.P, b.Q, a.P), o4 = Orient(t, b.P, b.Q, a.Q);
             if (o3 * o4 >= 0) return;
-            t.Points.Add(PlanesPointImplicit(4 * ti, a.Line, b.Line));
+            t.Points.Add(PlanesPointImplicit(4 * ti, a.Line, b.Line, cache));
             System.Threading.Interlocked.Increment(ref SegmentCrossings);
         }
 
@@ -470,7 +475,7 @@ namespace g3
 
             /// <summary> tests every overlapping pair of segments (a, b), a &lt; b, via test_segment_crossing without closure allocation </summary>
             [MethodImpl(JitHints.Optimize)]
-            public void ForEachCrossing(InputTriangle t, int ti, List<Segment> unique)
+            public void ForEachCrossing(InputTriangle t, int ti, List<Segment> unique, KeyCache cache = null)
             {
                 build();
                 if (n == 1) {
@@ -480,7 +485,7 @@ namespace g3
                         for (int b = a + 1; b < m; ++b) {
                             Examined++;
                             if (overlap(ba, boxes[b]))
-                                arr.test_segment_crossing(t, ti, unique, a, b);
+                                arr.test_segment_crossing(t, ti, unique, a, b, cache);
                         }
                     }
                     return;
@@ -499,7 +504,7 @@ namespace g3
                                 Examined++;
                                 // (reported in the first cell that has both)
                                 if (x == Math.Max(ra0, itemRange[4 * b]) && y == Math.Max(ra1, itemRange[4 * b + 1]) && overlap(ba, boxes[b]))
-                                    arr.test_segment_crossing(t, ti, unique, a, b);
+                                    arr.test_segment_crossing(t, ti, unique, a, b, cache);
                             }
                         }
                     }
@@ -508,7 +513,7 @@ namespace g3
 
             /// <summary> tests ghost segment g against every real segment whose box overlaps g's box without closure allocation </summary>
             [MethodImpl(JitHints.Optimize)]
-            public void ForEachGhost(InputTriangle t, int ti, Segment g, List<Segment> real)
+            public void ForEachGhost(InputTriangle t, int ti, Segment g, List<Segment> real, KeyCache cache = null)
             {
                 build();
                 Box2 b = box(g.P, g.Q);
@@ -517,7 +522,7 @@ namespace g3
                     for (int k = 0; k < m; ++k) {
                         Examined++;
                         if (overlap(b, boxes[k]))
-                            arr.test_ghost_against_real(t, ti, g, real[k]);
+                            arr.test_ghost_against_real(t, ti, g, real[k], cache);
                     }
                     return;
                 }
@@ -533,7 +538,7 @@ namespace g3
                             Examined++;
                             int rBase = 4 * k;
                             if (x == Math.Max(ix0, itemRange[rBase]) && y == Math.Max(iy0, itemRange[rBase + 1]) && overlap(b, boxes[k]))
-                                arr.test_ghost_against_real(t, ti, g, real[k]);
+                                arr.test_ghost_against_real(t, ti, g, real[k], cache);
                         }
                     }
                 }

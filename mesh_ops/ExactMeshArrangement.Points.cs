@@ -284,9 +284,57 @@ namespace g3
             }
         }
 
+        // #4570 Cure 2, part (b): direct-mapped thread-local read cache in front of keyIndex.
+        // Entries map immutable PointKey -> assigned point id within a single Compute() phase (no eviction invalidation needed).
+        internal sealed class KeyCache
+        {
+            struct Entry
+            {
+                public PointKey Key;
+                public int IdPlusOne;
+            }
+
+            readonly Entry[] entries;
+            readonly int mask;
+
+            public KeyCache(int sizePow2)
+            {
+                entries = new Entry[sizePow2];
+                mask = sizePow2 - 1;
+            }
+
+            internal static int ClampPow2(int n, int minPow2, int maxPow2)
+            {
+                int p = minPow2;
+                while (p < n && p < maxPow2)
+                    p <<= 1;
+                return p;
+            }
+
+            [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
+            public bool TryGet(in PointKey key, int hash, out int id)
+            {
+                ref Entry e = ref entries[hash & mask];
+                if (e.IdPlusOne != 0 && e.Key.Equals(key)) {
+                    id = e.IdPlusOne - 1;
+                    return true;
+                }
+                id = -1;
+                return false;
+            }
+
+            [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
+            public void Put(in PointKey key, int hash, int id)
+            {
+                ref Entry e = ref entries[hash & mask];
+                e.Key = key;
+                e.IdPlusOne = id + 1;
+            }
+        }
+
         // id of an implicit point (thread-safe); a, e: its approximation and error bound
         [MethodImpl(JitHints.Optimize)]
-        int add_implicit(PointKey key, Vector3d a, double e)
+        int add_implicit(PointKey key, Vector3d a, double e, bool hasHash = false, int hash = 0)
         {
             bool hasExact = false;
             ExactPoint3 x = default(ExactPoint3);
@@ -304,7 +352,8 @@ namespace g3
                     throw new InvalidOperationException("keyIndex was already released");
                 index = keyIndex = make_shards<PointKey>();
             }
-            var shard = index[shard_of(salted(key.Mixed()))];
+            int keyHash = hasHash ? hash : key.Mixed();
+            var shard = index[shard_of(salted(keyHash))];
             lock (shard) {
                 int id;
                 if (shard.TryGetValue(key, out id))
@@ -476,10 +525,17 @@ namespace g3
 
         /// <summary> where edge p-q of rational points crosses the plane (key); the ends are on opposite sides </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal int EdgePlanePointImplicit(int p, int q, int plane)
+        internal int EdgePlanePointImplicit(int p, int q, int plane, KeyCache cache = null)
         {
             if (p > q) { int tmp = p; p = q; q = tmp; }
             plane = CanonicalPlane(plane);
+            PointKey key = new PointKey(PointKind.EdgePlane, EdgeKey(p, q), plane, 0);
+            int keyHash = 0;
+            if (cache != null) {
+                keyHash = key.Mixed();
+                if (cache.TryGet(in key, keyHash, out int cached))
+                    return cached;
+            }
             double[] pa = Triangles[plane >> 2].PlaneApprox;
             int o = 4 * (plane & 3);
             Vector3d P = approx[p], Q = approx[q];
@@ -488,15 +544,25 @@ namespace g3
             double sp = plane_value(pa, o, P, ep, out esp), sq = plane_value(pa, o, Q, eq, out esq);
             double e;
             Vector3d a = segment_point(P, ep, Q, eq, sp, esp, sq, esq, out e);
-            return add_implicit(new PointKey(PointKind.EdgePlane, EdgeKey(p, q), plane, 0), a, e);
+            int id = add_implicit(key, a, e, cache != null, keyHash);
+            if (cache != null)
+                cache.Put(in key, keyHash, id);
+            return id;
         }
 
         /// <summary> where the edges p-q and r-s of rational points cross (in one plane, projected by dropping axis) </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal int SegmentsPointImplicit(int p, int q, int r, int s, int axis)
+        internal int SegmentsPointImplicit(int p, int q, int r, int s, int axis, KeyCache cache = null)
         {
             long e1 = EdgeKey(p, q), e2 = EdgeKey(r, s);
             if (e1 > e2) { long tmp = e1; e1 = e2; e2 = tmp; }
+            PointKey key = new PointKey(PointKind.Segments, e1, e2, axis);
+            int keyHash = 0;
+            if (cache != null) {
+                keyHash = key.Mixed();
+                if (cache.TryGet(in key, keyHash, out int cached))
+                    return cached;
+            }
             // the first edge is the parametrized one, the second defines the line
             p = (int)(e1 >> 32); q = (int)(e1 & 0xFFFFFFFF); r = (int)(e2 >> 32); s = (int)(e2 & 0xFFFFFFFF);
             int i = (axis + 1) % 3, j = (axis + 2) % 3;
@@ -507,20 +573,33 @@ namespace g3
             double sq = orient2d_approx(R, S, Q, i, j, MathUtil.MaxExact(er, eq), out esq);
             double e;
             Vector3d a = segment_point(P, ep, Q, eq, sp, esp, sq, esq, out e);
-            return add_implicit(new PointKey(PointKind.Segments, e1, e2, axis), a, e);
+            int id = add_implicit(key, a, e, cache != null, keyHash);
+            if (cache != null)
+                cache.Put(in key, keyHash, id);
+            return id;
         }
 
         /// <summary> the point common to three planes (keys) of different triangles </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal int PlanesPointImplicit(int k1, int k2, int k3)
+        internal int PlanesPointImplicit(int k1, int k2, int k3, KeyCache cache = null)
         {
             k1 = CanonicalPlane(k1); k2 = CanonicalPlane(k2); k3 = CanonicalPlane(k3);
             if (k1 > k2) { int tmp = k1; k1 = k2; k2 = tmp; }
             if (k2 > k3) { int tmp = k2; k2 = k3; k3 = tmp; }
             if (k1 > k2) { int tmp = k1; k1 = k2; k2 = tmp; }
+            PointKey key = new PointKey(PointKind.Planes, k1, k2, k3);
+            int keyHash = 0;
+            if (cache != null) {
+                keyHash = key.Mixed();
+                if (cache.TryGet(in key, keyHash, out int cached))
+                    return cached;
+            }
             double e;
             Vector3d a = planes_approx(k1, k2, k3, out e);
-            return add_implicit(new PointKey(PointKind.Planes, k1, k2, k3), a, e);
+            int id = add_implicit(key, a, e, cache != null, keyHash);
+            if (cache != null)
+                cache.Put(in key, keyHash, id);
+            return id;
         }
 
         /// <summary> input coordinates of a point, rounded to double (correctly: from the exact point) </summary>

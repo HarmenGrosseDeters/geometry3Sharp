@@ -246,6 +246,15 @@ namespace g3
         InputTriangle.PlaneData[] triPlanes;
         InputTriangle.Touch[] triTouch;
         bool inCompute;
+        // #4570 Cure 2 switches (all default false until benchmarked; independently toggleable per run).
+        [ThreadStatic] internal static bool DefaultStageIntersectWrites;
+        [ThreadStatic] internal static bool DefaultUseKeyIndexReadCache;
+        [ThreadStatic] internal static bool DefaultScheduleHeaviestFirst;
+        [ThreadStatic] internal static bool ForceStageIntersectOnSingleThread;
+        [ThreadStatic] internal static bool ForceLptOnSingleThread;
+        internal bool StageIntersectWrites = DefaultStageIntersectWrites;
+        internal bool UseKeyIndexReadCache = DefaultUseKeyIndexReadCache;
+        internal bool ScheduleHeaviestFirst = DefaultScheduleHeaviestFirst;
         object[] triLocks = new object[0];      // stripes (a power of two), sized by build_triangles before any parallel phase
         static object[] make_locks(int n) { var l = new object[n]; for (int i = 0; i < n; ++i) l[i] = new object(); return l; }
 
@@ -744,10 +753,22 @@ namespace g3
                     }
                 }
                 int before = PointCount;
-                gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
-                    if (Cancellation.IsCancellationRequested == false)
-                        prepare_triangle(ti, scratch);
-                });
+                int crossCacheSize = (UseKeyIndexReadCache && Triangles.Count >= 64) ? KeyCache.ClampPow2(Triangles.Count, 256, 1 << 14) : 0;
+                bool useLpt = ScheduleHeaviestFirst && ((!gParallel.SerialOnThisThread && Environment.ProcessorCount > 1) || ForceLptOnSingleThread);
+                if (useLpt) {
+                    int[] crossOrder;
+                    int crossHeavy;
+                    build_lpt_crossings_order(out crossOrder, out crossHeavy);
+                    gParallel.ForRangeHeavyFirst(crossOrder.Length, crossHeavy, () => new PrepareScratch(this, crossCacheSize), (k, scratch) => {
+                        if (Cancellation.IsCancellationRequested == false)
+                            prepare_triangle(crossOrder[k], scratch);
+                    });
+                } else {
+                    gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this, crossCacheSize), (ti, scratch) => {
+                        if (Cancellation.IsCancellationRequested == false)
+                            prepare_triangle(ti, scratch);
+                    });
+                }
                 keyIndex = null;
                 clock.Lap("merge.crossings");
                 if (cancelled())
@@ -757,7 +778,15 @@ namespace g3
                 clock.Lap("merge.points2");
                 if (cancelled())
                     return;
-                PredictedPieces = predict_pieces();
+                int[] triOrder = null;
+                int triHeavy = 0;
+                if (useLpt) {
+                    long untouchedActive;
+                    build_lpt_triangulate_order(out triOrder, out triHeavy, out untouchedActive);
+                    PredictedPieces = predict_pieces(triOrder, triHeavy, untouchedActive);
+                } else {
+                    PredictedPieces = predict_pieces();
+                }
                 clock.Lap("merge.predict");
                 total.Lap("merge");
                 if (cancelled()) {
@@ -774,10 +803,19 @@ namespace g3
                 var constraints = new List<long>[Triangles.Count];
                 edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
                 // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
-                gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
-                    if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
-                        triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
-                });
+                if (useLpt) {
+                    gParallel.ForRangeHeavyFirst(triOrder.Length, triHeavy, () => new TriangulateScratch(this), (k, scratch) => {
+                        if (Cancellation.IsCancellationRequested == false) {
+                            int ti = triOrder[k];
+                            triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
+                        }
+                    });
+                } else {
+                    gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
+                        if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
+                            triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
+                    });
+                }
                 touchedPoints = null;
                 if (ReleaseTouchAfterTriangulation)
                     ReleaseTouchTables();
@@ -806,6 +844,141 @@ namespace g3
                 total.Lap("triangulation");
             } finally {
                 inCompute = prevInCompute;
+            }
+        }
+
+        // #4570 Cure 2, part (c): descending-weight triangle ordering for merge.crossings.
+        // Weight w = 2 * segs + pts; w >= 32 sorted descending (tie-break ascending ti), 0 <= w < 32 via counting sort.
+        void build_lpt_crossings_order(out int[] order, out int heavyCount)
+        {
+            int n = Triangles.Count;
+            if (n == 0) {
+                order = new int[0];
+                heavyCount = 0;
+                return;
+            }
+            const int HeavyThreshold = 32;
+            var bucketCounts = new int[HeavyThreshold];
+            List<(int w, int ti)> heavy = null;
+            int total = 0;
+            for (int ti = 0; ti < n; ++ti) {
+                if (PostCulled != null && PostCulled[ti])
+                    continue;
+                InputTriangle.Touch t = triTouch[ti];
+                if (t == null)
+                    continue;
+                int segs = t.Segments != null ? t.Segments.Count : 0;
+                int pts = t.Points != null ? t.Points.Count : 0;
+                int copl = t.Coplanar != null ? t.Coplanar.Count : 0;
+                if (segs == 0 && pts == 0 && copl <= 1)
+                    continue;
+                int w = 2 * segs + pts;
+                if (w >= HeavyThreshold) {
+                    if (heavy == null) heavy = new List<(int w, int ti)>();
+                    heavy.Add((w, ti));
+                } else {
+                    bucketCounts[w]++;
+                }
+                total++;
+            }
+            order = new int[total];
+            int pos = 0;
+            if (heavy != null) {
+                heavy.Sort((a, b) => {
+                    int c = b.w.CompareTo(a.w);
+                    return c != 0 ? c : a.ti.CompareTo(b.ti);
+                });
+                for (int i = 0; i < heavy.Count; ++i)
+                    order[pos++] = heavy[i].ti;
+                heavyCount = heavy.Count;
+            } else {
+                heavyCount = 0;
+            }
+            var offsets = new int[HeavyThreshold];
+            for (int w = HeavyThreshold - 1; w >= 0; --w) {
+                offsets[w] = pos;
+                pos += bucketCounts[w];
+            }
+            for (int ti = 0; ti < n; ++ti) {
+                if (PostCulled != null && PostCulled[ti])
+                    continue;
+                InputTriangle.Touch t = triTouch[ti];
+                if (t == null)
+                    continue;
+                int segs = t.Segments != null ? t.Segments.Count : 0;
+                int pts = t.Points != null ? t.Points.Count : 0;
+                int copl = t.Coplanar != null ? t.Coplanar.Count : 0;
+                if (segs == 0 && pts == 0 && copl <= 1)
+                    continue;
+                int w = 2 * segs + pts;
+                if (w < HeavyThreshold)
+                    order[offsets[w]++] = ti;
+            }
+        }
+
+        // #4570 Cure 2, part (c): descending-weight triangle ordering shared by merge.predict and triangulation.
+        // Weight w = pts + segs; skips culled/degenerate/non-triangulated triangles and counts untouched active triangles.
+        void build_lpt_triangulate_order(out int[] order, out int heavyCount, out long untouchedActiveCount)
+        {
+            int n = Triangles.Count;
+            untouchedActiveCount = 0;
+            if (n == 0) {
+                order = new int[0];
+                heavyCount = 0;
+                return;
+            }
+            const int HeavyThreshold = 32;
+            var bucketCounts = new int[HeavyThreshold];
+            List<(int w, int ti)> heavy = null;
+            int total = 0;
+            for (int ti = 0; ti < n; ++ti) {
+                if (is_culled(ti) || triDegenerate[ti] || triangulated(Triangles[ti]) == false)
+                    continue;
+                InputTriangle.Touch t = triTouch[ti];
+                int segs = (t != null && t.Segments != null) ? t.Segments.Count : 0;
+                int pts = (t != null && t.Points != null) ? t.Points.Count : 0;
+                if (segs == 0 && pts == 0) {
+                    untouchedActiveCount++;
+                    continue;
+                }
+                int w = pts + segs;
+                if (w >= HeavyThreshold) {
+                    if (heavy == null) heavy = new List<(int w, int ti)>();
+                    heavy.Add((w, ti));
+                } else {
+                    bucketCounts[w]++;
+                }
+                total++;
+            }
+            order = new int[total];
+            int pos = 0;
+            if (heavy != null) {
+                heavy.Sort((a, b) => {
+                    int c = b.w.CompareTo(a.w);
+                    return c != 0 ? c : a.ti.CompareTo(b.ti);
+                });
+                for (int i = 0; i < heavy.Count; ++i)
+                    order[pos++] = heavy[i].ti;
+                heavyCount = heavy.Count;
+            } else {
+                heavyCount = 0;
+            }
+            var offsets = new int[HeavyThreshold];
+            for (int w = HeavyThreshold - 1; w >= 1; --w) {
+                offsets[w] = pos;
+                pos += bucketCounts[w];
+            }
+            for (int ti = 0; ti < n; ++ti) {
+                if (is_culled(ti) || triDegenerate[ti] || triangulated(Triangles[ti]) == false)
+                    continue;
+                InputTriangle.Touch t = triTouch[ti];
+                int segs = (t != null && t.Segments != null) ? t.Segments.Count : 0;
+                int pts = (t != null && t.Points != null) ? t.Points.Count : 0;
+                if (segs == 0 && pts == 0)
+                    continue;
+                int w = pts + segs;
+                if (w < HeavyThreshold)
+                    order[offsets[w]++] = ti;
             }
         }
 
@@ -971,6 +1144,21 @@ namespace g3
             long sum = 0;
             for (int ti = 0; ti < per.Length; ++ti)
                 sum += per[ti];
+            return sum;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        long predict_pieces(int[] order, int heavyCount, long untouchedActiveCount)
+        {
+            touchedPoints = new int[Triangles.Count][];
+            var per = new int[order.Length];
+            gParallel.ForRangeHeavyFirst(order.Length, heavyCount, (k) => {
+                if (Cancellation.IsCancellationRequested == false)
+                    per[k] = predicted_pieces(order[k]);
+            });
+            long sum = untouchedActiveCount;
+            for (int k = 0; k < per.Length; ++k)
+                sum += per[k];
             return sum;
         }
 
@@ -1545,7 +1733,7 @@ namespace g3
 
 
         [MethodImpl(JitHints.Optimize)]
-        void intersect(int ti, int ui)
+        void intersect(int ti, int ui, IntersectWorker worker = null)
         {
             InputTriangle T = Triangles[ti], U = Triangles[ui];
             Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
@@ -1563,9 +1751,11 @@ namespace g3
                 return;
 
             if (sT0 == 0 && sT1 == 0 && sT2 == 0) {
-                intersect_coplanar(ti, ui);
+                intersect_coplanar(ti, ui, worker);
                 return;
             }
+            bool stage = worker != null && worker.StageWrites;
+            bool direct = worker != null && worker.DirectNoLock;
             // the proper case (no vertex in the other plane): decided by the signs alone, without the points
             // (docs/internal/design/TRITRI_PREFILTER.md); other cases, and pairs that meet, take the construction below
             bool proper = sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
@@ -1575,7 +1765,10 @@ namespace g3
                 if (checkPrefilter == false)
                     return;
                 // (counted in check mode only: these pairs are most of the candidates, a shared counter would cost)
-                System.Threading.Interlocked.Increment(ref PrefilterRejected);
+                if (stage || direct)
+                    worker.PrefilterRejected++;
+                else
+                    System.Threading.Interlocked.Increment(ref PrefilterRejected);
             }
 
             if (has_covers && meet_in_covered_cells(ti, ui)) {
@@ -1602,32 +1795,56 @@ namespace g3
             // All points where T and U meet the intersection line L = Plane(T) ∩ Plane(U) are collinear on L.
             // ComparePoints is a strict linear-lexicographic order (Alpha.p, x, y, z), hence strictly monotonic
             // along every line in Q^3 — ordering the two intervals along L needs no cross-product Direction.
+            KeyCache cache = worker?.Cache;
             int loT, hiT, loU, hiU;
-            plane_points_min_max(T, sT0, sT1, sT2, 4 * ui, out loT, out hiT);
-            plane_points_min_max(U, sU0, sU1, sU2, 4 * ti, out loU, out hiU);
+            plane_points_min_max(T, sT0, sT1, sT2, 4 * ui, out loT, out hiT, cache);
+            plane_points_min_max(U, sU0, sU1, sU2, 4 * ti, out loU, out hiU, cache);
             int lo = (ComparePoints(loT, loU) >= 0) ? loT : loU;
             int hi = (ComparePoints(hiT, hiU) <= 0) ? hiT : hiU;
             int c = ComparePoints(lo, hi);
-            if (checkPrefilter && proper)
-                System.Threading.Interlocked.Increment(ref PrefilterChecked);
+            if (checkPrefilter && proper) {
+                if (stage || direct)
+                    worker.PrefilterChecked++;
+                else
+                    System.Threading.Interlocked.Increment(ref PrefilterChecked);
+            }
             if (checkPrefilter && proper && apart != (c > 0))
                 throw new InvalidOperationException(string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "ExactMeshArrangement: the prefilter says {0}, the construction {1} (triangles {2}, {3})", new object[] { apart ? "apart" : "meeting", c > 0 ? "apart" : "meeting", ti, ui }));
             if (c > 0)
                 return;
-            System.Threading.Interlocked.Increment(ref IntersectingPairs);
+            if (stage || direct)
+                worker.IntersectingPairs++;
+            else
+                System.Threading.Interlocked.Increment(ref IntersectingPairs);
             if (c == 0) {
                 if (UsedCoverFacets && covered_point(lo, ti, ui, out _))
                     return;
-                lock (T.Lock) {
+                if (stage) {
+                    worker.AddPt(ti, lo);
+                    worker.AddPt(ui, lo);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                        worker.AddCross(ti, U.Mesh);
+                        worker.AddCross(ui, T.Mesh);
+                    }
+                } else if (direct) {
                     T.AddPoint(lo);
-                    if (crossMeshMask != null && T.Mesh != U.Mesh)
-                        crossMeshMask[ti] |= 1UL << U.Mesh;
-                }
-                lock (U.Lock) {
                     U.AddPoint(lo);
-                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
                         crossMeshMask[ui] |= 1UL << T.Mesh;
+                    }
+                } else {
+                    lock (T.Lock) {
+                        T.AddPoint(lo);
+                        if (crossMeshMask != null && T.Mesh != U.Mesh)
+                            crossMeshMask[ti] |= 1UL << U.Mesh;
+                    }
+                    lock (U.Lock) {
+                        U.AddPoint(lo);
+                        if (crossMeshMask != null && T.Mesh != U.Mesh)
+                            crossMeshMask[ui] |= 1UL << T.Mesh;
+                    }
                 }
             } else if (has_covers) {
                 var parts = new List<Segment>();
@@ -1644,6 +1861,18 @@ namespace g3
                         }
                         X.AddPartner(other);
                     }
+                }
+            } else if (stage) {
+                worker.AddSeg(ti, lo, hi, 4 * ui);
+                worker.AddSeg(ui, lo, hi, 4 * ti);
+            } else if (direct) {
+                T.AddSegment(new Segment(lo, hi, 4 * ui));
+                T.AddPartner(ui);
+                U.AddSegment(new Segment(lo, hi, 4 * ti));
+                U.AddPartner(ti);
+                if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                    crossMeshMask[ti] |= 1UL << U.Mesh;
+                    crossMeshMask[ui] |= 1UL << T.Mesh;
                 }
             } else {
                 lock (T.Lock) {

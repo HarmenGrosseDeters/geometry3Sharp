@@ -154,17 +154,17 @@ namespace g3
         // extremes (by ComparePoints) of the points where the boundary of t meets the plane (key; t is not in the plane)
         // A non-coplanar triangle meeting a plane has 1 or 2 boundary intersection points (never 3).
         [MethodImpl(JitHints.Optimize)]
-        void plane_points_min_max(InputTriangle t, int s0, int s1, int s2, int plane, out int lo, out int hi)
+        void plane_points_min_max(InputTriangle t, int s0, int s1, int s2, int plane, out int lo, out int hi, KeyCache cache = null)
         {
             Index3i tc = t.Corners;
             int c0 = tc.a, c1 = tc.b, c2 = tc.c;
             int p0 = 0, p1 = 0, n = 0;
             if (s0 == 0) { p0 = c0; n = 1; }
-            if (s0 * s1 < 0) { int x = EdgePlanePointImplicit(c0, c1, plane); if (n == 0) p0 = x; else p1 = x; n++; }
+            if (s0 * s1 < 0) { int x = EdgePlanePointImplicit(c0, c1, plane, cache); if (n == 0) p0 = x; else p1 = x; n++; }
             if (s1 == 0) { if (n == 0) p0 = c1; else p1 = c1; n++; }
-            if (s1 * s2 < 0) { int x = EdgePlanePointImplicit(c1, c2, plane); if (n == 0) p0 = x; else p1 = x; n++; }
+            if (s1 * s2 < 0) { int x = EdgePlanePointImplicit(c1, c2, plane, cache); if (n == 0) p0 = x; else p1 = x; n++; }
             if (s2 == 0) { if (n == 0) p0 = c2; else p1 = c2; n++; }
-            if (s2 * s0 < 0) { int x = EdgePlanePointImplicit(c2, c0, plane); if (n == 0) p0 = x; else p1 = x; n++; }
+            if (s2 * s0 < 0) { int x = EdgePlanePointImplicit(c2, c0, plane, cache); if (n == 0) p0 = x; else p1 = x; n++; }
             if (n > 1 && ComparePoints(p0, p1) > 0) {
                 lo = p1; hi = p0;
             } else {
@@ -175,7 +175,7 @@ namespace g3
         // clip segment p-q (an edge of a triangle in the plane of t, on the line t.P ∩ line) to the closed triangle t,
         // add the result to t
         [MethodImpl(JitHints.Optimize)]
-        bool clip_into(InputTriangle t, int p, int q, int line)
+        bool clip_into(InputTriangle t, int p, int q, int line, IntersectWorker worker = null)
         {
             Index3i tc = t.Corners;
             int c0 = tc.a, c1 = tc.b, c2 = tc.c;
@@ -193,11 +193,25 @@ namespace g3
             bool qIn = oq0 >= 0 && oq1 >= 0 && oq2 >= 0;
             if (pIn && qIn) {
                 int cmp = ComparePoints(p, q);
-                lock (t.Lock) {
+                if (worker != null && worker.StageWrites) {
+                    if (cmp == 0)
+                        worker.AddPt(t.Index, p);
+                    else if (cmp < 0)
+                        worker.AddSeg(t.Index, p, q, line);
+                    else
+                        worker.AddSeg(t.Index, q, p, line);
+                } else if (worker != null && worker.DirectNoLock) {
                     if (cmp == 0)
                         t.AddPoint(p);
                     else
                         t.AddSegment(cmp < 0 ? new Segment(p, q, line) : new Segment(q, p, line));
+                } else {
+                    lock (t.Lock) {
+                        if (cmp == 0)
+                            t.AddPoint(p);
+                        else
+                            t.AddSegment(cmp < 0 ? new Segment(p, q, line) : new Segment(q, p, line));
+                    }
                 }
                 return true;
             }
@@ -208,21 +222,22 @@ namespace g3
             if ((oc0 > 0 && oc1 > 0 && oc2 > 0) || (oc0 < 0 && oc1 < 0 && oc2 < 0))
                 return false;
 
+            KeyCache cache = worker?.Cache;
             int lo = 0, hi = 0, n = 0;
             if (pIn) { lo = hi = p; n = 1; }
             if (qIn) add_clip_cand(q, ref lo, ref hi, ref n);
             if (oc0 == 0 && strictly_between_points(p, q, c0))
                 add_clip_cand(c0, ref lo, ref hi, ref n);
             if (oc0 * oc1 < 0 && op0 * oq0 < 0)
-                add_clip_cand(SegmentsPointImplicit(p, q, c0, c1, t.Axis), ref lo, ref hi, ref n);
+                add_clip_cand(SegmentsPointImplicit(p, q, c0, c1, t.Axis, cache), ref lo, ref hi, ref n);
             if (oc1 == 0 && strictly_between_points(p, q, c1))
                 add_clip_cand(c1, ref lo, ref hi, ref n);
             if (oc1 * oc2 < 0 && op1 * oq1 < 0)
-                add_clip_cand(SegmentsPointImplicit(p, q, c1, c2, t.Axis), ref lo, ref hi, ref n);
+                add_clip_cand(SegmentsPointImplicit(p, q, c1, c2, t.Axis, cache), ref lo, ref hi, ref n);
             if (oc2 == 0 && strictly_between_points(p, q, c2))
                 add_clip_cand(c2, ref lo, ref hi, ref n);
             if (oc2 * oc0 < 0 && op2 * oq2 < 0)
-                add_clip_cand(SegmentsPointImplicit(p, q, c2, c0, t.Axis), ref lo, ref hi, ref n);
+                add_clip_cand(SegmentsPointImplicit(p, q, c2, c0, t.Axis, cache), ref lo, ref hi, ref n);
 
             if (n == 0)
                 return false;
@@ -230,11 +245,23 @@ namespace g3
             // (the lines are cut in cut_coplanar_lines, once the flat edges are known)
             if (isPt && UsedCoverFacets && covered_point(lo, t.Index, line >> 2, out _))
                 return true;
-            lock (t.Lock) {
+            if (worker != null && worker.StageWrites) {
+                if (isPt)
+                    worker.AddPt(t.Index, lo);
+                else
+                    worker.AddSeg(t.Index, lo, hi, line);
+            } else if (worker != null && worker.DirectNoLock) {
                 if (isPt)
                     t.AddPoint(lo);
                 else
                     t.AddSegment(new Segment(lo, hi, line));
+            } else {
+                lock (t.Lock) {
+                    if (isPt)
+                        t.AddPoint(lo);
+                    else
+                        t.AddSegment(new Segment(lo, hi, line));
+                }
             }
             return true;
         }

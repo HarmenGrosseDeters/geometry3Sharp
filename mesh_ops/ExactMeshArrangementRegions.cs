@@ -64,7 +64,7 @@ namespace g3
         // constraint segment, whatever the number of coplanar layers). Crossings with other ghosts are not needed: neither is a constraint.
         // With covers (UsedCoverFacets) such a pair can have left the point out (covered_point); it is asked the same here
         [MethodImpl(JitHints.Optimize)]
-        void ghost_points(InputTriangle t, int ti, Segment g, BoxGrid2 grid, List<Segment> real)
+        void ghost_points(InputTriangle t, int ti, Segment g, BoxGrid2 grid, List<Segment> real, KeyCache cache = null)
         {
             // (a triangle of a region that is not embedded takes every side as a side to keep points on: its flat neighbours may be culled, and the fallback is the old rule)
             int flat = regionClipped[RegionOf[ti]] ? flatMask[ti] : 0;
@@ -76,7 +76,7 @@ namespace g3
                         break;
                     }
             }
-            grid.ForEachGhost(t, ti, g, real);
+            grid.ForEachGhost(t, ti, g, real, cache);
         }
 
         // the point p of the flat edge g on a line that the triangle x has in t
@@ -87,7 +87,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void test_ghost_against_real(InputTriangle t, int ti, Segment g, Segment a)
+        void test_ghost_against_real(InputTriangle t, int ti, Segment g, Segment a, KeyCache cache = null)
         {
             if (a.P == g.P || a.P == g.Q || a.Q == g.P || a.Q == g.Q)
                 return;
@@ -95,7 +95,7 @@ namespace g3
             if (o1 * o2 < 0) {
                 int o3 = Orient(t, g.P, g.Q, a.P), o4 = Orient(t, g.P, g.Q, a.Q);
                 if (o3 * o4 < 0)
-                    add_ghost_point(t, a.Line >> 2, g, PlanesPointImplicit(4 * ti, a.Line, g.Line));
+                    add_ghost_point(t, a.Line >> 2, g, PlanesPointImplicit(4 * ti, a.Line, g.Line, cache));
             } else {
                 if (o1 == 0 && strictly_between_points(a.P, a.Q, g.P))
                     add_ghost_point(t, a.Line >> 2, g, g.P);

@@ -206,10 +206,63 @@ namespace g3
                 build_regions();
             clock.Lap("intersections.planes");
             // (cancelled: the pairs left are skipped; Compute stops after this phase)
-            gParallel.ForRange(pairs.Count, (k) => {
-                if (Cancellation.IsCancellationRequested == false)
-                    intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF));
-            });
+            bool stageA = StageIntersectWrites && !has_covers;
+            bool singleThread = gParallel.SerialOnThisThread || Environment.ProcessorCount <= 1;
+            int cacheSize = (UseKeyIndexReadCache && pairs.Count >= 256) ? KeyCache.ClampPow2(pairs.Count, 256, 1 << 14) : 0;
+            if (!stageA && cacheSize == 0) {
+                gParallel.ForRange(pairs.Count, (k) => {
+                    if (Cancellation.IsCancellationRequested == false)
+                        intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF));
+                });
+            } else if (stageA && singleThread && !ForceStageIntersectOnSingleThread) {
+                var w = new IntersectWorker(cacheSize, directNoLock: true);
+                for (int k = 0; k < pairs.Count; ++k) {
+                    if (Cancellation.IsCancellationRequested)
+                        break;
+                    intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF), w);
+                }
+                IntersectingPairs += w.IntersectingPairs;
+                PreDecidedPairs += w.PreDecidedPairs;
+                PrefilterRejected += w.PrefilterRejected;
+                PrefilterChecked += w.PrefilterChecked;
+            } else if (stageA) {
+                int triCount = Triangles.Count;
+                int maxBuckets = (pairs.Count < 2048 || triCount < 256) ? 1 : Math.Min(32, Math.Max(4, Environment.ProcessorCount * 4));
+                int strideShift = 0;
+                if (triCount > 0) {
+                    while (((triCount - 1) >> strideShift) >= maxBuckets)
+                        strideShift++;
+                }
+                int numBuckets = (triCount > 0) ? (((triCount - 1) >> strideShift) + 1) : 1;
+                var workers = new List<IntersectWorker>();
+                gParallel.ForRange(pairs.Count, () => {
+                    var w = new IntersectWorker(cacheSize, stageWrites: true, numBuckets: numBuckets, strideShift: strideShift);
+                    lock (workers)
+                        workers.Add(w);
+                    return w;
+                }, (k, w) => {
+                    if (Cancellation.IsCancellationRequested == false)
+                        intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF), w);
+                });
+                int ip = 0, pd = 0, pr = 0, pc = 0;
+                for (int wi = 0; wi < workers.Count; ++wi) {
+                    ip += workers[wi].IntersectingPairs;
+                    pd += workers[wi].PreDecidedPairs;
+                    pr += workers[wi].PrefilterRejected;
+                    pc += workers[wi].PrefilterChecked;
+                }
+                IntersectingPairs += ip;
+                PreDecidedPairs += pd;
+                PrefilterRejected += pr;
+                PrefilterChecked += pc;
+                flush_staged_intersections(workers, numBuckets, strideShift);
+            } else {
+                // Part (b) alone: keep original per-triangle locks and Interlocked counters, only pass per-worker KeyCache.
+                gParallel.ForRange(pairs.Count, () => new IntersectWorker(cacheSize), (k, w) => {
+                    if (Cancellation.IsCancellationRequested == false)
+                        intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF), w);
+                });
+            }
             if (has_covers)
                 cut_coplanar_lines();
             if (Cancellation.IsCancellationRequested == false)

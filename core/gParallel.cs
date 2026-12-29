@@ -179,6 +179,51 @@ namespace g3
 #endif
         }
 
+        /// <summary> body(i, local) for every i in [0, count), in parallel over index ranges; local comes from localInit, once per participant </summary>
+        internal static void ForRangeHeavyFirst<TLocal>(int count, int heavyCount, Func<TLocal> localInit, Action<int, TLocal> body)
+        {
+            if (count <= 0)
+                return;
+            if (SerialOnThisThread) {
+                TLocal local = localInit();
+                int[] order = serial_order(count);
+                for (int i = 0; i < count; ++i)
+                    body((order == null) ? i : order[i], local);
+                return;
+            }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForEach_Sequential<int>(Interval1i.Range(count), (i) => body(i, localInit()));
+#else
+            try {
+                caller_first_heavy_range(count, heavyCount, localInit, body);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
+        /// <summary> body(i) for every i in [0, count), dispatching the first heavyCount indices one at a time before small tail chunks </summary>
+        internal static void ForRangeHeavyFirst(int count, int heavyCount, Action<int> body)
+        {
+            if (count <= 0)
+                return;
+            if (SerialOnThisThread) {
+                int[] order = serial_order(count);
+                for (int i = 0; i < count; ++i)
+                    body((order == null) ? i : order[i]);
+                return;
+            }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForEach_Sequential<int>(Interval1i.Range(count), body);
+#else
+            try {
+                caller_first_heavy_range(count, heavyCount, body);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
         /// <summary> body(i) for every i in [0, count), in parallel over index ranges (an exception of a single body is rethrown as it is) </summary>
         internal static void ForRange(int count, Action<int> body)
         {
@@ -837,6 +882,132 @@ namespace g3
             var loop = new CallerFirstRange<TLocal>() { From = from, LocalInit = localInit, Body = body };
             loop.HelpCallback = loop.Help;
             loop.Start(n, loop.HelpCallback);
+            loop.Run();
+            loop.Close();
+        }
+
+        // Dispatches indices [0, HeavyCount) one at a time across participants, then tail chunks in [8, 64].
+        sealed class CallerFirstHeavyFirstRange : CallerFirstLoop
+        {
+            public int HeavyCount;
+            public Action<int> Body;
+            public WaitCallback HelpCallback;
+
+            bool TakeHeavyFirst(out int i0, out int i1)
+            {
+                while (true) {
+                    i0 = Volatile.Read(ref Next);
+                    if (i0 >= Count) {
+                        i1 = i0;
+                        return false;
+                    }
+                    int take;
+                    if (FixedChunk > 0)
+                        take = FixedChunk;
+                    else if (i0 < HeavyCount)
+                        take = 1;
+                    else
+                        take = Math.Min(64, Math.Max(8, (Count - i0) / (4 * Parts)));
+                    i1 = Math.Min(Count, i0 + take);
+                    if (Interlocked.CompareExchange(ref Next, i1, i0) == i0)
+                        return true;
+                }
+            }
+
+            public void Help(object unused)
+            {
+                if (!Enter(HelpCallback))
+                    return;
+                try { Run(); } finally { Leave(); }
+            }
+
+            public void Run()
+            {
+                try {
+                    int i0, i1;
+                    while (!Stop && TakeHeavyFirst(out i0, out i1)) {
+                        for (int i = i0; i < i1 && !Stop; ++i)
+                            Body(i);
+                    }
+                } catch (Exception e) {
+                    Fail(e);
+                }
+            }
+        }
+
+        sealed class CallerFirstHeavyFirstRange<TLocal> : CallerFirstLoop
+        {
+            public int HeavyCount;
+            public Func<TLocal> LocalInit;
+            public Action<int, TLocal> Body;
+            public WaitCallback HelpCallback;
+
+            bool TakeHeavyFirst(out int i0, out int i1)
+            {
+                while (true) {
+                    i0 = Volatile.Read(ref Next);
+                    if (i0 >= Count) {
+                        i1 = i0;
+                        return false;
+                    }
+                    int take;
+                    if (FixedChunk > 0)
+                        take = FixedChunk;
+                    else if (i0 < HeavyCount)
+                        take = 1;
+                    else
+                        take = Math.Min(64, Math.Max(8, (Count - i0) / (4 * Parts)));
+                    i1 = Math.Min(Count, i0 + take);
+                    if (Interlocked.CompareExchange(ref Next, i1, i0) == i0)
+                        return true;
+                }
+            }
+
+            public void Help(object unused)
+            {
+                if (!Enter(HelpCallback))
+                    return;
+                try { Run(); } finally { Leave(); }
+            }
+
+            public void Run()
+            {
+                try {
+                    bool haveLocal = false;
+                    TLocal local = default(TLocal);
+                    int i0, i1;
+                    while (!Stop && TakeHeavyFirst(out i0, out i1)) {
+                        if (!haveLocal) {
+                            local = LocalInit();
+                            haveLocal = true;
+                        }
+                        for (int i = i0; i < i1 && !Stop; ++i)
+                            Body(i, local);
+                    }
+                } catch (Exception e) {
+                    Fail(e);
+                }
+            }
+        }
+
+        static void caller_first_heavy_range(int count, int heavyCount, Action<int> body)
+        {
+            if (count <= 0)
+                return;
+            var loop = new CallerFirstHeavyFirstRange() { HeavyCount = heavyCount, Body = body };
+            loop.HelpCallback = loop.Help;
+            loop.Start(count, loop.HelpCallback);
+            loop.Run();
+            loop.Close();
+        }
+
+        static void caller_first_heavy_range<TLocal>(int count, int heavyCount, Func<TLocal> localInit, Action<int, TLocal> body)
+        {
+            if (count <= 0)
+                return;
+            var loop = new CallerFirstHeavyFirstRange<TLocal>() { HeavyCount = heavyCount, LocalInit = localInit, Body = body };
+            loop.HelpCallback = loop.Help;
+            loop.Start(count, loop.HelpCallback);
             loop.Run();
             loop.Close();
         }

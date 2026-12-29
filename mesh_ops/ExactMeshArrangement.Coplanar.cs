@@ -20,36 +20,59 @@ namespace g3
         internal int PreDecidedPairs;
 
         [MethodImpl(JitHints.Optimize)]
-        void intersect_coplanar(int ti, int ui)
+        void intersect_coplanar(int ti, int ui, IntersectWorker worker = null)
         {
             InputTriangle T = Triangles[ti], U = Triangles[ui];
+            bool stage = worker != null && worker.StageWrites;
+            bool direct = worker != null && worker.DirectNoLock;
             if (PreDecideCoplanar && meets_only_at_shared(T, U)) {
                 // the six clips would be corners of the triangle they are added to, or its boundary edge between two corners: nothing to add
                 // (R and A of a chained boolean share their surface, so this is most of the pairs of the last step: 57 % of its pair stage)
-                System.Threading.Interlocked.Increment(ref IntersectingPairs);
-                System.Threading.Interlocked.Increment(ref PreDecidedPairs);
+                if (stage || direct) {
+                    worker.IntersectingPairs++;
+                    worker.PreDecidedPairs++;
+                } else {
+                    System.Threading.Interlocked.Increment(ref IntersectingPairs);
+                    System.Threading.Interlocked.Increment(ref PreDecidedPairs);
+                }
                 // (#1630, RegionClipping: the same triangle twice in one mesh: an overlap, the regions are not embedded)
                 if (regionClipped != null && T.Mesh == U.Mesh && same_corners(T, U)) {
                     regionClipped[RegionOf[ti]] = false;
                     regionClipped[RegionOf[ui]] = false;
                 }
-                lock (T.Lock) {
+                if (stage) {
+                    worker.AddCopl(ti, ui);
+                    worker.AddCopl(ui, ti);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                        worker.AddCross(ti, U.Mesh);
+                        worker.AddCross(ui, T.Mesh);
+                    }
+                } else if (direct) {
                     T.AddCoplanar(ui);
-                    if (crossMeshMask != null && T.Mesh != U.Mesh)
-                        crossMeshMask[ti] |= 1UL << U.Mesh;
-                }
-                lock (U.Lock) {
                     U.AddCoplanar(ti);
-                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
                         crossMeshMask[ui] |= 1UL << T.Mesh;
+                    }
+                } else {
+                    lock (T.Lock) {
+                        T.AddCoplanar(ui);
+                        if (crossMeshMask != null && T.Mesh != U.Mesh)
+                            crossMeshMask[ti] |= 1UL << U.Mesh;
+                    }
+                    lock (U.Lock) {
+                        U.AddCoplanar(ti);
+                        if (crossMeshMask != null && T.Mesh != U.Mesh)
+                            crossMeshMask[ui] |= 1UL << T.Mesh;
+                    }
                 }
                 return;
             }
             bool any = false;
             // the edges of each triangle, clipped to the other, become constraints of the other
             for (int k = 0; k < 3; ++k) {
-                any |= clip_into(T, U.Corners[k], U.Corners[(k + 1) % 3], 4 * ui + 1 + k);
-                any |= clip_into(U, T.Corners[k], T.Corners[(k + 1) % 3], 4 * ti + 1 + k);
+                any |= clip_into(T, U.Corners[k], U.Corners[(k + 1) % 3], 4 * ui + 1 + k, worker);
+                any |= clip_into(U, T.Corners[k], T.Corners[(k + 1) % 3], 4 * ti + 1 + k, worker);
             }
             // (#1630, RegionClipping: two triangles of one mesh in one plane that meet and are not neighbours: the regions are not embedded, they keep the old clips and stacks)
             if (any && regionClipped != null && T.Mesh == U.Mesh) {
@@ -57,16 +80,35 @@ namespace g3
                 regionClipped[RegionOf[ui]] = false;
             }
             if (any) {
-                System.Threading.Interlocked.Increment(ref IntersectingPairs);
-                lock (T.Lock) {
+                if (stage || direct)
+                    worker.IntersectingPairs++;
+                else
+                    System.Threading.Interlocked.Increment(ref IntersectingPairs);
+                if (stage) {
+                    worker.AddCopl(ti, ui);
+                    worker.AddCopl(ui, ti);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                        worker.AddCross(ti, U.Mesh);
+                        worker.AddCross(ui, T.Mesh);
+                    }
+                } else if (direct) {
                     T.AddCoplanar(ui);
-                    if (crossMeshMask != null && T.Mesh != U.Mesh)
-                        crossMeshMask[ti] |= 1UL << U.Mesh;
-                }
-                lock (U.Lock) {
                     U.AddCoplanar(ti);
-                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                    if (crossMeshMask != null && T.Mesh != U.Mesh) {
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
                         crossMeshMask[ui] |= 1UL << T.Mesh;
+                    }
+                } else {
+                    lock (T.Lock) {
+                        T.AddCoplanar(ui);
+                        if (crossMeshMask != null && T.Mesh != U.Mesh)
+                            crossMeshMask[ti] |= 1UL << U.Mesh;
+                    }
+                    lock (U.Lock) {
+                        U.AddCoplanar(ti);
+                        if (crossMeshMask != null && T.Mesh != U.Mesh)
+                            crossMeshMask[ui] |= 1UL << T.Mesh;
+                    }
                 }
             }
         }
