@@ -318,6 +318,7 @@ namespace g3
                     ArrangementParallelProxySelfJoin = owner.ArrangementParallelProxySelfJoin, Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
+                a.ReleaseTouchAfterTriangulation = true;
                 a.Compute();
                 if (a.Stopped == ExactMeshArrangement.StopReason.Cancelled) {
                     Stopped = true;

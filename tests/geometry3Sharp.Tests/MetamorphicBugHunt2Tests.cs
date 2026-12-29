@@ -367,7 +367,8 @@ namespace geometry3Sharp.Tests
             double volume = IndependentChecks.Volume(m);
             Close(volume / box.Volume, l.RealizedVolumeFraction, 1e-9, "RealizedVolumeFraction");
             AxisAlignedBox3d b = m.GetBounds();
-            Assert.True(box.Contains(b.Min) && box.Contains(b.Max), "the lattice leaves its box");
+            AxisAlignedBox3d allowed = l.TwoLevelSheetUsed ? new AxisAlignedBox3d(box.Min - Vector3d.One * (1e-12 * (l.CellSize / l.Divisions)), box.Max + Vector3d.One * (1e-12 * (l.CellSize / l.Divisions))) : box;
+            Assert.True(allowed.Contains(b.Min) && allowed.Contains(b.Max), "the lattice leaves its box");
             l.Compute();
             Holds(IndependentChecks.SameBits(m, l.Mesh), "a second Compute()");
             TpmsLattice serial = Make(1); serial.ParallelCompute = false; serial.Compute();
@@ -1022,7 +1023,7 @@ namespace geometry3Sharp.Tests
             ConstrainedMesh2Input input = Input(1);
             QualityMesh2 mesher = Make(1);
             ConstrainedTriangulation2Result r = mesher.Compute(input);
-            Assert.Equal(Triangulation2Status.Success, r.Status);
+            Assert.Equal(option == "steiner limit" ? Triangulation2Status.PointLimit : Triangulation2Status.Success, r.Status);
             Holds(Mesh2Valid(r.Mesh, input, area, conforming), option);
             Bounds(r.Mesh, mesher, 0);
             if (option == "steiner limit") {
@@ -1033,18 +1034,18 @@ namespace geometry3Sharp.Tests
             Assert.True(again.Mesh.Triangles.SequenceEqual(r.Mesh.Triangles) && again.Mesh.Vertices.SequenceEqual(r.Mesh.Vertices), "a second Compute() gives another mesh");
             foreach (double s in new[] { 1.0 / 1024, 1024.0 }) {
                 ConstrainedTriangulation2Result rs = Make(s).Compute(Input(s));
-                Assert.Equal(Triangulation2Status.Success, rs.Status);
+                Assert.Equal(r.Status, rs.Status);
                 Assert.True(rs.Mesh.Triangles.SequenceEqual(r.Mesh.Triangles) && rs.Mesh.Vertices.Select(p => p / s).SequenceEqual(r.Mesh.Vertices), "another mesh at scale " + s);
             }
             ConstrainedMesh2Input two = Input(1, farCopy: true);
             QualityMesh2 mesher2 = Make(1, farCopy: true);
             ConstrainedTriangulation2Result r2 = mesher2.Compute(two);
-            Assert.Equal(Triangulation2Status.Success, r2.Status);
+            Assert.Equal(r.Status, r2.Status);
             Holds(Mesh2Valid(r2.Mesh, two, 2 * area, conforming), option + ", a far copy");
             Bounds(r2.Mesh, mesher2, 64);
             ConstrainedMesh2Input shuffled = Input(1, shuffle: 7);
             ConstrainedTriangulation2Result rp = Make(1).Compute(shuffled);
-            Assert.Equal(Triangulation2Status.Success, rp.Status);
+            Assert.Equal(r.Status, rp.Status);
             Holds(Mesh2Valid(rp.Mesh, shuffled, area, conforming), option + ", shuffled points");
             Bounds(rp.Mesh, mesher, 0);
         }

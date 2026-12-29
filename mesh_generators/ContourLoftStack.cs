@@ -73,6 +73,12 @@ namespace g3
         /// vertices of intermediate contours, then cap Steiner points.
         /// </summary>
         public DMesh3 Mesh { get; internal set; }
+        /// <summary>
+        /// On Success: <see cref="ContourLoftStack.SaddleMesher"/> (or its default) or <see cref="ContourLoftStack.CapMesher"/> returned
+        /// <see cref="Triangulation2Status.PointLimit"/> for a part of the mesh. The mesh is complete, but triangles there can miss that
+        /// mesher's bounds.
+        /// </summary>
+        public bool PointLimitReached { get; internal set; }
         /// <summary> The groups of every slab, in the order they were built (empty before the failing slab). </summary>
         public IReadOnlyList<ContourLoftGroupInfo> Groups { get; internal set; } = new ContourLoftGroupInfo[0];
     }

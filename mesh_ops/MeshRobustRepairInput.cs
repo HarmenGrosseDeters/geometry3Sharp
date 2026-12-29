@@ -83,45 +83,19 @@ namespace gs
             double tol = finite.Count > 0 ? 0.01 * finite[finite.Count / 2] : 0;
             if (!(tol > 0 && tol < double.PositiveInfinity))
                 return null;
-            // the vertices on boundary edges, welded by the cells of the tolerance (the first one of a cell is the representative)
+            // the vertices on boundary edges. First those that lie on each other (as MeshAutoRepair welds them); then only what is still open there, farther and farther up to the hundredth. At once, the two walls
+            // of a hollow space or of a thin solid that are nearer than that became one wall in a file of loose triangles, and what the repair filled between them was not seen (#4680)
             var rep = new int[maxV];
-            var cells = new Dictionary<Tuple<long, long, long>, List<int>>();
-            bool welded = false;
-            foreach (int vid in input.VertexIndices()) {
+            foreach (int vid in input.VertexIndices())
                 rep[vid] = vid;
-                if (onBoundary[vid] == false)
-                    continue;
-                Vector3d p = input.GetVertex(vid);
-                if (!(Math.Abs(p.x) < double.PositiveInfinity && Math.Abs(p.y) < double.PositiveInfinity && Math.Abs(p.z) < double.PositiveInfinity))
+            bool welded = false;
+            double limit = SamePlace * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
+            do {
+                limit = limit > 0 && limit < tol ? limit : tol;
+                if (weld_vertices(input, onBoundary, shortest, limit, rep, ref welded) == false)
                     return null;
-                if (Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))) / tol > 1e18)
-                    return null;      // (cells that a long cannot index: no weld)
-                long cx = (long)Math.Floor(p.x / tol), cy = (long)Math.Floor(p.y / tol), cz = (long)Math.Floor(p.z / tol);
-                int found = -1;
-                for (long dx = -1; dx <= 1 && found < 0; ++dx)
-                    for (long dy = -1; dy <= 1 && found < 0; ++dy)
-                        for (long dz = -1; dz <= 1 && found < 0; ++dz) {
-                            List<int> list;
-                            if (cells.TryGetValue(Tuple.Create(cx + dx, cy + dy, cz + dz), out list))
-                                foreach (int r in list) {
-                                    double d = input.GetVertex(r).Distance(p);
-                                    if (d <= tol && d <= 0.01 * Math.Min(shortest[r], shortest[vid])) {
-                                        found = r;
-                                        break;
-                                    }
-                                }
-                        }
-                if (found >= 0) {
-                    rep[vid] = found;
-                    welded = true;
-                } else {
-                    List<int> list;
-                    var key = Tuple.Create(cx, cy, cz);
-                    if (cells.TryGetValue(key, out list) == false)
-                        cells[key] = list = new List<int>();
-                    list.Add(vid);
-                }
-            }
+                limit *= WeldSteps;
+            } while (limit < WeldSteps * tol && still_open(input, rep, onBoundary));
             if (welded == false && conflict == false)
                 return null;
             var tris = new List<Index3i>(input.TriangleCount);
@@ -158,6 +132,77 @@ namespace gs
             if (repeats)
                 MeshRobustRepairPatches.TurnOpenInsideOut(m, cancelF);
             return m;
+        }
+
+        // for WeldedOriented: corners this near, as a share of the diagonal, are the same corner (MeshAutoRepair.RelativeRepairTolerance)
+        const double SamePlace = 1e-8;
+        const double WeldSteps = 100;
+
+        // each vertex of among that represents itself gets the first one within limit and a hundredth of the shortest edges at both, by the cells of limit. false: cells that a long cannot index, or a vertex that is not finite
+        static bool weld_vertices(DMesh3 input, bool[] among, double[] shortest, double limit, int[] rep, ref bool welded)
+        {
+            var cells = new Dictionary<Tuple<long, long, long>, List<int>>();
+            foreach (int vid in input.VertexIndices()) {
+                if (among[vid] == false || rep[vid] != vid)
+                    continue;
+                Vector3d p = input.GetVertex(vid);
+                if (!(Math.Abs(p.x) < double.PositiveInfinity && Math.Abs(p.y) < double.PositiveInfinity && Math.Abs(p.z) < double.PositiveInfinity))
+                    return false;
+                if (Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))) / limit > 1e18)
+                    return false;
+                long cx = (long)Math.Floor(p.x / limit), cy = (long)Math.Floor(p.y / limit), cz = (long)Math.Floor(p.z / limit);
+                int found = -1;
+                for (long dx = -1; dx <= 1 && found < 0; ++dx)
+                    for (long dy = -1; dy <= 1 && found < 0; ++dy)
+                        for (long dz = -1; dz <= 1 && found < 0; ++dz) {
+                            List<int> list;
+                            if (cells.TryGetValue(Tuple.Create(cx + dx, cy + dy, cz + dz), out list))
+                                foreach (int r in list) {
+                                    double d = input.GetVertex(r).Distance(p);
+                                    if (d <= limit && d <= 0.01 * Math.Min(shortest[r], shortest[vid])) {
+                                        found = r;
+                                        break;
+                                    }
+                                }
+                        }
+                if (found >= 0) {
+                    rep[vid] = found;
+                    welded = true;
+                } else {
+                    List<int> list;
+                    var key = Tuple.Create(cx, cy, cz);
+                    if (cells.TryGetValue(key, out list) == false)
+                        cells[key] = list = new List<int>();
+                    list.Add(vid);
+                }
+            }
+            foreach (int vid in input.VertexIndices())
+                rep[vid] = rep[rep[vid]];
+            return true;
+        }
+
+        // open: the vertices at edges with one triangle once those of one representative are one; false if there are none
+        static bool still_open(DMesh3 input, int[] rep, bool[] open)
+        {
+            var once = new HashSet<Index2i>();
+            var more = new HashSet<Index2i>();
+            foreach (int tid in input.TriangleIndices()) {
+                Index3i t = input.GetTriangle(tid);
+                t = new Index3i(rep[t.a], rep[t.b], rep[t.c]);
+                if (t.a == t.b || t.b == t.c || t.a == t.c)
+                    continue;
+                for (int j = 0; j < 3; ++j) {
+                    Index2i e = MeshRobustRepairPatches.Edge(t, j);
+                    if (more.Contains(e) == false && once.Add(e) == false) {
+                        once.Remove(e);
+                        more.Add(e);
+                    }
+                }
+            }
+            Array.Clear(open, 0, open.Length);
+            foreach (Index2i e in once)
+                open[e.a] = open[e.b] = true;
+            return once.Count > 0;
         }
 
         // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
