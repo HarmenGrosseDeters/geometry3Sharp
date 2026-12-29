@@ -119,6 +119,28 @@ namespace geometry3Sharp.Tests
             Assert.True(metrics.VolumeIoU > 0.99, "VolumeIoU " + metrics.VolumeIoU);
         }
 
+        // the closed group is judged by its volume as a whole: the hollow space alone runs inward
+        [Fact]
+        public void Fidelity_KeepsACorrectSolidWithItsHollowSpace()
+        {
+            DMesh3 reference = Scene(3, true);
+            DMesh3 filled = Box(Vector3d.Zero, 0.5);
+            MeshEditor.Append(filled, Box(new Vector3d(5, 0, 0), 1.5));
+            DMesh3 right = Box(Vector3d.Zero, 0.5);
+            DMesh3 space = Box(Vector3d.Zero, 0.2);
+            space.ReverseOrientation();
+            MeshEditor.Append(right, space);
+            MeshEditor.Append(right, Box(new Vector3d(5, 0, 0), 1.5));
+
+            var metrics = new MeshFidelityMetrics(reference, right);
+            Assert.True(metrics.Compute());
+            var other = new MeshFidelityMetrics(reference, filled);
+            Assert.True(other.Compute());
+
+            Assert.True(metrics.VolumeIoU > 0.999, "VolumeIoU " + metrics.VolumeIoU);
+            Assert.True(other.VolumeIoU < metrics.VolumeIoU, "filled " + other.VolumeIoU);
+        }
+
         [Fact]
         public void Solidify_KeepsTheClosedPart()
         {
