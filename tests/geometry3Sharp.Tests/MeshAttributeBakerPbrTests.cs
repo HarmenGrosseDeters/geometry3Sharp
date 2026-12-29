@@ -596,8 +596,23 @@ namespace geometry3Sharp.Tests
                 SourceMaterials = mats
             };
             Assert.True(bakerDec.Compute(), bakerDec.Error);
+            Assert.True(bakerDec.EffectiveCertainMatchDistance < 0.01 * diag, $"Expected count-only certain limit < 0.01*diag, got {bakerDec.EffectiveCertainMatchDistance / diag:G4}*diag");
             Assert.True(bakerDec.EffectiveMaxMatchDistance > 0.01 * diag, $"Expected area-weighted autoDist > 0.01*diag, got {bakerDec.EffectiveMaxMatchDistance / diag:G4}*diag");
             Assert.Equal(0, bakerDec.UnmatchedTexelCount);
+            Assert.True(bakerDec.UncertainTexelCount > 2000, $"Expected large shifted quad texels flagged uncertain, got {bakerDec.UncertainTexelCount}");
+            int uncIdx = 32 * 64 + 40;
+            Assert.True(bakerDec.UncertainMask[uncIdx]);
+            Assert.False(bakerDec.CoverageMask[uncIdx]);
+            Assert.False(bakerDec.UnmatchedMask[uncIdx]);
+            // Uncertain texels keep their baked colour (red, opaque) instead of being blanked out.
+            Assert.Equal(1.0f, bakerDec.BaseColor[4 * uncIdx], 3);
+            Assert.Equal(0.0f, bakerDec.BaseColor[4 * uncIdx + 1], 3);
+            Assert.Equal(0.0f, bakerDec.BaseColor[4 * uncIdx + 2], 3);
+            Assert.Equal(1.0f, bakerDec.BaseColor[4 * uncIdx + 3], 3);
+            int rasterCount = 0;
+            for (int i = 0; i < bakerDec.RasterizedMask.Length; ++i)
+                if (bakerDec.RasterizedMask[i]) rasterCount++;
+            Assert.Equal(rasterCount, bakerDec.CoveredTexelCount + bakerDec.UncertainTexelCount + bakerDec.UnmatchedTexelCount);
 
             // Target 2 (mimics AlphaWrap/Solidify like 0100/0160/0171): 96 tiny triangles exact at z = 0,
             // plus 1 large capping quad covering >90% of area at z = 0.04*diag. Count q75 gate (< 1e-4*diag)
@@ -621,10 +636,61 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(bakerCap.Compute(), bakerCap.Error);
             Assert.True(bakerCap.EffectiveMaxMatchDistance < 0.002 * diag, $"Expected Regime 1 repair limit < 0.002*diag, got {bakerCap.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.Equal(bakerCap.EffectiveMaxMatchDistance, bakerCap.EffectiveCertainMatchDistance);
+            Assert.Equal(0, bakerCap.UncertainTexelCount);
             Assert.True(bakerCap.UnmatchedTexelCount > 2000, $"Expected large cap unmatched texels, got {bakerCap.UnmatchedTexelCount}");
             int capIdx = 32 * 64 + 40;
             Assert.True(bakerCap.UnmatchedMask[capIdx]);
             Assert.Equal(0.0f, bakerCap.BaseColor[4 * capIdx + 3]);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_ConflictingMaterialTriangles_Reported()
+        {
+            DMesh3 src = new DMesh3();
+            src.EnableVertexNormals(Vector3f.AxisZ);
+            src.EnableVertexUVs(Vector2f.Zero);
+            int AddTri(Vector3d p0, Vector3d p1, Vector3d p2)
+            {
+                int a = src.AppendVertex(new NewVertexInfo(p0, Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+                int b = src.AppendVertex(new NewVertexInfo(p1, Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+                int c = src.AppendVertex(new NewVertexInfo(p2, Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 1)));
+                return src.AppendTriangle(a, b, c);
+            }
+
+            // Triangle pair 1: exact same vertices (reversed winding + negative zero) with conflicting materials 0 and 1.
+            int t0 = AddTri(new Vector3d(0.0, 0.0, 0.0), new Vector3d(1.0, 0.0, 0.0), new Vector3d(0.0, 1.0, 0.0));
+            int t1 = AddTri(new Vector3d(-0.0, 1.0, 0.0), new Vector3d(1.0, 0.0, -0.0), new Vector3d(0.0, -0.0, 0.0));
+            // Triangle pair 2: exact duplicate with same material 0 (not a conflict).
+            int t2 = AddTri(new Vector3d(2.0, 0.0, 0.0), new Vector3d(3.0, 0.0, 0.0), new Vector3d(2.0, 1.0, 0.0));
+            int t3 = AddTri(new Vector3d(2.0, 0.0, 0.0), new Vector3d(3.0, 0.0, 0.0), new Vector3d(2.0, 1.0, 0.0));
+
+            DMesh3 low = new DMesh3(src);
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var triMats = new int[src.MaxTriangleID];
+            triMats[t0] = 0;
+            triMats[t1] = 1;
+            triMats[t2] = 0;
+            triMats[t3] = 0;
+
+            var baker = new MeshAttributeBaker(src, low)
+            {
+                Width = 32, Height = 32, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = triMats
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(2, baker.ConflictingMaterialTriangleCount);
+
+            // Setting all triangles to the same material clears the conflict count on reuse.
+            triMats[t1] = 0;
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(0, baker.ConflictingMaterialTriangleCount);
         }
     }
 }

@@ -272,8 +272,22 @@ namespace g3
         /// <summary>Actual match / ray distance limit used by the last <see cref="Compute"/> in input world units.</summary>
         public double EffectiveMaxMatchDistance { get; private set; }
 
+        /// <summary>
+        /// Count-only match distance threshold used by the last <see cref="Compute"/> in input world units.
+        /// Equals <see cref="EffectiveMaxMatchDistance"/> unless area-weighted expansion widened the match limit on a moved mesh;
+        /// matched texels with hits beyond this distance keep their baked colour but are flagged in <see cref="UncertainMask"/>.
+        /// </summary>
+        public double EffectiveCertainMatchDistance { get; private set; }
+
         /// <summary>Rasterization mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for texels inside a low-poly UV triangle.</summary>
         public bool[] RasterizedMask { get; private set; } = Array.Empty<bool>();
+
+        /// <summary>
+        /// Uncertain match mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for matched rasterized texels whose closest-point hit
+        /// fell beyond <see cref="EffectiveCertainMatchDistance"/> (within <see cref="EffectiveMaxMatchDistance"/>).
+        /// Output colour is preserved, and these texels are excluded from <see cref="CoverageMask"/> and <see cref="CoveredTexelCount"/>.
+        /// </summary>
+        public bool[] UncertainMask { get; private set; } = Array.Empty<bool>();
 
         /// <summary>
         /// Unmatched mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for texels inside a low-poly UV triangle
@@ -281,11 +295,20 @@ namespace g3
         /// </summary>
         public bool[] UnmatchedMask { get; private set; } = Array.Empty<bool>();
 
+        /// <summary>Count of matched rasterized texels flagged in <see cref="UncertainMask"/> (excluded from <see cref="CoveredTexelCount"/>).</summary>
+        public int UncertainTexelCount { get; private set; }
+
         /// <summary>Count of rasterized low-poly texels with no source match within <see cref="EffectiveMaxMatchDistance"/>.</summary>
         public int UnmatchedTexelCount { get; private set; }
 
         /// <summary>Count of high-poly triangles that were never sampled by any low-poly texel.</summary>
         public int UnhitSourceTriangleCount { get; private set; }
+
+        /// <summary>
+        /// Count of high-poly triangles that share exact 3D vertex positions (ignoring winding order) with at least one other
+        /// high-poly triangle assigned a different material ID. Non-zero values mean those faces have no unambiguous baked answer.
+        /// </summary>
+        public int ConflictingMaterialTriangleCount { get; private set; }
 
         /// <summary>Encodes <see cref="BaseColor"/> (linear RGBA) into sRGB RGB + linear alpha RGBA8 bytes.</summary>
         public byte[] EncodeBaseColorRgba8()
@@ -352,10 +375,14 @@ namespace g3
             EffectiveHeight = 0;
             EffectiveDilationPixels = 0;
             EffectiveMaxMatchDistance = 0.0;
+            EffectiveCertainMatchDistance = 0.0;
             RasterizedMask = Array.Empty<bool>();
+            UncertainMask = Array.Empty<bool>();
             UnmatchedMask = Array.Empty<bool>();
+            UncertainTexelCount = 0;
             UnmatchedTexelCount = 0;
             UnhitSourceTriangleCount = 0;
+            ConflictingMaterialTriangleCount = 0;
         }
 
 #pragma warning disable G3EXP006
@@ -586,7 +613,8 @@ namespace g3
             DMesh3 lowWork,
             int numLowTris,
             DMeshAABBTree3 highTree,
-            double workDiag)
+            double workDiag,
+            out double certainMatchDistLocal)
         {
             int count = Math.Min(numLowTris, MaxAutoDistSamples);
             var samples = new DistSample[count];
@@ -611,17 +639,22 @@ namespace g3
                 return cmp != 0 ? cmp : x.Tid.CompareTo(y.Tid);
             });
             double cntQ75 = samples[(count * 3) / 4].Dist;
-            if (cntQ75 < 1e-4 * workDiag)
-                return Math.Max(5.0 * cntQ75, 1e-3 * workDiag);
+            if (cntQ75 < 1e-4 * workDiag) {
+                double repairLimit = Math.Max(5.0 * cntQ75, 1e-3 * workDiag);
+                certainMatchDistLocal = repairLimit;
+                return repairLimit;
+            }
 
             // Gate on count q75 so exact-overlay repairs (AlphaWrap, Solidify, ExactResolve) with large
             // capping triangles stay in the tight repair regime above. Once the bulk of triangles moved
             // (decimation/remeshing), take the max of count-weighted and area-weighted fenced upper tails:
             // count-weighting ignores unchanged flat ground planes, while area-weighting ignores thousands
-            // of tiny untouched decorative components.
+            // of tiny untouched decorative components. Hits beyond the count-only limit stay coloured but
+            // are flagged in UncertainMask so larger decimation errors are never counted silently as matched.
             double cntQ95 = samples[(count * 19) / 20].Dist;
             double cntQ98 = samples[(count * 49) / 50].Dist;
-            double candidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, workDiag);
+            double cntCandidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, workDiag);
+            double candidate = cntCandidate;
 
             if (totalArea > 0.0 && MathUtil.IsFinite(totalArea)) {
                 double areaQ75 = AreaQuantile(samples, totalArea, 0.75);
@@ -631,7 +664,65 @@ namespace g3
                     candidate = Math.Max(candidate, FencedTailLimit(areaQ75, areaQ95, areaQ98, workDiag));
                 }
             }
+            certainMatchDistLocal = MathUtil.Clamp(cntCandidate, 1e-4 * workDiag, 0.05 * workDiag);
             return MathUtil.Clamp(candidate, 1e-4 * workDiag, 0.05 * workDiag);
+        }
+
+        static double NormZero(double v) => v == 0.0 ? 0.0 : v;
+
+        static int CompareLex(Vector3d a, Vector3d b)
+        {
+            int c = a.x.CompareTo(b.x);
+            if (c != 0) return c;
+            c = a.y.CompareTo(b.y);
+            if (c != 0) return c;
+            return a.z.CompareTo(b.z);
+        }
+
+        static (Vector3d, Vector3d, Vector3d) MakeSortedTriKey(DMesh3 mesh, int tid)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = mesh.GetVertex(t.a);
+            Vector3d b = mesh.GetVertex(t.b);
+            Vector3d c = mesh.GetVertex(t.c);
+            a = new Vector3d(NormZero(a.x), NormZero(a.y), NormZero(a.z));
+            b = new Vector3d(NormZero(b.x), NormZero(b.y), NormZero(b.z));
+            c = new Vector3d(NormZero(c.x), NormZero(c.y), NormZero(c.z));
+            if (CompareLex(a, b) > 0) (a, b) = (b, a);
+            if (CompareLex(b, c) > 0) (b, c) = (c, b);
+            if (CompareLex(a, b) > 0) (a, b) = (b, a);
+            return (a, b, c);
+        }
+
+        static int CountConflictingMaterialTriangles(DMesh3 highWork, int[] compactHighTriMats)
+        {
+            int n = highWork.MaxTriangleID;
+            var firstMat = new Dictionary<(Vector3d, Vector3d, Vector3d), int>(highWork.TriangleCount);
+            HashSet<(Vector3d, Vector3d, Vector3d)>? conflicts = null;
+            for (int tid = 0; tid < n; ++tid) {
+                if (!highWork.IsTriangle(tid))
+                    continue;
+                var key = MakeSortedTriKey(highWork, tid);
+                int mat = compactHighTriMats[tid];
+                if (firstMat.TryGetValue(key, out int prev)) {
+                    if (prev != mat) {
+                        conflicts ??= new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                        conflicts.Add(key);
+                    }
+                } else {
+                    firstMat.Add(key, mat);
+                }
+            }
+            if (conflicts == null)
+                return 0;
+            int count = 0;
+            for (int tid = 0; tid < n; ++tid) {
+                if (!highWork.IsTriangle(tid))
+                    continue;
+                if (conflicts.Contains(MakeSortedTriKey(highWork, tid)))
+                    count++;
+            }
+            return count;
         }
 
         struct ClosestOrientationVisitor : DMeshAABBTree3.ITreeVisitor

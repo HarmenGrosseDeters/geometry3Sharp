@@ -480,17 +480,26 @@ namespace g3
             if (!MathUtil.IsFinite(cageOffsetLocal))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled CageOffset overflowed finite double precision.");
             double maxRayDistLocal;
-            if (MaxRayDistance > 0.0)
+            double certainMatchDistLocal;
+            if (MaxRayDistance > 0.0) {
                 maxRayDistLocal = MeshTangents.ScalePow2(MaxRayDistance, scaleExp);
-            else if (useClosestPoint)
-                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, workDiag);
-            else if (useCage)
+                certainMatchDistLocal = maxRayDistLocal;
+            } else if (useClosestPoint) {
+                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, workDiag, out certainMatchDistLocal);
+            } else if (useCage) {
                 maxRayDistLocal = 2.0 * cageOffsetLocal;
-            else
+                certainMatchDistLocal = maxRayDistLocal;
+            } else {
                 maxRayDistLocal = 0.25 * workDiag;
-            if (!MathUtil.IsFinite(maxRayDistLocal))
+                certainMatchDistLocal = maxRayDistLocal;
+            }
+            if (!MathUtil.IsFinite(maxRayDistLocal) || !MathUtil.IsFinite(certainMatchDistLocal))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled MaxRayDistance overflowed finite double precision.");
             double effectiveMaxMatchDistWorld = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp);
+            double effectiveCertainMatchDistWorld = MeshTangents.ScalePow2(certainMatchDistLocal, -scaleExp);
+            int conflictingMatTris = (wantPbr && compactHighTriMats != null && sourceMats!.Count > 1)
+                ? CountConflictingMaterialTriangles(highWork, compactHighTriMats)
+                : 0;
             double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + maxRayDistLocal : 2.0 * cageOffsetLocal;
             if (!MathUtil.IsFinite(cageRayLimit))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled cage ray limit overflowed finite double precision.");
@@ -651,6 +660,7 @@ namespace g3
 
             // Allocate output buffers with deterministic neutral defaults.
             var coverage = new bool[pixelCount];
+            var uncertain = wantPbr ? new bool[pixelCount] : Array.Empty<bool>();
             var rasterized = new bool[pixelCount];
             var tsNormals = wantTsNorm ? new float[pixelCount * 3] : Array.Empty<float>();
             var osNormals = wantOsNorm ? new float[pixelCount * 3] : Array.Empty<float>();
@@ -680,6 +690,7 @@ namespace g3
             }
 
             var tileCovered = new int[tileCount];
+            var tileUncertain = new int[tileCount];
             var tileHits = new int[tileCount];
             var tileMisses = new int[tileCount];
             var tileOverlapTexels = new int[tileCount];
@@ -792,6 +803,7 @@ namespace g3
                 }
 
                 int covered = 0;
+                int uncertainCount = 0;
                 int hits = 0;
                 int misses = 0;
 
@@ -805,6 +817,7 @@ namespace g3
                         int gPix = globalRow + x;
 
                         int texelHits = 0;
+                        bool texelUncertain = false;
                         bool anyRaster = false;
                         Vector3d sumTs = Vector3d.Zero;
                         Vector3d sumOs = Vector3d.Zero;
@@ -849,6 +862,8 @@ namespace g3
                                 hitTid = FindClosestSourceTriangle(
                                     highWork, highTree, highFaceNormals, pLow, nLow, maxRayDistLocal, workDiag, out double hitDistLocal);
                                 if (hitTid != DMesh3.InvalidID) {
+                                    if (hitDistLocal > certainMatchDistLocal)
+                                        texelUncertain = true;
                                     DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, hitTid, pLow);
                                     pHit = q.TriangleClosest;
                                     hw = q.TriangleBaryCoords;
@@ -1021,8 +1036,13 @@ namespace g3
                             rasterized[gPix] = true;
 
                         if (texelHits > 0) {
-                            coverage[gPix] = true;
-                            covered++;
+                            if (texelUncertain) {
+                                uncertain[gPix] = true;
+                                uncertainCount++;
+                            } else {
+                                coverage[gPix] = true;
+                                covered++;
+                            }
                             double inv = 1.0 / texelHits;
                             if (wantTsNorm) {
                                 Vector3d n = MeshTangents.NormalizeSafe(sumTs);
@@ -1070,6 +1090,7 @@ namespace g3
                 }
 
                 tileCovered[tileIdx] = covered;
+                tileUncertain[tileIdx] = uncertainCount;
                 tileHits[tileIdx] = hits;
                 tileMisses[tileIdx] = misses;
                 tileOverlapTexels[tileIdx] = overlapTexels;
@@ -1087,12 +1108,14 @@ namespace g3
                 return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
 
             int totalCovered = 0;
+            int totalUncertain = 0;
             int totalHits = 0;
             int totalMisses = 0;
             int totalOverlapTexels = 0;
             int totalOverlapSamples = 0;
             for (int ti = 0; ti < tileCount; ++ti) {
                 totalCovered += tileCovered[ti];
+                totalUncertain += tileUncertain[ti];
                 totalHits += tileHits[ti];
                 totalMisses += tileMisses[ti];
                 totalOverlapTexels += tileOverlapTexels[ti];
@@ -1102,7 +1125,7 @@ namespace g3
             var unmatched = new bool[pixelCount];
             int unmatchedCount = 0;
             for (int i = 0; i < pixelCount; ++i) {
-                if (rasterized[i] && !coverage[i]) {
+                if (rasterized[i] && !coverage[i] && !(wantPbr && uncertain[i])) {
                     unmatched[i] = true;
                     unmatchedCount++;
                 }
@@ -1117,9 +1140,16 @@ namespace g3
             }
 
             int dilatedCount = 0;
-            if (effectiveDilation > 0 && totalCovered > 0 && totalCovered < pixelCount) {
+            int totalMatched = totalCovered + totalUncertain;
+            if (effectiveDilation > 0 && totalMatched > 0 && totalMatched < pixelCount) {
+                bool[] dilateSeed = coverage;
+                if (wantPbr && totalUncertain > 0) {
+                    dilateSeed = new bool[pixelCount];
+                    for (int i = 0; i < pixelCount; ++i)
+                        dilateSeed[i] = coverage[i] || uncertain[i];
+                }
                 dilatedCount = ApplyGutterDilation(
-                    coverage, wantPbr ? unmatched : null, w, h, effectiveDilation,
+                    dilateSeed, wantPbr ? unmatched : null, w, h, effectiveDilation,
                     wantTsNorm ? tsNormals : null,
                     wantOsNorm ? osNormals : null,
                     wantAo ? aoBuf : null,
@@ -1135,6 +1165,7 @@ namespace g3
 
             CoverageMask = coverage;
             RasterizedMask = rasterized;
+            UncertainMask = uncertain;
             UnmatchedMask = unmatched;
             TangentSpaceNormals = tsNormals;
             ObjectSpaceNormals = osNormals;
@@ -1148,9 +1179,12 @@ namespace g3
             EffectiveHeight = h;
             EffectiveDilationPixels = effectiveDilation;
             EffectiveMaxMatchDistance = effectiveMaxMatchDistWorld;
+            EffectiveCertainMatchDistance = effectiveCertainMatchDistWorld;
             CoveredTexelCount = totalCovered;
+            UncertainTexelCount = totalUncertain;
             UnmatchedTexelCount = unmatchedCount;
             UnhitSourceTriangleCount = unhitSrcCount;
+            ConflictingMaterialTriangleCount = conflictingMatTris;
             HitCount = totalHits;
             MissCount = totalMisses;
             DilatedTexelCount = dilatedCount;
