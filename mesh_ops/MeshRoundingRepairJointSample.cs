@@ -214,7 +214,7 @@ namespace g3
                 if (seen.Add(v) == false || sampleCopies.TrueForAll(sample_movable) == false)
                     return;
                 // (only the cure for open surfaces moves a point at an open edge)
-                if (samplePoints && MovePointsAtOpenEdges == false && sampleCopies.Exists(Mesh.IsBoundaryVertex))
+                if (samplePoints && moves_open_edges() == false && sampleCopies.Exists(Mesh.IsBoundaryVertex))
                     return;
                 double r;
                 if (samplePoints) {
@@ -344,7 +344,7 @@ namespace g3
         void joint_sample_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
-            samplePairTestsEnd = pairTests + (samplePoints ? (MovePointsAtOpenEdges ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
+            samplePairTestsEnd = pairTests + (samplePoints ? (moves_open_edges() ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
             int[] rounds = sample_small_first() ? CrossedContactRounds : samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
             bool any = true;

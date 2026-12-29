@@ -1748,9 +1748,10 @@ stays, and so does a hard-fixed one. Two sheets that lie at one position by roun
   gets one copy per fan with the same point id, as the assembly stores it. All of them go at once; if two neighbours can't be joined (their ends share a third neighbour), the mesh
   is restored and each group that shares vertices is tried alone. So no edge gets open that was not.
 
-**When it runs in a Boolean (#4491).** Last. Where `RoundingRetryOrders`, `RoundingLastOrders` or the cure of crossed contacts (9.3) can answer the result, those run first, as without
-the option, and only what they leave is repaired once more from the exact result with the points at open edges free. That second result is taken if it is clean, or if it has fewer defects and
-no kind of them more. Elsewhere the stage is the last one of the only repair.
+**When it runs in a Boolean (#4491).** Last, in the same repair, on what every other stage left; a crossing or a contact first gets the searches of 9.2 and 9.5, where they were off. Only what
+`RoundingRetryOrders`, `RoundingLastOrders` or the cure of crossed contacts (9.3) can answer (few degenerate triangles and nothing else, or sheets crossed in an edge and no crossing or contact;
+`left_to_others`) stays as it is for them. What they leave is repaired once more from the exact result with the points at open edges free, and that result is taken if it is clean, or if it has
+fewer defects and no kind of them more. (Before, every result that touches itself was repaired again from the start: on slow web models that alone added 5 to 15 s.)
 
 **What is accepted.** The walk happens beside the mesh. Its last state, or the best one with fewer defects and no kind of defect more, goes into the mesh only through the checks of
 the joint sample: no moved point on another one, every triangle and ghost within the drift bound, no part jumped over or taken to the wrong side (9.4).
@@ -1760,10 +1761,10 @@ every edit. The defects fall with every change. A result that is clean without t
 retries too. The numbers come from a fixed sequence, so runs repeat, and a 2^k
 scale gives the same bits. The depth orders the steps only; exact tests decide what counts as a defect.
 
-**The work limit** is `OpenEdgeMaxPairTests` (12.5 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
+**The work limit** is `OpenEdgeMaxPairTests` (1 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
 sample costs one test, and it and a step of the walk half a test per triangle they move: most are refused before any pair test, and in dense tangles (12 to 16 near copies of an open sheet)
-such free proposals took over 20 s. Counted, the longest cure of ten such sheets adds 7 s; on the real leftovers below a cure that worked added about 2 s at most and one that failed about 2 s in the
-median and up to 9 s.
+such free proposals took over 20 s. Counted, the longest cure of ten such sheets added 7 s with 12.5 million. On fresh web models that limit cured little more than 1 million (82 against 75 of 100 leftovers) for
+about 12 times the work of every try that fails, so 1 million is the default (#4491).
 
 **Result.** Two draws of 2,000 random Thingi10K models each that were not used while it was built (about 14,000 Booleans each, 1.7 and 2.0 % left unclean at the default bound), one leftover per
 model, both registered before the run (#3913):

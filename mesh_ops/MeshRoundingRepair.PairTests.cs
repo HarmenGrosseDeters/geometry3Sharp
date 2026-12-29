@@ -23,14 +23,17 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs()
         {
-            if (tree == null || dirty.Count > 0)
+            // (the open edge stage asks after every single repair, up to hundreds of them on a large mesh: a new tree each time was most of its time. near knows the triangles
+            // that changed since the tree was built)
+            bool keepTree = samplePoints && moves_open_edges() && tree != null && lastPairs != null && dirty.Count > 0 && dirty.Count <= OpenEdgeKeepTree && pairsStale.Count <= treeTids.Count / 4;
+            if (tree == null || (dirty.Count > 0 && keepTree == false))
                 rebuild_tree();
             List<Index2i> pairs;
             if (lastPairs != null && pairsStale.Count == 0) {
                 pairs = new List<Index2i>(lastPairs);
                 UnchangedPairSearches++;
             } else if (lastPairs != null && pairsStale.Count <= treeTids.Count / 4) {
-                pairs = intersecting_pairs_of_changed();
+                pairs = keepTree ? intersecting_pairs_near_changed() : intersecting_pairs_of_changed();
                 IncrementalPairSearches++;
             } else {
                 pairs = intersecting_pairs_all();
@@ -38,7 +41,7 @@ namespace g3
             }
             if (check) {
                 // (also the full search with the exact pairs skipped, against one that tests every pair)
-                List<Index2i> full = intersecting_pairs_all(skipExact: false);
+                List<Index2i> full = keepTree ? intersecting_pairs_of_new_tree() : intersecting_pairs_all(skipExact: false);
                 bool same = full.Count == pairs.Count;
                 for (int i = 0; same && i < full.Count; ++i)
                     same = full[i] == pairs[i];
@@ -1174,10 +1177,9 @@ namespace g3
             return pairs;
         }
 
-        [MethodImpl(JitHints.Optimize)]
-        List<Index2i> intersecting_pairs_of_changed()
+        // the triangles that changed since the last search, in the order of their ids, and (pairs) the pairs found then that they are no part of
+        List<int> changed_triangles(List<Index2i> pairs)
         {
-            var pairs = new List<Index2i>();
             foreach (Index2i p in lastPairs)
                 if (pairsStale.Contains(p.a) == false && pairsStale.Contains(p.b) == false)
                     pairs.Add(p);
@@ -1186,6 +1188,59 @@ namespace g3
                 if (Mesh.IsTriangle(t))
                     changedTris.Add(t);
             changedTris.Sort();
+            return changedTris;
+        }
+
+        // more changed triangles than this: a new tree
+        const int OpenEdgeKeepTree = 1024;
+
+        // the pairs that intersecting_pairs_of_changed finds, with the tree as it is
+        List<Index2i> intersecting_pairs_near_changed()
+        {
+            var pairs = new List<Index2i>();
+            var around = new List<int>();
+            foreach (int ta in changed_triangles(pairs)) {
+                Index3i ia = Mesh.GetTriangle(ta);
+                Triangle3d A = triangle(ia);
+                if (ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                near(box(ia), around);
+                foreach (int tb in around) {
+                    if (tb == ta || (tb < ta && pairsStale.Contains(tb)))
+                        continue;
+                    Index3i ib = Mesh.GetTriangle(tb);
+                    Triangle3d B = triangle(ib);
+                    if (ExactTriangleIntersection.IsDegenerate(ref B))
+                        continue;
+                    if (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A))
+                        pairs.Add(new Index2i(Math.Min(ta, tb), Math.Max(ta, tb)));
+                }
+            }
+            pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+            return pairs;
+        }
+
+        // (check) every pair, with a tree of the mesh as it is; the one in use stays
+        List<Index2i> intersecting_pairs_of_new_tree()
+        {
+            TriangleBoxTree oldTree = tree, oldDirtyTree = dirtyTree;
+            List<int> oldTids = treeTids, wasDirty = new List<int>(dirty), wasPending = new List<int>(pending);
+            rebuild_tree();
+            List<Index2i> all = intersecting_pairs_all(skipExact: false);
+            tree = oldTree;
+            treeTids = oldTids;
+            dirtyTree = oldDirtyTree;
+            dirty.UnionWith(wasDirty);
+            pending.AddRange(wasPending);
+            pendingSet.UnionWith(wasPending);
+            return all;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        List<Index2i> intersecting_pairs_of_changed()
+        {
+            var pairs = new List<Index2i>();
+            List<int> changedTris = changed_triangles(pairs);
             int[] tris = treeTids.ToArray();
             var found = new List<Index2i>[changedTris.Count];
             gParallel.ForRangeSmall(changedTris.Count, (k) => {

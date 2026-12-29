@@ -111,7 +111,7 @@ namespace g3
             if (walkBalls.TryGetValue(v, out b))
                 return b;
             sample_copies(v, sampleCopies);
-            if (sampleCopies.TrueForAll(sample_movable) && (MovePointsAtOpenEdges || sampleCopies.Exists(Mesh.IsBoundaryVertex) == false)) {
+            if (sampleCopies.TrueForAll(sample_movable) && (moves_open_edges() || sampleCopies.Exists(Mesh.IsBoundaryVertex) == false)) {
                 b = new List<SampleBall>();
                 foreach (int u in sampleCopies)
                     sample_add_balls(u, b);

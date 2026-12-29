@@ -16,7 +16,7 @@ namespace g3
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
         /// <summary> the work limit of that stage (MovePointsAtOpenEdges): exact pair tests, with the box neighbours as in MaxPairTests, on top of that limit </summary>
-        public long OpenEdgeMaxPairTests = 12500000;
+        public long OpenEdgeMaxPairTests = 1000000;
         /// <summary> what of OpenEdgeMaxPairTests the last Apply used; 0 if the stage did not run </summary>
         public long OpenEdgePairTests { get; private set; }
 
@@ -30,6 +30,62 @@ namespace g3
 
         // whether the crossed contact edges are defects to remove as well, or only not to be made
         bool sampleCrossedContacts;
+
+        // #4491: a caller that has other steps for what this repair leaves gets their case untouched: as many degenerate triangles and nothing else (0: no such step), sheets
+        // crossed in an edge and no crossing or contact. The stage does not run then. OpenEdgesLeftToOthers: that was so, and it is not too much for the stage
+        internal int LeaveDegenerateToOthers = 0;
+        internal bool LeaveCrossedToOthers = false;
+        internal bool OpenEdgesLeftToOthers { get { return openEdgesLeft && RemainingDegenerate <= OpenEdgeMaxDefects; } }
+        bool openEdgesLeft;
+        // whether open_edges was not left to others: its results stand, also where sheets are crossed after it
+        bool openEdgesTried;
+        int removedBeforeOpenEdges, disparityBeforeOpenEdges;
+
+        // The stage left defects of a kind that the repair without it does not have. Sheets crossed in an edge are only looked for where no crossing and no contact is left, so
+        // one that it separates can bring them to light; the same for a part removed after it
+        internal bool OpenEdgesLeftAnotherKind
+        {
+            get { return openEdgesTried && IsClean == false && (crossed_left() > 0 || RemovedResolvable > removedBeforeOpenEdges || ScaleDisparity > disparityBeforeOpenEdges); }
+        }
+
+        bool moves_open_edges() { return MovePointsAtOpenEdges && openEdgesLeft == false; }
+
+        bool left_to_others(List<Index2i> pairs, List<int> bad)
+        {
+            if ((LeaveDegenerateToOthers <= 0 && LeaveCrossedToOthers == false) || pairs.Count > 0 || has_false_contacts())
+                return false;
+            if (bad.Count <= LeaveDegenerateToOthers)
+                return true;
+            if (LeaveCrossedToOthers == false || PointIdF == null)
+                return false;
+            // (counted only: the stage that repairs them comes later)
+            contact_order_stage(false);
+            return InitialCrossedContacts > 0;
+        }
+
+        bool has_false_contacts() { return PointIdF != null && atPosition != null && false_contacts().Count > 0; }
+
+        // the stage; for a crossing or a contact first the searches of ConflictSearch where they were off (one or two vertices, finer steps): they need little and clear some that
+        // cost this stage much
+        void open_edges(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            if (left_to_others(pairs, bad)) {
+                openEdgesLeft = true;
+                return;
+            }
+            openEdgesTried = true;
+            removedBeforeOpenEdges = RemovedResolvable;
+            disparityBeforeOpenEdges = ScaleDisparity;
+            if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
+                return;
+            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
+                conflict_stage(ref pairs, ref bad);
+                if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
+                    joint_sample_stage(ref pairs, ref bad);
+            }
+            if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
+                open_edge_stage(ref pairs, ref bad, false);
+        }
 
         void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad, bool crossedContacts)
         {
@@ -97,7 +153,7 @@ namespace g3
         }
 
         // the cure of crossed contacts (CureCrossedContacts): two sheets turned past each other by the last place, which small moves turn back
-        bool sample_small_first() { return sampleCrossedContacts && MovePointsAtOpenEdges == false; }
+        bool sample_small_first() { return sampleCrossedContacts && moves_open_edges() == false; }
 
         // how often the largest room can be halved, beyond the sizes of the search, until a move is below the last place of the coordinates
         const int SmallFirstMostLevels = 40;
