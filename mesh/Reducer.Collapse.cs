@@ -185,7 +185,7 @@ namespace g3
 			collapseToV = DMesh3.InvalidID;
             pairKept2 = -1;
             // (fail closed: a pass of a subclass that skipped ensure_deviation_reference would collapse without the check)
-            if (two_sided_active && reverseCoverage == null)
+            if (two_sided_asked == true && two_sided_active && reverseCoverage == null)
                 throw new InvalidOperationException("Reducer.MaxDeviationTwoSided: a collapse without the reverse coverage (a pass that skipped ensure_deviation_reference)");
             RuntimeDebugCheck(edgeID);
 
@@ -384,7 +384,7 @@ namespace g3
                 goto skip_to_end;
             }
             // (last: the most expensive check)
-            bool twoSided = two_sided_active;
+            bool twoSided = two_sided_active && reverseCoverage != null;
             if (twoSided && reverseCoverage.Check(mesh, a, b, t0, t1, vNewPos, MaxDeviationDepth) == false) {
                 retVal = ProcessResult.Ignored_ExceedsDeviation;
                 goto skip_to_end;

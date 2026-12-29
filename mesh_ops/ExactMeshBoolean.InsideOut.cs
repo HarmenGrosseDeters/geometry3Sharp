@@ -17,7 +17,7 @@ namespace g3
         /// that lies elsewhere, eg outside the other solid of an Intersection. Not refused: the wall of a hollow, a surface that crosses itself but encloses a positive volume, open
         /// inputs (AllowOpenMeshes), and any operation with a WindingPredicate, which reads the winding numbers itself. A turned part that lies for the most part in another part of
         /// its own input is read as the wall of a hollow, also where that hollow opens to the outside. false: the inputs as given, without this question. The cost is that of
-        /// comparing numbers that the boolean has (docs/guides/booleans-and-imprint.md)
+        /// comparing numbers that the boolean has (docs/guides/booleans-options.md)
         /// </summary>
         public bool RefuseInsideOutInputs = true;
 

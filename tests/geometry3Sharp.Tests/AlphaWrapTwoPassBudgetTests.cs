@@ -314,18 +314,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Hash(off), Hash(two));
         }
 
-        // SnapToInput runs once, on the accepted pass
+        // FitToInput runs once, on the accepted pass
         [Fact]
-        public void SnapToInput_RunsOnTheAcceptedPassOnly()
+        public void FitToInput_RunsOnTheAcceptedPassOnly()
         {
             DMesh3 m = Flat();
-            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, SnapToInput = true };
+            var off = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, FitToInput = true };
             Assert.True(off.Compute(), off.Error);
-            var two = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, SnapToInput = true, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
+            var two = new MeshAlphaWrap(m) { RelativeAlpha = 50, RelativeOffset = 500, FitToInput = true, MaxEstimatedTriangles = off.Result.TriangleCount, TwoPassBudget = true };
             Assert.True(two.Compute(), two.Error);
             Assert.Equal(1L, two.Counts["budget_pass2"]);
             Assert.Equal(Hash(off), Hash(two));
-            Assert.Equal(off.SnapReport.MovedFully, two.SnapReport.MovedFully);
+            Assert.True(off.FitReport.FittedMeanDistance < 0.5 * off.FitReport.WrapMeanDistance);
+            Assert.Equal(off.FitReport.FittedMeanDistance, two.FitReport.FittedMeanDistance);
         }
 
         // a predicted gain below 10 % (k2 / k1 = sqrt(N1 / B) in [0.9, 1)) does not start a second pass: a sphere, budget half the real size, the first

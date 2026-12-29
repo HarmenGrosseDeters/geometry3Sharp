@@ -98,6 +98,7 @@ now be refused or differ.
 - `ExactMeshBoolean` refuses a closed input that is stored inside out where the result would lack that solid
   (`InsideOutInput`, `RefuseInsideOutInputs`).
 - `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
+- `Remesher.KeepOpenBorders` is on: the open borders of a mesh no longer shrink (also `RemesherPro` and `RegionRemesher`; off in `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
 - `PolyhedralGeodesicDistance` counts a run whose stated error is above 1e-4 of the mesh size as failed.
