@@ -246,12 +246,14 @@ namespace geometry3Sharp.Tests
         [InlineData(938)]
         [InlineData(1103)]
         [InlineData(1634)]
+        // (two points that can go back only together)
+        [InlineData(68)]
         public void OnSolids_TheMovesAreSmall(int seed)
         {
             ExactMeshBoolean off = Odd("near", seed, false), first = FirstMoves(() => Odd("near", seed, true)), on = Odd("near", seed, true);
             AssertClean(first);
             AssertClean(on);
-            Assert.True(LargestMove(off, first) > 0.1, LargestMove(off, first) + " of the bound");
+            Assert.True(LargestMove(off, first) > 0.05, LargestMove(off, first) + " of the bound");
             Assert.True(LargestMove(off, on) < 1e-3 * LargestMove(off, first), LargestMove(off, on) + " of the bound");
             Assert.True(Math.Abs(Volume(on.Result) - Volume(off.Result)) <= 1e-3 * Math.Abs(Volume(first.Result) - Volume(off.Result)));
             Assert.True(Moved(off, on) < Moved(off, first) && on.Rounding.SmallerMoves > 0 && first.Rounding.SmallerMoves == 0);

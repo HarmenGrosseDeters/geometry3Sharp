@@ -403,6 +403,34 @@ namespace geometry3Sharp.Tests
                 && on.Rounding.RemainingFalseContacts <= off.Rounding.RemainingFalseContacts, on.Rounding.NotCleanReason);
         }
 
+        /// <summary> the repair without the stage is made for comparison where it left more of any one kind, and only there </summary>
+        [Theory]
+        [InlineData(1, 2, 3, false)]
+        [InlineData(2, 0, 0, true)]
+        [InlineData(0, 3, 0, true)]
+        [InlineData(0, 0, 4, true)]
+        [InlineData(0, 0, 0, false)]
+        public void MoreOfOneKind_IsNoticed(int crossings, int degenerate, int contacts, bool another)
+        {
+            MeshRoundingRepair r = Left(crossings, degenerate, contacts);
+            r.openEdgesTried = true;
+            r.pairsBeforeOpenEdges = 1; r.badBeforeOpenEdges = 2; r.contactsBeforeOpenEdges = 3;
+            Assert.Equal(another, r.OpenEdgesLeftAnotherKind);
+            r.openEdgesTried = false;
+            Assert.False(r.OpenEdgesLeftAnotherKind);
+        }
+
+        /// <summary> on its way back a point does not sweep over another part of the mesh either </summary>
+        [Fact]
+        public void AWayBackOverAnotherPart_IsRefused()
+        {
+            ExactMeshBoolean on = Computed(RoughBall(118)), first;
+            MeshRoundingRepair.FirstMovesOnThisThread = true;
+            try { first = Computed(RoughBall(118)); } finally { MeshRoundingRepair.FirstMovesOnThisThread = false; }
+            Assert.True(on.Rounding.SmallerMoves > 0);
+            Assert.True(on.Rounding.PartJumpsRefused > first.Rounding.PartJumpsRefused, on.Rounding.PartJumpsRefused + " " + first.Rounding.PartJumpsRefused);
+        }
+
         // three to six nearly equal closed boxes or tetrahedra, corners moved by one step of the grid (a scene of the review of PR 4524)
         static ExactMeshBoolean NearlyEqualBodies(int seed)
         {
