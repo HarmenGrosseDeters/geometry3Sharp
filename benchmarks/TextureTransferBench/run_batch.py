@@ -50,10 +50,10 @@ def main():
             "--out-tag", args.out_tag,
             "--only", short,
         ]
-        print(f"\n>>> [{m['idx']:04d}] {short}", flush=True)
+        print(f"\n=== [{m['idx']:04d}] {short}", flush=True)
         rc = subprocess.call(cmd)
         if rc != 0:
-            print(f">>> EXIT {rc} for {short}", flush=True)
+            print(f"=== EXIT {rc} for {short}", flush=True)
             fail_path = os.path.join(results_dir, f"{short}.json")
             if not os.path.exists(fail_path):
                 with open(fail_path, "w", encoding="utf-8") as wf:

@@ -333,11 +333,13 @@ sealed class Program
             swRed.Stop();
             Console.WriteLine($"  [b] Reducer target={targetTris} actual={redMesh.TriangleCount} ok={redOk} ms={swRed.ElapsedMilliseconds} err={redErr}");
             if (redOk && redMesh.TriangleCount > 0)
+            {
                 cases["b_reduced_25pct"] = RunCase("b", src, redMesh, isUnchanged: false, bakeMode, views, origFrames, stripRows, uvTimeoutSec, out bool ltB,
                     prepInfo: new { target_tris = targetTris, actual_tris = redMesh.TriangleCount, prep_ms = swRed.ElapsedMilliseconds, prep_err = redErr });
+                leakedThread |= ltB;
+            }
             else
                 cases["b_reduced_25pct"] = new { status = "failed", failed_reason = "reducer_failed", target_tris = targetTris, actual_tris = redMesh.TriangleCount, prep_ms = swRed.ElapsedMilliseconds, prep_err = redErr };
-            leakedThread |= false;
             SaveNow();
 
             // Case (c): MeshRobustRepair + UVAtlasGenerator
@@ -359,8 +361,13 @@ sealed class Program
             swRep.Stop();
             Console.WriteLine($"  [c] Repair ok={repOk} path={repPath} tris={repMesh.TriangleCount} timedOut={repTimedOut} notClean='{repNotClean}' reason='{repReason}' ms={swRep.ElapsedMilliseconds} err='{repErr}'");
             if (repOk && repMesh.TriangleCount > 0)
-                cases["c_repaired"] = RunCase("c", src, repMesh, isUnchanged: false, bakeMode, views, origFrames, stripRows, uvTimeoutSec, out bool ltC,
-                    prepInfo: new { repair_ok = repOk, repair_path = repPath, repair_reason = repReason, repair_not_clean = repNotClean, actual_tris = repMesh.TriangleCount, prep_ms = swRep.ElapsedMilliseconds, timed_out = repTimedOut, prep_err = repErr });
+            {
+                var repPrep = new { repair_ok = repOk, repair_path = repPath, repair_reason = repReason, repair_not_clean = repNotClean, actual_tris = repMesh.TriangleCount, prep_ms = swRep.ElapsedMilliseconds, timed_out = repTimedOut, prep_err = repErr };
+                cases["c_repaired"] = new { status = "uv_pending", prep = repPrep };
+                SaveNow();
+                cases["c_repaired"] = RunCase("c", src, repMesh, isUnchanged: false, bakeMode, views, origFrames, stripRows, uvTimeoutSec, out bool ltC, prepInfo: repPrep);
+                leakedThread |= ltC;
+            }
             else
                 cases["c_repaired"] = new { status = "failed", failed_reason = repTimedOut ? "repair_timeout" : "repair_refused", repair_ok = repOk, repair_path = repPath, repair_reason = repReason, actual_tris = repMesh.TriangleCount, prep_ms = swRep.ElapsedMilliseconds, timed_out = repTimedOut, prep_err = repErr };
             SaveNow();
@@ -507,66 +514,50 @@ sealed class Program
 
     static (DMesh3 welded, object stats) WeldExactPositions(DMesh3 src)
     {
-        var map = new Dictionary<(long, long, long), int>(src.VertexCount);
-        var uniquePos = new List<double>(src.VertexCount * 3);
-        var vToUnique = new int[src.MaxVertexID];
-        Array.Fill(vToUnique, -1);
-
+        var w = new DMesh3(false, false, false, false);
+        var vmap = new int[src.MaxVertexID];
+        Array.Fill(vmap, -1);
+        var uniqueSet = new HashSet<(long, long, long)>(src.VertexCount);
         foreach (int vid in src.VertexIndices())
         {
             Vector3d p = src.GetVertex(vid);
-            var key = (NormBits(p.x), NormBits(p.y), NormBits(p.z));
-            if (!map.TryGetValue(key, out int uid))
-            {
-                uid = uniquePos.Count / 3;
-                map[key] = uid;
-                uniquePos.Add(p.x == 0 ? 0.0 : p.x);
-                uniquePos.Add(p.y == 0 ? 0.0 : p.y);
-                uniquePos.Add(p.z == 0 ? 0.0 : p.z);
-            }
-            vToUnique[vid] = uid;
+            uniqueSet.Add((NormBits(p.x), NormBits(p.y), NormBits(p.z)));
+            vmap[vid] = w.AppendVertex(p);
         }
-
-        var indices = new List<int>(src.TriangleCount * 3);
-        int collapsed = 0;
         foreach (int tid in src.TriangleIndices())
         {
             Index3i t = src.GetTriangle(tid);
-            int a = vToUnique[t.a], b = vToUnique[t.b], c = vToUnique[t.c];
-            if (a == b || b == c || a == c) { collapsed++; continue; }
-            indices.Add(a); indices.Add(b); indices.Add(c);
+            w.AppendTriangle(vmap[t.a], vmap[t.b], vmap[t.c]);
         }
 
-        MeshBufferImportResult imp = DMesh3Buffers.FromIndexedTriangles(
-            uniquePos.ToArray(),
-            indices.ToArray(),
-            new MeshBufferImportOptions
-            {
-                NonManifoldPolicy = NonManifoldPolicy.SplitVertices,
-                SplitHighValenceVertices = true,
-                SkipDegenerateTriangles = false,
-                RejectNonFinite = true
-            });
-        if (!imp.Succeeded || imp.Mesh == null)
-            throw new Exception("FromIndexedTriangles failed: " + imp.Error);
-
-        DMesh3 w = imp.Mesh;
-        int rawC = CountComponents(src);
+        int rawC = CountComponents(w);
+        int rawBnd = CountBoundaryEdges(w);
+        var merge = new MergeCoincidentEdges(w) { MergeDistance = 0.0 };
+        merge.Apply();
         int welC = CountComponents(w);
-        int uniqueCnt = uniquePos.Count / 3;
+        int welBnd = CountBoundaryEdges(w);
+        int uniqueCnt = uniqueSet.Count;
         return (w, new
         {
-            mode = "exact",
+            mode = "merge_coincident_0",
             raw_verts = src.VertexCount,
             unique_pos = uniqueCnt,
             welded_verts = w.VertexCount,
             split_copies = w.VertexCount - uniqueCnt,
-            collapsed_zero_edge_tris = collapsed,
             raw_tris = src.TriangleCount,
             welded_tris = w.TriangleCount,
             raw_comps = rawC,
             welded_comps = welC,
+            raw_boundary_edges = rawBnd,
+            welded_boundary_edges = welBnd,
         });
+    }
+
+    static int CountBoundaryEdges(DMesh3 mesh)
+    {
+        int cnt = 0;
+        foreach (int _ in mesh.BoundaryEdgeIndices()) cnt++;
+        return cnt;
     }
 
     static long NormBits(double v) => v == 0.0 ? 0L : BitConverter.DoubleToInt64Bits(v);
