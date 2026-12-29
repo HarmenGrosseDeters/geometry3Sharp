@@ -530,17 +530,119 @@ namespace PcHarness
             return row;
         }
 
+        static (double frac, long ms) FastFarFrac2s(DMesh3 res, PointCloudNormals ns, Vector3d[] pts)
+        {
+            if (res == null || res.TriangleCount == 0 || ns == null || !(ns.Spacing > 0))
+                return (1.0, 0);
+            var sw = Stopwatch.StartNew();
+            var tree = new DMeshAABBTree3(res, true);
+            double lim = 2.0 * ns.Spacing;
+            var seen = new HashSet<Vector3d>();
+            int m = 0, far = 0;
+            for (int i = 0; i < pts.Length; i++) {
+                var k = new Vector3d(pts[i].x + 0.0, pts[i].y + 0.0, pts[i].z + 0.0);
+                if (!seen.Add(k)) continue;
+                m++;
+                int tid = tree.FindNearestTriangle(pts[i], out double sqr);
+                if (tid == DMesh3.InvalidID || Math.Sqrt(sqr) > lim) far++;
+            }
+            sw.Stop();
+            return (m > 0 ? (double)far / m : 0.0, sw.ElapsedMilliseconds);
+        }
+
+        static Dictionary<string, object> JudgeAndFormat(
+            RawMesh truth, string id, int trisIn, int density, double noise, string arm,
+            SampleCloud cloud, PointCloudSurface pcs, long ms, double f2, long extraMs, string choice)
+        {
+            double maxWrongFrac = noise > 0.0 ? 0.05 : 0.02;
+            var ns = pcs?.NormalsStage;
+            var nv = ns != null && ns.Normals != null
+                ? IndependentJudge.JudgeNormals(ns.Normals, cloud.TrueNormals, cloud.WallThickness, cloud.NominalSpacing, maxWrongFrac)
+                : new NormalVerdict { Reason = "no-normals" };
+            bool isSuccess = pcs != null && pcs.Status == PointCloudSurface.SurfaceStatus.Success;
+            SurfaceVerdict sv = isSuccess
+                ? IndependentJudge.JudgeSurface(pcs.Result, truth, pcs.Spacing, pcs.UsedCubeSize, ns?.NoiseSigma ?? 0.0, allowMissingPatch: true)
+                : new SurfaceVerdict { Reason = pcs != null ? pcs.Status.ToString() : "RefusedBothFar", OpenEdges = -1 };
+            double volErrAny = 0;
+            if (pcs != null && pcs.Result != null && pcs.Result.TriangleCount > 0 && Math.Abs(truth.SignedVolume) > 1e-20) {
+                var vp = MeshMeasurements.VolumeArea(pcs.Result, pcs.Result.TriangleIndices(), pcs.Result.GetVertex);
+                volErrAny = (vp.x - truth.SignedVolume) / Math.Abs(truth.SignedVolume);
+            }
+            string statusStr = pcs != null ? pcs.Status.ToString() : "DataDropped";
+            string verdict;
+            if (!isSuccess) verdict = "refused";
+            else if (nv.Pass && sv.Pass) verdict = "ok";
+            else if (!nv.Pass && !sv.Pass) verdict = "silent-wrong-both";
+            else if (!nv.Pass) verdict = "silent-wrong-normals";
+            else verdict = "silent-wrong-surface";
+            bool ok2s = verdict == "ok" && Math.Abs(volErrAny) <= 0.25;
+            return new Dictionary<string, object> {
+                ["id"] = id, ["tris"] = trisIn, ["arm"] = arm,
+                ["variant"] = string.Format(ci, "scan-line_sc_{0}_n{1}_{2}", density, noise == 0.0 ? "0" : "025", arm),
+                ["density"] = density, ["pts"] = cloud.Points.Length, ["noise"] = noise,
+                ["ms"] = ms, ["extra_ms"] = extraMs, ["choice"] = choice,
+                ["status"] = statusStr,
+                ["norm_status"] = ns != null ? ns.Status.ToString() : "None",
+                ["wrap_bypassed"] = pcs != null && pcs.WrapBypassed,
+                ["wrap_area_frac"] = pcs != null ? Math.Round(pcs.WrapAreaFraction, 5) : 0,
+                ["farG_2p0"] = Math.Round(f2, 5),
+                ["uncovered_frac"] = pcs != null ? Math.Round(pcs.UncoveredFraction, 5) : 0,
+                ["spacing"] = pcs != null ? Math.Round(pcs.Spacing, 6) : 0,
+                ["wrong_frac"] = Math.Round(nv.WrongSignFrac, 5),
+                ["surf_pass"] = sv.Pass, ["surf_reason"] = sv.Reason,
+                ["p95_out_s"] = Math.Round(sv.P95DistOutToInOverSpacing, 3),
+                ["p95_in_s"] = Math.Round(sv.P95DistInToOutOverSpacing, 3),
+                ["vol_rel_err"] = Math.Round(volErrAny, 5),
+                ["verdict"] = verdict, ["ok_2s"] = ok2s
+            };
+        }
+
         public static void EmitEvalMatrix(DMesh3 mesh, string id)
         {
             var truth = RawMesh.FromDMesh(mesh);
             int trisIn = mesh.TriangleCount;
+            const double FarLimit = 0.05;
             foreach (int density in Densities) {
                 foreach (double noise in NoiseLevels) {
-                    var wrapRow = EvalUncovProbe(truth, id, trisIn, density, noise, 101, allowWrapBypass: false);
-                    Console.WriteLine(JsonSerializer.Serialize(wrapRow));
-                    Console.Out.Flush();
-                    var prRow = EvalUncovProbe(truth, id, trisIn, density, noise, 101, allowWrapBypass: true);
-                    Console.WriteLine(JsonSerializer.Serialize(prRow));
+                    var cloud = Samplers.Sample(truth, density, "scan-line", noise, 101);
+
+                    var swW = Stopwatch.StartNew();
+                    var pcsW = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
+                    typeof(PointCloudSurface).GetField("AllowWrapBypass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(pcsW, false);
+                    pcsW.Compute();
+                    swW.Stop();
+                    long msW = swW.ElapsedMilliseconds;
+
+                    var swP = Stopwatch.StartNew();
+                    var pcsP = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
+                    pcsP.Compute();
+                    swP.Stop();
+                    long msP = swP.ElapsedMilliseconds;
+
+                    double fP = -1, fW = -1;
+                    long extraMs = 0;
+                    string choice = "keep-pr";
+                    PointCloudSurface chosen = pcsP;
+                    double fChosen = -1;
+                    if (pcsP.WrapBypassed && pcsP.Result != null && pcsP.Result.TriangleCount > 0) {
+                        var (fp, pmP) = FastFarFrac2s(pcsP.Result, pcsP.NormalsStage, cloud.Points);
+                        fP = fp; fChosen = fp; extraMs += pmP;
+                        if (fp > FarLimit) {
+                            var (fw, pmW) = FastFarFrac2s(pcsW.Result, pcsW.NormalsStage, cloud.Points);
+                            fW = fw; extraMs += msW + pmW;
+                            if (fp - fw > FarLimit) {
+                                choice = "fallback-wrap"; chosen = pcsW; fChosen = fw;
+                            } else if (fw > FarLimit) {
+                                choice = "refuse-both-far"; chosen = null; fChosen = fp;
+                            } else {
+                                choice = "keep-pr-after-check";
+                            }
+                        }
+                    }
+
+                    Console.WriteLine(JsonSerializer.Serialize(JudgeAndFormat(truth, id, trisIn, density, noise, "wrap", cloud, pcsW, msW, fW, 0, "wrap")));
+                    Console.WriteLine(JsonSerializer.Serialize(JudgeAndFormat(truth, id, trisIn, density, noise, "pr", cloud, pcsP, msP, fP, 0, "pr")));
+                    Console.WriteLine(JsonSerializer.Serialize(JudgeAndFormat(truth, id, trisIn, density, noise, "new", cloud, chosen, msP + extraMs, fChosen, extraMs, choice)));
                     Console.Out.Flush();
                 }
             }
