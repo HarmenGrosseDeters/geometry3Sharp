@@ -1048,6 +1048,25 @@ namespace gs
                 if (lies_in(tree, outer, comp.Indices))
                     foreach (int t in comp.Indices)
                         outer.RemoveTriangle(t);
+                else if (comp.Indices.Length < 2000) {
+                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                    foreach (int t in comp.Indices)
+                        box.Contain(outer.GetTriBounds(t));
+                    foreach (DMesh3 wall in walls)
+                        if (wall.CachedBounds.Intersects(box)) {
+                            var one = new DMeshAABBTree3(wall, true);
+                            one.FastWindingNumber(Vector3d.Zero);
+                            double size = box.DiagonalLength;
+                            var asked = comp.Indices.Select(t => {
+                                Vector3d c = outer.GetTriCentroid(t);
+                                one.FindNearestTriangle(c, out double d);
+                                one.FindNearestTriangleByClosestPoint(c, out double e);
+                                return (w: tree.FastWindingNumber(c), w1: one.FastWindingNumber(c), d: Math.Sqrt(d) / size, e: e / size);
+                            }).ToList();
+                            double corner = comp.Indices.SelectMany(t => new[] { 0, 1, 2 }.Select(k => outer.GetTriVertex(t, k))).Max(v => wall.VertexIndices().Min(u => wall.GetVertex(u).Distance(v))) / size;
+                            MeshRobustRepair.Trace.Add(FormattableString.Invariant($"stays {comp.Indices.Length} beside wall {wall.TriangleCount}: size of wall {wall.CachedBounds.DiagonalLength / size:G4}, corners off {corner:G3}, winding {asked.Min(q => Math.Abs(q.w)):G4} alone {asked.Min(q => Math.Abs(q.w1)):G4}, distance {asked.Max(q => q.d):G3} by points {asked.Max(q => q.e):G3}, near {1e-6 * MeshRobustRepairLostParts.diagonal(tree.Bounds) / size:G3}, outside {asked.Count(q => !(Math.Abs(q.w) >= 0.75) && !(q.d * size <= 1e-6 * MeshRobustRepairLostParts.diagonal(tree.Bounds)))}"));
+                        }
+                }
             // (contentsToo false: does the wall by itself fit?)
             Shell[] kept = contentsToo ? shells : new Shell[0];
             List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall, keep), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall, keep);
