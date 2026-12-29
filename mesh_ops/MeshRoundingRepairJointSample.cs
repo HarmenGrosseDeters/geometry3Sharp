@@ -200,6 +200,24 @@ namespace g3
         // (contact: the corners are the vertices of a contact the rounding made, which a move of one of its points removes: as many other defects may stay)
         bool sample_defect(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to, bool contact = false)
         {
+            if (sampleRemembers == false)
+                return sample_defect_core(corners, crossed, bad, from, to, contact);
+            string at = from + (contact ? "c " : " ") + string.Join(" ", corners);
+            if (sample_failed_before(at)) {
+                if (check)
+                    sample_check_failure(corners, crossed, bad, from, to, contact);
+                return false;
+            }
+            sampleRefusedFar = false;
+            if (sample_defect_core(corners, crossed, bad, from, to, contact))
+                return true;
+            if (sampleRefusedFar == false && pairTests < samplePairTestsEnd)
+                sampleFailed[at] = new SampleFailure() { Region = sample_region(corners), Changes = sampleChanges.Count };
+            return false;
+        }
+
+        bool sample_defect_core(List<int> corners, Dictionary<int, List<int>> crossed, HashSet<int> bad, int from, int to, bool contact)
+        {
             sampleState = (ulong)from + 1;
             var starts = new List<int>();
             var ring = new List<int>();
@@ -296,8 +314,10 @@ namespace g3
                 if (mostCross < 0 || sample_crossings(mostCross) == false)
                     continue;
                 // (not over a separate part, and none to the wrong side of the surface: all moves as one step, #3463)
-                if (moves_to_wrong_side(sampleAt, sampleTris))
+                if (moves_to_wrong_side(sampleAt, sampleTris)) {
+                    sampleRefusedFar = true;
                     continue;
+                }
                 sample_commit();
                 JointSampleLastTry = i;
                 return true;
@@ -310,6 +330,8 @@ namespace g3
         // references: it holds before and after all moves (sample_valid), so it holds after each of them
         void sample_commit()
         {
+            if (sampleRemembers)
+                sample_note_change();
             foreach (int v in sampleOrder) {
                 Vector3d p = sampleAt[v];
                 if (p == Mesh.GetVertex(v))
@@ -347,6 +369,10 @@ namespace g3
             samplePairTestsEnd = pairTests + (samplePoints ? (moves_open_edges() ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
             int[] rounds = sample_small_first() ? CrossedContactRounds : samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
+            sampleOpenParts = null;
+            sampleFailed.Clear();
+            sampleChanges.Clear();
+            sampleRemembers = openEdgesTried && NoSampleMemoryOnThisThread == false;
             bool any = true;
             while (any) {
                 any = false;

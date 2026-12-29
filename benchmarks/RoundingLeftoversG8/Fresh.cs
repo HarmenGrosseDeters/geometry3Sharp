@@ -21,23 +21,23 @@ namespace RoundingLeftoversG8
                 foreach (bool on in new[] { false, true }) {
                     DMesh3[] ab = Bars.Sheets(seed, copies, small, far); new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, RoundingLeftoverCure = on }.Compute();
                 }
-            // (once: off and 1 million, one time each. two: only off and 1 million, each twice in the order a b b a, a changing from boolean to boolean; the shorter time counts. The first column is then 1 million, and for leftovers the middle one the first moves and the last one 300,000)
+            // (once: off and 1 million, one time each. two: only off and 1 million, each twice in the order a b b a, a changing from boolean to boolean; the shorter time counts. The first column is then the cure at 300,000, and for leftovers the middle one the same without the memory of failed defects, the last one with the first moves)
             Func<RunOutcome, RunOutcome, RunOutcome> shorter = (x, y) => { x.BooleanWithRepairMs = Math.Min(x.BooleanWithRepairMs, y.BooleanWithRepairMs); return x; };
             foreach (CaseSpec spec in Step2Collect.Specs(id, other == "-" ? null : other, false)) {
                 RunOutcome off2 = null, on2 = null;
                 if (once) on2 = run(spec, 1, false);
                 else if (two) {
-                    bool onFirst = number++ % 2 == 1; double p = onFirst ? 1 : 0, q = 1 - p;
+                    bool onFirst = number++ % 2 == 1; double p = onFirst ? 0.3 : 0, q = 0.3 - p;
                     RunOutcome a1 = run(spec, p, false), b1 = a1.Repair == null ? a1 : run(spec, q, false), b2 = a1.Repair == null ? a1 : run(spec, q, false), a2 = a1.Repair == null ? a1 : run(spec, p, false);
                     RunOutcome x = shorter(a1, a2), y = shorter(b1, b2); off2 = onFirst ? y : x; on2 = onFirst ? x : y;
                 }
                 RunOutcome off = off2 ?? run(spec, 0, false);
                 if (off.Repair == null) { Say(spec, "none", off, off, off, off, "", off.BoolOp == null ? off.Note : off.BoolOp.Status.ToString()); continue; }
-                RunOutcome low = on2 ?? run(spec, 3, false), high = off.IsClean || once ? low : two ? First(() => shorter(run(spec, 1, false), run(spec, 1, false))) : run(spec, 12.5, false), one = off.IsClean || once ? low : two ? shorter(run(spec, 0.3, false), run(spec, 0.3, false)) : run(spec, 1, false);   // (1 million: an extra arm of the second half)
+                RunOutcome low = on2 ?? run(spec, 3, false), high = off.IsClean || once ? low : two ? Before(() => shorter(run(spec, 0.3, false), run(spec, 0.3, false))) : run(spec, 12.5, false), one = off.IsClean || once ? low : two ? First(() => shorter(run(spec, 0.3, false), run(spec, 0.3, false))) : run(spec, 1, false);   // (1 million: an extra arm of the second half)
                 string note = low.Repair == null || high.Repair == null || one.Repair == null ? "NO RESULT WITH THE OPTION" : off.IsClean ? (Same(off.BoolOp.Result, low.BoolOp.Result) ? "same" : "CHANGED") : "";
                 Say(spec, off.IsClean ? "clean" : off.HasGeometricDefect ? "leftover" : "marked", off, low, high, one, note, off.BoolOp.Status.ToString());
                 if (off.IsClean) continue;
-                if (two && low.Repair != null && high.Repair != null) { DMesh3 raw = run(spec, 0, true).RawBeforeRepair; Console.WriteLine($"MOVE\t{spec.Id}\t{Move(off, low)}\t{Move(off, high)}\t{low.Repair.SmallerMoves}\t{low.Repair.SmallestMovePairTests}\t{Tests(low)}\t{Exact(raw, off)}\t{Exact(raw, low)}\t{Exact(raw, high)}"); }
+                if (two && low.Repair != null && high.Repair != null) { DMesh3 raw = run(spec, 0, true).RawBeforeRepair; Console.WriteLine($"MOVE\t{spec.Id}\t{Move(off, low)}\t{Move(off, high)}\t{low.Repair.SmallerMoves}\t{low.Repair.SmallestMovePairTests}\t{Tests(low)}\t{Exact(raw, off)}\t{Exact(raw, low)}\t{Exact(raw, high)}\t{(one.Repair == null ? "-\t-\t-\t-\t-" : Move(off, one))}\t{(one.Repair == null ? "-" : Exact(raw, one))}"); }
                 RunOutcome b = null;
                 foreach (var (tag, on) in new[] { ("3", low), ("12.5", high), ("1", one) })
                     if (on.Repair != null && on.IsClean && (tag == "3" || (low.IsClean == false || Same(low.BoolOp.Result, on.BoolOp.Result) == false))) {     // (the same mesh is audited once)
@@ -48,15 +48,18 @@ namespace RoundingLeftoversG8
             return 0;
         }
 
-        // the cure with the first moves it finds (before the smallest ones)
         static RunOutcome First(Func<RunOutcome> f) { MeshRoundingRepair.FirstMovesOnThisThread = true; try { return f(); } finally { MeshRoundingRepair.FirstMovesOnThisThread = false; } }
 
-        // the largest move of a point against the result without the option, over the diagonal and over the bound; the vertices moved; the change of the volume over the diagonal's cube (about the centre of the box) and over the volume
+        // the cure that tries every failed defect again after every repair
+        static RunOutcome Before(Func<RunOutcome> f) { MeshRoundingRepair.NoSampleMemoryOnThisThread = true; try { return f(); } finally { MeshRoundingRepair.NoSampleMemoryOnThisThread = false; } }
+
+        // the largest move of a point against the result without the option, over the diagonal and over the bound; the mean over the moved vertices over the bound; the change of the volume over the diagonal's cube (about the centre of the box) and over the volume
+        // (not by the numbers of the exact points: those differ from run to run on larger models. Both are within the bound of the exact point, a vertex farther off took a free number)
         static string Move(RunOutcome off, RunOutcome on)
         {
-            DMesh3 x = off.BoolOp.Result, y = on.BoolOp.Result; if (x == null || y == null) return "-\t-\t-\t-\t-"; double most = 0, d = x.CachedBounds.DiagonalLength; int n = 0; Vector3d o = x.CachedBounds.Center;
-            foreach (int v in x.VertexIndices()) if (y.IsVertex(v) && off.Repair.PointIdF(v) == on.Repair.PointIdF(v)) { double m = x.GetVertex(v).Distance(y.GetVertex(v)); if (m > 0) n++; most = Math.Max(most, m); }
-            double a = Vol(x, o), b = Vol(y, o); return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:G4}\t{1:G4}\t{2}\t{3:G4}\t{4:G4}", most / d, most / on.Repair.MaxLength, n, Math.Abs(a - b) / (d * d * d), Math.Abs(a - b) / Math.Abs(a));
+            DMesh3 x = off.BoolOp.Result, y = on.BoolOp.Result; if (x == null || y == null) return "-\t-\t-\t-\t-"; double most = 0, sum = 0, d = x.CachedBounds.DiagonalLength; int n = 0; Vector3d o = x.CachedBounds.Center;
+            foreach (int v in x.VertexIndices()) if (y.IsVertex(v)) { double m = x.GetVertex(v).Distance(y.GetVertex(v)); if (m > 2 * on.Repair.MaxLength) continue; if (m > 0) n++; sum += m; most = Math.Max(most, m); }
+            double a = Vol(x, o), b = Vol(y, o); return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:G4}\t{1:G4}\t{2:G4}\t{3:G4}\t{4:G4}", most / d, most / on.Repair.MaxLength, sum / Math.Max(1, n) / on.Repair.MaxLength, Math.Abs(a - b) / (d * d * d), Math.Abs(a - b) / Math.Abs(a));
         }
 
         static double Vol(DMesh3 m, Vector3d o) { double q = 0; foreach (int t in m.TriangleIndices()) { Index3i c = m.GetTriangle(t); q += (m.GetVertex(c.a) - o).Dot((m.GetVertex(c.b) - o).Cross(m.GetVertex(c.c) - o)) / 6; } return q; }

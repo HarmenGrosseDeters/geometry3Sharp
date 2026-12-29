@@ -85,7 +85,7 @@ def total(a):
     L = by["leftover"]; one = {}
     for f in L: one.setdefault(f[1].split("_")[0], f)
     allL, allF, allM = L, F, by["marked"]
-    for name, c in ((("smallest moves", 9), ("first moves", 13), ("limit 300,000", 19)) if V else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
+    for name, c in ((("now", 9), ("before", 13), ("first moves", 19)) if V else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
         L = [f for f in allL if len(f) > c]; F = [f for f in allF if len(f) > c]; by["marked"] = [f for f in allM if len(f) > c]; one = {}
         for f in L: one.setdefault(f[1].split("_")[0], f)
         for what, X in (("all leftovers", L), ("one per model", list(one.values())), ("open", [f for f in L if f[4] == "0"]), ("closed", [f for f in L if f[4] == "1"])):
@@ -99,18 +99,22 @@ def total(a):
         P = [(f, O[f[1]]) for f in allL if f[1] in O]; both = sum(f[19] == "1" and o[19] == "1" for f, o in P)
         print("old and new version on the same %d leftovers: old clean %d, new clean %d, both %d; only old: %s" % (len(P), sum(o[19] == "1" for f, o in P), sum(f[19] == "1" for f, o in P), both, [f[1][:8] + f[1][32:] for f, o in P if o[19] == "1" and f[19] != "1"]))
         print("without the option different between the versions:", sum(f[2] != o[2] or f[6] != o[6] for f, o in P), "; old version added %.0f s to these, new %.0f s" % (sum(int(o[21]) - int(o[7]) for f, o in P) / 1000, sum(int(f[21]) - int(f[7]) for f, o in P) / 1000))
-    ok = {f[1]: f for f in allL if f[9] == "1" and f[13] == "1"}; med = lambda x: sorted(x)[len(x) // 2] if x else 0.0
-    V = [f for f in V if f[1] in ok and "-" not in f[2:12]]
-    for name, i in (("largest move over the diagonal", 0), ("largest move over the bound", 1), ("points moved", 2), ("volume change over the diagonal cubed", 3), ("volume change over the volume", 4)):
-        n, o = [float(f[2 + i]) for f in V], [float(f[7 + i]) for f in V]; print("%s, %d cured by both: smallest moves median %.3g, 90 %% %.3g, most %.3g; first moves median %.3g, 90 %% %.3g, most %.3g; larger than with the first moves: %d" % (name, len(V), med(n), (sorted(n) or [0])[int(len(n) * .9)], max(n, default=0), med(o), (sorted(o) or [0])[int(len(o) * .9)], max(o, default=0), sum(p > q for p, q in zip(n, o))))
-    X = [f for f in V if len(f) > 17 and "-" not in f[15:18]]
-    for name, i in (("without the cure", 15), ("smallest moves", 16), ("first moves", 17)):
+    ok = {f[1]: f for f in allL if f[9] == "1" and f[13] == "1" and f[19] == "1"}; med = lambda x: sorted(x)[len(x) // 2] if x else 0.0
+    V = [f for f in V if f[1] in ok and len(f) > 23 and "-" not in f[2:12] + f[18:23]]; print("moves: %d cured by all" % len(V))
+    for name, i in (("largest move over the diagonal", 0), ("largest move over the bound", 1), ("mean move of the moved points over the bound", 2), ("volume change over the diagonal cubed", 3), ("volume change over the volume", 4)):
+        W = [[float(f[k + i]) for f in V] for k in (2, 7, 18)]
+        print("%s: " % name + "; ".join("%s median %.3g, 90 %% %.3g, most %.3g" % (t, med(n), (sorted(n) or [0])[int(len(n) * .9)], max(n, default=0)) for t, n in zip(("now", "before", "first moves"), W)) + "; now larger than before %d, than first %d" % (sum(p > q for p, q in zip(W[0], W[1])), sum(p > q for p, q in zip(W[0], W[2]))))
+    X = [f for f in V if "-" not in f[15:18] + f[23:24]]
+    for name, i in (("without the cure", 15), ("now", 16), ("before", 17), ("first moves", 23)):
         n = sorted(float(f[i]) for f in X); print("volume against the exact result over the diagonal cubed, %d, %s: median %.3g, 90 %% %.3g, most %.3g" % (len(X), name, med(n), (n or [0])[int(len(n) * .9)], max(n, default=0)))
-    long = [f for f in V if float(f[3]) > float(f[8]) / 2]; print("move more than half as long as the first one: %d" % len(long))
-    for f in long: print("  %s: move %s of the bound (first %s); volume against the exact result %s without, %s smallest, %s first" % (f[1], f[3], f[8], *f[15:18]))
-    for name, c in (("smallest moves", 11), ("first moves", 15), ("limit 300,000", 21)):
+    long = [f for f in V if float(f[3]) > float(f[19]) / 2]; print("move more than half as long as the first one: %d" % len(long))
+    for f in long: print("  %s: move %s of the bound (first %s); volume against the exact result %s without, %s now, %s first" % (f[1], f[3], f[19], f[15], f[16], f[23]))
+    for name, c in (("now", 11), ("before", 15), ("first moves", 21)):
         for what, Y in (("all booleans", allF), ("where the cure acts", allL + allM)):
             t, d2 = sum(int(f[7]) for f in Y), sum(int(f[c]) - int(f[7]) for f in allL + allM); print("time, %s, %s: %.0f s, added %.1f s = %.1f %%" % (name, what, t / 1000, d2 / 1000, 100 * d2 / max(1, t)))
+    P = [f for f in allL if len(f) > 21]
+    for x, y, c, d in (("before", "now", 13, 9), ("first moves", "now", 19, 9)): print("cured %s and not %s: %s; the other way round %d" % (x, y, [f[1][:8] + f[1][32:] for f in P if f[c] == "1" and f[d] != "1"], sum(f[c] != "1" and f[d] == "1" for f in P)))
+    print("not clean both times, more of a kind now than before:", sum(any(int(p) > int(q) for p, q in zip(f[10].split(","), f[14].split(","))) for f in P if f[9] != "1" and f[13] != "1"), "less of a kind:", sum(any(int(p) < int(q) for p, q in zip(f[10].split(","), f[14].split(","))) for f in P if f[9] != "1" and f[13] != "1"))
     print("clean ones: %.0f s off, %.0f s on" % (sum(int(f[7]) for f in by["clean"]) / 1000, sum(int(f[11]) for f in by["clean"]) / 1000))
     bad = [f for f in A if f[2] != "PASS"]; print("audited %d, not passed %d" % (len(A), len(bad)))
     for f in bad: print("  ", f)
