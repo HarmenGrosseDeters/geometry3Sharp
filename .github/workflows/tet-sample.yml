@@ -29,7 +29,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: tet-sample
+  group: parallel-reducer
   cancel-in-progress: false
 
 jobs:
@@ -62,7 +62,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(inputs.per_class == '1' && '1' || '4') }}
+      max-parallel: ${{ fromJSON(inputs.per_class == '1' && '1' || '2') }}
       matrix:
         part: ${{ fromJSON(inputs.per_class == '1' && '[0, 1]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]') }}
     steps:
