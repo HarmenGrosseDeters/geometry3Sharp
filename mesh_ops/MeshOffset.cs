@@ -288,10 +288,37 @@ namespace gs
             var read = new DoubledPartsReading(given, ReadOneSide);
             DoubledInput = read.Doubled;
             Mesh = read.Mesh;
-            try { return compute_all(); }
-            finally {
+            try {
+                Error = "";
+                failedWith = Status.Success;
+                bool ok = compute_all();
+                if (!ok)
+                    Error = failedWith == ResultStatus && failedBecause != null ? failedBecause : describe(ResultStatus);
+                return ok;
+            } finally {
                 Mesh = given;
                 if (CancelF == kept) CancelF = asked;
+            }
+        }
+
+        /// <summary> "" after a true Compute(), otherwise why it was false, in words (ResultStatus is the same as a value) </summary>
+        public string Error { get; private set; } = "";
+        const string OverlapRefusal = "the mesh overlaps itself, or a shell lies inside another of the same orientation: resolve it first, eg with MeshRobustRepair";
+        Status failedWith; string failedBecause;     // (the last fail(), whose reason holds only where its status is the one that stands)
+
+        static string describe(Status status)
+        {
+            switch (status) {
+                case Status.InvalidInput: return "invalid input";
+                case Status.NotClosed: return "the mesh has boundary edges: close it first, eg with MeshRobustRepair";
+                case Status.InsideOut: return "the mesh has a negative volume (its triangles face inward)";
+                case Status.InvalidParameters: return "invalid parameters: Distance must be finite, not zero and at most 2^900, CellSize at most half of |Distance| or RelativeCellSize in (0, 0.5], MaxBandSplitDepth and ExtraCertifyDepth not negative, BandTolerance finite";
+                case Status.GridTooLarge: return "the grid would be above MaxGridNodes and MaxStoredNodes: use a larger CellSize or raise the limits";
+                case Status.Empty: return "nothing is left: the inset is beyond the thickness of the part";
+                case Status.Failed: return "the contour is not closed and manifold, or not finite (Result is kept for diagnostics)";
+                case Status.Cancelled: return "cancelled";
+                case Status.NotResolved: return "not resolved at this grid: try SuggestedCellSize (with a larger MaxGridNodes)";
+                default: return "the offset failed";
             }
         }
 
@@ -454,7 +481,7 @@ namespace gs
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
             if (Mesh == null || Mesh.TriangleCount == 0)
-                return fail(Status.InvalidInput);
+                return fail(Status.InvalidInput, "the mesh is null or empty");
             double d = Distance;
             if (!(d != 0) || double.IsInfinity(d) || double.IsNaN(d) || !(Math.Abs(d) <= Math.Pow(2, 900)))
                 return fail(Status.InvalidParameters);      // (a Distance above 2^900 was InvalidInput through the extent check, #1786)
@@ -476,7 +503,7 @@ namespace gs
                 for (int q = 0; q < 3; ++q) {
                     Vector3d p = Mesh.GetVertex(tv[q]);
                     if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(p.z))
-                        return fail(Status.InvalidInput);
+                        return fail(Status.InvalidInput, "a vertex coordinate is not finite");
                     box0.Contain(p);
                 }
             }
@@ -484,7 +511,7 @@ namespace gs
                 return fail(Status.NotClosed);
             double extent = Math.Max(box0.MaxDim, Math.Abs(d));
             if (!(extent >= Math.Pow(2, -900) && extent <= Math.Pow(2, 900)))
-                return fail(Status.InvalidInput);
+                return fail(Status.InvalidInput, "the extent is outside [2^-900, 2^900]");
 
             // the scaled copy: extent in [1, 2)
             int k = -Exponent(extent);
@@ -534,14 +561,14 @@ namespace gs
                 // (the mesh as given is checked too, each piece read the way most of its area runs: the parity below makes a cavity of a shell nested in, or lying on, another of the
                 // same orientation, which is refused in a consistently wound input)
                 if (SkipOverlapCheckForTests == false && OverlapsItself(mesh))
-                    return fail(Status.InvalidInput);
+                    return fail(Status.InvalidInput, OverlapRefusal);
                 mesh = wound;
             }
             // #1832: the sign of the field is the ray parity of the input, which is the solid only where its winding number is 0 or 1
             // (an input that overlaps itself, or one shell nested in another of the same orientation, gets a cavity there)
             if (CancelF()) return fail(Status.Cancelled);
             if (SkipOverlapCheckForTests == false && OverlapsItself(mesh))
-                return fail(Status.InvalidInput);
+                return fail(Status.InvalidInput, OverlapRefusal);
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
@@ -1130,8 +1157,9 @@ namespace gs
         /// <summary> (internal) the nodes prove that no part is left: the largest distance from the input among the nodes not known to be outside is below |d| less sqrt(3) / 2 h (u is 1-Lipschitz, a part left has a node of its cell within that of its deepest point) </summary>
         internal static bool NodesExcludeAPart(double maxInsideU, double ad, double h) { return maxInsideU < ad - 0.8661 * h; }
 
-        bool fail(Status status)
+        bool fail(Status status, string because = null)
         {
+            failedWith = status; failedBecause = because;
             ResultStatus = status;
             return false;
         }
