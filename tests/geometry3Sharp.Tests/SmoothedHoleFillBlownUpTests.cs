@@ -1,3 +1,4 @@
+using System.Globalization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -414,6 +415,24 @@ namespace geometry3Sharp.Tests
             f.Apply();
             double ofTheHole = 10 * (around * around / (4 * Math.PI) + around * 0.1) / (0.25 * Math.Sqrt(3) * length * length);
             Assert.Equal(Math.Max(least, ofTheHole), f.OffsetLimit, 1e-6 * f.OffsetLimit);
+        }
+
+        [Fact]
+        public void ANewFiller_HasTheTwoNumbersOfTheOffsetLimit()
+        {
+            SmoothedHoleFill f = Fill(Horn(2, false));
+            Assert.Equal(200000, f.OffsetMaxTriangles);
+            Assert.Equal(10, f.OffsetHoleShares);
+        }
+
+        [Fact]
+        public void TheReason_NamesTheNumberThatApplied()
+        {
+            SmoothedHoleFill f = OffsetFill(Horn(2, false), 0.1, 100);
+            f.OffsetHoleShares = 0.5;       // (more than 100, less than the fill has)
+            Assert.False(f.Apply());
+            Assert.InRange(f.OffsetLimit, 101, 20000);
+            Assert.Contains($"beyond {f.OffsetLimit.ToString("N0", CultureInfo.InvariantCulture)} triangles", f.FailureReason);
         }
 
         [Fact]

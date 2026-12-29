@@ -625,7 +625,7 @@ namespace gs
             MostTriangles = Math.Max(MostTriangles, c.MostTriangles);
             RemeshWork += c.RemeshWork;
             PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
-                EndedRemeshings += c.EndedRemeshings;
+            EndedRemeshings += c.EndedRemeshings;
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
@@ -725,7 +725,7 @@ namespace gs
             AttemptCount += c.AttemptCount;
             grewTooLarge |= c.grewTooLarge;
             PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
-                EndedRemeshings += c.EndedRemeshings;
+            EndedRemeshings += c.EndedRemeshings;
             if (ok) {
                 FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
                 RefinedAndFaired = c.RefinedAndFaired;
