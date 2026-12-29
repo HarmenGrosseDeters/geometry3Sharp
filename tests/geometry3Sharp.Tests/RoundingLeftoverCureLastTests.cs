@@ -544,9 +544,12 @@ namespace geometry3Sharp.Tests
         /// <summary> the search for contacts passes over points where only open parts meet, not over those where an open part touches a closed one (in check mode the
         /// repair compares it with the search over all points) </summary>
         [Theory]
-        [InlineData(300, .3)]
-        [InlineData(410, .01)]
-        public void PointsOfOpenParts_ArePassedOverOnlyAlone(int seed, double length)
+        [InlineData(300, .3, false)]
+        [InlineData(410, .01, false)]
+        [InlineData(410, .01, true)]
+        [InlineData(300, .01, true)]
+        [InlineData(420, .01, true)]
+        public void PointsOfOpenParts_ArePassedOverOnlyAlone(int seed, double length, bool sameVertices)
         {
             ExactMeshBoolean off = NearlyEqualBodies(seed);
             off.RoundingLeftoverCure = false;
@@ -555,10 +558,11 @@ namespace geometry3Sharp.Tests
             int closed = m.MaxVertexID;
             Vector3d c = m.CachedBounds.Center;
             double far = length * m.CachedBounds.DiagonalLength;
-            // an open triangle at each point of two or more vertices, away from the middle
+            // open triangles at each point of two or more vertices, away from the middle: one with a vertex of its own, or one at every vertex there
             foreach (var at in off.Result.VertexIndices().GroupBy(v => off.Result.GetVertex(v)).Where(g => g.Count() > 1).ToList()) {
                 Vector3d d = (at.Key - c).Normalized, e = d.UnitCross(new Vector3d(.3, .5, .8));
-                m.AppendTriangle(m.AppendVertex(at.Key), m.AppendVertex(at.Key + far * d), m.AppendVertex(at.Key + far * d + 1e-3 * far * e));
+                foreach (int v in sameVertices ? at.ToList() : new List<int> { -1 })
+                    Assert.True(m.AppendTriangle(v >= 0 ? v : m.AppendVertex(at.Key), m.AppendVertex(at.Key + far * d), m.AppendVertex(at.Key + far * d + 1e-3 * far * e)) >= 0);
             }
             Assert.True(m.MaxVertexID > closed);
             Func<int, int> id = off.Rounding.PointIdF;
