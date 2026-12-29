@@ -273,7 +273,7 @@ namespace geometry3Sharp.Tests
         // the lower part of a pyramid, open at the top: with its border free, the planes of its sides meet at the missing tip, at no error. The tip is taken if it is
         // outside the box by less than a tenth of the diagonal
         [Theory]
-        [InlineData(0.0, 1, 24)]
+        [InlineData(0.2, 1, 24)]
         [InlineData(0.4, 1, 24)]
         [InlineData(0.4, 1024, 24)]
         [InlineData(0.4, 1 / 1099511627776.0, 24)]

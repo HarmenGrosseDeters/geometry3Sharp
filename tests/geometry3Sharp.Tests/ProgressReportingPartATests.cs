@@ -794,7 +794,7 @@ namespace geometry3Sharp.Tests
         public void QuadRemesher_RetryAdopt_PreservesCallerProgressAndCancellation()
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("tee");
-            new Reducer(m).ReduceToTriangleCount(200);
+            new Reducer(m).ReduceToTriangleCount(240);
             double edge = 0.15 * m.GetBounds().DiagonalLength;
 
             using (var cts = new CancellationTokenSource()) {

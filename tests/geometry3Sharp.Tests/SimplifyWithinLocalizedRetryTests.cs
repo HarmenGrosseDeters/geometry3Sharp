@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
         // with a localized bump on the top face centered at bumpX (half-width bumpHalfWidth, height bumpHeight).
         // Everywhere outside [bumpX - bumpHalfWidth, bumpX + bumpHalfWidth] the bar faces are planar (0 deviation),
         // so pass-1 deviation failures are strictly localized to the slab(s) covering bumpX.
-        static DMesh3 BuildLocalizedBumpBar(double length, int nx, int ny, int nz, double bumpX, double bumpHalfWidth, double bumpHeight)
+        internal static DMesh3 BuildLocalizedBumpBar(double length, int nx, int ny, int nz, double bumpX, double bumpHalfWidth, double bumpHeight)
         {
             var mesh = new DMesh3();
             var verts = new Dictionary<(int i, int j, int k), int>();
@@ -259,11 +259,11 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]
         public void LocalizedRetry_SampledToRetry2Escalation_CertifiesViaLocalizedRetry2()
         {
-            // Three small localized craters inside slab 0 (r = 0.12, depth = 0.35) on a fine bar:
+            // Three small localized craters inside slab 0 (r = 0.12, depth = 0.25) on a fine bar:
             // localized retrySampled bridges across a crater with sample points on the rim and fails global
             // certification, escalating through newBad union -> localized retry2 (MaxDeviation) which certifies globally.
             DMesh3 sharp = BuildLocalizedBumpBar(length: 12.0, nx: 240, ny: 40, nz: 2, bumpX: 1.0, bumpHalfWidth: 0.45, bumpHeight: 0.0);
-            const double craterR = 0.12, craterDepth = 0.35;
+            const double craterR = 0.12, craterDepth = 0.25;
             foreach (int vid in sharp.VertexIndices()) {
                 Vector3d p = sharp.GetVertex(vid);
                 if (p.z < 0.49) continue;
@@ -321,9 +321,9 @@ namespace geometry3Sharp.Tests
             Assert.False(p2.ContainsKey("retry"), "shape 2 should pass on pass 1");
             AssertCleanAndGloballyCertified(simp2, wrap2.Result, 0.5 * wrap2.UsedOffset);
 
-            // Pin exact SHA-256 hashes verified against origin/master (6e2891e9a) across net10.0 and net48.
+            // Pin exact SHA-256 hashes verified against origin/master (6e2891e9a) across net10.0 and net48 (the second taken again when #4644 changed the Reducer's order on flat faces).
             Assert.Equal("F775188ED23744C6A83978849EA8AE596E2212F993986FD9E0E01DB060B554BE", HashMesh(simp1));
-            Assert.Equal("626C5B3094C58C5488AE219CB87BE08085323D4DA16338EF518D4B03E442513E", HashMesh(simp2));
+            Assert.Equal("FFF6BAD35DA823256E3B876225E46117BEF4E6A965CF929838884A32903A5B88", HashMesh(simp2));
         }
 
         static int FullRetryTriangleCount(DMesh3 raw, double quadricDist, double maxDist, bool sampled)

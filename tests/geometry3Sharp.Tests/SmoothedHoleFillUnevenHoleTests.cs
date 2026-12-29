@@ -10,6 +10,13 @@ namespace geometry3Sharp.Tests
     // #2749, without the members that the change adds: this test also compiles against the library before it, and fails there (SmoothedHoleFillFlatTriangleTests has the details)
     public class SmoothedHoleFillUnevenHoleTests
     {
+        // the order of the Reducer before #4644: on flat faces the collapses pile up on few vertices, which leaves the uneven triangles these cases were found with
+        sealed class PilingReducer : Reducer
+        {
+            public PilingReducer(DMesh3 m) : base(m) { }
+            internal override float queue_priority(int eid, double err) => priority(err);
+        }
+
         // a box that is reduced or split at random, with a hole of 20 triangles: larger flat triangles in the input than PunchedBox has
         internal static DMesh3 UnevenBox(int seed, out EdgeLoop loop)
         {
@@ -18,7 +25,7 @@ namespace geometry3Sharp.Tests
             var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(sx, sy, 0.4)), EdgeVertices = 3 + q.Next(8) }; g.Generate();
             DMesh3 m = g.MakeDMesh();
             new MergeCoincidentEdges(m).Apply();
-            if (seed % 3 == 1) new Reducer(m).ReduceToTriangleCount(Math.Max(30, m.TriangleCount / (2 + q.Next(6))));
+            if (seed % 3 == 1) new PilingReducer(m).ReduceToTriangleCount(Math.Max(30, m.TriangleCount / (2 + q.Next(6))));
             if (seed % 3 == 2) {
                 List<int> edges = m.EdgeIndices().ToList();
                 for (int i = 0, n = edges.Count / 2; i < n; ++i) {

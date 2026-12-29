@@ -97,9 +97,9 @@ namespace geometry3Sharp.Tests
             const double reduceTol = 0.5;
             const double cellSize = 0.16;
 
-            // Pinned from origin/master (6c57b33b9, default UseLocalizedReplay = false):
-            const string MasterStandInHash = "605C99AB0C4DF9E2D4FD7634";
-            const int MasterStandInTris = 718;
+            // Pinned from origin/master (6c57b33b9, default UseLocalizedReplay = false), taken again when #4644 changed the Reducer's order on flat faces:
+            const string MasterStandInHash = "BF98B96063D2F3042799FA70";
+            const int MasterStandInTris = 716;
 
             // 1. Default (true): takes localized replay path and differs from legacy master hash (1211691 class)
             Assert.True(WindingContouring.UseLocalizedReplay);
@@ -137,7 +137,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void UseLocalizedReplay_False_SimplifyWithin_MatchesMasterPinnedHashes()
         {
-            // Pinned from origin/master (6c57b33b9, default UseLocalizedReplay = false):
+            // Pinned from origin/master (6c57b33b9, default UseLocalizedReplay = false), taken again when #4644 changed the Reducer's order on flat faces:
             const string MasterWrapSlabsHash = "24D5B258E98A0EE9F74149D8";
             const string MasterWrapSerialHash = "2281691E8F568429F9434E78";
 
