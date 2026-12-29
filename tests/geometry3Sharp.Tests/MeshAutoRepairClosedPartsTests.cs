@@ -191,6 +191,58 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // An open sheet without thickness has no volume that says anything: its corners are only rounded onto the plane. It is seen equally from both sides and stays as it is
+        [Fact]
+        public void ATiltedOpenSheet_StaysAsItIs()
+        {
+            for (int k = 0; k < 20; ++k) {
+                var sheet = new DMesh3();
+                Quaterniond turn = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 7 + 11 * k);
+                for (int i = 0; i < 9; ++i) sheet.AppendVertex(turn * new Vector3d(i % 3, i / 3 + 0.1 * (i % 3), 0));
+                for (int i = 0; i < 4; ++i) {
+                    int v = i % 2 + 3 * (i / 2);
+                    sheet.AppendTriangle(v, v + 1, v + 4);
+                    sheet.AppendTriangle(v, v + 4, v + 3);
+                }
+                var before = new DMesh3(sheet);
+                var orientation = new MeshRepairOrientation(sheet);
+                orientation.OrientComponents();
+                orientation.SolveGlobalOrientation();
+                Assert.Equal("", Invariance.Difference(before, sheet));
+            }
+        }
+
+        // A closed part that runs through itself: a cube with two inner walls that lie nearly on each other, each joined to it by a funnel. Its volume is negative, and it faces outward where it can be seen
+        [Fact]
+        public void AClosedPartOfNegativeVolume_GoesByWhatIsSeen()
+        {
+            DMesh3 m = Together(Box(0, 2), Box(0.1 * Vector3d.One, 1.8 * Vector3d.One, true), Box(0.11 * Vector3d.One, 1.78 * Vector3d.One, true));
+            Index3i[] all = m.TriangleIndices().Select(m.GetTriangle).ToArray();
+            Join(0, 12);
+            Join(11, 35);
+            Assert.True(m.IsClosed());
+            Assert.InRange(MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, -5, -1);
+            var before = new DMesh3(m);
+            var orientation = new MeshRepairOrientation(m);
+            orientation.OrientComponents();
+            orientation.SolveGlobalOrientation();
+            Assert.Equal("", Invariance.Difference(before, m));
+
+            // triangle t of the cube and i of a wall, which runs the other way, become a funnel between their edges
+            void Join(int t, int i)
+            {
+                Index3i o = all[t], w = all[i];
+                m.RemoveTriangle(t, false);
+                m.RemoveTriangle(i, false);
+                int[] c = { o.a, o.b, o.c }, d = c.Select(v => w.array.OrderBy(x => m.GetVertex(x).Distance(m.GetVertex(v))).First()).ToArray();
+                for (int j = 0; j < 3; ++j) {
+                    int n = (j + 1) % 3;
+                    m.AppendTriangle(c[j], c[n], d[n]);
+                    m.AppendTriangle(c[j], d[n], d[j]);
+                }
+            }
+        }
+
         // a second run on the turned mesh changes nothing
         [Fact]
         public void Orientation_ASecondRunChangesNothing()
