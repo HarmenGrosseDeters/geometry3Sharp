@@ -1751,10 +1751,16 @@ stays, and so does a hard-fixed one. Two sheets that lie at one position by roun
 **When it runs in a Boolean (#4491).** Last, in the same repair, on what every other stage left; a crossing or a contact first gets the searches of 9.2 and 9.5, where they were off. Only what
 `RoundingRetryOrders`, `RoundingLastOrders` or the cure of crossed contacts (9.3) can answer (few degenerate triangles and nothing else, or sheets crossed in an edge and no crossing or contact;
 `left_to_others`) stays as it is for them. What they leave is repaired once more from the exact result with the points at open edges free, and that result is taken if it is clean, or if it has
-fewer defects and no kind of them more. (Before, every result that touches itself was repaired again from the start: on slow web models that alone added 5 to 15 s.)
+fewer defects and no kind of them more. In the first repair as well: where the stage leaves more defects of some kind than there were before it, the repair without it is made and compared. (Before, every result that touches itself was repaired again from the start: on slow web models that alone added 5 to 15 s.)
 
 **What is accepted.** The walk happens beside the mesh. Its last state, or the best one with fewer defects and no kind of defect more, goes into the mesh only through the checks of
 the joint sample: no moved point on another one, every triangle and ghost within the drift bound, no part jumped over or taken to the wrong side (9.4).
+
+**The smallest moves** (`MeshRoundingRepair.SmallestMoves.cs`, #4491). The searches take the first move that works, of any size within the bound, and most of the points of a proposal need not move at all.
+In a tunnel example one point of a contact moved by two thirds of the bound at the corner of large flat faces, and a block of 64 m³ changed by 3e-4 m³, although a separation in the last places was enough.
+So at the end of the stage each moved point goes back to where it was if the result has no more defects of any kind then. What is left is halved as often as that still holds, first all points of a
+group (connected by triangles) together, then one by one; the number of halvings is found by bisection. Every step passes the checks of the joint sample. A triangle that is smaller than the bound in
+every direction still needs a move of its own size. The work has a limit of its own (250,000 pair tests); past it the moves stay as they are. In the tunnel example 2e-10 m³ are left.
 
 **Guarantees.** Except for the triangles taken out, which have no area, only positions change, so nothing with an area can be added, removed or turned around as a whole. The drift bound holds as for
 every edit. The defects fall with every change. A result that is clean without the option keeps its bits, with
