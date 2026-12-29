@@ -38,11 +38,50 @@ foreach (string id in args[0].Split(','))
             row["wrap_s"] = wrapTime - wrap.PhaseMilliseconds["lost_surface"] / 1000.0;
             row["share"] = wrap.LostSurfaceShare;
             row["lost"] = wrap.LostSurface;
+            if (mode == "fine") row["buried"] = Buried(input, wrap.Result, wrap.UsedOffset + 0.005 * diag, diag);
         }
         string line = JsonSerializer.Serialize(row);
         Console.WriteLine("ROW " + line);
         File.AppendAllText(outPath, line + "\n");
     }
+}
+
+// a second way to tell what was closed over, with nothing of the library's measure: from random points, along each random direction in which the input lets one out, how far is it until one leaves the wrap?
+// share of the points one can see from where that is more than reach in every such direction
+static double Buried(DMesh3 input, DMesh3 wrap, double reach, double diag)
+{
+    var rnd = new Random(7);
+    int[] ids = input.TriangleIndices().ToArray();
+    var upTo = new double[ids.Length];
+    double total = 0;
+    for (int i = 0; i < ids.Length; ++i) { double a = input.GetTriArea(ids[i]); if (a > 0) total += a; upTo[i] = total; }
+    var directions = new Vector3d[200];
+    for (int i = 0; i < directions.Length; ++i) { double z = 2 * rnd.NextDouble() - 1, t = 2 * Math.PI * rnd.NextDouble(), h = Math.Sqrt(1 - z * z); directions[i] = new Vector3d(h * Math.Cos(t), h * Math.Sin(t), z); directions[i].Normalize(); }
+    var points = new Vector3d[10000];
+    for (int i = 0; i < points.Length; ++i)
+    {
+        int k = Array.BinarySearch(upTo, rnd.NextDouble() * total);
+        if (k < 0) k = Math.Min(~k, ids.Length - 1);
+        double u = Math.Sqrt(rnd.NextDouble()), v = rnd.NextDouble();
+        points[i] = (1 - u) * input.GetTriVertex(ids[k], 0) + u * (1 - v) * input.GetTriVertex(ids[k], 1) + u * v * input.GetTriVertex(ids[k], 2);
+    }
+    var inputTree = new DMeshAABBTree3(input, true);
+    var wrapTree = new DMeshAABBTree3(wrap, true);
+    int seen = 0, buried = 0;
+    Parallel.For(0, points.Length, i =>
+    {
+        bool sees = false, near = false;
+        foreach (Vector3d d in directions)
+        {
+            var ray = new Ray3d(points[i] + 1e-6 * diag * d, d, true);
+            if (inputTree.FindNearestHitTriangle(ray) != DMesh3.InvalidID) continue;
+            sees = true;
+            if (wrapTree.FindNearestHitTriangle(ray, reach) != DMesh3.InvalidID) { near = true; break; }
+        }
+        if (sees) Interlocked.Increment(ref seen);
+        if (sees && !near) Interlocked.Increment(ref buried);
+    });
+    return seen == 0 ? -1 : (double)buried / seen;
 }
 
 static double WrapUnit(DMesh3 m) { double e = m.GetBounds().MaxDim; return PrintableCheck.ReadSizeMm(e) / e; }
@@ -60,8 +99,8 @@ static DMesh3 Canary(string id)
 {
     if (id == "@cube") return Box(0, 0, 0, 20, 20, 20);
     if (id == "@hollow") { var m = Box(0, 0, 0, 20, 20, 20); MeshEditor.Append(m, Box(5, 5, 5, 15, 15, 15, true)); return m; }
-    double w = int.Parse(id[5..]) / 10.0;
-    var poly = new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(40, 0), new Vector2d(40, 20), new Vector2d(20 + w / 2, 20), new Vector2d(20 + w / 2, 10), new Vector2d(20 - w / 2, 10), new Vector2d(20 - w / 2, 20), new Vector2d(0, 20) });
+    double w = id == "@blades" ? 0 : int.Parse(id[5..]) / 10.0;
+    var poly = id == "@blades" ? new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(40, 0), new Vector2d(40, 10), new Vector2d(20.25, 10), new Vector2d(20.25, 20), new Vector2d(20.15, 20), new Vector2d(20.15, 10), new Vector2d(19.85, 10), new Vector2d(19.85, 20), new Vector2d(19.75, 20), new Vector2d(19.75, 10), new Vector2d(0, 10) }) : new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(40, 0), new Vector2d(40, 20), new Vector2d(20 + w / 2, 20), new Vector2d(20 + w / 2, 10), new Vector2d(20 - w / 2, 10), new Vector2d(20 - w / 2, 20), new Vector2d(0, 20) });
     var gen = new TriangulatedPolygonGenerator { Polygon = new GeneralPolygon2d(poly) };
     DMesh3 mesh = gen.Generate().MakeDMesh();
     MeshExtrudeMesh ext = new MeshExtrudeMesh(mesh) { ExtrudedPositionF = (v, n, vid) => v + 20 * Vector3d.AxisZ };

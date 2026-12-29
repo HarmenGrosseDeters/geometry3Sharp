@@ -201,7 +201,7 @@ jobs:
           elif [ "$MODE" = "read" ]; then
             dotnet build benchmarks/WrapLossProbe -c Release -v q | tail -3
             P="dotnet benchmarks/WrapLossProbe/bin/Release/net10.0/SmallInputWrapBenchmark.dll"
-            $P @cube,@hollow,@slot3,@slot60 "$RUNNER_TEMP/meshes" "$RUNNER_TEMP/rows-$SHARD.jsonl" fine
+            $P @cube,@hollow,@slot3,@slot60,@blades "$RUNNER_TEMP/meshes" "$RUNNER_TEMP/rows-$SHARD.jsonl" fine
             timeout 1500 $P "$(tail -n +2 "$RUNNER_TEMP/shard.csv" | cut -d, -f1 | grep -vxE '667995|106884|302390|4af37d04f7ac.*' | paste -sd,)" "$RUNNER_TEMP/meshes" "$RUNNER_TEMP/rows-$SHARD.jsonl"
           else
             SOLID=(); if [ "$MODE" = solid ]; then SOLID=(--solid-only); fi
