@@ -223,7 +223,12 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(double.IsNaN(r.LostSolidLength) ? None : whole.ResultLosses, r.ResultLosses);
                 marked += double.IsNaN(r.LostSolidLength) ? 0 : 1;
             }
-            Assert.InRange(marked, 0, 3);
+            // (the search for changed parts comes after it: whether to look, and its own questions)
+            int after = 1;
+            Func<bool> count = () => { ++after; return false; };
+            MeshRobustRepair.thin_parts_not_kept(given, whole.Mesh, count, out _, out _);
+            MeshRobustRepair.shrunk_parts(given, whole.Mesh, count);
+            Assert.InRange(marked, 0, 3 + after);
         }
 
         [Fact]

@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// MeshAlphaWrap.FitToInput (issue #4474): the wrap snapped onto its input and refined where its triangles still lie away from it. The
     /// result is clean and of the wrap's topology, its volume and distances are far nearer to the input than those of the wrap and of
-    /// SnapToInput, a gap the wrap closed stays closed, a result that is worse than the plain wrap is not returned, and the result is the same for every
+    /// the wrap that is only snapped onto it, a gap the wrap closed stays closed, a result that is worse than the plain wrap is not returned, and the result is the same for every
     /// MaxThreads and window.
     /// </summary>
     public class AlphaWrapFitTests
@@ -83,10 +83,6 @@ namespace geometry3Sharp.Tests
             var off = Wrap(LShape(), false);
             Assert.Null(off.FitReport);
             Assert.False(off.PhaseMilliseconds.ContainsKey("fit") || off.PhaseMilliseconds.ContainsKey("snap"));
-            // SnapToInput alone is not changed by the new code either: no fit runs
-            var snap = Wrap(LShape(), false, w => w.SnapToInput = true);
-            Assert.Null(snap.FitReport);
-            Assert.Equal(off.Result.TriangleCount, snap.Result.TriangleCount);
         }
 
         [Theory]
@@ -97,11 +93,12 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = name == "lshape" ? LShape() : name == "sphere" ? Sphere() : Cubes(5, 3, 5, (x, y, z) => z <= x);
             var plain = Wrap(input, false);
-            var snap = Wrap(input, false, w => w.SnapToInput = true);
+            var snap = new AlphaWrapSnapPass(new DMesh3(plain.Result, true), input);
+            Assert.True(snap.Compute());
             var fit = Wrap(input, true);
             AssertClean(fit.Result, name);
             Assert.False(fit.FitReport.KeptPlainWrap);
-            Assert.Null(fit.SnapReport);
+            Assert.Equal(0.5 * fit.UsedOffset, fit.FitReport.Tolerance);
             Assert.Equal(Euler(plain.Result), Euler(fit.Result));
             double v = Volume(input), vp = Math.Abs(Volume(plain.Result) - v) / v, vf = Math.Abs(Volume(fit.Result) - v) / v;
             Assert.True(vp > 0.01, $"{name}: the wrap is too good for this test: {vp}");
@@ -109,7 +106,7 @@ namespace geometry3Sharp.Tests
             Assert.True(vf < 0.5 * vp && vf < 0.5 * fit.FitReport.Tolerance * MeshMeasurements.AreaT(input, input.TriangleIndices()) / v, $"{name}: volume error {vf}, plain {vp}");
             if (name != "sphere") Assert.True(vf < 0.004 && vf < 0.2 * vp, $"{name}: volume error {vf}, plain {vp}");
             Distances(plain.Result, input, out double mp, out double xp);
-            Distances(snap.Result, input, out double ms, out double xs);
+            Distances(snap.Mesh, input, out double ms, out double xs);
             Distances(fit.Result, input, out double mf, out double xf);
             Assert.True(mf < 0.5 * ms && mf < (name == "sphere" ? 0.3 : 0.1) * mp, $"{name}: mean distance {mf}, snapped {ms}, plain {mp}");
             Assert.True(xf < xs && xf < xp, $"{name}: largest distance {xf}, snapped {xs}, plain {xp}");
@@ -527,14 +524,74 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void WithSnapToInput_TheSnapReportDescribesTheFittedResult()
+        public void TheFit_BeginsWithTheSnappedWrap()
         {
-            var w = Wrap(LShape(), true, x => x.SnapToInput = true);
-            var snap = Wrap(LShape(), false, x => x.SnapToInput = true);
-            Assert.NotNull(w.FitReport);
-            Assert.Equal("", Invariance.GeometricDifference(Wrap(LShape(), true).Result, w.Result));
-            Assert.True(w.SnapReport.HausdorffUpper < snap.SnapReport.HausdorffLower);
-            Assert.Equal(snap.SnapReport.Vertices, w.SnapReport.Vertices);
+            // without a single round of either pass the wrap stays as it is: nothing else changes it
+            var plain = Wrap(LShape(), false);
+            DMesh3 before = null;
+            Wrap(LShape(), true, x => { x.ConfigureSnap = p => p.Rounds = 0; x.ConfigureFit = p => before = new DMesh3(p.Mesh, true); });
+            Assert.Equal("", Invariance.GeometricDifference(plain.Result, before));
+            Wrap(LShape(), true, x => x.ConfigureFit = p => before = new DMesh3(p.Mesh, true));
+            var snap = new AlphaWrapSnapPass(new DMesh3(plain.Result, true), LShape());
+            Assert.True(snap.Compute());
+            Assert.Equal("", Invariance.GeometricDifference(snap.Mesh, before));
+        }
+
+        [Fact]
+        public void PointLimitReached_IsNotFitted()
+        {
+            DMesh3 input = AlphaWrapTests.Ellipsoid(1, 1, 1);
+            var off = new MeshAlphaWrap(input) { MaxSteinerPoints = 30 };
+            Assert.False(off.Compute());
+            var on = new MeshAlphaWrap(input) { MaxSteinerPoints = 30, FitToInput = true };
+            Assert.False(on.Compute());
+            Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, on.Status);
+            Assert.Null(on.FitReport);
+            Assert.Equal("", Invariance.GeometricDifference(off.Result, on.Result));
+        }
+
+        [Fact]
+        public void Cancel_AtAnyQuestion_EvenIfCancelFReturnsTrueOnlyOnce()
+        {
+            // CancelF true on the n-th call after the wrap only: whatever step asks, the cancel is kept
+            int calls = 0, at = int.MaxValue;
+            bool following = false;
+            DMesh3 input = LShape();
+            var w = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 100, FitToInput = true, MaxThreads = 1, Points = input.Vertices().ToList() };
+            AlphaWrapSnapPass snap = null; AlphaWrapFitPass fit = null;
+            w.ConfigureSnap = p => { following = true; snap = p; };
+            w.ConfigureFit = p => fit = p;
+            w.CancelF = () => following && System.Threading.Interlocked.Increment(ref calls) == at;
+            Assert.True(w.Compute());
+            int all = calls;
+            Assert.True(all > 20, "questions " + all);
+            // both passes ask themselves, not only the steps after them
+            foreach (Func<bool> ask in new[] { snap.CancelF, fit.CancelF }) {
+                calls = 0; at = 1;
+                Assert.True(ask());
+            }
+            // (the last ones are those of the comparison with the plain wrap: each of them)
+            for (at = 1; at <= all; at += at < all - 12 ? Math.Min(Math.Max(1, all / 60), all - 12 - at) : 1) {
+                calls = 0; following = false;
+                Assert.False(w.Compute(), "question " + at + " of " + all);
+                Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
+                Assert.Null(w.Result);
+                Assert.Null(w.FitReport);
+            }
+        }
+
+        [Fact]
+        public void Cancel_DuringTheSnap()
+        {
+            DMesh3 input = LShape();
+            bool snapping = false;
+            var w = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, FitToInput = true };
+            w.ConfigureSnap = p => snapping = true;
+            w.CancelF = () => snapping;
+            Assert.False(w.Compute());
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
+            Assert.Null(w.Result);
+            Assert.Null(w.FitReport);
         }
 
         [Fact]
