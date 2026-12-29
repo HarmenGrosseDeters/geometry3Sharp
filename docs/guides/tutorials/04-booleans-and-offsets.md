@@ -70,7 +70,7 @@ DMesh3 exactResult = exactOp.Result;
 
 ## 2. Fail-Closed Diagnosis & Repair (`SolidBooleanPipeline`)
 
-Real triangle soups frequently arrive with open cracks or inverted shell winding. By default, `SolidBooleanPipeline` refuses both instead of guessing geometry silently: callers run O(V + T) `Diagnose()` first, inspect `Report.InputDiagnostics` and strongly typed `Report.Remediations`, and opt into specific policies (`AutoRepair`, `ByNesting`, `TargetFraction`).
+Real triangle soups frequently arrive with open cracks or inverted shell winding. `Compute()` by default repairs such an input on a copy and refuses what it cannot confirm (`RepairOnRefusal`). To decide yourself, run O(V + T) `Diagnose()` first, inspect `Report.InputDiagnostics` and strongly typed `Report.Remediations`, and opt into specific policies (`AutoRepair`, `ByNesting`, `TargetFraction`).
 
 <!-- snippet: Tutorial04BooleansAndOffsetsExample.cs#t04_pipeline_diagnose -->
 ```csharp
@@ -138,6 +138,8 @@ mcOffset.Generate();
 <!-- /snippet -->
 
 For production closed offsets and CAD insets (`d = ±0.12` on an L-block of volume `2.880000`), pick between `gs.MeshOffset` (rounded convex edges + certified distance band `BandDeviation`) and `gs.MeshMiteredOffset` (exact offset half-spaces intersected/unioned in `ExactMeshBoolean`).
+
+Experimental: `MeshMiteredOffset` needs `#pragma warning disable G3EXP005` (see the README).
 
 <!-- snippet: Tutorial04BooleansAndOffsetsExample.cs#t04_certified_and_mitered_offsets -->
 ```csharp

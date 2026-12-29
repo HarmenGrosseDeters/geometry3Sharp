@@ -49,9 +49,9 @@ namespace gs
         /// Count &gt; limit, not the full set): when Count &lt;= limit, the returned sorted list is the complete set
         /// of self-intersecting non-degenerate triangle pairs of mesh.
         /// </summary>
-        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit)
+        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
-            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1);
+            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel);
         }
 
         /// <summary>
@@ -298,14 +298,17 @@ namespace gs
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes);
-                    List<Index2i> tasks = tree.SelfPairTasks(256);
+                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes;
+                    var tree = new TriangleBoxTree(joinBoxes);
+                    // (#4050) many layers close together: without the pairs that are apart along a normal
+                    CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, joinBoxes, getTri);
+                    List<Index2i> tasks = layers != null ? layers.Tasks : tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
                         if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
                         List<Index2i> local = null;
                         long w = 0;
-                        tree.SelfPairs(tasks[k], (i, j) => {
+                        Func<int, int, bool> visit = (i, j) => {
                             if (cancel.IsCancellationRequested) return false;
                             ++w;
                             int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
@@ -315,12 +318,13 @@ namespace gs
                                 if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;
                             }
                             return true;
-                        });
+                        };
+                        if (layers != null) layers.SelfPairs(tasks[k], visit); else tree.SelfPairs(tasks[k], visit);
                         found[k] = local;
                         System.Threading.Interlocked.Add(ref work, w);
                     });
                 } else {
-                    found = outlier_join(tids, part, getTri, maxPairs, decide, cancel, ref count, ref work);
+                    found = outlier_join(tids, part, CloseLayerPairs.TryBuild(part, boxes, getTri), getTri, maxPairs, decide, cancel, ref count, ref work);
                 }
             } else {
                 found = hub_join(mesh, tids, boxes, hubList.ToArray(), maxPairs, decide, cancel, ref count, ref work);
@@ -335,10 +339,10 @@ namespace gs
         }
 
         // (#2359 Stage 1) partitioned self-join when hubList == null: disjoint (N,N), (O,N), (O,O) items in fixed order
-        static List<Index2i>[] outlier_join(List<int> tids, OutlierBoxPartition part, OutlierBoxPartition.GetTriangleDelegate getTri,
+        static List<Index2i>[] outlier_join(List<int> tids, OutlierBoxPartition part, CloseLayerPairs layers, OutlierBoxPartition.GetTriangleDelegate getTri,
             int maxPairs, Func<int, int, bool> decide, System.Threading.CancellationToken cancel, ref int count, ref long work)
         {
-            List<Index2i> normTasks = part.NormTree != null ? part.NormTree.SelfPairTasks(256) : new List<Index2i>();
+            List<Index2i> normTasks = layers != null ? layers.Tasks : part.NormTree != null ? part.NormTree.SelfPairTasks(256) : new List<Index2i>();
             int outCount = part.NormTree != null ? part.OutlierIndices.Length : 0;
             const int OutBlock = 16;
             int outBlocks = (outCount + OutBlock - 1) / OutBlock;
@@ -364,7 +368,7 @@ namespace gs
                 long w = 0;
                 bool stop = false;
                 if (item < normTasks.Count) {
-                    part.NormTree.SelfPairs(normTasks[item], (ni, nj) => {
+                    Func<int, int, bool> visit = (ni, nj) => {
                         if (cancel.IsCancellationRequested) return false;
                         ++w;
                         int a = normIdx[ni], b = normIdx[nj];
@@ -374,7 +378,8 @@ namespace gs
                             if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref cnt) >= maxPairs) return false;
                         }
                         return true;
-                    });
+                    };
+                    if (layers != null) layers.SelfPairs(normTasks[item], visit); else part.NormTree.SelfPairs(normTasks[item], visit);
                 } else if (item < normTasks.Count + outBlocks) {
                     int bi = item - normTasks.Count;
                     int from = bi * OutBlock, to = Math.Min(outCount, from + OutBlock);
@@ -455,6 +460,7 @@ namespace gs
                     (members[g] ?? (members[g] = new List<int>())).Add(i);
             }
             TriangleBoxTree treeN = null;
+            CloseLayerPairs layersN = null;     // (#4050, as in the join without hubs; of treeN or of partN.NormTree)
             OutlierBoxPartition partN = null;
             long[] ooCandsN = null;
             if (withoutHub.Count > 0) {
@@ -472,6 +478,7 @@ namespace gs
                         return new List<Index2i>[0];
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
                     System.Threading.Interlocked.Add(ref work, ooWorkN);
+                    layersN = CloseLayerPairs.TryBuild(partN, nb, getNoHubTri);
                 }
             }
             // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
@@ -485,6 +492,10 @@ namespace gs
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);
                     treeN = new TriangleBoxTree(nb);
+                    layersN = CloseLayerPairs.TryBuild(treeN, nb, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                        Index3i tv = mesh.GetTriangle(tids[withoutHub[idx]]);
+                        v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                    });
                 }
             }
             var treeG = new TriangleBoxTree[nh];
@@ -531,7 +542,7 @@ namespace gs
             // the items, in a fixed order
             var items = new List<JoinItem>();
             TriangleBoxTree selfTree = partN != null ? partN.NormTree : treeN;
-            List<Index2i> tasksN = selfTree != null ? selfTree.SelfPairTasks(256) : null;
+            List<Index2i> tasksN = layersN != null ? layersN.Tasks : selfTree != null ? selfTree.SelfPairTasks(256) : null;
             if (tasksN != null)
                 for (int k = 0; k < tasksN.Count; ++k)
                     items.Add(new JoinItem { Kind = 0, A = k });
@@ -625,20 +636,22 @@ namespace gs
                 switch (it.Kind) {
                     case 0:
                         if (partN == null) {
-                            treeN.SelfPairs(tasksN[it.A], (i, j) => {
+                            Func<int, int, bool> visit = (i, j) => {
                                 if (cancel.IsCancellationRequested) return false;
                                 ++w;
                                 test(withoutHub[i], withoutHub[j]);
                                 return !stop;
-                            });
+                            };
+                            if (layersN != null) layersN.SelfPairs(tasksN[it.A], visit); else treeN.SelfPairs(tasksN[it.A], visit);
                         } else {
                             int[] normIdx = partN.NormalIndices;
-                            partN.NormTree.SelfPairs(tasksN[it.A], (ni, nj) => {
+                            Func<int, int, bool> visit = (ni, nj) => {
                                 if (cancel.IsCancellationRequested) return false;
                                 ++w;
                                 test(withoutHub[normIdx[ni]], withoutHub[normIdx[nj]]);
                                 return !stop;
-                            });
+                            };
+                            if (layersN != null) layersN.SelfPairs(tasksN[it.A], visit); else partN.NormTree.SelfPairs(tasksN[it.A], visit);
                         }
                         break;
                     case 5: {

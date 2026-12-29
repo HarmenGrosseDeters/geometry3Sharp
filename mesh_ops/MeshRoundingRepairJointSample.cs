@@ -213,6 +213,9 @@ namespace g3
                 v = sampleCopies[0];
                 if (seen.Add(v) == false || sampleCopies.TrueForAll(sample_movable) == false)
                     return;
+                // (only the cure for open surfaces moves a point at an open edge)
+                if (samplePoints && MovePointsAtOpenEdges == false && sampleCopies.Exists(Mesh.IsBoundaryVertex))
+                    return;
                 double r;
                 if (samplePoints) {
                     // (the size of the smallest ball, not what is left from here: a point at the end of its room can still go back)
@@ -242,7 +245,7 @@ namespace g3
                         add(n, false);
             }
             ring.Sort(conflict_order);
-            int most = Math.Min(JointSampleVertices, ring.Count);
+            int most = Math.Min(JointSampleVertices, ring.Count), smaller = sample_small_first() ? levels_to_ulp(ring, room) : 0;
             for (int i = from; i < to && (samplePoints || JointSampleProposals < JointSampleBudget) && pairTests < samplePairTestsEnd; ++i) {
                 int k = most < 2 ? 1 : 2 + i % (most - 1);
                 sample_clear();
@@ -254,7 +257,9 @@ namespace g3
                         chosen.Add(v);
                 }
                 foreach (int v in chosen) {
-                    double s = room[v] / (1 << sample_next(SearchSizes)) / (1 << 20);
+                    // (small moves first: from the last place up to the sizes of the other samples)
+                    int level = sample_next(SearchSizes) + (int)((long)smaller * (to - 1 - i) / (to - from));
+                    double s = room[v] / (1L << level) / (1 << 20);
                     int x = sample_next(1 << 20), y = sample_next(1 << 20), z = sample_next(1 << 20);
                     Vector3d p = Mesh.GetVertex(v) + s * new Vector3d(x - (1 << 19), y - (1 << 19), z - (1 << 19));
                     if (samplePoints)
@@ -339,8 +344,8 @@ namespace g3
         void joint_sample_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
-            samplePairTestsEnd = pairTests + (samplePoints ? OpenEdgeMaxPairTests - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
-            int[] rounds = samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
+            samplePairTestsEnd = pairTests + (samplePoints ? (MovePointsAtOpenEdges ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
+            int[] rounds = sample_small_first() ? CrossedContactRounds : samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
             bool any = true;
             while (any) {
@@ -376,7 +381,7 @@ namespace g3
                             if (any == false)
                                 any = sample_defect(sample_corners(e.Tris), crossed, badSet, from, to);
                 }
-                if (samplePoints && any == false && walk_stage(pairs, bad, crossedEdges))
+                if (samplePoints && any == false && (sample_small_first() == false || CrossedContactWalk) && walk_stage(pairs, bad, crossedEdges))
                     any = true;
                 if (any) {
                     pairs = intersecting_pairs();

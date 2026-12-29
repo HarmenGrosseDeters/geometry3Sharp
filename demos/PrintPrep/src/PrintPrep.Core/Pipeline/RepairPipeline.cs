@@ -32,6 +32,8 @@ public sealed record RepairResult(
     /// <summary>Hollow spaces of the file that are solid in the part: the number by the library, and each with its volume and place (RepairForPrint).</summary>
     public int HollowSpacesFilled { get; init; }
     public IReadOnlyList<FilledHollows.Space> Filled { get; init; } = [];
+    /// <summary>A narrow space or a thin gap of the file is solid, at least in part, and it is none of the hollow spaces above, eg a gap at rounding level that is closed on one side.</summary>
+    public bool NarrowSpaceFilled { get; init; }
 }
 
 public static class RepairPipeline
@@ -133,7 +135,8 @@ public static class RepairPipeline
                 null)
             {
                 HollowSpacesFilled = repair.HollowSpacesFilled,
-                Filled = filled
+                Filled = filled,
+                NarrowSpaceFilled = applied && repair.HollowSpacesFilled == 0 && repair.ResultLosses.HasFlag(MeshRobustRepair.Losses.NarrowSpace)
             };
         }
         catch (Exception ex)

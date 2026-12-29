@@ -37,6 +37,14 @@ if (!free.Ok)
 - This package no longer pulls in the `Clipper2` NuGet package. Add an explicit `PackageReference` to `Clipper2` if you call `Clipper2Lib` directly, and alias or qualify shared enum names (`using FillRule = g3.Clipper2.FillRule;`) to avoid `CS0104`.
 - `ClipperFrame` no longer exposes Clipper2 integer conversion helpers (`ToPoint64`, `ToPoint64Displacement`, `ToVector2d(Point64)`, `ToPath64`, `ToPaths64`, `ToPolygon2d(Path64)`, `ToPolyLine2d(Path64)`, `ToGeneralPolygons(PolyTree64)`). `Origin`, `Scale`, `Resolution`, constructors, `ForBounds`, and constants remain public.
 
+## 2D Irregular Polygon Nesting (`Nesting2d`)
+
+`Nesting2d` deterministically packs irregular `GeneralPolygon2d` parts (including concave outlines and holes) onto rectangular sheets (`Nesting2dOptions`: `SheetWidth`, `SheetHeight`, `Margin`, `PartSpacing`, `RotationStepDegrees`, `MaxSheets`, `MaxCandidatesPerOrientation`, `MaxPlacementAttempts`, `Cancel`).
+
+- Input parts are centered at their local bounding-box minimum, cleaned via `Clipper2Polygons.Union` (empty or multi-region splits fail with `InvalidInput`), snapped onto the sheet's shared `ClipperFrame` grid, sorted by descending net area (then bounding-box area, then original index), and packed via bottom-left-fill over vertex-alignment candidates.
+- All clearance offsets (`PartSpacing / 2`; sub-grid positive spacing is conservatively rounded up to one grid unit per part) and overlap checks execute on the shared `ClipperFrame` per sheet, guaranteeing zero pairwise overlap for returned `PlacedPolygon`s and every placed vertex inside `[Margin, SheetWidth - Margin] × [Margin, SheetHeight - Margin]`.
+- Unplaceable or oversized parts are reported in `UnplacedPartIndices` (`Nesting2dStatus.PartialPlacement`). Power-of-two scaling produces bit-identical scaled placements. `Nesting2d`'s own rotation trigonometry (`CosSinDegrees`) is libm-free; vendored `ClipperOffset` (used when `PartSpacing > 0`) calls `System.Math` transcendentals/`Pow`.
+
 ## Further Reading
 
 - [2D Polygon Booleans & Offsets guide](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2) and [Operations Index](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/OPERATIONS.md#2d-polygon-booleans-and-offsets-optional-package).

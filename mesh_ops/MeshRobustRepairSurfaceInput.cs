@@ -108,7 +108,8 @@ namespace gs
         /// <summary> WrapInput: how far the result lies outside the surfaces of the input, in its units (the offset of the wrap; around a single sheet up to 1.5 times as far at some spots, and where surfaces meet or lie close, and the wrap bridges the corner or the gap, up to about 4 times); 0 if the result is no such wrap </summary>
         public double UsedSurfaceThickness { get; private set; }
 
-        bool inputWrapFailed;
+        // (wrapOfFileFailed: any wrap of the file as given, for NextStep only)
+        bool inputWrapFailed, wrapOfFileFailed;
 
         // WrapInput, in the working frame, before any repair: true with the wrap in Mesh. false: not such a file, no clean wrap, or cancelled
         bool wrap_surface_input()
@@ -228,6 +229,12 @@ namespace gs
         // the wrap of a mesh as it is, simplified and checked, in an instance of its own. null: too coarse for its parts, not clean, or cancelled
         MeshRobustRepair wrap_as_given(DMesh3 given)
         {
+            MeshRobustRepair wrap = clean_wrap_of(given);
+            wrapOfFileFailed |= wrap == null;
+            return wrap;
+        }
+        MeshRobustRepair clean_wrap_of(DMesh3 given)
+        {
             // (the timer still runs from the last phase of this instance: the repair before may have run in copies, whose time is not the wrap's)
             phase_timer.Restart();
             double diagonal = MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
@@ -272,6 +279,7 @@ namespace gs
             // (what describes the replaced repair and is not in take_attempt)
             AcceptedAsGiven = ResolvedOpenInput = HollowSpacesPutBack = TopologyChanged = false;
             HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsUnderAHole = 0;
+            UnclearShellPoints = OtherFilledShellPoints = null;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             GenusBefore = GenusAfter = double.NaN;

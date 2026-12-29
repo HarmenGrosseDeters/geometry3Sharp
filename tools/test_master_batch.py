@@ -301,6 +301,65 @@ class ShortenedRun(unittest.TestCase):
                 self.assertEqual(code, p.returncode, p.stderr)
 
 
+class ReuseARunOfTheSameTree(unittest.TestCase):
+    """Owner 2026-12-28: a batch does not run the net10.0 and Windows tests again on a tree that a full run already tested."""
+
+    def git(self, tree_of_merged="T", ancestor=True, parents=2):
+        values = {"H^1": "B", "H^2": "M" if parents == 2 else None, "H^{tree}": "T", "M^{tree}": tree_of_merged}
+
+        def line(*args):
+            if args[0] == "merge-base":
+                self.assertEqual(("merge-base", "--is-ancestor", "B", "M"), args)
+                return "" if ancestor else None
+            return values[args[-1]]
+        return line
+
+    def legs(self, **change):
+        names = ["linux", "linux-b", "linux-c", "linux-d", "linux-e", "linux-f", "linux-g"]
+        out = [{"name": n, "conclusion": "success", "steps": [{"name": "Test (net10.0)", "conclusion": "success"}]} for n in names]
+        out.append({"name": "windows-net10", "conclusion": "success",
+                    "steps": [{"name": "Test the platform-sensitive set and the changed areas (net10.0, Windows)", "conclusion": "success"}]})
+        out.append({"name": "linux-tools", "conclusion": "success", "steps": []})
+        for name, value in change.items():
+            job = next(j for j in out if j["name"] == name.replace("_", "-"))
+            if value == "absent":
+                out.remove(job)
+            elif value == "tests skipped":
+                job["steps"] = [{"name": job["steps"][0]["name"], "conclusion": "skipped"}]
+            else:
+                job["conclusion"] = value
+        return out
+
+    def reused(self, git=None, run=None, jobs=None):
+        run = dict({"id": 7, "head_sha": "M", "event": "pull_request", "conclusion": "success"}, **(run or {}))
+        return mb.reused_run("H", lambda sha: [run], lambda r: jobs or self.legs(), git or self.git())
+
+    def test_a_full_run_of_the_merged_commit_is_reused(self):
+        self.assertEqual(7, self.reused())
+
+    def test_another_tree_is_not(self):
+        self.assertIsNone(self.reused(git=self.git(tree_of_merged="U")))       # (master moved: the merge is a new tree)
+        self.assertIsNone(self.reused(git=self.git(ancestor=False)))          # (the run may have merged a master that is not in it)
+        self.assertIsNone(self.reused(git=self.git(parents=1)))
+
+    def test_only_a_green_run_that_ran_every_test_leg(self):
+        self.assertIsNone(self.reused(run={"conclusion": "failure"}))
+        self.assertIsNone(self.reused(run={"event": "schedule"}))
+        self.assertIsNone(self.reused(run={"head_sha": "X"}))
+        for change in ({"linux_c": "failure"}, {"linux_g": "absent"}, {"linux_b": "tests skipped"}, {"windows_net10": "absent"},
+                       {"windows_net10": "tests skipped"}):
+            self.assertIsNone(self.reused(jobs=self.legs(**change)), change)
+
+    def test_an_api_error_runs_everything(self):
+        def fail(sha):
+            raise OSError("api")
+        self.assertIsNone(mb.reused_run("H", fail, lambda r: [], self.git()))
+
+    def test_a_new_linux_leg_that_failed_is_not_a_tested_run(self):
+        base = jobs("success", linux_d="cancelled")
+        self.assertFalse(mb.tested(base))
+
+
 class Bisect(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

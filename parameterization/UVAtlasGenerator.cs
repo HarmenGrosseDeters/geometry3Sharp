@@ -740,7 +740,8 @@ namespace g3
                 if (c.Injective) return c;
             }
             r = new TutteEmbedding(c.Disc).Compute();
-            if (!r.Succeeded) {
+            // (a map with a few rounded triangles is still judged by the atlas's own test below)
+            if (!r.Succeeded && r.Status != ParameterizationStatus.FlippedTriangles) {
                 Error = "no injective parameterization of a chart: " + r.Error;
                 return null;
             }

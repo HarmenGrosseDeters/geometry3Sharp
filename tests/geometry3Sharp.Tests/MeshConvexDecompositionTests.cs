@@ -524,7 +524,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static void AssertMeshesBitIdentical(DMesh3 expected, DMesh3 actual, string label)
+        internal static void AssertMeshesBitIdentical(DMesh3 expected, DMesh3 actual, string label)
         {
             Assert.Equal(expected.VertexCount, actual.VertexCount);
             Assert.Equal(expected.TriangleCount, actual.TriangleCount);

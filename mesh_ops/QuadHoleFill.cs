@@ -98,6 +98,7 @@ namespace gs
                 foreach (int[] p in pieces) { faces.List.Add(p); faces.Added.Add(true); }
             }
             DPolyMesh result = Build(r, faces.List);
+#pragma warning disable G3EXP004
             if (QuadRemesher.OpenReason(result) != null) { why = "still open: " + QuadRemesher.OpenReason(result); return null; }
             PolyMeshMetrics pm = PolyMeshMetrics.Compute(result);
             if (!pm.IsManifold || pm.MaxSides > maxSides) { why = "not manifold (edges " + pm.NonManifoldEdges + ", inconsistent " + pm.InconsistentEdges + ", vertices " + pm.NonManifoldVertices + ") or sides " + pm.MaxSides; return null; }
@@ -116,6 +117,7 @@ namespace gs
             if (!(area <= MaxAreaRatio * input)) { why = "area " + (area / input).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " of the input's"; return null; }
             double least = QuadRemesher.Coverage(result, surface, out double _);
             if (!(least >= QuadRemesher.MinOpenCoverage)) { why = "coverage " + least.ToString("F3", System.Globalization.CultureInfo.InvariantCulture); return null; }
+#pragma warning restore G3EXP004
             added = faces.Added.Count(a => a); why = null;
             return result;
         }

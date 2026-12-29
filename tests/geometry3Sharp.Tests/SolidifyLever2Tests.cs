@@ -1120,6 +1120,7 @@ namespace geometry3Sharp.Tests
             double cellSize = 0.5, reduceTol = 0.5;
             DMesh3 pass1Probe = new DMesh3(probe.Mesh);
             var red = new Reducer(pass1Probe) {
+                CheckSelfIntersections = false,     // (the case needs the plain pass with its crossings)
                 AreaWeightedQuadrics = false,
                 EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad),
                 MinCollapseTriangleQuality = 0.05
