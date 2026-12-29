@@ -373,6 +373,28 @@ namespace geometry3Sharp.Tests
             Assert.True(joined > 1000 && sameAngle > 300 && flat > 50 && opposite > 50, $"{joined} {sameAngle} {flat} {opposite}");
         }
 
+        // the rounded edge runs by the coordinates of its ends where their ids say the opposite, and by the order given where the ends coincide
+        [Theory]
+        [InlineData(1, 0, 1, 1, 0)]
+        [InlineData(1, 2, 0, 1, 0)]
+        [InlineData(0, 0, 1, 2, 1)]
+        public void SheetsAroundAnEdge_RoundedEdgeRunsByItsCoordinates(double height, double lastY, double lastSide, int sheet, int partner)
+        {
+            var pos = new[] { new Vector3d(0, 0, height), Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, new Vector3d(-lastSide, lastY, 0) };
+            var tris = new List<Index3i> { new Index3i(0, 1, 2), new Index3i(1, 0, 3), new Index3i(0, 1, 4) };
+            var corners = new NTMesh3();
+            foreach (Vector3d p in pos) corners.AppendVertex(p);
+            var list = new List<int> { 0, 1, 2 };
+            var expected = new List<Index2i> { new Index2i(sheet, partner) };
+
+            var rounded = new List<Index2i>();
+            ExactMeshPartition.pair_nonmanifold_rounded_edge(corners, tris, list, 0, 1, Enumerable.Range(0, 9).ToArray(), rounded, true);
+            Assert.Equal(expected, rounded);
+            var shell = new List<Index2i>();
+            ExactMeshPartition.pair_nonmanifold_shell_edge(pos, tris, list, 0, 1, new[] { 0, 1, 2 }, shell);
+            Assert.Equal(expected, shell);
+        }
+
         [Fact]
         public void RandomOpenTriangleListsGiveValidMeshes()
         {

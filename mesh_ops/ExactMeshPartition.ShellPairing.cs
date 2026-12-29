@@ -1238,11 +1238,9 @@ namespace g3
                 uf_union(triParent, pairsOut[i].a, pairsOut[i].b);
         }
 
-        /// <summary>
-        /// #2205: the pairing of <see cref="pair_nonmanifold_shell_edge"/> at a non-manifold edge of the exact complex, decided on the exact points
-        /// (homogeneous 4 x 4 determinants; along an axis the one with the fourth point pu + e_axis). The edge is directed by ascending global id and ties go by the triangle order, so the pairing depends only on the
-        /// exact geometry and the ids.
-        /// </summary>
+        /// <summary> #2205: the pairing of <see cref="pair_nonmanifold_shell_edge"/> at a non-manifold edge of the exact complex, decided on the exact
+        /// points (homogeneous 4 x 4 determinants; along an axis the one with the fourth point pu + e_axis). The edge is directed by ascending global
+        /// id and ties go by the triangle order, so the pairing depends only on the exact geometry and the ids. </summary>
         internal static void pair_nonmanifold_exact_edge(ExactComplexFans exact, List<Index3i> tris, List<int> list, int u, int v, List<Index2i> pairsOut)
         {
             if (u > v) { int tmp = u; u = v; v = tmp; }
