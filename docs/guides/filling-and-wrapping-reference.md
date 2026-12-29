@@ -162,7 +162,16 @@ Real files ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/
 | diagonal / 100 | 80 % and 88 % | 1.0 % and 4.0 % | 34 % and 52 % | 28 % and 52 % |
 | at most 0.25 mm, for 3D printing | 32 % and 64 % | 0 and 0.6 % | 3 % and 8 % | 5 % and 12 % |
 
-In the last row an independent comparison of the shapes had judged each file: the mark was on 85 of 94 files that had lost shape and on 5 of 150 right ones. The limit was chosen on these files. On 400 files read for the first time (before a fault of the view directions was cured) it was on 123 of 133 and on 18 of 191 (3 of 140 closed files, 15 of 51 open ones).
+In the last row an independent comparison of the shapes had judged each file: the mark was on 85 of 94 files that had lost shape and on 5 of 150 right ones. The limit was chosen on these files.
+
+Files read for the first time, at the same fine alpha (0.25 mm):
+
+| Check | Lost shape, with the mark | Right shape, with the mark | of these, closed files | open files |
+|---|---:|---:|---:|---:|
+| 400 files, before a fault of the view directions was cured | 123 of 133 (92 %) | 18 of 191 (9.4 %) | 3 of 140 | 15 of 51 |
+| 400 other files, as it is now | 107 of 127 (84 %) | 15 of 209 (7.2 %) | 4 of 151 | 11 of 58 |
+
+So in the second check 86 % of the results with the mark had lost shape, and 9 % of those without it. In the right results with the mark that were opened, the wrap had mostly filled narrow gaps or seams.
 
 ### Narrow gaps (`GuardNarrowPassages`, default `true`)
 
