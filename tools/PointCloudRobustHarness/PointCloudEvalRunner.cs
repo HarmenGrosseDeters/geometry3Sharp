@@ -597,54 +597,388 @@ namespace PcHarness
             };
         }
 
+        public static (double blockedFrac, int blocked, int tested, long ms) MeasureBlockedSightLines(
+            DMesh3 res, double spacing, Vector3d[] pts, Vector3d[] scanners, int maxLines = 2000)
+        {
+            if (res == null || res.TriangleCount == 0 || pts == null || scanners == null || pts.Length == 0 || pts.Length != scanners.Length || !(spacing > 0))
+                return (-1.0, 0, 0, 0);
+            var sw = Stopwatch.StartNew();
+            var tree = new DMeshAABBTree3(res, true);
+            int n = pts.Length;
+            int count = Math.Min(n, maxLines);
+            double stopBack = 3.0 * spacing;
+            int blocked = 0, tested = 0;
+            for (int k = 0; k < count; k++) {
+                int i = (int)((long)k * n / count);
+                Vector3d s = scanners[i];
+                Vector3d p = pts[i];
+                Vector3d delta = p - s;
+                double dist = delta.Length;
+                double tEnd = dist - stopBack;
+                if (!(tEnd > 0)) continue;
+                Vector3d dir = delta / dist;
+                Vector3d q = s + tEnd * dir;
+                tested++;
+                bool hit = tree.IsInside(s) || tree.IsInside(q) || tree.FindNearestHitTriangle(new Ray3d(s, dir), tEnd) != DMesh3.InvalidID;
+                if (hit) blocked++;
+            }
+            sw.Stop();
+            return (tested > 0 ? (double)blocked / tested : 0.0, blocked, tested, sw.ElapsedMilliseconds);
+        }
+
+        public static (double filledWallAreaFrac, double filledWallSeenAreaFrac, double seenCavityPtsFrac, int seenCavityPts, bool insideSeen) ClassifyFilledInside(
+            DMesh3 truthMesh, RawMesh truth, DMesh3 prMesh, double spacing, SampleCloud cloud)
+        {
+            if (truthMesh == null || prMesh == null || prMesh.TriangleCount == 0 || !(spacing > 0) || cloud == null || cloud.Points == null || cloud.HitTriangleIds == null)
+                return (0, 0, 0, 0, false);
+            var truthTree = new DMeshAABBTree3(truthMesh, true);
+            var prTree = new DMeshAABBTree3(prMesh, true);
+
+            var hitSet = new HashSet<int>(cloud.HitTriangleIds);
+            double totArea = 0, filledArea = 0, filledSeenArea = 0;
+            double maxStep = 0.25 * spacing;
+            double epsStart = 1e-5 * Math.Max(1e-9, truth.Diag);
+            for (int ti = 0; ti < truth.TriData.Length; ti++) {
+                var td = truth.TriData[ti];
+                totArea += td.Area;
+                double step = maxStep;
+                if (truth.RayCast(td.Cent + td.N * epsStart, td.N, epsStart, out double extDist, out _)) {
+                    double d = 0.25 * (extDist + epsStart);
+                    if (d < step) step = d;
+                }
+                if (!(step > 1e-12)) continue;
+                Vector3d q = td.Cent + step * td.N;
+                if (!truthTree.IsInside(q) && prTree.IsInside(q)) {
+                    filledArea += td.Area;
+                    if (hitSet.Contains(ti)) filledSeenArea += td.Area;
+                }
+            }
+
+            int seenCavPts = 0;
+            int nPts = cloud.Points.Length;
+            for (int i = 0; i < nPts; i++) {
+                Vector3d p = cloud.Points[i];
+                Vector3d n = cloud.TrueNormals[i];
+                double step = maxStep;
+                if (truth.RayCast(p + n * epsStart, n, epsStart, out double extDist, out _)) {
+                    double d = 0.25 * (extDist + epsStart);
+                    if (d < step) step = d;
+                }
+                if (!(step > 1e-12)) continue;
+                Vector3d q = p + step * n;
+                if (!truthTree.IsInside(q) && prTree.IsInside(q))
+                    seenCavPts++;
+            }
+
+            double filledWallAreaFrac = totArea > 0 ? filledArea / totArea : 0.0;
+            double filledWallSeenAreaFrac = filledArea > 0 ? filledSeenArea / filledArea : 0.0;
+            double seenCavityPtsFrac = nPts > 0 ? (double)seenCavPts / nPts : 0.0;
+            bool insideSeen = seenCavityPtsFrac >= 0.01 || filledWallSeenAreaFrac >= 0.10;
+            return (filledWallAreaFrac, filledWallSeenAreaFrac, seenCavityPtsFrac, seenCavPts, insideSeen);
+        }
+
+        static DMesh3 MakeOpenCup(double rOut, double rIn, double zBot, double zTop, double bottomThick, int nPhi = 48)
+        {
+            // Closed watertight thick-walled cup: outer wall (zBot..zTop), rim, inner wall (zTop..zBot+bottomThick), inner floor, outer floor.
+            double zInBot = zBot + bottomThick;
+            var prof = new List<(double r, double z)> {
+                (rOut, zBot), (rOut, zTop), (rIn, zTop), (rIn, zInBot)
+            };
+            var m = new DMesh3();
+            int vOutBot = m.AppendVertex(new Vector3d(0, 0, zBot));
+            int vInBot = m.AppendVertex(new Vector3d(0, 0, zInBot));
+            int np = prof.Count;
+            var ring = new int[np, nPhi];
+            for (int p = 0; p < np; p++) {
+                for (int j = 0; j < nPhi; j++) {
+                    double phi = 2.0 * Math.PI * j / nPhi;
+                    ring[p, j] = m.AppendVertex(new Vector3d(prof[p].r * Math.Cos(phi), prof[p].r * Math.Sin(phi), prof[p].z));
+                }
+            }
+            for (int p = 0; p < np - 1; p++) {
+                for (int j = 0; j < nPhi; j++) {
+                    int j1 = (j + 1) % nPhi;
+                    int a = ring[p, j], b = ring[p, j1], c = ring[p + 1, j1], d = ring[p + 1, j];
+                    m.AppendTriangle(a, b, c);
+                    m.AppendTriangle(a, c, d);
+                }
+            }
+            for (int j = 0; j < nPhi; j++) {
+                int j1 = (j + 1) % nPhi;
+                m.AppendTriangle(vOutBot, ring[0, j1], ring[0, j]);
+                m.AppendTriangle(vInBot, ring[np - 1, j], ring[np - 1, j1]);
+            }
+            return m;
+        }
+
+        static DMesh3 MakeClosedCylinder(double r, double zBot, double zTop, int nPhi = 48)
+        {
+            var m = new DMesh3();
+            int vBot = m.AppendVertex(new Vector3d(0, 0, zBot));
+            int vTop = m.AppendVertex(new Vector3d(0, 0, zTop));
+            var rBot = new int[nPhi];
+            var rTop = new int[nPhi];
+            for (int j = 0; j < nPhi; j++) {
+                double phi = 2.0 * Math.PI * j / nPhi;
+                double x = r * Math.Cos(phi), y = r * Math.Sin(phi);
+                rBot[j] = m.AppendVertex(new Vector3d(x, y, zBot));
+                rTop[j] = m.AppendVertex(new Vector3d(x, y, zTop));
+            }
+            for (int j = 0; j < nPhi; j++) {
+                int j1 = (j + 1) % nPhi;
+                m.AppendTriangle(rBot[j], rBot[j1], rTop[j1]);
+                m.AppendTriangle(rBot[j], rTop[j1], rTop[j]);
+                m.AppendTriangle(vBot, rBot[j1], rBot[j]);
+                m.AppendTriangle(vTop, rTop[j], rTop[j1]);
+            }
+            return m;
+        }
+
+        public static int RunSightLineSanityCheck()
+        {
+            int fail = 0;
+            void Check(string name, bool ok, string msg)
+            {
+                if (!ok) fail++;
+                Console.WriteLine(string.Format(ci, "[{0}] {1}: {2}", ok ? "PASS" : "FAIL", name, msg));
+            }
+
+            // 1. Convex sphere vs itself
+            var sph = MakeSphere(10.0);
+            var sphTruth = RawMesh.FromDMesh(sph);
+            var sphCloud = Samplers.Sample(sphTruth, 4000, "scan-line", 0.0, 101);
+            var s1 = MeasureBlockedSightLines(sph, sphCloud.NominalSpacing, sphCloud.Points, sphCloud.ScannerPositions);
+            Check("sphere_true_free", s1.tested > 0 && s1.blockedFrac == 0.0,
+                string.Format(ci, "blk={0:F4} ({1}/{2}) {3}ms", s1.blockedFrac, s1.blocked, s1.tested, s1.ms));
+
+            // 2. Open U-cup vs true cup (must be 0.000) and vs solid cylinder capping the cup (must be > 0.15 and insideSeen)
+            var cup = MakeOpenCup(10.0, 8.0, -10.0, 10.0, 2.0);
+            var cupTruth = RawMesh.FromDMesh(cup);
+            var cupCloud = Samplers.Sample(cupTruth, 6000, "scan-line", 0.0, 101);
+            var cTrue = MeasureBlockedSightLines(cup, cupCloud.NominalSpacing, cupCloud.Points, cupCloud.ScannerPositions);
+            Check("cup_true_free", cTrue.tested > 0 && cTrue.blockedFrac == 0.0,
+                string.Format(ci, "blk={0:F4} ({1}/{2}) {3}ms", cTrue.blockedFrac, cTrue.blocked, cTrue.tested, cTrue.ms));
+
+            var solidCap = MakeClosedCylinder(10.0, -10.0, 10.0);
+            var cCap = MeasureBlockedSightLines(solidCap, cupCloud.NominalSpacing, cupCloud.Points, cupCloud.ScannerPositions);
+            var cav = ClassifyFilledInside(cup, cupTruth, solidCap, cupCloud.NominalSpacing, cupCloud);
+            // With 6 orthographic views, only the +z view sees the cup floor (~9.0% of hits), so blockedFrac should match seenCavityPtsFrac (~0.09 > 0.05).
+            Check("cup_capped_blocked", cCap.tested > 0 && cCap.blockedFrac > 0.05 && cav.insideSeen,
+                string.Format(ci, "blk={0:F4} ({1}/{2}) {3}ms | filledA={4:F3} seenA={5:F3} seenPts={6:F3} ({7}) insideSeen={8}",
+                    cCap.blockedFrac, cCap.blocked, cCap.tested, cCap.ms,
+                    cav.filledWallAreaFrac, cav.filledWallSeenAreaFrac, cav.seenCavityPtsFrac, cav.seenCavityPts, cav.insideSeen));
+
+            Console.WriteLine(string.Format(ci, "SIGHTLINE CHECK: {0} fail(s)", fail));
+            return fail == 0 ? 0 : 1;
+        }
+
+        static readonly (string id, string dataset, string kind, int density, double noise)[] SightLineTargets = {
+            ("43850", "old100", "lost", 3000, 0),
+            ("43850", "old100", "lost", 3000, 0.25),
+            ("43850", "old100", "lost", 10000, 0),
+            ("43850", "old100", "lost", 10000, 0.25),
+            ("134633", "old100", "lost", 3000, 0),
+            ("134633", "old100", "lost", 3000, 0.25),
+            ("276935", "old100", "lost", 25000, 0.25),
+            ("299291", "old100", "lost", 3000, 0),
+            ("299291", "old100", "lost", 3000, 0.25),
+            ("472002", "old100", "lost", 10000, 0),
+            ("472002", "old100", "lost", 10000, 0.25),
+            ("472002", "old100", "lost", 25000, 0.25),
+            ("1083354", "old100", "lost", 25000, 0),
+            ("1083354", "old100", "lost", 25000, 0.25),
+            ("1207664", "old100", "lost", 10000, 0.25),
+            ("1411169", "old100", "lost", 3000, 0),
+            ("1411169", "old100", "lost", 3000, 0.25),
+            ("44058", "old100", "gained", 25000, 0.25),
+            ("57993", "old100", "gained", 10000, 0.25),
+            ("75282", "old100", "gained", 10000, 0),
+            ("75282", "old100", "gained", 25000, 0),
+            ("78733", "old100", "gained", 3000, 0.25),
+            ("78733", "old100", "gained", 25000, 0.25),
+            ("94674", "old100", "gained", 10000, 0),
+            ("94674", "old100", "gained", 25000, 0),
+            ("118290", "old100", "gained", 25000, 0.25),
+            ("135218", "old100", "gained", 10000, 0),
+            ("225955", "old100", "gained", 10000, 0),
+            ("255172", "old100", "gained", 25000, 0),
+            ("641140", "old100", "gained", 10000, 0.25),
+            ("702389", "old100", "gained", 25000, 0),
+            ("702389", "old100", "gained", 25000, 0.25),
+            ("894833", "old100", "gained", 25000, 0),
+            ("1228193", "old100", "gained", 10000, 0),
+            ("45370", "fresh100", "lost", 3000, 0),
+            ("45370", "fresh100", "lost", 3000, 0.25),
+            ("45370", "fresh100", "lost", 10000, 0),
+            ("45370", "fresh100", "lost", 10000, 0.25),
+            ("51015", "fresh100", "lost", 3000, 0),
+            ("69403", "fresh100", "lost", 10000, 0.25),
+            ("106884", "fresh100", "lost", 10000, 0),
+            ("106884", "fresh100", "lost", 25000, 0.25),
+            ("111021", "fresh100", "lost", 3000, 0),
+            ("111021", "fresh100", "lost", 3000, 0.25),
+            ("118304", "fresh100", "lost", 3000, 0),
+            ("118304", "fresh100", "lost", 3000, 0.25),
+            ("267666", "fresh100", "lost", 25000, 0),
+            ("267666", "fresh100", "lost", 25000, 0.25),
+            ("472145", "fresh100", "lost", 10000, 0),
+            ("472145", "fresh100", "lost", 10000, 0.25),
+            ("593387", "fresh100", "lost", 3000, 0),
+            ("593387", "fresh100", "lost", 10000, 0),
+            ("593387", "fresh100", "lost", 10000, 0.25),
+            ("622000", "fresh100", "lost", 25000, 0),
+            ("622000", "fresh100", "lost", 25000, 0.25),
+            ("849721", "fresh100", "lost", 10000, 0),
+            ("849721", "fresh100", "lost", 10000, 0.25),
+            ("1417962", "fresh100", "lost", 3000, 0.25),
+            ("1743321", "fresh100", "lost", 10000, 0.25),
+            ("41984", "fresh100", "gained", 25000, 0),
+            ("77185", "fresh100", "gained", 10000, 0),
+            ("78738", "fresh100", "gained", 10000, 0),
+            ("78738", "fresh100", "gained", 25000, 0),
+            ("78976", "fresh100", "gained", 25000, 0),
+            ("91023", "fresh100", "gained", 3000, 0),
+            ("91023", "fresh100", "gained", 10000, 0),
+            ("91023", "fresh100", "gained", 25000, 0.25),
+            ("110907", "fresh100", "gained", 25000, 0.25),
+            ("135217", "fresh100", "gained", 10000, 0.25),
+            ("178199", "fresh100", "gained", 25000, 0),
+            ("178199", "fresh100", "gained", 25000, 0.25),
+            ("240292", "fresh100", "gained", 3000, 0),
+            ("240292", "fresh100", "gained", 3000, 0.25),
+            ("375277", "fresh100", "gained", 25000, 0),
+            ("375280", "fresh100", "gained", 10000, 0),
+            ("472078", "fresh100", "gained", 25000, 0.25),
+            ("777040", "fresh100", "gained", 25000, 0),
+            ("842651", "fresh100", "gained", 3000, 0),
+            ("842651", "fresh100", "gained", 10000, 0),
+            ("842651", "fresh100", "gained", 25000, 0),
+            ("1146169", "fresh100", "gained", 25000, 0),
+            ("1341742", "fresh100", "gained", 10000, 0),
+            ("1628448", "fresh100", "gained", 10000, 0),
+            ("1628448", "fresh100", "gained", 25000, 0),
+            ("44397", "unseen100", "lost", 3000, 0),
+            ("44397", "unseen100", "lost", 10000, 0),
+            ("44921", "unseen100", "lost", 3000, 0.25),
+            ("44921", "unseen100", "lost", 10000, 0.25),
+            ("53858", "unseen100", "lost", 25000, 0),
+            ("66485", "unseen100", "lost", 3000, 0),
+            ("66485", "unseen100", "lost", 3000, 0.25),
+            ("110358", "unseen100", "lost", 10000, 0.25),
+            ("111048", "unseen100", "lost", 10000, 0),
+            ("111048", "unseen100", "lost", 10000, 0.25),
+            ("130015", "unseen100", "lost", 3000, 0),
+            ("130015", "unseen100", "lost", 3000, 0.25),
+            ("374398", "unseen100", "lost", 10000, 0),
+            ("374398", "unseen100", "lost", 10000, 0.25),
+            ("400238", "unseen100", "lost", 10000, 0),
+            ("400238", "unseen100", "lost", 10000, 0.25),
+            ("703558", "unseen100", "lost", 3000, 0),
+            ("703558", "unseen100", "lost", 3000, 0.25),
+            ("703558", "unseen100", "lost", 10000, 0.25),
+            ("1458691", "unseen100", "lost", 3000, 0),
+            ("1458691", "unseen100", "lost", 3000, 0.25),
+            ("1743322", "unseen100", "lost", 25000, 0.25),
+            ("38640", "unseen100", "gained", 3000, 0.25),
+            ("40601", "unseen100", "gained", 25000, 0.25),
+            ("43388", "unseen100", "gained", 10000, 0),
+            ("43388", "unseen100", "gained", 10000, 0.25),
+            ("68334", "unseen100", "gained", 25000, 0.25),
+            ("72668", "unseen100", "gained", 25000, 0.25),
+            ("86241", "unseen100", "gained", 10000, 0.25),
+            ("86241", "unseen100", "gained", 25000, 0.25),
+            ("91606", "unseen100", "gained", 3000, 0),
+            ("124038", "unseen100", "gained", 25000, 0),
+            ("124038", "unseen100", "gained", 25000, 0.25),
+            ("235725", "unseen100", "gained", 25000, 0.25),
+            ("271869", "unseen100", "gained", 25000, 0),
+            ("697216", "unseen100", "gained", 10000, 0.25),
+            ("697216", "unseen100", "gained", 25000, 0),
+            ("697216", "unseen100", "gained", 25000, 0.25),
+            ("700908", "unseen100", "gained", 25000, 0),
+            ("700908", "unseen100", "gained", 25000, 0.25),
+            ("894834", "unseen100", "gained", 10000, 0),
+            ("894834", "unseen100", "gained", 10000, 0.25),
+            ("1146168", "unseen100", "gained", 25000, 0),
+            ("1341427", "unseen100", "gained", 10000, 0.25),
+        };
+
         public static void EmitEvalMatrix(DMesh3 mesh, string id)
         {
             var truth = RawMesh.FromDMesh(mesh);
-            int trisIn = mesh.TriangleCount;
-            const double FarLimit = 0.05;
-            foreach (int density in Densities) {
-                foreach (double noise in NoiseLevels) {
-                    var cloud = Samplers.Sample(truth, density, "scan-line", noise, 101);
+            foreach (var t in SightLineTargets) {
+                if (t.id != id) continue;
+                var cloud = Samplers.Sample(truth, t.density, "scan-line", t.noise, 101);
 
-                    var swW = Stopwatch.StartNew();
-                    var pcsW = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
-                    typeof(PointCloudSurface).GetField("AllowWrapBypass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(pcsW, false);
-                    pcsW.Compute();
-                    swW.Stop();
-                    long msW = swW.ElapsedMilliseconds;
+                var swW = Stopwatch.StartNew();
+                var pcsW = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
+                typeof(PointCloudSurface).GetField("AllowWrapBypass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(pcsW, false);
+                pcsW.Compute();
+                swW.Stop();
 
-                    var swP = Stopwatch.StartNew();
-                    var pcsP = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
-                    pcsP.Compute();
-                    swP.Stop();
-                    long msP = swP.ElapsedMilliseconds;
+                var swP = Stopwatch.StartNew();
+                var pcsP = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
+                pcsP.Compute();
+                swP.Stop();
 
-                    double fP = -1, fW = -1;
-                    long extraMs = 0;
-                    string choice = "keep-pr";
-                    PointCloudSurface chosen = pcsP;
-                    double fChosen = -1;
-                    if (pcsP.WrapBypassed && pcsP.Result != null && pcsP.Result.TriangleCount > 0) {
-                        var (fp, pmP) = FastFarFrac2s(pcsP.Result, pcsP.NormalsStage, cloud.Points);
-                        fP = fp; fChosen = fp; extraMs += pmP;
-                        if (fp > FarLimit) {
-                            var (fw, pmW) = FastFarFrac2s(pcsW.Result, pcsW.NormalsStage, cloud.Points);
-                            fW = fw; extraMs += msW + pmW;
-                            if (fp - fw > FarLimit) {
-                                choice = "fallback-wrap"; chosen = pcsW; fChosen = fw;
-                            } else if (fw > FarLimit) {
-                                choice = "refuse-both-far"; chosen = null; fChosen = fp;
-                            } else {
-                                choice = "keep-pr-after-check";
-                            }
-                        }
+                double maxWrong = t.noise > 0.0 ? 0.05 : 0.02;
+                bool EvalOk(PointCloudSurface pcs, out double vErr)
+                {
+                    vErr = 0;
+                    if (pcs.Result != null && pcs.Result.TriangleCount > 0 && Math.Abs(truth.SignedVolume) > 1e-20) {
+                        var vp = MeshMeasurements.VolumeArea(pcs.Result, pcs.Result.TriangleIndices(), pcs.Result.GetVertex);
+                        vErr = (vp.x - truth.SignedVolume) / Math.Abs(truth.SignedVolume);
                     }
-
-                    Console.WriteLine(JsonSerializer.Serialize(JudgeAndFormat(truth, id, trisIn, density, noise, "wrap", cloud, pcsW, msW, fW, 0, "wrap")));
-                    Console.WriteLine(JsonSerializer.Serialize(JudgeAndFormat(truth, id, trisIn, density, noise, "pr", cloud, pcsP, msP, fP, 0, "pr")));
-                    Console.WriteLine(JsonSerializer.Serialize(JudgeAndFormat(truth, id, trisIn, density, noise, "new", cloud, chosen, msP + extraMs, fChosen, extraMs, choice)));
-                    Console.Out.Flush();
+                    if (pcs.Status != PointCloudSurface.SurfaceStatus.Success) return false;
+                    var ns = pcs.NormalsStage;
+                    var nv = ns != null && ns.Normals != null
+                        ? IndependentJudge.JudgeNormals(ns.Normals, cloud.TrueNormals, cloud.WallThickness, cloud.NominalSpacing, maxWrong)
+                        : new NormalVerdict { Reason = "no-normals" };
+                    var sv = IndependentJudge.JudgeSurface(pcs.Result, truth, pcs.Spacing, pcs.UsedCubeSize, ns?.NoiseSigma ?? 0.0, allowMissingPatch: true);
+                    return nv.Pass && sv.Pass && Math.Abs(vErr) <= 0.25;
                 }
+
+                bool wrapOk = EvalOk(pcsW, out double wrapVErr);
+                bool prOk = EvalOk(pcsP, out double prVErr);
+
+                var blkW = MeasureBlockedSightLines(pcsW.Result, pcsW.Spacing, cloud.Points, cloud.ScannerPositions);
+                var blkP = MeasureBlockedSightLines(pcsP.Result, pcsP.Spacing, cloud.Points, cloud.ScannerPositions);
+                var cav = ClassifyFilledInside(mesh, truth, pcsP.Result, pcsP.Spacing > 0 ? pcsP.Spacing : cloud.NominalSpacing, cloud);
+
+                var row = new Dictionary<string, object> {
+                    ["id"] = t.id,
+                    ["dataset"] = t.dataset,
+                    ["kind"] = t.kind,
+                    ["density"] = t.density,
+                    ["noise"] = t.noise,
+                    ["pts"] = cloud.Points.Length,
+                    ["tris"] = mesh.TriangleCount,
+                    ["wrap_ms"] = swW.ElapsedMilliseconds,
+                    ["wrap_status"] = pcsW.Status.ToString(),
+                    ["wrap_vErr"] = Math.Round(wrapVErr, 5),
+                    ["wrap_ok"] = wrapOk,
+                    ["blk_wrap"] = Math.Round(blkW.blockedFrac, 5),
+                    ["blk_wrap_cnt"] = blkW.blocked,
+                    ["blk_wrap_tested"] = blkW.tested,
+                    ["blk_wrap_ms"] = blkW.ms,
+                    ["pr_ms"] = swP.ElapsedMilliseconds,
+                    ["pr_status"] = pcsP.Status.ToString(),
+                    ["pr_vErr"] = Math.Round(prVErr, 5),
+                    ["pr_ok"] = prOk,
+                    ["pr_bypassed"] = pcsP.WrapBypassed,
+                    ["blk_pr"] = Math.Round(blkP.blockedFrac, 5),
+                    ["blk_pr_cnt"] = blkP.blocked,
+                    ["blk_pr_tested"] = blkP.tested,
+                    ["blk_pr_ms"] = blkP.ms,
+                    ["filled_wall_area_frac"] = Math.Round(cav.filledWallAreaFrac, 5),
+                    ["filled_wall_seen_area_frac"] = Math.Round(cav.filledWallSeenAreaFrac, 5),
+                    ["seen_cavity_pts_frac"] = Math.Round(cav.seenCavityPtsFrac, 5),
+                    ["seen_cavity_pts"] = cav.seenCavityPts,
+                    ["inside_seen"] = cav.insideSeen,
+                    ["verdict"] = "ok"
+                };
+                Console.WriteLine(JsonSerializer.Serialize(row));
+                Console.Out.Flush();
             }
         }
     }

@@ -11,6 +11,8 @@ namespace PcHarness
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
             if (args.Length > 0 && args[0] == "--gate")
                 return PointCloudEvalRunner.RunGate();
+            if (args.Length > 0 && args[0] == "--sightline-check")
+                return PointCloudEvalRunner.RunSightLineSanityCheck();
             if (args.Length >= 3 && args[0] == "--eval") {
                 var builder = new DMesh3Builder();
                 var rr = StandardMeshReader.ReadFile(args[1], ReadOptions.Defaults, builder);
@@ -23,7 +25,7 @@ namespace PcHarness
                 PointCloudEvalRunner.EmitEvalMatrix(m, args[2]);
                 return 0;
             }
-            Console.Error.WriteLine("usage: PointCloudRobustHarness --gate | --eval <meshPath> <id>");
+            Console.Error.WriteLine("usage: PointCloudRobustHarness --gate | --sightline-check | --eval <meshPath> <id>");
             return 1;
         }
     }

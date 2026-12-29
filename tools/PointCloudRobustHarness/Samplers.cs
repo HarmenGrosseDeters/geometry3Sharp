@@ -10,6 +10,7 @@ namespace PcHarness
         public Vector3d[] TrueNormals;
         public double[] WallThickness;
         public Vector3d[] ScannerPositions; // null unless scan-line
+        public int[] HitTriangleIds;        // null unless scan-line
         public double NominalSpacing;
         public double NoiseSigma;
         public double ThickFrac;
@@ -28,6 +29,7 @@ namespace PcHarness
             var nrms = new List<Vector3d>(targetCount);
             var walls = new List<double>(targetCount);
             List<Vector3d> scanners = pattern == "scan-line" ? new List<Vector3d>(targetCount) : null;
+            List<int> hitTris = pattern == "scan-line" ? new List<int>(targetCount) : null;
 
             double[] cdf = new double[mesh.TriData.Length];
             double acc = 0;
@@ -108,6 +110,7 @@ namespace PcHarness
                                 if (n.Dot(rayDir) < 0) {
                                     AddPoint(mesh, p, n, sigma, rng, pts, nrms, walls, noiseAlongDir: -rayDir);
                                     scanners.Add(o);
+                                    hitTris.Add(ti);
                                 }
                             }
                         }
@@ -129,6 +132,7 @@ namespace PcHarness
                 TrueNormals = nrms.ToArray(),
                 WallThickness = walls.ToArray(),
                 ScannerPositions = scanners?.ToArray(),
+                HitTriangleIds = hitTris?.ToArray(),
                 NominalSpacing = nomSpacing,
                 NoiseSigma = sigma,
                 ThickFrac = walls.Count > 0 ? (double)thick / walls.Count : 0,
