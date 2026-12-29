@@ -187,12 +187,14 @@ namespace g3cli.Tests
                 Assert.Equal(I(r["vertices"]), atlas.VertexCount);
                 Assert.True(g3.UVOverlap.Compute(atlas).IsInjective);
             }
-            // the cube: cones at its corners
+            // the cube: cones at its corners; its long cross net is split into 3 charts (#4508), which raises the
+            // coverage from 0.37 to 0.65
             var (e2, r2) = Run("uv", m.Cube, m.Path_("cube_atlas.obj"));
             AssertOk(e2, r2);
             Assert.Equal(8, I(r2["cones"]));
-            Assert.Equal(1, I(r2["charts"]));
-            Assert.Equal(1, I(r2["chart_methods"]["cones"]));
+            Assert.Equal(3, I(r2["charts"]));
+            Assert.Equal(3, I(r2["chart_methods"]["cones"]));
+            Assert.True(D(r2["coverage"]) > 0.6, "coverage " + D(r2["coverage"]));
             Assert.Contains("vt ", File.ReadAllText(m.Path_("cube_atlas.obj")));
         }
 
