@@ -46,7 +46,7 @@ namespace gs
 		/// the triangles): their normals give no evidence. Relative, so the result does not depend on the model units;
 		/// 1e-10 equals the absolute 1e-6 of geometry3Sharp 1.0.324 for a model of diagonal 100.
 		/// </summary>
-		public double DegenerateAreaFactor = 1e-10;
+		internal double DegenerateAreaFactor = 1e-10;
 
 		/// <summary>
 		/// The rays of ComputeStatistics go through a tree that holds long oblique triangles as several boxes: the same hits, the same
@@ -54,7 +54,7 @@ namespace gs
 		/// axes) pay for their big boxes in the plain tree (20 to 43 s for 1.4M rays on 718k triangles). null (default): used where at
 		/// least 200 triangles and one per thousand of the component have a box of at least 100 times their area (decided per component); true: always; false: never (the plain tree).
 		/// </summary>
-		public bool? SplitLongTriangles = null;
+		internal bool? SplitLongTriangles = null;
 
 		internal int rayTreeComponents;     // (components of ComputeStatistics that used the ray tree of long triangles; for tests)
 

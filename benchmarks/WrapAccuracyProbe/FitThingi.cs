@@ -9,7 +9,7 @@ using g3;
 using gs;
 
 /// <summary>
-/// MeshAlphaWrap.FitToInput against the plain wrap and SnapToInput on real files (issue #4474, bars registered there): fit &lt;folder&gt;.
+/// MeshAlphaWrap.FitToInput against the plain wrap on real files (issue #4474, bars registered there): fit &lt;folder&gt;.
 /// The judge shares nothing with the option: distances at 40000 area samples each way, volume, clean check with a separate count of crossings, topology.
 /// Before the files: a box with a known volume error (canary), and a fitted result with one vertex pulled far out, which the judge must refuse.
 /// Prints names, counts and times only.
@@ -23,8 +23,8 @@ static class FitThingi
     {
         public string Setting, Faults = "";
         public bool Closed;
-        public double[] Volume = new double[3], Mean = new double[3], Max = new double[3], InputMean = new double[3], InputMax = new double[3], Ms = new double[3];
-        public int[] Triangles = new int[3];
+        public double[] Volume = new double[2], Mean = new double[2], Max = new double[2], InputMean = new double[2], InputMax = new double[2], Ms = new double[2];
+        public int[] Triangles = new int[2];
         public bool KeptPlain, Limit;
     }
 
@@ -34,7 +34,7 @@ static class FitThingi
         Console.WriteLine("processors " + Environment.ProcessorCount);
         if (!Canary()) { Console.WriteLine("CANARY FAIL"); return 1; }
         Console.WriteLine("CANARY PASS");
-        Console.WriteLine("row|file|input_tris|closed_clean|setting|tris wrap snap fit|ms wrap snap fit|vol% wrap snap fit|mean% to input|max% to input|mean% from input|max% from input|kept_plain|limit|faults");
+        Console.WriteLine("row|file|input_tris|closed_clean|setting|tris wrap fit|ms wrap fit|vol% wrap fit|mean% to input|max% to input|mean% from input|max% from input|kept_plain|limit|faults");
         var rows = new List<Row>();
         int cases = 0, passed = 0;
         foreach (string file in Directory.GetFiles(dir, "thingi_*").OrderBy(f => f, StringComparer.Ordinal)) {
@@ -86,7 +86,7 @@ static class FitThingi
         if (r == null) return false;
         Print("canary_box", box, r);
         double known = 100 * d / 600 * area / volume;
-        bool right = r.Faults == "" && r.Closed && Math.Abs(r.Volume[0] - known) < 0.1 * known && Math.Abs(r.Volume[2]) < 0.05;
+        bool right = r.Faults == "" && r.Closed && Math.Abs(r.Volume[0] - known) < 0.1 * known && Math.Abs(r.Volume[1]) < 0.05;
         Row planted = Judge(box, 40, 600, m => { int v = m.VertexIndices().First(); m.SetVertex(v, m.GetVertex(v) * 1.5); }, out _);
         Print("canary_planted", box, planted);
         return right && planted.Faults.Contains("max");
@@ -96,40 +96,40 @@ static class FitThingi
     {
         double d = input.GetBounds().DiagonalLength, off = d / offset;
         var row = new Row { Setting = "d/" + alpha };
-        var result = new DMesh3[3];
+        var result = new DMesh3[2];
         int repeats = alpha < 100 ? 3 : 1;
         status = "";
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 2; ++k) {
             var times = new List<double>();
             for (int i = 0; i < repeats; ++i) {
-                var w = new MeshAlphaWrap(input) { Alpha = d / alpha, Offset = off, SnapToInput = k == 1, FitToInput = k == 2 };
+                var w = new MeshAlphaWrap(input) { Alpha = d / alpha, Offset = off, FitToInput = k == 1 };
                 var clock = Stopwatch.StartNew();
                 w.Compute();
                 times.Add(clock.Elapsed.TotalMilliseconds);
                 status = w.Status.ToString();
                 if (w.Status != MeshAlphaWrap.WrapStatus.Success) return null;
                 result[k] = w.Result;
-                if (k == 2) { row.KeptPlain = w.FitReport.KeptPlainWrap; row.Limit = w.FitReport.LimitReached; }
+                if (k == 1) { row.KeptPlain = w.FitReport.KeptPlainWrap; row.Limit = w.FitReport.LimitReached; }
             }
             times.Sort();
             row.Ms[k] = times[times.Count / 2];
         }
-        damage?.Invoke(result[2]);
+        damage?.Invoke(result[1]);
         double v = Volume(input);
         row.Closed = input.IsClosed() && string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(input)) && v > 0;
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < 2; ++k) {
             row.Triangles[k] = result[k].TriangleCount;
             row.Volume[k] = row.Closed ? 100 * (Volume(result[k]) - v) / v : double.NaN;
             Distances(result[k], input, out row.Mean[k], out row.Max[k]);
             Distances(input, result[k], out row.InputMean[k], out row.InputMax[k]);
         }
-        DMesh3 plain = result[0], fitted = result[2];
+        DMesh3 plain = result[0], fitted = result[1];
         if (NotClean(plain) == "" && NotClean(fitted) != "") row.Faults += "not_clean ";
         if (Euler(plain) != Euler(fitted) || Parts(plain) != Parts(fitted)) row.Faults += "topology ";
         // (a hundredth of an offset for the samples, which differ from mesh to mesh)
-        if (row.Mean[2] > row.Mean[0] + 0.01 * off || row.InputMean[2] > row.InputMean[0] + 0.01 * off) row.Faults += "mean ";
-        if (row.Max[2] > row.Max[0] + 1.01 * off || row.InputMax[2] > row.InputMax[0] + 1.01 * off) row.Faults += "max ";
-        for (int k = 0; k < 3; ++k) { row.Mean[k] *= 100 / d; row.Max[k] *= 100 / d; row.InputMean[k] *= 100 / d; row.InputMax[k] *= 100 / d; }
+        if (row.Mean[1] > row.Mean[0] + 0.01 * off || row.InputMean[1] > row.InputMean[0] + 0.01 * off) row.Faults += "mean ";
+        if (row.Max[1] > row.Max[0] + 1.01 * off || row.InputMax[1] > row.InputMax[0] + 1.01 * off) row.Faults += "max ";
+        for (int k = 0; k < 2; ++k) { row.Mean[k] *= 100 / d; row.Max[k] *= 100 / d; row.InputMean[k] *= 100 / d; row.InputMax[k] *= 100 / d; }
         return row;
     }
 
@@ -191,12 +191,12 @@ static class FitThingi
         }
     }
 
-    static string Three(double[] v, string format) { return string.Join(" ", v.Select(x => x.ToString(format, CultureInfo.InvariantCulture))); }
+    static string Pair(double[] v, string format) { return string.Join(" ", v.Select(x => x.ToString(format, CultureInfo.InvariantCulture))); }
 
     static void Print(string name, DMesh3 input, Row r)
     {
-        Console.WriteLine($"row|{name}|{input.TriangleCount}|{(r.Closed ? 1 : 0)}|{r.Setting}|{string.Join(" ", r.Triangles)}|{Three(r.Ms, "F0")}|{Three(r.Volume, "F2")}|{Three(r.Mean, "F4")}|{Three(r.Max, "F3")}|"
-            + $"{Three(r.InputMean, "F4")}|{Three(r.InputMax, "F3")}|{(r.KeptPlain ? 1 : 0)}|{(r.Limit ? 1 : 0)}|{(r.Faults == "" ? "none" : r.Faults.Trim())}");
+        Console.WriteLine($"row|{name}|{input.TriangleCount}|{(r.Closed ? 1 : 0)}|{r.Setting}|{string.Join(" ", r.Triangles)}|{Pair(r.Ms, "F0")}|{Pair(r.Volume, "F2")}|{Pair(r.Mean, "F4")}|{Pair(r.Max, "F3")}|"
+            + $"{Pair(r.InputMean, "F4")}|{Pair(r.InputMax, "F3")}|{(r.KeptPlain ? 1 : 0)}|{(r.Limit ? 1 : 0)}|{(r.Faults == "" ? "none" : r.Faults.Trim())}");
     }
 
     static double Median(IEnumerable<double> values)
@@ -210,10 +210,10 @@ static class FitThingi
         var closed = rows.Where(r => r.Closed).ToList();
         string F(double x, string f = "F2") => x.ToString(f, CultureInfo.InvariantCulture);
         Console.WriteLine($"summary|{setting}|files {rows.Count}, with faults {rows.Count(r => r.Faults != "")}, plain wrap kept {rows.Count(r => r.KeptPlain)}, limit reached {rows.Count(r => r.Limit)}");
-        for (int k = 0; k < 3; ++k)
-            Console.WriteLine($"summary|{setting}|{new[] { "wrap", "snap", "fit " }[k]}|closed {closed.Count}: median |volume error| {F(Median(closed.Select(r => Math.Abs(r.Volume[k]))))} %, within 1 %: {closed.Count(r => Math.Abs(r.Volume[k]) <= 1)}"
+        for (int k = 0; k < 2; ++k)
+            Console.WriteLine($"summary|{setting}|{new[] { "wrap", "fit " }[k]}|closed {closed.Count}: median |volume error| {F(Median(closed.Select(r => Math.Abs(r.Volume[k]))))} %, within 1 %: {closed.Count(r => Math.Abs(r.Volume[k]) <= 1)}"
                 + $"|all: median mean distance {F(Median(rows.Select(r => r.Mean[k])), "F4")} % of the diagonal, from the input {F(Median(rows.Select(r => r.InputMean[k])), "F4")} %");
-        Console.WriteLine($"summary|{setting}|fit over snap, mean distance, median {F(Median(rows.Where(r => r.Mean[1] > 1e-6).Select(r => r.Mean[2] / r.Mean[1])))}|fit over wrap: triangles median {F(Median(rows.Select(r => (double)r.Triangles[2] / r.Triangles[0])))}"
-            + $", time median {F(Median(rows.Select(r => r.Ms[2] / r.Ms[0])))}, in total {F(rows.Sum(r => r.Ms[2]) / rows.Sum(r => r.Ms[0]))}, largest {F(rows.Max(r => r.Ms[2] / r.Ms[0]))}");
+        Console.WriteLine($"summary|{setting}|fit over wrap: triangles median {F(Median(rows.Select(r => (double)r.Triangles[1] / r.Triangles[0])))}"
+            + $", time median {F(Median(rows.Select(r => r.Ms[1] / r.Ms[0])))}, in total {F(rows.Sum(r => r.Ms[1]) / rows.Sum(r => r.Ms[0]))}, largest {F(rows.Max(r => r.Ms[1] / r.Ms[0]))}");
     }
 }

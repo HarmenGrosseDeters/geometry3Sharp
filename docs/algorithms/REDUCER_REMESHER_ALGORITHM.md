@@ -53,10 +53,11 @@ A *quadric* measures, for a point, the sum of squared distances to a set of plan
 ```
 for each triangle t:      Q_t = plane quadric of t;  add area(t) * Q_t to its three vertices
 for each boundary edge:   add a plane through the edge, perpendicular to its triangle, with a large weight
+for each rim edge:        the same
 if FeatureAngle > 0:      at edges sharper than it, add the planes of both triangles with a large weight
 ```
 
-`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default.
+`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A *rim* is the edge where the two sides of a sheet meet: its two triangles lie back to back (the normals' dot product is below -0.99), and another vertex lies at the place of one of the third vertices (within 1 % of its distance from the edge), in the same connected part, facing the other way and not joined to it by an edge. A fold in a closed mesh and the thin edge of a solid are no rims: there no vertex has a double. In a body stored twice every vertex has one, but in the other copy. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
 
 **Names**: `InitializeVertexQuadrics`, `AreaWeightedQuadrics`, `BoundaryQuadricWeight`, `FeatureAngle`, `FeatureQuadricWeight`, `QuadricError`.
 
@@ -72,9 +73,15 @@ scale all errors by one power of two, so that float priorities keep their resolu
 sort, then insert
 ```
 
-The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6); if that fails, the best of the two ends and the midpoint. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
+The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). If there is no minimum, the best of the two ends and the midpoint is taken. The same happens, with the edge put back into the queue, when a collapse that passed all checks would place its vertex outside the box of the input by more than a tenth of the box's diagonal. It is asked only then: queued points far outside are common beside flattish faces, are hardly ever used, and give the right order. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
 
-**Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `IndexPriorityQueue`, `QuadricRegularization`.
+An error of 0 or less counts as no error (below zero it is rounding). Such edges go first, and among them the one whose two vertices have the fewest edges, so the collapses spread over a flat area instead of building one vertex with thousands of edges (#4644).
+
+**Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `queue_priority`, `IndexPriorityQueue`, `QuadricRegularization`.
+
+**Pitfall.** The error must be that of the point the collapse will use. With a fixed vertex that is this vertex, not the best point: ranked by the best point, an edge from a crease to a fixed vertex inside a flat face counts as free, is taken first and pulls the crease into the face (`ReducerPinnedOrderTests`).
+
+**Pitfall.** A quadric measures the distance to planes, not to triangles. Nearly parallel planes meet far outside the mesh at almost no error: the limit stops that. A sheet with two sides (front and back, welded at the rim) has no boundary edge, and all planes at its rim are its own: without the rim planes it shrinks and slides away at no error (#4622).
 
 **Pitfall.** Equal priorities come out in an order that depends only on the data but is not the order of the edge ids.
 
@@ -120,7 +127,7 @@ Three defaults keep the output usable:
 
 **Names**: `Reducer.CollapseEdge`, `can_collapse_constraints`, `collapse_creates_flip_invalid_or_fold`, `collapse_inverts_closed_shell_to_tet`, `collapse_within_deviation`, `collapse_blocked_by_valence`, `collapse_creates_intersection`, `MinCollapseTriangleAreaRelative`, `MinComponentVolumeRelative`, `MinCollapseTriangleQuality`, `PreventFoldOver`.
 
-**Deviation limit.** `MaxDeviation` guarantees that the result lies within this distance of the input; the reverse direction needs `MaxDeviationTwoSided`, else a thin spike can be cut off. Large flat faces of the input are recognised (`FlatRegions`), so a new triangle on one is decided by the face's border without visiting every input triangle below it. Details are in [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md).
+**Deviation limit.** `MaxDeviation` guarantees that the result lies within this distance of the input; the reverse direction is kept by `MaxDeviationTwoSided` (on by default), without which a thin spike can be cut off. Large flat faces of the input are recognised (`FlatRegions`), so a new triangle on one is decided by the face's border without visiting every input triangle below it. Details are in [BOUNDED_SIMPLIFICATION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/BOUNDED_SIMPLIFICATION.md).
 
 ## 6. The SI guard of the Reducer
 
@@ -175,13 +182,17 @@ Each has its own guards: with `MinTriangleQuality` above 0 (default 0.2) no oper
 
 **Separate sweeps** (`SeparateSweeps`, default on). The pass goes over all edges three times: splits only, then collapses only, then flips only. A collapse that would leave an edge longer than the upper bound is refused. In a single walk such a collapse cuts across thin walls and the edge is split again later, which was the source of most crossings on long thin models.
 
+Each sweep first finds the edges it can change, in the order of their ids and on all cores: too short, too long, or a flip that improves the numbers of edges at the vertices or a thin triangle (`may_change`, the first tests of `ProcessEdge`). Then it visits only those and the edges beside each change, in the usual order. The result is the same bit for bit as visiting every edge. A subclass with its own `ProcessEdge` still sees every edge.
+
 **Keeping narrow gaps** (`KeepNarrowGaps`, default on) changes three things: a collapse moves onto one of its ends and not to the midpoint; a collapse may not turn a neighbouring triangle by more than 20 degrees; and smoothing moves vertices only along the surface. It also has rules at sharp bends: a flip may not turn a triangle by more than 30 degrees; at a knife edge (two sides meeting at less than about 26 degrees) a collapse keeps the edge's vertex and smoothing leaves it in place; and a vertex on a crease (a bend of 45 degrees or more) moves only along it.
+
+**Keeping open borders** (`KeepOpenBorders`, default on, also in `RegionRemesher` and `RemesherPro`): all neighbours of a border vertex lie on its inner side, so smoothing would move the border inwards in every pass, and a collapse could remove it. Border vertices without a constraint are therefore not smoothed, and a collapse keeps the end with the higher rank: corner of the border, border, inside. Border edges are still split and collapsed to the target length. A collapse along the border replaces two border edges by one and so moves the border across a triangle; it is refused if another border vertex lies in that triangle, else the border would cross itself at slits and between holes. `RemesherPro` projects border vertices only along the normal of the surface around them.
 
 Two further rules need separate sweeps and the quality bound. An edge beside a longer edge that may not be split is not split if that would give a flat triangle. And a move may not turn a flat triangle against its neighbours.
 
-`SeparateSweeps` and `KeepNarrowGaps` are off in `RegionRemesher`, `EdgeLoopRemesher` and `RemesherPro`. The quad mesher first makes its remeshed copy with both (without these rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
+`SeparateSweeps` and `KeepNarrowGaps` are also on in `RegionRemesher` and `RemesherPro` (#4607), where the queued passes of `RemesherPro` keep one walk over the edges and take only the limit on collapses. They are off in `EdgeLoopRemesher` and the hole fills. The quad mesher first makes its remeshed copy with both (without these rules at sharp bends) and falls back to a copy without (`RemeshedCopyKeepsWalls`).
 
-**Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `collapse_creates_flat`, `collapse_stays_near`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_improves_poor`, `flip_turns_triangle`, `has_flat_neighbour`, `split_flattens_at_fixed_edge`, `split_creates_intersection_counted`, `update_after_split`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
+**Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `collapse_creates_flat`, `collapse_stays_near`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_improves_poor`, `flip_turns_triangle`, `border_rank`, `has_flat_neighbour`, `split_flattens_at_fixed_edge`, `split_creates_intersection_counted`, `update_after_split`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
 **Known weaknesses.** Collapses are refused next to fixed crease junctions, so slivers can remain there however many passes run. A split copies the orientation of its parent, so splitting a triangle that is already turned over keeps the fold.
 
@@ -235,7 +246,7 @@ An overload of `GuardedRemesh.Run` with `redoCollapsedParts` remeshes again, wit
 1. **Speed.** The reference tool meshoptimizer (MIT, used only as an outside program in a benchmark) reduces several times faster. Tuning the Reducer's loop can save perhaps a third; more needs another algorithm, which would change the output.
 2. **Remesher slivers** at crease junctions (section 9, [REMESHER_CREASE_SLIVERS.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/design/REMESHER_CREASE_SLIVERS.md)).
 3. **Passages without a crossing** that the checks above do not see, including a closed part that ends on another side of another in an `Unguarded` or `GuardedRegionRerun` result (section 11).
-4. **Surface left behind.** The quadric measures how far the new point is from the planes of the old triangles, not how far the old surface is from the new one, so cutting off the end of a thin wall looks almost free. A cost that adds the lost surface cures single models, but on random thin-walled ones it made at least half as many results worse as better, at a quarter of the triangles even more, so it was not taken ([issue 4153](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4153)). `MaxDeviationTwoSided` bounds the loss.
+4. **Surface left behind.** The quadric measures how far the new point is from the planes of the old triangles, not how far the old surface is from the new one, so cutting off the end of a thin wall looks almost free. A cost that adds the lost surface cures single models, but on random thin-walled ones it made at least half as many results worse as better, at a quarter of the triangles even more, so it was not taken ([issue 4153](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4153)). `MaxDeviation` with `MaxDeviationTwoSided` (the default) bounds the loss.
 
 ## 13. Tests
 

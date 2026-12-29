@@ -75,7 +75,7 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 
 ## 2. Adaptive Sizing (`RemeshSizing` + `RemesherPro`)
 
-Uniform coarse remeshing applies a single edge target across curved domes and thin walls: on `CreatePlateWithFinAndBoss` (`174` triangles), a uniform target of `2.10` leaves `242` triangles and a two-sided Hausdorff distance of `0.7825` (exceeding a `0.50` band). Note that `FromCurvature`'s `maxDeviation` parameter sets a curvature-derived sizing target rather than an enforced error bound; pair it with `RemeshCertificate` to verify the actual result.
+Uniform coarse remeshing applies a single edge target across curved domes and thin walls: on `CreatePlateWithFinAndBoss` (`174` triangles), a uniform target of `2.10` leaves `284` triangles and a two-sided Hausdorff distance of `0.395`. Note that `FromCurvature`'s `maxDeviation` parameter sets a curvature-derived sizing target rather than an enforced error bound; pair it with `RemeshCertificate` to verify the actual result.
 
 Combining `RemeshSizing.FromCurvature(maxDeviation: 0.09)` and `RemeshSizing.FromWallThickness(fraction: 0.90)` via `TargetEdgeLengthF` (passing `minEdgeLength: 0.48` directly to the sizing helpers while keeping global `SetTargetEdgeLength(2.10)` intact) concentrates triangles on high-curvature regions and thin walls:
 
@@ -101,7 +101,7 @@ aRemesh.FastestRemesh(3);
 ```
 <!-- /snippet -->
 
-In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `978` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.454` on the thin fin (`0.60` wall thickness), `0.891` on the spherical boss, and `1.658` on the flat underside, reducing two-sided Hausdorff distance `4.15x` from `0.7825` to `0.1884`.
+In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `1364` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.395` on the thin fin (`0.60` wall thickness), `0.753` on the spherical boss, and `1.604` on the flat underside, reducing two-sided Hausdorff distance `3.2x` from `0.395` to `0.124`.
 
 ![Tutorial 3: Remeshing Safeguards, Quality Pass, and Adaptive Sizing](assets/t03-remesh-safe-and-quality.png)
 
@@ -133,30 +133,29 @@ DMesh3 robustResult = robust.Mesh;
 ```
 <!-- /snippet -->
 
-### Volumetric Solidify and Snapped Alpha Wrap (`MeshAlphaWrap.SnapToInput`)
+### Volumetric Solidify and Alpha Wrap, as a Shell or Fitted (`MeshAlphaWrap.FitToInput`)
 
-When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal box baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` (`SolidifyResolution = 32`) escalates to `ResultPath = Solidify`, producing a clean closed solid of `714` triangles (`LostOutsideShare = 0.0000`, without a Hausdorff distance bound). The grid fills the open channel. The example keeps that result with `WrapInput = None`; by default `MeshRobustRepair` notices the filled space and returns an alpha wrap of the file, in which the channel is open ([repair guide](../repair-and-wrapping.md)).
+When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal box baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` (`SolidifyResolution = 32`) escalates to `ResultPath = Solidify`, producing a clean closed solid of `702` triangles (`LostOutsideShare = 0.0000`, without a Hausdorff distance bound). The grid fills the open channel. The example keeps that result with `WrapInput = None`; by default `MeshRobustRepair` notices the filled space and returns an alpha wrap of the file, in which the channel is open ([repair guide](../repair-and-wrapping.md)).
 
-For inputs where a provably enclosing surface is preferred over volumetric grid contouring, `MeshAlphaWrap` builds a closed manifold wrap strictly outside the input (`1,088` triangles at `Alpha = 0.6579`, `Offset = 0.0658`). Enabling opt-in `SnapToInput = true` projects `79.49%` of vertices onto input faces (`1,088` clean triangles, converged `HausdorffUpper = 1.3559` over the bridged channel, worst angle `0.12` degrees):
+For inputs where a provably enclosing surface is preferred over volumetric grid contouring, `MeshAlphaWrap` builds a closed manifold wrap strictly outside the input (`1,088` triangles at `Alpha = 0.6579`, `Offset = 0.0658`). For the model itself instead of a shell around it, set `FitToInput = true`: the surface moves onto the input and is refined at inner corners (`1,364` clean triangles; the mean distance to the input falls from `0.114` to `0.021`, and what is left lies over the gaps the ball does not enter):
 
-<!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-alpha-wrap-snap -->
+<!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-alpha-wrap-fit -->
 ```csharp
 double diag = soupInput.CachedBounds.DiagonalLength;
 var wrapRawOp = new MeshAlphaWrap(soupInput) {
     Alpha = diag / 18.0,
-    Offset = diag / 180.0,
-    SnapToInput = false
+    Offset = diag / 180.0
 };
 if (!wrapRawOp.Compute() || wrapRawOp.Result == null)
     throw new InvalidOperationException("wrapRawOp failed: " + wrapRawOp.Status + " " + wrapRawOp.Error);
 
-var wrapSnapOp = new MeshAlphaWrap(soupInput) {
+var wrapFitOp = new MeshAlphaWrap(soupInput) {
     Alpha = diag / 18.0,
     Offset = diag / 180.0,
-    SnapToInput = true
+    FitToInput = true
 };
-if (!wrapSnapOp.Compute() || wrapSnapOp.Result == null)
-    throw new InvalidOperationException("wrapSnapOp failed: " + wrapSnapOp.Status + " " + wrapSnapOp.Error);
+if (!wrapFitOp.Compute() || wrapFitOp.Result == null)
+    throw new InvalidOperationException("wrapFitOp failed: " + wrapFitOp.Status + " " + wrapFitOp.Error);
 ```
 <!-- /snippet -->
 
@@ -164,8 +163,8 @@ if (!wrapSnapOp.Compute() || wrapSnapOp.Result == null)
 |---|---|---|---|---|
 | Cracked + flipped box (`106` tris) | Closed (`IsClosed = true`) | `ResultPaths.Repair` | Clean (`""`) | Input preserved |
 | Overlapping cracked bars | Closed, **`128` SI** (`"self-intersections"`) | `ResultPaths.ExactResolve` | `0` SI, clean (`""`) | `IoU = 1.0000` |
-| Unwelded open CAD soup | **`151` SI** (`"self-intersections"`) | `ResultPaths.Solidify` | `714` tris, clean (`""`) | `LostOutside = 0.0000` |
-| Same soup + `MeshAlphaWrap` (`Snap`) | **`151` SI** (`"self-intersections"`) | `SnapToInput = true` | `1,088` tris, clean (`""`) | `79.49%` snapped, `H <= 1.3559` |
+| Unwelded open CAD soup | **`151` SI** (`"self-intersections"`) | `ResultPaths.Solidify` | `702` tris, clean (`""`) | `LostOutside = 0.0000` |
+| Same soup + `MeshAlphaWrap` | **`151` SI** (`"self-intersections"`) | `FitToInput = true` | `1,364` tris, clean (`""`) | mean distance `0.114` to `0.021` |
 
 > [!NOTE]
 > `MeshAlphaWrap` also works directly on disconnected point clouds, and `MeshRobustRepair` exposes `AlphaWrapSharpFeatures` (plus `AlphaWrapSharpFeaturesOnSoups` via unoriented varifolds) when the alpha-wrap fallback runs on sharp mechanical parts. Both `MeshRobustRepair` and `MeshAlphaWrap` preserve exact behavior under `2^k` coordinate scaling.

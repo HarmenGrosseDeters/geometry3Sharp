@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
     /// (ExactBooleanInputContactsTests: two unit boxes at an edge and a corner, Union only; ExactTouchOnlyCoplanarTests;
     /// BooleanComparisonPinchesTests) do not cover all operations in both orders, a vertex on a face or an edge, partial edge
     /// overlap, or nesting far from the origin.
-    /// Documented contract (docs/guides/booleans-and-imprint.md, "Touching solids"): a union of solids that touch at an edge or a
+    /// Documented contract (docs/guides/booleans-options.md, "Touching solids"): a union of solids that touch at an edge or a
     /// vertex is closed, with duplicated vertices at the contact (<c>Contacts</c>: 1 for a vertex, 2 for the two ends of an edge), no
     /// non-manifold triangle, one shell per solid, and <c>NotCleanReason</c> says "self-intersections" there while
     /// <c>NotCleanReason(checkSelfIntersections: false)</c> is empty. Face contacts merge. Exact expectations apply in the frames

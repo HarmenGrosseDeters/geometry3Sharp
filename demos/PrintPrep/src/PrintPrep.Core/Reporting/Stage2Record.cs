@@ -343,6 +343,12 @@ public sealed class Stage2Record
     [JsonPropertyName("hollow_volume_filled")]
     public double? HollowVolumeFilled { get; set; }
 
+    [JsonPropertyName("hole_fills")]
+    public int? HoleFills { get; set; }
+
+    [JsonPropertyName("largest_hole_fill_share")]
+    public double? LargestHoleFillShare { get; set; }
+
     [JsonPropertyName("hollow_spaces_filled_thickened")]
     public int? HollowSpacesFilledThickened { get; set; }
 

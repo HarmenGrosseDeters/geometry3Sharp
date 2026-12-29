@@ -50,6 +50,24 @@ namespace g3cli.Tests
             var (exit, r) = Run("simplify", m.Sphere, m.Path_("sph_s.obj"), "--triangles", "300", "--compact");
             Assert.Equal(0, exit);
             Assert.Empty(Warn(r));
+            Assert.InRange((double)r["largest_error_estimate"], 1e-6, 0.1);
+        }
+
+        // many small parts: a quarter of the triangles is out of reach, and the parts lose their shape
+        [Fact]
+        public void Simplify_ManySmallParts_ReportsTheMissedRatioAndTheLostShape()
+        {
+            var boxes = new DMesh3();
+            for (int i = 0; i < 4; ++i) {
+                DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(3 * i, 0, 0), Vector3d.One) }.Generate().MakeDMesh();
+                new MeshEditor(boxes).AppendMesh(box);
+            }
+            string input = m.Path_("boxes.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, boxes, WriteOptions.Defaults).code);
+            var (exit, r) = Run("simplify", input, m.Path_("boxes_s.obj"), "--ratio", "0.25", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Contains(Warn(r), w => w.Contains("triangle target 12 was not reached"));
+            Assert.Contains(Warn(r), w => w.Contains("lost their shape"));
         }
 
         [Fact]

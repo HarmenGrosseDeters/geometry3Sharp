@@ -653,6 +653,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
         }
 
+        // a target may keep a state, so only On has it asked from several threads
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void AutomaticAsksATargetOnOneCore(bool ofAConstraint)
+        {
+            int n = 1;
+            while (12 * n * n < Reducer.AutoPatchTriangles) ++n;
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = n + 1 }.Generate().MakeDMesh();
+            var target = new NoTarget();
+            var r = new Reducer(m) { PatchMode = ReducerPatchMode.Automatic, CheckSelfIntersections = false };
+            if (ofAConstraint) {
+                var constraints = new MeshConstraints();
+                constraints.SetOrUpdateVertexConstraint(5, new VertexConstraint(target));
+                r.SetExternalConstraints(constraints);
+            } else {
+                r.SetProjectionTarget(target);
+                r.ProjectionMode = Reducer.TargetProjectionMode.Inline;
+            }
+            r.ReduceToTriangleCount(m.TriangleCount - 100);
+            Assert.Equal(ReducerPatchStatus.NotSupported, r.PatchStatus);
+            Assert.Equal("a projection target", r.PatchesNotUsedBecause);
+        }
+
+        class NoTarget : IProjectionTarget
+        {
+            public Vector3d Project(Vector3d p, int identifier = -1) => p;
+        }
+
+        // the outputs of the reduction on one core say the same with patches
+        [Fact]
+        public void EstimateAndTargetReachedAreSet()
+        {
+            DMesh3 m = Bumpy(), a = new DMesh3(m), b = new DMesh3(m);
+            var one = new Reducer(a);
+            one.ReduceToTriangleCount(m.TriangleCount / 6);
+            Reducer patches = Make(b);
+            patches.ReduceToTriangleCount(m.TriangleCount / 6);
+            Assert.Equal(ReducerPatchStatus.Used, patches.PatchStatus);
+            Assert.True(patches.TargetReached);
+            Assert.True(patches.LargestErrorEstimate > one.LargestErrorEstimate / 3 && patches.LargestErrorEstimate < 3 * one.LargestErrorEstimate,
+                $"{one.LargestErrorEstimate} {patches.LargestErrorEstimate}");
+        }
+
         [Fact]
         public void InvariantUnderSimilarities()
         {
@@ -725,13 +768,17 @@ namespace geometry3Sharp.Tests
         {
             // public settings that a patch does not need: what the whole mesh does (once), what runs on one core, debugging
             var whole = new HashSet<string> { "PatchMode", "CheckSelfIntersections", "MaxDeviation", "MaxDeviationTwoSided", "MaxDeviationDepth", "FastCollapseEndpointFallback",
-                "PairCoincidentVertices", "KeepClearOf", "MinComponentVolumeRelative", "PreserveBoundaryShape", "DebugEdges", "ENABLE_DEBUG_CHECKS", "ENABLE_PROFILING" };
+                "PairCoincidentVertices", "KeepClearOf", "MinComponentVolumeRelative", "PreserveBoundaryShape", "NonFiniteVertices", "DebugEdges", "ENABLE_DEBUG_CHECKS", "ENABLE_PROFILING" };
             var from = new Reducer(new DMesh3()); var to = new Reducer(new DMesh3());
             object other(object x) => x is bool b ? !b : x is double d ? d + 0.125 : x is int i ? i + 1 : x is Enum e ? Enum.GetValues(e.GetType()).Cast<object>().First(o => !o.Equals(e)) : null;
+            // and the internal ones that change what a patch collapses, or where to
+            var inside = new HashSet<string> { "CollapseQualityAgainstWorst", "BoundaryQuadricWeight", "FeatureQuadricWeight", "QuadricRegularization", "PreventPartJumps",
+                "MinCollapseTriangleAreaRelative", "BoundaryTriangleMinNormalDot", "ReferenceNormalMinLength", "LimitOptimalPoint", "CostConstrainedPoint" };
             int seen = 0;
-            foreach (MemberInfo f in typeof(Reducer).GetMembers(BindingFlags.Public | BindingFlags.Instance)) {
+            foreach (MemberInfo f in typeof(Reducer).GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)) {
                 var field = f as FieldInfo; var property = f as PropertyInfo;
-                if (whole.Contains(f.Name) || (field == null && (property == null || property.GetSetMethod() == null)))
+                bool setting = inside.Contains(f.Name) || (field != null ? field.IsPublic : property?.GetSetMethod() != null);
+                if (whole.Contains(f.Name) || !setting)
                     continue;
                 object get(Reducer r) => field != null ? field.GetValue(r) : property.GetValue(r);
                 object value = f.Name == "Progress" ? new ProgressCancel(() => false) : other(get(from));
@@ -743,7 +790,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(Equals(value, get(to)), f.Name + " does not reach the patches");
                 ++seen;
             }
-            Assert.True(seen >= 15);
+            Assert.True(seen >= 10 + inside.Count, seen + " settings seen");
         }
     }
 }

@@ -28,6 +28,12 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 
 With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
 
+The rules of one core hold in the patches too: rims of two-sided sheets count as borders of the whole mesh (#4622), the limit on far vertices goes by the box of the
+whole mesh, flat areas and fixed vertices have the same order (#4644, #4663), and `LargestErrorEstimate` covers all rounds.
+
+`Automatic` starts at 500,000 triangles. On 98 web models that was the size from which 4 cores gave 1.70 to 2.04 times the speed and one core lost at most 11 %. It
+stays on one core where a collapse asks a projection target: that is the caller's code and may keep a state between two calls.
+
 ## What went wrong on the way
 
 - One round with fixed borders left them dense: mean distance 1.35 times that of one core at a tenth of the triangles.

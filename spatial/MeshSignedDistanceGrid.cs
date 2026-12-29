@@ -907,44 +907,7 @@ namespace g3
         // inside the mesh, based on the intersection_counts
         void compute_signs(int ni, int nj, int nk, DenseGrid3f distances, DenseGrid3i intersection_counts)
         {
-            Func<int, bool> isInsideF = (count) => { return count % 2 == 1; };
-            if (InsideMode == InsideModes.ParityCount)
-                isInsideF = (count) => { return count > 0; };
-
-            if (UseParallel) {
-                // can process each x-row in parallel
-                AxisAlignedBox2i box = new AxisAlignedBox2i(0, 0, nj, nk);
-                gParallel.ForEach(box.IndicesExclusive(), (vi) => {
-                    if (CancelF())
-                        return;
-
-                    int j = vi.x, k = vi.y;
-                    int total_count = 0;
-                    for (int i = 0; i < ni; ++i) {
-                        total_count += intersection_counts[i, j, k];
-                        if (isInsideF(total_count)) { // if parity of intersections so far is odd,
-                            distances[i, j, k] = -distances[i, j, k]; // we are inside the mesh
-                        }
-                    }
-                });
-
-            } else {
-
-                for (int k = 0; k < nk; ++k) {
-                    if (CancelF())
-                        return;
-
-                    for (int j = 0; j < nj; ++j) {
-                        int total_count = 0;
-                        for (int i = 0; i < ni; ++i) {
-                            total_count += intersection_counts[i, j, k];
-                            if (isInsideF(total_count)) { // if parity of intersections so far is odd,
-                                distances[i, j, k] = -distances[i, j, k]; // we are inside the mesh
-                            }
-                        }
-                    }
-                }
-            }
+            GridRowCrossings.NegateInside(intersection_counts, ni, nj, nk, InsideMode == InsideModes.ParityCount, UseParallel, CancelF, distances);
         }
 
         

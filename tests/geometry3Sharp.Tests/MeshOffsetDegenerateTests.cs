@@ -86,6 +86,9 @@ namespace geometry3Sharp.Tests
             DMesh3 moved = Invariance.Transformed(input, s);
             var o = new MeshOffset(moved, fx.DistanceOf(c, moved)) { RelativeCellSize = 0.5 };
             o.Compute();
+            // (the second input has edges of 1/25,000 of its size, and turned, the rounding of its coordinates makes some of its triangles cross: refused, and rightly)
+            if (c == 1 && (s == Similarity.Rotated || s == Similarity.RotatedUtmMillimetre) && MeshRobustRepair.NotCleanReason(moved) == "self-intersections" && o.ResultStatus == MeshOffset.Status.InvalidInput)
+                return;
             Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
             Assert.False(MeshRobustRepair.HasDegenerateTriangles(o.Result), "a degenerate triangle is left");
             // (the second input in the frame rotated, scale 1e-3, UTM has an intersection after the way back from that position: the flag is false there, on master too, #1977)

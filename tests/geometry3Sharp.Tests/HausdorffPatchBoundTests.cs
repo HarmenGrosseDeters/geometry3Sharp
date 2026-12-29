@@ -373,7 +373,7 @@ namespace geometry3Sharp.Tests
             DMesh3 fine = Grid(0, 0, 1, 1, 101, h: (x, y) => 0.001 * Math.Sin(13 * x + 5 * y));
             DMesh3 coarse = Grid(0, 0, 1, 1, 5, h: (x, y) => 0.002);
             double tol = 1e-5;
-            var plain = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol };
+            var plain = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, PatchBound = false };
             var patch = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, PatchBound = true };
             Assert.True(plain.Compute() && plain.Converged);
             Assert.True(patch.Compute() && patch.Converged);
@@ -382,8 +382,26 @@ namespace geometry3Sharp.Tests
                 $"{plain.LowerBound}-{plain.UpperBound} / {patch.LowerBound}-{patch.UpperBound}");
             Assert.True(patch.UpperBound - patch.LowerBound <= tol);
             Assert.True(patch.Subdivisions * 10 < plain.Subdivisions, $"subdivisions {patch.Subdivisions} / {plain.Subdivisions}");
-            // the bound itself is off by default
-            Assert.False(new MeshHausdorffDistance(coarse, fine).PatchBound);
+            // the default (#4527) uses the patch bound: far less work, the gap within the tolerance
+            var byDefault = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol };
+            Assert.True(byDefault.Compute() && byDefault.Converged);
+            Assert.True(byDefault.UpperBound - byDefault.LowerBound <= tol);
+            Assert.True(byDefault.Subdivisions * 10 < plain.Subdivisions, $"subdivisions {byDefault.Subdivisions} / {plain.Subdivisions}");
+            // at a coarse tolerance the other bounds suffice and the patch bound is not asked: the bits without it
+            DMesh3 small = Grid(0, 0, 1, 1, 21, h: (x, y) => 0.002);   // few enough target triangles under each for a patch
+            var coarseDefault = new MeshHausdorffDistance(small, fine) { Symmetric = false, Tolerance = 0.5 };
+            var coarsePlain = new MeshHausdorffDistance(small, fine) { Symmetric = false, Tolerance = 0.5, PatchBound = false };
+            var coarsePatch = new MeshHausdorffDistance(small, fine) { Symmetric = false, Tolerance = 0.5, PatchBound = true };
+            Assert.True(coarseDefault.Compute() && coarsePlain.Compute() && coarsePatch.Compute());
+            Assert.Equal((coarsePlain.Subdivisions, coarsePlain.LowerBound, coarsePlain.UpperBound), (coarseDefault.Subdivisions, coarseDefault.LowerBound, coarseDefault.UpperBound));
+            Assert.True(coarsePatch.UpperBound < coarsePlain.UpperBound, $"{coarsePatch.UpperBound} / {coarsePlain.UpperBound}");
+            // the certified mode keeps its results
+            var certified = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, CertifiedUpper = true };
+            var certifiedPlain = new MeshHausdorffDistance(coarse, fine) { Symmetric = false, Tolerance = tol, CertifiedUpper = true, PatchBound = false };
+            Assert.True(certified.Compute() && certifiedPlain.Compute());
+            Assert.Equal((certifiedPlain.Subdivisions, certifiedPlain.LowerBound, certifiedPlain.UpperBound), (certified.Subdivisions, certified.LowerBound, certified.UpperBound));
+            Assert.True(certified.Subdivisions > 5 * byDefault.Subdivisions, $"{certified.Subdivisions} / {byDefault.Subdivisions}");
+            // the bound on its own stays off
             Assert.False(new TriangleDeviationBounds(fine).PatchBound);
         }
 
@@ -430,7 +448,7 @@ namespace geometry3Sharp.Tests
             // the certification needs few subdivisions (535 of 7424; without the patch bound 129644, 17 per wrap triangle)
             Assert.True(sub < wrap.TriangleCount / 4, $"{sub} subdivisions, {wrap.TriangleCount} wrap triangles");
             // and holds: checked with the other bounds alone
-            var hd = new MeshHausdorffDistance(simp, wrap) { Symmetric = false, Tolerance = 0.01 * offset };
+            var hd = new MeshHausdorffDistance(simp, wrap) { Symmetric = false, Tolerance = 0.01 * offset, PatchBound = false };
             Assert.True(hd.Compute() && hd.Converged);
             Assert.True(hd.UpperBound <= 0.5 * offset, $"hausdorff {hd.UpperBound}, offset {offset}");
             // the same again (no state kept between calls), the wrap not changed

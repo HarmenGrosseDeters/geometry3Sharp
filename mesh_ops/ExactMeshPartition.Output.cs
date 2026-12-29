@@ -252,104 +252,17 @@ namespace g3
             return result;
         }
 
-        static Vector2d proj_drop_axis(Vector3d p, int axis)
-        {
-            if (axis == 0) return new Vector2d(p.y, p.z);
-            if (axis == 1) return new Vector2d(p.z, p.x);
-            return new Vector2d(p.x, p.y);
-        }
-
-        // Exact radial pairing on rounded double coordinates using ExactPredicates.Orient3d / Orient2d for same-material non-manifold edges.
+        // Pairs the sheets around an edge of complex and joins their corners in slotParent. Without onePass the sheets that are left after a round are
+        // paired again until none can be joined (the directions of a clean material alternate, so all are joined at once; those of an open wall or
+        // of a rounding that is not clean need not); what is left then runs one way.
         internal static void pair_nonmanifold_rounded_edge(NTMesh3 complex, List<Index3i> tris, List<int> list, int u, int v, int[] slotParent, List<Index2i> outPairs, bool onePass)
         {
-            Vector3d pu = complex.GetVertex(u), pv = complex.GetVertex(v);
-            if (compare_vec(pu, pv) > 0) {
-                int tmp = u; u = v; v = tmp;
-                Vector3d tv = pu; pu = pv; pv = tv;
-            }
-
-            int n = list.Count;
-            var opp = new Vector3d[n];
-            var dir = new int[n];
-            for (int i = 0; i < n; ++i) {
-                Index3i t = tris[list[i]];
-                int ov = t.a ^ t.b ^ t.c ^ u ^ v;
-                opp[i] = complex.GetVertex(ov);
-                dir[i] = tri_runs(t, u, v) ? 1 : -1;
-            }
-
-            // Pick first non-collinear opposite vertex and exact projection axis for exact coplanar half-plane classification.
-            int refIdx = 0;
-            int projAxis = 2;
-            int refSign2d = 0;
-            for (int ri = 0; ri < n && refSign2d == 0; ++ri) {
-                for (int ax = 0; ax < 3; ++ax) {
-                    int s = ExactPredicates.Orient2d(proj_drop_axis(pu, ax), proj_drop_axis(pv, ax), proj_drop_axis(opp[ri], ax));
-                    if (s != 0) {
-                        refIdx = ri;
-                        projAxis = ax;
-                        refSign2d = s;
-                        break;
-                    }
-                }
-            }
-            Vector2d pu2 = proj_drop_axis(pu, projAxis);
-            Vector2d pv2 = proj_drop_axis(pv, projAxis);
-
-            // Sort indices 0..n-1 by exact CCW angular order around pu -> pv using ExactPredicates.Orient3d.
-            // ExactPredicates.Orient3d(pu, pv, a, b) = sign(((pv - pu) x (a - pu)) . (b - pu)).
-            // Reference ray is opp[refIdx]. Half-plane class relative to (pu, pv, opp[refIdx]):
-            // 0: same half-plane as opp[refIdx], 1: (0, pi) [orient3d > 0], 2: opposite half-plane (pi), 3: (pi, 2pi) [orient3d < 0].
-            var half = new int[n];
-            for (int i = 0; i < n; ++i) {
-                if (i == refIdx) {
-                    half[i] = 0;
-                    continue;
-                }
-                int o = ExactPredicates.Orient3d(pu, pv, opp[refIdx], opp[i]);
-                if (o > 0) half[i] = 1;
-                else if (o < 0) half[i] = 3;
-                else {
-                    // Coplanar with (pu, pv, opp[refIdx]): exact scale-invariant Orient2d sign on the chosen projection plane.
-                    int s = ExactPredicates.Orient2d(pu2, pv2, proj_drop_axis(opp[i], projAxis));
-                    half[i] = (s * refSign2d >= 0) ? 0 : 2;
-                }
-            }
-
-            var ord = new int[n];
-            for (int i = 0; i < n; ++i) ord[i] = i;
-            Array.Sort(ord, (a, b) => {
-                int c = half[a].CompareTo(half[b]);
-                if (c != 0) return c;
-                if ((half[a] & 1) == 1) {
-                    // In open half-plane, a before b (smaller CCW angle) means Orient3d(pu, pv, opp[a], opp[b]) > 0 => return -o.
-                    int o = ExactPredicates.Orient3d(pu, pv, opp[a], opp[b]);
-                    if (o != 0) return -o;
-                }
-                return list[a].CompareTo(list[b]);
-            });
-
-            // each sheet with the one before it if that runs the other way; then the same with the sheets left, until none can be joined (the directions of a clean
-            // material alternate, so all are joined at once; those of an open wall or of a rounding that is not clean need not). What is left runs one way
-            for (int left = n, before = n + 1; left < before && left > 1 && !(onePass && before == n); ) {
-                before = left;
-                var used = new bool[left];
-                for (int k = 0; k < left; ++k) {
-                    int idx = ord[k];
-                    if (dir[idx] <= 0 || used[k]) continue;
-                    int prev = (k - 1 + left) % left;
-                    int pIdx = ord[prev];
-                    if (dir[pIdx] < 0 && !used[prev]) {
-                        int ta = list[idx], tb = list[pIdx];
-                        uf_union(slotParent, slot_of(tris[ta], ta, u), slot_of(tris[tb], tb, u));
-                        uf_union(slotParent, slot_of(tris[ta], ta, v), slot_of(tris[tb], tb, v));
-                        outPairs.Add(new Index2i(ta, tb));
-                        used[k] = true; used[prev] = true;
-                    }
-                }
-                left = 0;
-                for (int k = 0; k < before; ++k)
-                    if (!used[k]) ord[left++] = ord[k];
+            int first = outPairs.Count;
+            pair_sheets_on_doubles(complex, null, tris, list, u, v, outPairs, onePass);
+            for (int i = first; i < outPairs.Count; ++i) {
+                int ta = outPairs[i].a, tb = outPairs[i].b;
+                uf_union(slotParent, slot_of(tris[ta], ta, u), slot_of(tris[tb], tb, u));
+                uf_union(slotParent, slot_of(tris[ta], ta, v), slot_of(tris[tb], tb, v));
             }
         }
     }

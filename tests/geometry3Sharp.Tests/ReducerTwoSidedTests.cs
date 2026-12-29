@@ -324,16 +324,57 @@ namespace geometry3Sharp.Tests
             Assert.True(r1.reverseCoverage.Certified >= 8 * (r1.reverseCoverage.Committed + r1.reverseCoverage.Refused), "the parallel path is taken");
         }
 
-        /// <summary> off by default; with MaxDeviation 0 the option does nothing </summary>
+        /// <summary> on by default: the same result bit for bit as set to true; without MaxDeviation it does nothing </summary>
         [Fact]
-        public void TwoSided_OffByDefault_AndNoEffectWithoutMaxDeviation()
+        public void TwoSided_OnByDefault_AndNoEffectWithoutMaxDeviation()
         {
-            Assert.False(new Reducer(new DMesh3()).MaxDeviationTwoSided);
-            DMesh3 input = Terrain(16);
-            var a = new DMesh3(input); new Reducer(a).ReduceToTriangleCount(50);
-            var b = new DMesh3(input); var rb = new Reducer(b) { MaxDeviationTwoSided = true }; rb.ReduceToTriangleCount(50);
+            Assert.True(new Reducer(new DMesh3()).MaxDeviationTwoSided);
+            DMesh3 input = Spiky(10);
+            double eps = 3e-3 * input.CachedBounds.DiagonalLength;
+            var a = new DMesh3(input); var ra = new Reducer(a) { MaxDeviation = eps }; ra.ReduceToTriangleCount(4);
+            DMesh3 b = Reduce(input, eps, true, out Reducer _);
             AssertSame(a, b);
-            Assert.Null(rb.reverseCoverage);
+            Assert.True(ra.DeviationIsTwoSided);
+            AssertTwoSided(input, a, eps, "default");
+            var c = new DMesh3(input); var rc = new Reducer(c); rc.ReduceToTriangleCount(50);
+            var d = new DMesh3(input); new Reducer(d) { MaxDeviationTwoSided = false }.ReduceToTriangleCount(50);
+            AssertSame(c, d);
+            Assert.False(rc.DeviationIsTwoSided);
+            Assert.Null(rc.reverseCoverage);
+        }
+
+        /// <summary> where the second direction cannot be kept, the default reduces as with it switched off, and says so </summary>
+        [Fact]
+        public void TwoSided_ByDefault_ReducesOneSidedWhereItCannotKeepTheBound()
+        {
+            DMesh3 input = Terrain(10);
+            double eps = 3e-3 * input.CachedBounds.DiagonalLength;
+            Action<string, Func<DMesh3, Reducer>, Action<Reducer>> same = (what, make, act) => {
+                var a = new DMesh3(input); var ra = make(a); act(ra);
+                var b = new DMesh3(input); var rb = make(b); rb.MaxDeviationTwoSided = false; act(rb);
+                AssertSame(a, b);
+                Assert.False(ra.DeviationIsTwoSided, what);
+                Assert.True(a.TriangleCount < input.TriangleCount, what);
+            };
+            Func<DMesh3, Reducer> plain = m => new Reducer(m) { MaxDeviation = eps };
+            Action<Reducer> all = r => r.ReduceToTriangleCount(4);
+            same("projection after", m => { var r = plain(m); r.SetProjectionTarget(new MeshProjectionTarget(new DMesh3(input), null)); return r; }, all);
+            same("own reference", m => { var r = plain(m); r.SetDeviationReference(input); return r; }, all);
+            same("reference between", plain, r => { r.ReduceToTriangleCount(100); r.SetDeviationReference(input); all(r); });
+            same("derived class", m => new EditingReducer(m, edit: false) { MaxDeviation = eps }, all);
+            same("pairing", m => new Reducer(m) { MaxDeviation = eps, PairCoincidentVertices = true }, all);
+
+            // a change between two reductions: the second one is one-sided
+            foreach (Action<Reducer> change in new Action<Reducer>[] { r => r.MaxDeviation = 2 * eps,
+                    r => { int v = r.Mesh.VertexIndices().First(); r.Mesh.SetVertex(v, r.Mesh.GetVertex(v) + new Vector3d(0, 0, 1e-9)); } }) {
+                var r = plain(new DMesh3(input));
+                r.ReduceToTriangleCount(180);
+                Assert.True(r.DeviationIsTwoSided);
+                change(r);
+                all(r);
+                Assert.False(r.DeviationIsTwoSided);
+                Assert.True(r.Mesh.TriangleCount < 180, $"{r.Mesh.TriangleCount}");
+            }
         }
 
         /// <summary> the cases where the bound cannot be kept are refused with a clear message, before any change </summary>
@@ -393,7 +434,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = Terrain(20);
             double diag = input.CachedBounds.DiagonalLength, eps = 1e-2 * diag;
-            var one = new DMesh3(input); new Reducer(one) { MaxDeviation = eps }.FastCollapsePass(0.1 * diag, 5, true);
+            var one = new DMesh3(input); new Reducer(one) { MaxDeviation = eps, MaxDeviationTwoSided = false }.FastCollapsePass(0.1 * diag, 5, true);
             var two = new DMesh3(input); new Reducer(two) { MaxDeviation = eps, MaxDeviationTwoSided = true }.FastCollapsePass(0.1 * diag, 5, true);
             Assert.True(Hausdorff(input, one, 1e-3 * eps).LowerBound > eps);
             AssertTwoSided(input, two, eps, "closed hint");
@@ -464,10 +505,11 @@ namespace geometry3Sharp.Tests
         sealed class EditingReducer : Reducer
         {
             int n;
-            public EditingReducer(DMesh3 m) : base(m) { }
+            readonly bool edit;
+            public EditingReducer(DMesh3 m, bool edit = true) : base(m) { this.edit = edit; }
             protected override void OnEdgeCollapse(int edgeID, int va, int vb, DMesh3.EdgeCollapseInfo info)
             {
-                if (++n == 5) mesh.SetVertex(va, mesh.GetVertex(va));
+                if (edit && ++n == 5) mesh.SetVertex(va, mesh.GetVertex(va));
             }
         }
 

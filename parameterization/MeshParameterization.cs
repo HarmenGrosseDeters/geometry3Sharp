@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace g3
 {
@@ -49,6 +50,27 @@ namespace g3
         public ParameterizationDistortion Distortion;
 
         public bool Succeeded { get { return Status == ParameterizationStatus.Success; } }
+
+        /// <summary>
+        /// The map succeeded, has no flipped triangle and is still strongly distorted: its symmetric Dirichlet energy,
+        /// taken relative to the map's own area scale (4 for a map that only scales uniformly), is above 100, as when a
+        /// typical triangle is stretched 50 to 1. Status, UV and Distortion are what they are without it. Warning says
+        /// the same in words.
+        /// </summary>
+        public bool StronglyDistorted {
+            get { return Succeeded && Distortion != null && Distortion.ScaledSymmetricDirichlet > StrongDistortionLimit; }
+        }
+
+        /// <summary> a message about a map that succeeded but should be looked at (StronglyDistorted), or null </summary>
+        public string Warning {
+            get {
+                return StronglyDistorted ? "the map is flip-free but strongly distorted: symmetric Dirichlet "
+                    + Distortion.ScaledSymmetricDirichlet.ToString("G3", CultureInfo.InvariantCulture) + " (4 is no distortion)" : null;
+            }
+        }
+
+        // between the SLIM maps of real cut models at default settings: at most 20 where usable, from 800 up where not (#4534)
+        internal const double StrongDistortionLimit = 100;
 
         /// <summary> write the UVs into the vertex UVs of the mesh (enables them if needed) </summary>
         public void ApplyToMesh(DMesh3 mesh)
@@ -113,6 +135,8 @@ namespace g3
         public double MaxAreaDistortion, MeanAreaDistortion;
         /// <summary> mean of s1^2 + s2^2 + s1^-2 + s2^-2 (4 for an isometry, infinity if a triangle is flipped) </summary>
         public double SymmetricDirichlet;
+        // SymmetricDirichlet of the map divided by the square root of AreaScale: the same at every UV scale
+        internal double ScaledSymmetricDirichlet;
         /// <summary> mean of (s1-1)^2 + (s2-1)^2 (0 for an isometry) </summary>
         public double ARAPEnergy;
 
@@ -181,7 +205,7 @@ namespace g3
                 return d;
             d.AreaScale = areaUV / area3;
             double scale = Math.Abs(d.AreaScale) > 0 ? Math.Abs(d.AreaScale) : 1;
-            double conf = 0, areaD = 0, sd = 0, arap = 0;
+            double conf = 0, areaD = 0, sd = 0, arap = 0, stretch = 0, shrink = 0;
             for (int i = 0; i < tris.Count; ++i) {
                 double s1 = sv[i].x, s2 = Math.Abs(sv[i].y), A = areas[i];
                 double c = s2 > 0 ? s1 / s2 : double.PositiveInfinity;
@@ -189,9 +213,11 @@ namespace g3
                 d.MaxConformal = Math.Max(d.MaxConformal, c);
                 d.MaxAreaDistortion = Math.Max(d.MaxAreaDistortion, ad);
                 conf += A * c; areaD += A * ad;
-                if (sv[i].y > 0)
+                if (sv[i].y > 0) {
                     sd += A * (s1 * s1 + s2 * s2 + 1 / (s1 * s1) + 1 / (s2 * s2));
-                else
+                    stretch += A * (s1 * s1 + s2 * s2);
+                    shrink += A * (1 / (s1 * s1) + 1 / (s2 * s2));
+                } else
                     sd = double.PositiveInfinity;
                 arap += A * ((s1 - 1) * (s1 - 1) + (sv[i].y - 1) * (sv[i].y - 1));
             }
@@ -199,6 +225,7 @@ namespace g3
             d.MeanAreaDistortion = areaD / area3;
             d.MeanAngleError = angleSum / (3 * area3);
             d.SymmetricDirichlet = sd / area3;
+            d.ScaledSymmetricDirichlet = double.IsPositiveInfinity(sd) ? sd : (stretch / scale + shrink * scale) / area3;
             d.ARAPEnergy = arap / area3;
             return d;
         }
@@ -646,8 +673,12 @@ namespace g3
         public int NumFree { get { return numFree; } }
         public string Error { get { return chol.Error; } }
 
+        /// <summary> the largest |v| added to a diagonal entry since Clear() </summary>
+        public double MaxDiagonal { get; private set; }
+
         public void Clear()
         {
+            MaxDiagonal = 0;
             chol.Clear();
             cFree.Clear(); cFixed.Clear(); cVal.Clear();
         }
@@ -656,6 +687,7 @@ namespace g3
         public void Add(int i, int j, double v)
         {
             int fi = freeIndex[i], fj = freeIndex[j];
+            if (i == j) MaxDiagonal = Math.Max(MaxDiagonal, Math.Abs(v));
             if (fi >= 0 && fj >= 0)
                 chol.Add(fi, fj, v);
             else if (fi >= 0) {

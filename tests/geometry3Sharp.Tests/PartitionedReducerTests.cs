@@ -201,7 +201,7 @@ namespace geometry3Sharp.Tests
             double e = MaxError(m, 0.003);
             DMesh3 r = new PartitionedReducer() { MinTriangles = 1000000, Configure = Si }.Reduce(m, e);
             DMesh3 s = new DMesh3(m);
-            new Reducer(s) { PreventSelfIntersections = true, AreaWeightedQuadrics = false, PreserveBoundaryShape = false }.ReduceToMaxQuadricError(e);
+            new Reducer(s) { PreventSelfIntersections = true, AreaWeightedQuadrics = false, PreserveBoundaryShape = false, HoldBoundaryByPlanes = true }.ReduceToMaxQuadricError(e);
             Assert.Equal("", Invariance.Difference(new DMesh3(s, true, MeshComponents.None), r));
             DMesh3 kept = new DMesh3(m);
             new Reducer(kept) { PreventSelfIntersections = true, AreaWeightedQuadrics = false }.ReduceToMaxQuadricError(e);

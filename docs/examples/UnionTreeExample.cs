@@ -7,7 +7,7 @@ namespace g3.Examples
     /// <summary>
     /// Union of many overlapping bodies: one ExactMeshBoolean call (one arrangement) or a balanced tree of pairwise unions,
     /// and the cheap overlap degree (from bounding boxes) that tells which one is faster for a given input.
-    /// See docs/guides/booleans-and-imprint.md, "Union of many overlapping bodies: one call or a tree".
+    /// See docs/guides/booleans-options.md, "Union of many overlapping bodies: one call or a tree".
     /// </summary>
     public static class UnionTreeExample
     {

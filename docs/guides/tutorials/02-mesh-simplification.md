@@ -12,7 +12,7 @@ Throughout this tutorial, the **"classic pattern"** rows run those `1.0.324` cal
 
 ## 1. UTM Coordinates and Boundary Preservation
 
-As recorded in [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), `1.0.324` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds scale-relative `QuadricRegularization` (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
+As recorded in [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), `1.0.324` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds a scale-relative regularization (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
 
 <!-- snippet: Tutorial02MeshSimplificationExample.cs#utm-and-boundary -->
 ```csharp
@@ -54,7 +54,7 @@ In the comparison below, the UTM row shows that running `Reducer` at `(500000, 5
 
 ## 2. Certified Deviation Bounds: One-Sided `MaxDeviation` vs. `MaxDeviationTwoSided` and `MeshEnvelope`
 
-Quadric error (`ReduceToMaxQuadricError`) is a squared distance weighted by triangle area, not a geometric distance guarantee. Setting `MaxDeviation` switches on certified `TriangleDeviationBounds` so every point of the reduced mesh stays within `MaxDeviation` of the input. However, one-sided bounds still allow narrow spikes or thin rims to be clipped away; enabling `MaxDeviationTwoSided = true` certifies both directions of the Hausdorff distance. `gs.MeshEnvelope` provides an independent exact prism-union containment check (`0.8 * eps` normal, `0.554 * eps` sideways).
+Quadric error (`ReduceToMaxQuadricError`) is a squared distance weighted by triangle area, not a geometric distance guarantee. Setting `MaxDeviation` switches on certified `TriangleDeviationBounds` so every point of the reduced mesh stays within `MaxDeviation` of the input. However, one-sided bounds still allow narrow spikes or thin rims to be clipped away; `MaxDeviationTwoSided` (on by default) certifies both directions of the Hausdorff distance. `gs.MeshEnvelope` provides an independent exact prism-union containment check (`0.8 * eps` normal, `0.554 * eps` sideways).
 
 <!-- snippet: Tutorial02MeshSimplificationExample.cs#deviation-bounds -->
 ```csharp

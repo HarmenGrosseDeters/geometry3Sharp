@@ -14,20 +14,82 @@ namespace g3
         /// </summary>
         public virtual void DoReduce()
         {
+            NonFiniteVertices = 0;
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
             reset_patch_status();
+            LargestErrorEstimate = 0;
+            TargetReached = true;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            count_non_finite();
             if (check_applies())
                 reduce_and_check();
             else
                 reduce_once(true);
+            if (ReduceMode == TargetModes.TriangleCount)
+                TargetReached = mesh.TriangleCount <= TargetCount;
+            else if (ReduceMode == TargetModes.VertexCount)
+                TargetReached = mesh.VertexCount <= TargetCount;
+        }
+
+        /// <summary>
+        /// Output: the number of vertices with a coordinate that is NaN or infinite, as the last ReduceTo... or FastCollapsePass
+        /// found them before it started. The reduction goes on around them; above 0 the mesh is not usable as it is.
+        /// </summary>
+        public int NonFiniteVertices;
+
+        /// <summary>
+        /// Output: how far the last ReduceTo... moved the surface, as an estimate in the units of the mesh: the largest root mean square distance of a
+        /// new vertex to the planes of the original triangles it stands for. The true largest distance is usually 2 to 4 times as large, and a single
+        /// spot in a large flat area can be missed; measure it with MeshHausdorffDistance. A value of some percent of the model's size means that whole parts
+        /// have lost their shape, which happens when TargetReached is false or the target is close to the fewest triangles the mesh can have.
+        /// With PreserveBoundaryShape = false it does not see an open border that shrinks along its own surface.
+        /// It does not see either a thin part whose edge draws back along its own faces, eg a sheet whose two sides are slightly apart. 0 after FastCollapsePass.
+        /// </summary>
+        public double LargestErrorEstimate { get; private set; }
+
+        /// <summary>
+        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, every part was reduced as far as it goes, and the result
+        /// can be far from the input (see LargestErrorEstimate): a mesh of many small parts can't have fewer than about 4 triangles for each closed one.
+        /// True after the other ReduceTo... functions.
+        /// </summary>
+        public bool TargetReached { get; private set; } = true;
+
+        // the quadric's trace is the weight of its planes (their normals have length 1)
+        void note_error(int vid)
+        {
+            QuadricError q = vertQuadrics[vid];
+            double weight = q.Axx + q.Ayy + q.Azz;
+            double e = Math.Sqrt(evaluate(ref q, mesh.GetVertex(vid)) / weight) / quadricScale;
+            if (e > LargestErrorEstimate)       // (not for a NaN: no planes, or an error below zero by rounding)
+                LargestErrorEstimate = e;
+        }
+
+        // an edge whose best point is too far outside goes back into the queue with the best point on itself, which never is
+        void queue_with_point_on_edge(int eid)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            QuadricError q = EdgeQuadrics[eid].q;
+            Vector3d onEdge = best_on_edge(ref q, ev.a, ev.b);
+            EdgeQuadrics[eid] = new QEdge(eid, ref q, ref onEdge);
+            EdgeQueue.Insert(eid, queue_priority(eid, evaluate(ref q, onEdge)));
+        }
+
+        void count_non_finite()
+        {
+            int n = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if (mesh.GetVertex(vid).IsFinite == false)
+                    n++;
+            }
+            NonFiniteVertices = n;
         }
 
         // one reduction, as DoReduce before the check; report: the stages go to Progress
         void reduce_once(bool report)
         {
+            LargestErrorEstimate = 0;
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             StageProgressReporter prevProgress = activeProgress;
@@ -137,17 +199,22 @@ namespace g3
                 } finally {
                     enforceQuadricBudget = false;
                 }
-                if (result == ProcessResult.Ok_Collapsed) {
+                if (result == ProcessResult.Ignored_TooFarOutside) {
+                    queue_with_point_on_edge(eid);
+                } else if (result == ProcessResult.Ok_Collapsed) {
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
                         vertQuadrics[vKept] = new QuadricError(ref vertQuadrics[vKept], ref vertQuadrics[pairRemoved1]);
                         vertQuadrics[pairKept2] = new QuadricError(ref vertQuadrics[pairKept2], ref vertQuadrics[pairRemoved2]);
                         int kept2 = pairKept2;
                         pairKept2 = -1;
+                        note_error(vKept);
+                        note_error(kept2);
                         UpdateNeighbours(vKept);
                         UpdateNeighbours(kept2);
                     } else {
                         vertQuadrics[vKept] = EdgeQuadrics[eid].q;
+                        note_error(vKept);
                         UpdateNeighbours(vKept);
                         // (the quadric of an edge at the twin includes this vertex's: its edges are stale now)
                         if (pairTwin != null && pairTwin[vKept] >= 0)
@@ -259,12 +326,16 @@ namespace g3
         /// </summary>
         public virtual void FastCollapsePass(double fMinEdgeLength, int nRounds = 1, bool MeshIsClosedHint = false)
         {
+            NonFiniteVertices = 0;
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
             reset_patch_status();
+            LargestErrorEstimate = 0;
+            TargetReached = true;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
+            count_non_finite();
 
             ensure_vertex_pairs();
             StageProgressReporter prevProgress = activeProgress;

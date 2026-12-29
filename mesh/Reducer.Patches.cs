@@ -45,13 +45,14 @@ namespace g3
         /// any number of cores. The triangle count is met as on one core; vertex and triangle ids, attributes and constraints are kept as on one core. A
         /// projection target and constraint targets are asked from several threads at the same time (as in Remesher).
         /// The reduction runs on one core as before, and PatchStatus says so, for a small mesh and for: a subclass, ReduceToVertexCount, ReduceToEdgeLength,
-        /// FastCollapsePass, MaxDeviation, PairCoincidentVertices, and PreventSelfIntersections on a mesh of several parts.
+        /// FastCollapsePass, MaxDeviation, PairCoincidentVertices, PreventSelfIntersections on a mesh of several parts, and with Automatic a
+        /// projection target that a collapse asks.
         /// With PreventSelfIntersections the result is checked as a whole; if two patches crossed each other, the input is reduced again on one core.
         /// </summary>
         public ReducerPatchMode PatchMode = ReducerPatchMode.Off;
 
         /// <summary> the smallest mesh that PatchMode Automatic reduces in patches, in triangles </summary>
-        public const int AutoPatchTriangles = 100000;
+        public const int AutoPatchTriangles = 500000;
 
         /// <summary> were patches used in the last reduction, and if not, why </summary>
         public ReducerPatchStatus PatchStatus { get; private set; }
@@ -150,6 +151,17 @@ namespace g3
             return null;
         }
 
+        // (a target is the caller's code and may keep a state: only who sets On has it asked from several threads)
+        bool collapses_ask_a_target()
+        {
+            if (target != null && EnableInlineProjection)
+                return true;
+            if (constraints != null)
+                foreach (KeyValuePair<int, VertexConstraint> v in constraints.VertexConstraintsItr())
+                    if (v.Value.Target != null) return true;
+            return false;
+        }
+
         // nothing of an earlier reduction is left standing
         void reset_patch_status()
         {
@@ -171,6 +183,8 @@ namespace g3
                 return false;
             }
             string why = patches_not_supported();
+            if (why == null && PatchMode == ReducerPatchMode.Automatic && collapses_ask_a_target())
+                why = "a projection target";
             if (why != null) {
                 PatchStatus = ReducerPatchStatus.NotSupported;
                 PatchesNotUsedBecause = why;
@@ -198,6 +212,8 @@ namespace g3
             r.MinCollapseTriangleAreaRelative = MinCollapseTriangleAreaRelative;
             r.BoundaryTriangleMinNormalDot = BoundaryTriangleMinNormalDot;
             r.ReferenceNormalMinLength = ReferenceNormalMinLength;
+            r.LimitOptimalPoint = LimitOptimalPoint;
+            r.CostConstrainedPoint = CostConstrainedPoint;
             r.ProjectionMode = ProjectionMode;
             r.Progress = Progress;
         }
@@ -248,7 +264,7 @@ namespace g3
                     copy_constraints(whole);
 
                 // the state that belongs to the whole mesh: frame, quadrics, reference normals, area limit
-                quadricOrigin = whole.quadricOrigin; quadricScale = whole.quadricScale;
+                quadricOrigin = whole.quadricOrigin; quadricScale = whole.quadricScale; reachBox = whole.reachBox;
                 MinCollapseTriangleArea = whole.MinCollapseTriangleArea;
                 int n = vertexOf.Length;
                 vertQuadrics = new QuadricError[n];
@@ -338,7 +354,7 @@ namespace g3
                     refused.Clear();
                     foreach (int e in again)
                         if (mesh.IsEdge(e) && !EdgeQueue.Contains(e))
-                            EdgeQueue.Insert(e, priority(evaluate(ref EdgeQuadrics[e].q, EdgeQuadrics[e].collapse_pt)));
+                            EdgeQueue.Insert(e, queue_priority(e, evaluate(ref EdgeQuadrics[e].q, EdgeQuadrics[e].collapse_pt)));
                 }
                 float last = priority(limit);
                 int steps = 0;
@@ -355,7 +371,9 @@ namespace g3
                     if (result == ProcessResult.Ok_Collapsed) {
                         vertQuadrics[kept] = EdgeQuadrics[eid].q;
                         UpdateNeighbours(kept);
-                    } else if (result == ProcessResult.Ignored_ExceedsQuadricError)
+                    } else if (result == ProcessResult.Ignored_TooFarOutside)
+                        queue_with_point_on_edge(eid);
+                    else if (result == ProcessResult.Ignored_ExceedsQuadricError)
                         refused.Add(eid);
                 }
                 return mesh.TriangleCount <= atLeast && EdgeQueue.Count > 0 && !(EdgeQueue.FirstPriority > last);
@@ -380,6 +398,7 @@ namespace g3
                 throw new InvalidOperationException("Reducer: a collapse of a patch does not fit the whole mesh (internal error): " + result);
             mesh.SetVertex(keep, position);
             vertQuadrics[keep] = new QuadricError(ref vertQuadrics[keep], ref vertQuadrics[remove]);
+            note_error(keep);
             if (refNormals != null) {
                 refNormals[keep] += refNormals[remove];
                 refLengths[keep] += refLengths[remove];
@@ -435,6 +454,7 @@ namespace g3
             if (finished == false || Cancelled())
                 return false;
             PatchStatus = ReducerPatchStatus.PatchesCrossed;
+            LargestErrorEstimate = 0;
             setup_in_parallel();
             return !Cancelled();
         }

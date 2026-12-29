@@ -177,7 +177,8 @@ namespace g3
 			Failed_NotAnEdge = 7,
 			Ignored_ExceedsDeviation = 8,
 			Ignored_CreatesIntersection = 9,
-            Ignored_ExceedsQuadricError = 10
+            Ignored_ExceedsQuadricError = 10,
+            Ignored_TooFarOutside = 11
 		};
 
 		protected virtual ProcessResult CollapseEdge(int edgeID, Vector3d vNewPos, out int collapseToV) 
@@ -185,7 +186,7 @@ namespace g3
 			collapseToV = DMesh3.InvalidID;
             pairKept2 = -1;
             // (fail closed: a pass of a subclass that skipped ensure_deviation_reference would collapse without the check)
-            if (two_sided_active && reverseCoverage == null)
+            if (two_sided_asked == true && two_sided_active && reverseCoverage == null)
                 throw new InvalidOperationException("Reducer.MaxDeviationTwoSided: a collapse without the reverse coverage (a pass that skipped ensure_deviation_reference)");
             RuntimeDebugCheck(edgeID);
 
@@ -222,6 +223,7 @@ namespace g3
 			if (edge_len_sqr > MinEdgeLength * MinEdgeLength || double.IsNaN(MinEdgeLength))
 				return ProcessResult.Ignored_EdgeTooLong;
 
+            Vector3d vWanted = vNewPos;
             begin_collapse();
 
             // check if we should collapse, and also find which vertex we should collapse to,
@@ -395,9 +397,15 @@ namespace g3
                 goto skip_to_end;
             }
             // (last: the most expensive check)
-            bool twoSided = two_sided_active;
+            bool twoSided = two_sided_active && reverseCoverage != null;
             if (twoSided && reverseCoverage.Check(mesh, a, b, t0, t1, vNewPos, MaxDeviationDepth) == false) {
                 retVal = ProcessResult.Ignored_ExceedsDeviation;
+                goto skip_to_end;
+            }
+
+            // (after all other checks: only a collapse that would be done gets another point, see DoReduce)
+            if (collapse_to == -1 && too_far_outside(vWanted, vA, vB)) {
+                retVal = ProcessResult.Ignored_TooFarOutside;
                 goto skip_to_end;
             }
 
