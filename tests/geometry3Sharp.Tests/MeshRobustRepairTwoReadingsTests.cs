@@ -285,6 +285,7 @@ namespace geometry3Sharp.Tests
             // (without the questions of the marks: they come when the result stands)
             calls -= MeshRobustRepairDividedSpaceTests.Questions(input, all);
             calls -= MeshRobustRepairLostPiecesTests.Questions(input, all);
+            calls -= MeshRobustRepairLostSolidTests.Questions(input, all);
             if (all.ThinPartsChanged >= 0) {
                 --calls;    // (whether to look for them)
                 MeshRobustRepair.thin_parts_not_kept(input, all.Mesh, () => { --calls; return false; }, out _, out _);

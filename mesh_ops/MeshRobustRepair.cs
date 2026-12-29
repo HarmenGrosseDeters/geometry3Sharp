@@ -1792,6 +1792,7 @@ namespace gs
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
+            LostSolidLength = LostSolidDepth = double.NaN;
             lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
