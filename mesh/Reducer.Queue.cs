@@ -164,7 +164,7 @@ namespace g3
                 return onto.Project(best, eb);
         }
 
-        /// <summary> (tests) false: edges with a constrained end are ranked by the point they would have without it, the old rule </summary>
+        /// <summary> false: edges with a constrained end are ranked by the point they would have without it, the old rule (tests, and PartitionedReduction for its own cuts) </summary>
         internal bool CostConstrainedPoint = true;
 
         Vector3d free_optimum(ref QuadricError q, int ea, int eb)

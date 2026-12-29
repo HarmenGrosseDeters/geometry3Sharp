@@ -132,6 +132,22 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // the cuts that PartitionedReducer holds are its own: it keeps the old rule, so its results stay as they were
+        [Fact]
+        public void PartitionedReducer_KeepsItsResults()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 24 }.Generate().MakeDMesh();
+            Func<Action<Reducer>, DMesh3> reduce = configure => {
+                var p = new PartitionedReducer { MinTriangles = 1000, Configure = configure };
+                DMesh3 r = p.Reduce(m, 1e-4);
+                Assert.True(p.UsedPartition);
+                return r;
+            };
+            DMesh3 plain = reduce(null);
+            Assert.Equal("", Invariance.Difference(plain, reduce(r => r.CostConstrainedPoint = false)));
+            Assert.NotEqual("", Invariance.Difference(plain, reduce(r => r.CostConstrainedPoint = true)));      // (the input can tell the two apart)
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void InEveryFrame(string name)
