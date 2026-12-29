@@ -63,7 +63,7 @@ namespace g3
         // (tests and benchmarks may set these; a different value is a different result)
         internal int PatchTriangles = 16000;
         internal double PatchFirstRoundShare = 0.75;
-        internal double PatchCheapShare = 1.0 / 1024;
+        internal double PatchCheapShare = 0.25;
         /// <summary> (tests) sees the mesh after the patches, before the check </summary>
         internal Action<DMesh3> AfterPatches;
         /// <summary> (tests) how many patches the last round had </summary>
@@ -634,12 +634,14 @@ namespace g3
 
         // Triangles that run across the whole mesh (eg the flat bottom of a relief: two rows of vertices far apart) have their ends in different patches wherever the
         // cut is, so all their vertices are held in every round. Between two rounds, where many edges at the last borders are far cheaper than the limit reached
-        // (one core would have taken them long ago), the surroundings of all borders become one patch without a cut, and it takes these collapses only
+        // (one core would have taken them long ago), the surroundings of all borders become one patch without a cut, and it takes the collapses
+        // well below that limit. (The strict sign keeps ordinary meshes out, which would only lose time. Taking only edges as cheap as the sign left needles on a bottom that is
+        // uneven by a thousandth of an edge.)
         void reduce_what_every_cut_holds(int[] seam, int[] localOf, double limit)
         {
             const int Steps = 3;
             const int Few = 100;            // (a handful of cheap edges is no loss, and small meshes go to the common queue)
-            double Cheap = PatchCheapShare;
+            const double Cheap = 1.0 / 1024;
             int edges = 0;
             foreach (int a in PatchBorder) {
                 if (!mesh.IsVertex(a))
@@ -659,7 +661,7 @@ namespace g3
             for (int t = 0; t < owner.Length; ++t) owner[t] = -1;
             foreach (int t in near) owner[t] = 0;
             var patch = new PatchReducer(this, near, new Index2i(0, near.Length), PatchCuts.Seam(mesh, owner), localOf);
-            patch.Continue(Cheap * limit, Math.Max(1, TargetCount - (mesh.TriangleCount - near.Length)));
+            patch.Continue(PatchCheapShare * limit, Math.Max(1, TargetCount - (mesh.TriangleCount - near.Length)));
             TakenWithoutCut += near.Length - patch.Triangles;
             patch.ApplyTo(this);
         }
