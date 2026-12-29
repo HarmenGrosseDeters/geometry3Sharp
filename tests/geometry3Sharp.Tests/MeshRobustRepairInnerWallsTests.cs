@@ -19,9 +19,11 @@ namespace geometry3Sharp.Tests
             public readonly List<(Vector3d Center, double Half, double SpaceHalf)> Bodies = new List<(Vector3d, double, double)>();
             readonly Random r;
             readonly bool loose;        // each triangle with its own corners
+            readonly double damage;     // times the holes
 
-            public Scene(int seed)
+            public Scene(int seed, double damage = 1)
             {
+                this.damage = damage;
                 r = new Random(seed);
                 DMesh3 outer = Box(Vector3d.Zero, 5, 2 + r.Next(3), false);
                 loose = r.Next(4) != 0;
@@ -68,7 +70,7 @@ namespace geometry3Sharp.Tests
             {
                 var part = new DMesh3(m);
                 foreach (int t in m.TriangleIndices())
-                    if (r.NextDouble() < share) part.RemoveTriangle(t);
+                    if (r.NextDouble() < damage * share) part.RemoveTriangle(t);
                 if (loose == false) MeshEditor.Append(Mesh, part);
                 else foreach (int t in part.TriangleIndices()) Tri(m.GetTriVertex(t, 0), m.GetTriVertex(t, 1), m.GetTriVertex(t, 2));
             }
@@ -143,6 +145,16 @@ namespace geometry3Sharp.Tests
             var r = new MeshRobustRepair(new Scene(23).Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
             Assert.False(r.Apply());
             Assert.StartsWith(MeshRobustRepair.HollowFilled, r.ResultReason);
+        }
+
+        // (where the sides at an edge are not solid and empty in turn, walls are not told apart: joined all the same, a torn wall became part of another one and its space was called filled)
+        [Fact]
+        public void SidesThatAreNotSolidAndEmptyInTurn_AreNotToldApart()
+        {
+            var r = new MeshRobustRepair(new Scene(111, 0.1).Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
         }
 
         // (of the reading that takes touching walls apart only the closed ones are put back: a torn one has other triangles at its edges there, and what closes it cut a corner off a body)
