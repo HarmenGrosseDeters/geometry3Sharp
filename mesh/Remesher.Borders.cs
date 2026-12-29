@@ -46,58 +46,17 @@ namespace g3
                     continue;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int w = ev.a == gone ? ev.b : ev.a;
-<<<<<<< HEAD
-                if (w != keep && border_vertex_in_triangle(ref a, ref b, w, gone, keep))
-                    return true;
-            }
-            return false;
-        }
-
-        // The projection moves border vertex vid to p, eg back into a notch that a collapse has filled: true if the border beside it would cut through another piece of border.
-        // (Against the places before the pass, as the other tests of the projection)
-        internal bool projection_crosses_border(int vid, Vector3d p)
-        {
-            if (borderVertices == null || mesh.IsBoundaryVertex(vid) == false)
-                return false;
-            Vector3d a = mesh.GetVertex(vid);
-            foreach (int eid in mesh.VtxEdgesFast(vid)) {
-                if (mesh.IsBoundaryEdge(eid) == false)
-                    continue;
-                Index2i ev = mesh.GetEdgeV(eid);
-                int w = ev.a == vid ? ev.b : ev.a;
-                if (border_vertex_in_triangle(ref a, ref p, w, vid, w))
-=======
                 if (w == keep)
                     continue;
                 Vector3d c = mesh.GetVertex(w), n = (b - a).Cross(c - a);
                 double size2 = Math.Max(a.DistanceSquared(b), Math.Max(a.DistanceSquared(c), b.DistanceSquared(c)));
                 if (n.LengthSquared > 1e-16 * size2 * size2         // (else straight on)
                         && border_vertex_in(ref a, ref b, ref c, ref n, BorderCrossingHeight * BorderCrossingHeight * size2 * n.LengthSquared, gone, keep, w))
->>>>>>> claude/remesher-open-borders
                     return true;
             }
             return false;
         }
 
-<<<<<<< HEAD
-        // before a projection pass, which asks from many threads
-        internal void prepare_projection_of_borders()
-        {
-            if (KeepOpenBorders && MeshIsClosed == false)
-                find_border_vertices();
-            else
-                borderVertices = null;
-        }
-
-        bool border_vertex_in_triangle(ref Vector3d a, ref Vector3d b, int w, int skip0, int skip1)
-        {
-            Vector3d c = mesh.GetVertex(w), n = (b - a).Cross(c - a);
-            double size2 = Math.Max(a.DistanceSquared(b), Math.Max(a.DistanceSquared(c), b.DistanceSquared(c)));
-            // (straight on)
-            return n.LengthSquared > 1e-16 * size2 * size2
-                && border_vertex_in(ref a, ref b, ref c, ref n, BorderCrossingHeight * BorderCrossingHeight * size2 * n.LengthSquared, skip0, skip1, w);
-        }
-=======
         // Where the projection may move a free border vertex: only out of the plane of the surface around it. A border that a collapse has cut short lies beside the old
         // one, and its vertices would be pulled back sideways, through a piece of border that has been cut short there too
         internal Vector3d projected_border_place(int vid, Vector3d p)
@@ -108,7 +67,6 @@ namespace g3
             return a + n.Dot(p - a) * n;
         }
 
->>>>>>> claude/remesher-open-borders
         // (how far beside the plane of the triangle a border vertex counts, as a part of the longest side: a bent sheet is not quite flat there)
         const double BorderCrossingHeight = 0.1;
         const double BorderTouch = 1e-3;

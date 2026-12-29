@@ -657,7 +657,6 @@ namespace gs
         protected virtual void TrackedProjectionPass(bool bParallel)
         {
             InitializeVertexBufferForPass();
-            prepare_projection_of_borders();
 
             Action<int> project = (vID) => {
                 Vector3d vCur = Mesh.GetVertex(vID);
@@ -673,8 +672,6 @@ namespace gs
                     vProjected = guarded_projection(vID, vCur, vProjected);
                     bModified = vProjected != vCur;
                 }
-                if (bModified && projection_crosses_border(vID, vProjected))
-                    bModified = false;
                 if (bModified) {
                     vModifiedV[vID] = true;
                     vBufferV[vID] = vProjected;
