@@ -40,6 +40,7 @@ reducer.ReduceToTriangleCount(1000);
 - **`FastCollapseEndpointFallback` (opt-in, `FastCollapsePass` only):** When a midpoint collapse fails a guard (flip, fold-over, `MaxDeviation`, `PreventSelfIntersections`), retries collapsing onto the sharper endpoint while enforcing all bounds and constraints.
 - **`ReduceToMaxQuadricError(maxError)`:** Checks the final constrained collapse position's double-precision quadric error against `maxError` (note: quadric error is not a Hausdorff bound and does not cover `AfterRefinement` projection).
 - **`PreventSelfIntersections`:** Uses `TriangleTriangleFilter` in front of exact triangle-triangle tests, including axis-flat and touching boxes.
+- **Fixed vertices (`SetExternalConstraints`):** They stay where they are, and an edge at one counts with the error of moving its other end there, so they do not pull edges and corners of the model into flat faces. `LargestErrorEstimate` includes them.
 - **`PartitionedReducer` (opt-in):** Runs `ReduceToMaxQuadricError` across 8 fixed slabs in parallel. Deterministic for any thread count (differs from serial `Reducer`), best suited for `PreventSelfIntersections` on meshes above ~20k triangles; does not preserve attributes; boundaries stay near their place, but their vertices move and are removed as others.
 
 ### Exact Envelope Containment (`MeshEnvelope`)

@@ -67,6 +67,8 @@ namespace g3
                     return;
             }
 
+            bool[] onTarget = constraints != null ? new bool[MaxEID] : null;
+
             // vertex quadrics can be computed in parallel
             gParallel.BlockStartEndSmall(0, MaxEID-1, (start_eid, end_eid) => {
                 if (rep != null && Cancelled())
@@ -74,6 +76,10 @@ namespace g3
                 for (int eid = start_eid; eid <= end_eid; eid++) {
                     if (is_queued(eid)) {
                         Index2i ev = mesh.GetEdgeV(eid);
+                        if (onTarget != null && both_on_one_target(ev.a, ev.b)) {
+                            onTarget[eid] = true;
+                            continue;
+                        }
                         QuadricError Q = edge_quadric(ev.a, ev.b);
                         Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
                         errors[eid] = evaluate(ref Q, opt);
@@ -85,6 +91,17 @@ namespace g3
             });
             if (rep != null && Cancelled())
                 return;
+
+            // (these ask the caller's target: on this thread and in the order of the ids, since a target may keep a state)
+            for (int eid = 0; onTarget != null && eid < MaxEID; ++eid) {
+                if (onTarget[eid] == false)
+                    continue;
+                Index2i ev = mesh.GetEdgeV(eid);
+                QuadricError Q = edge_quadric(ev.a, ev.b);
+                Vector3d opt = OptimalPoint(eid, ref Q, ev.a, ev.b);
+                errors[eid] = evaluate(ref Q, opt);
+                EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
+            }
 
             PriorityScale = priority_scale_for(errors);
             float[] edgeErrors = new float[MaxEID];
@@ -145,8 +162,34 @@ namespace g3
                 }
             }
 
-            // [TODO] if we have constraints, we should apply them here, for same reason as bdry above...
+            // the same for constraints: the error has to be that of the point CollapseEdge() will use, else an edge that would pull a crease to a fixed vertex
+            // inside a flat face counts as free
+            if (constraints != null && CostConstrainedPoint) {
+                VertexConstraint ca = constraints.GetVertexConstraint(ea), cb = constraints.GetVertexConstraint(eb);
+                if (ca.Fixed != cb.Fixed)
+                    return mesh.GetVertex(ca.Fixed ? ea : eb);
+                if (ca.Fixed == false && ca.Target != cb.Target && (ca.Target == null || cb.Target == null))
+                    return mesh.GetVertex(ca.Target != null ? ea : eb);
+                if (both_on_one_target(ea, eb))
+                    return ca.Target.Project(free_optimum(ref q, ea, eb), eb);      // (the collapse puts the best point onto it)
+            }
+            return free_optimum(ref q, ea, eb);
+        }
 
+        // the caller's target is asked for the point of such an edge, so never from several threads
+        bool both_on_one_target(int ea, int eb)
+        {
+            if (constraints == null || CostConstrainedPoint == false)
+                return false;
+            VertexConstraint ca = constraints.GetVertexConstraint(ea), cb = constraints.GetVertexConstraint(eb);
+            return ca.Target != null && ca.Target == cb.Target && ca.Fixed == false && cb.Fixed == false;
+        }
+
+        /// <summary> false: edges with a constrained end are ranked by the point they would have without it, the old rule (tests, and PartitionedReduction for its own cuts) </summary>
+        internal bool CostConstrainedPoint = true;
+
+        Vector3d free_optimum(ref QuadricError q, int ea, int eb)
+        {
 			if (MinimizeQuadricPositionError == false) {
 				return project(mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5);
 			} else {
