@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using g3;
 
 namespace gs
@@ -165,9 +164,6 @@ namespace gs
                 }
                 if (found.Count == trianglesOf[w].Count && found.TrueForAll(f => f.Part == found[0].Part) && comps[found[0].Part].Indices.Length == found.Count)
                     continue;
-                // (one that runs outward, eg a body with the space in it and a strip between the two, must not take a space away that welded shows)
-                if (volume[w] >= 0 && found.Select(f => f.Part).GroupBy(part => part).Any(g => g.Count() == comps[g.Key].Indices.Length && closed_inward(welded, comps[g.Key].Indices)))
-                    continue;
                 inward |= volume[w] < 0;
                 foreach ((int t, int _) in found)
                     replaced.Add(t);
@@ -177,10 +173,7 @@ namespace gs
                 return null;
 
             var apart = new DMesh3(false, false, false, false);
-            var ofVertex = new int[welded.MaxVertexID];
-            var ofCorner = new int[3 * ids.Count];
-            Array.Fill(ofVertex, -1);
-            Array.Fill(ofCorner, -1);
+            int[] ofVertex = none(welded.MaxVertexID), ofCorner = none(3 * ids.Count);
             foreach (int t in welded.TriangleIndices())
                 if (replaced.Contains(t) == false) {
                     Index3i n = welded.GetTriangle(t);
@@ -191,17 +184,12 @@ namespace gs
                 append(apart, m, m.GetTriangle(ids[i]), ref ofCorner[find(3 * i)], ref ofCorner[find(3 * i + 1)], ref ofCorner[find(3 * i + 2)]);
             return apart;
         }
-        static bool closed_inward(DMesh3 m, int[] triangles)
+        static int[] none(int count)
         {
-            double volume = 0;
-            Vector3d origin = m.GetVertex(m.GetTriangle(triangles[0]).a);
-            foreach (int t in triangles) {
-                Index3i n = m.GetTriangle(t), e = m.GetTriEdges(t);
-                if (m.IsBoundaryEdge(e.a) || m.IsBoundaryEdge(e.b) || m.IsBoundaryEdge(e.c))
-                    return false;
-                volume += (m.GetVertex(n.a) - origin).Dot((m.GetVertex(n.b) - origin).Cross(m.GetVertex(n.c) - origin));
-            }
-            return volume < 0;
+            var a = new int[count];
+            for (int i = 0; i < count; ++i)
+                a[i] = -1;
+            return a;
         }
         static Index3i from_first(Index3i t)
         {

@@ -1167,15 +1167,13 @@ namespace gs
             return MeshRobustRepair.NotCleanReason(apart, checkSelfIntersections) == "" ? apart : null;
         }
 
-        // the walls (triangles of m) with a corner at the place of a corner of another component of m that can enclose something: no scrap of the wall itself
+        // the walls (triangles of m) with a corner at the place of a corner of another component of m
         static List<DMesh3> touching_walls(DMesh3 m, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
         {
             var comps = new MeshConnectedComponents(m);
             comps.FindConnectedT();
             var partsAt = new Dictionary<Vector3d, int>();      // (-1: more than one)
             for (int i = 0; i < comps.Count; ++i) {
-                if (comps[i].Indices.Length < 4)
-                    continue;
                 foreach (int t in comps[i].Indices)
                     for (int k = 0; k < 3; ++k) {
                         Vector3d p = m.GetTriVertex(t, k);
