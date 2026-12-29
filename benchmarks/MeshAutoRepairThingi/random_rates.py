@@ -242,7 +242,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, name=""):
     if not late and not crashed:
         failed = not os.path.exists(out)
         if not failed:
-            j, judge_ms, jl, jc, _ = ra._run_subprocess_json([ra.JUDGE_BIN, in_g3ar, out], JUDGE_TIMEOUT_S)
+            j, judge_ms, jl, jc, _ = ra._run_subprocess_json([ra.JUDGE_BIN, in_g3ar, out], min(JUDGE_TIMEOUT_S, 300.0) if mode in MESHFIX else JUDGE_TIMEOUT_S)     # (MeshFix decides nothing: a job is not to wait for it)
             failed = jl or jc or not j
     # (a refusal without a result has nothing to judge, but it is a refusal)
     if failed and isinstance(drv, dict) and drv.get("apply_ok") is False:
@@ -265,7 +265,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, name=""):
                 row["mesh_sha"] = hashlib.sha256(f.read()).hexdigest()[:16]
         if crashed:
             row["error"] = str(drv.get("exception") or drv.get("crash")).split(":")[0]     # (the type only: a message could quote the file)
-    if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
+    if not paired and mode not in MESHFIX and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
         d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
         row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
