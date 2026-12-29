@@ -26,7 +26,7 @@ def model(a, d, m, other, out, mode=""):
     text, end = tool(a, ["fresh", os.path.join(d, "m"), m, other, save] + ([mode] if mode else []), 360); rows = [l for l in text.splitlines() if l.startswith("FRESH\t")]
     if mode and a.old:      # the version before on the same model: only its rows, for the comparison
         with tempfile.TemporaryDirectory() as s2: rows += ["OLD" + l[5:] for l in tool(a, ["fresh", os.path.join(d, "m"), m, other, s2, "once"], 240, a.old)[0].splitlines() if l.startswith("FRESH\t")]
-    for f in sorted(os.listdir(save)):
+    for f in sorted(os.listdir(save))[:2 if mode else None]:     # (an audit takes up to a minute: with both versions two per model)
         p = os.path.join(save, f); q = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), p], capture_output=True, text=True); os.remove(p)
         x = re.search(r"distance to the unrepaired result (\S+) and back (\S+)", q.stdout)
         rows.append("AUDIT\t%s\t%s\t%s" % (f[:-4], "PASS" if q.stdout.rstrip().endswith("PASS") else "FAIL " + (q.stdout or q.stderr).strip()[-300:].replace("\t", " ").replace("\n", " "), "%s\t%s" % x.groups() if x else "\t"))

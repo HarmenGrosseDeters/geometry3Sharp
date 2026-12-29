@@ -94,7 +94,7 @@ jobs:
           COUNT: ${{ inputs.count }}
           SHARDS: ${{ inputs.shards }}
           SHARD: ${{ matrix.shard }}
-        run: python3 benchmarks/RoundingLeftoversG8/fresh.py run --dll "$RUNNER_TEMP/tool/geometry3Sharp.Tests.dll" --from "$FIRST" --count "$COUNT" --shards "$SHARDS" --shard "$SHARD" --minutes 18 --old "$RUNNER_TEMP/oldtool/geometry3Sharp.Tests.dll" --mode two --out "rows-$SHARD.tsv"
+        run: python3 benchmarks/RoundingLeftoversG8/fresh.py run --dll "$RUNNER_TEMP/tool/geometry3Sharp.Tests.dll" --from "$FIRST" --count "$COUNT" --shards "$SHARDS" --shard "$SHARD" --minutes 19 --old "$RUNNER_TEMP/oldtool/geometry3Sharp.Tests.dll" --mode two --out "rows-$SHARD.tsv"
       - name: Rows in the log
         if: always()
         run: cat rows-*.tsv
