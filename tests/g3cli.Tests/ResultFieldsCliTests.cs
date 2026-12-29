@@ -135,6 +135,37 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Repair_ASmallPartThatCameOutFlat_IsNamed()
+        {
+            // a small box of loose triangles far from a large one (#4386): in some of these files the repair leaves a flat remnant of it
+            int flat = 0;
+            for (int seed = 0; seed < 8; ++seed) {
+                var rnd = new Random(seed);
+                var mesh = new DMesh3();
+                foreach (var (size, x, crack) in new[] { (1.0, 0.0, 1e-6), (0.05, 100.0, 2e-6) }) {
+                    DMesh3 box = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.6, 0.4)), EdgeVertices = 2, NoSharedVertices = false }.Generate().MakeDMesh();
+                    foreach (int t in box.TriangleIndices()) {
+                        int[] v = Enumerable.Range(0, 3).Select(j => mesh.AppendVertex(new Vector3d(x, 0, 0) + size * box.GetTriVertex(t, j) +
+                            crack * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1))).ToArray();
+                        mesh.AppendTriangle(v[0], v[1], v[2]);
+                    }
+                }
+                string input = m.Path_("flat" + seed + ".obj");
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, mesh, new WriteOptions() { RealPrecisionDigits = 17 }).code);
+                var (exit, r) = Run("repair", input, m.Path_("flat_out.obj"), "--compact");
+                if (exit != 0) {
+                    Assert.Null(r["parts_changed"]);
+                    continue;
+                }
+                int shrunk = (int)r["parts_changed"];
+                flat += shrunk;
+                Assert.Equal(shrunk > 0, r["result_losses"].AsArray().Any(l => S(l) == "body"));
+                Assert.Equal(shrunk > 0, r.ToJsonString().Contains("the repair did not keep 1 separate part of the input (eg only a flat remnant is left, a very thin pin lost its ends or a thin gap is filled)"));
+            }
+            Assert.True(flat > 0);
+        }
+
+        [Fact]
         public void Repair_ARefusal_NamesTheLostParts()
         {
             // a box without one side and two loose open sheets apart: refused, as the sheets have no place in a solid
@@ -254,7 +285,7 @@ namespace g3cli.Tests
             Commands.AddLosses(o, repair);
             Assert.Equal(new[] { "outer_surface" }, o["result_losses"].AsArray().Select(S));
             Assert.Equal(0.0, D(o["lost_open_surface_share"]));
-            Assert.StartsWith("the repair lost surface of a solid (eg a thin wall) of the input: 25", Commands.LossWarning(repair));
+            Assert.StartsWith("the repair did not keep 1 separate part of the input (eg only a flat remnant is left, a very thin pin lost its ends or a thin gap is filled); the repair lost surface of a solid (eg a thin wall) of the input: 25", Commands.LossWarning(repair));
         }
 
         // one bar above a box that is gone, and a gap between two boxes that is filled: small shares of the area, long pieces
@@ -278,7 +309,7 @@ namespace g3cli.Tests
                 Assert.Equal(filled, D(o["filled_piece_length"]) > 0.3);
                 Assert.Equal(filled == false, D(o["lost_piece_length"]) > 0.1);
                 string text = Commands.LossWarning(repair);
-                Assert.StartsWith(filled ? "the repair filled space of the input (eg a bore or a narrow gap), the longest piece " : "the repair lost surface of a solid (eg a thin wall) of the input: 0.3 % of its area, the longest piece 11", text);
+                Assert.StartsWith(filled ? "the repair filled space of the input (eg a bore or a narrow gap), the longest piece " : "the repair did not keep 1 separate part of the input (eg only a flat remnant is left, a very thin pin lost its ends or a thin gap is filled); the repair lost surface of a solid (eg a thin wall) of the input: 0.3 % of its area, the longest piece 11", text);
                 Assert.EndsWith(" % of its diagonal", text);
             }
         }

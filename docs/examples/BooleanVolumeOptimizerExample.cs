@@ -8,7 +8,7 @@ namespace g3.Examples
 {
     /// <summary>
     /// A small shape optimizer on BooleanVolumeGradient: the vertices of the second input move along the gradient of the
-    /// Boolean's volume until the volume of the result hits a target (docs/guides/booleans-and-imprint.md, "Volume Gradient").
+    /// Boolean's volume until the volume of the result hits a target (docs/guides/booleans-more.md, "Volume Gradient").
     ///
     /// Each iteration computes the exact Boolean (with RetainClassification), its volume V and the gradient g of V with
     /// respect to the vertices of input 1, and takes the projected (Newton) step x += t g with t = (Vtarget - V) / |g|^2,

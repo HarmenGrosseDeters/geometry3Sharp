@@ -54,6 +54,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - `exact_resolve_rounding` and `separated_rounding`: SafeRounding counts for the two exact-stage rounding passes.
 - `genus_before` / `genus_after`: warns when exact resolve alters component genus.
 - `bodies_put_back`, `bodies_lost`: closed bodies of the input that the grid stages had lost or left with holes and that were put back, and those missing in the result.
+- `parts_changed`: separate parts of the input that the result does not have as they were (null: not measured): only a remnant is left, eg of a small box beside a far larger body that came out flat (`body` in `result_losses`, unless lost surface is named there), a very thin plate or pin lost solid (`outer_surface`), or a thin gap is filled (`narrow_space`).
 - `hollow_spaces_put_back`, `hollow_spaces_filled`, `thin_hollow_spaces_filled`, `unclear_shells_filled`, `walls_across_bodies`: hollow spaces of the input whose walls were put back, those still filled, how many of these are gaps at rounding level (up to 1/100,000 of the body around them, no refusal), and filled inner shells that run the same way as the solid around them (the input does not say which they are). The last counts walls that lie in several bodies together: hollow spaces or bodies inside out.
 - `loose_triangles_left_out`: loose triangles beside clean parts that enclose nothing and are not in the result (with a warning).
 - `solidify_resolved`, `lost_parts_put_back`: what completed a result that would have been refused: crossings of the grid contour resolved exactly, and how many missing solids of the input were repaired by themselves and put back.
@@ -97,7 +98,7 @@ An input that is not closed (in the winding number sense: every edge used equall
 ### Volume Gradient (`--volume-gradient`)
 
 `boolean ... --volume-gradient <out.csv|out.json>` also writes the gradient of the volume of the exact result (before
-rounding) with respect to every input vertex (`BooleanVolumeGradient`, [guide](../../../docs/guides/booleans-and-imprint.md#volume-gradient-booleanvolumegradient)).
+rounding) with respect to every input vertex (`BooleanVolumeGradient`, [guide](../../../docs/guides/booleans-more.md#volume-gradient-booleanvolumegradient)).
 The option is off by default; without it the boolean runs as before. It turns on `ExactMeshBoolean.RetainClassification`,
 which does not change the result. Every input must be closed.
 
@@ -200,18 +201,17 @@ Alpha wrap (`MeshAlphaWrap`) enclosing any mesh or soup in a closed, 2-manifold 
 g3cli wrap scan.obj wrapped.stl                                          # library defaults (diag/20, diag/600)
 g3cli wrap assembly.off wrapped.stl --relative-alpha 40 --relative-offset 1000
 g3cli wrap scan.obj wrapped.stl --alpha 0.5 --offset 0.02 --max-steiner-points 500000
-g3cli wrap part.stl snapped.stl --snap-to-input --pull-pinch-points
+g3cli wrap part.stl wrapped.stl --pull-pinch-points
 g3cli wrap part.stl fitted.stl --relative-alpha 40 --fit-to-input
 g3cli wrap dense.stl budgeted.stl --relative-alpha 100 --max-estimated-triangles 50000 --max-alpha-coarsening 2.0
 ```
 
 - **Opt-in options (library defaults off / `0`):**
-  - `--snap-to-input`: moves result vertices onto the nearest input triangles under exact validity checks, returning `snap_report` with vertex movement counts, refused-move counters, angle metrics, and a certified two-sided Hausdorff interval (`hausdorff_lower`, `hausdorff_upper`, `hausdorff_converged`). If `point_limit_reached` occurs, snapping does not run and an explicit warning is emitted.
-  - `--fit-to-input` (with `--fit-tolerance <d>`, default half the used offset): moves the vertices onto the input and refines the surface where it still lies away from it (inner corners, curves). Returns `fit_report` with the mean and largest distances in both directions before and after, the triangle counts and `kept_plain_wrap` (with a warning) if the plain wrap was nearer to the input. The result no longer encloses the input; gaps the wrap closed stay closed. At `point_limit_reached` it does not run (warning).
+  - `--fit-to-input`: for the model itself (volume, simulation, print) instead of a shell around it (clearance, mould, envelope): the surface moves onto the input and is refined at inner corners and curves. Returns `fit_report` with the mean and largest distances in both directions before and after, the triangle counts and `kept_plain_wrap` (with a warning) if the plain wrap was nearer to the input. The result no longer encloses the input; gaps the wrap closed stay closed. At `point_limit_reached` it does not run (warning).
   - `--pull-pinch-points`: resolves pinch points by pulling projected circumcenters back to separation depth (at most `2 * offset`).
   - `--max-estimated-triangles <n>` & `--max-alpha-coarsening <f>`: raw-size triangle budget coarsening `alpha` and `offset` together (`max_alpha_coarsening` is `0` or `>= 1`, requires `max_estimated_triangles > 0`).
   - `--timeout-ms <ms>`: cooperative cancellation limit wired to `MeshAlphaWrap.CancelF` (`0` = no extra limit; over MCP the server's `--timeout-ms` also applies, shorter wins); expiry returns `cancelled` (exit `5`) without writing `output`.
-- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `snap_report` and `fit_report`, counts, and phase timings.
+- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `fit_report`, counts, and phase timings.
 
 ---
 
@@ -294,7 +294,7 @@ g3cli tetmesh part.stl part.msh --max-volume-error 0.02       # finer wraps unti
 
 | Size-control flag (all off by default) | Library property | Notes |
 |---|---|---|
-| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `MinSizeFactor * alpha`. |
+| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `0.25 * alpha`. |
 | `--target-tet-count <n>` | `TargetTetCount` | `0..10000000`; volume-based `h` / `alpha` estimate with at most one retry outside `[0.5x, 2x]`. |
 | `--boundary-follows-size` | `BoundaryFollowsSize` | Re-wraps boundary to follow `--target-edge-length` or `--curvature-sizing-factor` (~2–4× time on small/curvature meshes). |
 
@@ -351,7 +351,7 @@ g3cli solid_boolean workpiece.obj sheet.obj cut.obj --op difference \
 
 ## `sheet_extend` & `sheet_extend_diagnose`
 
-Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface. **Experimental:** it often refuses on real sheets, and an accepted extension can miss a curved surface ([measured limits](../../../docs/guides/booleans-and-imprint.md#a-sheet-that-ends-short-of-the-surface)).
+Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface. **Experimental:** it often refuses on real sheets, and an accepted extension can miss a curved surface ([measured limits](../../../docs/guides/booleans-cutting.md#a-sheet-that-ends-short-of-the-surface)).
 
 ```bash
 # Read-only rim diagnosis (runs[], max_depth_relative, u_relative_to_workpiece)

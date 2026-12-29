@@ -223,5 +223,30 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(up, serial.UpperBound); Assert.Equal(sub, serial.Subdivisions);
             } finally { gParallel.SerialOnThisThread = false; }
         }
+
+        /// <summary> stopped by its budget the interval is not narrowed to the tolerance, but UpperBound is still above the exact distance </summary>
+        [Fact]
+        public void StoppedByTheBudget_UpperBoundIsStillCertified()
+        {
+            // the two sides of a thin plate (1/100 of its diagonal) snapped onto it from a wrap: far more than 6000 subdivisions are needed
+            DMesh3 plate = AlphaWrapFeaturePassTests.PolyCube(10, 10, 1, (x, y, z) => true);
+            MeshTransforms.Scale(plate, 1, 1, 0.01 * Math.Sqrt(200));
+            var wrap = new MeshAlphaWrap(plate) { RelativeAlpha = 4, RelativeOffset = 10000 };
+            Assert.True(wrap.Compute());
+            var snap = new AlphaWrapSnapPass(new DMesh3(wrap.Result, true), plate);
+            Assert.True(snap.Compute());
+            Func<int, MeshHausdorffDistance> run = budget => {
+                var h = new MeshHausdorffDistance(snap.Mesh, plate) { CertifiedUpper = true, Tolerance = 0.1 * wrap.UsedOffset, MaxSubdivisions = budget };
+                Assert.True(h.Compute());
+                return h;
+            };
+            MeshHausdorffDistance full = run(1 << 19), cut = run(6000);
+            Assert.True(full.Converged);
+            Assert.False(cut.Converged);
+            Assert.True(cut.UpperBound - cut.LowerBound > cut.Tolerance);
+            // both intervals hold the exact distance, so they overlap; no vertex of either mesh is farther than the bound
+            Assert.True(cut.UpperBound >= full.LowerBound && cut.LowerBound <= full.UpperBound, $"{cut.LowerBound:R} .. {cut.UpperBound:R}, converged {full.LowerBound:R} .. {full.UpperBound:R}");
+            Assert.True(VerticesWithin(snap.Mesh, plate, cut.UpperBound) && VerticesWithin(plate, snap.Mesh, cut.UpperBound));
+        }
     }
 }

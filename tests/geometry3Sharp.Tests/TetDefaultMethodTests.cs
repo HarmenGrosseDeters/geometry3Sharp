@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
             var options = typeof(MeshTetrahedralization).GetFields(BindingFlags.Public | BindingFlags.Instance).Select(f => (f.Name, Type: f.FieldType, Set: (Action<object, object>)f.SetValue, Get: (Func<object, object>)f.GetValue))
                 .Concat(typeof(MeshTetrahedralization).GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.GetSetMethod() != null).Select(p => (p.Name, Type: p.PropertyType, Set: (Action<object, object>)p.SetValue, Get: (Func<object, object>)p.GetValue)))
                 .Where(o => !results.Contains(o.Name)).ToList();
-            Assert.True(options.Count > 45, options.Count.ToString()); Assert.All(ofBoth, n => Assert.Contains(options, o => o.Name == n));
+            Assert.True(options.Count > 35, options.Count.ToString()); Assert.All(ofBoth, n => Assert.Contains(options, o => o.Name == n));
             var wrong = new List<string>();
             foreach (var (name, type, set, get) in options) {
                 // (both ways stop at once: only the choice counts)

@@ -38,11 +38,12 @@ namespace gs
         /// <summary> the run ends with WorkLimitReached at more tets than this while the surface is cut in, or a fifth of it while they are improved. 230 real models had at most 4.4 million </summary>
         public int MaxTets = 5000000;
         /// <summary>
-        /// the run ends with WorkLimitReached after so much work in one try, counted in tets looked at and not in seconds, so the answer is the same on every machine: this, and MaxWorkPerTriangle for every triangle of the
+        /// the run ends with WorkLimitReached after so much work in one try, counted in tets looked at and not in seconds, so the answer is the same on every machine: this, and 20000 for every triangle of the
         /// input. 0 or less: no limit. The defaults are at least five times what each of 270 real models needed
         /// </summary>
-        public long MaxWork = 1500000000, MaxWorkPerTriangle = 20000;
-        /// <summary> threads of the parallel steps: 0 = all cores, 1 = one thread; the result is the same bit for bit </summary>
+        public long MaxWork = 1500000000;
+        internal long MaxWorkPerTriangle = 20000;
+        /// <summary> 1: everything runs on the calling thread. 0: on all cores. Another number: as 0, with at most so many threads in each step of the improvement and the simplification. The result is the same bit for bit </summary>
         public int MaxThreads = 0;
 
         /// <summary> as in MeshTetrahedralization: the largest volume error of a Success as a fraction of the input's volume; 0 or less, NaN or infinity = no limit </summary>
@@ -90,6 +91,7 @@ namespace gs
         // of one try
         EnvelopeTetComplex M; DMesh3 input, S, Plain; double diagonal, eps, tolerance; int exponent; EnvelopeWork work; Dictionary<string, long> counts;
         TetInputStructures shared; DMesh3 solid;        // (of the input, for one Compute; solid: the input, with its edges joined if they were not)
+        bool several; readonly List<ISideWork> beside = new List<ISideWork>(); SideWork<DMesh3[]> sidesBeside; SideWork<(DMesh3 Solid, string Why)> solidBeside; SideWork<EnvelopeInput> askedBeside;        // (work on the input that runs while it is simplified)
 
         /// <summary> (tests) the surface after every run of the first stage; the input and its simplified copy with the tolerance, in their common frame; the improver after the repair of the border and at the end; the tets of the whole box after the insertion and after the improvement; and other tets in place of the result, before they are judged </summary>
         internal Action<DMesh3, double> QuadricsForTest; internal Action<DMesh3, DMesh3, double> SimplifiedForTest; internal Action<EnvelopeTetImprover> RepairedForTest, ImproverForTest;
@@ -106,6 +108,8 @@ namespace gs
         public bool Compute()
         {
             Result = null; Fidelity = null; Quality = null; Error = null; UsedTolerance = 0; SmallPartsKept = null; Counts = new Dictionary<string, long>(); shared = new TetInputStructures();
+            bool serial = gParallel.SerialOnThisThread; if (MaxThreads == 1) gParallel.SerialOnThisThread = true;
+            several = !gParallel.SerialOnThisThread && Environment.ProcessorCount > 1;
             try {
                 string unfit = NotSupported(); if (unfit != null) { Status = MeshTetrahedralization.TetStatus.InputNotSupported; Error = unfit; return false; }
                 solid = Mesh; if (!Mesh.IsClosed()) { var m = new DMesh3(Mesh, true); new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply(); solid = new DMesh3(m, true); }
@@ -118,8 +122,29 @@ namespace gs
                 if (Counts.TryGetValue("small_parts", out long parts)) SmallPartsKept = parts == Counts["small_parts_input"] && Counts["small_hollows"] == Counts["small_hollows_input"];
                 return Status == MeshTetrahedralization.TetStatus.Success;
             }
-            finally { M = null; input = S = Plain = null; work = null; counts = null; shared = null; solid = null; }
+            finally {
+                gParallel.SerialOnThisThread = serial; foreach (ISideWork w in beside) w.Stop(); beside.Clear(); sidesBeside = null; solidBeside = null; askedBeside = null;
+                M = null; input = S = Plain = null; work = null; counts = null; shared = null; solid = null; solidsTaken = false;
+            }
         }
+        // what the checks at the end need of the input alone is found while it is simplified: on several cores the simplification uses one of them
+        void StartSolids(bool counted)
+        {
+            if (!several || sidesBeside != null || solidBeside != null) return;       // (once for all tries)
+            DMesh3 a = new DMesh3(solid), b = new DMesh3(solid);
+            if (MeshTetrahedralization.LimitOn(MaxVolumeError)) sidesBeside = Beside(stopped => TetMeshFidelity.SidesOf(a, stopped));
+            if (counted && (RequireSameSolid || MeshTetrahedralization.LimitOn(MaxWholeDistance))) solidBeside = Beside(stopped => TetMeshFidelity.SolidOf(b, stopped, out DMesh3 found, out string why) ? (found, why) : (null, why));
+        }
+        void TakeSolids()
+        {
+            if (sidesBeside != null && !solidsTaken) { if (!sidesBeside.Wait(Cancel, out DMesh3[] sides)) throw new EnvelopeStop(true, "cancelled"); shared.TakeSides(solid, sides); }
+            if (solidBeside != null && !solidsTaken) { if (!solidBeside.Wait(Cancel, out (DMesh3 Solid, string Why) s)) throw new EnvelopeStop(true, "cancelled"); shared.TakeSolid(solid, s.Solid, s.Why); }
+            solidsTaken = true;
+        }
+        bool solidsTaken;
+        // runs beside what follows if there are several threads; stopped at the end of Compute at the latest
+        SideWork<T> Beside<T>(Func<Func<bool>, T> f) { var w = new SideWork<T>(f); beside.Add(w); BesideForTest?.Invoke(w); return w; }
+        internal Action<ISideWork> BesideForTest;
 
         string NotSupported()
         {
@@ -149,8 +174,9 @@ namespace gs
             ins.DropFins();
             counts["surface_triangles"] = S.TriangleCount; counts["never_inserted"] = ins.NeverInserted.Count; counts["tets_inserted"] = M.Count;
             InsertedForTest?.Invoke(M); Label();
-            var guard = new EnvelopeThinGuard(M, input, new DMeshAABBTree3(input, true), eps); work.Ask();
-            var improver = new EnvelopeTetImprover(M, input, eps, EdgeLength * diagonal) { MaxTets = MaxTets / 5, Work = work, Guard = guard };
+            EnvelopeInput asked; if (askedBeside == null) asked = new EnvelopeInput(input, eps); else if (!askedBeside.Wait(Cancel, out asked)) throw new EnvelopeStop(true, "cancelled");
+            var guard = new EnvelopeThinGuard(M, asked, eps); work.Ask();
+            var improver = new EnvelopeTetImprover(M, asked, eps, EdgeLength * diagonal) { MaxTets = MaxTets / 5, Work = work, Guard = guard, MaxThreads = MaxThreads };
             improver.Repair(0.2 * eps); RepairedForTest?.Invoke(improver); improver.Run();
             ImproverForTest?.Invoke(improver); ImprovedForTest?.Invoke(M); guard.Attach(3 * eps);
             counts["improve_rounds"] = improver.Rounds; counts["thin_places_lost"] = guard.Lost; int notCertified = improver.NotCertified();
@@ -166,7 +192,7 @@ namespace gs
             var t = new Try { Status = MeshTetrahedralization.TetStatus.Success, Result = r, Tolerance = tolerance, Counts = counts, Quality = TetMeshQuality.Measure(r) };
             // one meaning of "follows the input" for both classes
             var judge = new MeshTetrahedralization(solid) { MaxVolumeError = MaxVolumeError, RequireSameTopology = RequireSameTopology, RequireSameSolid = RequireSameSolid, MaxWholeDistance = MaxWholeDistance, CancelF = CancelF };
-            if (!judge.JudgeOther(r, shared, out List<string> misses, out bool distance)) throw new EnvelopeStop(true, "cancelled");
+            TakeSolids(); if (!judge.JudgeOther(r, shared, several, out List<string> misses, out bool distance)) throw new EnvelopeStop(true, "cancelled");
             t.Fidelity = judge.Fidelity; CountSmall(t.Fidelity, r);
             string flat = t.Quality.MinDihedral.Worst >= 1 && t.Quality.MinDihedral.Worst1Percent >= 5 ? null : "the tets are too flat: smallest dihedral angle " + degrees(t.Quality.MinDihedral.Worst) + ", 1 % below " + degrees(t.Quality.MinDihedral.Worst1Percent);
             if (lostThin > 0) misses.Add("the rim of a thin wall or gap is lost at " + lostThin + " places");

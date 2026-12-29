@@ -115,7 +115,7 @@ namespace DocRender.Scenes
             AxisAlignedBox3d asmBounds = MeshPngRenderer.ComputeBounds(
                 rep.AssemblyInput, rep.AssemblyAutoRepair, rep.AssemblyRobustRepair);
             AxisAlignedBox3d soupBounds = MeshPngRenderer.ComputeBounds(
-                rep.SoupInput, rep.SoupRobustSolidify, rep.SoupWrapSnapped);
+                rep.SoupInput, rep.SoupRobustSolidify, rep.SoupWrapFitted);
 
             var panels = new List<RenderPanel> {
                 new RenderPanel {
@@ -188,13 +188,13 @@ namespace DocRender.Scenes
                     }
                 },
                 new RenderPanel {
-                    Title = "6. MeshAlphaWrap + SnapToInput",
-                    Subtitle = $"Snapped {100.0 * rep.SoupWrapSnappedMovedShare:F1}% verts; H<={rep.SoupWrapSnappedHausdorffUpper:F2}",
+                    Title = "6. MeshAlphaWrap + FitToInput",
+                    Subtitle = $"Mean dist. {rep.SoupWrapMeanDistance:F3} -> {rep.SoupWrapFittedMeanDistance:F3}; clean",
                     SharedBounds = soupBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
                     Layers = {
-                        new MeshLayer(rep.SoupWrapSnapped, RgbColor.Green) {
+                        new MeshLayer(rep.SoupWrapFitted, RgbColor.Green) {
                             ShowEdges = true,
                             HighlightCreases = false
                         }
@@ -207,7 +207,7 @@ namespace DocRender.Scenes
                 panelHeight: 310,
                 columns: 3,
                 panels: panels,
-                mainTitle: "Tutorial 3: Repair Escalation Ladder and Snapped Alpha Wrap",
+                mainTitle: "Tutorial 3: Repair Escalation Ladder and Fitted Alpha Wrap",
                 outputPath: outputPath);
         }
     }
