@@ -209,6 +209,8 @@ namespace gs
         public Func<DMesh3, DMesh3> RepairF = null;
         /// <summary> return true to cancel (checked after the repair stage, during solidify, the alpha wrap and its simplification) </summary>
         public Func<bool> CancelF = () => { return false; };
+        // (set by a caller that has a token, eg SolidBooleanPipeline: the exact resolves then stop inside their run, not only between the stages)
+        internal System.Threading.CancellationToken Cancellation;
         /// <summary>
         /// before solidifying: resolve the self-intersections exactly (the solid where the winding number is
         /// positive, ExactMeshBoolean.Resolve); used if the result is clean and its volume agrees with the input.
