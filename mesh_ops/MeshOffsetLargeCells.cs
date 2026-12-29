@@ -16,7 +16,7 @@ namespace gs
     internal partial class LargeCellContour
     {
         public int MaxBandSplitDepth = 6;
-        /// <summary> how much deeper than MaxBandSplitDepth a triangle is split if it has to be: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
+        /// <summary> how much deeper than 6 splits a triangle is split if it has to be: the triangles of large cells are larger than those of MeshOffset, whose depth it is </summary>
         public int MoreDepthForBigCells = 2;
         public int MaxCoarseLevel = 2;
         internal HashSet<long>[] SmallCells;        // per level

@@ -441,7 +441,7 @@ namespace geometry3Sharp.Tests
         static ulong HashPlates(double band, bool parallel, out int intersectionsRejected, out int deviationRejected)
         {
             DMesh3 m = TwoPlates(0.05, 0.06);
-            var r = new Remesher(m) { SeparateSweeps = false, KeepNarrowGaps = false, MinTriangleQuality = 0, SmoothSpeedT = 1.0, PreventSelfIntersections = true, MaxDeviation = band, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+            var r = new Remesher(m) { SeparateSweeps = false, KeepNarrowGaps = false, KeepOpenBorders = false, MinTriangleQuality = 0, SmoothSpeedT = 1.0, PreventSelfIntersections = true, MaxDeviation = band, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
             r.SetTargetEdgeLength(0.08);
             for (int k = 0; k < 6; ++k) r.BasicRemeshPass();
             intersectionsRejected = r.SelfIntersectionsRejected; deviationRejected = r.DeviationRejected;

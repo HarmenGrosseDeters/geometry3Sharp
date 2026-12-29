@@ -1163,6 +1163,15 @@ namespace g3
                 emit_warning("some primitives of a glTF mesh have no UVs: their vertices get the UV (0, 0)");
             bool bGroups = prims.Count > 1;
             int meshID = builder.AppendNewMesh(bNormals, bColors, bUVs, bGroups);
+            if (builder is DMesh3Builder dmb) {
+                long totalV = 0, totalT = 0;
+                for (int pi = 0; pi < prims.Count; ++pi) {
+                    totalV += prims[pi].Positions.Length;
+                    totalT += prims[pi].Triangles.Count;
+                }
+                if (totalV <= int.MaxValue && totalT <= int.MaxValue)
+                    dmb.ReserveActiveMesh((int)totalV, (int)totalT);
+            }
             if (name != null && builder.SupportsMetaData)
                 builder.AppendMetaData("name", name);
             if (builderMaterialIds != null) {

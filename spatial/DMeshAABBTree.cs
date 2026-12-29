@@ -532,6 +532,13 @@ namespace g3
             int iIndexShift = triangles_end;
             int iBoxShift = tris.iBoxCur;
 
+            int totalBoxes = iBoxShift + nodes.iBoxCur;
+            int totalIndices = iIndexShift + nodes.iIndicesCur;
+            box_to_index.Reserve(totalBoxes);
+            box_centers.Reserve(totalBoxes);
+            box_extents.Reserve(totalBoxes);
+            index_list.Reserve(totalIndices);
+
             // ok now append internal node boxes & index ptrs
             for ( i = 0; i < nodes.iBoxCur; ++i ) {
                 box_centers.insert(nodes.box_centers[i], iBoxShift + i);

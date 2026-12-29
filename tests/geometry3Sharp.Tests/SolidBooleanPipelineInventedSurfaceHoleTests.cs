@@ -10,7 +10,7 @@ using Status = gs.SolidBooleanPipeline.PipelineStatus;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// A repaired hole counts as invented surface (docs/guides/booleans-and-imprint.md, NoInventedSurface): a body with a
+    /// A repaired hole counts as invented surface (docs/guides/booleans-pipeline.md, NoInventedSurface): a body with a
     /// pinhole (one missing triangle) whose repair is the obvious one is refused by the default limit MaxInventedSurfaceShare = 0,
     /// although the result is the right Boolean of the repaired body; a limit above the share of the cap accepts it.
     /// The fixture: the unit box without one triangle of its face x = 1, intersected with [0.5, 2] x [-1, 2]^2. The right

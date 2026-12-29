@@ -7,8 +7,7 @@ earlier 800-mesh sweeps):
   A: library defaults;  B: A + BENCH_WRAP_FEATURES=1 (#736);  C: A + BENCH_WRAP_BUDGET=300000 (#846);
   D: C + BENCH_WRAP_COARSEN_CAP=1.5;  E: C + BENCH_WRAP_COARSEN_CAP=1.2 (the limit on the coarsening, MaxAlphaCoarsening);
   F: A + BENCH_WRAP_PULL=1 (MeshAlphaWrap.PullPinchPoints, the quality-aware manifold step).
-  G: A + BENCH_WRAP_SNAP=1 (MeshAlphaWrap.SnapToInput, the opt-in snap back onto the input, #1478; the snapped wrap is the result,
-     not simplified: the simplification keeps clear of the input, which the snapped wrap touches).
+  (G was the snap back onto the input, #1478; the option was replaced by MeshAlphaWrap.FitToInput, #4474.)
 
   alpha_defaults.py select  <list> <shard> <shards> [<first>:<last>]   print the ids of one shard (round robin over the range)
   alpha_defaults.py run     <ids-file> <out-dir> [--configs ABC] [--timeout 400] [--deadline-min 0] [--repair-mode wrappipe]
@@ -18,7 +17,7 @@ earlier 800-mesh sweeps):
 
 --repair-mode (one of REPAIR_MODES, default wrappipe): the BENCH_REPAIR mode of the benchmark. robust runs MeshRobustRepair as a
 whole (eg an A/B of a volume-check change on the same meshes); there the configurations set the same variables, of which robust
-reads only the budget and the coarsening cap (C, D, E): B, F and G would equal A and are refused (ROBUST_CONFIGS).
+reads only the budget and the coarsening cap (C, D, E): B and F would equal A and are refused (ROBUST_CONFIGS).
 
 Mesh files are read from data/ids/meshes (fetch_data.py --ids). Nothing here fetches from the network.
 """
@@ -35,15 +34,13 @@ CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_WRAP_BUDG
               "E": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.2"},
               # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/internal/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
               "F": {"BENCH_WRAP_PULL": "1"},
-              # the snap back onto the input (MeshAlphaWrap.SnapToInput, #1478: criterion (a) of the accuracy note, clean on at least 99 %)
-              "G": {"BENCH_WRAP_SNAP": "1"},
               # opt-in localized replay in Reducer (WindingContouring + SimplifyWithin, #2429 / #2226)
               "H": {"BENCH_LOCALIZED_REPLAY": "1"}}
 # the BENCH_REPAIR modes the measurement may run (validated by the workflow and by cmd_run / run_one)
 REPAIR_MODES = ("wrappipe", "robust")
 # the configurations that mean something in each mode (robust reads BENCH_WRAP_BUDGET, BENCH_WRAP_COARSEN_CAP and BENCH_LOCALIZED_REPLAY)
 ROBUST_CONFIGS = "ACDEH"
-UNSET = ("BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
+UNSET = ("BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
 
 
 def read_ids(path):

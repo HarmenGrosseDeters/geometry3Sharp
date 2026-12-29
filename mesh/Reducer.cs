@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -56,7 +56,7 @@ namespace g3
         /// by this times the plane weight of a triangle. Removing a corner of the boundary ring then has a
         /// cost, while vertices on straight boundary runs can still be collapsed.
         /// </summary>
-        public double BoundaryQuadricWeight = 100;
+        internal double BoundaryQuadricWeight = 100;
 
         /// <summary>
         /// If > 0, edges whose triangle normals differ by more than this angle (degrees) are feature edges.
@@ -65,7 +65,7 @@ namespace g3
         /// </summary>
         public double FeatureAngle = 0;
         /// <summary> weight of the feature edge planes, relative to a triangle plane (see FeatureAngle) </summary>
-        public double FeatureQuadricWeight = 100;
+        internal double FeatureQuadricWeight = 100;
 
         /// <summary>
         /// The optimal collapse point minimizes the quadric plus QuadricRegularization * (trace(A)/3) *
@@ -73,7 +73,7 @@ namespace g3
         /// (directions the planes do not constrain, eg along a flat region, stay at the midpoint), as with
         /// probabilistic quadrics (Trettner and Kobbelt 2020). Small enough not to move corners noticeably.
         /// </summary>
-        public double QuadricRegularization = 1e-6;
+        internal double QuadricRegularization = 1e-6;
 
         /// <summary>
         /// If > 0, a collapse is only done if every point of the new triangles stays within MaxDeviation
@@ -114,20 +114,33 @@ namespace g3
         }
 
         /// <summary>
-        /// If true (and MaxDeviation &gt; 0), a collapse is also refused unless every point of the input surface stays within
-        /// MaxDeviation of the reduced mesh, so together with MaxDeviation the two-sided (Hausdorff) distance between input
-        /// and result is at most MaxDeviation; thin input features (eg a spike) are then kept. Every input triangle keeps
+        /// If true (the default) and MaxDeviation &gt; 0, a collapse is also refused unless every point of the input surface stays
+        /// within MaxDeviation of the reduced mesh, so together with MaxDeviation the two-sided (Hausdorff) distance between input
+        /// and result is at most MaxDeviation; thin input features (eg a spike) are then kept. False: only the one-sided bound of
+        /// MaxDeviation, which can cut off a part of the input. Every input triangle keeps
         /// the few output triangles it is certified against, and a collapse re-certifies only the input triangles that
         /// depend on its one-ring (bounds of TriangleDeviationBounds' kind, floating point; docs/design/BOUNDED_SIMPLIFICATION.md).
-        /// Costs about 1.4x the time of a MaxDeviation reduction (median, benchmarks/ReducerBenchmark README, "twosided"; up to
-        /// 1.7x there, up to 2.5x in FastCollapsePass). Off by default.
-        /// Applies to FastCollapsePass as well. Throws InvalidOperationException where the bound cannot be kept: with a ProjectionTarget
-        /// projected after the reduction (ProjectionMode AfterRefinement), with a reference from SetDeviationReference or
-        /// from an earlier reduction without this option, after MaxDeviation changed, or after the mesh was changed outside
-        /// the Reducer between two reductions (also by a subclass in OnEdgeCollapse, or by a reduction with the option off).
+        /// Costs about 1.2x the time of the one-sided reduction in the median (90 Thingi10K meshes, issue #4493; 1.5x at the
+        /// 95th percentile). Applies to FastCollapsePass as well.
+        /// Where the second direction cannot be kept, the default reduces one-sided (DeviationIsTwoSided says so), and a value
+        /// set to true by the caller throws InvalidOperationException: with a ProjectionTarget projected after the reduction
+        /// (ProjectionMode AfterRefinement), with PairCoincidentVertices, with a reference from SetDeviationReference or
+        /// from an earlier reduction without this direction, after MaxDeviation changed, or after the mesh was changed outside
+        /// the Reducer between two reductions. A class derived from Reducer is one-sided unless it sets true.
         /// Repeated ReduceTo... calls on one Reducer keep the bound to the original.
         /// </summary>
-        public bool MaxDeviationTwoSided = false;
+        public bool MaxDeviationTwoSided {
+            get { return two_sided_asked ?? true; }
+            set { two_sided_asked = value; }
+        }
+        bool? two_sided_asked;
+        /// <summary> (internal) what the caller set MaxDeviationTwoSided to; null: left at the default </summary>
+        internal bool? MaxDeviationTwoSidedAsked => two_sided_asked;
+
+        /// <summary>
+        /// after a reduction with MaxDeviation: true if the bound was kept in both directions (see MaxDeviationTwoSided)
+        /// </summary>
+        public bool DeviationIsTwoSided => two_sided_active && reverseCoverage != null;
 
         /// <summary>
         /// FastCollapsePass only. If true, an edge whose midpoint collapse is refused by the flip / fold-over test, by MaxDeviation
@@ -225,7 +238,7 @@ namespace g3
         /// not above the floor of the whole mesh; that result is deterministic for a given slab count, not equal to the serial one).
         /// It is not combined with CollapseQualityAgainstWorst: a collapse that exception allows is still refused if it breaks the floor.
         /// </summary>
-        public double MinCollapseTriangleAreaRelative = 1e-12;
+        internal double MinCollapseTriangleAreaRelative = 1e-12;
 
         /// <summary>
         /// A closed component whose volume is below this share of the cube of the diagonal of its own bounds (default 1e-9; 0 switches it off) is left
@@ -235,7 +248,7 @@ namespace g3
         /// solid above the threshold is reduced as before. The threshold is relative to the diagonal, so a long thin rod is below it earlier than a flat
         /// plate (a box of 1 x 1.5e-5 x 1.5e-5 is left untouched). Open components are not affected.
         /// </summary>
-        public double MinComponentVolumeRelative = 1e-9;
+        internal double MinComponentVolumeRelative = 1e-9;
         /// <summary>
         /// (PreventFoldOver) a new triangle with two boundary edges, eg one on three consecutive vertices of a straight
         /// border after an interior vertex was collapsed onto the border, must have a dot of more than this with its
@@ -244,13 +257,13 @@ namespace g3
         /// vertices tilts towards the border. (Triangles with one boundary edge, eg all of a band one cell wide, need only
         /// the positive dot.)
         /// </summary>
-        public double BoundaryTriangleMinNormalDot = 0.7;
+        internal double BoundaryTriangleMinNormalDot = 0.7;
         /// <summary>
         /// (PreventFoldOver) the reference normal of a triangle is used only if its length is at least this fraction of
         /// the summed lengths of the normals it was summed from (default 0.25: they spread by less than about 150
         /// degrees); otherwise they nearly cancel and the sign of a dot with it is noise
         /// </summary>
-        public double ReferenceNormalMinLength = 0.25;
+        internal double ReferenceNormalMinLength = 0.25;
 
         /// <summary>
         /// (tests, benchmarks) the MaxDeviation check also uses the patch bound of TriangleDeviationBounds (PatchBound with
@@ -270,7 +283,7 @@ namespace g3
         /// <summary> (tests) new triangles that a flat region certified </summary>
         internal long DeviationFlatCertified => deviationBounds == null ? 0 : deviationBounds.FlatCertified;
         /// <summary> subdivision depth for the MaxDeviation check; deeper certifies more collapses </summary>
-        public int MaxDeviationDepth = 10;
+        internal int MaxDeviationDepth = 10;
         /// <summary> (internal) the MaxDeviation check of a collapse splits the triangles it certifies across threads (the answer is the same) </summary>
         internal bool ParallelDeviationCheck = true;
         /// <summary> (tests) the parallel walks of the check that went past the warm-up </summary>

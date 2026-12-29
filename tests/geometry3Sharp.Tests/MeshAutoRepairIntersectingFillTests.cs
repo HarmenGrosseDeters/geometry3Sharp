@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     public class MeshAutoRepairIntersectingFillTests
     {
         // a prism over a C-shaped outline without its top, the rim of the top bent in z
-        static DMesh3 IndentedOpenBox()
+        internal static DMesh3 IndentedOpenBox()
         {
             var poly = new Vector2d[] {
                 new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 1), new Vector2d(1, 1),

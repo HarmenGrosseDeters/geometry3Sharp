@@ -321,6 +321,15 @@ namespace g3
             }
         }
 
+        // the signature of a zip local file header at the position of the stream, which is left there
+        static bool package_begins_here(Stream stream)
+        {
+            long position = stream.Position;
+            bool found = stream.ReadByte() == 'P' && stream.ReadByte() == 'K' && stream.ReadByte() == 3 && stream.ReadByte() == 4;
+            stream.Position = position;
+            return found;
+        }
+
         IOReadResult read(Stream stream, IMeshBuilder builder)
         {
             nParsed = nAppended = nParsedRefs = 0;
@@ -343,7 +352,10 @@ namespace g3
 
             MemoryStream copy = null;
             try {
-                if (stream.CanSeek == false) {      // (ZipArchive would make the same copy, but the checksums need it too)
+                // (ZipArchive would copy a stream that cannot seek, but the checksums need that copy too; and zip offsets count
+                // from the start of the file, so a package that begins at the current position further on is copied as well.
+                // Otherwise the position does not matter and the package is the whole stream)
+                if (stream.CanSeek == false || (stream.Position != 0 && package_begins_here(stream))) {
                     copy = new MemoryStream();
                     bool enforceFileCap = limits != null && !alreadyBounded && limits.HasFileBytesLimit;
                     if (effCancelA.CanBeCanceled || effCancelB.CanBeCanceled || enforceFileCap) {
@@ -1757,6 +1769,8 @@ namespace g3
                         }
                     }
 
+                    if (builder is DMesh3Builder dmb)
+                        dmb.ReserveActiveMesh(mesh.Vertices.Count, mesh.Triangles.Count);
                     int[] map = new int[mesh.Vertices.Count];
                     for (int i = 0; i < mesh.Vertices.Count; ++i) {
                         if ((i & 4095) == 0)

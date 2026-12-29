@@ -171,6 +171,8 @@ namespace gs
                 AcceptedAsGiven = true;
                 UsedExactResolve = c.From != null;
                 UsedInput = ReferenceEquals(c.From, reference);
+                fillsInResult = c.From != null && ReferenceEquals(c.From, repairedMesh);
+                resultIsInput = !fillsInResult;
                 if (c.From == null) {
                     FallbackReason = "";
                 } else {
@@ -267,6 +269,8 @@ namespace gs
             ResultReason = "";
             ExactKeptOnLoss = true;
             UsedSolidify = UsedAlphaWrap = UsedInput = false;
+            fillsInResult = c.From != null && ReferenceEquals(c.From, repairedMesh);
+            resultIsInput = !fillsInResult;
             WrapMissingVolumeShare = double.NaN;
             UsedExactResolve = c.From != null;
             if (c.From == null)
@@ -317,6 +321,8 @@ namespace gs
             Mesh = exact;
             UsedExactResolve = ResolvedOpenInput = true;
             UsedInput = false;
+            fillsInResult = true;
+            resultIsInput = false;
             ResultReason = "";
             return true;
         }

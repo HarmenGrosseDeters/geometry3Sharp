@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -28,6 +28,14 @@ namespace g3
             public DVector<int> index_list = new DVector<int>();
             public int iBoxCur = 0;
             public int iIndicesCur = 0;
+
+            public void Reserve(int boxCap, int indexCap)
+            {
+                box_to_index.Reserve(boxCap);
+                box_centers.Reserve(boxCap);
+                box_extents.Reserve(boxCap);
+                index_list.Reserve(indexCap);
+            }
         }
 
         int split_tri_set_sorted(int[] triangles, Vector3d[] centers, int iStart, int iCount, int depth, int minTriCount,
@@ -110,6 +118,17 @@ namespace g3
                 s.Tris = new boxes_set(); s.Nodes = new boxes_set();
                 s.Root = split_tri_set_midpoint(triangles, centers, s.Start, s.Count, s.Depth, minTriCount, s.Tris, s.Nodes, out s.Box);
             });
+            // Pre-size tris to exact final leaf+internal size (build_top_down appends nodes into tris) and nodes to exact internal size.
+            int totalLeafBoxes = 0, totalLeafIndices = 0;
+            int totalNodeBoxes = Math.Max(0, small.Count - 1), totalNodeIndices = 2 * Math.Max(0, small.Count - 1);
+            foreach (build_set s in small) {
+                totalLeafBoxes += s.Tris.iBoxCur;
+                totalLeafIndices += s.Tris.iIndicesCur;
+                totalNodeBoxes += s.Nodes.iBoxCur;
+                totalNodeIndices += s.Nodes.iIndicesCur;
+            }
+            tris.Reserve(totalLeafBoxes + totalNodeBoxes, totalLeafIndices + totalNodeIndices);
+            nodes.Reserve(totalNodeBoxes, totalNodeIndices);
             return join_sets(root, tris, nodes, out box);
         }
 

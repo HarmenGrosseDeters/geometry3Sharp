@@ -397,7 +397,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(0.09, 0.034, 4)]
-        [InlineData(0.075, 0.049, 16)]
+        [InlineData(0.075, 0.049, 16 | 4)]    // (LostSolidLength marks the cube too)
         public void TwoSmallLosses_TogetherAboveTheLimit_SetTheLargerOne(double side, double height, int flag)
         {
             // of an area of about 6.2: a cube of 6 * side^2 and a sheet of 1 * height outside the box, each below 1 % alone
