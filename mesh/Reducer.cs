@@ -58,6 +58,9 @@ namespace g3
         /// </summary>
         internal double BoundaryQuadricWeight = 100;
 
+        /// <summary> an edge counts as the rim of a sheet with two sides if the normals of its triangles have a smaller dot product than this (-1: none do) </summary>
+        internal double RimDot = -0.99;
+
         /// <summary>
         /// If > 0, edges whose triangle normals differ by more than this angle (degrees) are feature edges.
         /// The planes of both their triangles are added to the quadrics of the edge vertices with weight

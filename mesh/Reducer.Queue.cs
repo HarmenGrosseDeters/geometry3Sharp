@@ -152,10 +152,10 @@ namespace g3
 			} else {
                 Vector3d result = Vector3d.Zero;
                 Vector3d mid = (mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5 - quadricOrigin) * quadricScale;
-                if (q.OptimalPoint(ref result, mid, QuadricRegularization))
+                if (q.OptimalPoint(ref result, mid, QuadricRegularization) && stays_near(ref result, ref mid, ea, eb))
                     return project(result * (1.0 / quadricScale) + quadricOrigin);
 
-                // degenerate matrix, evaluate quadric at edge end and midpoints
+                // degenerate matrix, or a point far from the edge: evaluate quadric at edge end and midpoints
 				// (could do line search here...)
 				Vector3d va = mesh.GetVertex(ea);
 				Vector3d vb = mesh.GetVertex(eb);
@@ -169,6 +169,25 @@ namespace g3
 				return c;
 			}
 		}
+
+        // how far from the middle of an edge its optimal point may lie, as a share of the distance to the farthest neighbour of its ends (0: anywhere, the old rule)
+        internal double OptimalPointReach = 0.5;
+
+        // The quadric measures the distance to planes, not to triangles. Where the planes are nearly parallel, or belong to sheets that cross each other, they can meet
+        // far outside the mesh at almost no error (#4622). p and mid are in the frame of the quadrics
+        bool stays_near(ref Vector3d p, ref Vector3d mid, int ea, int eb)
+        {
+            if (OptimalPointReach == 0)
+                return true;
+            double away = p.DistanceSquared(mid) / (OptimalPointReach * OptimalPointReach * quadricScale * quadricScale);
+            Vector3d m = mesh.GetVertex(ea) * 0.5 + mesh.GetVertex(eb) * 0.5;
+            foreach (int v in mesh.VtxVerticesItr(ea))
+                if (away <= m.DistanceSquared(mesh.GetVertex(v))) return true;
+            foreach (int v in mesh.VtxVerticesItr(eb))
+                if (away <= m.DistanceSquared(mesh.GetVertex(v))) return true;
+            return false;
+        }
+
         Vector3d project(Vector3d pos) {
             if (EnableInlineProjection && target != null) {
                 return target.Project(pos);

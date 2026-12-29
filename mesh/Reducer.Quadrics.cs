@@ -207,6 +207,8 @@ namespace g3
             bool doFeatures = FeatureAngle > 0 && FeatureQuadricWeight > 0;
             if (doBoundary == false && doFeatures == false)
                 return;
+            // (the rim of a sheet that has the same triangles on both sides has no boundary edge, but the planes of the triangles leave it as free as a boundary)
+            bool doRims = doBoundary && RimDot > -1;
             double featureDot = Math.Cos(FeatureAngle * MathUtil.Deg2Rad);
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
@@ -215,7 +217,8 @@ namespace g3
                 // weight comparable to a triangle plane: area-like (edge length^2) or 1
                 double w = AreaWeightedQuadrics ? ((b - a) * quadricScale).LengthSquared : 1.0;
 
-                if (et.b == DMesh3.InvalidID) {
+                bool rim = doRims && et.b != DMesh3.InvalidID && tri_normal(et.a).Dot(tri_normal(et.b)) < RimDot;
+                if (et.b == DMesh3.InvalidID || rim) {
                     if (doBoundary == false)
                         continue;
                     Vector3d n = tri_normal(et.a);
