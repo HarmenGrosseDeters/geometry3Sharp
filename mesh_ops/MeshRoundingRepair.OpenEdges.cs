@@ -39,13 +39,16 @@ namespace g3
         bool openEdgesLeft;
         // whether open_edges was not left to others: its results stand, also where sheets are crossed after it
         bool openEdgesTried;
-        int removedBeforeOpenEdges, disparityBeforeOpenEdges;
+        int removedBeforeOpenEdges, disparityBeforeOpenEdges, pairsBeforeOpenEdges, badBeforeOpenEdges, contactsBeforeOpenEdges;
 
-        // The stage left defects of a kind that the repair without it does not have. Sheets crossed in an edge are only looked for where no crossing and no contact is left, so
+        // The stage left more defects of some kind than there were before it. Sheets crossed in an edge are only looked for where no crossing and no contact is left, so
         // one that it separates can bring them to light; the same for a part removed after it
         internal bool OpenEdgesLeftAnotherKind
         {
-            get { return openEdgesTried && IsClean == false && (crossed_left() > 0 || RemovedResolvable > removedBeforeOpenEdges || ScaleDisparity > disparityBeforeOpenEdges); }
+            get {
+                return openEdgesTried && IsClean == false && (crossed_left() > 0 || RemovedResolvable > removedBeforeOpenEdges || ScaleDisparity > disparityBeforeOpenEdges
+                    || RemainingIntersections > pairsBeforeOpenEdges || RemainingDegenerate > badBeforeOpenEdges || RemainingFalseContacts > contactsBeforeOpenEdges);
+            }
         }
 
         bool moves_open_edges() { return MovePointsAtOpenEdges && openEdgesLeft == false; }
@@ -76,8 +79,12 @@ namespace g3
             openEdgesTried = true;
             removedBeforeOpenEdges = RemovedResolvable;
             disparityBeforeOpenEdges = ScaleDisparity;
+            pairsBeforeOpenEdges = pairs.Count;
+            badBeforeOpenEdges = bad.Count;
+            contactsBeforeOpenEdges = PointIdF != null && atPosition != null ? false_contacts().Count : 0;
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
+            Vector3d[] from = positions_now();
             if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
                 conflict_stage(ref pairs, ref bad);
                 if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
@@ -85,12 +92,14 @@ namespace g3
             }
             if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
                 open_edge_stage(ref pairs, ref bad, false);
+            smallest_moves(from, ref pairs, ref bad);
         }
 
         void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad, bool crossedContacts)
         {
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
+            Vector3d[] from = crossedContacts && moves_open_edges() ? positions_now() : null;
             long before = pairTests;
             samplePoints = true;
             sampleCrossedContacts = crossedContacts;
@@ -107,6 +116,8 @@ namespace g3
                 OpenEdgePairTests += pairTests - before;
                 pairBudget += pairTests - before;
             }
+            if (from != null)
+                smallest_moves(from, ref pairs, ref bad);
         }
 
         // this stage runs, not the joint sample of single vertices: the unit of a proposal is a point, that is all vertices of one position and one exact point, and

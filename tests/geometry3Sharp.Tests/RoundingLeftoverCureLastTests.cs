@@ -310,11 +310,12 @@ namespace geometry3Sharp.Tests
 
         /// <summary> booleans that ended with such triangles: clean, the same again on one instance and at 2^k scales, bit for bit </summary>
         [Theory]
-        [InlineData(6, 4, 1e-6, 1e3)]
-        [InlineData(86, 7, 2e-4, 0)]
-        [InlineData(173, 7, 2e-4, 0)]
-        [InlineData(174, 4, 2e-4, 1e3)]
-        public void ABoolean_IsCleanWithoutThem(int seed, int copies, double small, double far)
+        [InlineData(6, 4, 1e-6, 1e3, 2)]
+        // (the box around the result grows in the last place, and the passes that then run once more remove them)
+        [InlineData(86, 7, 2e-4, 0, 0)]
+        [InlineData(173, 7, 2e-4, 0, 2)]
+        [InlineData(174, 4, 2e-4, 1e3, 2)]
+        public void ABoolean_IsCleanWithoutThem(int seed, int copies, double small, double far, int takenOut)
         {
             ExactMeshBoolean on = Sheets(seed, copies, small, far);
             on.ComputeExactVertices = true;
@@ -323,7 +324,7 @@ namespace geometry3Sharp.Tests
             // (the surface stays within the bound; a vertex can also move along it)
             Assert.All(on.Result.VertexIndices(), v => Assert.InRange(on.ResultExactVertices[v].ToVector3d().Distance(on.Result.GetVertex(v)), 0, 1.5 * on.Rounding.MaxLength));
             Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
-            Assert.Equal(2, on.Rounding.PointTrianglesRemoved);
+            Assert.Equal(takenOut, on.Rounding.PointTrianglesRemoved);
             Assert.True(on.Result.CheckValidity(eFailMode: FailMode.ReturnOnly) && Invariance.AllFinite(on.Result));
             Assert.True(on.Rounding.MaxDrift <= on.Rounding.MaxLength);
             // the whole mesh judged anew
@@ -377,13 +378,83 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> results with copies of a vertex: every exact point belongs to its vertex (that of a removed vertex was up to 50,000 times the bound away), and the end is judged on the mesh as it is </summary>
-        [Fact]
-        public void ABooleanWithCopies_HasTheRightExactPoints()
+        [Theory]
+        [InlineData(712, 0)]
+        [InlineData(164, 3)]
+        public void ABooleanWithCopies_HasTheRightExactPoints(int seed, int retries)
         {
-            ExactMeshBoolean on = Computed(RoughBall(712));
+            ExactMeshBoolean ball = RoughBall(seed);
+            ball.RoundingRetryOrders = retries;
+            ExactMeshBoolean on = Computed(ball);
             Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
             Assert.True(on.Rounding.PointTrianglesRemoved > 0);
             Assert.All(on.Result.VertexIndices(), v => Assert.InRange(on.ResultExactVertices[v].ToVector3d().Distance(on.Result.GetVertex(v)), 0, 1.5 * on.Rounding.MaxLength));
+        }
+
+        /// <summary> no kind of defect gets more than there were before the cure (no crossing, two degenerate triangles, nine contacts: once 7 crossings) </summary>
+        [Fact]
+        public void AnUncleanResult_GetsNoNewKindOfDefect()
+        {
+            ExactMeshBoolean off = NearlyEqualBodies(2533), on = NearlyEqualBodies(2533);
+            off.RoundingLeftoverCure = false;
+            off.Compute();
+            on.Compute();
+            Assert.True(on.Rounding.RemainingIntersections <= off.Rounding.RemainingIntersections && on.Rounding.RemainingDegenerate <= off.Rounding.RemainingDegenerate
+                && on.Rounding.RemainingFalseContacts <= off.Rounding.RemainingFalseContacts, on.Rounding.NotCleanReason);
+        }
+
+        // three to six nearly equal closed boxes or tetrahedra, corners moved by one step of the grid (a scene of the review of PR 4524)
+        static ExactMeshBoolean NearlyEqualBodies(int seed)
+        {
+            var r = new Random(seed);
+            double u = Math.Pow(2, -32 + r.Next(4));
+            r.Next(60); r.Next(4);
+            int span = 6 + r.Next(20), count = 3 + r.Next(4);
+            bool open = r.Next(4) != 0;
+            DMesh3 first = null;
+            var bodies = new List<DMesh3>();
+            for (int i = 0; i < count; i++) {
+                DMesh3 m = Body(r, u, span);
+                if (open && r.Next(2) == 0)
+                    for (int k = 1 + r.Next(3); k > 0 && m.TriangleCount > 2; k--)
+                        m.RemoveTriangle(m.TriangleIndices().ElementAt(r.Next(m.TriangleCount)));
+                if (i == 0) {
+                    first = m;
+                } else {
+                    m = new DMesh3(first);
+                    foreach (int v in m.VertexIndices())
+                        if (r.Next(3) == 0)
+                            m.SetVertex(v, m.GetVertex(v) + u * new Vector3d(r.Next(-1, 2), r.Next(-1, 2), r.Next(-1, 2)));
+                    if (r.Next(3) == 0)
+                        m = Moved(m, p => p + u * new Vector3d(r.Next(4), 0, 0));
+                }
+                bodies.Add(m);
+            }
+            return new ExactMeshBoolean(bodies, w => w.Count(x => x > 0) % 2 == 1) { AllowOpenMeshes = true, RoundingLeftoverCure = true, RoundingConflictSearch = false };
+        }
+
+        static DMesh3 Body(Random r, double u, int span)
+        {
+            var m = new DMesh3();
+            int kind = r.Next(3);
+            Func<Vector3d> corner = () => new Vector3d(1 << 20, 1 << 19, -(1 << 20)) + u * new Vector3d(r.Next(span), r.Next(span), r.Next(span));
+            int[] v = new int[8], q = { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 };
+            if (kind == 0) {
+                for (int i = 0; i < 4; i++)
+                    v[i] = m.AppendVertex(corner());
+                m.AppendTriangle(v[0], v[2], v[1]); m.AppendTriangle(v[0], v[1], v[3]); m.AppendTriangle(v[1], v[2], v[3]); m.AppendTriangle(v[2], v[0], v[3]);
+            } else {
+                Vector3d a = corner(), d = u * new Vector3d(3 + r.Next(span / 2), 3 + r.Next(span / 2), kind == 1 ? 1 + r.Next(3) : 3 + r.Next(span / 2));
+                int j = kind == 1 ? 2 : 0;
+                for (int i = 0; i < 8; i++)
+                    v[i] = m.AppendVertex(a + new Vector3d((i & 1) * d.x, ((i >> 1) & 1) * d.y, (i >> 2) * d.z) + u * new Vector3d(r.Next(2) * r.Next(j + 1), r.Next(2), r.Next(2) * r.Next(j + 1)));
+                for (int f = 0; f < 24; f += 4) {
+                    m.AppendTriangle(v[q[f]], v[q[f + 1]], v[q[f + 2]]); m.AppendTriangle(v[q[f]], v[q[f + 2]], v[q[f + 3]]);
+                }
+            }
+            if (MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x < 0)
+                m.ReverseOrientation();
+            return m;
         }
 
         /// <summary> the option on the frames of the harness: what it calls clean is clean </summary>
