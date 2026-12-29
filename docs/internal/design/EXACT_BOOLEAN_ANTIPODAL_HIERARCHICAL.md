@@ -535,13 +535,23 @@ bit for bit.
 **The cone test and fullBound** use only the ball and M1, and the number of segments below the node (stored in `Hi`), so
 they hold for a group as they stand. The gate stays the full sum's own bound.
 
-**The limit on the remainder.** A node is taken whole only if also 2 Mom / (d − r)³ < 1e-3 steradian
-(`MaxRemainder`). Without it a group of large loops at r/d just below θ brings an error of 0.01 to 0.1 winding units. With
+**The limit on the remainder.** A node is taken whole only if also 2 Mom / (d − r)³ < `MaxRemainder` steradian:
+1e-2 with fewer than 6,000 boundary segments, else 3e-3. Without it a group of large loops at r/d just below θ brings an error of 0.01 to 0.1 winding units. With
 it the error depends on the size of the terms and not on θ, so θ may be larger: small groups far away are taken early
 (0.35 instead of 0.25). A rejected node descends into its children, as with the other tests; correctness does not depend on
-the limit or on θ.
+the limit or on θ. The limit follows the size because it trades visited nodes for full sums, and a full sum costs as much
+as the mesh has segments. With 1e-3 for all sizes, 9 of 106 web files became slower than with the old trees (at worst 9.4
+instead of 7.0 s), all with 1,100 to 5,400 segments.
 
-**Measured** (union with a turned copy, 4 cores, on top of the loop order of #4537; the same bits everywhere):
+**The early cull does not use the trees.** The cull of open regions (`antipodal_input_winding`) drops input triangles up to
+a distance that is the margin of the value minus its bound. The tree's bound is wider than that of the full sum, so with
+trees fewer triangles were dropped, and how many depended on θ and on the limit. The surface is the same, but the result is
+triangulated in another way: on one web file 61 triangles were dropped instead of 64, and about 315 of its triangles
+differed. The cull has few evaluations (200 to 6,100 per operation), so it takes the full sum. The result is now the one of a run
+without trees, bit for bit.
+
+**Measured** (union with a turned copy, 4 cores, on top of the loop order of #4537, with the limit 1e-3; 3e-3 takes the
+same time on 8fc07a8d):
 
 | model | loops in the file | boolean | classification |
 |---|---|---|---|

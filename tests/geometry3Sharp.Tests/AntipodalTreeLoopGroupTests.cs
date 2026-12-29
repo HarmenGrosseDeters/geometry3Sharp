@@ -229,7 +229,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> a loose patch per triangle, each shrunk a little: as many loops as triangles </summary>
-        static DMesh3 Loose(int edgeVertices, double shrink)
+        internal static DMesh3 Loose(int edgeVertices, double shrink)
         {
             DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = edgeVertices }.Generate().MakeDMesh(), m = new DMesh3();
             foreach (int t in ball.TriangleIndices()) {
@@ -263,6 +263,62 @@ namespace geometry3Sharp.Tests
             Assert.Equal(full.Counts["antipodal_undecided"], on.Counts["antipodal_undecided"]);
             // (the tree decides most: without the groups' bound it would hand over to the full sum)
             Assert.True(on.Counts["antipodal_hierarchical"] > 4 * on.Counts["antipodal_hierarchical_fallbacks"], on.Counts["antipodal_hierarchical"] + " by the tree, " + on.Counts["antipodal_hierarchical_fallbacks"] + " not");
+        }
+
+        /// <summary> an open box with a knot in an open box inside a ball of loose triangles: the seeds of the early cull see the loose triangles from a distance where the tree's bound decides how far a seed reaches </summary>
+        static ExactMeshBoolean RunCull(double scale, bool tree)
+        {
+            ExactMeshBooleanTestsOpenRegionCull.BuildR1Scene(true, out DMesh3 a, out DMesh3 b);
+            DMesh3 loose = Loose(5, 0.3);
+            Vector3d c = b.CachedBounds.Center;
+            double r = 2.64 * b.CachedBounds.DiagonalLength / 2;
+            b = new DMesh3(b);
+            foreach (int t in loose.TriangleIndices()) {
+                Index3i q = loose.GetTriangle(t);
+                b.AppendTriangle(b.AppendVertex(c + r * loose.GetVertex(q.a)), b.AppendVertex(c + r * loose.GetVertex(q.b)), b.AppendVertex(c + r * loose.GetVertex(q.c)));
+            }
+            foreach (DMesh3 m in new[] { a, b })
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, m.GetVertex(v) * scale);
+            var op = new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true, AntipodalHierarchical = tree, AntipodalTreeMinSegments = 4 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.Result.CheckValidity(eFailMode: FailMode.ReturnOnly) && Invariance.AllFinite(op.Result));
+            return op;
+        }
+
+        /// <summary> which triangles are dropped before the cut does not depend on the tree (with the tree's bound 64 instead of 119 were, and on a web model the result had other triangles, #4548) </summary>
+        [Fact]
+        public void TheEarlyCull_DoesNotDependOnTheTree()
+        {
+            ExactMeshBoolean full = RunCull(1, false), on = RunCull(1, true);
+            Assert.True(on.Counts["antipodal_hierarchical"] > 0);
+            Assert.True(full.OpenRegionCulled > 64, "culled " + full.OpenRegionCulled);
+            Assert.Equal(full.OpenRegionCulled, on.OpenRegionCulled);
+            Assert.Equal(full.OpenRegionCullEvaluations, on.OpenRegionCullEvaluations);
+            Assert.Equal("", Invariance.Difference(full.Result, on.Result));
+            foreach (double s in new[] { 1024.0, 1.0 / 4096 }) {
+                ExactMeshBoolean scaled = RunCull(s, true);
+                Assert.Equal(on.OpenRegionCulled, scaled.OpenRegionCulled);
+                Assert.Equal("", BooleanFuzzCheck.SameBits(on.Result, scaled.Result, s));
+            }
+        }
+
+        /// <summary> the limit on a node's remainder follows the number of segments </summary>
+        [Fact]
+        public void TheLimitOnTheRemainder_FollowsTheNumberOfSegments()
+        {
+            Assert.Equal(1e-2, Tree.Build(Triangles(Tree.ManySegments / 3 - 1)).MaxRemainder);
+            Assert.Equal(3e-3, Tree.Build(Triangles(Tree.ManySegments / 3)).MaxRemainder);
+        }
+
+        static Vector3d[] Triangles(int count)
+        {
+            var segs = new List<Vector3d>();
+            for (int i = 0; i < count; ++i) {
+                Vector3d[] c = { new Vector3d(100 * i, 0, 0), new Vector3d(100 * i + 20, 0, 0), new Vector3d(100 * i + 10, 30, 0) };
+                for (int k = 0; k < 3; ++k) { segs.Add(c[k]); segs.Add(c[(k + 1) % 3]); }
+            }
+            return segs.ToArray();
         }
 
         /// <summary> on one thread, again on one instance and at 2^k scales: the same mesh, and the tree decides the same evaluations </summary>
