@@ -1193,12 +1193,15 @@ namespace g3
 
         // more changed triangles than this: a new tree
         const int OpenEdgeKeepTree = 1024;
+        // for tests: the searches of the last Apply that kept the tree
+        internal int KeptTreeSearches;
 
         // the pairs that intersecting_pairs_of_changed finds, with the tree as it is
         List<Index2i> intersecting_pairs_near_changed()
         {
             var pairs = new List<Index2i>();
             var around = new List<int>();
+            KeptTreeSearches++;
             foreach (int ta in changed_triangles(pairs)) {
                 Index3i ia = Mesh.GetTriangle(ta);
                 Triangle3d A = triangle(ia);
