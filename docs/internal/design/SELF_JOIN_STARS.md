@@ -126,7 +126,7 @@ Measured (4 cores, least of 2 times 4 runs, both versions in turn, `SelfIntersec
 
 The pipe beside a ball shows why one search is better than two: the metrics had learned this case (#2230) and the rounding had not. With a longer pipe of 32,000 triangles the rounding took 46 s, now 0.14 s.
 
-Limit: large flat rings that lie in an axis plane take the rounding up to 1.6 times as long as before. The rest is the join itself (large washer: 163 ms with a pair test that does nothing), which was always this slow in the metrics: it leaves 13.6 million pairs there and 3.9 million on the turned ring.
+Limit: flat rings of thin triangles, small or large, take the rounding up to 1.6 times as long as before (up to 1.4 times the work on one processor); large turned ones hardly more. The rest is the join itself (large washer: 163 ms with a pair test that does nothing), which was always this slow in the metrics: it leaves 13.6 million pairs there and 3.9 million on the turned ring.
 
 Ten web models of 24,000 to 250,000 triangles with 3 to 1.15 million pairs: 3,640 to 3,230 ms for all full searches of the rounding, the same pairs.
 

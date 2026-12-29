@@ -211,7 +211,7 @@ namespace g3
             // (docs/research/ROUNDING_COST_2026-11.md section 5). Not for the full search of the check, which tests
             // every pair. The mesh does not change during the search (no edit is pending: the tree is the mesh)
             double[] axes = null;
-            if (skip && useAxes && tris.Length <= MaxAxesTriangles) {
+            if (skip && useAxes && tris.Length <= max_axes_triangles()) {
                 axes = new double[TriangleSeparatingAxes.Stride * tris.Length];
                 gParallel.ForRange((tris.Length + TriangleBlock - 1) / TriangleBlock, (b) => {
                     int end = Math.Min(tris.Length, (b + 1) * TriangleBlock);
@@ -576,7 +576,7 @@ namespace g3
 
             var triBoxes = new AxisAlignedBox3d[n];
             var isDeg = new bool[n];
-            double[] triAxes = (useAxes && n <= MaxAxesTriangles) ? new double[TriangleSeparatingAxes.Stride * n] : null;
+            double[] triAxes = (useAxes && n <= max_axes_triangles()) ? new double[TriangleSeparatingAxes.Stride * n] : null;
             gParallel.ForRange((n + TriangleBlock - 1) / TriangleBlock, (b) => {
                 int end = Math.Min(n, (b + 1) * TriangleBlock);
                 for (int k = b * TriangleBlock; k < end; ++k) {

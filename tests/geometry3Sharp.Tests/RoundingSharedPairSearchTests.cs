@@ -163,6 +163,18 @@ namespace geometry3Sharp.Tests
                 Assert.True(r.LastSharedSearchAxes > 1000, $"{r.LastSharedSearchAxes} triangles with axes");
             }
             MeshRoundingRepair.CheckOnThisThread = false;
+            // a second Apply with another mesh of the same triangle ids: no axes of the first one are left
+            var again = new MeshRoundingRepair(new DMesh3(two)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true };
+            again.Apply();
+            DMesh3 mirrored = new DMesh3(two);
+            foreach (int v in mirrored.VertexIndices()) {
+                Vector3d p = mirrored.GetVertex(v);
+                mirrored.SetVertex(v, new Vector3d(p.y, p.z, p.x));
+            }
+            again.Mesh = mirrored;
+            again.Apply();
+            Assert.Equal(expected, again.InitialIntersections);
+            Assert.True(again.LastSharedSearchAxes > 1000);
             DMesh3 ball = new Sphere3Generator_NormalizedCube { EdgeVertices = 20 }.Generate().MakeDMesh();
             Assert.Equal(0, Search(ball, true).LastSharedSearchAxes);
         }

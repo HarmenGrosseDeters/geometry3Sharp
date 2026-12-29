@@ -960,7 +960,7 @@ namespace g3
         // the box tree's hits of a query in near (reused)
         readonly List<int> hits = new List<int>();
         // for tests: the pairs of the full pair searches of the last Apply that the separating axes took from the pair test (outside check mode
-        // without those that query_group_triangle never found); only of the searches with ExactVertexF, the others ask no axes
+        // without those that query_group_triangle never found); only of the searches with ExactVertexF, the others don't count them (LastSharedSearchAxes)
         internal long AxisApartPairs;
         // for tests: Apply on this thread tests every box pair of a full pair search (no separating axes: the reference,
         // the results must be the same)
@@ -969,9 +969,11 @@ namespace g3
         // a full pair search over more triangles than this takes no separating axes (20 doubles per triangle in one
         // array; the search then tests every box pair, as before). The limit keeps the array at 1 GiB (int.MaxValue / 16
         // doubles), below every runtime's limit for one object (2 GB on .NET Framework, Array.MaxLength on .NET Core) and
-        // below int offsets, so that above it the search is the same on all runtimes. For tests: set lower
+        // below int offsets, so that above it the search is the same on all runtimes
         internal const int DefaultMaxAxesTriangles = (int.MaxValue / 16) / TriangleSeparatingAxes.Stride;
-        internal static volatile int MaxAxesTriangles = DefaultMaxAxesTriangles;
+        // for tests: a lower limit for Apply on this thread (0: the default)
+        [ThreadStatic] internal static int MaxAxesTrianglesOnThisThread;
+        static int max_axes_triangles() { return MaxAxesTrianglesOnThisThread > 0 ? MaxAxesTrianglesOnThisThread : DefaultMaxAxesTriangles; }
         // for tests: the queries of near compared with a scan (CheckOnThisThread)
         internal long NearChecks;
         // for tests: the builds of the tree of the changed triangles in the last Apply
