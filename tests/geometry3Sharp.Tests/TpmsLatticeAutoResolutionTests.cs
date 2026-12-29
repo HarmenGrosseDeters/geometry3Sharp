@@ -667,5 +667,64 @@ namespace geometry3Sharp.Tests
             Assert.Null(empty.Mesh);
             Assert.False(empty.TwoLevelSheetUsed);
         }
+
+        [Fact]
+        public void LooseParts_AreReportedInMessage_WithVolumeShareAndDomainBodies()
+        {
+            // Clean lattice: no loose parts -> empty Message.
+            var clean = new TpmsLattice {
+                CellSize = 18, WallThickness = 0.9, Divisions = 24,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(18, 18, 18))
+            };
+            clean.Compute();
+            Assert.Equal(TpmsStatus.Ok, clean.Status);
+            Assert.Equal(0, clean.LoosePartCount);
+            Assert.Equal("", clean.Message);
+
+            // #4640 reproducer: 2 tiny clipped corner crumbs (each ~0.000046% of solid volume).
+            var crumbs = new TpmsLattice {
+                CellSize = 18, WallThickness = 0.9, Divisions = 45,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(18, 18, 18))
+            };
+            crumbs.Compute();
+            Assert.Equal(TpmsStatus.Ok, crumbs.Status);
+            Assert.Equal(3, crumbs.ComponentCount);
+            Assert.Equal(2, crumbs.LoosePartCount);
+            Assert.Contains("2 loose parts", crumbs.Message);
+            Assert.Contains("% of solid volume", crumbs.Message);
+            Assert.Contains("largest ", crumbs.Message);
+            Assert.DoesNotContain("domain has", crumbs.Message);
+            Assert.Contains("0.000", crumbs.Message);
+
+            // Dimensionless percentage message is identical under 2^k scaling.
+            var crumbsScaled = new TpmsLattice {
+                CellSize = 18 * 1024.0, WallThickness = 0.9 * 1024.0, Divisions = 45,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(18 * 1024.0, 18 * 1024.0, 18 * 1024.0))
+            };
+            crumbsScaled.Compute();
+            Assert.Equal(TpmsStatus.Ok, crumbsScaled.Status);
+            Assert.Equal(crumbs.Message, crumbsScaled.Message);
+
+            // Disconnected 2-body domain: ~50% in the second body and domain body count reported.
+            DMesh3 twoBoxes = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+            DMesh3 b2 = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(3.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)),
+                NoSharedVertices = false
+            }.Generate().MakeDMesh();
+            MeshEditor.Append(twoBoxes, b2);
+            var split = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 16, VolumeFraction = 0.30,
+                DomainMesh = twoBoxes, VerifySelfIntersections = false
+            };
+            split.Compute();
+            Assert.Equal(TpmsStatus.Ok, split.Status);
+            Assert.Equal(1, split.LoosePartCount);
+            Assert.Contains("1 loose part", split.Message);
+            Assert.Contains("domain has 2 bodies", split.Message);
+            Assert.Contains("50%", split.Message);
+        }
     }
 }

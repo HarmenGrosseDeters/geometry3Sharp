@@ -126,7 +126,7 @@ namespace g3
         public TpmsStatus Status;
         /// <summary>
         /// Why the status is not Ok, or for NotResolved what to change (an Enclosure that fills at least <see cref="EnclosureRefusalFraction"/> of the box grown by the margin; a Sheet that realized less than <see cref="SheetRefusalRatio"/> of the requested fraction: a wall thinner than about two cubes, see TwoLevelSheet).
-        /// Can also be non-empty when Status is Ok: with explicit <see cref="TwoLevelSheet"/> = true, a plain constant-fraction sheet that falls outside the 5 % volume-fraction or loose-part acceptance rule keeps Status Ok and reports the realized volume fraction, loose parts, and suggested Divisions here. Empty otherwise.
+        /// Can also be non-empty when Status is Ok: when <see cref="LoosePartCount"/> &gt; 0 it reports the loose part count and share of solid volume (and when <see cref="TwoLevelSheet"/> = true explicitly puts a plain sheet outside the 5 % volume-fraction or loose-part acceptance rule, it reports that diagnostic). Empty otherwise.
         /// </summary>
         public string Message = "";
         /// <summary> The lattice mesh in world coordinates; null unless Status == Ok. </summary>
@@ -416,7 +416,7 @@ namespace g3
             };
 
             if (explicitTwoLevel) {
-                PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+                PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
                 if (plainConstantSheet && twoExplicit.Status == TpmsStatus.Ok && !IsSheetAccepted(in twoExplicit, domainBodies, fraction)) {
                     string advice = FormatTwoCellAdvice(Divisions, minDivisionsForTwoCells, wallInCubes, WallThickness > 0, includeFallback: false);
                     twoExplicit.Message = "TwoLevelSheet: kept with Status Ok, but outside sheet acceptance (realized volume fraction "
@@ -427,12 +427,12 @@ namespace g3
                 ApplyOutcome(twoExplicit);
                 return;
             }
-            PassOutcome mc = RunContourPass(false, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+            PassOutcome mc = RunContourPass(false, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
             if (!autoFallbackEligible || mc.Status == TpmsStatus.Cancelled || IsSheetAccepted(in mc, domainBodies, fraction)) {
                 ApplyOutcome(mc);
                 return;
             }
-            PassOutcome two = RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+            PassOutcome two = RunContourPass(true, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
             if (two.Status == TpmsStatus.Cancelled) {
                 ApplyOutcome(two);
                 return;
@@ -522,18 +522,53 @@ namespace g3
 
         static int CountSolidBodies(DMesh3 mesh, out int componentCount)
         {
+            return CountSolidBodies(mesh, out componentCount, out _, out _, out _);
+        }
+
+        static int CountSolidBodies(DMesh3 mesh, out int componentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol)
+        {
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
             componentCount = comps.Count;
             int solidCount = 0;
+            totalPosVol = 0.0;
+            maxPosVol = 0.0;
+            secondPosVol = 0.0;
             for (int ci = 0; ci < comps.Count; ++ci) {
                 int[] tris = comps.Components[ci].Indices;
                 if (tris.Length == 0) continue;
                 Vector3d o = mesh.GetVertex(mesh.GetTriangle(tris[0]).a);
-                if (MeshMeasurements.VolumeArea(mesh, tris, vid => mesh.GetVertex(vid) - o).x > 0)
+                double vol = MeshMeasurements.VolumeArea(mesh, tris, vid => mesh.GetVertex(vid) - o).x;
+                if (vol > 0) {
                     ++solidCount;
+                    totalPosVol += vol;
+                    if (vol >= maxPosVol) {
+                        secondPosVol = maxPosVol;
+                        maxPosVol = vol;
+                    } else if (vol > secondPosVol) {
+                        secondPosVol = vol;
+                    }
+                }
             }
             return solidCount;
+        }
+
+        static string FormatLoosePercent(double pct)
+        {
+            if (pct > 0 && pct < 0.0001) return "<0.0001";
+            return pct.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        static string FormatLoosePartsMessage(int looseParts, double totalPosVol, double maxPosVol, double secondPosVol, int domainBodies)
+        {
+            double looseVol = Math.Max(0.0, totalPosVol - maxPosVol);
+            double loosePct = totalPosVol > 0 ? 100.0 * looseVol / totalPosVol : 0.0;
+            double largestPct = totalPosVol > 0 ? 100.0 * secondPosVol / totalPosVol : 0.0;
+            string sPct = FormatLoosePercent(loosePct);
+            string sMax = FormatLoosePercent(largestPct);
+            string noun = looseParts == 1 ? "loose part" : "loose parts";
+            string domainNote = domainBodies > 1 ? "; domain has " + domainBodies + " bodies" : "";
+            return "Result has " + looseParts + " " + noun + " (" + sPct + "% of solid volume, largest " + sMax + "%" + domainNote + "); kept as generated";
         }
 
         struct PassOutcome
@@ -580,6 +615,7 @@ namespace g3
             AxisAlignedBox3d box,
             DMeshAABBTree3 tree,
             double domainVolume,
+            int domainBodies,
             double fraction,
             double level,
             double level2,
@@ -810,8 +846,10 @@ namespace g3
                     + ": the wall is thinner than about two cubes (CellSize / Divisions) and marching cubes loses it; set TwoLevelSheet = true or raise Divisions";
                 return o;
             }
-            o.SolidBodyCount = CountSolidBodies(result, out o.ComponentCount);
+            o.SolidBodyCount = CountSolidBodies(result, out o.ComponentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol);
             o.LoosePartCount = o.SolidBodyCount > 1 ? o.SolidBodyCount - 1 : 0;
+            if (o.LoosePartCount > 0)
+                o.Message = FormatLoosePartsMessage(o.LoosePartCount, totalPosVol, maxPosVol, secondPosVol, domainBodies);
             o.TwoLevelSheetUsed = useTwoLevel;
             o.Mesh = result;
             o.Status = TpmsStatus.Ok;
