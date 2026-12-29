@@ -288,6 +288,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Invariance.Volume(input), Invariance.Volume(back), 6);
         }
 
+        // a thin ball that nearly fills a small hollow space: the wall around the ball, which the result has kept, is as near to the ball's own wall as a moved copy. Turned, it would fill the space
+        [Theory]
+        [InlineData(0.05, 1e-4, 1e-6)]
+        [InlineData(0.01, 1e-5, 3e-7)]
+        public void AThinBallInASmallHollowSpace_IsNoCopyOfItsWall(double radius, double gap, double thickness)
+        {
+            DMesh3 input = Joined(Box(0, 5, 2), Ball(1, radius, false), Ball(1, radius - gap, true), Ball(1, radius - gap - thickness, false), Box(5, 1, 3));
+            var r = new MeshRobustRepair(input);
+            Check(0, 0, r);
+            AssertClean(r.Mesh);
+            Assert.False(Solid(r.Mesh, 1));
+            Assert.True(Solid(r.Mesh, 2));
+        }
+
         [Fact]
         public void AWallWithHolesAndDoubledTriangles_IsRepairedByItself()
         {

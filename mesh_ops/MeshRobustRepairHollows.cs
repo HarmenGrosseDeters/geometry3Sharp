@@ -1049,6 +1049,9 @@ namespace gs
                     }
                 if (part == null)
                     continue;
+                // (it runs outward: a wall that runs inward is one that the result has kept, eg around a thin body whose own wall this is)
+                if (MeshMeasurements.VolumeArea(part, part.TriangleIndices(), part.GetVertex).x <= 0)
+                    continue;
                 if (found != null)
                     return null;
                 found = comp.Indices;
