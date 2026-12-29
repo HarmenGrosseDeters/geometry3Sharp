@@ -5,7 +5,8 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// MeshRobustRepair.WallsAcrossBodies (#3930): walls that lie in several bodies together, in none of them alone, and run against one of them at least. The file does not say whether such a wall is that of a hollow space
+    /// MeshRobustRepair.WallsAcrossBodies (#3930): walls that lie in several bodies together, in none of them alone, and run against one of them at least; or in one of them alone, while
+    /// another one that the wall crosses covers more than half of it (#4576). The file does not say whether such a wall is that of a hollow space
     /// across the joint of the bodies or a body inside out, so they are only counted.
     /// They are looked for at points just inside of them, spread over their triangles: all but MaxOutside of their area must lie in the bodies around, by the sum of the winding numbers (without their signs: some of the bodies can be inside
     /// out themselves), and no single body may have as much of it. What lies in the wall, eg a body that stands in the hollow space, is not around it. Serial, no random points.
@@ -145,7 +146,10 @@ namespace gs
             // (one that runs against none of the bodies it lies in is a part of them)
             for (int k = 0; k < around.Count; ++k)
                 against |= runsAgainst(around[k]) && all - outOf[k] > MaxOutside * all;
-            return all > 0 && against && outside <= MaxOutside * all && Array.TrueForAll(outOf, a => a > MaxOutside * all);
+            if (all == 0 || against == false || outside > MaxOutside * all)
+                return false;
+            // (in one alone, but another one that it runs through covers more than half of it: it reads as a hollow space with a body in it or as a body that lies in both, #4576)
+            return Array.TrueForAll(outOf, a => a > MaxOutside * all) || Array.Exists(outOf, a => a > MaxOutside * all && a < 0.5 * all);
         }
     }
 }
