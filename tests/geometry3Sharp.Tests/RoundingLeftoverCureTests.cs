@@ -387,9 +387,9 @@ namespace geometry3Sharp.Tests
             Assert.InRange(some.Rounding.KeptTreeSearches, 5, 100);
         }
 
-        /// <summary> a crossing or a contact gets the cure first; the searches of RoundingConflictSearch, where the call has them off, only for what it leaves </summary>
+        /// <summary> a crossing or a contact first gets the searches of RoundingConflictSearch, where the call has them off (without the cure: none) </summary>
         [Fact]
-        public void TheOtherSearches_DoNotRunBeforeTheCure()
+        public void TheOtherSearches_RunBeforeTheCure()
         {
             Func<bool, ExactMeshBoolean> run = (cure) => {
                 var op = new ExactMeshBoolean(BooleanManySolidsCases.Make("hollow", 2555, out _).ToList(), w => w.Count(x => x > 0) % 2 == 1) { RoundingLeftoverCure = cure };
@@ -399,7 +399,7 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean off = run(false), on = run(true);
             Assert.True(off.Rounding.RemainingFalseContacts > 0 && off.Rounding.ConflictSearchProposals == 0);
             Assert.False(on.Rounding.ConflictSearch);
-            Assert.True(on.Rounding.OpenEdgePairTests > 0 && on.Rounding.ConflictSearchProposals == 0);
+            Assert.True(on.Rounding.ConflictMoves > 0);
             AssertClean(on);
         }
 

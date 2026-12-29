@@ -68,11 +68,11 @@ namespace g3
 
         bool has_false_contacts() { return PointIdF != null && atPosition != null && false_contacts().Count > 0; }
 
-        // after the stage: the searches of ConflictSearch where they were off (single vertices, finer steps), only where the stage left this many defects at most. On web models they
-        // took most of the time when they came first, and the stage alone cures nearly all that they cure (#4491)
-        internal int OpenEdgeLastMostDefects = 10;
+        // the stage; for a crossing or a contact first the searches of ConflictSearch where they were off (one or two vertices, finer steps): they need little and clear some that
+        // cost this stage much. Only with this many defects at most: with hundreds they took most of the time and repaired next to nothing (#4491)
+        internal int SingleVerticesFirstMostDefects = 100;
         // (for tests: how often they ran)
-        internal int OpenEdgeLastSearches;
+        internal int SingleVerticesFirst;
 
         void open_edges(ref List<Index2i> pairs, ref List<int> bad)
         {
@@ -89,14 +89,15 @@ namespace g3
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
             Vector3d[] from = positions_now();
-            open_edge_stage(ref pairs, ref bad, false);
-            int left = pairs.Count + bad.Count + (PointIdF != null && atPosition != null ? false_contacts().Count : 0);
-            if (left > 0 && left <= OpenEdgeLastMostDefects && ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false) {
-                OpenEdgeLastSearches++;
+            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())
+                && pairs.Count + bad.Count + contactsBeforeOpenEdges <= SingleVerticesFirstMostDefects) {
+                SingleVerticesFirst++;
                 conflict_stage(ref pairs, ref bad);
-                if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+                if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
                     joint_sample_stage(ref pairs, ref bad);
             }
+            if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
+                open_edge_stage(ref pairs, ref bad, false);
             smallest_moves(from, ref pairs, ref bad);
         }
 
@@ -245,13 +246,16 @@ namespace g3
             sampleContacts.Clear();
             sampleCrossedNow.Clear();
             var crossed = new List<ContactEdge>();
-            List<ContactEdge> edges = contact_edges();
+            // (a search over the whole mesh after each repair: on open models it took half of the time of the cure)
+            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
+            List<ContactEdge> edges = contact_edges(open);
+            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
+                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
+            if (CheckOnThisThread && edges.FindAll(e => e.Tris.Exists(open.Contains) == false).Count != contact_edges().FindAll(e => e.Tris.Exists(open.Contains) == false).Count)
+                throw new InvalidOperationException("MeshRoundingRepair: a contact edge of closed parts was passed over");
             if (edges.Count == 0)
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
-            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
-                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;

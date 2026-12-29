@@ -1295,7 +1295,7 @@ namespace g3
             ConflictSearchProposals = 0;
             JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
             OpenEdgePairTests = 0;
-            OpenEdgeLastSearches = 0;
+            SingleVerticesFirst = 0;
             SmallerMoves = 0;
             SmallestMovePairTests = 0;
             openEdgesLeft = openEdgesTried = false;
@@ -1525,7 +1525,7 @@ namespace g3
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
             pairBudget = part_pair_budget(pairs, bad);
-            // (every edit follows from one of these)
+            // (an edit without them, eg of a crossed contact or a misplaced part, needs no way back)
             if (initialDefects > 0 || anyCoarse)
                 BeforeEdits?.Invoke();
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
