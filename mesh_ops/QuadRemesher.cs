@@ -271,6 +271,14 @@ namespace gs
         /// <summary> of the last Compute(): the target edge of the run that is the result, if it is the run of RetryAdaptedEdge (in the units of the mesh); 0 if the target as asked was used </summary>
         public double AdaptedEdgeLength { get; private set; }
         /// <summary>
+        /// of the last Compute(): when a closed input is refused (NoFaces or NotClean, with ClosedOutputGuard on and no supplied Field or Frames)
+        /// and twice the area-weighted 5th percentile of its inscribed-sphere wall thickness is positive and at most 0.97 times TargetEdgeLength
+        /// (and does not underflow to 0 in mesh units, and is strictly smaller than any length that just failed under RetryAdaptedEdge),
+        /// a starting point for TargetEdgeLength (in mesh units, not re-run to verify: 3 of 10 refused Thingi10K models close at it, 5 of 10 at it
+        /// or at 0.7 or 0.5 times it), and a dimensionless ratio hint is appended to Error; 0 otherwise (including every Success)
+        /// </summary>
+        public double SuggestedEdgeLength { get; private set; }
+        /// <summary>
         /// Opt-in, off by default (#2535, track 5): a closed input that is still refused after everything above is run again with AlignCreases on, one rung of
         /// <see cref="AlignCreasesLadder"/> (the crease angle in degrees) after the other, each a whole run with its own tiers; the first rung that closes as RemeshedRefusal judges it
         /// is the result. A result that closes without this tier is unchanged bit for bit; nothing runs if AlignCreases is already on.
@@ -597,7 +605,9 @@ namespace gs
                     ResetResults();
                     return Fail(QuadRemeshStatus.Cancelled, "cancelled");
                 }
-                return CheckResult();
+                CheckResult();
+                SetThinWallHint(0);
+                return Status;
             } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
                 ResetResults();
                 return Fail(QuadRemeshStatus.Cancelled, "cancelled");
@@ -635,6 +645,7 @@ namespace gs
                     return Fail(QuadRemeshStatus.Cancelled, "cancelled");
                 }
                 CheckResult();
+                SetThinWallHint(k);
             } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
                 ResetResults();
                 return Fail(QuadRemeshStatus.Cancelled, "cancelled");
@@ -644,6 +655,7 @@ namespace gs
                 Mesh = caller; TargetEdgeLength = target; SizeFunction = size;
             }
             if (AdaptedEdgeLength > 0) AdaptedEdgeLength = ExactPoint3.ScaleB(AdaptedEdgeLength, k);
+            if (SuggestedEdgeLength > 0) SuggestedEdgeLength = ExactPoint3.ScaleB(SuggestedEdgeLength, k);
             if (Result != null)
                 for (int v = 0; v < Result.VertexCount; ++v) {
                     Vector3d p = Result.GetVertex(v);
@@ -758,7 +770,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; failedAdaptedEdge = 0; SuggestedEdgeLength = 0; cachedWallMesh = null; cachedWallP05 = -1; AlignCreasesRung = 0;
             FoldedFaces = -1; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }

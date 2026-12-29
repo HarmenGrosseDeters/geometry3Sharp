@@ -255,6 +255,21 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void ThinPlateNoFaces_ReportsSuggestedEdgeLengthInFailureDetails()
+        {
+            string output = m.Path_("thin_nofaces.obj");
+            // Plate is 1 x 1 x 0.02 (2 * p05 ~= 0.04); edge length 0.3 refuses with no_faces and a thin-wall hint.
+            var (exit, r) = Quad(Plate("plate_002.obj", 0.02), output, "--edge-length", "0.3");
+            AssertError(exit, r, "operation_failed");
+            Assert.Equal("no_faces", S(r["quad_status"]));
+            double suggested = r["suggested_edge_length"].GetValue<double>();
+            Assert.InRange(suggested, 0.03, 0.05);
+            Assert.Contains("thin walls: try ", S(r["message"]));
+            Assert.Contains("times TargetEdgeLength", S(r["message"]));
+            Assert.False(File.Exists(output));
+        }
+
+        [Fact]
         public void NoFaces_IsOperationFailed_WithTheStatus_NothingWritten()
         {
             // the cube (side 2, 12 triangles) has edges of 2 and 2.8: the default edge length is twice the mean edge (about 4.8), larger than the whole cube, so no lattice face is extracted
