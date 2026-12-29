@@ -422,10 +422,13 @@ public class FilledHollowsTests
         Assert.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"at ({at.x:G5}, {at.y:G5}, {at.z:G5})"), r.Message);
     }
 
-    // a flat gap at rounding level that another body crosses: the library counts it as no hollow space, so its mark has to name it
+    // a flat gap at rounding level that another body crosses: where only a sixth of it is free, the repair closes it. The library counts it as no hollow space, so its mark has to name it.
+    // Where half of it is free, that half stays empty (#4576), and nothing is named
     [Theory]
-    [InlineData(0.03, 0.003, 20, true)]
-    [InlineData(0.02, 0.004, 20, true)]
+    [InlineData(0.03, 0.003, 20.015, true)]
+    [InlineData(0.1, 0.003, 20.05, true)]
+    [InlineData(0.03, 0.003, 20, false)]
+    [InlineData(0.02, 0.004, 20, false)]
     [InlineData(0.6, 0.05, 10, false)]
     public void PrepareNamesANarrowGapThatIsClosed(double half, double flat, double x, bool closed)
     {
@@ -434,6 +437,9 @@ public class FilledHollowsTests
         Assert.True(repair.Applied, repair.ResultReason);
         Assert.Equal(0, repair.HollowSpacesFilled);
         Assert.Equal(closed, repair.NarrowSpaceFilled);
+        DMesh3 result = repair.Mesh!;
+        double gap = 8 * half * half * half * flat, empty = 60 * 60 * 60 + 20 * 20 * 20 - MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+        Assert.InRange(empty / gap, closed ? -0.01 : 0.49, closed ? 0.01 : 1.01);
         PartPreparation.Result r = PartPreparation.Prepare(file, 160);
         Assert.True(r.Printable, r.Message);
         Assert.Equal(closed, r.Message.Contains(PartPreparation.NarrowSpace));

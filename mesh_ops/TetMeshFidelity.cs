@@ -162,14 +162,14 @@ namespace gs
         // VolumeError, ExcessVolume and MissingVolume by exact booleans, for tets whose surface may lie inside the input as well as outside of it (SurfaceTolerance): there Judge is
         // too low, because it takes a closed input as covered and extra and missing volume cancel in the drift. solid is closed; the frame of both is free (ratios only).
         // As in Judge a part that is inside out counts as solid. NaN if a boolean does not finish; false if cancel gave true (then NaN too)
-        internal bool MeasureVolumesExactly(TetMesh3 result, DMesh3 solid, Func<bool> cancel = null)
+        // sides: those of solid (SidesOf), null: found here
+        internal bool MeasureVolumesExactly(TetMesh3 result, DMesh3 solid, Func<bool> cancel = null, DMesh3[] sides = null)
         {
             VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN; VolumeBySamples = false;
             DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0, unit = unit_for(solid.GetBounds().DiagonalLength);
             if (boundary.TriangleCount != result.BoundaryTriangles.Count) return true;       // (an edge used more than twice)
             for (int side = 0; side < 2; ++side) {
-                var turned = new DMesh3(solid, true); if (side == 1) turned.ReverseOrientation();
-                if (!ResolveCancellable(turned, cancel, out DMesh3 part)) return false;       // (where the winding number is positive)
+                DMesh3 part; if (sides != null) part = sides[side]; else if (!side_of(solid, side, cancel, out part)) return false;
                 if (part == null) return true;
                 if (part.TriangleCount == 0) continue;
                 var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection) { ReadOneSide = false, RefuseInsideOutInputs = false };
@@ -181,6 +181,15 @@ namespace gs
             double extra = Math.Max(0, SignedVolume(boundary, unit) - covered), missing = Math.Max(0, input - covered);
             VolumeError = (extra + missing) / input; ExcessVolume = extra / covered; MissingVolume = missing / input;
             return true;
+        }
+
+        // where the winding number of m is positive (0) and where it is negative (1), as bodies with the front outside; null: the boolean failed
+        static bool side_of(DMesh3 m, int side, Func<bool> cancel, out DMesh3 part) { var turned = new DMesh3(m, true); if (side == 1) turned.ReverseOrientation(); return ResolveCancellable(turned, cancel, out part); }
+        // both of them; null: cancelled
+        internal static DMesh3[] SidesOf(DMesh3 m, Func<bool> cancel)
+        {
+            var sides = new DMesh3[2]; for (int side = 0; side < 2 && (side == 0 || sides[0] != null); ++side) if (!side_of(m, side, cancel, out sides[side])) return null;
+            return sides;
         }
 
         // ExactMeshBoolean.Resolve with a cancel function; false: cancelled. part is null if the boolean fails

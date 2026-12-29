@@ -57,8 +57,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = WithTriangles(length, height, n), box = Box(Vector3d.Zero, 5);
             MeshRobustRepair r = AssertTheBoxAlone(new MeshRobustRepair(new DMesh3(m)), box);
-            // (16 of 616: more than the share that is marked; 1 of 601, but as a single piece a tenth of the diagonal long)
-            Assert.Equal(length >= 2 && height > 0 ? MeshRobustRepair.Losses.OpenSurface : MeshRobustRepair.Losses.None, r.ResultLosses);
+            // (16 of 616 and 5 of 0.2 on 600: more than the share that is marked; 1 of 601, but as a single piece a tenth of the diagonal long)
+            Assert.Equal(length >= 1 && height > 0 ? MeshRobustRepair.Losses.OpenSurface : MeshRobustRepair.Losses.None, r.ResultLosses);
             var whole = new MeshRobustRepair(new DMesh3(m)) { PassThroughCleanParts = false };
             Assert.True(whole.Apply(), whole.ResultReason);
             Assert.Equal(1, Bodies(whole.Mesh));

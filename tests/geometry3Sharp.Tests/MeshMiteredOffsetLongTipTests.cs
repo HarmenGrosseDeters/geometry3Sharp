@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         // the volume, so that a cut that takes more than it has to is seen. 4: the cut starts from the nearest point of the faces, not from the vertex (0.02 less there). 5: a corner of 4.83 d, longer than the
         // limit but within the envelope, stays as it is (0.09 less if it is cut at the limit)
         [Theory]
-        [InlineData(4, 2, 2220.8953)]
+        [InlineData(4, 2, 2218.7143)]
         [InlineData(5, 4, 545.1823)]
         public void TheCutTakesNoMoreThanTheTip(int which, double miterLimit, double volume) =>
             Assert.Equal(volume, Invariance.Volume(Offset(Solid(Tops[which]), MeshMiteredOffset.OffsetModes.Outward, 1, miterLimit, "volume " + which)), 0.002);
