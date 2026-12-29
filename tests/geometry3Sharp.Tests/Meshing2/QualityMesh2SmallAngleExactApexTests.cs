@@ -166,7 +166,7 @@ namespace geometry3Sharp.Tests
 
             var mesher = new QualityMesh2 { MinAngle = 30, SteinerLimit = 2 };
             var limited = mesher.Compute(input);
-            Assert.Equal(Triangulation2Status.Success, limited.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, limited.Status);
             Assert.True(limited.Mesh.SteinerLimitReached);
             Assert.Contains(limited.Diagnostics, d => d.Contains("steiner limit reached", StringComparison.OrdinalIgnoreCase));
 
