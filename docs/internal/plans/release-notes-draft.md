@@ -42,7 +42,7 @@ nothing fails. "Clean" means closed, manifold, no self-intersection, no degenera
 | `SolidBooleanPipeline` | 100 random pairs of web models: 122 of 204 judged operations right, none known wrong | Refuses 4 of 10 judged operations on web models (see below) |
 | `MeshRobustRepair` | **[open: fresh random files, by degree of damage, beside MeshFix]** | 17 of 300 web results are wrong without a mark. Can lose thin walls; some files take more than 20 s |
 | `MeshAlphaWrap` | **[open: comparison run beside CGAL]** | Goes inside through wide openings. Through a gap narrower than the ball it can still reach a space thinner than twice `Alpha`; `GuardNarrowPassages` does nothing where `Alpha` is at most twice `Offset` |
-| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
+| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (`SteinerLimitReached`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | Near the surface of self-intersecting models a few points differ |
 
 **Booleans of damaged files:** `SolidBooleanPipeline` repairs a defective input by itself, checks the result against the
@@ -59,7 +59,7 @@ nearly all with the warning. Check such a result yourself
 
 **Usable with a stated limit:** hole filling **[open: run with larger holes]**; `MeshOffset` **[open: run beside OpenVDB]**
 (slow at small distances); tetrahedral meshing **[open: run on 200 models]** (the default fills an alpha wrap and is less
-accurate in volume); `Remesher` (use `GuardedRemesh`, which checks its result); `Reducer` (checks for crossings only); 2D quality meshing (33 of 100 real models stop at the point limit and still report success); deformation (a motion can cross
+accurate in volume); `Remesher` (use `GuardedRemesh`, which checks its result); `Reducer` (checks for crossings only); 2D quality meshing (17 of 100 cross-sections given as plain segments stop at the point limit; the status is still success, `SteinerLimitReached` says so); deformation (a motion can cross
 the mesh over itself); TPMS lattices (some domains refused; on 20 of 100 real domains too little solid or loose pieces with status `Ok`); exact geodesics (97 of 100 answered; needs triangles with
 area); heat geodesics (approximate); UV atlas (38 of 100 real models beyond our own limits for charts or distortion, with success); plane cut; terrain (243 of 253 slope designs right on 100 tiles without
 `LocalFrame`); convex decomposition (slow on some models); sweep along a line (120 of 120 clean); Minkowski sum with one
