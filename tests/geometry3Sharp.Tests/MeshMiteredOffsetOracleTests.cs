@@ -462,6 +462,8 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(12, prov.WedgePolyCount);
                     Assert.Equal(8, prov.CornerPolyCount);
                     Assert.Equal(0, prov.CornerOverlapSlabTris);
+                } else if (label == "Box_DS") {
+                    Assert.True(prov.TotalSplitPieces > 0, "Box_DS: expected split pieces > 0");
                 } else if (label == "Box_In_Gen") {
                     Assert.Equal(12, prov.PrismPolyCount);
                     Assert.Equal(0, prov.WedgePolyCount);
@@ -470,10 +472,12 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(0, prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOuter]);
                     Assert.Equal(0, prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOverlapSlab]);
                     Assert.True(prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.Prism] > 0);
+                    Assert.True(prov.TotalSplitPieces > 0, "Box_In_Gen: expected split pieces > 0");
                 } else if (label == "WaveSheet4x4_DS") {
                     Assert.Equal(0, prov.PiecesByHostKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.WorkMesh]);
                     Assert.True(prov.CornerPolyCount > 0);
                     Assert.True(prov.CornerOverlapSlabTris > 0);
+                    Assert.True(prov.TotalSplitPieces > 0, "WaveSheet4x4_DS: expected split pieces > 0");
                 }
             }
         }
@@ -484,7 +488,7 @@ namespace geometry3Sharp.Tests
             // 1. Two coplanar triangles sharing only an edge (meets_only_at_shared) inside a single closed box:
             //    no intersection segments and no interior points -> every triangle must be classified as Unsplit.
             DMesh3 singleBox = MakeBox(1.0, 1.0, 1.0);
-            var boolCoplanar = new ExactMeshBoolean(singleBox, new DMesh3(), ExactMeshBoolean.Operations.Union);
+            var boolCoplanar = new ExactMeshBoolean(singleBox, new DMesh3(), ExactMeshBoolean.Operations.Union) { KeepArrangementTouch = true };
             Assert.True(boolCoplanar.Compute());
             var coplanarKinds = new byte[singleBox.MaxTriangleID];
             for (int i = 0; i < coplanarKinds.Length; ++i)
@@ -509,7 +513,7 @@ namespace geometry3Sharp.Tests
             tet.AppendTriangle(tv0, tv3, tv2);
             tet.AppendTriangle(tv0, tv1, tv3);
             tet.AppendTriangle(tv1, tv2, tv3);
-            var boolPoint = new ExactMeshBoolean(MakeBox(1.0, 1.0, 1.0), tet, ExactMeshBoolean.Operations.Union);
+            var boolPoint = new ExactMeshBoolean(MakeBox(1.0, 1.0, 1.0), tet, ExactMeshBoolean.Operations.Union) { KeepArrangementTouch = true };
             Assert.True(boolPoint.Compute());
             var boxKinds = new byte[12];
             var tetKinds = new byte[4];
@@ -608,6 +612,47 @@ namespace geometry3Sharp.Tests
             Assert.Equal(opBuriedOn.OctreeFillerBoxes, provBuriedOn.FillerPolyCount);
             Assert.Equal("", Invariance.Difference(opBuriedOff.Result, opBuriedOn.Result));
             AssertProvenanceConservation(opBuriedOn, provBuriedOn, "buried sliver octree drop");
+        }
+
+        [Fact]
+        public void ProvenanceHook_DoubleSidedCoveredCutLines_SurfacesApart_KeepsSplitPieces()
+        {
+            double[] xyz = { 0, 0, 0, 5.51, 0, 0, 5.64, 6.63, -0, -11.52, 18.5, -0.01, -3.62, 0.02, 0, -2.33, -3.22, -0, 3.37, -8.14, -0, -0.54, 1.57, -3.58 };
+            int[] triangles = { 1, 0, 2, 2, 7, 1, 2, 0, 3, 3, 7, 2, 3, 0, 4, 4, 7, 3, 4, 0, 5, 5, 7, 4, 5, 0, 6, 6, 7, 5, 6, 0, 1, 1, 7, 6 };
+            var mesh = new DMesh3();
+            for (int i = 0; i < xyz.Length; i += 3)
+                mesh.AppendVertex(new Vector3d(xyz[i], xyz[i + 1], xyz[i + 2]));
+            for (int i = 0; i < triangles.Length; i += 3)
+                mesh.AppendTriangle(triangles[i], triangles[i + 1], triangles[i + 2]);
+
+            var tracked = new MeshMiteredOffset {
+                Mesh = mesh,
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 1,
+                MiterLimit = 1.2,
+                MinBoxOverlaps = 0,
+                MinCrossings = 0
+            };
+            var prov = MiteredOffsetProvenance.ComputeWithProvenance(tracked, out bool ok);
+            Assert.True(ok && tracked.Status == MeshMiteredOffset.OffsetStatus.Success, tracked.Status + " " + tracked.Error);
+            Assert.True(tracked.UsedCoveredLines, "expected UsedCoveredLines to be true so surfaces_apart() runs");
+            Assert.True(prov.Captured);
+            Assert.True(prov.TotalSplitPieces > 0, "CoveredLines_DS: expected split pieces > 0 after surfaces_apart()");
+            // When surfaces_apart() fires, ArrangementProvenanceHook inspects outerOp before innerOp runs and adds its pieces to BooleanPieces.
+            Assert.True(prov.TotalPieces > 0 && prov.TotalPieces <= tracked.BooleanPieces);
+            Assert.Equal(prov.TotalPieces, prov.PiecesByHostKind.Sum());
+            Assert.Equal(prov.TotalPieces, prov.TotalUnsplitPieces + prov.TotalSplitPieces);
+            Assert.Equal(prov.TotalUnsplitPieces, prov.UnsplitPiecesByKind.Sum());
+            Assert.Equal(prov.TotalSplitPieces, prov.SplitPiecesByHostKind.Sum());
+            long attrSum = 0;
+            long pureSum = 0;
+            for (int a = 0; a < MiteredOffsetProvenance.KindCount; ++a)
+                for (int b = a; b < MiteredOffsetProvenance.KindCount; ++b) {
+                    attrSum += prov.AttributedPiecesByPair[a, b];
+                    pureSum += prov.PurePairPieces[a, b];
+                }
+            Assert.Equal(prov.TotalSplitPieces, attrSum);
+            Assert.Equal(prov.TotalSplitPieces, pureSum + prov.MultiPartnerPiecesByHost.Sum());
         }
 
         [Fact]

@@ -14,7 +14,14 @@ namespace g3
         /// </summary>
         Empty,
         /// <summary> No mesh is published; see <see cref="Triangulation2Result.FailureKind"/>. </summary>
-        Failed
+        Failed,
+        /// <summary>
+        /// <see cref="QualityMesh2"/> stopped at its Steiner point limit (<see cref="QualityMesh2.SteinerLimit"/>) with a point still to
+        /// insert (not where the limit is only used up). The mesh is published
+        /// and is a verified constrained triangulation, but triangles can miss the angle, area or size bounds
+        /// (<see cref="ConstrainedMesh2.SteinerLimitReached"/> is true). Other meshers never return it.
+        /// </summary>
+        PointLimit
     }
 
     /// <summary> Why no triangulation was published. Invalid arguments and cancellation throw instead. </summary>
@@ -35,7 +42,7 @@ namespace g3
     /// <summary> Immutable outcome of a triangulation. Successful and empty results own their mesh. </summary>
     public sealed class Triangulation2Result
     {
-        /// <summary> Whether a verified mesh, an empty mesh or no mesh is available. </summary>
+        /// <summary> Whether a verified mesh, an empty mesh or no mesh is available, and whether refinement was cut short. </summary>
         public Triangulation2Status Status { get; }
         /// <summary> None on Success or Empty; otherwise the failure category. </summary>
         public Triangulation2FailureKind FailureKind { get; }
