@@ -114,7 +114,8 @@ namespace g3.Examples
         public static DMesh3 Run(out string error)
         {
             ConstrainedTriangulation2Result mesh2 = MeshProfile(Profile());
-            if (mesh2.Status != Triangulation2Status.Success) { error = "2D mesh: " + mesh2.Status; return null; }
+            // PointLimit is a usable mesh too: the checks below judge the solid
+            if (mesh2.Status != Triangulation2Status.Success && mesh2.Status != Triangulation2Status.PointLimit) { error = "2D mesh: " + mesh2.Status; return null; }
             DMesh3 solid = Extrude(mesh2.Mesh, 2);
             if (solid == null) { error = "extrusion: a boundary loop could not be stitched"; return null; }
             DMesh3 cut = Boolean(solid, Cutter(), ExactMeshBoolean.Operations.Difference, out error);

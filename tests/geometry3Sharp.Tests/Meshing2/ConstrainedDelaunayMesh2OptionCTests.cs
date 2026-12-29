@@ -451,7 +451,7 @@ namespace geometry3Sharp.Tests
             Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
             var qm2 = new QualityMesh2 { MinAngle = 20, SteinerLimit = 2000 }.Compute(qInput);
             Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
-            Assert.Equal(Triangulation2Status.Success, qm1.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, qm1.Status);
             Assert.Equal(MemoryCompactionHash.Of(qm1), MemoryCompactionHash.Of(qm2));
         }
 
@@ -1010,12 +1010,13 @@ namespace geometry3Sharp.Tests
             var qInput = MakeDyadicParcels(91); // 16,745 points >= 16,384; QualityMesh2 stays on serial kernel
             var qm = new QualityMesh2 { MinAngle = 20, SteinerLimit = 2000 }.Compute(qInput);
             Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
-            Assert.Equal(Triangulation2Status.Success, qm.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, qm.Status);
             ulong hQm = MemoryCompactionHash.Of(qm);
 
             Assert.Equal(9209053650872733238UL, hBelow);
-            // Updated for the SteinerLimitReached diagnostic appended when SteinerLimit = 2000 stops refinement (hashed by MemoryCompactionHash.Of)
-            Assert.Equal(2813534357353501541UL, hQm);
+            // Updated for the SteinerLimitReached diagnostic appended when SteinerLimit = 2000 stops refinement, and for the status
+            // PointLimit there (both hashed by MemoryCompactionHash.Of; the mesh is the same)
+            Assert.Equal(4537743656073456652UL, hQm);
         }
 
         [Theory]

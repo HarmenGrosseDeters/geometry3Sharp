@@ -2,6 +2,8 @@
 
 A short paper on tetrahedral meshing. Usage and options are in [the guide](../guides/meshing-2d-and-tet.md); traps, dead ends and the old section numbers are in [TET_MESHING_NOTES.md](../internal/design/TET_MESHING_NOTES.md). The code is `mesh_ops/MeshTetrahedralization*.cs` and `mesh_ops/TetMeshImprover.cs`.
 
+**What this paper covers:** the way with an alpha wrap. A closed input without size or wrap options is meshed without one first ([ENVELOPE_TET_MESHING.md](ENVELOPE_TET_MESHING.md)); the wrap is used for all other inputs, where that way refuses, and with `Method = AlphaWrap`.
+
 ## The problem
 
 A simulation needs the inside of a shape filled with tetrahedra that are not too flat. Flat tets (small dihedral angles) spoil the numerics. Real surface files have holes, crossings and tiny sharp features, so the classical route, which recovers the given triangles inside a Delaunay tetrahedralization, often fails on them.

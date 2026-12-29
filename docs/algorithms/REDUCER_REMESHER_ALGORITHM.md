@@ -223,7 +223,7 @@ Moves are collected first and applied together, because several good single move
 
 **Names**: `ComputeSmoothedVertexPos`, `FullSmoothPass_Buffer`, `FullSmoothPass_InPlace`, `FullProjectionPass`, `guarded_projection`, `move_degrades`, `ApplyVertexBuffer`, `revert_flipping_moves`, `revert_band_leaving_moves`, `apply_moves_without_intersections`, `end_inversion_guard`, `RejectInvertingPasses`, `InvertingPartsHeld`, `EnableSmoothInPlace`.
 
-**Volume loss** is reported, never changed: `ClosedVolumeRatio` and `LostVolume` (more than 25 % change), and `RemeshLoss`, which also checks that the input still lies within one target edge length of the result.
+**Volume loss** is reported, never changed: `ClosedVolumeRatio` and `LostVolume` (more than 25 % change), `OpenAreaRatio` for the parts with a border, and `RemeshLoss`, which also checks that the input still lies within one target edge length of the result.
 
 **Pitfalls.** `EnableSmoothInPlace` (off by default) applies moves one by one and then runs no SI check. A smoothing move can turn a sliver by less than 90 degrees, which passes the flip test; over several passes thin rims can fold this way.
 

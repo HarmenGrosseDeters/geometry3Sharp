@@ -102,7 +102,7 @@ namespace geometry3Sharp.Tests
                     DMesh3 m = GroundAndTets(uneven);
                     double size = m.GetBounds().DiagonalLength;
                     MeshTransforms.Scale(m, scale);
-                    var r = new Reducer(m);
+                    var r = new Reducer(m) { ErrorSamples = 0 };
                     r.ReduceToTriangleCount(m.TriangleCount / 4);
                     Assert.Equal(uneven < 1, r.LargestErrorEstimate / scale <= 0.01 * size);
                     MeshTransforms.Scale(m, 1 / scale);
@@ -119,9 +119,9 @@ namespace geometry3Sharp.Tests
             foreach (double uneven in new[] { 1, 0.5 }) {
                 DMesh3 now = GroundAndTets(uneven), next = new DMesh3(now);
                 double size = now.GetBounds().DiagonalLength;
-                var r = new Reducer(now) { StepBackTriangles = 100 };      // (only the error counts)
+                var r = new Reducer(now) { StepBackTriangles = 100, ErrorSamples = 0 };      // (only the error counts)
                 r.ReduceToTriangleCount(1);
-                var one = new Reducer(next) { StepBackError = 0 };
+                var one = new Reducer(next) { StepBackError = 0, ErrorSamples = 0 };
                 one.ReduceToTriangleCount(now.TriangleCount - 1);
                 string what = $"{now.TriangleCount} triangles {r.LargestErrorEstimate / size:P3}, {next.TriangleCount} {one.LargestErrorEstimate / size:P3}";
                 Assert.True(r.LargestErrorEstimate <= 0.01 * size && one.LargestErrorEstimate > 0.01 * size, what);
@@ -159,7 +159,7 @@ namespace geometry3Sharp.Tests
                     (int count, double error, bool reached) Run(int count, double limit)
                     {
                         var m = new DMesh3(start);
-                        var r = new Reducer(m) { StepBackError = limit, CheckSelfIntersections = false, PairCoincidentVertices = mode == "pairs" };
+                        var r = new Reducer(m) { StepBackError = limit, ErrorSamples = 0, CheckSelfIntersections = false, PairCoincidentVertices = mode == "pairs" };
                         if (mode == "pinned") {
                             var cons = new MeshConstraints();
                             for (int v = seed; v < 17 * 17; v += 23)
@@ -298,7 +298,7 @@ namespace geometry3Sharp.Tests
                 (int count, double error, bool reached) Run(int count, double limit)
                 {
                     var m = new DMesh3(start);
-                    var r = new Reducer(m) { StepBackError = limit, CheckSelfIntersections = false };
+                    var r = new Reducer(m) { StepBackError = limit, ErrorSamples = 0, CheckSelfIntersections = false };
                     r.ReduceToTriangleCount(count);
                     return (m.TriangleCount, r.LargestErrorEstimate / start.GetBounds().DiagonalLength, r.TargetReached);
                 }

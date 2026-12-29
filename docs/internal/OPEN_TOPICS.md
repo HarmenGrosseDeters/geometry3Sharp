@@ -103,7 +103,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Tests, bug hunt and checks
 
-- #4018 Duplicate code: twins that miss each other's fixes (9 cases)
 - #3555 Silent-error search: modules without a real-data rate
 - #3968 Quick test selection skips the RobustRepair test classes for a change in MeshRobustRepair
 - #3954 Bug hunt (curve, spatial, intersection, EdgeLoop): files 1-12 done (78 red tests), files 13-17 unread

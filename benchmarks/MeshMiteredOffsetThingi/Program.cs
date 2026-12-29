@@ -12,6 +12,8 @@
 // verdict: ok (Success, clean, oracle passed), empty (an Inward inset that consumed the solid: Compute() true, no result),
 // oracle-fail (Success but the oracle found a violation), not-clean (Success but the result is not a clean closed solid),
 // refused (a status other than Success/Empty: the status name is in "status"), error (an exception), load-failed.
+// A clean Success also has "spike" (#3134): the distance of the farthest result vertex that no face prism, wedge or corner of the offset reaches, in units of the distance; 0: none.
+// It does not change the verdict.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -130,6 +132,7 @@ static class Program
             row["distance_violations"] = rep.SurfaceDistanceViolations;
             row["min_surface_dist_over_d"] = rep.MinObservedSurfaceDist / d;
             row["max_surface_dist_over_d"] = rep.MaxObservedSurfaceDist / d;
+            row["spike"] = Math.Round(MiteredOffsetHooks.LargestSpike(mesh, res, mode, d, miter), 3);
             if (Array.IndexOf(args, "--diag") >= 0) row["diag_test"] = NotchDiagnostics(mesh, res, d, 2.0);      // (exercises the diagnostics on a passing case)
             if (!rep.Passed) {
                 row["oracle"] = Head(rep.FailureSummary);

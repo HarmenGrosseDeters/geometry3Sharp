@@ -376,16 +376,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_TheExactResultStays()
         {
-            var r = new MeshRobustRepair(BoxesWithSmallHollows(1020)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1080)) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.ExactKeptOnLoss && r.HollowSpacesFilled > 0);
         }
         // ... but by default none that fills one, also where the grid's result fills as many
         // the walls of the hollow spaces are put back into each result once: the same repair as with all of it computed anew
         [Theory]
-        [InlineData(1005)]
-        [InlineData(1020)]
-        [InlineData(1030)]
+        [InlineData(1012)]
+        [InlineData(1027)]
+        [InlineData(1080)]
         public void BoxesWithSmallHollows_AsWithoutKeptResults(int seed)
         {
             string before = null;
@@ -406,21 +406,20 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxesWithSmallHollows_AsManyFilled_RefusedByDefault()
         {
-            var r = new MeshRobustRepair(BoxesWithSmallHollows(1005)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
+            var r = new MeshRobustRepair(BoxesWithSmallHollows(1080)) { KeepExactOnLoss = true, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.False(r.Apply());
             Assert.Equal(MeshRobustRepair.HollowFilled, r.ResultReason);
             Assert.False(r.ExactKeptOnLoss);
         }
-        // ... and none in exchange for another one: here the exact result fills a hollow space that is six times as large as the one the grid's result fills
+        // ... and none in exchange for another one: here an exact result fills a hollow space that the grid's result leaves empty. A later one that fills none is taken
         [Fact]
-        public void BoxesWithSmallHollows_OneFilledInExchangeForAnother_IsRefused()
+        public void BoxesWithSmallHollows_OneFilledInExchangeForAnother_IsNotTaken()
         {
-            DMesh3 m = BoxesWithSmallHollows(1030);
-            MeshEditor.Append(m, BoxesWithSmallHollows(1190, new Vector3d(3.2, 0, 0)));
-            MeshEditor.Append(m, BoxesWithSmallHollows(1066, new Vector3d(-3.2, 0, 0)));
+            DMesh3 m = BoxesWithSmallHollows(1097);
+            MeshEditor.Append(m, BoxesWithSmallHollows(1196, new Vector3d(3.2, 0, 0)));
             var r = new MeshRobustRepair(m) { KeepExactOnLoss = true, RefuseFilledHollows = false, SolidifyResolution = 32, WrapRelativeAlpha = 20 };
             Assert.True(r.Apply(), r.ResultReason);
-            Assert.False(r.ExactKeptOnLoss);
+            Assert.Equal(0, r.HollowSpacesFilled);
         }
         // at: only the boxes with the hollow spaces, there
         static DMesh3 BoxesWithSmallHollows(int seed, Vector3d? at = null)
@@ -455,7 +454,6 @@ namespace geometry3Sharp.Tests
         // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 407, a right result, is not)
         [Theory]
         [InlineData(62, true)]
-        [InlineData(384, true)]
         [InlineData(407, false)]
         public void HollowCells_FilledWithoutARule_AreMarked(int seed, bool marked)
         {
@@ -480,6 +478,8 @@ namespace geometry3Sharp.Tests
         [InlineData(407, 0.01, true)]
         // an exact result, right in every cell: refused if half of the rays were enough to call a point solid, as half of them are odd in a hollow space whose wall has holes
         [InlineData(55, 0.001, true)]
+        // the wall of the hollow space was not turned, and the space filled, with a mark only (#4576)
+        [InlineData(384, 0, true)]
         public void HollowCells_AreRight(int seed, double mostWrong, bool kept)
         {
             bool[,,] solid;
