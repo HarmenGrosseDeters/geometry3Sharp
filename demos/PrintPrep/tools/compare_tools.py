@@ -380,6 +380,46 @@ def plant_holes(points, faces, seed, holes=3):
     return faces[keep], len(gone)
 
 
+def plant_patch(faces, seed, share):
+    """Removes one connected patch of the given share of the triangles (run 4 of #4466); returns the rest and the removed triangles."""
+    import numpy as np
+    edges = {}
+    for t, f in enumerate(faces.tolist()):
+        for i in range(3):
+            a, b = f[i], f[(i + 1) % 3]
+            edges.setdefault((a, b) if a < b else (b, a), []).append(t)
+    near = [[] for _ in range(len(faces))]
+    for ts in edges.values():
+        for t in ts:
+            near[t] += [u for u in ts if u != t]
+    size = max(1, round(share * len(faces)))
+    rng = random.Random(seed)
+    for _ in range(50):
+        patch, seen, i = [rng.randrange(len(faces))], set(), 0
+        seen.add(patch[0])
+        while i < len(patch) and len(patch) < size:
+            for u in sorted(near[patch[i]]):
+                if u not in seen and len(patch) < size:
+                    seen.add(u)
+                    patch.append(u)
+            i += 1
+        if len(patch) == size:
+            break
+    keep = np.ones(len(faces), bool)
+    keep[patch] = False
+    return faces[keep], faces[patch]
+
+
+def diameter(points, patch):
+    """Largest distance between two vertices of the patch."""
+    import numpy as np
+    v = points[np.unique(patch)]
+    return float(max(np.linalg.norm(v[i:i + 512, None] - v[None], axis=2).max() for i in range(0, len(v), 512)))
+
+
+PATCH_SHARES = {"patch 0.5 %": 0.005, "patch 5 %": 0.05, "patch 15 %": 0.15}
+
+
 def volume(v, f):
     import numpy as np
     t = v[f] - v.mean(0)
@@ -439,7 +479,10 @@ def run(a):
     cases = [("canary", "cube", None), ("canary", "broken cube", None), ("canary", "hollow cube", None)]
     for part in a.sets.split(";"):
         name, _, ids = part.partition("=")
-        cases += [(name, i, i) for i in ids.replace(" ", "").split(",") if i]
+        listed = [i for i in ids.replace(" ", "").split(",") if i]
+        for group in PATCH_SHARES if name == "patch" else [name]:
+            cases += [(group, i, i) for i in listed]
+    cases += [("canary", "holed sphere", None)]
     spiked = os.path.join(tempfile.mkdtemp(), "cube.obj")
     cube(spiked)
     cv, cf = read_obj(spiked)
@@ -453,7 +496,11 @@ def run(a):
         for group, model, file_id in cases:
             folder = tempfile.mkdtemp()
             source, original, result = os.path.join(folder, "judged.obj"), os.path.join(folder, "in.obj"), os.path.join(folder, "out.obj")
-            if file_id is None:
+            if model == "holed sphere":
+                import trimesh
+                ball = trimesh.creation.icosphere(subdivisions=4, radius=10)
+                write_obj(original, np.asarray(ball.vertices), np.asarray(ball.faces))
+            elif file_id is None:
                 cube(original, model)
             else:
                 original = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
@@ -468,6 +515,26 @@ def run(a):
             judged_by_file = os.path.join(folder, "file.obj")
             write_obj(judged_by_file, points, faces)
             extra = {}
+            if model == "holed sphere":          # a small patch (0.5 %) missing: every tool of run 4 has to fill it
+                cut, patch = plant_patch(faces, 7, 0.005)
+                original = os.path.join(folder, "holed.obj")
+                write_obj(original, points, cut)
+            if group in PATCH_SHARES:
+                if not closed:
+                    out.write(json.dumps({"set": group, "model": model, "skipped": "open input"}) + "\n")
+                    shutil.rmtree(folder)
+                    continue
+                # a file that the judge refuses as it is (degenerate triangles, say) cannot show what a fill did: left out, and counted
+                uncut = timed([a.cli, "compare", "judge", source, source], 900, folder)
+                if uncut.get("Reason") not in ("", "hidden_lost"):
+                    out.write(json.dumps({"set": group, "model": model, "skipped": "uncut model " + str(uncut.get("Reason", "not judged"))}) + "\n")
+                    shutil.rmtree(folder)
+                    continue
+                cut, patch = plant_patch(faces, int(model) * 10 + list(PATCH_SHARES).index(group), PATCH_SHARES[group])
+                full_volume = volume(points, faces)
+                original = os.path.join(folder, "holed.obj")
+                write_obj(original, points, cut)
+                extra = {"removed": len(patch), "lost_volume": abs(volume(points, cut) - full_volume) / abs(full_volume), "diameter_mm": diameter(points, patch) * mm_per_unit(points)}
             if group == "planted":
                 if not closed:
                     continue
@@ -525,8 +592,10 @@ def run(a):
                     second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), judged_by_file, written, *map(str, place or [])], 900, folder)
                     row["second"] = second.get("reason", "not judged")
                     row["second_row"] = {k: second[k] for k in ("manifold", "bad_rays", "kept", "kept_fine", "near", "thin") if k in second}
-                if group == "planted" and row["ok"] and (written := next((p for p in (result,) if os.path.exists(p)), None)):
-                    rv, rf = read_obj(written)
+                if (group == "planted" or group in PATCH_SHARES) and row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)) and written.endswith((".obj", ".stl")):
+                    import trimesh
+                    filled = trimesh.load(written, force="mesh", process=False)
+                    rv, rf = np.asarray(filled.vertices, float), np.asarray(filled.faces)
                     row["volume_error"] = abs(volume(rv, rf) - full_volume) / abs(full_volume)
                 if row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)) and written.endswith((".obj", ".stl")):
                     import trimesh
@@ -536,6 +605,9 @@ def run(a):
                         row["far_mm"] = far * mm_per_unit(points)
                         # an alpha wrap stays within alpha + offset of its input; 5 % for the sampling and rounding
                         if name in ("printprep wrap", "cgal wrap (meshlab)") and row["far_mm"] > 1.05 * sum(WRAP_MM) and row.get("reason") in ("", "hidden_lost", "flat_side", "too_thin"):
+                            row["reason_without_far"], row["reason"] = row["reason"], "shape_added"
+                        # a filled patch has no fixed bound; farther than the patch was wide is wrong (#4466, comment 8150648881)
+                        if group in PATCH_SHARES and row["far_mm"] > extra["diameter_mm"] and row.get("reason") in ("", "hidden_lost", "flat_side", "too_thin"):
                             row["reason_without_far"], row["reason"] = row["reason"], "shape_added"
                 row = {**extra, "set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
@@ -572,7 +644,7 @@ def report(path):
     with open(path) as file:
         rows = [json.loads(line) for line in file]
     unread = [r["model"] for r in rows if "unreadable" in r]
-    rows = best_of([r for r in rows if "unreadable" not in r])
+    rows = best_of([r for r in rows if "unreadable" not in r and "skipped" not in r])
     print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
           "surface hidden inside does not count, and the solid is not empty. *Seconds*: reading the original file, the work and writing an STL, first call in the process, on all processors and on one; failed runs count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
     groups = {}
@@ -618,6 +690,7 @@ def report(path):
               + "".join(f"\n- {r['model']} {r['tool']}: {r['reason'] or 'printable'}, second judge {r['second'] or 'printable'} {json.dumps(r['second_row'])}" for r in apart) + "\n")
     canary = {(r["model"], r["tool"]): r["reason"] for r in rows if r["set"] == "canary"}
     wrong = [k for k, v in canary.items() if (k[0] == "cube" or k[1] in OURS) and v != CANARY.get(k, "")]
+    wrong += [(r["model"], r["tool"], r["reason"]) for r in rows if r["set"] == "canary" and r["model"] == "holed sphere" and r["tool"] in ("autoholefill", "meshfix") and r["reason"] not in ("", "hidden_lost")]
     wrong += [(r["model"], r["tool"], "second judge") for r in twice if r["model"] == "cube" and r["second"] != ""]
     # and it has to refuse the closed side of the broken cube, or it could be one that takes everything
     wrong += [(r["model"], r["tool"], "second judge") for r in twice if (r["model"], r["tool"]) == ("broken cube", "printprep repair") and r["second"] == ""]
