@@ -14,6 +14,8 @@ One process is one case (model, mode, distance) and prints one JSON row. The ver
 | `refused` | a status other than `Success` / `Empty` (`Failed`, `BudgetExceeded`, ...): the library says no |
 | `error`, `load-failed`, `timeout`, `process failed` | breakage of the case itself |
 
+A clean `Success` also has `spike` (#3134): the distance of the farthest result vertex that no face prism, wedge or corner of the offset reaches, in units of the offset distance (0: none). The oracle bounds the distance only, by `sqrt(3) * MiterLimit`, and does not see a spike below that. It does not change the verdict; next to an edge sharper than the miter limit it can be a false alarm.
+
 There is no external reference offset yet; the oracle is the sampled containment and distance check of the library's own tests (`MiteredOffsetOracle`).
 
 ```
