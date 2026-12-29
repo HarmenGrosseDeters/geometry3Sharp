@@ -49,7 +49,7 @@ nothing fails. "Clean" means closed, manifold, no self-intersection, no degenera
 inputs as given, and refuses it where the check cannot confirm it. On 100 random pairs of web models (204 operations that
 could be judged) it answered 122, none of them wrong, and refused 82 (40 %). All 27 operations on closed files were
 answered. With a small opening (less than 1 % of the surface) 9 of 48 were refused, with large ones (above 20 %) 30 of 33.
-`Error` names the reason.
+`Error` gives the first refusal, and `Report.Route` says what the repair did.
 
 Two settings return a result with a warning instead of a refusal: `RepairOnRefusalRefuseNotConfirmed = false`, and
 `RepairOnRefusalNewSurface = true`, which also closes openings by a guess. The warning `Report.RepairVolumeNotConfirmed`
@@ -70,7 +70,7 @@ convex operand (40 of 40 clean, large sums are slow).
 `MeshSheetExtension`, `OverhangAnalysis`, `Nesting2d`, subdivision surfaces, glTF PBR materials, `MeshTangents`,
 `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter and every other new class without a rate on real data.
 
-Sources of the supported rows are in [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported). Other rates come from the project's feature rating.
+Sources of the supported rows are in [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported). The `SolidBooleanPipeline` row is newer than that page (the run of #1786 above). Other rates come from the project's feature rating.
 
 ### Defaults that may surprise you
 
@@ -124,11 +124,14 @@ Cases where the library reports success and the result can be wrong:
   bodies are put back where possible; `BodiesLost` counts only those that are more than half missing.
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
-- `MeshRobustRepair`: a small part far from a large body can come out flat, with no mark ([#4386](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4386)).
+- `MeshRobustRepair`: much of a small part can be missing with no mark when it is a body inside a hollow space, has
+  turned triangles, or is a shattered remnant of the same volume (repair guide, `PartsChanged`).
 - `ExactMeshPartition`: where faces of two solids lie in one plane, a material can touch itself along an edge that the
   rounding made, and the result still says `RoundingClean`. About 50 of 28,000 generated scenes had one, none of 335 real
   scenes. Where this matters, move one solid slightly so that no faces share a plane
   ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
+- `Reducer` at plain defaults can report success with some vertices far outside the model, up to 0.66 of the diagonal
+  (4 of 84 web models, [#4622](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4622)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start stays by design. `TerrainLeftAtToe` and `Message` name
   such places within `Tolerance` of the toe; the status is `Success`.
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and
@@ -136,18 +139,19 @@ Cases where the library reports success and the result can be wrong:
   ([#2623](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2623)).
 - `PointCloudNormals`: two thin slabs with a narrow gap, or a wall sampled much more sparsely on one side, can give
   confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
-- `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success. `ResultLosses` and
-  `LostSurfaceShare` say so.
+- `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success.
+  `ResultLosses` and `LostSurfaceShare` say so from 1 % of the surface on (`LostSurfaceMarkShare`). Below that, small parts
+  can be lost without a mark: one web file of the beta run lost 24 of 142 parts, 0.99 % of the surface
+  ([#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8174083810), measured on `8c5fe36f0`).
 - `MeshRobustRepair` can fill the hollow of a thin-walled box that crosses a larger box, without a mark ([#4576](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4576)).
-- A NaN or infinite coordinate is not refused: `MeshAutoRepair` returns `true` and the vertex stays ([#4579](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4579)).
-- `GeoTiffReader` reads a file with positions in degrees without saying so, and terrain tools then give wrong results
-  ([#4480](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4480)).
 
 A check of the less used classes is still running and finds wrong results in some of them
 ([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
 
 Other limits:
 
+- `GeoTiffReader` marks positions in degrees (`GeographicPositions`, with a note). Heights in feet beside positions in
+  metres, and a LAS `CrsWkt` in degrees, are not flagged ([#4480](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4480)).
 - `TerrainSlopeDesign` without `LocalFrame`, at map coordinates, can refuse a design because of a pinched vertex;
   `LocalFrame` avoids it.
 - `SmoothedHoleFill.OffsetDistance` has almost no effect with the default settings, as in 1.0.324: on a test box the fill
@@ -187,4 +191,4 @@ For `<Description>` of `geometry3Sharp_netstandard.csproj` (now "C# library for 
 
 - Fill the **[open: ...]** places from the verdict runs ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466)),
   then give the README's "What is supported" the same numbers.
-- Update the limits against the released commit. Last checked on 2026-12-28 against `5236e5c4`.
+- Update the limits against the released commit. Last checked on 2026-12-29 against `4aad3a44`.

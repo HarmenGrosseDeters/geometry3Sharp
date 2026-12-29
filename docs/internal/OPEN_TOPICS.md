@@ -7,7 +7,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Exact booleans
 
-- #3569 Experiment: breed test cases that break the exact Boolean (evolutionary search against random)
 - #3983 Source ids: tell which input triangle every output triangle comes from, in one form across operations
 - #3982 ExactMeshPartition: success rate on real solids, causes of failures, missing outputs
 - #3736 Exact boolean takes 33 s for 8,652 and 228 triangles (web pair 301)
@@ -64,6 +63,7 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Meshing, remeshing and reduction
 
+- #4622 Reducer moves single vertices far outside the model without a report (4 of 84 fresh web models)
 - #4081 SmoothedHoleFill: 71 s on a rim of 374 short edges, six remeshed fills are thrown away for a few triangles at ...
 - #3297 Tet meshing: follow the input with far fewer tets (successor of #2736)
 - #3308 QuadRemesher: the second try of the default check takes up to 58 s on one input (20 s rule)
@@ -83,7 +83,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Other modules
 
-- #4050 Checks for crossing triangles are quadratic for many long thin turned triangles
 - #3426 PointCloudSurface refuses thin walls and scan-like clouds (AmbiguousOrientation)
 - #3714 Automatic bones and skin weights for humanoid figures (pre-registration)
 - #3248 PrintPrep: more than 90 % of Thingi10K printable
@@ -100,7 +99,6 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4508 UVAtlasGenerator: a very long chart shrinks all other charts in the atlas
 - #4500 Options to label experimental: wrap features without a success rate
 - #4499 Options to measure or remove: no real-model result found
-- #4474 Alpha wrap: follow the input more closely (opt-in)
 - #4463 MeshLoopClosure.CloseStraight: crossing check of a tall wall takes 46 s (quadratic in the rows)
 
 ## Tests, bug hunt and checks
