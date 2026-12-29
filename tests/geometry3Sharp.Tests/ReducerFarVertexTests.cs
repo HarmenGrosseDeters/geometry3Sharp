@@ -103,10 +103,12 @@ namespace geometry3Sharp.Tests
         }
 
         // every single collapse, whatever its planes are: with the rims free, the planes of the leaves meet far away
-        [Fact]
-        public void NewVertex_StaysNearItsEdge()
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(1.0)]
+        public void NewVertex_StaysNearItsEdge(double bend)
         {
-            DMesh3 m = Leaves(20, 12, 6, 0.3);
+            DMesh3 m = Leaves(20, 12, 6, bend, 4);
             Watch now = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false, LimitOptimalPoint = false };
             now.ReduceToTriangleCount(m.TriangleCount / 3);
             old.ReduceToTriangleCount(m.TriangleCount / 3);
