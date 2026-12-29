@@ -582,7 +582,12 @@ namespace geometry3Sharp.Tests
             Assert.Null(auto.Mesh);
             Assert.DoesNotContain("raise Divisions to at least", auto.Message);
             Assert.Contains("thicker wall", auto.Message);
-            Assert.Contains("smaller CellSize", auto.Message);
+            if (wallThickness > 0) {
+                Assert.Contains("smaller CellSize", auto.Message);
+            } else {
+                Assert.Contains("larger VolumeFraction", auto.Message);
+                Assert.DoesNotContain("smaller CellSize", auto.Message);
+            }
             Assert.Contains("512", auto.Message);
 
             var explicitTwo = new TpmsLattice {
@@ -594,7 +599,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TpmsStatus.Ok, explicitTwo.Status);
             Assert.DoesNotContain("raise Divisions to at least", explicitTwo.Message);
             Assert.Contains("thicker wall", explicitTwo.Message);
-            Assert.Contains("smaller CellSize", explicitTwo.Message);
+            if (wallThickness > 0) {
+                Assert.Contains("smaller CellSize", explicitTwo.Message);
+            } else {
+                Assert.Contains("larger VolumeFraction", explicitTwo.Message);
+                Assert.DoesNotContain("smaller CellSize", explicitTwo.Message);
+            }
             Assert.Contains("512", explicitTwo.Message);
         }
 
@@ -626,7 +636,36 @@ namespace geometry3Sharp.Tests
             Assert.True(autoCancelCalls > pass1CancelCalls, "expected CancelF to fire during the second (two-level) pass");
             Assert.Equal(TpmsStatus.Cancelled, auto.Status);
             Assert.Null(auto.Mesh);
-            Assert.True(auto.TwoLevelSheetUsed);
+            Assert.False(auto.TwoLevelSheetUsed);
+        }
+
+        [Fact]
+        public void ExplicitTwoLevelSheet_NonOkStatus_LeavesTwoLevelSheetUsedFalse()
+        {
+            var cancelled = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One),
+                TwoLevelSheet = true, ParallelCompute = false,
+                CancelF = () => true
+            };
+            cancelled.Compute();
+            Assert.Equal(TpmsStatus.Cancelled, cancelled.Status);
+            Assert.Null(cancelled.Mesh);
+            Assert.False(cancelled.TwoLevelSheetUsed);
+
+            // Domain far thinner than one cube yields ContouringFailed (no mesh).
+            DMesh3 tiny = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(1e-4, 1e-4, 1e-4))
+            }.Generate().MakeDMesh();
+            var empty = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                DomainMesh = tiny,
+                TwoLevelSheet = true, ParallelCompute = false
+            };
+            empty.Compute();
+            Assert.NotEqual(TpmsStatus.Ok, empty.Status);
+            Assert.Null(empty.Mesh);
+            Assert.False(empty.TwoLevelSheetUsed);
         }
     }
 }
