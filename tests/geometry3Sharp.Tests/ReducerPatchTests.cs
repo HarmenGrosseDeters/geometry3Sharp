@@ -681,6 +681,50 @@ namespace geometry3Sharp.Tests
             public Vector3d Project(Vector3d p, int identifier = -1) => p;
         }
 
+        // a relief with four walls' worth of flat rows and a flat bottom of needles that run from the front wall to the back wall: wherever the cut is, it parts them
+        // from one of the walls, so their ends were held in every round and all of them were left
+        static DMesh3 Relief(int nx, int ny)
+        {
+            DMesh3 m = DMesh3.WithoutNormals();
+            var profile = new List<Vector2d>();
+            for (int j = 0; j < 4; ++j) profile.Add(new Vector2d(0, 0.25 * j));
+            for (int j = 0; j <= ny; ++j) profile.Add(new Vector2d((double)j, 1));
+            for (int j = 3; j >= 0; --j) profile.Add(new Vector2d(ny, 0.25 * j));
+            int rows = profile.Count;
+            for (int j = 0; j < rows; ++j)
+                for (int i = 0; i <= nx; ++i) {
+                    double y = profile[j].x, z = profile[j].y;
+                    if (j > 4 && j < rows - 5) z += 0.4 * Math.Sin(0.31 * i) * Math.Sin(0.23 * y) + 0.05 * Math.Sin(1.9 * i + 1.3 * y);
+                    m.AppendVertex(new Vector3d(i, y, z));
+                }
+            for (int j = 0; j < rows; ++j)          // (the last row to the first: the bottom)
+                for (int i = 0; i < nx; ++i) {
+                    int a = j * (nx + 1) + i, b = (j + 1) % rows * (nx + 1) + i;
+                    m.AppendTriangle(a, a + 1, b + 1); m.AppendTriangle(a, b + 1, b);
+                }
+            return m;
+        }
+
+        [Fact]
+        public void NeedlesAcrossTheWholeMeshAreReduced()
+        {
+            DMesh3 m = Relief(150, 300);
+            int needles(DMesh3 c) => c.TriangleIndices().Count(t => {
+                Vector3d n = c.GetTriNormal(t);
+                return n.z < -0.99 && c.GetTriCentroid(t).z < 1e-9;
+            });
+            Assert.Equal(300, needles(m));
+            DMesh3 one = new DMesh3(m), patches = new DMesh3(m);
+            new Reducer(one).ReduceToTriangleCount(m.TriangleCount / 10);
+            Reducer r = Make(patches);
+            r.ReduceToTriangleCount(m.TriangleCount / 10);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+            Assert.True(patches.TriangleCount <= m.TriangleCount / 10);
+            Assert.True(needles(one) < 60, $"one core: {needles(one)}");
+            Assert.True(needles(patches) < 60, $"patches: {needles(patches)}, one core: {needles(one)}");
+            Assert.True(r.TakenWithoutCut > 100);
+        }
+
         // the outputs of the reduction on one core say the same with patches
         [Fact]
         public void EstimateAndTargetReachedAreSet()

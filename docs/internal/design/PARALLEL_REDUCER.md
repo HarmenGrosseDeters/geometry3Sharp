@@ -48,6 +48,9 @@ stays on one core where a collapse asks a projection target: that is the caller'
 - The lowest count held for the whole mesh only. A patch inside a dense part of a mixed model has nothing else to give and was taken down to its border. At a tenth, two
   web models had 1.14 (4 moved copies) and 1.05 times (7 copies; 1.24 unmoved) the mean distance of one core. Now each patch has its own lowest count, and what it can't give is not asked of the others: 0.96 to
   1.06 times on average of 6 and 7 slightly moved copies.
+- A relief on a flat bottom kept all 1,194 needles of the bottom at a tenth of its triangles (one core: none). They run across the whole model, so every cut parts them from
+  one of the walls and their ends are held in every round. Now, where many edges at the last borders have less than 1/1024 of the limit reached, the surroundings of all
+  borders become one patch without a cut between two rounds, and it takes these edges only.
 
 ## Limits
 
