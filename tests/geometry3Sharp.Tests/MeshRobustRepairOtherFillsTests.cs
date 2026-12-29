@@ -12,11 +12,11 @@ namespace geometry3Sharp.Tests
     public class MeshRobustRepairOtherFillsTests
     {
         // (deep, so that the space at the hole, where the open file does not say what is solid, is a small share of it)
-        static DMesh3 Notched()
+        static DMesh3 Notched(double deeper = 60)
         {
             DMesh3 m = MeshAutoRepairIntersectingFillTests.IndentedOpenBox();
             for (int v = 0; v < 8; ++v)
-                m.SetVertex(v, m.GetVertex(v) - new Vector3d(0, 0, 60));
+                m.SetVertex(v, m.GetVertex(v) - new Vector3d(0, 0, deeper));
             return m;
         }
 
@@ -90,6 +90,41 @@ namespace geometry3Sharp.Tests
             var kept = new List<bool>();
             Repaired(m, kept);
             Assert.DoesNotContain(false, kept);
+        }
+
+        // the other fills are clean, but they lie too far from what the open file encloses: the first result goes to the exact step as before, not to the grid
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void WhereTheOtherFillsChangeTheVolume_TheExactStepRuns(Similarity f)
+        {
+            DMesh3 m = Notched(10);
+            foreach (int v in new[] { 10, 13 })
+                m.SetVertex(v, m.GetVertex(v) - new Vector3d(0, 0, 1));
+            var kept = new List<bool>();
+            MeshRobustRepair r = Repaired(Invariance.Transformed(m, f), kept);
+            Assert.Equal(new[] { true, false }, kept);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+            Assert.Equal("self-intersections", r.FallbackReason);
+            // (the 22 triangles of the box, some of them cut, and the fill)
+            Assert.InRange(r.Mesh.TriangleCount, 28, 40);
+        }
+
+        // a closed box with a hollow space beside the open one: the repair turns every closed part outward, so the second result has to follow the input's orientation as the first one does
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void AHollowSpaceBesideTheHole_StaysHollow(Similarity f)
+        {
+            DMesh3 m = Notched(), inner = MeshAutoRepairIntersectingFillTests.Block(20, 2, 2, 2, 2, 2);
+            inner.ReverseOrientation();
+            MeshEditor.Append(m, MeshAutoRepairIntersectingFillTests.Block(20, 2, 2, 4, 4, 4));
+            MeshEditor.Append(m, inner);
+            MeshRobustRepair r = Repaired(Invariance.Transformed(m, f));
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            Assert.Equal("", r.FallbackReason);
+            Assert.Equal(28 + 24, r.Mesh.TriangleCount);
+            double solid(DMesh3 mesh) { return MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x; }
+            double side = f.Apply(new Vector3d(1, 0, 0)).Distance(f.Apply(Vector3d.Zero)), alone = solid(Repaired(Notched()).Mesh);
+            Assert.Equal(1, solid(r.Mesh) / (side * side * side) / (alone + 512 - 64), 4);
         }
     }
 }

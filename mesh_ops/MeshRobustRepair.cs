@@ -203,7 +203,7 @@ namespace gs
         /// lost-part check of Apply() reports), see FallbackReason and UsedInput.
         /// </summary>
         public bool CheckLostComponents = false;
-        /// <summary> configures the first stage (eg tolerances) </summary>
+        /// <summary> configures the first stage (eg tolerances). Called once for each run of that stage: an Apply() can have several, eg one more with other hole fills where the first ones cut through the surface </summary>
         public Action<MeshAutoRepair> ConfigureRepair = null;
         /// <summary> replaces the first stage (input -> repaired mesh); null = MeshAutoRepair </summary>
         public Func<DMesh3, DMesh3> RepairF = null;

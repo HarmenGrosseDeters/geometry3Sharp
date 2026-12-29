@@ -143,6 +143,20 @@ namespace gs
             return repair.Mesh;
         }
 
+        // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
+        // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
+        // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
+        // it, an open body too; and only if a component is reversed by it)
+        DMesh3 oriented_by_input(DMesh3 result, DMesh3 reference, DMesh3 input)
+        {
+            if (result == null || result.TriangleCount == 0 || reference.TriangleCount == 0
+                || has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input) == false)
+                return result;
+            DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
+            end_phase("repair_orient");
+            return reversedByInput > 0 ? byInput : result;
+        }
+
         bool apply_core()
         {
             DMesh3 input = copy_to_read();
@@ -188,24 +202,15 @@ namespace gs
             end_phase("repair");
             if (CancelF())
                 return false;
-            // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
-            // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
-            // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
-            // it, an open body too; and only if a component is reversed by it)
-            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0
-                && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
-                DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
-                if (reversedByInput > 0)
-                    result = byInput;
-                end_phase("repair_orient");
-            }
+            result = oriented_by_input(result, reference, input);
             FallbackReason = not_clean_reason(result, CheckSelfIntersections);
             end_phase("check");
             // The minimal fill of a hole can cut through the surface beside it. The exact step resolves that, but leaves a step or a dent, or refuses and the grid takes over. Where other fills alone make the whole
-            // result clean, they are the better answer. A surface that crosses itself without any fill is left to the exact step
+            // result clean, they are the better answer. A result that the volume check below would refuse does not replace the first one, which the exact step can still resolve. A surface that crosses itself without any fill is
+            // left to the exact step
             if (FallbackReason == "self-intersections" && RepairF == null && reference.IsClosed() == false && CancelF() == false && MeshRepairMetrics.HasSelfIntersections(reference) == false) {
-                DMesh3 other = repair_stage(new DMesh3(input), partDiagonal, false);
-                if (CancelF() == false && not_clean_reason(other, CheckSelfIntersections) == "") {
+                DMesh3 other = oriented_by_input(repair_stage(new DMesh3(input), partDiagonal, false), reference, input);
+                if (CancelF() == false && not_clean_reason(other, CheckSelfIntersections) == "" && volume_check(reference, other, out double _) == "") {
                     result = other;
                     FallbackReason = "";
                 }
