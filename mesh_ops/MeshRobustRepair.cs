@@ -1525,7 +1525,7 @@ namespace gs
         MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
         {
             MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result);
-            if (givenHollows == null || counts.Filled > counts.Thin)
+            if (ReferenceEquals(reading, givenHollows) == false || counts.Filled > counts.Thin)
                 return counts;
             MeshRobustRepairHollows.Counts welded = MeshRobustRepairHollows.Count(givenWelded, input, result);
             return welded.Filled > welded.Thin ? welded : counts;
@@ -1536,18 +1536,18 @@ namespace gs
         {
             DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly); }
             before = null;
-            if (givenHollows == null) {
+            if (ReferenceEquals(reading, givenHollows) == false) {
                 DMesh3 one = with(reading, result, false, out MeshRobustRepairHollows.Counts filled);
                 before = filled;
                 return one;
             }
-            DMesh3 walled = with(givenHollows, result, true, out _);
+            DMesh3 walled = with(reading, result, true, out _);
             walled = with(givenWelded, walled ?? result, false, out _) ?? walled;
             if (walled == null || hollow_counts(reading, input, walled).Filled == 0)
                 return walled;
             // (a loose piece that is a closed wall in givenHollows, eg a strip between two torn walls, can keep one of those from fitting: then the other way round)
             DMesh3 byWelded = with(givenWelded, result, false, out _);
-            DMesh3 other = byWelded == null ? null : with(givenHollows, byWelded, true, out _) ?? byWelded;
+            DMesh3 other = byWelded == null ? null : with(reading, byWelded, true, out _) ?? byWelded;
             return other != null && hollow_counts(reading, input, other).Filled < hollow_counts(reading, input, walled).Filled ? other : walled;
         }
 

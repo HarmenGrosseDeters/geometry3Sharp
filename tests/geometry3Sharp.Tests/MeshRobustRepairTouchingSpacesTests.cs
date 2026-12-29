@@ -219,6 +219,14 @@ namespace geometry3Sharp.Tests
         public void Separated_LeavesCrossingBodies_AndLooseTriangles_AsTheyAre()
         {
             Assert.Null(Separated(Make("point, outside", 0).Mesh("joined")));
+            // (two boxes with an edge in common, and a free space in one of them, which the welded reading shows)
+            var pair = new DMesh3();
+            foreach (double at in new[] { 0.0, 2.0 })
+                MeshEditor.Append(pair, new TrivialBox3Generator { Box = new Box3d(new Vector3d(at, at, 0), Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh());
+            DMesh3 space = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 0.5 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+            space.ReverseOrientation();
+            MeshEditor.Append(pair, space);
+            Assert.Null(Separated(pair));
             // (a fin on an edge: three triangles)
             DMesh3 box = Make("point, outside", 0).Mesh("joined");
             int e = box.EdgeIndices().First(), a = box.GetEdgeV(e).a, b = box.GetEdgeV(e).b;
