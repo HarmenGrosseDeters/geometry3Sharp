@@ -16,7 +16,7 @@ namespace g3
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
         /// <summary> the work limit of that stage (MovePointsAtOpenEdges): exact pair tests, with the box neighbours as in MaxPairTests, on top of that limit </summary>
-        public long OpenEdgeMaxPairTests = 1000000;
+        public long OpenEdgeMaxPairTests = 300000;
         /// <summary> what of OpenEdgeMaxPairTests the last Apply used; 0 if the stage did not run </summary>
         public long OpenEdgePairTests { get; private set; }
 
@@ -232,6 +232,9 @@ namespace g3
         readonly HashSet<ContactEdge> sampleSeen = new HashSet<ContactEdge>();
         readonly Dictionary<Vector3d, Vector3d> samplePlaces = new Dictionary<Vector3d, Vector3d>();
 
+        // (the triangles of open parts, over the whole mesh: they stay the same while only points move, so a stage finds them once and not after each of its repairs)
+        HashSet<int> sampleOpenParts;
+
         List<ContactEdge> sample_find_contacts()
         {
             sampleContacts.Clear();
@@ -241,7 +244,7 @@ namespace g3
             if (edges.Count == 0)
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = triangles_of_open_parts();
+            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;

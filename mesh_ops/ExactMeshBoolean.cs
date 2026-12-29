@@ -628,7 +628,7 @@ namespace g3
         public bool? RoundingLeftoverCure = null;
         bool leftover_cure_on { get { return RoundingLeftoverCure ?? RoundingConflictSearch != false; } }
         /// <summary> the work limit of RoundingLeftoverCure (MeshRoundingRepair.OpenEdgeMaxPairTests), on top of RoundingMaxPairTests: most of the time of a cure that fails </summary>
-        public long RoundingLeftoverCureMaxPairTests = 1000000;
+        public long RoundingLeftoverCureMaxPairTests = 300000;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)

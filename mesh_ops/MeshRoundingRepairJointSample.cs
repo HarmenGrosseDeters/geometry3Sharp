@@ -347,6 +347,7 @@ namespace g3
             samplePairTestsEnd = pairTests + (samplePoints ? (moves_open_edges() ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
             int[] rounds = sample_small_first() ? CrossedContactRounds : samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
+            sampleOpenParts = null;
             bool any = true;
             while (any) {
                 any = false;
