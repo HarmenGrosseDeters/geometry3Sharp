@@ -238,7 +238,7 @@ namespace geometry3Sharp.Tests
             };
             double maxErr = 0.08 * 0.08;
             {
-                var rp = new Reducer(probe); cfg(rp); rp.PreventSelfIntersections = false;
+                var rp = new Reducer(probe); cfg(rp); rp.PreventSelfIntersections = false; rp.CheckSelfIntersections = false;
                 rp.ReduceToMaxQuadricError(maxErr);
                 int siPass1 = MeshRepairMetrics.SelfIntersections(probe);
                 Assert.True(siPass1 > 0, $"Test setup must produce Pass-1 SI pairs, got {siPass1}");

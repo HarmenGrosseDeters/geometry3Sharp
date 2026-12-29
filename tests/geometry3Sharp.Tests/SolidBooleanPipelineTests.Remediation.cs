@@ -550,7 +550,7 @@ namespace geometry3Sharp.Tests
             Assert.Contains(invMulti.Report.Remediations, r => r.ActionId == "use_single_reduction_criterion");
             allRemediations.AddRange(invMulti.Report.Remediations);
 
-            var invPair = new SolidBooleanPipeline(boxA, boxB, U) { RepairOnRefusal = false, PairContacts = true, MaxDeviation = 0.1, MaxDeviationTwoSided = true };
+            var invPair = new SolidBooleanPipeline(boxA, boxB, U) { RepairOnRefusal = false, PairContactsMode = SolidBooleanPipeline.PairContactsModes.On, MaxDeviation = 0.1, MaxDeviationTwoSided = true };
             Assert.False(invPair.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InvalidInput, invPair.Status);
             Assert.Contains(invPair.Report.Remediations, r => r.ActionId == "disable_two_sided_deviation_for_pair_contacts");

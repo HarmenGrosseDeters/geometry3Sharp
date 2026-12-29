@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Union(DMesh3 m, bool covers, bool noFilters = false, bool mayBeNegative = false, bool facets = true, int cells = 8)
         {
-            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverFacets = facets, CoverCellDepth = cells, CoverMesh = covers ? m : null, CoversMayBeNegative = mayBeNegative, DisableFilters = noFilters };
+            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverFacets = facets, CoverCellDepth = cells, CoverMesh = covers ? m : null, CoversMayBeNegative = mayBeNegative, DisableFilters = noFilters, RefuseInsideOutInputs = false };
             Assert.True(op.Compute(), op.Error);
             return op;
         }

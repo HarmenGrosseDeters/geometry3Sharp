@@ -99,7 +99,7 @@ namespace DocRender.Scenes
 
             DMesh3 uIn = Tutorial02MeshSimplificationExample.CreateThinGapUChannel();
             DMesh3 unsafeU = new DMesh3(uIn);
-            new Reducer(unsafeU) { PreventSelfIntersections = false, PreventFoldOver = false }.ReduceToTriangleCount(36);
+            new Reducer(unsafeU) { PreventSelfIntersections = false, CheckSelfIntersections = false, PreventFoldOver = false }.ReduceToTriangleCount(36);
             DMesh3 safeU = new DMesh3(uIn);
             new Reducer(safeU) { PreventSelfIntersections = true }.ReduceToTriangleCount(36);
             AxisAlignedBox3d uBounds = MeshPngRenderer.ComputeBounds(uIn, unsafeU, safeU);

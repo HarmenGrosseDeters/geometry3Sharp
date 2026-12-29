@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
             AssertOpenOnly(r.Result);
         }
 
-        // an open input yields an open result by design (docs/guides/booleans-and-imprint.md): the result is clean but for
+        // an open input yields an open result by design (docs/guides/booleans-options.md): the result is clean but for
         // its boundary
         static void AssertOpenOnly(DMesh3 m)
         {

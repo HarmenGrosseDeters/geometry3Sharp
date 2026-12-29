@@ -164,8 +164,11 @@ namespace geometry3Sharp.Tests
             // the crack merge welds the seam; without it the crack is filled as holes (more vertices)
             int welded = rel.Mesh.VertexCount, unwelded = abs.Mesh.VertexCount;
             Assert.Equal(Defects.Sphere(Vector3d.Zero, 1).VertexCount, welded);
-            Assert.True(unwelded > welded, $"absolute 1e-6: {unwelded} vertices, relative: {welded}");
-            Assert.Equal(unwelded, mode.Mesh.VertexCount);
+            // (how many more depends on the tolerance: at 2e-6 some corners lie on the other side of the crack, which is split there and joined, and the smallest fill of the rest
+            // needs no new ones; at 1e-6 no corner does)
+            Assert.True(unwelded >= welded, $"absolute 2e-6: {unwelded} vertices, relative: {welded}");
+            Assert.True(mode.Mesh.VertexCount > unwelded, $"1.0.324 values: {mode.Mesh.VertexCount} vertices, 2e-6: {unwelded}");
+            AssertClosedSolid(abs.Mesh, "absolute 2e-6");
 
             // MinEdgeLengthTol set explicitly: the speck (edges below 2e-4) is collapsed, the relative
             // default keeps it

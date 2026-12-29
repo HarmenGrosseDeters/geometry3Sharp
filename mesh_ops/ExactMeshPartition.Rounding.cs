@@ -644,8 +644,11 @@ namespace g3
             isClean = degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0 && lastInvertedMaterials.Count == 0;
             if (lastTouchingCandidateBoxes.Count > 0)
                 Counts["partition_touching_cavities"] = lastTouchingCandidateBoxes.Count;
-            if (!isClean && SafeRounding && EnableCoupledEscalation && (lastStage1FailureReason is null)) {
-                lastEscSnap = new RoundingSheetSnapshot {
+            // (#4397: a clean result whose rounding made a contact along a side gets the last step too)
+            List<(int[] Vertices, bool Shell)> sides = isClean && exactFans != null ? exactFans.AllSidesMade(trisArr, sheetsArr, sheetKeys) : null;
+            bool onlySides = sides != null && sides.Count > 0;
+            if ((!isClean || onlySides) && SafeRounding && EnableCoupledEscalation && (lastStage1FailureReason is null)) {
+                if (!isClean) lastEscSnap = new RoundingSheetSnapshot {
                     SheetKeys = sheetKeys,
                     SheetExactTris = sheetExactTris,
                     SheetGlobalTris = sheetGlobalTris,
@@ -660,8 +663,9 @@ namespace g3
                 };
                 lastSpots = new TinySpots {
                     Owner = this, Pos = workPos, OrigPos = baseOrigPos, VComp = vComp, CompMaxAbs = compMaxAbs, CompDiag = compDiag, SheetFloor = sheetFloor,
-                    Fans = exactFans, Tris = trisArr, Sheets = sheetsArr, Prov = provArr, SheetKeys = sheetKeys,
-                    Degenerate = degenTris, Crossing = crossingPairs, Double = sharedThreeHits, Places = places
+                    Fans = exactFans, Tris = trisArr, Sheets = sheetsArr, Prov = provArr, SheetKeys = sheetKeys, OnlySides = onlySides,
+                    WithoutMoreStepsForTest = WithoutMoreStepsForTest,
+                    Degenerate = degenTris, Crossing = crossingPairs, Double = sharedThreeHits, Places = onlySides ? sides : places
                 };
             }
             return true;

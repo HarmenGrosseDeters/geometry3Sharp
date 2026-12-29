@@ -149,7 +149,7 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, CheckSelfIntersections = false, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
+                var repair = new MeshAutoRepair(Mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, KeepThinVolume = false, CheckSelfIntersections = false, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
                 ConfigureRepair?.Invoke(repair);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
@@ -178,6 +178,8 @@ namespace gs
                 }
                 repair.Apply();
                 result = repair.Mesh;
+                stageFillCount = repair.HoleFillCount;
+                stageFillArea = repair.LargestHoleFillArea * frameAreaBack();
             }
             end_phase("repair");
             if (CancelF())
@@ -193,6 +195,9 @@ namespace gs
                     result = byInput;
                 end_phase("repair_orient");
             }
+            // (whatever is made from this mesh has its fills)
+            repairedMesh = result;
+            fillsInResult = true;
             FallbackReason = not_clean_reason(result, CheckSelfIntersections);
             end_phase("check");
             DMesh3 solidifyFrom = result;
@@ -222,6 +227,8 @@ namespace gs
                 // (#3824) the fallbacks would make a body of a loose triangle
                 if (besidePassed && MeshRobustRepairPassThrough.AreLooseTriangles(input)) {
                     looseTrianglesDropped = true;
+                    stageFillCount = 0;
+                    stageFillArea = 0;
                     return false;
                 }
                 solidifyFrom = reference;
@@ -238,6 +245,12 @@ namespace gs
             if (FallbackReason == "") {
                 if (partShare < 1 && scene_limits_decide(input, result, false, out bool sceneOk))
                     return sceneOk;
+                // (a clean result can have lost a part of a thin one too: the cleanups collapse what is small for the whole scene)
+                if (ExactResolve && with_thin_parts_kept(reference, result, out UsedInput) is DMesh3 kept) {
+                    result = kept;
+                    UsedExactResolve = true;
+                }
+                end_phase("thin_parts");
                 Mesh = result;
                 ResultReason = "";
                 return true;
@@ -260,6 +273,14 @@ namespace gs
                         exact = resolve_exactly(result, reference, true);
                 }
                 bool fromResult = exact != null;
+                // (the cleanups of the repair stage can narrow a thin gap or plate, by far less than the volume check sees: then rather those of the input, where that can be resolved)
+                if (exact != null && with_thin_parts_kept(reference, result, out bool ofReference) is DMesh3 kept) {
+                    exact = kept;
+                    if (ofReference) {
+                        solidifyFrom = reference;
+                        fromResult = false;
+                    }
+                }
                 if (exact == null && uncleanVolumePending) {
                     end_phase("exact");
                     unclean_result_volume(reference, result, ref solidifyFrom);
@@ -308,6 +329,8 @@ namespace gs
                     Mesh = exact;
                     UsedExactResolve = true;
                     UsedInput = !fromResult;
+                    fillsInResult = fromResult;
+                    resultIsInput = !fromResult;
                     ResultReason = "";
                     return true;
                 }
@@ -320,6 +343,8 @@ namespace gs
                     Mesh = scaleOnly;
                     UsedExactResolve = true;
                     UsedInput = scaleOnlyFromInput;
+                    fillsInResult = !scaleOnlyFromInput;
+                    resultIsInput = scaleOnlyFromInput;
                     ThinComponentsRemoved = scaleOnlyThin;
                     ThinComponentsArea = scaleOnlyThinArea;
                     ResultReason = ScaleDisparity;
@@ -345,6 +370,8 @@ namespace gs
                 stoppedBeforeNewSurface = NewSurfaceFallback == false;
                 return false;
             }
+            fillsInResult = ReferenceEquals(solidifyFrom, repairedMesh);
+            resultIsInput = false;
             bool solidified = false;
             if (SkipSolidifyForTests) {
                 Solidify = null;
@@ -430,6 +457,8 @@ namespace gs
         // before), null when the wrap is not taken and the solidify result decides
         bool? wrap_stage(DMesh3 input, DMesh3 solidifyFrom, DMesh3 reference, MeshRobustRepairSolidifyGuard.Input solidifyParts)
         {
+            fillsInResult = ReferenceEquals(solidifyFrom, repairedMesh);
+            resultIsInput = false;
             double smallAlpha = 0, smallOffset = 0;
             if (SmallInputWrapTriangles > 0 && input.TriangleCount < SmallInputWrapTriangles && solidifyFrom.TriangleCount < SmallInputWrapTriangles && lostPartInput == null)
                 small_input_wrap(solidifyFrom, out smallAlpha, out smallOffset);

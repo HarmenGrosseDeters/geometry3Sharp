@@ -31,11 +31,9 @@ Timings are relative: other sessions ran on the machine, and up to three probe p
   outside, inside the result's solid, visible: share of 64 rays from just off the triangle that leave the input). `repro` runs the same analysis on
   procedural classes (`Reproducers.cs`). Findings: [docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ROBUST_REPAIR_AREA_LOSS_2026-11.md).
 
-- **Library snap (issue #1478), mode `snaplib`.** The library's opt-in `MeshAlphaWrap.SnapToInput` against the wrap without it, on the procedural solids: moved
-  fully, clean (`NotCleanReason` and an independent self-intersection count), the angle quality of the wrap and of the snapped result, the report's certified Hausdorff
-  interval, and the times; also the probe's safe snap with the angle-floor variants that were measured for the decision (`rel`: per triangle as in the feature pass,
-  `global`, `slack50` / `slack25`). Raw rows: `results/snaplib_proc.jsonl` (the shipped pass) and `results/snaplib_proc_floors.jsonl` (the variants, with the
-  library pass of the time, which had the per-triangle floors).
+- **Library fit (issue #4474), mode `fit <folder>`.** `MeshAlphaWrap.FitToInput` against the plain wrap on real files (`thingi_*`), at d/40 with offset d/600 and
+  d/300 with d/3000, and at d/40 once more moved far away as at map coordinates: volume error, mean and largest distance both ways (40000 area samples each, independent of the option), clean check, topology, triangles and times. First a box with a
+  known volume error and a planted far vertex that the judge must refuse. On a runner: `real-data-run.yml` with `kind=bench`, `target=WrapAccuracyProbe`, `args=fit`, `usgs=0`. Results: #4474.
 
 ## Commands
 
@@ -54,8 +52,6 @@ dotnet run -c Release --project benchmarks/WrapAccuracyProbe -- classify <datase
 dotnet run -c Release --project benchmarks/WrapAccuracyProbe -- lost out.jsonl @list.txt [--taus 1e-4,4e-4,1e-3,4e-3] [--no-stages] [--no-wrap] [--flip]
 dotnet run -c Release --project benchmarks/WrapAccuracyProbe -- repro out.jsonl [touching_boxes box_in_box box_fin_sheet box_fin_solid box_thin_plate flipped_closed flipped_hole box_flipped_third open_box_3faces open_tube | flipped_closed:<share of reversed triangles>]
 python benchmarks/WrapAccuracyProbe/results/make_lost_tables.py results/lost_open5.jsonl results/lost_open16.jsonl results/lost_repro.jsonl > results/tables_lost.md
-# issue #1478: the library's SnapToInput (and the probe's angle-floor variants)
-dotnet run -c Release --project benchmarks/WrapAccuracyProbe -- snaplib out.jsonl proc:all --alphas 4,20,100 --offsets 1e-3,1e-4
 # tables
 dotnet run -c Release --project benchmarks/WrapAccuracyProbe -- report a|b out.jsonl [more.jsonl]
 python benchmarks/WrapAccuracyProbe/summarize.py a out.jsonl [more.jsonl]       # hypothesis summaries (H1-H4)
@@ -88,6 +84,9 @@ Raw JSONL and logs in `results/`; the tables in [results/tables_A_procedural.md]
 The research note has the analysis.
 
 ### Library snap, `SnapToInput` (#1478, 2026-11-30)
+
+The option was removed on 2026-12-28 in favour of `FitToInput`, whose first step is the same pass (`AlphaWrapSnapPass`); the mode `snaplib` that measured it
+is in the history up to 5236e5c4b.
 
 66 procedural configurations (11 solids x alpha d/4, d/20, d/100 x offset 1e-3, 1e-4), net10.0, cloud container (4 cores; other processes ran at times, so the
 times are indicative). Before = the wrap, after = the wrap with `SnapToInput`; medians over the configurations unless noted (`results/snaplib_proc.jsonl`).

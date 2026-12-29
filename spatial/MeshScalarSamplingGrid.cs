@@ -194,82 +194,8 @@ namespace gs
             if (DebugPrint) System.Console.WriteLine("done narrow-band");
 
             // Now propagate outwards from computed voxels.
-            // Current procedure is to check 26-neighbours around each 'front' voxel,
-            // and if there are any sign changes, that neighbour is added to front.
-            // Front is initialized w/ all voxels we computed above
-
-            AxisAlignedBox3i bounds = scalars.Bounds;
-            bounds.Max -= Vector3i.One;
-
-            // since we will be computing new values as necessary, we cannot use
-            // grid to track whether a voxel is 'new' or not. 
-            // So, using 3D bitmap intead - is updated at end of each pass.
-            Bitmap3 bits = new Bitmap3(new Vector3i(ni, nj, nk));
-            List<Vector3i> cur_front = new List<Vector3i>();
-            foreach (Vector3i ijk in scalars.Indices()) {
-                if (scalars[ijk] != float.MaxValue) {
-                    cur_front.Add(ijk);
-                    bits[ijk] = true;
-                }
-            }
-            if (CancelF())
+            if (NarrowBandFront.Propagate(scalars, origin, dx, IsoValue, ScalarF, CancelF, DebugPrint) == false)
                 return;
-
-            // Unique set of 'new' voxels to compute in next iteration.
-            HashSet<Vector3i> queue = new HashSet<Vector3i>();
-            SpinLock queue_lock = new SpinLock();
-
-            while (true) {
-                if (CancelF())
-                    return;
-
-                // can process front voxels in parallel
-                bool abort = false;  int iter_count = 0;
-                gParallel.ForEach(cur_front, (ijk) => {
-                    Interlocked.Increment(ref iter_count);
-                    if (iter_count % 100 == 0)
-                        abort = CancelF();
-                    if (abort)
-                        return;
-
-                    float val = scalars[ijk];
-
-                    // check 26-neighbours to see if we have a crossing in any direction
-                    for (int k = 0; k < 26; ++k) {
-                        Vector3i nijk = ijk + gIndices.GridOffsets26[k];
-                        if (bounds.Contains(nijk) == false)
-                            continue;
-                        float val2 = scalars[nijk];
-                        if (val2 == float.MaxValue) {
-                            Vector3d gx = new Vector3d((double)nijk.x * dx + origin[0], (double)nijk.y * dx + origin[1], (double)nijk.z * dx + origin[2]);
-                            val2 = (float)ScalarF(gx);
-                            scalars[nijk] = val2;
-                        }
-                        if (bits[nijk] == false) {
-                            // this is a 'new' voxel this round.
-                            // If we have an iso-crossing, add it to the front next round
-                            bool crossing = (val < IsoValue && val2 > IsoValue) ||
-                                            (val > IsoValue && val2 < IsoValue);
-                            if (crossing) {
-                                bool taken = false;
-                                queue_lock.Enter(ref taken);
-                                queue.Add(nijk);
-                                queue_lock.Exit();
-                            }
-                        }
-                    }
-                });
-                if (DebugPrint) System.Console.WriteLine("front has {0} voxels", queue.Count);
-                if (queue.Count == 0)
-                    break;
-
-                // update known-voxels list and create front for next iteration
-                foreach (Vector3i idx in queue)
-                    bits[idx] = true;
-                cur_front.Clear();
-                cur_front.AddRange(queue);
-                queue.Clear();
-            }
             if (DebugPrint) System.Console.WriteLine("done front-prop");
 
             if (DebugPrint) {

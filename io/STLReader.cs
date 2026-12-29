@@ -274,9 +274,27 @@ namespace g3
                 doubleVertices.Clear();
 
                 DVector<short> tri_attribs = new DVector<short>();
-
                 int nRead = 0;
                 try {
+                    Stream baseStream = reader.BaseStream;
+                    long safeTris = totalTris;
+                    if (baseStream.CanSeek) {
+                        long maxFromStream = Math.Max(0L, (baseStream.Length - baseStream.Position) / 50L);
+                        if (safeTris > maxFromStream)
+                            safeTris = maxFromStream;
+                    } else {
+                        const long NonSeekableReserveCap = 4096L;
+                        if (safeTris > NonSeekableReserveCap)
+                            safeTris = NonSeekableReserveCap;
+                    }
+                    long maxTrisForBuffers = DVector<float>.MaxElementsFor(DVector<float>.ElementSizeBytes, DVector<float>.HasHardTwoGbLimit) / 9L;
+                    if (safeTris > maxTrisForBuffers)
+                        safeTris = maxTrisForBuffers;
+                    if (safeTris > 0) {
+                        Objects[0].Vertices.Reserve((int)(safeTris * 3L));
+                        tri_attribs.Reserve((int)safeTris);
+                    }
+
                     for (int i = 0; i < totalTris; ++i) {
                         if (activeLimits != null && (i & 255) == 0 && activeLimits.Cancel.IsCancellationRequested)
                             return activeLimits.CancelRead();
@@ -329,6 +347,17 @@ namespace g3
                 // (nothing has gone to the builder yet: a damaged file leaves no partial mesh)
                 if (nRead < totalTris)
                     return fail("binary STL declares " + totalTris + " triangles but the file holds only " + nRead + " (the file is truncated or damaged)");
+
+                if (WantPerTriAttribs == false) {
+                    int nAttributed = 0;
+                    for (int i = 0; i < tri_attribs.Length; ++i) {
+                        if (tri_attribs[i] != 0)
+                            nAttributed++;
+                    }
+                    if (nAttributed > 0)
+                        emit_warning("binary STL: " + nAttributed + " triangles have attribute bytes (some writers store a colour there), "
+                            + "which are not read; STLReader.WantPerTriAttribs reads them");
+                }
 
                 if (Objects.Count == 1)
                     Objects[0].TriAttribs = tri_attribs;
@@ -406,6 +435,32 @@ namespace g3
                 Objects = new List<STLSolid>();
                 doubleVertices.Clear();
 
+                int estAsciiTris = 0;
+                if (reader is StreamReader sr && sr.BaseStream.CanSeek) {
+                    long remBytes = Math.Max(0L, sr.BaseStream.Length - sr.BaseStream.Position);
+                    long est = remBytes / 240L;
+                    if (activeLimits != null) {
+                        if (activeLimits.HasTrianglesLimit && est > activeLimits.EffectiveTrianglesCap)
+                            est = activeLimits.EffectiveTrianglesCap;
+                        if (activeLimits.MaxElements > 0 && est > activeLimits.MaxElements)
+                            est = activeLimits.MaxElements;
+                        if (activeLimits.HasVerticesLimit) {
+                            long vCap = RebuildStrategy == Strategy.NoProcessing
+                                ? activeLimits.EffectiveVerticesCap / 3L
+                                : activeLimits.EffectiveVerticesCap;
+                            if (est > vCap)
+                                est = vCap;
+                        }
+                    }
+                    const long MaxAsciiInitialReserveTris = 65536L;
+                    if (est > MaxAsciiInitialReserveTris)
+                        est = MaxAsciiInitialReserveTris;
+                    estAsciiTris = (int)est;
+                }
+                Action<STLSolid> addSolid = (STLSolid s) => {
+                    Objects.Add(s);
+                };
+
                 int nLines = 0;
                 while (reader.Peek() >= 0) {
                     if (activeLimits != null && (nLines & 63) == 0 && activeLimits.Cancel.IsCancellationRequested)
@@ -439,8 +494,18 @@ namespace g3
                         if (ReadOptions.RejectsPosition(options, x, y, z))
                             return ReadOptions.NonFinitePosition(x, y, z);
                         if (Objects.Count == 0) {       // handle bad STL: a vertex before any solid / facet
-                            Objects.Add(new STLSolid() { Name = "unknown_solid" });
+                            addSolid(new STLSolid() { Name = "unknown_solid" });
                             in_solid = true;
+                        }
+                        if (estAsciiTris > 0) {
+                            STLSolid cur = Objects[Objects.Count - 1];
+                            cur.Vertices.Reserve(estAsciiTris * 3);
+                            if (!doubleVertices.TryGetValue(cur, out DVectorArray3d d)) {
+                                d = new DVectorArray3d();
+                                doubleVertices[cur] = d;
+                            }
+                            d.Reserve(estAsciiTris * 3);
+                            estAsciiTris = 0;
                         }
                         append_vertex(x, y, z);
 
@@ -455,7 +520,7 @@ namespace g3
 
                     } else if (tokens[0].Equals("facet", StringComparison.OrdinalIgnoreCase)) {
                         if ( in_solid == false ) {      // handle bad STL
-                            Objects.Add(new STLSolid() { Name = "unknown_solid" });
+                            addSolid(new STLSolid() { Name = "unknown_solid" });
                             in_solid = true;
                         }
                         if (in_facet && vertices_in_facet != 3)
@@ -485,7 +550,7 @@ namespace g3
                             newObj.Name = tokens[1];
                         else
                             newObj.Name = "object_" + Objects.Count;
-                        Objects.Add(newObj);
+                        addSolid(newObj);
                         in_solid = true;
 
 
@@ -541,6 +606,7 @@ namespace g3
         {
             if (RebuildStrategy != Strategy.NoProcessing) {
                 doubledOfWeld = 0;
+                duplicatesOfWeld = 0;
                 repeatedCornersOfWeld = 0;
                 collapsed.Clear();
                 sourceTriangles.Clear();
@@ -559,6 +625,8 @@ namespace g3
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
                     meshes.DoubledVertices += doubledOfWeld;
+                if (builder is DMesh3Builder repeats)
+                    repeats.DiscardedDuplicates += duplicatesOfWeld;
                 // triangles that are not in the mesh and that nothing else reports: two corners at one point in the file (any weld),
                 // or welded together by a tolerance that the caller asked for (the Auto weld reports its own in restore_vanished_parts)
                 int nLeftOut = repeatedCornersOfWeld + (RebuildStrategy == Strategy.TolerantVertexWeld ? collapsed.Count : 0);
@@ -600,7 +668,7 @@ namespace g3
         {
             if (sources == null)
                 return fileAttributes;
-            var result = new DVector<short>();
+            var result = new DVector<short>(sources.Count);
             foreach (int ti in sources)
                 result.Add(fileAttributes[ti]);
             return result;
@@ -610,6 +678,8 @@ namespace g3
         protected virtual void BuildMesh_NoMerge(STLSolid solid, IMeshBuilder builder)
         {
             /*int meshID = */builder.AppendNewMesh(false, false, false, false);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(solid.Vertices.Count, solid.Vertices.Count / 3, solid.Vertices.Count);
 
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
@@ -645,7 +715,7 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
-            int doubledOfFastWeld = doubledOfWeld;
+            int doubledOfFastWeld = doubledOfWeld, duplicatesOfFastWeld = duplicatesOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
@@ -664,6 +734,7 @@ namespace g3
                     return tolWeldMesh;
                 }
                 doubledOfWeld = doubledOfFastWeld;
+                duplicatesOfWeld = duplicatesOfFastWeld;
 
             }
 
@@ -727,8 +798,10 @@ namespace g3
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
                 int ND = dv.Count;
+                int nTrisD = ND / 3;
                 int[] mapD = new int[ND];
-                var uniqueD = new Dictionary<Vector3d, int>();
+                var uniqueD = new Dictionary<Vector3d, int>(nTrisD / 2 + 16);
+                var uniquePosD = new List<Vector3d>(nTrisD / 2 + 16);
                 long uniqueCount = 0;
                 for (int vi = 0; vi < ND; ++vi) {
                     if (activeLimits != null && (vi & 255) == 0) check_cancel();
@@ -741,10 +814,16 @@ namespace g3
                             uniqueCount++;
                             check_vertex_cap(uniqueCount);
                         }
-                        int vid = builder.AppendVertex(v.x, v.y, v.z);
+                        int vid = uniquePosD.Count;
+                        uniquePosD.Add(v);
                         uniqueD[v] = vid;
                         mapD[vi] = vid;
                     }
+                }
+                builder.ReserveActiveMesh(uniquePosD.Count, nTrisD);
+                for (int i = 0; i < uniquePosD.Count; ++i) {
+                    Vector3d v = uniquePosD[i];
+                    builder.AppendVertex(v.x, v.y, v.z);
                 }
                 append_mapped_triangles(solid, builder, mapD);
                 return builder.Meshes[0];
@@ -752,9 +831,11 @@ namespace g3
 
             DVectorArray3f vertices = solid.Vertices;
             int N = vertices.Count;
+            int nTris = N / 3;
             int[] mapV = new int[N];
 
-            Dictionary<Vector3f, int> uniqueV = new Dictionary<Vector3f, int>();
+            Dictionary<Vector3f, int> uniqueV = new Dictionary<Vector3f, int>(nTris / 2 + 16);
+            var uniquePosF = new List<Vector3f>(nTris / 2 + 16);
             long uniqueCountF = 0;
             for (int vi = 0; vi < N; ++vi) {
                 if (activeLimits != null && (vi & 255) == 0) check_cancel();
@@ -767,10 +848,16 @@ namespace g3
                         uniqueCountF++;
                         check_vertex_cap(uniqueCountF);
                     }
-                    int vid = builder.AppendVertex(v.x, v.y, v.z);
+                    int vid = uniquePosF.Count;
+                    uniquePosF.Add(v);
                     uniqueV[v] = vid;
                     mapV[vi] = vid;
                 }
+            }
+            builder.ReserveActiveMesh(uniquePosF.Count, nTris);
+            for (int i = 0; i < uniquePosF.Count; ++i) {
+                Vector3f v = uniquePosF[i];
+                builder.AppendVertex(v.x, v.y, v.z);
             }
 
             append_mapped_triangles(solid, builder, mapV);
@@ -784,6 +871,8 @@ namespace g3
         {
             DMesh3Builder builder = new DMesh3Builder();
             builder.AppendNewMesh(false, false, false, false);
+            int nTrisEst = solid.Vertices.Count / 3;
+            builder.ReserveActiveMesh(nTrisEst / 2 + 16, nTrisEst);
 
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
@@ -1015,6 +1104,7 @@ namespace g3
 
         // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
         int doubledOfWeld = 0;
+        int duplicatesOfWeld = 0;
 
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
@@ -1048,6 +1138,7 @@ namespace g3
                 record_source(sources, builder.AppendTriangle(a, b, c), ti);
             }
             doubledOfWeld = builder.DoubledVertices;
+            duplicatesOfWeld = builder.DiscardedDuplicates;
         }
 
 
