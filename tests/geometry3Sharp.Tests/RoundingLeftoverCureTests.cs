@@ -210,6 +210,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(crossings, off.Rounding.RemainingIntersections);
             Assert.Equal(contacts, off.Rounding.RemainingFalseContacts);
             AssertClean(on);
+            // (it goes on where the repair ended: no second repair from the exact result)
+            Assert.False(on.Counts.ContainsKey("rounding_leftover_cure"));
             AssertOnlyPointsMoved(off, on);
             Assert.True(on.Result.IsClosed());
             Assert.Equal("", BooleanOracle.CleanReason(on.Result));
@@ -301,7 +303,7 @@ namespace geometry3Sharp.Tests
             Assert.False(op.RoundingClean || op.Rounding.ConflictSearch || op.Rounding.MovePointsAtOpenEdges);
             op.RoundingLeftoverCure = true;
             Assert.True(op.Compute());
-            Assert.True(op.RoundingClean && op.Rounding.ConflictSearch);
+            Assert.True(op.RoundingClean && op.Rounding.MovePointsAtOpenEdges);
         }
 
         /// <summary> triangles that no move can open: the others are repaired by moves, those are taken out (#4491), and little work is spent on them </summary>
