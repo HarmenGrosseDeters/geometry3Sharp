@@ -61,7 +61,7 @@ DMesh3 exactResult = exactOp.Result;
 | Classic `1.0.324` (`CellSize = 0.08`) | `3,292` | `1.477733` | `1.862%` | `"degenerate triangles"` | `0.092581` |
 | Fork today (`ExactMesh` chain) | `120` | `1.505767` | `1.475e-14%` | `""` (clean, `RoundingClean`) | `0` (exact) |
 
-- Grid-corner crossings within `1e-5` of zero are nudged onto `1e-6 * CellSize` slivers in standard `MarchingCubes`, triggering `NotCleanReason = "degenerate triangles"` even on clean closed geometry (see [Contouring & Offsets](../contouring-and-offsets.md#slivers-at-grid-corners-singlelerp-lerpsteps-bisection)).
+- Grid-corner crossings within `1e-5` of zero are nudged onto `1e-6 * CellSize` slivers in standard `MarchingCubes`, triggering `NotCleanReason = "degenerate triangles"` even on clean closed geometry (see [Contouring & Offsets](../contouring-reference.md#slivers-at-grid-corners-singlelerp-lerpsteps-bisection)).
 - `ExactMesh` cuts triangles cleanly by `27.4x` (`120` vs. `3,292`) while preserving sharp 90° edges and the exact polygonized cylinder bore volume.
 
 ![Boolean comparison between 1.0.324 voxel SDF MarchingCubes, ExactMesh lazy chain, and SolidBooleanPipeline auto-repair](assets/t04-boolean-sdf-vs-exact.png)

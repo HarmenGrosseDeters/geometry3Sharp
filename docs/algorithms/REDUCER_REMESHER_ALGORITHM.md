@@ -57,7 +57,7 @@ for each rim edge:        the same
 if FeatureAngle > 0:      at edges sharper than it, add the planes of both triangles with a large weight
 ```
 
-`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A *rim* is the edge where the two sides of a sheet meet: its two triangles lie back to back (the normals' dot product is below -0.99), and another vertex lies at the place of one of the third vertices (within 1 % of its distance from the edge, and not joined to it by an edge). A fold in a closed mesh and the thin edge of a solid are no rims: there no vertex has a double. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
+`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A *rim* is the edge where the two sides of a sheet meet: its two triangles lie back to back (the normals' dot product is below -0.99), and another vertex lies at the place of one of the third vertices (within 1 % of its distance from the edge), in the same connected part, facing the other way and not joined to it by an edge. A fold in a closed mesh and the thin edge of a solid are no rims: there no vertex has a double. In a body stored twice every vertex has one, but in the other copy. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
 
 **Names**: `InitializeVertexQuadrics`, `AreaWeightedQuadrics`, `BoundaryQuadricWeight`, `FeatureAngle`, `FeatureQuadricWeight`, `QuadricError`.
 
@@ -73,7 +73,7 @@ scale all errors by one power of two, so that float priorities keep their resolu
 sort, then insert
 ```
 
-The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). It is used only if it lies inside the box of the input, or outside it by at most 5 % of the box's diagonal, or at most four times as far from the edge as its farthest neighbour; otherwise, or if there is no minimum, the best of the two ends and the midpoint is taken. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
+The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). If there is no minimum, the best of the two ends and the midpoint is taken. The same happens, with the edge put back into the queue, when a collapse that passed all checks would place its vertex outside the box of the input by more than a tenth of the box's diagonal. It is asked only then: queued points far outside are common beside flattish faces, are hardly ever used, and give the right order. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
 
 **Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `IndexPriorityQueue`, `QuadricRegularization`.
 
