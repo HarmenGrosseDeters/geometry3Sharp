@@ -54,7 +54,7 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["1200c6948d79410a9fa822f9421ad7cd", "6e240367b8bd49d1a69e2eefe93761d4", "edbbe38fa8574fb781ca895ee5448aad", "d358cce4a8b0488fae0a2c0dbf02277d", "04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded",
+PILOT = ["9970ee2e306840ff9dd7688b0cee078f", "1200c6948d79410a9fa822f9421ad7cd", "6e240367b8bd49d1a69e2eefe93761d4", "edbbe38fa8574fb781ca895ee5448aad", "d358cce4a8b0488fae0a2c0dbf02277d", "04ea461baa024c95a011bc2adca862d3", "a5bb7def7fe745829b18361a830d0ded",
          "c57f52ed54f942e2a693a8749baa516c", "aca943b2846e42a7a64a182f1df8b4cb"]     # (known answers: lost bands to be marked, all 34 hollow spaces kept, right, right, two lost parts to be marked, two right)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
@@ -398,7 +398,7 @@ def run(cases, out, data, modes):
             damage = {k: v for k, v in damage.items() if k.startswith("dmg_")} if isinstance(damage, dict) and not late and not crashed else {"dmg_error": "timeout" if late else "crash"}
             kind = group(damage)
             damage["group"] = kind
-            if kind in ("large_hole", "turned") and c["id"] not in PILOT:      # (run branch: only light damage is repaired)
+            if kind in ("large_hole", "turned") and c["id"] not in PILOT and not set(PAIR) <= set(modes):      # (run branch: only light damage is repaired; old against new: every file)
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
                 continue
             if set(PAIR) <= set(modes) and same_result(src, td, w, emit, head, load, damage):      # (run branch: only what differs is judged)

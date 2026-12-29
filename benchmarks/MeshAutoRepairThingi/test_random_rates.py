@@ -246,7 +246,7 @@ class Script(unittest.TestCase):
             parts = [r for s in range(3) for r in rr.plan(f, "web", 1600, 10, s, 3)]
             self.assertEqual(sorted(r["id"] for r in parts), sorted(r["id"] for r in whole))
             with self.assertRaises(SystemExit):
-                rr.plan(f, "web", 3255, 10)
+                rr.plan(f, "web", 3635, 10)
             with self.assertRaises(SystemExit):
                 rr.plan(f, "web", 0, 1, ids=["nothing"])
 
