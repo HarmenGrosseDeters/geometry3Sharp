@@ -31,10 +31,10 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "ThinPartsChanged")     # (of the driver's answer)
+SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "PartsChanged")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
-OLD_SHA = "8c5fe36f0dc9e1eb128808ac6c866f2a3a82d58b"
+OLD_SHA = "4aad3a44ded041b2437b4a587ce21ba98280be77"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
@@ -54,12 +54,14 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["edbbe38fa8574fb781ca895ee5448aad",
-         "1200c6948d79410a9fa822f9421ad7cd",
+PILOT = ["1200c6948d79410a9fa822f9421ad7cd",
+         "c72983becf164a05b24f60624502cd78",
+         "2a558cfc64d340748f5e34b7741f82ab",
+         "8c7f3ac252c340cfa579e227f072ba3d",
+         "edbbe38fa8574fb781ca895ee5448aad",
          "d358cce4a8b0488fae0a2c0dbf02277d",
          "661e5eb72ba94a5e8ecb1b9db25036ec",
-         "1abbb454980e4e45a531756edf9cff4d",
-         "75c9e68d988a44cd8d21075292df8df4"]     # (run branch, #4098 and #4576: doubted results of the fresh sample without a mark)
+         "75c9e68d988a44cd8d21075292df8df4"]     # (run branch, #4098: files with 0.1 to 1 % lost surface, and doubted results without a mark)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 

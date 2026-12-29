@@ -521,10 +521,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(rm1Master, rm1Actual));
 
             DMesh3 rm2Actual = MakeSphere(), rm2Master = MakeSphere();
-            var rem2Actual = new RemesherPro(rm2Actual) { MinTriangleQuality = 0, SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
+            var rem2Actual = new RemesherPro(rm2Actual) { MinTriangleQuality = 0, KeepNarrowGaps = false, SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
             rem2Actual.SetTargetEdgeLength(0.35);
             rem2Actual.FastestRemesh();
-            var rem2Master = new RemesherPro(rm2Master) { MinTriangleQuality = 0, CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
+            var rem2Master = new RemesherPro(rm2Master) { MinTriangleQuality = 0, KeepNarrowGaps = false, CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
             rem2Master.SetTargetEdgeLength(0.35);
             rem2Master.FastestRemesh();
             Assert.Equal("", Invariance.Difference(rm2Master, rm2Actual));

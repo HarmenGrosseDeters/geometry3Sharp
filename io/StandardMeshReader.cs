@@ -681,6 +681,66 @@ namespace g3
             return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
+        // Is position start inside an STL file that begins at position 0? A binary one that reaches past start, or a text one with a
+        // corner of a facet before start and no "solid" at start (so not a second file behind the first). Leaves the stream at start
+        static bool stands_inside_stl(Stream stream, long start)
+        {
+            try {
+                // (a whole binary file from start to the end: eg behind another file, where a binary header seldom says "solid")
+                if (binary_length(stream, start) == stream.Length - start)
+                    return false;
+                long first = binary_length(stream, 0);
+                if (start < first && first <= stream.Length)
+                    return true;
+                stream.Seek(start, SeekOrigin.Begin);
+                if (next_word_is(stream, "solid"))
+                    return false;
+                stream.Seek(0, SeekOrigin.Begin);
+                if (next_word_is(stream, "solid") == false)
+                    return false;
+                // (the first line names the solid and may hold any word)
+                const string corner = "vertex";
+                int matched = 0;
+                bool pastFirstLine = false;
+                while (stream.Position < start) {
+                    int c = stream.ReadByte();
+                    if (c <= 0)
+                        return false;       // (the end, or binary data: not one text file up to start)
+                    pastFirstLine |= c == '\n' || c == '\r';
+                    matched = pastFirstLine && char.ToLowerInvariant((char)c) == corner[matched] ? matched + 1 : 0;
+                    if (matched == corner.Length)
+                        return true;
+                }
+                return false;
+            } finally {
+                stream.Seek(start, SeekOrigin.Begin);
+            }
+        }
+
+        // the length of a binary STL that begins at position at, by its triangle count; -1 if no header fits there
+        static long binary_length(Stream stream, long at)
+        {
+            if (stream.Length - at < 84)
+                return -1;
+            byte[] count = new byte[4];
+            stream.Seek(at + 80, SeekOrigin.Begin);
+            if (stream.Read(count, 0, 4) != 4)
+                return -1;
+            return 84 + 50L * (uint)(count[0] | (count[1] << 8) | (count[2] << 16) | (count[3] << 24));
+        }
+
+        // after white space and a byte order mark
+        static bool next_word_is(Stream stream, string word)
+        {
+            int c = stream.ReadByte();
+            while (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xEF || c == 0xBB || c == 0xBF)
+                c = stream.ReadByte();
+            for (int i = 0; i < word.Length; ++i, c = stream.ReadByte())
+                if (c < 0 || char.ToLowerInvariant((char)c) != word[i])
+                    return false;
+            return true;
+        }
+
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
             MeshReadLimits limits = options != null ? options.Limits : null;
@@ -729,6 +789,14 @@ namespace g3
                 // detect binary STL
                 //BinaryReader binReader = new BinaryReader(stream);
                 //byte[] header = binReader.ReadBytes(80);
+                // (the file need not begin where the stream does. A stream at its end, eg written and not rewound, is read as a whole)
+                if (stream.CanSeek && stream.Position >= stream.Length)
+                    stream.Position = 0;
+                long start = stream.Position;
+                // (what is left of a file that was partly read can read as a smaller mesh, without a mark)
+                if (start > 0 && stream.CanSeek && stands_inside_stl(stream, start))
+                    return new IOReadResult(IOCode.FileParsingError, "the stream does not stand at the start of an STL file but inside the one "
+                        + "that begins at position 0; set Position to where the file begins");
                 bool bIsBinary = Util.IsBinaryStream(stream, 500);
 
                 // [RMS] Thingi10k includes some files w/ unicode string in ascii header...
@@ -750,14 +818,14 @@ namespace g3
 
                 // a file whose length is exactly 84 + 50 x the triangle count of bytes 80..83 is binary, whatever its first 500 bytes hold
                 // (a text header "solid ..." and bytes that are all printable: #1897)
-                if (bIsBinary == false && stream.CanSeek && stream.Length >= 84) {
-                    stream.Seek(80, SeekOrigin.Begin);
+                if (bIsBinary == false && stream.CanSeek && stream.Length - start >= 84) {
+                    stream.Seek(start + 80, SeekOrigin.Begin);
                     byte[] countBytes = new byte[4];
-                    if (stream.Read(countBytes, 0, 4) == 4 && stream.Length == 84 + 50L * (uint)(countBytes[0] | (countBytes[1] << 8) | (countBytes[2] << 16) | (countBytes[3] << 24)))
+                    if (stream.Read(countBytes, 0, 4) == 4 && stream.Length - start == 84 + 50L * (uint)(countBytes[0] | (countBytes[1] << 8) | (countBytes[2] << 16) | (countBytes[3] << 24)))
                         bIsBinary = true;
                 }
 
-                stream.Seek(0, SeekOrigin.Begin); // reset stream
+                stream.Seek(start, SeekOrigin.Begin); // reset stream
 
                 STLReader reader = new STLReader();
                 reader.warningEvent += messages;

@@ -148,7 +148,7 @@ Use `ReadMeshes` or `ReadMergedMesh` for a refused file. Up to 1.0.324, `ReadMes
 
 ### Several materials in one file (`MaterialComplexIO`)
 
-`MaterialComplex` is one mesh of the walls between materials that fill space side by side, such as the result of [`ExactMeshPartition`](booleans-and-imprint.md#exact-multi-material-partition-exactmeshpartition).
+`MaterialComplex` is one mesh of the walls between materials that fill space side by side, such as the result of [`ExactMeshPartition`](booleans-more.md#exact-multi-material-partition-exactmeshpartition).
 Neighbours share each wall once, with the same corners. `MaterialComplexIO` stores it as a PLY mesh of triangles with three integers per face:
 
 | Face property | Meaning |
