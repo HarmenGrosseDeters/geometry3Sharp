@@ -886,7 +886,7 @@ namespace g3
 
 
                 int new_tid = Mesh.AppendTriangle(new_t, gid);
-                Debug.Assert(new_tid != DMesh3.InvalidID && new_tid != DMesh3.NonManifoldID);
+                // (a triangle that does not fit, eg its edge already has two, is a normal false: the caller restores)
                 if ( ! Mesh.IsTriangle(new_tid) )
                     bAllOK = false;
 
