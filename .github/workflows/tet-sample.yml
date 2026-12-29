@@ -12,6 +12,10 @@ on:
         description: 'Only 6 models'
         type: boolean
         default: true
+      fresh:
+        description: 'Only the 200 fresh models (once, with the final code); else the known and closed ones'
+        type: boolean
+        default: false
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running'
         default: ''
@@ -48,7 +52,7 @@ jobs:
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
-          G_MODELS: ${{ inputs.pilot && '6' || '370' }}
+          G_MODELS: ${{ inputs.pilot && '6' || (inputs.fresh && '200' || '170') }}
           G_SHARDS: ${{ inputs.pilot && '1' || '28' }}
           G_SEC_PER_CASE: '110'
           GH_TOKEN: ${{ github.token }}
@@ -62,7 +66,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: ${{ fromJSON(inputs.pilot && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27]') }}
+        part: ${{ fromJSON(inputs.pilot && '[0]' || (inputs.fresh && '[15,16,17,18,19,20,21,22,23,24,25,26,27]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14]')) }}
     steps:
       - uses: actions/checkout@v4
         with:
