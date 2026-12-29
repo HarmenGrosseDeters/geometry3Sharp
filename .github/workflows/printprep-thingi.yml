@@ -225,7 +225,12 @@ jobs:
     needs: plan
     if: inputs.mode == 'compare'
     runs-on: ubuntu-24.04
-    timeout-minutes: 330
+    timeout-minutes: 30          # one shard of the files; choose `shards` so that it fits
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -246,32 +251,84 @@ jobs:
             python3 -m pip list --format=freeze | grep -iE '^(numpy|pillow|scipy|networkx|pyvista|pymeshfix|pymeshlab|pytetwild|trimesh|open3d|manifold3d)=='; dpkg-query -W prusa-slicer; } | tee "$RUNNER_TEMP/env.txt"
       - name: Options of the wrap filter (its documentation, for the log)
         run: python3 -c "import pymeshlab; pymeshlab.print_filter_parameter_list('generate_alpha_wrap'); pymeshlab.print_filter_parameter_list('meshing_close_holes')" || true
-      - name: Fetch the meshes (Hugging Face, outside repository, never uploaded)
+      - name: Files of this shard (every shards-th file; each shard runs the canaries itself)
         env:
           IDS: ${{ inputs.ids }}
+          SETS: ${{ inputs.sets }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+        run: |
+          python3 - <<'PY'
+          import os
+          e = os.environ
+          mine = e["IDS"].replace(" ", "").split(",")[int(e["SHARD"])::int(e["SHARDS"])]
+          sets = [(name, [i for i in ids.split(",") if i in mine]) for name, _, ids in (p.partition("=") for p in e["SETS"].split(";"))]
+          with open(e["GITHUB_ENV"], "a") as f:
+              f.write("SHARD_IDS=" + ",".join(mine) + "\n")
+              f.write("SHARD_SETS=" + ";".join(n + "=" + ",".join(i) for n, i in sets if i) + "\n")
+          PY
+      - name: Fetch the meshes (Hugging Face, outside repository, never uploaded)
+        env:
           SAMPLE: ${{ inputs.sample }}
         run: |
-          python3 demos/PrintPrep/tools/fetch_thingi10k.py --sample-csv "demos/PrintPrep/data/$SAMPLE" --ids "$IDS" --count 100000 \
+          python3 demos/PrintPrep/tools/fetch_thingi10k.py --sample-csv "demos/PrintPrep/data/$SAMPLE" --ids "$SHARD_IDS" --count 100000 \
             --out-dir "$RUNNER_TEMP/meshes" --write-shard-csv "$RUNNER_TEMP/shard.csv"
       - name: Run every tool on every file
+        timeout-minutes: 24        # below the job limit, so that the rows so far are still uploaded
         env:
-          SETS: ${{ inputs.sets }}
           TOOLS: ${{ inputs.tools }}
         run: |
           python3 demos/PrintPrep/tools/compare_tools.py run --cli demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli \
-            --meshes "$RUNNER_TEMP/meshes" --sets "$SETS" --out "$RUNNER_TEMP/compare.jsonl" --one-thread --tools "$TOOLS"
-      - name: Report (fails if a canary is wrong)
+            --meshes "$RUNNER_TEMP/meshes" --sets "$SHARD_SETS" --out "$RUNNER_TEMP/compare.jsonl" --tools "$TOOLS" --one-thread
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: printprep-compare-rows-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/compare.jsonl
+            ${{ runner.temp }}/env.txt
+
+  compare-report:
+    needs: [plan, compare]
+    if: ${{ inputs.mode == 'compare' && !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: printprep-compare-rows-*
+      - name: Report over all shards (fails if a canary is wrong or files are missing)
+        env:
+          IDS: ${{ inputs.ids }}
         run: |
           set -o pipefail
-          python3 demos/PrintPrep/tools/compare_tools.py report "$RUNNER_TEMP/compare.jsonl" | tee "$RUNNER_TEMP/compare.md" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -m pip install -q numpy==2.5.5 scipy trimesh==5.2.6
+          cat art/*/compare.jsonl > compare.jsonl
+          cp "$(ls art/*/env.txt | head -1)" env.txt
+          python3 demos/PrintPrep/tools/compare_tools.py report compare.jsonl | tee compare.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json, os, sys
+          want = set(os.environ["IDS"].replace(" ", "").split(","))
+          have = {json.loads(l)["model"] for l in open("compare.jsonl")}
+          print(f"files with rows: {len(want & have)} of {len(want)}; missing: {' '.join(sorted(want - have))}")
+          sys.exit(1 if want - have else 0)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: printprep-compare
           path: |
-            ${{ runner.temp }}/compare.jsonl
-            ${{ runner.temp }}/compare.md
-            ${{ runner.temp }}/env.txt
+            compare.jsonl
+            compare.md
+            env.txt
 
   report:
     needs: [plan, measure]

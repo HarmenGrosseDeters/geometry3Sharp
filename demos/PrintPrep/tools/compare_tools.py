@@ -11,6 +11,7 @@ interface, never read. One tool runs at a time. Rows hold numbers and ids, never
 import argparse
 import json
 import os
+import random
 import re
 import resource
 import shutil
@@ -21,7 +22,8 @@ import tempfile
 import time
 import zipfile
 
-OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare"}
+OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare", "mark wrap": "wrapmark", "default wrap": "wrapdefault"}
+DEFAULT_WRAP = (1 / 20, 1 / 600)     # MeshAlphaWrap's own alpha and offset, shares of the diagonal
 # what the test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a flat side,
 # and the closed skin around a hollow cube leaves the hollow out
 CANARY = {("broken cube", "printprep repair"): "flat_side", ("broken cube", "printprep wrap"): "hollow", ("broken cube", "printprep prepare"): "flat_side", ("hollow cube", "printprep wrap"): "hidden_lost"}
@@ -123,7 +125,7 @@ def tool(name, source, target):
     stl, own_stl = target + ".timed.stl", source.endswith(".stl")
     if name.startswith("meshfix"):
         import pymeshfix
-    elif name in ("meshlab", "cgal wrap (meshlab)"):
+    elif name in ("meshlab", "cgal wrap (meshlab)", "cgal default"):
         import pymeshlab
     elif name == "ftetwild":
         import pytetwild
@@ -141,7 +143,7 @@ def tool(name, source, target):
         worked = end = time.perf_counter()
         print("ROW " + json.dumps({"ok": os.path.exists(target + ".stl"), "seconds": end - start, "work": worked - read}))
         return
-    if name in ("meshlab", "cgal wrap (meshlab)"):
+    if name in ("meshlab", "cgal wrap (meshlab)", "cgal default"):
         ms = pymeshlab.MeshSet(verbose=False)
         if own_stl:
             ms.load_new_mesh(source)
@@ -153,6 +155,8 @@ def tool(name, source, target):
                                   ("meshing_repair_non_manifold_edges", {}), ("meshing_repair_non_manifold_vertices", {}),
                                   ("meshing_close_holes", {"maxholesize": 1000000}), ("meshing_re_orient_faces_coherently", {})):
                 ms.apply_filter(step, **options)
+        elif name == "cgal default":
+            wrap(pymeshlab, ms, *DEFAULT_WRAP)
         else:
             v = ms.current_mesh().vertex_matrix()
             diagonal, unit = float(((v.max(0) - v.min(0)) ** 2).sum() ** 0.5), 1 / mm_per_unit(v)
@@ -334,6 +338,17 @@ def cube(path, kind="cube"):
     def box(lo, hi):
         v = np.array([[(lo, hi)[(i >> a) & 1][a] for a in range(3)] for i in range(8)], float)
         return v, np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+    if kind.startswith("slot"):     # a block of 40 x 20 x 20 mm with a slot 10 mm deep, the number its width in tenths of a mm
+        h = int(kind[4:]) / 20
+        p = [(0, 0), (40, 0), (40, 20), (20 + h, 20), (20 + h, 10), (20 - h, 10), (20 - h, 20), (0, 20)]
+        v = np.array([(x, y, z) for z in (0, 20) for x, y in p], float)
+        cap = [(0, 1, 4), (0, 4, 5), (1, 2, 3), (1, 3, 4), (0, 5, 7), (5, 6, 7)]
+        f = [t[::-1] for t in cap] + [tuple(i + 8 for i in t) for t in cap]
+        for a in range(8):
+            b = (a + 1) % 8
+            f += [(a, b, b + 8), (a, b + 8, a + 8)]
+        write_obj(path, v, np.array(f))
+        return
     v, f = box((0, 0, 0), (20, 20, 20))
     if kind == "hollow cube":
         w, g = box((4, 4, 4), (16, 16, 16))
@@ -342,6 +357,106 @@ def cube(path, kind="cube"):
         w, g = box((-5, 8, 8), (25, 12, 12))
         v, f = np.concatenate([v, w]), np.concatenate([f[2:], g + 8])
     write_obj(path, v, f)
+
+
+def plant_holes(points, faces, seed, holes=3):
+    """Removes `holes` connected patches of triangles that do not touch each other (probe, not for merge)."""
+    import numpy as np
+    edges = {}
+    for t, f in enumerate(faces):
+        for i in range(3):
+            edges.setdefault((min(f[i], f[(i + 1) % 3]), max(f[i], f[(i + 1) % 3])), []).append(t)
+    near = [set() for _ in faces]
+    at = {}
+    for t, f in enumerate(faces):
+        for v in f:
+            at.setdefault(int(v), set()).add(t)
+    for ts in edges.values():
+        for t in ts:
+            near[t].update(u for u in ts if u != t)
+    size = min(40, max(6, len(faces) // 200))
+    rng, gone, used = random.Random(seed), set(), set()
+    for _ in range(200):
+        if holes == 0:
+            break
+        patch = [rng.randrange(len(faces))]
+        i = 0
+        while i < len(patch) and len(patch) < size:
+            patch += [u for u in sorted(near[patch[i]]) if u not in patch][:size - len(patch)]
+            i += 1
+        if len(patch) == size and not used.intersection(patch):
+            gone.update(patch)
+            for t in patch:
+                for v in faces[t]:
+                    used.update(at[int(v)])
+            holes -= 1
+    keep = np.array([t not in gone for t in range(len(faces))])
+    return faces[keep], len(gone)
+
+
+def plant_patch(faces, seed, share):
+    """Removes one connected patch of the given share of the triangles (run 4 of #4466); returns the rest and the removed triangles."""
+    import numpy as np
+    edges = {}
+    for t, f in enumerate(faces.tolist()):
+        for i in range(3):
+            a, b = f[i], f[(i + 1) % 3]
+            edges.setdefault((a, b) if a < b else (b, a), []).append(t)
+    near = [[] for _ in range(len(faces))]
+    for ts in edges.values():
+        for t in ts:
+            near[t] += [u for u in ts if u != t]
+    size = max(1, round(share * len(faces)))
+    rng = random.Random(seed)
+    for _ in range(50):
+        patch, seen, i = [rng.randrange(len(faces))], set(), 0
+        seen.add(patch[0])
+        while i < len(patch) and len(patch) < size:
+            for u in sorted(near[patch[i]]):
+                if u not in seen and len(patch) < size:
+                    seen.add(u)
+                    patch.append(u)
+            i += 1
+        if len(patch) == size:
+            break
+    keep = np.ones(len(faces), bool)
+    keep[patch] = False
+    return faces[keep], faces[patch]
+
+
+def diameter(points, patch):
+    """Largest distance between two vertices of the patch."""
+    import numpy as np
+    v = points[np.unique(patch)]
+    return float(max(np.linalg.norm(v[i:i + 512, None] - v[None], axis=2).max() for i in range(0, len(v), 512)))
+
+
+PATCH_SHARES = {"patch 0.5 %": 0.005, "patch 5 %": 0.05, "patch 15 %": 0.15}
+
+
+def volume(v, f):
+    import numpy as np
+    t = v[f] - v.mean(0)
+    return float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6)
+
+
+def farthest(source_points, source_faces, rv, rf, samples=40000):
+    """Largest distance from the result's surface (its vertices and random points of its triangles) to the input's surface. The judge's share of
+    result surface near the input lets up to 5 % lie anywhere, so a spike passes it."""
+    import numpy as np
+    import pyvista
+    def surface(v, f):
+        return pyvista.PolyData(np.asarray(v, float), np.column_stack([np.full(len(f), 3), f]).astype(np.int64))
+    rng = np.random.default_rng(1)
+    t = rv[rf]
+    area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1)
+    pick = rng.choice(len(rf), samples, p=area / area.sum())
+    a, b = rng.random(samples), rng.random(samples)
+    a, b = np.where(a + b > 1, 1 - a, a), np.where(a + b > 1, 1 - b, b)
+    pts = t[pick, 0] + a[:, None] * (t[pick, 1] - t[pick, 0]) + b[:, None] * (t[pick, 2] - t[pick, 0])
+    pts = np.concatenate([pts, rv[np.unique(rf)]])
+    d = pyvista.PolyData(pts).compute_implicit_distance(surface(source_points, source_faces))["implicit_distance"]
+    return float(np.abs(d).max())
 
 
 def read_by_both(cli, original, source):
@@ -364,20 +479,42 @@ def read_by_both(cli, original, source):
     return *(file or ours), ours or file, "our reader" if ours is None else "trimesh" if file is None else ""
 
 
+def holefill_probe():
+    project = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../benchmarks/HoleFillProbe")
+    dll = os.path.join(project, "bin/Release/net10.0/HoleFillProbe.dll")
+    if not os.path.exists(dll):
+        subprocess.run(["dotnet", "build", project, "-c", "Release"], check=True, capture_output=True)
+    return os.path.abspath(dll)
+
+
 def run(a):
     tools = a.tools.split(",") if a.tools else [*OURS, *OTHERS, SLICER]
     import numpy as np
     cases = [("canary", "cube", None), ("canary", "broken cube", None), ("canary", "hollow cube", None)]
     for part in a.sets.split(";"):
         name, _, ids = part.partition("=")
-        cases += [(name, i, i) for i in ids.replace(" ", "").split(",") if i]
+        listed = [i for i in ids.replace(" ", "").split(",") if i]
+        for group in PATCH_SHARES if name == "patch" else [name]:
+            cases += [(group, i, i) for i in listed]
+    cases += [("canary", "slot3", None), ("canary", "slot60", None), ("canary", "holed sphere", None)]
+    spiked = os.path.join(tempfile.mkdtemp(), "cube.obj")
+    cube(spiked)
+    cv, cf = read_obj(spiked)
+    sv = cv.copy()
+    sv[0] -= 10         # the corner at the origin pushed 17 mm out
+    if not (farthest(cv, cf, cv, cf) < 0.01 and farthest(cv, cf, sv, cf) > 5):
+        sys.exit("canary: the check for surface too far away is wrong")
     a.cli, a.meshes = os.path.abspath(a.cli), os.path.abspath(a.meshes)
     here = [sys.executable, os.path.abspath(__file__), "tool"]
     with open(a.out, "w") as out:
         for group, model, file_id in cases:
             folder = tempfile.mkdtemp()
             source, original, result = os.path.join(folder, "judged.obj"), os.path.join(folder, "in.obj"), os.path.join(folder, "out.obj")
-            if file_id is None:
+            if model == "holed sphere":
+                import trimesh
+                ball = trimesh.creation.icosphere(subdivisions=4, radius=10)
+                write_obj(original, np.asarray(ball.vertices), np.asarray(ball.faces))
+            elif file_id is None:
                 cube(original, model)
             else:
                 original = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
@@ -391,6 +528,35 @@ def run(a):
             same = not unreadable and len(ours[1]) == len(faces) and len(ours[0]) == len(np.unique(faces))
             judged_by_file = os.path.join(folder, "file.obj")
             write_obj(judged_by_file, points, faces)
+            extra = {}
+            if model == "holed sphere":          # a small patch (0.5 %) missing: every tool of run 4 has to fill it
+                cut, patch = plant_patch(faces, 7, 0.005)
+                original = os.path.join(folder, "holed.obj")
+                write_obj(original, points, cut)
+            if group in PATCH_SHARES:
+                if not closed:
+                    out.write(json.dumps({"set": group, "model": model, "skipped": "open input"}) + "\n")
+                    shutil.rmtree(folder)
+                    continue
+                # a file that the judge refuses as it is (degenerate triangles, say) cannot show what a fill did: left out, and counted
+                uncut = timed([a.cli, "compare", "judge", source, source], 900, folder)
+                if uncut.get("Reason") not in ("", "hidden_lost"):
+                    out.write(json.dumps({"set": group, "model": model, "skipped": "uncut model " + str(uncut.get("Reason", "not judged"))}) + "\n")
+                    shutil.rmtree(folder)
+                    continue
+                cut, patch = plant_patch(faces, int(model) * 10 + list(PATCH_SHARES).index(group), PATCH_SHARES[group])
+                full_volume = volume(points, faces)
+                original = os.path.join(folder, "holed.obj")
+                write_obj(original, points, cut)
+                extra = {"removed": len(patch), "lost_volume": abs(volume(points, cut) - full_volume) / abs(full_volume), "diameter_mm": diameter(points, patch) * mm_per_unit(points)}
+            if group == "planted":
+                if not closed:
+                    continue
+                cut, removed = plant_holes(points, faces, int(model))
+                full_volume = volume(points, faces)
+                original = os.path.join(folder, "holed.obj")
+                write_obj(original, points, cut)
+                extra = {"removed": int(removed), "lost_volume": abs(volume(points, cut) - full_volume) / abs(full_volume)}
             for name in tools:
                 first = os.path.join(folder, "first.obj")
                 for old in (result, result + ".stl", first):
@@ -403,6 +569,8 @@ def run(a):
                         row = {"ok": False, "wall": 0.0, "reason": "not judged " + type(e).__name__}
                 else:
                     command = [a.cli, "compare", "run", OURS[name], original, result] if name in OURS else [*here, name, original, result]
+                    if name == "autoholefill":
+                        command = ["dotnet", holefill_probe(), original, result]
                     alone = {}
                     if a.one_thread:
                         alone = timed(command, a.timeout, folder, one_thread=True)
@@ -438,7 +606,27 @@ def run(a):
                     second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), judged_by_file, written, *map(str, place or [])], 900, folder)
                     row["second"] = second.get("reason", "not judged")
                     row["second_row"] = {k: second[k] for k in ("manifold", "bad_rays", "kept", "kept_fine", "near", "thin") if k in second}
-                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
+                if (group == "planted" or group in PATCH_SHARES) and row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)) and written.endswith((".obj", ".stl")):
+                    import trimesh
+                    filled = trimesh.load(written, force="mesh", process=False)
+                    rv, rf = np.asarray(filled.vertices, float), np.asarray(filled.faces)
+                    row["volume_error"] = abs(volume(rv, rf) - full_volume) / abs(full_volume)
+                if row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)) and written.endswith((".obj", ".stl")):
+                    import trimesh
+                    m = trimesh.load(written, force="mesh", process=False)
+                    if len(m.faces):
+                        far = farthest(points, faces, np.asarray(m.vertices, float), np.asarray(m.faces))
+                        row["far_mm"] = far * mm_per_unit(points)
+                        # an alpha wrap stays within alpha + offset of its input; 5 % for the sampling and rounding
+                        bound = sum(DEFAULT_WRAP) * float(np.linalg.norm(points.max(0) - points.min(0))) * mm_per_unit(points) if name in ("default wrap", "cgal default") else sum(WRAP_MM)
+                        if group != "planted" and group not in PATCH_SHARES and is_closed(points, faces):
+                            row["volume_ratio"] = volume(np.asarray(m.vertices, float), np.asarray(m.faces)) / volume(points, faces)
+                        if name in ("printprep wrap", "mark wrap", "default wrap", "cgal wrap (meshlab)", "cgal default") and row["far_mm"] > 1.05 * bound and row.get("reason") in ("", "hidden_lost", "flat_side", "too_thin"):
+                            row["reason_without_far"], row["reason"] = row["reason"], "shape_added"
+                        # a filled patch has no fixed bound; farther than the patch was wide is wrong (#4466, comment 8150648881)
+                        if group in PATCH_SHARES and row["far_mm"] > extra["diameter_mm"] and row.get("reason") in ("", "hidden_lost", "flat_side", "too_thin"):
+                            row["reason_without_far"], row["reason"] = row["reason"], "shape_added"
+                row = {**extra, "set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
                 out.flush()
                 print(group, model, name, row["reason"] or "printable", f"{row['seconds']:.2f} s" if "seconds" in row else "", flush=True)
@@ -473,7 +661,7 @@ def report(path):
     with open(path) as file:
         rows = [json.loads(line) for line in file]
     unread = [r["model"] for r in rows if "unreadable" in r]
-    rows = best_of([r for r in rows if "unreadable" not in r])
+    rows = best_of([r for r in rows if "unreadable" not in r and "skipped" not in r])
     print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
           "surface hidden inside does not count, and the solid is not empty. *Seconds*: reading the original file, the work and writing an STL, first call in the process, on all processors and on one; failed runs count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
     groups = {}
@@ -519,6 +707,7 @@ def report(path):
               + "".join(f"\n- {r['model']} {r['tool']}: {r['reason'] or 'printable'}, second judge {r['second'] or 'printable'} {json.dumps(r['second_row'])}" for r in apart) + "\n")
     canary = {(r["model"], r["tool"]): r["reason"] for r in rows if r["set"] == "canary"}
     wrong = [k for k, v in canary.items() if (k[0] == "cube" or k[1] in OURS) and v != CANARY.get(k, "")]
+    wrong += [(r["model"], r["tool"], r["reason"]) for r in rows if r["set"] == "canary" and r["model"] == "holed sphere" and r["tool"] in ("autoholefill", "meshfix") and r["reason"] not in ("", "hidden_lost")]
     wrong += [(r["model"], r["tool"], "second judge") for r in twice if r["model"] == "cube" and r["second"] != ""]
     # and it has to refuse the closed side of the broken cube, or it could be one that takes everything
     wrong += [(r["model"], r["tool"], "second judge") for r in twice if (r["model"], r["tool"]) == ("broken cube", "printprep repair") and r["second"] == ""]

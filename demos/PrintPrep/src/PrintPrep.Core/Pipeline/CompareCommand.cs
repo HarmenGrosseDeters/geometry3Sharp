@@ -27,11 +27,13 @@ public static class CompareCommand
             case ["input", var model, var to]:
                 Write(Read(model), to);
                 return 0;
-            case ["run", ("repair" or "wrap" or "prepare") and var way, var from, var to]:
+            case ["run", ("repair" or "wrap" or "prepare" or "wrapmark" or "wrapdefault") and var way, var from, var to]:
                 // once, compiling the code included: the comparison's time limit is for one run, like the other tools
                 (DMesh3? result, string note, double[]? place, double seconds, double work) = Timed(way, from, to + ".timed.stl");
                 if (result != null) Write(result, to);      // every digit, for the judge; not timed
-                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds, work }));
+                double checking = LossMark.Last?.GetValueOrDefault("check_s") is double c ? c : 0;
+                (seconds, work) = (seconds - checking, work - checking);
+                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds, work, mark = LossMark.Last }));
                 return 0;
             case ["judge", var from, var to]:
                 output.WriteLine(JsonSerializer.Serialize(Judge(Read(from), Read(to))));
@@ -67,6 +69,8 @@ public static class CompareCommand
         {
             "repair" => RepairPipeline.Repair(input) is { Applied: true } r ? (r.Mesh, r.ResultPath.ToString(), null) : (null, "refused", null),
             "prepare" => PartPreparation.Prepare(input, openShells: false) is var p ? (p.Part, p.Message, [p.Scale, p.Moved.x, p.Moved.y, p.Moved.z]) : default,
+            "wrapmark" => LossMark.Wrap(input, plainDefaults: false),
+            "wrapdefault" => LossMark.Wrap(input, plainDefaults: true),
             _ => Wrap(input)
         };
         double worked = sw.Elapsed.TotalSeconds;
