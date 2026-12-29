@@ -39,11 +39,23 @@ nothing fails. "Clean" means closed, manifold, no self-intersection, no degenera
 |---|---|---|
 | Reading and writing OBJ, STL, OFF, PLY, 3MF, glTF/GLB | 467 print files read without lost area **[open: recheck of attributes]** | Reading drops a repeated triangle; STL also drops triangles whose corners weld. glTF is not axis- or unit-converted |
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean print pairs clean or consistently empty (November, `AllowOpenMeshes = true`); 60 of 60 with plain defaults on 28 December | Input must be closed and outward |
-| `SolidBooleanPipeline` | Web models, 2,100 operations: 576 right, none known wrong **[open: run on 100 unused pairs]** | Refuses 7 of 10 operations on web models |
+| `SolidBooleanPipeline` | 100 random pairs of web models: 122 of 204 judged operations right, none known wrong | Refuses 4 of 10 judged operations on web models (see below) |
 | `MeshRobustRepair` | **[open: fresh random files, by degree of damage, beside MeshFix]** | 17 of 300 web results are wrong without a mark. Can lose thin walls; some files take more than 20 s |
 | `MeshAlphaWrap` | **[open: comparison run beside CGAL]** | Goes inside through wide openings. Through a gap narrower than the ball it can still reach a space thinner than twice `Alpha`; `GuardNarrowPassages` does nothing where `Alpha` is at most twice `Offset` |
 | 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | Near the surface of self-intersecting models a few points differ |
+
+**Booleans of damaged files:** `SolidBooleanPipeline` repairs a defective input by itself, checks the result against the
+inputs as given, and refuses it where the check cannot confirm it. On 100 random pairs of web models (204 operations that
+could be judged) it answered 122, none of them wrong, and refused 82 (40 %). All 27 operations on closed files were
+answered. With a small opening (less than 1 % of the surface) 9 of 48 were refused, with large ones (above 20 %) 30 of 33.
+`Error` names the reason.
+
+Two settings return a result with a warning instead of a refusal: `RepairOnRefusalRefuseNotConfirmed = false`, and
+`RepairOnRefusalNewSurface = true`, which also closes openings by a guess. The warning `Report.RepairVolumeNotConfirmed`
+does not tell right from wrong: on 10 refused pairs these settings gave 23 right and 6 wrong results out of 30 operations,
+nearly all with the warning. Check such a result yourself
+([#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786), measured on `8c5fe36f0`).
 
 **Usable with a stated limit:** hole filling **[open: run with larger holes]**; `MeshOffset` **[open: run beside OpenVDB]**
 (slow at small distances); tetrahedral meshing **[open: run on 200 models]** (the default fills an alpha wrap and is less
