@@ -40,6 +40,16 @@ class MeshFix(unittest.TestCase):
         self.assertIn("| web | clean | 1 | 0 | 1 | 0 | 1 |", out.getvalue())
 
 
+    def test_gets_the_corners_joined(self):
+        v, f = box(0, 0, 0, 1, 1, 1)
+        lv, lf = rr.loose(v, f)
+        lv, lf = [tuple(-0.0 if x == 0 and i % 2 else x for x in p) for i, p in enumerate(lv)], list(lf) + [(0, 1, 0)]
+        self.assertEqual(len(lv), 36)
+        wv, wf = rr.welded(lv, lf)
+        self.assertEqual((len(wv), len(wf)), (8, 12))
+        self.assertEqual([[tuple(wv[i]) for i in t] for t in wf], [[tuple(v[i]) for i in t] for t in f])
+
+
 class Judge(unittest.TestCase):
     def setUp(self):
         self.big = box(0, 0, 0, 10, 10, 10)

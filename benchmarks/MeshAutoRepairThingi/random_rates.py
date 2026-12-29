@@ -178,12 +178,25 @@ def read_g3ar(path):
     return verts, tris
 
 
+def welded(verts, tris):
+    """the mesh with equal points joined, without the triangles that repeat a corner. Many files hold every face, or every triangle, with corners of its own;
+    MeshFix takes the joined corners from its caller, and read as they are such files are loose triangles to it. Our repair joins them itself"""
+    import numpy as np
+    v, f = np.asarray(verts, np.float64).reshape(-1, 3) + 0.0, np.asarray(tris, np.int32).reshape(-1, 3)      # (+ 0.0: -0 and 0 are one place)
+    v, where = np.unique(v, axis=0, return_inverse=True)
+    f = where.reshape(-1)[f].astype(np.int32)
+    return v, f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+
+
+def loose(verts, tris):
+    """the mesh with three corners of its own for every triangle"""
+    return [verts[i] for t in tris for i in t], [(3 * k, 3 * k + 1, 3 * k + 2) for k in range(len(tris))]
+
+
 def meshfix_tool(mode, in_g3ar, out):
     """one MeshFix call in its own process, so that the time limit holds for it as for our repair; the time is the call's, without starting Python"""
-    import numpy as np
     import pymeshfix
-    verts, tris = read_g3ar(in_g3ar)
-    v, f = np.asarray(verts, np.float64).reshape(-1, 3), np.asarray(tris, np.int32).reshape(-1, 3)
+    v, f = welded(*read_g3ar(in_g3ar))
     start = time.perf_counter()
     rv, rf = pymeshfix.clean_from_arrays(v, f, remove_smallest_components=MESHFIX[mode])
     ms = 1000 * (time.perf_counter() - start)
@@ -314,9 +327,9 @@ def run(cases, out, data, modes):
         emit(w, {"id": CANARY, "source": "canary", **row, **prov})
         if not canary_ok(row):
             sys.exit("CANARY FAILED: the run is invalid")
-        for m in [m for m in modes if m in MESHFIX]:       # a clean closed box has to come through MeshFix as it is, or it was not run
+        for m in [m for m in modes if m in MESHFIX]:       # a closed box, stored as loose triangles, has to come through MeshFix as it is, or it was not run
             box = os.path.join(td, "box.g3ar")
-            ra.write_g3ar(box, *ra._make_box_verts_tris(0, 0, 0, 1, 1, 1))
+            ra.write_g3ar(box, *loose(*ra._make_box_verts_tris(0, 0, 0, 1, 1, 1)))
             fixed = repair_and_judge(box, m, td)
             print("canary", m, fixed["verdict"], fixed.get("library"), flush=True)
             if fixed["verdict"] != "right":
