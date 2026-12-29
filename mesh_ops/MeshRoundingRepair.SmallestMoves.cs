@@ -16,7 +16,7 @@ namespace g3
         // halvings of a move that are tried: 2^-52 of a move is below the last place of every coordinate it can change
         const int SmallestMoveHalvings = 52;
         // its own work limit, per call: the searches before it may have used up theirs
-        const long SmallestMoveMaxPairTests = 250000;
+        internal long SmallestMoveMaxPairTests = 250000;
 
         // the vertices' positions (NaN: no vertex), to come back to
         Vector3d[] positions_now()
