@@ -16,7 +16,7 @@ namespace gs
         {
             double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
             return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads, GuardNarrowPassages = WrapGuardNarrowPassages,
-                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false, Shared = shared };
+                RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false, Shared = shared, MeasureLostSurface = false };
         }
 
         const int DeviationSamples = 20000;

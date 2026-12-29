@@ -6,10 +6,8 @@ using PrintPrep.Core.Checks;
 using PrintPrep.Core.Pipeline;
 
 // WrapLossProbe <list.csv or ids> <meshes dir> <out.jsonl> [modes]     one row per file and setting (#4466, loss mark)
-if (Environment.GetEnvironmentVariable("DIRS") is { } dd) AlphaWrapLostSurface.Directions = int.Parse(dd);
-if (Environment.GetEnvironmentVariable("FAR") is { } ff) AlphaWrapLostSurface.MaxFar = int.Parse(ff);
 string dir = args[1], outPath = args[2];
-string[] modes = args.Length > 3 ? args[3].Split(',') : ["fine", "d20", "d100"];
+string[] modes = args.Length > 3 ? args[3].Split(',') : ["fine", "d20", "d20fit", "d100", "d100fit"];
 foreach (string id in args[0].Split(','))
 {
     DMesh3 input;
@@ -27,29 +25,19 @@ foreach (string id in args[0].Split(','))
     {
         var wrap = new MeshAlphaWrap(input) { MaxThreads = 1 };
         if (mode == "fine") { double u = 1 / WrapUnit(input); wrap.Alpha = WrapCorrection.CoarseDetailMm * u; wrap.Offset = WrapCorrection.DistanceMm * u; }
-        if (mode == "d100") wrap.RelativeAlpha = 100;
+        if (mode.StartsWith("d100")) wrap.RelativeAlpha = 100;
+        wrap.FitToInput = mode.EndsWith("fit");
         var sw = Stopwatch.StartNew();
         bool ok = wrap.Compute() && wrap.Status == MeshAlphaWrap.WrapStatus.Success;
         double wrapTime = sw.Elapsed.TotalSeconds;
         var row = new Dictionary<string, object> { ["model"] = name, ["mode"] = mode, ["ok"] = ok, ["tris"] = input.TriangleCount, ["wrap_s"] = wrapTime, ["diag_mm"] = diag / unit, ["alpha_d"] = wrap.UsedAlpha / diag, ["offset_d"] = wrap.UsedOffset / diag };
         if (ok)
         {
-            double t = wrap.UsedOffset + 0.01 * diag;
-            sw.Restart();
-            AlphaWrapLostSurface.Sample(input, wrap.Result, t, t, null, () => false, out _, out _, out _);
-            row["measure_s"] = sw.Elapsed.TotalSeconds;
             row["wrap_tris"] = wrap.Result.TriangleCount;
-            // distances in full up to a tenth of the diagonal; surface that is seen in more directions is asked from half a percent on
-            AlphaWrapLostSurface.Sample(input, wrap.Result, wrap.UsedOffset + 0.1 * diag, wrap.UsedOffset + 0.0025 * diag, null, () => false, out byte[] seen, out double[] d, out int[] w);
-            double asked = 0, all = 0;
-            for (int i = 0; i < d.Length; i++) { asked += w[i]; all += seen[i] * w[i]; }
-            row["seen"] = all / asked;
-            foreach ((string key, double tol) in new[] { ("o+.25", wrap.UsedOffset + 0.0025 * diag), ("o+.5", wrap.UsedOffset + 0.005 * diag), ("o+1", t), ("o+2", wrap.UsedOffset + 0.02 * diag) })
-            {
-                double lost = 0;
-                for (int i = 0; i < d.Length; i++) if (d[i] > tol) lost += seen[i] * w[i];
-                row[key] = all > 0 ? lost / all : -1;
-            }
+            row["measure_s"] = wrap.PhaseMilliseconds["lost_surface"] / 1000.0;
+            row["wrap_s"] = wrapTime - wrap.PhaseMilliseconds["lost_surface"] / 1000.0;
+            row["share"] = wrap.LostSurfaceShare;
+            row["lost"] = wrap.LostSurface;
         }
         string line = JsonSerializer.Serialize(row);
         Console.WriteLine("ROW " + line);
