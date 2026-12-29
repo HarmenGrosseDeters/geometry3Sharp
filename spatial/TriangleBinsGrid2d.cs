@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -45,8 +45,15 @@ namespace g3
             bins_x = MathUtil.ToIntSaturating(bounds.Width / cellsize) + 2;
             bins_y = MathUtil.ToIntSaturating(bounds.Height / cellsize) + 2;
             grid_bounds = new AxisAlignedBox2i(0, 0, bins_x-1, bins_y-1);
+            int binCount = bins_x * bins_y;
+            int storageCount = binCount;
+            if (binCount >= 0) {
+                long storageLong = (1L + binCount / 2048) * 2048;
+                if (storageLong <= int.MaxValue)
+                    storageCount = (int)storageLong;
+            }
             bins_list = new SmallListSet();
-            bins_list.Resize(bins_x * bins_y);
+            bins_list.Resize(storageCount);
         }
 
 
@@ -196,8 +203,7 @@ namespace g3
             if (imin.y > imax.y || imin.x > imax.x)
                 yield break;
             long first = (long)imin.y * bins_x + imin.x, last = (long)imax.y * bins_x + imax.x;
-            long storage = (1L + bins_list.Size / 2048) * 2048;
-            if (first < 0 || last >= storage)
+            if (first < 0 || last >= bins_list.Size)
                 throw new ArgumentOutOfRangeException("triangle", "TriangleBinsGrid2d: the triangle reaches bins outside the grid");
             for (int yi = imin.y; yi <= imax.y; ++yi)
                 for (int xi = imin.x; xi <= imax.x; ++xi)

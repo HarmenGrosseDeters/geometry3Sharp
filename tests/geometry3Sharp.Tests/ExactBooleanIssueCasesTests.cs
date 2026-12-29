@@ -403,12 +403,16 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Scale(small, new Vector3d(1, -1, 1), Vector3d.Zero, true);
             var d = Run(big, small, Ops.Difference);
             AssertCleanResult(d, 1 - 0.01 * 0.55, 1e-12, "mirrored, fixed orientation");
-            // without the orientation fix both are inside out: their solids are empty, so is the difference
+            // without the orientation fix both are inside out and refused as that; taken as given their solids are empty, so is the difference
             DMesh3 big2 = Box(0, 0, 0, 1, 1, 1), small2 = Box(0.45, 0.45, 0.45, 0.55, 0.55, 1.5);
             MeshTransforms.Scale(big2, new Vector3d(1, -1, 1), Vector3d.Zero, false);
             MeshTransforms.Scale(small2, new Vector3d(1, -1, 1), Vector3d.Zero, false);
             Assert.True(ResultChecks.Volume(big2) < 0);
-            var d2 = Run(big2, small2, Ops.Difference);
+            var d2 = new ExactMeshBoolean(big2, small2, Ops.Difference);
+            Assert.False(d2.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, d2.Status);
+            d2.RefuseInsideOutInputs = false;
+            Assert.True(d2.Compute(), d2.Error);
             Assert.Equal(0, d2.Result.TriangleCount);
         }
 
@@ -485,12 +489,20 @@ namespace geometry3Sharp.Tests
         {
             // https://github.com/CGAL/cgal/issues/9467 and https://github.com/libigl/libigl/issues/1998 (prose only):
             // inside-out inputs (unbounded volume, negative winding). ExactMeshBoolean treats a consistently inside-out
-            // mesh as winding number -1: its solid is empty (documented at the class)
+            // mesh as winding number -1: its solid is empty (documented at the class), so such an input is refused; with RefuseInsideOutInputs = false it is taken as given
             DMesh3 a = Box(0, 0, 0, 2, 2, 2), b = Box(1, 1, 1, 3, 3, 3);
             b.ReverseOrientation();
-            AssertCleanResult(Run(a, b, Ops.Union), 8, 1e-12, "union");
-            Assert.Equal(0, Run(a, b, Ops.Intersection).Result.TriangleCount);
-            AssertCleanResult(Run(a, b, Ops.Difference), 8, 1e-12, "difference");
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                var x = new ExactMeshBoolean(a, b, op);
+                Assert.False(x.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, x.Status);
+                x.RefuseInsideOutInputs = false;
+                Assert.True(x.Compute(), x.Error);
+                if (op == Ops.Intersection)
+                    Assert.Equal(0, x.Result.TriangleCount);
+                else
+                    AssertCleanResult(x, 8, 1e-12, op.ToString());
+            }
         }
     }
 }

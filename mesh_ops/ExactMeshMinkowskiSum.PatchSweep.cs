@@ -810,7 +810,7 @@ namespace g3
             bool certifiedRight,
             bool leftoverCure = false)
         {
-            var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var op = new ExactMeshBoolean(left, right, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 AllowOpenMeshes = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse,
                 SafeRounding = forceSafeRounding || SafeRounding,
