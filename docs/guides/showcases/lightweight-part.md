@@ -61,6 +61,7 @@ Experimental: `MeshMiteredOffset` needs `#pragma warning disable G3EXP005` (see 
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_gyroid_infill -->
 ```csharp
+#pragma warning disable G3EXP005
 var inset = new MeshMiteredOffset {
     Mesh = solidBracket,
     Mode = MeshMiteredOffset.OffsetModes.Inward,
@@ -69,6 +70,7 @@ var inset = new MeshMiteredOffset {
 };
 if (!inset.Compute() || !inset.RoundingClean || inset.Result == null)
     throw new InvalidOperationException("Inward mitered shell failed: " + inset.Error);
+#pragma warning restore G3EXP005
 
 AxisAlignedBox3d coreLocalBox = new AxisAlignedBox3d(
     new Vector3d(2.5, 2.5, 2.5) * scale,

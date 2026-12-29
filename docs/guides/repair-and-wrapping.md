@@ -60,7 +60,7 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToArray()) {
 }
 ```
 
-This changes `mesh`. More: [which filler for which hole](#hole-filling).
+This changes `mesh`. `AutoHoleFill` already tries the three fillers; if it returns `false`, use `MeshRobustRepair` ([Repair a broken file](#repair-a-broken-file)). More: [which filler for which hole](#hole-filling).
 
 ---
 

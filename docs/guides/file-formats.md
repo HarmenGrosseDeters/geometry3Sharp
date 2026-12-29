@@ -38,6 +38,8 @@ if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
     if (res.code != IOCode.Ok)
         Console.WriteLine(res.message);
+} else {
+    Console.WriteLine("failed to read scan.glb");
 }
 
 // Write several named parts into one .3mf file (read back with StandardMeshReader.ReadMeshes)

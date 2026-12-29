@@ -8,6 +8,7 @@ Settings, statuses and measured limits of the two offset classes. Back to the [t
 
 - **Namespace & class:** `gs.MeshOffset`
 - **Input / mutability:** Takes a closed, clean `DMesh3`; outputs a new offset (`Distance > 0`) or inset (`Distance < 0`) `DMesh3`.
+- **Status and cancellation:** Check `Compute()` and read `ResultStatus` (type `MeshOffset.Status`). `MeshOffset` has no `Error` property. Cancel with `CancelF` (`Func<bool>`).
 - **Guarantees & limits:** Dual-contours the exact signed distance field on a grid of `RelativeCellSize * |Distance|` (default `1/4`, maximum `1/2`), keeping inner voids and sharp creases where offset sheets meet.
   - Closed, manifold, and scale-free (bit-identical under power-of-two scaling).
   - **Far from the origin (#1802):** a part whose box centre is more than 16 of its extents (the larger of its box's largest side and `|Distance|`) from the origin in a coordinate is offset on a copy translated near the origin (exactly) and translated back, so at UTM coordinates the result is the near-origin result translated, with one rounding per coordinate.
@@ -209,6 +210,7 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 - **Strictly-convex Voronoi-cone corners (C1):** Applies at Tier-1 vertices (strictly convex interior manifold vertices with multi-face patches planar within `64 * ulp(M)`, no reflex/intra-patch-reflex or non-manifold edges, and no bisector caps). Builds a Voronoi-cone cell (`P_v`) snapped to `ExactPosKey` with exact cap guard (`unsnapSlab == 0`), failing closed to legacy.
 
   Clip/snap accuracy is `clipEps * d`; unrounded `SymDiff <= 8 * ulp(M) * area` (default `SafeRounding <= 2.41e-11 * area`), oracle PASS, non-C1 paths bit-identical, and `CubeSphere8-16` / `N2114` pieces drop 25.7–37.1 % (1.43–1.77x faster).
+- **Cancellation:** Unlike `MeshOffset` (`CancelF`), `MeshMiteredOffset` cancels via `Cancellation` (`CancellationToken`, default `CancellationToken.None`).
 - **Empty result:** an `Inward` inset that consumes the whole solid gives `Status == Empty` with an empty `Result`, and `Compute()` returns **true** for it (a valid outcome of an inset). `MeshOffset` reports the same situation as `Empty` with `Compute()` **false**: test the status, not only the return value, when both are used (#1786).
 - **Example:** [MiteredOffsetExample.cs](../examples/MiteredOffsetExample.cs); comparison with SDF/certified offsets: [Tutorial 4](tutorials/04-booleans-and-offsets.md)
 
