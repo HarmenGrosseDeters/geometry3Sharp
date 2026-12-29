@@ -1,27 +1,28 @@
 # Open topics
 
-The open issues of geometry3Sharp by area, one line each, as of 2026-12-28 (Berlin). The issue holds the state and the
+The open issues of geometry3Sharp by area, one line each, as of 2026-12-29 (Berlin). The issue holds the state and the
 numbers. A session that opens or closes an issue updates its line here. The earlier board, with its history per topic, is
 [at 4d423f74](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md).
 The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 
 ## Exact booleans
 
-- #3569 Experiment: breed test cases that break the exact Boolean (evolutionary search against random)
 - #3983 Source ids: tell which input triangle every output triangle comes from, in one form across operations
 - #3982 ExactMeshPartition: success rate on real solids, causes of failures, missing outputs
 - #3736 Exact boolean takes 33 s for 8,652 and 228 triangles (web pair 301)
-- #3669 Union of two solids touching at a vertex of high valence is quadratic, out of memory at 32,000 sides
 - #3379 ExactMeshBoolean: rounding can push touching parts through each other at a shared edge, RoundingClean stays ...
 - #2751 Boolean package: open items handed over from #1774 and the net48 limb-kernel port (#929)
 - #1047 20 s rule: ExactMeshBoolean on Thingi10K 42327 with its rotated copy takes 18 to 26 s per operation; the time ...
 - #3913 G8: Can the last unclean rounded results be cured? (proof-first study and pre-registration)
-- #4407 SolidPlaneCut: the exact way gives the two halves cut faces that nearly coincide (slow partitions of the pieces)
 - #4397 Partition: a contact along a side that the rounding made is reported as clean
+- #4548 Booleans of open meshes made of many loose patches take up to a minute: every border loop is summed on its own
+- #4547 Options to finish: ExactMeshBoolean.RoundingRetryOrders and RoundingConflictSearch
+- #4537 Booleans of open meshes run nearly serially: the largest pieces of work all go to one thread
+- #4496 Option to finish: SolidBooleanPipeline.BatchUnion
+- #4491 Option to finish: ExactMeshBoolean.RoundingLeftoverCure
 
 ## Repair
 
-- #3733 Repair: notice a wrong shape without knowing the right one (test of new checks)
 - #3719 MeshRobustRepair: Solidify fills narrow gaps and closes open shells with a false lid, without a mark in ...
 - #3693 20 s rule: MeshRobustRepair takes 26-29 s on 312-600 triangles stored twice (a wrap that is thrown away)
 - #3494 Repair: alpha wrap reports success although it is only a thin skin (up to 98 % of the solid missing)
@@ -32,11 +33,15 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2230 20 s rule: box-tree self-joins quadratic on fan-capped cylinders (128k triangles: pipeline 194 s, ...
 - #2221 Repair 2.0: MeshRobustRepair speed and frame invariance (step 0: baseline, upper bounds, literature)
 - #4191 SmoothedHoleFill: the smoothing undoes OffsetDistance almost completely
-- #4178 SmoothedHoleFill: Apply() is true though remeshing the surroundings tore the surface open
-- #4400 20 s rule: MeshRobustRepair takes 70 s for 1,000 small cracked boxes (part_solid asks the exact winding number)
 - #4388 MeshRobustRepair refuses a right result for a body inside a solid with cracks
 - #4386 MeshRobustRepair: a small far part comes out flat and is accepted without a mark
-- #4322 20 s rule: four MeshRobustRepair tests take 10 to 30 s alone (two are single library calls above 20 s)
+- #4579 NaN or infinite input is not refused by auto repair, Remesher, Reducer and two hole fillers
+- #4576 MeshRobustRepair: hollow of a thin-walled box that crosses a larger box is filled without a mark
+- #4497 Options to finish or drop: repair checks without a passed test
+- #4494 Option to finish: MeshRobustRepair.KeepExactOnLoss
+- #4467 Experiment registration: run the two orientation readings of MeshRobustRepair side by side
+- #4428 MeshRobustRepair: the check for lost pieces takes most of the time of small repairs (a test takes 23.5 s)
+- #4425 20 s rule: MeshRobustRepair takes 30 s to 3 minutes on three web files (exact winding numbers when sorting lost ...
 
 ## Offsets
 
@@ -45,18 +50,21 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3134 Offset real-data census on Thingi10K at PrintPrep distances (MeshOffset & MeshMiteredOffset)
 - #2623 MeshOffset on Thingi10K: 15 % of the cases are band-uncertified (89 of 514)
 - #1806 MeshMiteredOffset speed: thin parts and flat terrain take about 15 times the achievable time (parked)
+- #4498 Options to finish or drop: MeshOffset.LargerCells and SheetExtension
+- #4495 Option to finish: MeshMiteredOffset.RepairRetryOrders
+- #4492 Option to finish: MeshOffset.RefineUncertified and FallbackToFinerCell
+- #4477 MeshMiteredOffset: single corner polyhedron dropped at MiterLimit &lt;= 16.0 (235279) + 1224387 clean_models.csv ...
 
 ## Terrain
 
 - #3852 Later: route search with a slope limit on a height grid (from the lignite demo)
 - #2971 Terrain routing: no grade-limited geodesic (surface-shortest path violates 6-10 degree limits by 8-54 degrees)
-- #4103 TerrainPolygonStatistics: many thin slanted holes are several times slower than expected
+- #4480 GeoTiffReader returns positions in degrees without saying so; terrain tools then give nonsense
 
 ## Meshing, remeshing and reduction
 
-- #4024 ConstrainedDelaunayMesh2: quadratic time on a sheared comb (64,000 corners: 67 s)
+- #4622 Reducer moves single vertices far outside the model without a report (4 of 84 fresh web models)
 - #4081 SmoothedHoleFill: 71 s on a rim of 374 short edges, six remeshed fills are thrown away for a few triangles at ...
-- #4071 MarchingCubes evaluates the field four times per grid point (MarchingCubesPro: once)
 - #3297 Tet meshing: follow the input with far fewer tets (successor of #2736)
 - #3308 QuadRemesher: the second try of the default check takes up to 58 s on one input (20 s rule)
 - #2964 MeshTetrahedralization: thin slab (seam) gets 15 % volume drift and 9 m boundary deviation at default alpha, ...
@@ -64,26 +72,34 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #2229 Remesh 2.0: clean safe remeshing and reduction against meshoptimizer and PMP (step 0: baseline, reference ...
 - #3190 VolumetricMeshUntangler: >20 s on 165k-170k boundary-locked hex meshes (50881, 636816)
 - #3092 [Parked] Hex meshing Stage 0 (Option B octree-dual): pre-registered design, canaries, and HexMe + Thingi10K ...
-- #4200 Reducer: the projection can leave a small part on the wrong side of the surface
 - #4171 Over 20 s: guarded remesh with crossings (43 s at 79k triangles) and Reducer with a two-sided limit (25 s at 353k)
+- #4613 Remesher: tell the caller how much of an open mesh is lost, and warn in g3cli remesh
+- #4607 RemesherPro and RegionRemesher eat a mesh away with their defaults (up to 98 % of the area, no warning)
+- #4590 Remesher and GuardedRemesh eat open borders with plain defaults, and nothing reports it
+- #4580 Remesher normal-flip guard and two projection targets: faults with non-default options
+- #4520 Reducer and Remesher lose volume at low triangle counts
+- #4502 QualityMesh2: diagnose 33 Steiner-limit blow-ups and 46 bad-triangle cases from #4451
+- #4493 Option to finish: Reducer.MaxDeviationTwoSided
 
 ## Other modules
 
-- #4050 Checks for crossing triangles are quadratic for many long thin turned triangles
 - #3426 PointCloudSurface refuses thin walls and scan-like clouds (AmbiguousOrientation)
-- #3366 Plane cut: a closed, right solid or an honest failure (class map, registration, results)
-- #3739 SolidFracture: rough break faces
 - #3714 Automatic bones and skin weights for humanoid figures (pre-registration)
 - #3248 PrintPrep: more than 90 % of Thingi10K printable
 - #3204 Lignite feature integration: exact collision, convex proxies, Minkowski, swept volume, mitered offset ...
 - #3130 MeshConvexDecomposition: diagnose 35/100 Thingi10K models exceeding 20 s (profile before fixing)
 - #3128 ExactMeshSweptVolume (PR 2): 6-DOF rotation real-data & canary pre-registration
-- #3084 Approximate convex decomposition (MeshConvexDecomposition): design and pre-registered Thingi10K vs CoACD ...
 - #2782 Research track 3 (pre-registration): robust medial axis / skeleton pruning by carried volume and flow
 - #4136 MeshSheetExtension: a sheet curved towards its rim is treated as flat (grazing exits accepted)
-- #4215 MeshPrincipalCurvature: no valid vertex on a closed mesh in a tiny frame far from the origin (seed 1603550)
 - #4205 UV atlas takes 340 s on a 77,000-triangle model: SLIM on every folded chart in every split round
 - #4351 Data layout and allocations: where the time goes
+- #4577 SLIM: a better start map for cut models, where today's maps are flip-free but unusably distorted (after the beta)
+- #4570 ExactMeshSweptVolume at defaults: out of memory on a clean 181k-triangle model, 11 of 30 large models over 20 s
+- #4513 TpmsLattice: default Gyroid sheet has ~1.55 cubes/wall; auto TwoLevelSheet vs Divisions=24
+- #4508 UVAtlasGenerator: a very long chart shrinks all other charts in the atlas
+- #4500 Options to label experimental: wrap features without a success rate
+- #4499 Options to measure or remove: no real-model result found
+- #4463 MeshLoopClosure.CloseStraight: crossing check of a tall wall takes 46 s (quadratic in the rows)
 
 ## Tests, bug hunt and checks
 
@@ -103,6 +119,12 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #929 [local] net48 vs net10 runtime comparison: booleans and alpha wrap, then re-measure the net10-only and ...
 - #4098 Release rates: repair and file formats on random real files (registration and results)
 - #4289 Sorting of the 19 feature pull requests 4263 to 4281 (triage, not a review)
+- #4614 Bug-hunt leftovers outside the core features (look again 11 January)
+- #4565 CI workflow comments point at moved or removed documents (owner edit)
+- #4466 Core quality bars: the larger runs (registration and results)
+- #4453 Silent-error search: cut classes, spatial queries, hull, skin weights, skeleton and roofs
+- #4451 Audit: non-core features at plain defaults on real and hard inputs at 0ceb275d
+- #4431 Runtime watch: outliers
 
 ## Demos
 
@@ -110,10 +132,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #3603 Lignite demo: click-to-drive routes ignore sideways tilt
 - #3600 LigniteDesktop: the end walls of an excavator sweep are cut vertical
 - #3191 Lignite demo: three parked dump-plan and travel problems after concept C
-- #3042 Lignite demo: spreader items carried over from #2898 and parked batched atlas draw (#2947)
 - #3000 Lignite demo stress test: reality, adversarial cuts, frame invariance (pre-registration)
-- #2960 Lignite demo as real-use stress test: pre-registration (geology volumes, geodesic roads, 2D planning, ARAP)
 - #2291 Demos: library options not exposed
+- #4597 Lignite demo: cut pieces grow and digging gets slower (since about 18 December)
 
 ## Decided against (not to be revived without a new decision)
 

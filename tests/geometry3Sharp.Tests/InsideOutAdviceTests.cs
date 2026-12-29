@@ -77,8 +77,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ByNesting_ASelfIntersectingInputWithAnInsideOutPart_TheMessageNamesTheSelfIntersections_NotByNesting()
         {
-            var p = new SolidBooleanPipeline(Parts(DentedThroughBox()), D) { Orientation = Nesting };
+            // (by default the same text comes first, and behind it what the repair did)
+            var withRepair = new SolidBooleanPipeline(Parts(DentedThroughBox()), D) { Orientation = Nesting };
+            Assert.False(withRepair.Compute());
+            var p = new SolidBooleanPipeline(Parts(DentedThroughBox()), D) { Orientation = Nesting, RepairOnRefusal = false };
             Assert.False(p.Compute());
+            Assert.Equal(p.Status, withRepair.Status);
+            Assert.StartsWith(p.Error + ". RepairOnRefusal ", withRepair.Error);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.InsideOutInput, p.Status);
             Assert.Null(p.Result);
             Assert.Equal(1, p.Report.InsideOutCells);
