@@ -97,7 +97,7 @@ An input that is not closed (in the winding number sense: every edge used equall
 ### Volume Gradient (`--volume-gradient`)
 
 `boolean ... --volume-gradient <out.csv|out.json>` also writes the gradient of the volume of the exact result (before
-rounding) with respect to every input vertex (`BooleanVolumeGradient`, [guide](../../../docs/guides/booleans-and-imprint.md#volume-gradient-booleanvolumegradient)).
+rounding) with respect to every input vertex (`BooleanVolumeGradient`, [guide](../../../docs/guides/booleans-more.md#volume-gradient-booleanvolumegradient)).
 The option is off by default; without it the boolean runs as before. It turns on `ExactMeshBoolean.RetainClassification`,
 which does not change the result. Every input must be closed.
 
@@ -349,7 +349,7 @@ g3cli solid_boolean workpiece.obj sheet.obj cut.obj --op difference \
 
 ## `sheet_extend` & `sheet_extend_diagnose`
 
-Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface. **Experimental:** it often refuses on real sheets, and an accepted extension can miss a curved surface ([measured limits](../../../docs/guides/booleans-and-imprint.md#a-sheet-that-ends-short-of-the-surface)).
+Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface. **Experimental:** it often refuses on real sheets, and an accepted extension can miss a curved surface ([measured limits](../../../docs/guides/booleans-cutting.md#a-sheet-that-ends-short-of-the-surface)).
 
 ```bash
 # Read-only rim diagnosis (runs[], max_depth_relative, u_relative_to_workpiece)
