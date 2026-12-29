@@ -39,12 +39,11 @@ namespace g3
                 mesh.normals.ResizeLikePushBack(3 * nv);
                 mesh.normals.SetFirstRepeating(new float[] { 0, 1, 0 }, 3 * nv);
             }
-            mesh.vertices_refcount.AllocateBulk(nv);
             mesh.vertex_edges.BuildFrom(nv, vertexEdgeBegin, vertexEdges);
             short[] vrefs = new short[nv];
             for (int v = 0; v < nv; ++v)
                 vrefs[v] = (short)(1 + corners[v]);
-            mesh.vertices_refcount.RawRefCounts.SetFirst(vrefs, nv);
+            mesh.vertices_refcount.AdoptBulk(vrefs);
             // (triangles: corners and edge ids, one count each)
             mesh.triangles.ResizeLikePushBack(3 * nt);
             mesh.triangles.SetFirst(tris, 3 * nt);

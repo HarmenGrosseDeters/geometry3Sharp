@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         }
 
         static ExactMeshBoolean Union(DMesh3 prism, DMesh3 box) =>
-            new ExactMeshBoolean(prism, box, ExactMeshBoolean.Operations.Union) { CountInsideOutCells = true };
+            new ExactMeshBoolean(prism, box, ExactMeshBoolean.Operations.Union) { CountInsideOutCells = true, RefuseInsideOutInputs = false };
 
         // coordinates as a file has them: float (digits 0) or some digits after the point. The triangle on the axis is then up to a thousandth of its length wide
         static Func<Vector3d, Vector3d> Written(int digits, Func<Vector3d, Vector3d> place, double shift)

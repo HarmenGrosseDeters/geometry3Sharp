@@ -160,6 +160,11 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.6, 0.4, 0.7)) }.Generate().MakeDMesh();
             var eb = new ExactMeshBoolean(a, box, ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            if (name == "inside-out") {
+                Assert.False(eb.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, eb.Status);
+                eb.RefuseInsideOutInputs = false;
+            }
             bool ok = eb.Compute();
             Assert.True(ok == (eb.Status == ExactMeshBoolean.BooleanStatus.Success), name + ": status and return value disagree");
             Assert.True(ok, $"{name}: {eb.Status} {eb.Error}");

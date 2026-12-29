@@ -415,6 +415,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_dispatch_guard.py' -v
           python3 -m unittest discover -s tools -p 'test_net48_split.py' -v
           python3 -m unittest discover -s tools -p 'test_linux_split.py' -v
+          python3 -m unittest discover -s tools -p 'test_time_rule_rerun.py' -v
           python3 tools/check_docs.py
       # the print preparation demo with its tests (demos/PrintPrep, owner 2026-12-21): always built (an API change that breaks it shows)
       - name: Build the print preparation demo (demos/PrintPrep)
@@ -595,17 +596,35 @@ jobs:
         if: steps.flagged.outputs.run == 'true'
         with:
           dotnet-version: 10.0.x
-      # (a failure here does not end the job: a test without a passed result alone stays judged on its full-run time, and the report lists it)
-      - name: Run them alone (one test class at a time)
+      # what the last master run could not fit into its time (tools/time_rule_rerun.py); without it, the longest tests go first
+      - name: What the last run left
+        if: steps.flagged.outputs.run == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=time-rule-pending&per_page=30" --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "master")][0].archive_download_url // empty')
+          if [ -n "$url" ]; then gh api "$url" > pending.zip; unzip -o pending.zip -d last; fi
+      # (no chunk starts after 38 minutes and the one running at 43 is killed, so the step ends by itself; a test not started yet
+      # is not judged in this run and goes first in the next one)
+      - name: Run them alone (one test class at a time, as many as fit)
         if: steps.flagged.outputs.run == 'true'
         continue-on-error: true
         timeout-minutes: 45
-        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "Category!=Nightly&($(cat flagged.txt))" --logger "trx;LogFileName=flagged.trx" --results-directory flagged-results -- xUnit.ParallelizeTestCollections=false
+        run: >
+          python3 tools/time_rule_rerun.py full/*.trx --isolated alone/test-results/alone.trx --pending last/pending.txt
+          --pending-out pending.txt --not-judged-out not-judged.txt --results flagged-results --budget-seconds 2280 --stop-seconds 2580
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.flagged.outputs.run == 'true'
+        with:
+          name: time-rule-pending
+          path: pending.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always() && steps.flagged.outputs.run == 'true'
         with:
           name: flagged-alone-results
-          path: flagged-results/flagged.trx
+          path: flagged-results/
           if-no-files-found: ignore
       - name: Judge
         run: |
@@ -621,8 +640,9 @@ jobs:
           iso=(); slow=()
           if [ -f alone/test-results/alone.trx ]; then iso=(alone/test-results/alone.trx)
           else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): its tests are run alone in this job instead; one without a passed result stays on its full-run time."; fi
-          if [ -f flagged-results/flagged.trx ]; then iso+=(flagged-results/flagged.trx); fi
-          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}"); fi
+          if ls flagged-results/*.trx > /dev/null 2>&1; then iso+=(flagged-results/*.trx); fi
+          # (not-judged.txt is missing when the re-run step failed: every test is judged)
+          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}" --not-judged not-judged.txt); fi
           if [ -f alone/slow-tests.txt ]; then slow=(--slow-list alone/slow-tests.txt)
           else note "slow-tests.txt is missing: the Slow tags are not known, untagged tests of 5 s or more are reported without them."; fi
           base=()
