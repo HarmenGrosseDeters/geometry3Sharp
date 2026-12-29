@@ -238,6 +238,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TetStatus.Cancelled, cancelled.Status);
             Assert.Null(cancelled.Result);
             Assert.False(cancelled.UsedWrap);
+
+            // 11. Empty input: Wrap is set while Result is null -> UsedWrap must be false (kills mutant: Wrap != null)
+            var empty = new MeshTetrahedralization(new DMesh3());
+            Assert.False(empty.Compute());
+            Assert.Equal(TetStatus.WrapFailed, empty.Status);
+            Assert.NotNull(empty.Wrap);
+            Assert.Null(empty.Result);
+            Assert.False(empty.UsedWrap);
+
+            // 12. Wrap producing a Result with non-Success status (InputNotFollowed) -> UsedWrap must be true (kills mutant: Result != null && Wrap != null && Status == Success)
+            var notFollowed = new MeshTetrahedralization(box) { Method = TetMethod.AlphaWrap, MaxRelativeDistance = 1e-9, FidelityRetries = 0 };
+            Assert.False(notFollowed.Compute());
+            Assert.Equal(TetStatus.InputNotFollowed, notFollowed.Status);
+            Assert.NotNull(notFollowed.Wrap);
+            Assert.NotNull(notFollowed.Result);
+            Assert.True(notFollowed.UsedWrap);
         }
     }
 }
