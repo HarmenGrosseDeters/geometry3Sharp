@@ -152,9 +152,7 @@ namespace gs
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            bool reversedWhole = InsideOutAsAWhole(copy);
-            if (reversedWhole)
-                copy.ReverseOrientation(false);
+            bool reversedWhole = ReverseIfInsideOut(copy);
             unchanged = flagged.Count == 0 && reversedWhole == false;
             return copy;
         }
@@ -170,9 +168,74 @@ namespace gs
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            if (InsideOutAsAWhole(copy))
-                copy.ReverseOrientation(false);
+            ReverseIfInsideOut(copy);
             return copy;
+        }
+
+        /// <summary>
+        /// Reverses a mesh that is inside out as a whole (InsideOutAsAWhole); true if it did. The orientation flips have run, so a closed component is
+        /// oriented for its nesting among the closed ones: it is turned with the rest only if the open ones enclose it (their winding number at most of
+        /// a few of its triangles is not near 0), and else keeps its direction
+        /// </summary>
+        static bool ReverseIfInsideOut(DMesh3 mesh)
+        {
+            if (InsideOutAsAWhole(mesh) == false)
+                return false;
+            TurnAsAWhole(mesh, true);
+            return true;
+        }
+
+        /// <summary>
+        /// The reversal of ReverseIfInsideOut. Without the flips (flipsHaveRun false, a mesh as given) the closed parts the open ones do not enclose keep
+        /// their direction only together and only if their volume is positive: a solid with its hollow spaces as it should be, else turned with the rest
+        /// </summary>
+        internal static void TurnAsAWhole(DMesh3 mesh, bool flipsHaveRun)
+        {
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var closed = new List<int[]>();
+            var open = new List<int>();
+            foreach (MeshConnectedComponents.Component c in comps.Components) {
+                if (ShellNesting.is_closed(mesh, c.Indices))
+                    closed.Add(c.Indices);
+                else
+                    open.AddRange(c.Indices);
+            }
+            var keep = new List<int[]>();
+            if (closed.Count > 0 && open.Count > 0) {
+                var tree = new DMeshAABBTree3(new DSubmesh3(mesh, open).SubMesh, true);
+                foreach (int[] tris in closed)
+                    if (enclosed_by(tree, mesh, tris) == false)
+                        keep.Add(tris);
+            }
+            if (flipsHaveRun == false && keep.Sum(tris => signed_volume(mesh, tris)) <= 0)
+                keep.Clear();
+            mesh.ReverseOrientation(false);
+            foreach (int[] tris in keep)
+                foreach (int t in tris)
+                    mesh.ReverseTriOrientation(t);
+        }
+
+        // of a closed set of triangles (about its first corner)
+        static double signed_volume(DMesh3 mesh, int[] tris)
+        {
+            Vector3d o = mesh.GetVertex(mesh.GetTriangle(tris[0]).a), a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            double six = 0;
+            foreach (int t in tris) {
+                mesh.GetTriVertices(t, ref a, ref b, ref c);
+                six += (a - o).Dot((b - o).Cross(c - o));
+            }
+            return six / 6;
+        }
+
+        // does the surface of the tree wind around most of these triangles (up to nine of them, spread over the list)?
+        static bool enclosed_by(DMeshAABBTree3 tree, DMesh3 mesh, int[] tris)
+        {
+            int samples = Math.Min(9, tris.Length), inside = 0;
+            for (int i = 0; i < samples; ++i)
+                if (Math.Abs(tree.WindingNumber(mesh.GetTriCentroid(tris[(int)((long)i * tris.Length / samples)]))) > 0.5)
+                    inside++;
+            return 2 * inside > samples;
         }
 
         /// <summary>
@@ -381,8 +444,7 @@ namespace gs
             foreach (int[] comp in MeshPostRepairCleanup.OrientationFlips(copy, null))
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            if (InsideOutAsAWhole(copy))
-                copy.ReverseOrientation(false);
+            ReverseIfInsideOut(copy);
             return copy;
         }
 

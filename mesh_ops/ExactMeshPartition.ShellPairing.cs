@@ -1103,149 +1103,151 @@ namespace g3
             return true;
         }
 
-        // Exact radial edge pairing on rounded coordinates for audit_rounded_orientations (insertion sort avoids extra Array.Sort sites).
-        static void pair_nonmanifold_shell_edge(Vector3d[] pos, List<Index3i> tris, List<int> list, int u, int v, int[] triParent, List<Index2i> pairsOut = null)
+        // ---- pairing of the sheets that meet at a non-manifold edge, by their exact angular order around it. One routine for the rounded complex (the
+        // parts of ExtractMaterial and of ToleranceBandBoolean, the audit) and for the exact points of the unrounded one: they differ only in the signs
+
+        // The sheets around an edge pu -> pv, each given by the third corner of its triangle: on doubles, or (ExactOpp given) on exact points
+        struct EdgeSheets
         {
-            Vector3d pu = pos[u], pv = pos[v];
+            public Vector3d Pu, Pv;
+            public Vector3d[] Opp;
+            public ExactPoint3 ExactPu, ExactPv;
+            public ExactPoint3[] ExactOpp;
+
+            // sign(((pv - pu) x (opp[i] - pu)) . (opp[j] - pu)): positive if sheet j lies less than half a turn after sheet i, counterclockwise around pu -> pv
+            public int Turn(int i, int j)
+            {
+                return ExactOpp != null ? exact_orient3d(ExactPu, ExactPv, ExactOpp[i], ExactOpp[j]) : ExactPredicates.Orient3d(Pu, Pv, Opp[i], Opp[j]);
+            }
+
+            // the orientation of pu, pv, opp[i] seen along an axis, 0 if they are collinear there (the sign convention per axis cancels where two are compared)
+            public int SideAlongAxis(int i, int axis)
+            {
+                return ExactOpp != null ? exact_orient_axis(ExactPu, ExactPv, ExactOpp[i], axis)
+                    : ExactPredicates.Orient2d(drop_axis(Pu, axis), drop_axis(Pv, axis), drop_axis(Opp[i], axis));
+            }
+
+            static Vector2d drop_axis(Vector3d p, int axis)
+            {
+                if (axis == 0) return new Vector2d(p.y, p.z);
+                if (axis == 1) return new Vector2d(p.z, p.x);
+                return new Vector2d(p.x, p.y);
+            }
+        }
+
+        // the corner of t that is neither u nor v
+        static int opposite(Index3i t, int u, int v) { return t.a ^ t.b ^ t.c ^ u ^ v; }
+
+        // pair_sheets on rounded coordinates, those of the vertices of complex or of pos; the edge is directed by its coordinates, not by its ids
+        static void pair_sheets_on_doubles(NTMesh3 complex, Vector3d[] pos, List<Index3i> tris, List<int> list, int u, int v, List<Index2i> outPairs, bool onePass)
+        {
+            Vector3d pu = complex != null ? complex.GetVertex(u) : pos[u], pv = complex != null ? complex.GetVertex(v) : pos[v];
             if (compare_vec(pu, pv) > 0) {
                 int tmp = u; u = v; v = tmp;
                 Vector3d tv = pu; pu = pv; pv = tv;
             }
-
-            int n = list.Count;
-            var opp = new Vector3d[n];
-            var dir = new int[n];
-            for (int i = 0; i < n; ++i) {
-                Index3i t = tris[list[i]];
-                int ov = t.a ^ t.b ^ t.c ^ u ^ v;
-                opp[i] = pos[ov];
-                dir[i] = tri_runs(t, u, v) ? 1 : -1;
+            var sheets = new EdgeSheets { Pu = pu, Pv = pv, Opp = new Vector3d[list.Count] };
+            for (int i = 0; i < list.Count; ++i) {
+                int o = opposite(tris[list[i]], u, v);
+                sheets.Opp[i] = complex != null ? complex.GetVertex(o) : pos[o];
             }
-
-            int refIdx = 0, projAxis = 2, refSign2d = 0;
-            for (int ri = 0; ri < n && refSign2d == 0; ++ri) {
-                for (int ax = 0; ax < 3; ++ax) {
-                    int s = ExactPredicates.Orient2d(proj_drop_axis(pu, ax), proj_drop_axis(pv, ax), proj_drop_axis(opp[ri], ax));
-                    if (s != 0) { refIdx = ri; projAxis = ax; refSign2d = s; break; }
-                }
-            }
-            Vector2d pu2 = proj_drop_axis(pu, projAxis);
-            Vector2d pv2 = proj_drop_axis(pv, projAxis);
-
-            var half = new int[n];
-            for (int i = 0; i < n; ++i) {
-                if (i == refIdx) { half[i] = 0; continue; }
-                int o = ExactPredicates.Orient3d(pu, pv, opp[refIdx], opp[i]);
-                if (o > 0) half[i] = 1;
-                else if (o < 0) half[i] = 3;
-                else {
-                    int s = ExactPredicates.Orient2d(pu2, pv2, proj_drop_axis(opp[i], projAxis));
-                    half[i] = (s * refSign2d >= 0) ? 0 : 2;
-                }
-            }
-
-            var ord = new int[n];
-            for (int i = 0; i < n; ++i) ord[i] = i;
-            for (int i = 1; i < n; ++i) {
-                int keyIdx = ord[i];
-                int j = i - 1;
-                while (j >= 0) {
-                    int a = ord[j], b = keyIdx;
-                    int cmp = half[a].CompareTo(half[b]);
-                    if (cmp == 0 && (half[a] & 1) == 1) {
-                        int o = ExactPredicates.Orient3d(pu, pv, opp[a], opp[b]);
-                        if (o != 0) cmp = -o;
-                    }
-                    if (cmp == 0) cmp = list[a].CompareTo(list[b]);
-                    if (cmp <= 0) break;
-                    ord[j + 1] = ord[j];
-                    j--;
-                }
-                ord[j + 1] = keyIdx;
-            }
-
-            var used = new bool[n];
-            for (int k = 0; k < n; ++k) {
-                int idx = ord[k];
-                if (dir[idx] <= 0 || used[k]) continue;
-                int prev = (k - 1 + n) % n;
-                int pIdx = ord[prev];
-                if (dir[pIdx] < 0 && !used[prev]) {
-                    if (triParent != null) uf_union(triParent, list[idx], list[pIdx]);
-                    pairsOut?.Add(new Index2i(list[idx], list[pIdx]));
-                    used[k] = true; used[prev] = true;
-                }
-            }
+            pair_sheets(ref sheets, tris, list, u, v, outPairs, onePass);
         }
 
         /// <summary>
-        /// #2205: the radial pairing of pair_nonmanifold_shell_edge at a non-manifold edge of the exact complex, decided on the exact points:
-        /// orient3d is the sign of the homogeneous 4 x 4 determinant (ExactLimbSigns.Det4, which is -orient3d of ExactPredicates), and the
-        /// coplanar case's projection test is the same determinant with the fourth point pu + e_axis (its sign convention per axis cancels
-        /// in the comparison with the reference, as in the double version). The edge is directed by ascending global id and ties go by
-        /// the triangle order, so the pairing depends only on the exact geometry and the ids.
+        /// Sorts the triangles <paramref name="list"/> around the edge u -> v and adds to <paramref name="outPairs"/> each one that runs u -> v with the one
+        /// before it, if that runs v -> u. Without <paramref name="onePass"/> the triangles that are left are paired in the same way until none can be.
         /// </summary>
-        static void pair_nonmanifold_exact_edge(ExactComplexFans exact, List<Index3i> tris, List<int> list, int u, int v, List<Index2i> pairsOut)
+        static void pair_sheets(ref EdgeSheets sheets, List<Index3i> tris, List<int> list, int u, int v, List<Index2i> outPairs, bool onePass)
         {
-            if (u > v) { int tmp = u; u = v; v = tmp; }
-            ExactPoint3 pu = exact.Point(u), pv = exact.Point(v);
             int n = list.Count;
-            var opp = new ExactPoint3[n];
-            var dir = new int[n];
-            for (int i = 0; i < n; ++i) {
-                Index3i t = tris[list[i]];
-                opp[i] = exact.Point(t.a ^ t.b ^ t.c ^ u ^ v);
-                dir[i] = tri_runs(t, u, v) ? 1 : -1;
+            int[] ord = radial_sheet_order(ref sheets, list);
+            for (int left = n, before = n + 1; left < before && left > 1 && !(onePass && before == n); ) {
+                before = left;
+                var used = new bool[left];
+                for (int k = 0; k < left; ++k) {
+                    int prev = (k - 1 + left) % left;
+                    int ta = list[ord[k]], tb = list[ord[prev]];
+                    if (tri_runs(tris[ta], u, v) && !tri_runs(tris[tb], u, v)) {
+                        outPairs.Add(new Index2i(ta, tb));
+                        used[k] = true; used[prev] = true;
+                    }
+                }
+                left = 0;
+                for (int k = 0; k < before; ++k)
+                    if (!used[k]) ord[left++] = ord[k];
             }
+        }
 
-            int refIdx = 0, projAxis = 2, refSign2d = 0;
-            for (int ri = 0; ri < n && refSign2d == 0; ++ri) {
+        // The sheets in counterclockwise order around pu -> pv; sheets at one angle go by their triangle ids
+        static int[] radial_sheet_order(ref EdgeSheets sheets, List<int> list)
+        {
+            int n = list.Count;
+
+            // the reference is the first sheet that is not collinear with the edge, with an axis along which that shows
+            int refIdx = 0, projAxis = 2, refSide = 0;
+            for (int ri = 0; ri < n && refSide == 0; ++ri) {
                 for (int ax = 0; ax < 3; ++ax) {
-                    int s = exact_orient_axis(pu, pv, opp[ri], ax);
-                    if (s != 0) { refIdx = ri; projAxis = ax; refSign2d = s; break; }
+                    int s = sheets.SideAlongAxis(ri, ax);
+                    if (s != 0) { refIdx = ri; projAxis = ax; refSide = s; break; }
                 }
             }
 
+            // half-plane class relative to the reference: 0 the same half-plane, 1 less than half a turn after it, 2 opposite, 3 more than half a turn
             var half = new int[n];
             for (int i = 0; i < n; ++i) {
                 if (i == refIdx) { half[i] = 0; continue; }
-                int o = exact_orient3d(pu, pv, opp[refIdx], opp[i]);
+                int o = sheets.Turn(refIdx, i);
                 if (o > 0) half[i] = 1;
                 else if (o < 0) half[i] = 3;
-                else half[i] = (exact_orient_axis(pu, pv, opp[i], projAxis) * refSign2d >= 0) ? 0 : 2;
+                else half[i] = (sheets.SideAlongAxis(i, projAxis) * refSide >= 0) ? 0 : 2;      // coplanar with the reference
             }
 
+            // the order is total (sheets at one angle go by their ids), so every way of sorting gives the same one
             var ord = new int[n];
-            for (int i = 0; i < n; ++i) ord[i] = i;
-            for (int i = 1; i < n; ++i) {
-                int keyIdx = ord[i];
-                int j = i - 1;
-                while (j >= 0) {
-                    int a = ord[j], b = keyIdx;
-                    int cmp = half[a].CompareTo(half[b]);
-                    if (cmp == 0 && (half[a] & 1) == 1) {
-                        int o = exact_orient3d(pu, pv, opp[a], opp[b]);
-                        if (o != 0) cmp = -o;
-                    }
-                    if (cmp == 0) cmp = list[a].CompareTo(list[b]);
-                    if (cmp <= 0) break;
-                    ord[j + 1] = ord[j];
-                    j--;
+            for (int i = 0; i < n; ++i) {
+                int lo = 0, hi = i;
+                while (lo < hi) {
+                    int mid = (lo + hi) / 2;
+                    if (comes_before(ref sheets, list, half, i, ord[mid])) hi = mid; else lo = mid + 1;
                 }
-                ord[j + 1] = keyIdx;
+                for (int k = i; k > lo; --k) ord[k] = ord[k - 1];
+                ord[lo] = i;
             }
+            return ord;
+        }
 
-            var used = new bool[n];
-            for (int k = 0; k < n; ++k) {
-                int idx = ord[k];
-                if (dir[idx] <= 0 || used[k]) continue;
-                int prev = (k - 1 + n) % n;
-                int pIdx = ord[prev];
-                if (dir[pIdx] < 0 && !used[prev]) {
-                    pairsOut.Add(new Index2i(list[idx], list[pIdx]));
-                    used[k] = true; used[prev] = true;
-                }
+        static bool comes_before(ref EdgeSheets sheets, List<int> list, int[] half, int a, int b)
+        {
+            if (half[a] != half[b]) return half[a] < half[b];
+            if ((half[a] & 1) == 1) {
+                int o = sheets.Turn(a, b);
+                if (o != 0) return o > 0;
             }
+            return list[a] < list[b];
+        }
+
+        // Pairs the sheets around an edge on the rounded coordinates, once, and joins the paired triangles in triParent (if given)
+        internal static void pair_nonmanifold_shell_edge(Vector3d[] pos, List<Index3i> tris, List<int> list, int u, int v, int[] triParent, List<Index2i> pairsOut = null)
+        {
+            if (pairsOut == null)
+                pairsOut = new List<Index2i>(list.Count / 2);
+            int first = pairsOut.Count;
+            pair_sheets_on_doubles(null, pos, tris, list, u, v, pairsOut, onePass: true);
+            for (int i = first; triParent != null && i < pairsOut.Count; ++i)
+                uf_union(triParent, pairsOut[i].a, pairsOut[i].b);
+        }
+
+        /// <summary> #2205: the pairing of <see cref="pair_nonmanifold_shell_edge"/> at a non-manifold edge of the exact complex, decided on the exact
+        /// points (homogeneous 4 x 4 determinants; along an axis the one with the fourth point pu + e_axis). The edge is directed by ascending global
+        /// id and ties go by the triangle order, so the pairing depends only on the exact geometry and the ids. </summary>
+        internal static void pair_nonmanifold_exact_edge(ExactComplexFans exact, List<Index3i> tris, List<int> list, int u, int v, List<Index2i> pairsOut)
+        {
+            if (u > v) { int tmp = u; u = v; v = tmp; }
+            var sheets = new EdgeSheets { ExactPu = exact.Point(u), ExactPv = exact.Point(v), ExactOpp = new ExactPoint3[list.Count] };
+            for (int i = 0; i < list.Count; ++i)
+                sheets.ExactOpp[i] = exact.Point(opposite(tris[list[i]], u, v));
+            pair_sheets(ref sheets, tris, list, u, v, pairsOut, onePass: true);
         }
 
         // ExactPredicates.Orient3d(a, b, c, d) = sign(((b - a) x (c - a)) . (d - a)) of exact points: the homogeneous Det4 of the rows a, b,
