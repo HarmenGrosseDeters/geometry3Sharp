@@ -82,11 +82,11 @@ static class Program
         double h = Math.Max(MeanEdge(input), input.GetBounds().DiagonalLength / 200);
         { DMesh3 warm = Sheet(20, 0.5); foreach (string op in new[] { "plain", "guarded", "pro", "region" }) foreach (bool k in new[] { false, true }) Apply(op, k, warm, 1.5, out _, out _); }
         bool closed = input.IsClosed();
-        int had = MeshRepairMetrics.SelfIntersections(input);
+        var (had, hadBorder) = Crossings(input);
         foreach (var (op, how, factor) in new[] { ("plain1", "plain", 1.0), ("plain2", "plain", 2.0), ("guarded1", "guarded", 1.0), ("pro1", "pro", 1.0), ("region1", "region", 1.0), ("region2", "region", 2.0), ("held1", "held", 1.0), ("held2", "held", 2.0), ("fixed1", "fixed", 1.0), ("fixed2", "fixed", 2.0) }) {
             if ((how == "held" || how == "fixed") && closed) continue;
             Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op })); Console.Out.Flush();
-            var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op, ["tris_in"] = input.TriangleCount, ["border_edges"] = input.BoundaryEdgeIndices().Count(), ["crossings_in"] = had };
+            var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op, ["tris_in"] = input.TriangleCount, ["border_edges"] = input.BoundaryEdgeIndices().Count(), ["crossings_in"] = had, ["crossings_border_in"] = hadBorder };
             try {
                 double t0 = 0, t1 = 0; string s0 = "", s1 = "";
                 DMesh3 before = how == "held" || how == "fixed" ? null : Apply(how, false, input, factor * h, out s0, out t0), after = Apply(how, true, input, factor * h, out s1, out t1);
@@ -100,6 +100,14 @@ static class Program
             } catch (Exception e) { row["error"] = e.GetType().Name; }
             Console.WriteLine(JsonSerializer.Serialize(row)); Console.Out.Flush();
         }
+    }
+
+    // pairs of triangles that cross or lie on each other: all, and those where both have a border edge (the border runs through another piece of border)
+    static (int All, int Border) Crossings(DMesh3 m)
+    {
+        var pairs = MeshRepairMetrics.SelfIntersectionPairs(m);
+        bool border(int t) { Index3i e = m.GetTriEdges(t); return m.IsBoundaryEdge(e.a) || m.IsBoundaryEdge(e.b) || m.IsBoundaryEdge(e.c); }
+        return (pairs.Count, pairs.Count(p => border(p.a) && border(p.b)));
     }
 
     static bool Same(DMesh3 a, DMesh3 b)
@@ -162,7 +170,8 @@ static class Program
             row[p + "n"] = a.Length;
             if (a.Length > 0) { put(p + "med", a[a.Length / 2], 2); put(p + "p5", a[a.Length / 20], 2); put(p + "low", a.Count(x => x < 10) / (double)a.Length); }
         }
-        row["crossings"] = MeshRepairMetrics.SelfIntersections(m);
+        var (all, atBorder) = Crossings(m);
+        row["crossings"] = all; row["crossings_border"] = atBorder;
         return row;
     }
 
@@ -190,6 +199,18 @@ static class Program
         Console.WriteLine($"moved by 0.6: {mean:F4} {back:F4} largest {max:F4}");
         if (Math.Abs(back - 0.6) > 0.001 || Math.Abs(mean - 0.6) > 0.02 || Math.Abs(max - Math.Sqrt(0.55 * 0.55 + 0.6 * 0.6)) > 0.001) bad.Add("border distance");
         if (Same(flat, moved) || !Same(flat, new DMesh3(flat))) bad.Add("same bits");
+        // two strips on one plane: apart, then crossing in the middle
+        foreach (double angle in new[] { 0.0, 1.5 }) {
+            var two = new DMesh3();
+            for (int k = 0; k < 2; ++k) {
+                Vector3d d = k == 0 || angle == 0 ? Vector3d.AxisX : Vector3d.AxisY, side = d.x == 1 ? Vector3d.AxisY : Vector3d.AxisX, at = angle == 0 ? 5 * k * Vector3d.AxisY : Vector3d.Zero;
+                int a = two.AppendVertex(at - 5 * d - side), b = two.AppendVertex(at + 5 * d - side), c = two.AppendVertex(at + 5 * d + side), e = two.AppendVertex(at - 5 * d + side);
+                two.AppendTriangle(a, b, c); two.AppendTriangle(a, c, e);
+            }
+            var (n, nb) = Crossings(two);
+            Console.WriteLine($"strips {angle}: {n} {nb}");
+            if (angle == 0 ? n != 0 : nb == 0 || nb != n) bad.Add("crossings of two strips");
+        }
         Console.WriteLine(bad.Count == 0 ? "canary ok" : "canary WRONG: " + string.Join("; ", bad));
         return bad.Count == 0 ? 0 : 1;
     }
