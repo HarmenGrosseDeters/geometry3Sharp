@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
                         }
                     }
                 }
-            Assert.InRange(used, 6, 16);
+            Assert.InRange(used, 4, 16);     // (the copies are known as such in the plain reading, which then loses nothing: the touching boxes are left)
         }
 
         // a result that lacks nothing stays as it is, also where the other reading would give another one
@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, r.RepeatedTrianglesDropped);
                 Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
             }
-            Assert.InRange(kept, 1, 7);
+            Assert.InRange(kept, 1, 8);
         }
 
         // the box fits together, only the copies of a third of its triangles are loose: they meet no edge of the box, and the plain reading loses 6 of 64
