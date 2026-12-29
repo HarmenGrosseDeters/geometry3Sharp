@@ -50,6 +50,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", offset.Error);
         }
 
+        static MeshTetrahedralization RefusedTets(MeshTetrahedralization tet, MeshTetrahedralization.TetStatus status, string says)
+        {
+            Assert.False(tet.Compute());
+            Assert.Equal(status, tet.Status);
+            Assert.Contains(says, tet.Error);
+            if (tet.EnvelopeRefusal != null) Assert.Contains(tet.EnvelopeRefusal, tet.Error);
+            if (tet.SurfaceToleranceRefusal != null) Assert.Contains(tet.SurfaceToleranceRefusal, tet.Error);
+            return tet;
+        }
+
+        [Fact]
+        public void Tetrahedralization_FailedWrap_SaysWhy()
+        {
+            DMesh3 nan = Box();
+            nan.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            RefusedTets(new MeshTetrahedralization(nan), MeshTetrahedralization.TetStatus.WrapFailed, "the alpha wrap failed (InvalidInput)");
+            RefusedTets(new MeshTetrahedralization(new DMesh3()), MeshTetrahedralization.TetStatus.WrapFailed, "the alpha wrap failed");
+        }
+
+        [Fact]
+        public void Tetrahedralization_ErrorHoldsTheRefusalWithoutAWrapAndWithinTolerance()
+        {
+            DMesh3 open = new Sphere3Generator_NormalizedCube { EdgeVertices = 8 }.Generate().MakeDMesh();
+            for (int i = 0; i < 6; ++i) open.RemoveTriangle(i);
+            var tet = RefusedTets(new MeshTetrahedralization(open), MeshTetrahedralization.TetStatus.InputNotFollowed, "the tets do not follow the input");
+            Assert.NotNull(tet.EnvelopeRefusal);
+            var within = RefusedTets(new MeshTetrahedralization(open) { SurfaceTolerance = 0.01 }, MeshTetrahedralization.TetStatus.InputNotFollowed, "Within SurfaceTolerance: ");
+            Assert.NotNull(within.SurfaceToleranceRefusal);
+        }
+
         [Fact]
         public void AutoHoleFill_Refusal_SaysWhatEveryFillerSaid_AndSuccessSaysNothing()
         {
