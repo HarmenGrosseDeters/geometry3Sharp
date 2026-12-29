@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Runner for #4570 Cure 2 four-job A/B & parallel-scaling GitHub Actions suite.
+"""Runner for #4570 Cure 2 three-job A/B GitHub Actions suite.
 
-Jobs (4 total):
+Jobs (3 total):
   - 76391_t4:       cure1 vs cap128 (3 alternating rounds, 4t)
   - 66480_t4:       cure1 vs cap128 (3 alternating rounds, 4t)
   - sweep_bool_t4:  cure1 vs cap128 for sweep-batch (10) AND bool-batch (30) (3 alternating rounds each, 4t)
-  - par_scaling:    6 original + 6 ordinary 6-pair suites at 1/2/4t on cure1 + 4t on cap128 (pre-loaded, 3 passes after warm-up)
 
 Never commits meshes or emits local filesystem paths in JSON/Markdown outputs.
 Downloads required Thingi10K STLs into a temp cache and deletes them unconditionally on exit.
@@ -24,15 +23,6 @@ from pathlib import Path
 
 THINGI_URL = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/2d5d3b2f3cd3711028ad75b12788c13b25559ec6/raw_meshes/{id}.stl"
 VARIANTS = ["cure1", "cap128"]
-PAR_IDS = [
-    "101330", "109015",
-    "1514905", "200083",
-    "37962", "398304",
-    "50879", "548864",
-    "668057", "697229",
-    "77508", "789085",
-    "112834", "112835",
-]
 
 
 def read_core_topology():
@@ -412,8 +402,6 @@ def main():
         fetch_ids = [model]
     elif args.job == "sweep_bool_t4":
         fetch_ids = sorted({s["id"] for s in sweeps} | {b["idA"] for b in bools} | {b["idB"] for b in bools})
-    elif args.job == "par_scaling":
-        fetch_ids = PAR_IDS
     else:
         raise ValueError(f"Unknown job: {args.job}")
 
@@ -482,42 +470,6 @@ def main():
                 lines.append(f"- **Stopped early:** {stopped_early_reason}")
             append_batch_table(lines, "Ordinary Sweeps (10 models, 4 threads)", sw_res)
             append_batch_table(lines, "Ordinary Booleans (30 pairs, 4 threads)", bo_res)
-
-        elif args.job == "par_scaling":
-            runs_plan = [
-                ("cure1", 1),
-                ("cure1", 2),
-                ("cure1", 4),
-                ("cap128", 4),
-            ]
-            suite_data = {"original": {}, "ordinary": {}}
-            for suite in ["original", "ordinary"]:
-                for cfg, threads in runs_plan:
-                    dll, commit = (args.dll_cure1, args.commit_cure1) if cfg == "cure1" else (args.dll_variants, args.commit_variants)
-                    out_json = out_dir / f"par_{suite}_{cfg}_t{threads}.json"
-                    cmd = ["dotnet", dll, "par-scaling", cfg, str(threads), suite, "3", commit, str(models_dir), str(out_json)]
-                    print(f"RUN par_scaling suite={suite} cfg={cfg} t={threads} commit={commit[:12]}", flush=True)
-                    rc, dt, loop_lines = run_cmd(cmd, threads, 600, models_dir, log_loops=(cfg == "cure1" and threads == 4))
-                    if out_json.exists() and out_json.stat().st_size > 0:
-                        data = sanitize_row(json.loads(out_json.read_text(encoding="utf-8")))
-                    else:
-                        data = {"kind": "par-scaling", "cfg": cfg, "suite": suite, "threads": threads, "status": f"ExitCode:{rc}", "pairs": []}
-                    data["returncode"] = rc
-                    data["loop_logs"] = loop_lines
-                    out_json.write_text(json.dumps(data), encoding="utf-8")
-                    all_results.append(data)
-                    suite_data[suite][(cfg, threads)] = data
-                    for p in data.get("pairs", []):
-                        for r in p.get("runs", []):
-                            key = f"{suite}:{p['name']}"
-                            sig = (r.get("status", ""), r.get("out_tris", 0), r.get("hash", ""))
-                            hashes[key].add(sig)
-                            if len(hashes[key]) > 1:
-                                mismatches.append((key, cfg, threads, sig))
-            completed_summary = "original+ordinary x (cure1 t1/t2/t4, cap128 t4)"
-            lines.append(f"- **Completed:** `{completed_summary}` | **Bit-identity mismatches:** `{len(mismatches)}`")
-            append_par_suite_summary(lines, "original", suite_data["original"])
-            append_par_suite_summary(lines, "ordinary", suite_data["ordinary"])
     finally:
         if models_dir.exists():
             shutil.rmtree(models_dir, ignore_errors=True)
