@@ -11,7 +11,7 @@ namespace RoundingLeftoversG8
     {
         public static int Run(string[] a)
         {
-            string dir = a[0], id = a[1], other = a[2], save = a[3]; bool once = a.Length > 4 && a[4] == "once", two = once || a.Length > 4 && a[4] == "two"; int number = 0; Generators.RealTimeoutSeconds = 60; MeshRoundingRepair.Short = true; MeshRoundingRepair.Last = 10;
+            string dir = a[0], id = a[1], other = a[2], save = a[3]; bool once = a.Length > 4 && a[4] == "once", two = once || a.Length > 4 && a[4] == "two"; int number = 0; Generators.RealTimeoutSeconds = 60; MeshRoundingRepair.Short = two; MeshRoundingRepair.Last = 10;   // (the canaries as before)
             Func<CaseSpec, double, bool, RunOutcome> run = (spec, limit, raw) => {
                 Generators.BeforeCompute = b => { b.RoundingConflictSearch = null; b.Orientation = ExactMeshBoolean.OrientationModes.Refuse; if (limit > 0) { b.RoundingLeftoverCure = true; b.RoundingLeftoverCureMaxPairTests = (long)(1e6 * limit); } };
                 return Generators.Execute(spec, thingiDir: dir, computeRaw: raw);
