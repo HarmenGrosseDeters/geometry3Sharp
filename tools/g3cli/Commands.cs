@@ -403,6 +403,7 @@ namespace g3cli
                     // (hollow spaces of the input that the repair had filled: their walls put back, still filled, and inner shells that run the same way as the solid)
                     o["bodies_put_back"] = repair.BodiesPutBack;
                     o["bodies_lost"] = repair.BodiesLost;
+                    o["parts_changed"] = repair.PartsChanged < 0 ? null : repair.PartsChanged;
                     o["hollow_spaces_put_back"] = repair.HollowSpacesPutBack;
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
@@ -503,9 +504,9 @@ namespace g3cli
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Changed = 0);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.PartsChanged);
 
         internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
             r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole);
@@ -584,11 +585,13 @@ namespace g3cli
         static string LostWarning(RepairLosses repair)
         {
             bool wall = repair.Flags.HasFlag(MeshRobustRepair.Losses.OuterSurface), open = repair.Flags.HasFlag(MeshRobustRepair.Losses.OpenSurface);
-            string bodies = repair.Bodies == 0 ? "" : repair.Bodies < 0 ? "the repair lost a closed body of the input, or several" : "the repair lost " + repair.Bodies + (repair.Bodies == 1 ? " closed body" : " closed bodies") + " of the input";
+            string bodies = repair.Bodies == 0 ? "" : repair.Bodies < 0 ? "the repair lost a closed body of the input or several, or left only a remnant of one" : "the repair lost " + repair.Bodies + (repair.Bodies == 1 ? " closed body" : " closed bodies") + " of the input";
             string percent(double share) { return (100 * share).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
             var parts = new List<string>();
             if (bodies != "")
                 parts.Add(bodies);
+            if (repair.Changed > 0)
+                parts.Add("the repair did not keep " + repair.Changed + (repair.Changed == 1 ? " separate part" : " separate parts") + " of the input (eg only a flat remnant is left, a very thin pin lost its ends or a thin gap is filled)");
             if (wall || open)
                 parts.Add("the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
                 " of the input: " + percent(repair.Surface) + " of its area" + (repair.Surface <= MeshRobustRepair.LostSurfaceMarkShare && repair.LostPiece > 0 ? ", the longest piece " + percent(repair.LostPiece) + " of its diagonal" : ""));
@@ -713,7 +716,7 @@ namespace g3cli
                 "whole components) (RoundingMaxDisplacement; MeshRoundingRepair.MaxDisplacement)") { Default = 1e-5 });
             c.Params.Add(new Param("rounding_ulp_factor", ParamType.Number, prefix + "safe_rounding far from the origin (eg UTM coordinates): beyond the relative " +
                 "bound, edits may move the surface up to this many units in the last place of the largest coordinate " +
-                "(RoundingUlpFactor; no upper limit: a large factor allows large moves)") { Default = 256.0 });
+                "(no upper limit: a large factor allows large moves)") { Default = 256.0 });
             c.Params.Add(new Param("rounding_absolute_tolerance", ParamType.Number, prefix + "safe_rounding: edits may also move the surface up to this absolute " +
                 "distance (RoundingAbsoluteTolerance, 0 = none; no upper limit)") { Default = 0.0 });
             c.Params.Add(new Param("rounding_max_pair_tests", ParamType.Integer, prefix + "safe_rounding's effort budget: once the exact triangle pair " +
@@ -721,9 +724,9 @@ namespace g3cli
                 "0 stops once one pair test was made (there is no 'no limit' value), at most 2147483647 (RoundingMaxPairTests; MeshRoundingRepair.MaxPairTests)") { Default = 5000000 });
             c.Params.Add(new Param("rounding_defect_scale", ParamType.Number, prefix + "safe_rounding's growth of the effort budget with the initial " +
                 "defects: the budget is rounding_max_pair_tests times min(max(1, defects / this), rounding_max_growth); 0 = no growth, >= 0 " +
-                "(RoundingPairTestsDefectScale; MeshRoundingRepair.PairTestsDefectScale)") { Default = 20000.0 });
+                "(MeshRoundingRepair.PairTestsDefectScale)") { Default = 20000.0 });
             c.Params.Add(new Param("rounding_max_growth", ParamType.Number, prefix + "safe_rounding's ceiling of that growth, as a factor of " +
-                "rounding_max_pair_tests, >= 1 (1 = no growth) (RoundingPairTestsMaxGrowth; MeshRoundingRepair.PairTestsMaxGrowth)") { Default = 4.0 });
+                "rounding_max_pair_tests, >= 1 (1 = no growth) (MeshRoundingRepair.PairTestsMaxGrowth)") { Default = 4.0 });
             c.Params.Add(new Param("strict_rounding", ParamType.Boolean, repair
                 ? "robust, exact stage: safe_rounding within the relative bound only (no ulp or absolute term, so it cannot be combined with them): an " +
                   "exact resolve whose rounding is not clean is rejected (exact_resolve_reason 'rounding not clean (StrictRounding)') and the other stages " +
@@ -1285,7 +1288,7 @@ namespace g3cli
                 Default = "auto", Enum = new[] { "auto", "cones", "charts", "single" } });
             c.Params.Add(new Param("max_area_distortion", ParamType.Number, "per chart: mean |log(area ratio)| (0 = area preserving)") { Default = 0.25 });
             c.Params.Add(new Param("max_conformal_distortion", ParamType.Number, "per chart: mean conformal distortion s1/s2 (1 = conformal)") { Default = 1.2 });
-            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts") { Default = 1024 });
+            c.Params.Add(new Param("max_charts", ParamType.Integer, "at most this many charts; at 1024 a run that fails at the limit is tried again with 4096 (chart_limit reports the one used)") { Default = 1024 });
             c.Params.Add(new Param("max_normal_angle", ParamType.Number, "charts: largest angle between a triangle normal and its chart normal (degrees)") { Default = 50.0 });
             c.Params.Add(new Param("feature_weight", ParamType.Number, "seams prefer sharp edges (0 = shortest seams)") { Default = 1.0 });
             c.Params.Add(new Param("padding", ParamType.Number, "gap between charts in the unit square, in [0, 0.25); lowered (and reported) if the packer finds no layout with it") { Default = 0.005 });
@@ -1332,6 +1335,7 @@ namespace g3cli
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["method"] = args.String("method") };
                 o["atlas_status"] = atlas.Status == UVAtlasStatus.Success ? "success" : "distortion_limit_exceeded";
                 o["charts"] = atlas.ChartCount;
+                o["chart_limit"] = atlas.ChartLimit;
                 o["charts_over_limit"] = atlas.ChartsOverLimit;
                 o["chart_methods"] = new JsonObject(atlas.Charts.GroupBy(ch => ch.Method).OrderBy(g => g.Key)
                     .Select(g => new KeyValuePair<string, JsonNode>(g.Key, g.Count())));

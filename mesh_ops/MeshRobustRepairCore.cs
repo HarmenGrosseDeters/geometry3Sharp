@@ -109,6 +109,54 @@ namespace gs
             return false;
         }
 
+        // the repair stage on mesh, in place, with the lengths of this attempt
+        DMesh3 repair_stage(DMesh3 mesh, double partDiagonal, bool keepFills, out MeshAutoRepair repair)
+        {
+            repair = new MeshAutoRepair(mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, KeepThinVolume = false, CheckSelfIntersections = false, KeepIntersectingFills = keepFills, InvertedCache = applyCache?.Inverted };
+            ConfigureRepair?.Invoke(repair);
+            if (frameScale != 1) {
+                // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
+                if (repair.ToleranceMode == MeshAutoRepair.ToleranceModes.Absolute || repair.RepairTolerance != MathUtil.ZeroTolerancef)
+                    repair.RepairTolerance *= frameScale;
+                if (repair.ToleranceMode == MeshAutoRepair.ToleranceModes.Absolute || repair.MinEdgeLengthTol != 0.0001)
+                    repair.MinEdgeLengthTol *= frameScale;
+                if (!double.IsNaN(repair.CleanupReferenceDiagonal) && !double.IsInfinity(repair.CleanupReferenceDiagonal))
+                    repair.CleanupReferenceDiagonal *= frameScale;
+            }
+            if (farParts) {
+                // the tolerances of the repair are fractions of the diagonal of all triangles (capped by the median edge): with parts far
+                // apart that is far larger than the parts, whose edges are then collapsed as short. Relative to the largest component
+                // (after ConfigureRepair: the final fractions are scaled; an absolute tolerance or ToleranceModes.Absolute stays as set)
+                double largest = MeshRepairMetrics.LargestComponentDiagonal(mesh), all = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+                if (double.IsNaN(repair.CleanupReferenceDiagonal))
+                    repair.CleanupReferenceDiagonal = largest;
+                if (largest > 0 && all > largest) {
+                    repair.RelativeRepairTolerance *= largest / all;
+                    repair.RelativeMinEdgeLength *= largest / all;
+                }
+            } else if (partShare < 1) {
+                // (not the merge distance: it closes the cracks of a part, and 1e-8 of the scene moves no wall by more than that)
+                repair.RelativeMinEdgeLength *= partShare;
+                repair.CleanupDisplacementDiagonal = partDiagonal;
+            }
+            repair.Apply();
+            return repair.Mesh;
+        }
+
+        // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
+        // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
+        // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
+        // it, an open body too; and only if a component is reversed by it)
+        DMesh3 oriented_by_input(DMesh3 result, DMesh3 reference, DMesh3 input)
+        {
+            if (result == null || result.TriangleCount == 0 || reference.TriangleCount == 0
+                || has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input) == false)
+                return result;
+            DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
+            end_phase("repair_orient");
+            return reversedByInput > 0 ? byInput : result;
+        }
+
         bool apply_core()
         {
             DMesh3 input = copy_to_read();
@@ -149,52 +197,32 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, KeepThinVolume = false, CheckSelfIntersections = false, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
-                ConfigureRepair?.Invoke(repair);
-                if (frameScale != 1) {
-                    // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
-                    if (repair.ToleranceMode == MeshAutoRepair.ToleranceModes.Absolute || repair.RepairTolerance != MathUtil.ZeroTolerancef)
-                        repair.RepairTolerance *= frameScale;
-                    if (repair.ToleranceMode == MeshAutoRepair.ToleranceModes.Absolute || repair.MinEdgeLengthTol != 0.0001)
-                        repair.MinEdgeLengthTol *= frameScale;
-                    if (!double.IsNaN(repair.CleanupReferenceDiagonal) && !double.IsInfinity(repair.CleanupReferenceDiagonal))
-                        repair.CleanupReferenceDiagonal *= frameScale;
-                }
-                if (farParts) {
-                    // the tolerances of the repair are fractions of the diagonal of all triangles (capped by the median edge): with parts far
-                    // apart that is far larger than the parts, whose edges are then collapsed as short. Relative to the largest component
-                    // (after ConfigureRepair: the final fractions are scaled; an absolute tolerance or ToleranceModes.Absolute stays as set)
-                    double largest = MeshRepairMetrics.LargestComponentDiagonal(Mesh), all = MeshRepairMetrics.TriangleBounds(Mesh).DiagonalLength;
-                    if (double.IsNaN(repair.CleanupReferenceDiagonal))
-                        repair.CleanupReferenceDiagonal = largest;
-                    if (largest > 0 && all > largest) {
-                        repair.RelativeRepairTolerance *= largest / all;
-                        repair.RelativeMinEdgeLength *= largest / all;
-                    }
-                } else if (partShare < 1) {
-                    // (not the merge distance: it closes the cracks of a part, and 1e-8 of the scene moves no wall by more than that)
-                    repair.RelativeMinEdgeLength *= partShare;
-                    repair.CleanupDisplacementDiagonal = partDiagonal;
-                }
-                repair.Apply();
-                result = repair.Mesh;
+                result = repair_stage(Mesh, partDiagonal, true, out MeshAutoRepair repair);
+                stageFillCount = repair.HoleFillCount;
+                stageFillArea = repair.LargestHoleFillArea * frameAreaBack();
             }
             end_phase("repair");
             if (CancelF())
                 return false;
-            // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
-            // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
-            // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
-            // it, an open body too; and only if a component is reversed by it)
-            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0
-                && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
-                DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
-                if (reversedByInput > 0)
-                    result = byInput;
-                end_phase("repair_orient");
-            }
+            result = oriented_by_input(result, reference, input);
             FallbackReason = not_clean_reason(result, CheckSelfIntersections);
             end_phase("check");
+            // The minimal fill of a hole can cut through the surface beside it. The exact step resolves that, but leaves a step or a dent, or refuses and the grid takes over. Where other fills alone make the whole
+            // result clean, they are the better answer. A result that the volume check below would refuse does not replace the first one, which the exact step can still resolve. A surface that crosses itself without any fill is
+            // left to the exact step
+            if (FallbackReason == "self-intersections" && RepairF == null && reference.IsClosed() == false && CancelF() == false && MeshRepairMetrics.HasSelfIntersections(reference) == false) {
+                DMesh3 other = oriented_by_input(repair_stage(new DMesh3(input), partDiagonal, false, out MeshAutoRepair repair), reference, input);
+                if (CancelF() == false && not_clean_reason(other, CheckSelfIntersections) == "" && volume_check(reference, other, out double _) == "") {
+                    result = other;
+                    FallbackReason = "";
+                    stageFillCount = repair.HoleFillCount;
+                    stageFillArea = repair.LargestHoleFillArea * frameAreaBack();
+                }
+                end_phase("other_fills");
+            }
+            // (whatever is made from this mesh has its fills)
+            repairedMesh = result;
+            fillsInResult = true;
             DMesh3 solidifyFrom = result;
             bool uncleanVolumePending = false;
             if (FallbackReason == "") {
@@ -222,6 +250,8 @@ namespace gs
                 // (#3824) the fallbacks would make a body of a loose triangle
                 if (besidePassed && MeshRobustRepairPassThrough.AreLooseTriangles(input)) {
                     looseTrianglesDropped = true;
+                    stageFillCount = 0;
+                    stageFillArea = 0;
                     return false;
                 }
                 solidifyFrom = reference;
@@ -322,6 +352,8 @@ namespace gs
                     Mesh = exact;
                     UsedExactResolve = true;
                     UsedInput = !fromResult;
+                    fillsInResult = fromResult;
+                    resultIsInput = !fromResult;
                     ResultReason = "";
                     return true;
                 }
@@ -334,6 +366,8 @@ namespace gs
                     Mesh = scaleOnly;
                     UsedExactResolve = true;
                     UsedInput = scaleOnlyFromInput;
+                    fillsInResult = !scaleOnlyFromInput;
+                    resultIsInput = scaleOnlyFromInput;
                     ThinComponentsRemoved = scaleOnlyThin;
                     ThinComponentsArea = scaleOnlyThinArea;
                     ResultReason = ScaleDisparity;
@@ -359,6 +393,8 @@ namespace gs
                 stoppedBeforeNewSurface = NewSurfaceFallback == false;
                 return false;
             }
+            fillsInResult = ReferenceEquals(solidifyFrom, repairedMesh);
+            resultIsInput = false;
             bool solidified = false;
             if (SkipSolidifyForTests) {
                 Solidify = null;
@@ -444,6 +480,8 @@ namespace gs
         // before), null when the wrap is not taken and the solidify result decides
         bool? wrap_stage(DMesh3 input, DMesh3 solidifyFrom, DMesh3 reference, MeshRobustRepairSolidifyGuard.Input solidifyParts)
         {
+            fillsInResult = ReferenceEquals(solidifyFrom, repairedMesh);
+            resultIsInput = false;
             double smallAlpha = 0, smallOffset = 0;
             if (SmallInputWrapTriangles > 0 && input.TriangleCount < SmallInputWrapTriangles && solidifyFrom.TriangleCount < SmallInputWrapTriangles && lostPartInput == null)
                 small_input_wrap(solidifyFrom, out smallAlpha, out smallOffset);

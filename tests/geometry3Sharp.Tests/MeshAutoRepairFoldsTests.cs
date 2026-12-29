@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     public class MeshAutoRepairFoldsTests
     {
         // a frame of 10 x 10, width w and depth 1; without: how many of the four sides of its front are missing, all in one hole. bend: how far the front of the inner edge lies back
-        static DMesh3 Frame(double w, int without, double bend)
+        internal static DMesh3 Frame(double w, int without, double bend)
         {
             var m = new DMesh3();
             var at = new int[4, 4];

@@ -82,7 +82,7 @@ namespace gs
         /// Try the fill that stays inside the hole first (as with ConstrainToHoleInterior), and remesh the triangles around the hole only where that fill is not possible
         /// (<see cref="SurroundingsRemeshed"/>). Default true: remeshing them cuts off corners and edges next to the hole. On 17 holes of real models that surface moved by
         /// up to 13 percent of the hole's diameter, and the fill inside the hole was closer to the removed surface on all of them (#2749). false: the triangles around
-        /// the hole are remeshed first, limited by VolumeGuard, but not for a fine fill beside far larger triangles (more than 10,000 triangles, an edge more than 8 times
+        /// the hole are remeshed first, limited by a volume guard (0.03), but not for a fine fill beside far larger triangles (more than 10,000 triangles, an edge more than 8 times
         /// TargetEdgeLength): that one is made as with true (<see cref="ConstrainedFallbackUsed"/>). Not used with an offset, whose fill is meant to change the surface.
         /// </summary>
         public bool KeepSurroundings = true;
@@ -94,14 +94,14 @@ namespace gs
         /// Volume guard of the unconstrained fill (KeepSurroundings = false; #2749, default on, 0 switches it off). The remeshing of the triangles around the hole can
         /// remove volume (the median loss was 2 to 10 percent of the cube of the hole's diameter on a third of the holes of real models, up to 70 percent). The change of
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
-        /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
+        /// is measured; when it is below -0.03 times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
         /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
-        /// if it lost a large piece of the part: more than a quarter of its volume (its other openings closed by fans), or more than VolumeGuard and a quarter of the cube
+        /// if it lost a large piece of the part: more than a quarter of its volume (its other openings closed by fans), or more than 0.03 and a quarter of the cube
         /// of the diameter. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
         /// shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
-        public double VolumeGuard = 0.03;
+        internal double VolumeGuard = 0.03;
 
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
@@ -123,7 +123,7 @@ namespace gs
         /// surface than the remeshed fill on 39 of 57 and farther on 9; the median distance was about 40 percent smaller. If it cannot be made without a fold, a flat
         /// triangle or an intersection, or needs no new vertices, the remeshed fill is kept. Its triangles follow the edge length of the loop: TargetEdgeLength,
         /// SmoothAlpha and ConfigureRemesherF act on the remeshed fill only. Also used for the constrained fill that replaces an unconstrained one (see
-        /// VolumeGuard, FallBackToConstrained). Default false. <see cref="RefinedAndFaired"/> tells which fill was made.
+        /// the volume guard, FallBackToConstrained). Default false. <see cref="RefinedAndFaired"/> tells which fill was made.
         /// </summary>
         public bool RefineAndFair = false;
 
@@ -1589,7 +1589,7 @@ namespace gs
 
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
-                RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 keep_other_openings(remesh);
                 remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
@@ -2171,7 +2171,7 @@ namespace gs
             if (RemeshAfterSmooth) {
                 MeshProjectionTarget target = (bFinal) ? MeshProjectionTarget.Auto(Mesh, tris, 5) : null;
 
-                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
                 remesh2.SetProjectionTarget(target);
@@ -2205,7 +2205,7 @@ namespace gs
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
                 MeshProjectionTarget target = MeshProjectionTarget.Auto(Mesh, tris, 5);
 
-                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 keep_other_openings(remesh2);
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
