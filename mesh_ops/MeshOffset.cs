@@ -303,7 +303,7 @@ namespace gs
 
         /// <summary> "" after a true Compute(), otherwise why it was false, in words (ResultStatus is the same as a value) </summary>
         public string Error { get; private set; } = "";
-        const string OverlapRefusal = "the mesh overlaps itself, or a shell lies inside another of the same orientation: resolve it first, eg with MeshRobustRepair";
+        const string OverlapRefusal = "the mesh overlaps itself, or a shell lies inside another of the same orientation: resolve an overlap first, eg with MeshRobustRepair; remove the inner shell, or reverse its orientation (ReverseOrientation) if it is meant as a hollow space";
         Status failedWith; string failedBecause;     // (the last fail(), whose reason holds only where its status is the one that stands)
 
         static string describe(Status status)
@@ -311,7 +311,7 @@ namespace gs
             switch (status) {
                 case Status.InvalidInput: return "invalid input";
                 case Status.NotClosed: return "the mesh has boundary edges: close it first, eg with MeshRobustRepair";
-                case Status.InsideOut: return "the mesh has a negative volume (its triangles face inward)";
+                case Status.InsideOut: return "the mesh has a negative volume (its triangles face inward; ReverseOrientation turns them)";
                 case Status.InvalidParameters: return "invalid parameters: Distance must be finite, not zero and at most 2^900, CellSize at most half of |Distance| or RelativeCellSize in (0, 0.5], MaxBandSplitDepth and ExtraCertifyDepth not negative, BandTolerance finite";
                 case Status.GridTooLarge: return "the grid would be above MaxGridNodes and MaxStoredNodes: use a larger CellSize or raise the limits";
                 case Status.Empty: return "nothing is left: the inset is beyond the thickness of the part";

@@ -86,7 +86,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, tm.Counts["surface_tolerance_fallback"]); Assert.DoesNotContain("surface_tolerance", tm.Counts.Keys);
             // the same as without the option
             var plain = Run(tm.Mesh, t => { set?.Invoke(t); t.SurfaceTolerance = 0; });
-            Assert.Equal(plain.Status, tm.Status); Assert.Equal(plain.Error, tm.Error); Assert.Equal(plain.Result == null, tm.Result == null); Assert.Null(plain.SurfaceToleranceRefusal);
+            Assert.Equal(plain.Status, tm.Status);
+            // a failure says in Error also why the way within the tolerance was not taken
+            Assert.Equal(plain.Status == MeshTetrahedralization.TetStatus.Success ? plain.Error : plain.Error + ". Within SurfaceTolerance: " + tm.SurfaceToleranceRefusal, tm.Error); Assert.Equal(plain.Result == null, tm.Result == null); Assert.Null(plain.SurfaceToleranceRefusal);
             if (plain.Result != null) AssertSame(plain.Result, tm.Result, 1);
         }
         static void AssertSame(TetMesh3 a, TetMesh3 b, double scale)

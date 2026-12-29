@@ -50,6 +50,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", offset.Error);
         }
 
+        // what the refusal of a nested shell advises does work
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Offset_NestedShell_FollowingTheAdviceWorks(bool reverse)
+        {
+            DMesh3 outer = Box(), inner = Box();
+            MeshTransforms.Scale(inner, 0.5);
+            if (reverse) inner.ReverseOrientation();
+            DMesh3 input = new DMesh3(outer);
+            if (reverse == false) {
+                MeshEditor.Append(input, inner);
+                Refused(new MeshOffset(input, 0.05), MeshOffset.Status.InvalidInput, "remove the inner shell, or reverse its orientation");
+            } else
+                MeshEditor.Append(input, inner);    // a hollow space
+            var offset = new MeshOffset(reverse ? input : outer, 0.05);
+            Assert.True(offset.Compute(), offset.Error);
+        }
+
         static MeshTetrahedralization RefusedTets(MeshTetrahedralization tet, MeshTetrahedralization.TetStatus status, string says)
         {
             Assert.False(tet.Compute());
