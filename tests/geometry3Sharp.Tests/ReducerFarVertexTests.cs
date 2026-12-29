@@ -428,10 +428,11 @@ namespace geometry3Sharp.Tests
             foreach (int v in m.VertexIndices())
                 scaled.SetVertex(v, scale * m.GetVertex(v));
             Reducer r0 = Reduce(reference, 0.4), r = Reduce(scaled, 0.4);
+            double estimate = r.LargestErrorEstimate;       // (read before the mesh is changed)
             foreach (int v in scaled.VertexIndices())
                 scaled.SetVertex(v, scaled.GetVertex(v) / scale);
             Assert.True(r0.LargestErrorEstimate > 0);
-            Assert.Equal(r0.LargestErrorEstimate, r.LargestErrorEstimate / scale, 1e-9 * r0.LargestErrorEstimate);
+            Assert.Equal(r0.LargestErrorEstimate, estimate / scale, 1e-9 * r0.LargestErrorEstimate);
             Assert.Equal(reference.TriangleCount, scaled.TriangleCount);
             Assert.True(Largest(m, scaled) < 0.004);
         }

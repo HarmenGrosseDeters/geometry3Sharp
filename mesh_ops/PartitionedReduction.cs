@@ -122,7 +122,7 @@ namespace gs
             readonly double scale;
             public AxisAlignedBox3d Box = AxisAlignedBox3d.Infinite;
             public bool LimitToBox;
-            public SeededReducer(DMesh3 m, QuadricError[] seed, Vector3d origin, double scale) : base(m) { this.seed = seed; this.origin = origin; this.scale = scale; }
+            public SeededReducer(DMesh3 m, QuadricError[] seed, Vector3d origin, double scale) : base(m) { this.seed = seed; this.origin = origin; this.scale = scale; ErrorSamples = 0; }
 
             protected override void InitializeVertexQuadrics()
             {
