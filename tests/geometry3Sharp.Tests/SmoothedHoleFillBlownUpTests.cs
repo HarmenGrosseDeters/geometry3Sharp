@@ -309,6 +309,52 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a tube that opens downwards, with a box above it whose lower side is at z
+        static DMesh3 TubeUnderABox(double z)
+        {
+            const int N = 90, rings = 8;
+            double e = 2 * Math.PI / N;
+            var m = new DMesh3();
+            for (int k = 0; k < rings; ++k)
+                for (int i = 0; i < N; ++i)
+                    m.AppendVertex(new Vector3d((1 + 0.8 * e * k) * Math.Cos(i * e), (1 + 0.8 * e * k) * Math.Sin(i * e), -8 * e * k));
+            for (int k = 0; k + 1 < rings; ++k)
+                for (int i = 0; i < N; ++i) {
+                    int j = (i + 1) % N;
+                    m.AppendTriangle(k * N + i, (k + 1) * N + i, (k + 1) * N + j);
+                    m.AppendTriangle(k * N + i, (k + 1) * N + j, k * N + j);
+                }
+            int bottom = m.AppendVertex(new Vector3d(0, 0, -8 * e * (rings - 1)));
+            for (int i = 0; i < N; ++i)
+                m.AppendTriangle(bottom, (rings - 1) * N + (i + 1) % N, (rings - 1) * N + i);
+            var g = new GridBox3Generator { Box = new Box3d(new Vector3d(0, 0, z + 0.5), new Vector3d(3, 3, 0.5)), EdgeVertices = 3, NoSharedVertices = false };
+            g.Generate();
+            new MeshEditor(m).AppendMesh(g.MakeDMesh());
+            return m;
+        }
+
+        // only the outermost corners of the smoothed fill reach into the box, and the remeshing cuts them off: that fill is kept
+        [Fact]
+        public void ALargeOffsetFill_ThatJustTouchesSomething_IsNotEnded()
+        {
+            DMesh3 m = TubeUnderABox(6.1492), whole = TubeUnderABox(6.1492);
+            double edge = 2 * Math.PI / 90;
+            SmoothedHoleFill f = OffsetFill(m, 0.1, 2000), unlimited = OffsetFill(whole, 0.1, double.MaxValue);
+            f.TargetEdgeLength = unlimited.TargetEdgeLength = edge;
+            Assert.True(unlimited.Apply());
+            Assert.True(f.Apply());
+            Assert.Equal(unlimited.FillTriangles.Length, f.FillTriangles.Length);
+            Assert.Equal(Corners(whole), Corners(m));
+        }
+
+        [Fact]
+        public void TheCopyThatStaysInsideTheHole_HasTheSameLimit()
+        {
+            DMesh3 m = Horn(2, false);
+            SmoothedHoleFill f = OffsetFill(m, 0.1, 1234);
+            Assert.Equal(1234, f.constrained_copy(Assert.Single(new MeshBoundaryLoops(m))).OffsetTriangles);
+        }
+
         // one that meets nothing can be sound, however large: it is remeshed as without a limit
         [Fact]
         public void ALargeOffsetFill_ThatMeetsNothing_IsNotEnded()
@@ -325,7 +371,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WithAnOffset_TheFillIsNotEndedAtTheUsualLimits()
         {
-            DMesh3 m = Horn(8, false);
+            DMesh3 m = Horn(4, false);
             SmoothedHoleFill f = Fill(m);
             f.ConstrainToHoleInterior = true;
             f.OffsetDistance = 0.1;

@@ -1989,13 +1989,20 @@ namespace gs
         }
 
         // With an offset the fill is meant to leave the surface, and one that cuts the mesh before its remeshing can be sound after it: the limits above do not hold.
-        // Only a very large one is ended: swollen, it was remeshed through up to 1.9 million triangles and then declined, after up to 264 s (#4081).
+        // Only a very large one is ended: swollen, it was remeshed through up to 4 million triangles and then declined, after minutes (#4081). Only after its last
+        // smoothing, as a later one can lift it off again, and only where the triangles that cut hold more than OffsetCutShare of its area: the remeshing cuts
+        // corners, and a fill whose outermost corners just touch something can be clean after it
         internal double OffsetTriangles = 200000;       // (a field for the tests)
-        bool offset_blows_up(MeshFaceSelection tris, double areaBefore, double targetEdgeLength)
+        const double OffsetCutShare = 0.01;
+        bool offset_blows_up(MeshFaceSelection tris, double targetEdgeLength)
         {
-            if (OffsetDistance <= 0 || ConfigureRemesherF != null) return false;
+            if (!(OffsetDistance > 0) || ConfigureRemesherF != null) return false;
             double area = area_of(tris);
-            return area > OffsetTriangles * triangle_area(targetEdgeLength) && area > TrialGrowth * areaBefore && fill_cuts_mesh(tris.ToArray());
+            if (!(area > OffsetTriangles * triangle_area(targetEdgeLength))) return false;
+            var crossings = new List<Index2i>();
+            try { FillIntersectsMesh(Mesh, tris.ToArray(), crossings); }
+            catch (ArgumentException) { return false; }
+            return area_of(crossings.Select(c => c.a).Distinct()) > OffsetCutShare * area;
         }
 
         const double OvershootArea = 5;
@@ -2099,13 +2106,13 @@ namespace gs
         }
 
         // false: the smoothing blew the fill up, which ends this attempt
-        bool smooth(MeshFaceSelection tris, bool preserveSurroundings, double targetEdgeLength)
+        bool smooth(MeshFaceSelection tris, bool preserveSurroundings, double targetEdgeLength, bool lastSmoothing)
         {
             if (EnableLaplacianSmooth == false)
                 return true;
             double before = area_of(tris);
             if (LaplacianMeshSmoother.TryRegionSmooth(Mesh, tris, 2, 2, preserveSurroundings, 10.0, 0.0, !preserveSurroundings) == false) SmoothingFailed = true;
-            if (RemeshAfterSmooth && (ends_early ? blows_up(tris, before, targetEdgeLength) : offset_blows_up(tris, before, targetEdgeLength))) {
+            if (RemeshAfterSmooth && (ends_early ? blows_up(tris, before, targetEdgeLength) : lastSmoothing && offset_blows_up(tris, targetEdgeLength))) {
                 blownUp = true;
                 FillTriangles = tris.ToArray();
                 return false;
@@ -2122,7 +2129,7 @@ namespace gs
 
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
-            if (smooth(tris, true, targetEdgeLength) == false)
+            if (smooth(tris, true, targetEdgeLength, bFinal) == false)
                 return;
 
             if (RemeshAfterSmooth) {
@@ -2148,7 +2155,7 @@ namespace gs
 
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
-            if (smooth(tris, false, targetEdgeLength) == false)
+            if (smooth(tris, false, targetEdgeLength, true) == false)
                 return;
 
             if (RemeshAfterSmooth) {
