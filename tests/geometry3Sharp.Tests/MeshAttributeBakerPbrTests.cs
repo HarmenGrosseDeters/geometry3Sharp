@@ -1,0 +1,474 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+#pragma warning disable G3EXP006
+using System;
+using System.Collections.Generic;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    public class MeshAttributeBakerPbrTests
+    {
+        static DMesh3 MakeUnitQuad(double zOffset = 0.0, bool flipWinding = false, double uMin = 0.0, double uMax = 1.0, double vMin = 0.0, double vMax = 1.0)
+        {
+            var m = new DMesh3();
+            m.EnableVertexNormals(flipWinding ? -Vector3f.AxisZ : Vector3f.AxisZ);
+            m.EnableVertexUVs(Vector2f.Zero);
+            int v0 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, zOffset), flipWinding ? -Vector3f.AxisZ : Vector3f.AxisZ, Vector3f.One, new Vector2f((float)uMin, (float)vMin)));
+            int v1 = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, zOffset), flipWinding ? -Vector3f.AxisZ : Vector3f.AxisZ, Vector3f.One, new Vector2f((float)uMax, (float)vMin)));
+            int v2 = m.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, zOffset), flipWinding ? -Vector3f.AxisZ : Vector3f.AxisZ, Vector3f.One, new Vector2f((float)uMax, (float)vMax)));
+            int v3 = m.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, zOffset), flipWinding ? -Vector3f.AxisZ : Vector3f.AxisZ, Vector3f.One, new Vector2f((float)uMin, (float)vMax)));
+            if (!flipWinding)
+            {
+                m.AppendTriangle(v0, v1, v2);
+                m.AppendTriangle(v0, v2, v3);
+            }
+            else
+            {
+                m.AppendTriangle(v0, v2, v1);
+                m.AppendTriangle(v0, v3, v2);
+            }
+            return m;
+        }
+
+        static BakeTexture MakeSolidTex(int w, int h, byte r, byte g, byte b, byte a = 255, TextureWrapMode ws = TextureWrapMode.Repeat, TextureWrapMode wt = TextureWrapMode.Repeat, bool isSrgb = true)
+        {
+            var data = new byte[w * h * 4];
+            for (int i = 0; i < w * h; ++i)
+            {
+                data[4 * i] = r;
+                data[4 * i + 1] = g;
+                data[4 * i + 2] = b;
+                data[4 * i + 3] = a;
+            }
+            return new BakeTexture(w, h, data, ws, wt, isSrgb);
+        }
+
+        static BakeTexture MakeSplitColorTex(int w, int h, byte[] left, byte[] right, TextureWrapMode ws = TextureWrapMode.Repeat, TextureWrapMode wt = TextureWrapMode.Repeat)
+        {
+            var data = new byte[w * h * 4];
+            for (int y = 0; y < h; ++y)
+            {
+                for (int x = 0; x < w; ++x)
+                {
+                    byte[] c = x < w / 2 ? left : right;
+                    int d = (y * w + x) * 4;
+                    data[d] = c[0];
+                    data[d + 1] = c[1];
+                    data[d + 2] = c[2];
+                    data[d + 3] = c[3];
+                }
+            }
+            return new BakeTexture(w, h, data, ws, wt, isSrgb: true);
+        }
+
+        static DMesh3 MakeDisplacedUvBox(bool skipTopFace, double uvPad = 0.04)
+        {
+            // 6 (or 5) disjoint face quads placed in a 3x2 atlas grid so UV islands have clear gutters.
+            var m = new DMesh3();
+            m.EnableVertexNormals(Vector3f.AxisZ);
+            m.EnableVertexUVs(Vector2f.Zero);
+
+            Vector3d[][] faces = new[]
+            {
+                new[] { new Vector3d(1,0,0), new Vector3d(1,1,0), new Vector3d(1,1,1), new Vector3d(1,0,1) }, // +X
+                new[] { new Vector3d(0,1,0), new Vector3d(0,0,0), new Vector3d(0,0,1), new Vector3d(0,1,1) }, // -X
+                new[] { new Vector3d(0,1,0), new Vector3d(0,1,1), new Vector3d(1,1,1), new Vector3d(1,1,0) }, // +Y
+                new[] { new Vector3d(0,0,1), new Vector3d(0,0,0), new Vector3d(1,0,0), new Vector3d(1,0,1) }, // -Y
+                new[] { new Vector3d(0,0,0), new Vector3d(0,1,0), new Vector3d(1,1,0), new Vector3d(1,0,0) }, // -Z
+                new[] { new Vector3d(0,0,1), new Vector3d(1,0,1), new Vector3d(1,1,1), new Vector3d(0,1,1) }, // +Z (top lid)
+            };
+            Vector3d[] norms = new[]
+            {
+                Vector3d.AxisX, -Vector3d.AxisX, Vector3d.AxisY, -Vector3d.AxisY, -Vector3d.AxisZ, Vector3d.AxisZ
+            };
+            int count = skipTopFace ? 5 : 6;
+            double cellW = 1.0 / 3.0;
+            double cellH = 0.5;
+            for (int f = 0; f < count; ++f)
+            {
+                int col = f % 3;
+                int row = f / 3;
+                double u0 = col * cellW + uvPad * cellW;
+                double u1 = (col + 1) * cellW - uvPad * cellW;
+                double v0 = row * cellH + uvPad * cellH;
+                double v1 = (row + 1) * cellH - uvPad * cellH;
+                Vector2f[] uvs = {
+                    new Vector2f((float)u0, (float)v0),
+                    new Vector2f((float)u1, (float)v0),
+                    new Vector2f((float)u1, (float)v1),
+                    new Vector2f((float)u0, (float)v1)
+                };
+                Vector3f nf = (Vector3f)norms[f];
+                int a = m.AppendVertex(new NewVertexInfo(faces[f][0], nf, Vector3f.One, uvs[0]));
+                int b = m.AppendVertex(new NewVertexInfo(faces[f][1], nf, Vector3f.One, uvs[1]));
+                int c = m.AppendVertex(new NewVertexInfo(faces[f][2], nf, Vector3f.One, uvs[2]));
+                int d = m.AppendVertex(new NewVertexInfo(faces[f][3], nf, Vector3f.One, uvs[3]));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_LegacyDefaultsUnchanged_AndValidation()
+        {
+            var def = new MeshAttributeBaker();
+            Assert.Equal(512, def.Width);
+            Assert.Equal(512, def.Height);
+            Assert.Equal(8, def.DilationPixels);
+            Assert.Equal(BakeChannels.TangentSpaceNormal, def.Channels);
+            Assert.Equal(BakeChannels.TangentSpaceNormal | BakeChannels.ObjectSpaceNormal | BakeChannels.AmbientOcclusion | BakeChannels.SignedHeight | BakeChannels.Curvature, BakeChannels.All);
+
+            DMesh3 q = MakeUnitQuad();
+            // Width = 0 and DilationPixels = -1 remain invalid for legacy geometric channels.
+            Assert.False(new MeshAttributeBaker(q, q) { Width = 0, Height = 8, Channels = BakeChannels.TangentSpaceNormal }.Compute());
+            Assert.False(new MeshAttributeBaker(q, q) { Width = 8, Height = 8, DilationPixels = -1, Channels = BakeChannels.TangentSpaceNormal }.Compute());
+
+            // PBR channels require SourceMaterials and valid material IDs/factors.
+            Assert.False(new MeshAttributeBaker(q, q) { Width = 8, Height = 8, Channels = BakeChannels.BaseColor }.Compute());
+            Assert.False(new MeshAttributeBaker(q, q)
+            {
+                Width = 8, Height = 8, Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1.2f, 1, 1, 1) } }
+            }.Compute());
+            Assert.False(new MeshAttributeBaker(q, q)
+            {
+                Width = 8, Height = 8, Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial() },
+                HighPolyTriangleMaterialIds = new[] { 0, 5 }
+            }.Compute());
+            Assert.False(new MeshAttributeBaker(q, q)
+            {
+                Width = 8, Height = 8, Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial() },
+                HighPolyCornerUVs = new Vector2d[1]
+            }.Compute());
+
+            // BakeTexture validates dimensions and byte length.
+            Assert.Throws<ArgumentOutOfRangeException>(() => new BakeTexture(0, 1, new byte[0]));
+            Assert.Throws<ArgumentException>(() => new BakeTexture(2, 2, new byte[8]));
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_ThinWallTieBreak_PrefersSameFacingSide()
+        {
+            // Two opposite-facing coincident quads at z = 0: tri 0..1 face -Z (blue), tri 2..3 face +Z (red).
+            var high = new DMesh3();
+            high.EnableVertexNormals(Vector3f.AxisZ);
+            high.EnableVertexUVs(Vector2f.Zero);
+            int[] triMats = new int[4];
+
+            int b0 = high.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), -Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+            int b1 = high.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), -Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+            int b2 = high.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), -Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 1)));
+            int b3 = high.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), -Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 1)));
+            triMats[high.AppendTriangle(b0, b2, b1)] = 0; // -Z blue (lower triangle IDs!)
+            triMats[high.AppendTriangle(b0, b3, b2)] = 0;
+
+            int r0 = high.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+            int r1 = high.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+            int r2 = high.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 1)));
+            int r3 = high.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 1)));
+            triMats[high.AppendTriangle(r0, r1, r2)] = 1; // +Z red (higher triangle IDs)
+            triMats[high.AppendTriangle(r0, r2, r3)] = 1;
+
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) }
+            };
+            DMesh3 lowPos = MakeUnitQuad(0.0, flipWinding: false);
+
+            var baker = new MeshAttributeBaker(high, lowPos)
+            {
+                Width = 16, Height = 16, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = triMats
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+            byte[] rgba = baker.EncodeBaseColorRgba8();
+            int center = (8 * 16 + 8) * 4;
+            Assert.Equal(255, rgba[center]);
+            Assert.Equal(0, rgba[center + 2]);
+
+            // Low-poly facing -Z must pick the blue side.
+            DMesh3 lowNeg = MakeUnitQuad(0.0, flipWinding: true);
+            baker.LowPoly = lowNeg;
+            Assert.True(baker.Compute(), baker.Error);
+            rgba = baker.EncodeBaseColorRgba8();
+            Assert.Equal(0, rgba[center]);
+            Assert.Equal(255, rgba[center + 2]);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_InvertedSource_StillMatchesWithoutHoles()
+        {
+            // Single green source quad wound -Z; target faces +Z. Must still match instead of dropping to unmatched.
+            DMesh3 high = MakeUnitQuad(0.0, flipWinding: true);
+            DMesh3 low = MakeUnitQuad(0.0, flipWinding: false);
+            var baker = new MeshAttributeBaker(high, low)
+            {
+                Width = 16, Height = 16, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(0, 1, 0, 1) } }
+            };
+            Assert.True(baker.Compute(), baker.Error);
+            Assert.Equal(0, baker.UnmatchedTexelCount);
+            Assert.Equal(16 * 16, baker.CoveredTexelCount);
+            byte[] rgba = baker.EncodeBaseColorRgba8();
+            int center = (8 * 16 + 8) * 4;
+            Assert.Equal(0, rgba[center]);
+            Assert.Equal(255, rgba[center + 1]);
+            Assert.Equal(0, rgba[center + 2]);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AlphaWrapLid_ReportsUnmatchedAndNeverSilentlyFills()
+        {
+            DMesh3 openBox = MakeDisplacedUvBox(skipTopFace: true);
+            DMesh3 closedBox = MakeDisplacedUvBox(skipTopFace: false);
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) }
+            };
+
+            var baker = new MeshAttributeBaker(openBox, closedBox)
+            {
+                Width = 96, Height = 64, DilationPixels = 8,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(baker.Compute(), baker.Error);
+
+            // Auto distance derived from bulk exact faces (<< 0.25 * sqrt(3) ~ 0.433).
+            Assert.True(baker.EffectiveMaxMatchDistance < 0.02, $"Expected tight auto distance, got {baker.EffectiveMaxMatchDistance}");
+            Assert.True(baker.UnmatchedTexelCount > 50, $"Expected unmatched lid texels, got {baker.UnmatchedTexelCount}");
+
+            // Sample center of the missing +Z top lid island (col=2, row=1 in 3x2 grid).
+            int lidX = (int)(96 * (2.5 / 3.0));
+            int lidY = (int)(64 * 0.75);
+            int lidIdx = lidY * 96 + lidX;
+            Assert.True(baker.RasterizedMask[lidIdx]);
+            Assert.True(baker.UnmatchedMask[lidIdx]);
+            Assert.False(baker.CoverageMask[lidIdx]);
+            Assert.Equal(0.0f, baker.BaseColor[4 * lidIdx]);
+            Assert.Equal(0.0f, baker.BaseColor[4 * lidIdx + 3]);
+
+            // Every unmatched texel must remain unfilled even though DilationPixels = 8.
+            for (int i = 0; i < 96 * 64; ++i)
+            {
+                if (baker.UnmatchedMask[i])
+                {
+                    Assert.Equal(0.0f, baker.BaseColor[4 * i]);
+                    Assert.Equal(0.0f, baker.BaseColor[4 * i + 1]);
+                    Assert.Equal(0.0f, baker.BaseColor[4 * i + 2]);
+                    Assert.Equal(0.0f, baker.BaseColor[4 * i + 3]);
+                }
+            }
+
+            // Comparison: ray mode with 0.25 * diag would bridge/miss differently and ignores auto bulk distance.
+            var rayBaker = new MeshAttributeBaker(openBox, closedBox)
+            {
+                Width = 96, Height = 64, DilationPixels = 8,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats,
+                ForceRayMatchForPbr = true
+            };
+            Assert.True(rayBaker.Compute(), rayBaker.Error);
+            Assert.True(rayBaker.EffectiveMaxMatchDistance > 0.4);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_MultiMaterial_WrapModes_Factor_Alpha_AndColorSpaces()
+        {
+            // Two side-by-side triangles on a quad with distinct materials and HighPolyCornerUVs.
+            DMesh3 mesh = MakeUnitQuad(0.0);
+            var cornerUvs = new Vector2d[mesh.MaxTriangleID * 3];
+            // tri 0 -> u in [0, 1.5] to test wrap modes
+            cornerUvs[0] = new Vector2d(0.0, 0.0);
+            cornerUvs[1] = new Vector2d(1.5, 0.0);
+            cornerUvs[2] = new Vector2d(1.5, 1.0);
+            // tri 1 -> solid material 1 with emissive and MR
+            cornerUvs[3] = new Vector2d(0.0, 0.0);
+            cornerUvs[4] = new Vector2d(1.0, 0.0);
+            cornerUvs[5] = new Vector2d(0.0, 1.0);
+
+            BakeTexture splitRepeat = MakeSplitColorTex(4, 2, new byte[] { 255, 0, 0, 128 }, new byte[] { 0, 0, 255, 255 }, TextureWrapMode.Repeat, TextureWrapMode.ClampToEdge);
+            BakeTexture splitClamp = MakeSplitColorTex(4, 2, new byte[] { 255, 0, 0, 128 }, new byte[] { 0, 0, 255, 255 }, TextureWrapMode.ClampToEdge, TextureWrapMode.ClampToEdge);
+            BakeTexture splitMirror = MakeSplitColorTex(4, 2, new byte[] { 255, 0, 0, 128 }, new byte[] { 0, 0, 255, 255 }, TextureWrapMode.MirroredRepeat, TextureWrapMode.ClampToEdge);
+            BakeTexture mrTex = MakeSolidTex(2, 2, 255, 128, 64, 255, isSrgb: false); // G=rough~0.502, B=metal~0.251
+            BakeTexture emTex = MakeSolidTex(2, 2, 128, 128, 128, 255, isSrgb: true);
+
+            var m1 = new BakeMaterial
+            {
+                BaseColorFactor = new Vector4f(0.5f, 1.0f, 0.5f, 0.5f),
+                MetallicFactor = 0.5f,
+                RoughnessFactor = 0.5f,
+                EmissiveFactor = new Vector3f(1.0f, 0.5f, 0.0f),
+                AlphaMode = PbrAlphaMode.Opaque,
+                MetallicRoughnessTexture = mrTex,
+                EmissiveTexture = emTex
+            };
+
+            // Sample point inside tri 0 where u = 1.25 (near x=0.833, y=0.1):
+            // Repeat: 1.25 -> 0.25 (left=red); Clamp: 1.25 -> 1.0 (right=blue); Mirror: 1.25 -> 0.75 (right=blue).
+            int sx = (int)(32 * 0.85);
+            int sy = (int)(32 * 0.12);
+            int spix = (sy * 32 + sx) * 4;
+
+            var bRep = new MeshAttributeBaker(mesh, mesh)
+            {
+                Width = 32, Height = 32, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor | BakeChannels.MetallicRoughness | BakeChannels.Emissive,
+                HighPolyCornerUVs = cornerUvs,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorTexture = splitRepeat, AlphaMode = PbrAlphaMode.Blend }, m1 },
+                HighPolyTriangleMaterialIds = new[] { 0, 1 }
+            };
+            Assert.True(bRep.Compute(), bRep.Error);
+            byte[] repRgba = bRep.EncodeBaseColorRgba8();
+            Assert.True(repRgba[spix] > 200 && repRgba[spix + 2] < 30, $"Repeat expected red at u~1.25, got ({repRgba[spix]},{repRgba[spix + 1]},{repRgba[spix + 2]})");
+            Assert.InRange(repRgba[spix + 3], 125, 131); // Blend preserves alpha ~128
+
+            // Tri 1 center (x=0.15, y=0.85): Opaque forces alpha=1, linear MR multiplied by factors, Emissive sRGB decoded & multiplied.
+            int t1pix = (int)(32 * 0.85) * 32 + (int)(32 * 0.15);
+            Assert.Equal(1.0f, bRep.BaseColor[4 * t1pix + 3]);
+            Assert.InRange(bRep.BaseColor[4 * t1pix], 0.49f, 0.51f);
+            byte[] mrRgba = bRep.EncodeMetallicRoughnessRgba8();
+            Assert.Equal(0, mrRgba[4 * t1pix]);
+            Assert.InRange(mrRgba[4 * t1pix + 1], 62, 66); // (128/255)*0.5*255 ~ 64
+            Assert.InRange(mrRgba[4 * t1pix + 2], 30, 34); // (64/255)*0.5*255 ~ 32
+            Assert.Equal(255, mrRgba[4 * t1pix + 3]);
+            byte[] emRgba = bRep.EncodeEmissiveRgba8();
+            Assert.InRange(emRgba[4 * t1pix], 126, 130); // sRGB 128 * 1.0 -> sRGB 128
+            Assert.InRange(emRgba[4 * t1pix + 1], 90, 96); // linear(128/255)*0.5 -> sRGB ~93
+            Assert.Equal(0, emRgba[4 * t1pix + 2]);
+
+            var bClamp = new MeshAttributeBaker(mesh, mesh)
+            {
+                Width = 32, Height = 32, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                HighPolyCornerUVs = cornerUvs,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorTexture = splitClamp, AlphaMode = PbrAlphaMode.Blend }, m1 },
+                HighPolyTriangleMaterialIds = new[] { 0, 1 }
+            };
+            Assert.True(bClamp.Compute(), bClamp.Error);
+            byte[] clampRgba = bClamp.EncodeBaseColorRgba8();
+            Assert.True(clampRgba[spix + 2] > 200 && clampRgba[spix] < 30, $"Clamp expected blue at u~1.25");
+
+            // Test MirroredRepeat directly on u in [0.5, 1.5] where u=1.25 mirrors to 0.75 (blue) and u=1.75 mirrors to 0.25 (red).
+            DMesh3 mirrorQuad = MakeUnitQuad(0.0, uMin: 1.0, uMax: 2.0);
+            var bMirror = new MeshAttributeBaker(mirrorQuad, MakeUnitQuad(0.0))
+            {
+                Width = 32, Height = 32, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorTexture = splitMirror } }
+            };
+            Assert.True(bMirror.Compute(), bMirror.Error);
+            byte[] mirRgba = bMirror.EncodeBaseColorRgba8();
+            int mLeft = (16 * 32 + 4) * 4;  // u~1.14 -> mirror 0.86 -> right (blue)
+            int mRight = (16 * 32 + 27) * 4; // u~1.86 -> mirror 0.14 -> left (red)
+            Assert.True(mirRgba[mLeft + 2] > 200 && mirRgba[mRight] > 200, $"MirroredRepeat failed: L=({mirRgba[mLeft]},{mirRgba[mLeft + 2]}) R=({mirRgba[mRight]},{mirRgba[mRight + 2]})");
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoResolution_And_AutoDilation_RespectCap()
+        {
+            DMesh3 q = MakeUnitQuad();
+            var small = new MeshAttributeBaker(q, q)
+            {
+                Width = 0, Height = 0, DilationPixels = -1,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorTexture = MakeSolidTex(32, 32, 200, 100, 50) } }
+            };
+            Assert.True(small.Compute(), small.Error);
+            Assert.Equal(64, small.EffectiveWidth);
+            Assert.Equal(64, small.EffectiveHeight);
+            Assert.Equal(4, small.EffectiveDilationPixels);
+
+            var huge = new MeshAttributeBaker(q, q)
+            {
+                Width = 0, Height = 0, DilationPixels = -1,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = new List<BakeMaterial> { new BakeMaterial { BaseColorTexture = MakeSolidTex(4096, 1024, 200, 100, 50) } }
+            };
+            Assert.True(huge.Compute(), huge.Error);
+            Assert.Equal(MeshAttributeBaker.MaxAutoResolution, huge.EffectiveWidth);
+            Assert.Equal(MeshAttributeBaker.MaxAutoResolution, huge.EffectiveHeight);
+            Assert.Equal(MeshAttributeBaker.MaxAutoResolution / 128, huge.EffectiveDilationPixels);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_Invariance_Determinism_And_Reuse()
+        {
+            DMesh3 src = MakeDisplacedUvBox(skipTopFace: false);
+            var tex = MakeSplitColorTex(16, 16, new byte[] { 220, 80, 40, 255 }, new byte[] { 40, 140, 220, 255 });
+            var mrTex = MakeSolidTex(8, 8, 0, 180, 60, 255, isSrgb: false);
+            var emTex = MakeSolidTex(8, 8, 90, 20, 150, 255, isSrgb: true);
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial
+                {
+                    BaseColorFactor = new Vector4f(0.9f, 0.95f, 1.0f, 1.0f),
+                    BaseColorTexture = tex,
+                    MetallicRoughnessTexture = mrTex,
+                    EmissiveFactor = Vector3f.One,
+                    EmissiveTexture = emTex
+                }
+            };
+
+            BakeChannels ch = BakeChannels.BaseColor | BakeChannels.MetallicRoughness | BakeChannels.Emissive;
+            var ser = new MeshAttributeBaker(src, src) { Width = 32, Height = 32, SuperSampling = 2, DilationPixels = 2, Channels = ch, SourceMaterials = mats, Parallel = false };
+            var par = new MeshAttributeBaker(src, src) { Width = 32, Height = 32, SuperSampling = 2, DilationPixels = 2, Channels = ch, SourceMaterials = mats, Parallel = true };
+            Assert.True(ser.Compute(), ser.Error);
+            Assert.True(par.Compute(), par.Error);
+            Assert.Equal(ser.BaseColor, par.BaseColor);
+            Assert.Equal(ser.MetallicRoughness, par.MetallicRoughness);
+            Assert.Equal(ser.Emissive, par.Emissive);
+            Assert.Equal(ser.CoverageMask, par.CoverageMask);
+            Assert.Equal(ser.UnmatchedMask, par.UnmatchedMask);
+            Assert.Equal(ser.UnhitSourceTriangleCount, par.UnhitSourceTriangleCount);
+
+            // Similarity.All(): exact 2^k scales must be bit-identical for all PBR buffers & masks.
+            MeshAttributeBaker refSim = par;
+            foreach (Similarity s in Similarity.All())
+            {
+                DMesh3 m = Invariance.Transformed(src, s);
+                var b = new MeshAttributeBaker(m, m) { Width = 32, Height = 32, SuperSampling = 2, DilationPixels = 2, Channels = ch, SourceMaterials = mats, Parallel = false };
+                Assert.True(b.Compute(), $"{s.Name}: {b.Error}");
+                Assert.Equal(refSim.CoverageMask, b.CoverageMask);
+                Assert.Equal(refSim.UnmatchedMask, b.UnmatchedMask);
+                if (s.IsExact)
+                {
+                    Assert.Equal(refSim.BaseColor, b.BaseColor);
+                    Assert.Equal(refSim.MetallicRoughness, b.MetallicRoughness);
+                    Assert.Equal(refSim.Emissive, b.Emissive);
+                }
+            }
+
+            // Reuse: switching to legacy channel clears PBR arrays; cancellation mid-run leaves instance reusable.
+            var reused = new MeshAttributeBaker(src, src) { Width = 32, Height = 32, DilationPixels = 2, Channels = ch, SourceMaterials = mats };
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.NotEmpty(reused.BaseColor);
+            reused.Channels = BakeChannels.TangentSpaceNormal;
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.Empty(reused.BaseColor);
+            Assert.Empty(reused.MetallicRoughness);
+            Assert.Empty(reused.Emissive);
+
+            reused.Channels = ch;
+            reused.Parallel = false;
+            int ticks = 0;
+            reused.Cancel = new ProgressCancel(() => ++ticks >= 6);
+            Assert.False(reused.Compute());
+            Assert.Equal(MeshAttributeBakerStatus.Cancelled, reused.Status);
+            Assert.Empty(reused.BaseColor);
+            reused.Cancel = null;
+            reused.Parallel = true;
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.Equal(par.BaseColor.Length, reused.BaseColor.Length);
+        }
+    }
+}

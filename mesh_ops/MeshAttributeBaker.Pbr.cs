@@ -1,0 +1,663 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using g3.CoreMathPort;
+
+namespace g3
+{
+    /// <summary>
+    /// Texture coordinate wrapping mode used when sampling <see cref="BakeTexture"/> payloads (matches glTF 2.0).
+    /// Experimental: API may change while #4634 texture transfer matures.
+    /// </summary>
+    [Experimental("G3EXP006")]
+    public enum TextureWrapMode
+    {
+        /// <summary>Repeat modulo 1 (glTF <c>REPEAT</c>, 10497).</summary>
+        Repeat = 0,
+        /// <summary>Clamp to edge in <c>[0, 1]</c> (glTF <c>CLAMP_TO_EDGE</c>, 33071).</summary>
+        ClampToEdge = 1,
+        /// <summary>Mirror-repeat across integer boundaries (glTF <c>MIRRORED_REPEAT</c>, 33648).</summary>
+        MirroredRepeat = 2
+    }
+
+    /// <summary>
+    /// Plain-array RGBA8 source texture input for <see cref="MeshAttributeBaker"/> PBR texture transfer
+    /// (zero external dependencies; no image decoding in the core library).
+    /// Experimental: API may change while #4634 texture transfer matures.
+    /// </summary>
+    [Experimental("G3EXP006")]
+    public sealed class BakeTexture
+    {
+        static readonly double[] SrgbToLinearLut = BuildSrgbToLinearLut();
+
+        /// <summary>Image width in pixels (&gt;= 1).</summary>
+        public int Width { get; }
+
+        /// <summary>Image height in pixels (&gt;= 1).</summary>
+        public int Height { get; }
+
+        /// <summary>Packed RGBA8 pixel bytes (length <c>4 * Width * Height</c>, row-major top-down matching glTF UVs).</summary>
+        public byte[] Rgba8 { get; }
+
+        /// <summary>Horizontal wrap mode (U axis).</summary>
+        public TextureWrapMode WrapS { get; }
+
+        /// <summary>Vertical wrap mode (V axis).</summary>
+        public TextureWrapMode WrapT { get; }
+
+        /// <summary>True when RGB channels are sRGB-encoded (base color, emissive); false for linear maps (metallic/roughness).</summary>
+        public bool IsSrgb { get; }
+
+        /// <summary>Creates a validated plain-array RGBA8 texture.</summary>
+        public BakeTexture(
+            int width,
+            int height,
+            byte[] rgba8,
+            TextureWrapMode wrapS = TextureWrapMode.Repeat,
+            TextureWrapMode wrapT = TextureWrapMode.Repeat,
+            bool isSrgb = true)
+        {
+            if (width < 1 || height < 1)
+                throw new ArgumentOutOfRangeException(nameof(width), "Texture dimensions must be positive.");
+            long px = (long)width * height;
+            if (px > int.MaxValue / 4)
+                throw new ArgumentOutOfRangeException(nameof(width), "Texture buffer size exceeds Int32 range.");
+            if (rgba8 == null)
+                throw new ArgumentNullException(nameof(rgba8));
+            if (rgba8.Length != (int)(px * 4L))
+                throw new ArgumentException("Rgba8 length must equal 4 * Width * Height.", nameof(rgba8));
+            if (!IsValidWrap(wrapS) || !IsValidWrap(wrapT))
+                throw new ArgumentOutOfRangeException(nameof(wrapS), "Unsupported TextureWrapMode value.");
+
+            Width = width;
+            Height = height;
+            Rgba8 = rgba8;
+            WrapS = wrapS;
+            WrapT = wrapT;
+            IsSrgb = isSrgb;
+        }
+
+        static bool IsValidWrap(TextureWrapMode mode)
+        {
+            return mode == TextureWrapMode.Repeat
+                || mode == TextureWrapMode.ClampToEdge
+                || mode == TextureWrapMode.MirroredRepeat;
+        }
+
+        internal Vector4d SampleLinear(double u, double v, bool decodeSrgb)
+        {
+            double su = ApplyWrap(u, WrapS);
+            double sv = ApplyWrap(v, WrapT);
+            double fx = su * Width - 0.5;
+            double fy = sv * Height - 0.5;
+            int x0 = MathUtil.FloorToIntSaturating(fx);
+            int y0 = MathUtil.FloorToIntSaturating(fy);
+            double tx = MathUtil.Clamp(fx - x0, 0.0, 1.0);
+            double ty = MathUtil.Clamp(fy - y0, 0.0, 1.0);
+
+            int ix0 = WrapPixel(x0, Width, WrapS);
+            int ix1 = WrapPixel(x0 + 1, Width, WrapS);
+            int iy0 = WrapPixel(y0, Height, WrapT);
+            int iy1 = WrapPixel(y0 + 1, Height, WrapT);
+
+            Vector4d c00 = ReadTexel(ix0, iy0, decodeSrgb);
+            Vector4d c10 = ReadTexel(ix1, iy0, decodeSrgb);
+            Vector4d c01 = ReadTexel(ix0, iy1, decodeSrgb);
+            Vector4d c11 = ReadTexel(ix1, iy1, decodeSrgb);
+
+            Vector4d top = c00 * (1.0 - tx) + c10 * tx;
+            Vector4d bot = c01 * (1.0 - tx) + c11 * tx;
+            return top * (1.0 - ty) + bot * ty;
+        }
+
+        Vector4d ReadTexel(int x, int y, bool decodeSrgb)
+        {
+            int idx = (y * Width + x) * 4;
+            if (decodeSrgb) {
+                return new Vector4d(
+                    SrgbToLinearLut[Rgba8[idx]],
+                    SrgbToLinearLut[Rgba8[idx + 1]],
+                    SrgbToLinearLut[Rgba8[idx + 2]],
+                    Rgba8[idx + 3] * (1.0 / 255.0));
+            }
+            return new Vector4d(
+                Rgba8[idx] * (1.0 / 255.0),
+                Rgba8[idx + 1] * (1.0 / 255.0),
+                Rgba8[idx + 2] * (1.0 / 255.0),
+                Rgba8[idx + 3] * (1.0 / 255.0));
+        }
+
+        static double ApplyWrap(double t, TextureWrapMode mode)
+        {
+            if (!MathUtil.IsFinite(t))
+                return 0.0;
+            if (mode == TextureWrapMode.ClampToEdge)
+                return MathUtil.Clamp(t, 0.0, 1.0);
+            if (mode == TextureWrapMode.MirroredRepeat) {
+                double m = t - 2.0 * Math.Floor(t * 0.5);
+                return MathUtil.Clamp(m <= 1.0 ? m : 2.0 - m, 0.0, 1.0);
+            }
+            double r = t - Math.Floor(t);
+            return (r < 0.0 || r >= 1.0) ? 0.0 : r;
+        }
+
+        static int WrapPixel(int p, int size, TextureWrapMode mode)
+        {
+            if (mode == TextureWrapMode.ClampToEdge || mode == TextureWrapMode.MirroredRepeat) {
+                if (p < 0) return 0;
+                if (p >= size) return size - 1;
+                return p;
+            }
+            int m = p % size;
+            return m < 0 ? m + size : m;
+        }
+
+        static double[] BuildSrgbToLinearLut()
+        {
+            var lut = new double[256];
+            for (int i = 0; i < 256; ++i) {
+                double s = i / 255.0;
+                lut[i] = s <= 0.04045 ? s / 12.92 : PowDeterministic((s + 0.055) / 1.055, 2.4);
+            }
+            return lut;
+        }
+
+        internal static double PowDeterministic(double x, double exp)
+        {
+            if (x <= 0.0) return 0.0;
+            return CoreMath.Exp(exp * CoreMath.Log(x));
+        }
+
+        internal static byte LinearToSrgbByte(double l)
+        {
+            if (double.IsNaN(l) || l <= 0.0) return 0;
+            if (l >= 1.0) return 255;
+            double s = l <= 0.0031308 ? l * 12.92 : 1.055 * PowDeterministic(l, 1.0 / 2.4) - 0.055;
+            if (double.IsNaN(s) || s <= 0.0) return 0;
+            if (s >= 1.0) return 255;
+            int v = MathUtil.ToIntSaturating(s * 255.0 + 0.5);
+            return (byte)(v < 0 ? 0 : (v > 255 ? 255 : v));
+        }
+    }
+
+    /// <summary>
+    /// Per-material PBR metallic-roughness source parameters and plain-array textures for <see cref="MeshAttributeBaker"/>.
+    /// Defaults match the glTF 2.0 specification.
+    /// Experimental: API may change while #4634 texture transfer matures.
+    /// </summary>
+    [Experimental("G3EXP006")]
+    public sealed class BakeMaterial
+    {
+        /// <summary>Linear RGBA base color multiplier in <c>[0, 1]</c> (default (1, 1, 1, 1)).</summary>
+        public Vector4f BaseColorFactor { get; set; } = Vector4f.One;
+
+        /// <summary>Metallic multiplier in <c>[0, 1]</c> (default 1.0).</summary>
+        public float MetallicFactor { get; set; } = 1.0f;
+
+        /// <summary>Roughness multiplier in <c>[0, 1]</c> (default 1.0).</summary>
+        public float RoughnessFactor { get; set; } = 1.0f;
+
+        /// <summary>Linear RGB emissive multiplier in <c>[0, 1]</c> (default (0, 0, 0)).</summary>
+        public Vector3f EmissiveFactor { get; set; } = Vector3f.Zero;
+
+        /// <summary>Alpha coverage mode (default <see cref="PbrAlphaMode.Opaque"/>).</summary>
+        public PbrAlphaMode AlphaMode { get; set; } = PbrAlphaMode.Opaque;
+
+        /// <summary>Alpha cutoff threshold when <see cref="AlphaMode"/> is <see cref="PbrAlphaMode.Mask"/> (default 0.5).</summary>
+        public float AlphaCutoff { get; set; } = 0.5f;
+
+        /// <summary>Optional base-color texture (sRGB RGB + linear alpha when <see cref="BakeTexture.IsSrgb"/> is true).</summary>
+        public BakeTexture? BaseColorTexture { get; set; }
+
+        /// <summary>Optional metallic-roughness texture (sampled linearly: glTF G=roughness, B=metallic).</summary>
+        public BakeTexture? MetallicRoughnessTexture { get; set; }
+
+        /// <summary>Optional emissive texture (sRGB RGB when <see cref="BakeTexture.IsSrgb"/> is true).</summary>
+        public BakeTexture? EmissiveTexture { get; set; }
+    }
+
+    public sealed partial class MeshAttributeBaker
+    {
+        /// <summary>Upper limit for automatically chosen texture resolution when <see cref="Width"/> or <see cref="Height"/> is <c>0</c>.</summary>
+        public const int MaxAutoResolution = 2048;
+
+        const int MinAutoResolution = 64;
+        const int MaxAutoDistSamples = 8192;
+        // 2^0.25 exact binary-scale rounding threshold so resolution picks stay free of libm Log drift.
+        const double AutoResQuarterStep = 1.189207115002721;
+
+        /// <summary>
+        /// Experimental (#4634): optional double-precision per-corner UVs for <see cref="HighPoly"/>
+        /// (length &gt;= <c>3 * HighPoly.MaxTriangleID</c>), enabling UV seams without splitting vertices.
+        /// </summary>
+        public Vector2d[]? HighPolyCornerUVs { get; set; }
+
+        /// <summary>
+        /// Experimental (#4634): source PBR materials used when baking <see cref="BakeChannels.BaseColor"/>,
+        /// <see cref="BakeChannels.MetallicRoughness"/>, or <see cref="BakeChannels.Emissive"/>.
+        /// </summary>
+#pragma warning disable G3EXP006
+        public IReadOnlyList<BakeMaterial>? SourceMaterials { get; set; }
+#pragma warning restore G3EXP006
+
+        /// <summary>
+        /// Experimental (#4634): optional per-triangle index into <see cref="SourceMaterials"/>
+        /// (length &gt;= <c>HighPoly.MaxTriangleID</c>; defaults to material <c>0</c> for all triangles when null).
+        /// </summary>
+        public int[]? HighPolyTriangleMaterialIds { get; set; }
+
+        // Benchmark hook for #4634 Step 3 (rays vs closest-point on identical models); not part of public API.
+        internal bool ForceRayMatchForPbr { get; set; } = false;
+
+        /// <summary>Experimental (#4634): baked linear RGBA base color buffer (<c>float[EffectiveWidth * EffectiveHeight * 4]</c>).</summary>
+        public float[] BaseColor { get; private set; } = Array.Empty<float>();
+
+        /// <summary>Experimental (#4634): baked linear metallic-roughness buffer (<c>float[EffectiveWidth * EffectiveHeight * 2]</c>, layout <c>(roughness, metallic)</c>).</summary>
+        public float[] MetallicRoughness { get; private set; } = Array.Empty<float>();
+
+        /// <summary>Experimental (#4634): baked linear RGB emissive buffer (<c>float[EffectiveWidth * EffectiveHeight * 3]</c>).</summary>
+        public float[] Emissive { get; private set; } = Array.Empty<float>();
+
+        /// <summary>Actual output width used by the last <see cref="Compute"/> (equals <see cref="Width"/> when &gt; 0, or the automatic size when <c>0</c>).</summary>
+        public int EffectiveWidth { get; private set; }
+
+        /// <summary>Actual output height used by the last <see cref="Compute"/> (equals <see cref="Height"/> when &gt; 0, or the automatic size when <c>0</c>).</summary>
+        public int EffectiveHeight { get; private set; }
+
+        /// <summary>Actual gutter dilation pass count used by the last <see cref="Compute"/>.</summary>
+        public int EffectiveDilationPixels { get; private set; }
+
+        /// <summary>Actual match / ray distance limit used by the last <see cref="Compute"/> in input world units.</summary>
+        public double EffectiveMaxMatchDistance { get; private set; }
+
+        /// <summary>Rasterization mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for texels inside a low-poly UV triangle.</summary>
+        public bool[] RasterizedMask { get; private set; } = Array.Empty<bool>();
+
+        /// <summary>
+        /// Unmatched mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for texels inside a low-poly UV triangle
+        /// with no source match within <see cref="EffectiveMaxMatchDistance"/> (never silently filled by gutter dilation).
+        /// </summary>
+        public bool[] UnmatchedMask { get; private set; } = Array.Empty<bool>();
+
+        /// <summary>Count of rasterized low-poly texels with no source match within <see cref="EffectiveMaxMatchDistance"/>.</summary>
+        public int UnmatchedTexelCount { get; private set; }
+
+        /// <summary>Count of high-poly triangles that were never sampled by any low-poly texel.</summary>
+        public int UnhitSourceTriangleCount { get; private set; }
+
+        /// <summary>Encodes <see cref="BaseColor"/> (linear RGBA) into sRGB RGB + linear alpha RGBA8 bytes.</summary>
+        public byte[] EncodeBaseColorRgba8()
+        {
+            EnsureChannelReady(BaseColor, BakeChannels.BaseColor);
+            int w = EffectiveWidth;
+            int h = EffectiveHeight;
+            int count = w * h;
+            var rgba = new byte[count * 4];
+            for (int i = 0; i < count; ++i) {
+                int d = 4 * i;
+#pragma warning disable G3EXP006
+                rgba[d] = BakeTexture.LinearToSrgbByte(BaseColor[d]);
+                rgba[d + 1] = BakeTexture.LinearToSrgbByte(BaseColor[d + 1]);
+                rgba[d + 2] = BakeTexture.LinearToSrgbByte(BaseColor[d + 2]);
+#pragma warning restore G3EXP006
+                rgba[d + 3] = FloatToByte01(BaseColor[d + 3]);
+            }
+            return rgba;
+        }
+
+        /// <summary>Encodes <see cref="MetallicRoughness"/> into glTF 2.0 RGBA8 layout (<c>R=0, G=roughness, B=metallic, A=255</c>).</summary>
+        public byte[] EncodeMetallicRoughnessRgba8()
+        {
+            EnsureChannelReady(MetallicRoughness, BakeChannels.MetallicRoughness);
+            int count = EffectiveWidth * EffectiveHeight;
+            var rgba = new byte[count * 4];
+            for (int i = 0; i < count; ++i) {
+                int s = 2 * i;
+                int d = 4 * i;
+                rgba[d] = 0;
+                rgba[d + 1] = FloatToByte01(MetallicRoughness[s]);
+                rgba[d + 2] = FloatToByte01(MetallicRoughness[s + 1]);
+                rgba[d + 3] = 255;
+            }
+            return rgba;
+        }
+
+        /// <summary>Encodes <see cref="Emissive"/> (linear RGB) into sRGB RGB + <c>A=255</c> RGBA8 bytes.</summary>
+        public byte[] EncodeEmissiveRgba8()
+        {
+            EnsureChannelReady(Emissive, BakeChannels.Emissive);
+            int count = EffectiveWidth * EffectiveHeight;
+            var rgba = new byte[count * 4];
+            for (int i = 0; i < count; ++i) {
+                int s = 3 * i;
+                int d = 4 * i;
+#pragma warning disable G3EXP006
+                rgba[d] = BakeTexture.LinearToSrgbByte(Emissive[s]);
+                rgba[d + 1] = BakeTexture.LinearToSrgbByte(Emissive[s + 1]);
+                rgba[d + 2] = BakeTexture.LinearToSrgbByte(Emissive[s + 2]);
+#pragma warning restore G3EXP006
+                rgba[d + 3] = 255;
+            }
+            return rgba;
+        }
+
+        void ResetPbrState()
+        {
+            BaseColor = Array.Empty<float>();
+            MetallicRoughness = Array.Empty<float>();
+            Emissive = Array.Empty<float>();
+            EffectiveWidth = 0;
+            EffectiveHeight = 0;
+            EffectiveDilationPixels = 0;
+            EffectiveMaxMatchDistance = 0.0;
+            RasterizedMask = Array.Empty<bool>();
+            UnmatchedMask = Array.Empty<bool>();
+            UnmatchedTexelCount = 0;
+            UnhitSourceTriangleCount = 0;
+        }
+
+#pragma warning disable G3EXP006
+        static string? ValidateSourceMaterials(IReadOnlyList<BakeMaterial>? mats)
+        {
+            if (mats == null || mats.Count == 0)
+                return "SourceMaterials must contain at least one BakeMaterial when baking PBR texture channels.";
+            for (int i = 0; i < mats.Count; ++i) {
+                BakeMaterial m = mats[i];
+                if (m == null)
+                    return $"SourceMaterials[{i}] must be non-null.";
+                if (!m.BaseColorFactor.IsFinite
+                    || m.BaseColorFactor.x < 0.0f || m.BaseColorFactor.x > 1.0f
+                    || m.BaseColorFactor.y < 0.0f || m.BaseColorFactor.y > 1.0f
+                    || m.BaseColorFactor.z < 0.0f || m.BaseColorFactor.z > 1.0f
+                    || m.BaseColorFactor.w < 0.0f || m.BaseColorFactor.w > 1.0f)
+                    return $"SourceMaterials[{i}].BaseColorFactor must be finite and in [0, 1].";
+                if (!MathUtil.IsFinite(m.MetallicFactor) || m.MetallicFactor < 0.0f || m.MetallicFactor > 1.0f
+                    || !MathUtil.IsFinite(m.RoughnessFactor) || m.RoughnessFactor < 0.0f || m.RoughnessFactor > 1.0f)
+                    return $"SourceMaterials[{i}] MetallicFactor/RoughnessFactor must be finite and in [0, 1].";
+                if (!m.EmissiveFactor.IsFinite
+                    || m.EmissiveFactor.x < 0.0f || m.EmissiveFactor.x > 1.0f
+                    || m.EmissiveFactor.y < 0.0f || m.EmissiveFactor.y > 1.0f
+                    || m.EmissiveFactor.z < 0.0f || m.EmissiveFactor.z > 1.0f)
+                    return $"SourceMaterials[{i}].EmissiveFactor must be finite and in [0, 1].";
+                if (m.AlphaMode != PbrAlphaMode.Opaque && m.AlphaMode != PbrAlphaMode.Mask && m.AlphaMode != PbrAlphaMode.Blend)
+                    return $"SourceMaterials[{i}].AlphaMode is invalid.";
+                if (!MathUtil.IsFinite(m.AlphaCutoff) || m.AlphaCutoff < 0.0f)
+                    return $"SourceMaterials[{i}].AlphaCutoff must be finite and non-negative.";
+            }
+            return null;
+        }
+
+        static void EvaluateSourceMaterial(
+            BakeMaterial mat,
+            Vector2d uv,
+            bool wantBaseColor,
+            bool wantMr,
+            bool wantEmissive,
+            out Vector4d baseColor,
+            out double roughness,
+            out double metallic,
+            out Vector3d emissive)
+        {
+            if (wantBaseColor) {
+                Vector4d f = new Vector4d(mat.BaseColorFactor.x, mat.BaseColorFactor.y, mat.BaseColorFactor.z, mat.BaseColorFactor.w);
+                if (mat.BaseColorTexture != null) {
+                    Vector4d tex = mat.BaseColorTexture.SampleLinear(uv.x, uv.y, mat.BaseColorTexture.IsSrgb);
+                    f = new Vector4d(tex.x * f.x, tex.y * f.y, tex.z * f.z, tex.w * f.w);
+                }
+                if (mat.AlphaMode == PbrAlphaMode.Opaque)
+                    f.w = 1.0;
+                baseColor = f;
+            } else {
+                baseColor = Vector4d.Zero;
+            }
+
+            if (wantMr) {
+                roughness = mat.RoughnessFactor;
+                metallic = mat.MetallicFactor;
+                if (mat.MetallicRoughnessTexture != null) {
+                    // glTF 2.0 metallic-roughness maps are always linear: G = roughness, B = metallic.
+                    Vector4d mr = mat.MetallicRoughnessTexture.SampleLinear(uv.x, uv.y, decodeSrgb: false);
+                    roughness *= mr.y;
+                    metallic *= mr.z;
+                }
+                roughness = MathUtil.Clamp(roughness, 0.0, 1.0);
+                metallic = MathUtil.Clamp(metallic, 0.0, 1.0);
+            } else {
+                roughness = 1.0;
+                metallic = 0.0;
+            }
+
+            if (wantEmissive) {
+                Vector3d ef = new Vector3d(mat.EmissiveFactor.x, mat.EmissiveFactor.y, mat.EmissiveFactor.z);
+                if (mat.EmissiveTexture != null) {
+                    Vector4d et = mat.EmissiveTexture.SampleLinear(uv.x, uv.y, mat.EmissiveTexture.IsSrgb);
+                    ef = new Vector3d(et.x * ef.x, et.y * ef.y, et.z * ef.z);
+                }
+                emissive = ef;
+            } else {
+                emissive = Vector3d.Zero;
+            }
+        }
+
+        struct DensitySample
+        {
+            public double Rho;
+            public double Area;
+            public int Tid;
+        }
+
+        static int ComputeAutoResolution(
+            DMesh3 highWork,
+            Vector2d[]? compactHighCornerUvs,
+            int[]? compactHighTriMats,
+            IReadOnlyList<BakeMaterial> mats,
+            DMesh3 lowWork,
+            Vector2d[] resolvedLowCornerUvs)
+        {
+            int cap = Math.Min(MaxAutoResolution, MaxResolution);
+            var samples = new List<DensitySample>(Math.Min(highWork.TriangleCount, 16384));
+            double totalSampleArea = 0.0;
+            int nHigh = highWork.MaxTriangleID;
+            for (int tid = 0; tid < nHigh; ++tid) {
+                if (!highWork.IsTriangle(tid))
+                    continue;
+                int matIdx = compactHighTriMats != null ? compactHighTriMats[tid] : 0;
+                BakeMaterial mat = mats[matIdx];
+                BakeTexture? tex = mat.BaseColorTexture ?? mat.MetallicRoughnessTexture ?? mat.EmissiveTexture;
+                if (tex == null)
+                    continue;
+
+                Index3i tv = highWork.GetTriangle(tid);
+                Vector3d a = highWork.GetVertex(tv.a);
+                Vector3d b = highWork.GetVertex(tv.b);
+                Vector3d c = highWork.GetVertex(tv.c);
+                double a3d = 0.5 * (b - a).Cross(c - a).Length;
+                if (!(a3d > 0.0) || !MathUtil.IsFinite(a3d))
+                    continue;
+
+                Vector2d u0, u1, u2;
+                if (compactHighCornerUvs != null) {
+                    int sb = 3 * tid;
+                    u0 = compactHighCornerUvs[sb];
+                    u1 = compactHighCornerUvs[sb + 1];
+                    u2 = compactHighCornerUvs[sb + 2];
+                } else if (highWork.HasVertexUVs) {
+                    u0 = highWork.GetVertexUV(tv.a);
+                    u1 = highWork.GetVertexUV(tv.b);
+                    u2 = highWork.GetVertexUV(tv.c);
+                } else {
+                    continue;
+                }
+
+                Vector2d p0 = new Vector2d(u0.x * tex.Width, u0.y * tex.Height);
+                Vector2d p1 = new Vector2d(u1.x * tex.Width, u1.y * tex.Height);
+                Vector2d p2 = new Vector2d(u2.x * tex.Width, u2.y * tex.Height);
+                double aPx = 0.5 * Math.Abs(EdgeFunction(p0, p1, p2));
+                if (!(aPx > 0.0) || !MathUtil.IsFinite(aPx))
+                    continue;
+
+                double rho = Math.Sqrt(aPx / a3d);
+                if (!(rho > 0.0) || !MathUtil.IsFinite(rho))
+                    continue;
+                samples.Add(new DensitySample { Rho = rho, Area = a3d, Tid = tid });
+                totalSampleArea += a3d;
+            }
+
+            if (samples.Count == 0 || !(totalSampleArea > 0.0) || !MathUtil.IsFinite(totalSampleArea))
+                return 512;
+
+            samples.Sort((x, y) => {
+                int cmp = x.Rho.CompareTo(y.Rho);
+                return cmp != 0 ? cmp : x.Tid.CompareTo(y.Tid);
+            });
+            double halfArea = 0.5 * totalSampleArea;
+            double acc = 0.0;
+            double medianRho = samples[samples.Count - 1].Rho;
+            for (int i = 0; i < samples.Count; ++i) {
+                acc += samples[i].Area;
+                if (acc >= halfArea) {
+                    medianRho = samples[i].Rho;
+                    break;
+                }
+            }
+
+            double lowArea = 0.0;
+            double uvArea = 0.0;
+            int nLow = lowWork.MaxTriangleID;
+            for (int tid = 0; tid < nLow; ++tid) {
+                if (!lowWork.IsTriangle(tid))
+                    continue;
+                Index3i tv = lowWork.GetTriangle(tid);
+                Vector3d a = lowWork.GetVertex(tv.a);
+                Vector3d b = lowWork.GetVertex(tv.b);
+                Vector3d c = lowWork.GetVertex(tv.c);
+                double a3d = 0.5 * (b - a).Cross(c - a).Length;
+                if (a3d > 0.0 && MathUtil.IsFinite(a3d))
+                    lowArea += a3d;
+                int sb = 3 * tid;
+                double auv = 0.5 * Math.Abs(EdgeFunction(resolvedLowCornerUvs[sb], resolvedLowCornerUvs[sb + 1], resolvedLowCornerUvs[sb + 2]));
+                if (auv > 0.0 && MathUtil.IsFinite(auv))
+                    uvArea += auv;
+            }
+
+            if (!(lowArea > 0.0) || !MathUtil.IsFinite(lowArea))
+                return 512;
+            double cov = MathUtil.Clamp(uvArea, 0.05, 1.0);
+            double ideal = medianRho * Math.Sqrt(lowArea / cov);
+            if (!(ideal > 0.0) || !MathUtil.IsFinite(ideal))
+                return 512;
+
+            int res = MinAutoResolution;
+            while (res < cap && res * AutoResQuarterStep < ideal)
+                res <<= 1;
+            return res;
+        }
+#pragma warning restore G3EXP006
+
+        static double ComputeAutoMatchDistanceLocal(
+            DMesh3 lowWork,
+            int numLowTris,
+            DMeshAABBTree3 highTree,
+            double workDiag)
+        {
+            int count = Math.Min(numLowTris, MaxAutoDistSamples);
+            var dists = new double[count];
+            for (int i = 0; i < count; ++i) {
+                int tid = count == numLowTris ? i : (int)(((long)i * numLowTris) / count);
+                Index3i tv = lowWork.GetTriangle(tid);
+                Vector3d c = (lowWork.GetVertex(tv.a) + lowWork.GetVertex(tv.b) + lowWork.GetVertex(tv.c)) * (1.0 / 3.0);
+                int hit = highTree.FindNearestTriangle(c, out double dSqr, workDiag);
+                dists[i] = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : workDiag;
+            }
+            Array.Sort(dists);
+            double q50 = dists[count / 2];
+            double q75 = dists[(count * 3) / 4];
+            if (q75 < 1e-4 * workDiag)
+                return Math.Max(5.0 * q75, 1e-3 * workDiag);
+
+            double spread = q75 - q50;
+            double candidate = Math.Max(q50 + 4.0 * spread, Math.Max(2.5 * q75, 2e-3 * workDiag));
+            return MathUtil.Clamp(candidate, 1e-4 * workDiag, 0.05 * workDiag);
+        }
+
+        struct ClosestOrientationVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 HighWork;
+            public Vector3d[] HighFaceNormals;
+            public Vector3d PLow;
+            public Vector3d NLow;
+            public double DTieSqr;
+            public int BestTid;
+            public double BestDistSqr;
+            public double BestDot;
+
+            public bool NextBox(ref AxisAlignedBox3d box, int depth)
+            {
+                return box.DistanceSquared(PLow) <= DTieSqr;
+            }
+
+            public void NextTriangle(int tid)
+            {
+                double dSqr = MeshQueries.TriDistanceSqr(HighWork, tid, PLow);
+                if (dSqr > DTieSqr)
+                    return;
+                double dot = HighFaceNormals[tid].Dot(NLow);
+                if (dot <= 0.0)
+                    return;
+                if (BestTid == DMesh3.InvalidID
+                    || dSqr < BestDistSqr
+                    || (dSqr == BestDistSqr && (dot > BestDot || (dot == BestDot && tid < BestTid)))) {
+                    BestTid = tid;
+                    BestDistSqr = dSqr;
+                    BestDot = dot;
+                }
+            }
+        }
+
+        static int FindClosestSourceTriangle(
+            DMesh3 highWork,
+            DMeshAABBTree3 highTree,
+            Vector3d[] highFaceNormals,
+            Vector3d pLow,
+            Vector3d nLow,
+            double maxMatchDistLocal,
+            double workDiag,
+            out double hitDistLocal)
+        {
+            int bestId = highTree.FindNearestTriangle(pLow, out double dMinSqr, maxMatchDistLocal);
+            if (bestId == DMesh3.InvalidID) {
+                hitDistLocal = double.MaxValue;
+                return DMesh3.InvalidID;
+            }
+            double dMin = Math.Sqrt(Math.Max(0.0, dMinSqr));
+            if (highFaceNormals[bestId].Dot(nLow) >= 0.25) {
+                hitDistLocal = dMin;
+                return bestId;
+            }
+
+            double dTie = Math.Min(Math.Max(dMin * 1.05, dMin + 1e-4 * workDiag), maxMatchDistLocal);
+            double dTieSqr = dTie < 1e150 ? dTie * dTie : double.MaxValue;
+            var visitor = new ClosestOrientationVisitor {
+                HighWork = highWork,
+                HighFaceNormals = highFaceNormals,
+                PLow = pLow,
+                NLow = nLow,
+                DTieSqr = dTieSqr,
+                BestTid = DMesh3.InvalidID,
+                BestDistSqr = double.MaxValue,
+                BestDot = double.NegativeInfinity
+            };
+            highTree.DoTraversal(ref visitor);
+            if (visitor.BestTid != DMesh3.InvalidID) {
+                hitDistLocal = Math.Sqrt(Math.Max(0.0, visitor.BestDistSqr));
+                return visitor.BestTid;
+            }
+
+            // Never reject the closest match solely because source winding faces backwards.
+            hitDistLocal = dMin;
+            return bestId;
+        }
+    }
+}

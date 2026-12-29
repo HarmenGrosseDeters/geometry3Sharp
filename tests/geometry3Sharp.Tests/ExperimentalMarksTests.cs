@@ -41,6 +41,13 @@ namespace geometry3Sharp.Tests
 
             // G3EXP005: mitered offset (nested OffsetModes and OffsetStatus inherit the mark)
             { typeof(MeshMiteredOffset), "G3EXP005" },
+
+            // G3EXP006: PBR texture baking input types (#4634)
+#pragma warning disable G3EXP006
+            { typeof(TextureWrapMode), "G3EXP006" },
+            { typeof(BakeTexture), "G3EXP006" },
+            { typeof(BakeMaterial), "G3EXP006" },
+#pragma warning restore G3EXP006
         };
 
         static string GetExperimentalDiagnosticId(MemberInfo member)
