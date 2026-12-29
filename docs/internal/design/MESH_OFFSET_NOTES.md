@@ -36,7 +36,8 @@ Exact: the overlap test of the input, the side of a node, the crossing test and 
 | Weights from the nearest triangle in the cube proof | Needed millions of cubes; the smallest norm of the gradient combination works. |
 | Triangle lists instead of the tree in the missing-surface check | Slower, about seven queries per list (#3201). |
 | Warm start of that check from the last answer | 5 % only (#3201). |
-| Cache for edge points, skipping the first evaluation of a triangle | See [the reflection report](../research/MESH_OFFSET_REFLECTION.md): M0 is input, M1 and M2 grid, M3 contour, M4 band, M5 repair and options, M6 way back. |
+| Cache for edge points | No edge came up twice on three 4M-triangle outputs (#2724). |
+| Skipping the first evaluation of a triangle in the band check | 20 % fewer evaluations, but 5 to 36 % slower: each child then decides its own sign (#2724). |
 | Raising the band tolerance to certify more | Not done: a loosened threshold is the owner's decision. |
 
 ## Open (at 2026-12-24)

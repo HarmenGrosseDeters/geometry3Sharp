@@ -54,7 +54,6 @@ static class MaxDihedralSample
         var imp = new TetMeshImprover(r0) { TargetDegrees = floor };
         imp.InputTree = new DMeshAABBTree3(input, true);
         imp.BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset;
-        imp.TangentOnly = tm.BoundaryMovesTangentOnly;
         imp.MaxPasses = tm.ImprovePasses; imp.RescuePasses = tm.RescuePasses;
         imp.Contraction = tm.ContractEdges; imp.Insertion = tm.SplitEdges;
         if (cfg != "master") { imp.MaxDihedralDegrees = G; imp.MaxDihedralGuard = cfg != "p4"; imp.MaxDihedralStaged = cfg == "p4s"; }
