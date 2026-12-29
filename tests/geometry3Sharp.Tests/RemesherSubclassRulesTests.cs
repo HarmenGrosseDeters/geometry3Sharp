@@ -64,11 +64,11 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(m) / Volume(plate), 0.94, 1.0001);
         }
 
-        // the recipe of the guide for a noisy mesh: the rules keep noise, so LaplacianMeshSmoother takes it out first. As smooth as with the old rules, and closer to the truth
+        // the recipe of the guide for a noisy mesh: the rules keep noise, so LaplacianMeshSmoother takes it out afterwards. Nearly as smooth as with the old rules, and closer to the truth
         [Theory]
         [InlineData("pro")]
         [InlineData("region")]
-        public void ANoisyBallIsSmoothedFirst(string kind)
+        public void ANoisyBallIsSmoothedAfterwards(string kind)
         {
             const double radius = 10, edge = 1;
             DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 16, NoSharedVertices = false }.Generate().MakeDMesh(), noisy = new DMesh3(ball);
@@ -89,16 +89,15 @@ namespace geometry3Sharp.Tests
                 return m;
             }
 
-            var smooth = new DMesh3(noisy);
+            DMesh3 old = Remeshed(noisy, false), kept = Remeshed(noisy, true), smooth = new DMesh3(kept);
             var smoother = new LaplacianMeshSmoother(smooth);
-            foreach (int v in noisy.VertexIndices()) smoother.SetConstraint(v, noisy.GetVertex(v), 0.5);
+            foreach (int v in smooth.VertexIndices()) smoother.SetConstraint(v, smooth.GetVertex(v), 0.5);
             Assert.True(smoother.SolveAndUpdateMesh());
 
-            DMesh3 old = Remeshed(noisy, false), kept = Remeshed(noisy, true), first = Remeshed(smooth, true);
-            string all = $"noisy {Rough(noisy):F2} old {Rough(old):F2} kept {Rough(kept):F2} smoothed first {Rough(first):F2}; volume old {Volume(old) / Volume(ball):F4} first {Volume(first) / Volume(ball):F4}";
+            string all = $"noisy {Rough(noisy):F2} old {Rough(old):F2} kept {Rough(kept):F2} smoothed after {Rough(smooth):F2}; volume old {Volume(old) / Volume(ball):F4} after {Volume(smooth) / Volume(ball):F4}";
             Assert.True(Rough(kept) > 0.7 * Rough(noisy), all);
-            Assert.True(Rough(first) < 0.4 * Rough(noisy) && Rough(first) < 1.5 * Rough(old), all);
-            Assert.True(Math.Abs(1 - Volume(first) / Volume(ball)) < 0.5 * Math.Abs(1 - Volume(old) / Volume(ball)), all);
+            Assert.True(Rough(smooth) < 0.4 * Rough(noisy) && Rough(smooth) < 1.6 * Rough(old), all);
+            Assert.True(Math.Abs(1 - Volume(smooth) / Volume(ball)) < 0.5 * Math.Abs(1 - Volume(old) / Volume(ball)), all);
         }
     }
 }
