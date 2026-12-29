@@ -369,23 +369,179 @@ namespace PcHarness
             "1066898","1120773","1146169","1233195","1341742","1417962","1535139","1628448","1628455","1743321"
         };
 
+        static double Pct(List<double> s, double p)
+        {
+            if (s.Count == 0) return 0;
+            double idx = (s.Count - 1) * p;
+            int lo = (int)idx, hi = Math.Min(lo + 1, s.Count - 1);
+            return s[lo] + (s[hi] - s[lo]) * (idx - lo);
+        }
+
+        static (Dictionary<string, object> fields, long probeMs) ProbeInputPointDistances(DMesh3 res, PointCloudNormals ns, Vector3d[] pts)
+        {
+            var d = new Dictionary<string, object>();
+            if (res == null || res.TriangleCount == 0 || ns == null || ns.Spacing <= 0)
+                return (d, 0);
+            var sw = Stopwatch.StartNew();
+            var tree = new DMeshAABBTree3(res, true);
+            double sp = ns.Spacing;
+            var seen = new Dictionary<Vector3d, int>();
+            var uPts = new List<Vector3d>(pts.Length);
+            var uSp = new List<double>(pts.Length);
+            for (int i = 0; i < pts.Length; i++) {
+                var k = new Vector3d(pts[i].x + 0.0, pts[i].y + 0.0, pts[i].z + 0.0);
+                if (!seen.TryAdd(k, i)) continue;
+                uPts.Add(pts[i]);
+                uSp.Add(Math.Sqrt(ns.PointArea[i]));
+            }
+            int m = uPts.Count;
+            double[] ksG = { 1.0, 1.5, 2.0, 2.5, 3.0, 4.0 };
+            double[] ksL = { 1.5, 2.0, 2.5, 3.0, 4.0 };
+            int[] farG = new int[ksG.Length];
+            int[] farInG = new int[ksG.Length];
+            int[] farL = new int[ksL.Length];
+            var dOverG = new List<double>(m);
+            var dInOverG = new List<double>();
+            for (int i = 0; i < m; i++) {
+                int tid = tree.FindNearestTriangle(uPts[i], out double sqr);
+                double dist = tid == DMesh3.InvalidID ? double.MaxValue : Math.Sqrt(sqr);
+                bool ins = tid != DMesh3.InvalidID && tree.IsInside(uPts[i]);
+                double dg = dist / sp;
+                double dl = uSp[i] > 0 ? dist / uSp[i] : 0;
+                dOverG.Add(dg);
+                if (ins) dInOverG.Add(dg);
+                for (int j = 0; j < ksG.Length; j++) {
+                    if (dg > ksG[j]) { farG[j]++; if (ins) farInG[j]++; }
+                }
+                for (int j = 0; j < ksL.Length; j++) {
+                    if (dl > ksL[j]) farL[j]++;
+                }
+            }
+            dOverG.Sort();
+            dInOverG.Sort();
+            for (int j = 0; j < ksG.Length; j++) {
+                string tag = ksG[j].ToString("0.0", ci).Replace(".", "p");
+                d["farG_" + tag] = Math.Round((double)farG[j] / m, 5);
+                d["farInG_" + tag] = Math.Round((double)farInG[j] / m, 5);
+            }
+            for (int j = 0; j < ksL.Length; j++) {
+                string tag = ksL[j].ToString("0.0", ci).Replace(".", "p");
+                d["farL_" + tag] = Math.Round((double)farL[j] / m, 5);
+            }
+            d["p95_pt_g"] = Math.Round(Pct(dOverG, 0.95), 3);
+            d["p99_pt_g"] = Math.Round(Pct(dOverG, 0.99), 3);
+            d["max_pt_g"] = Math.Round(dOverG[m - 1], 3);
+            d["in_frac"] = Math.Round((double)dInOverG.Count / m, 4);
+            d["p95_in_pt_g"] = dInOverG.Count > 0 ? Math.Round(Pct(dInOverG, 0.95), 3) : 0.0;
+            sw.Stop();
+            return (d, sw.ElapsedMilliseconds);
+        }
+
+        static Dictionary<string, object> EvalUncovProbe(RawMesh truth, string id, int trisIn, int density, double noise, int seed, bool allowWrapBypass)
+        {
+            var cloud = Samplers.Sample(truth, density, "scan-line", noise, seed);
+            var sw = Stopwatch.StartNew();
+            var pcs = new PointCloudSurface(cloud.Points) { ScannerPositions = cloud.ScannerPositions };
+            if (!allowWrapBypass) {
+                typeof(PointCloudSurface)
+                    .GetField("AllowWrapBypass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .SetValue(pcs, false);
+            }
+            pcs.Compute();
+            sw.Stop();
+
+            double maxWrongFrac = noise > 0.0 ? 0.05 : 0.02;
+            var ns = pcs.NormalsStage;
+            var nv = ns != null && ns.Normals != null
+                ? IndependentJudge.JudgeNormals(ns.Normals, cloud.TrueNormals, cloud.WallThickness, cloud.NominalSpacing, maxWrongFrac)
+                : new NormalVerdict { Reason = "no-normals" };
+
+            SurfaceVerdict sv = pcs.Status == PointCloudSurface.SurfaceStatus.Success
+                ? IndependentJudge.JudgeSurface(pcs.Result, truth, pcs.Spacing, pcs.UsedCubeSize, ns?.NoiseSigma ?? 0.0, allowMissingPatch: true)
+                : new SurfaceVerdict { Reason = pcs.Status.ToString(), OpenEdges = -1 };
+
+            double volErrAny = 0;
+            int compCountAny = sv.CompCount;
+            if (pcs.Result != null && pcs.Result.TriangleCount > 0 && Math.Abs(truth.SignedVolume) > 1e-20) {
+                var vp = MeshMeasurements.VolumeArea(pcs.Result, pcs.Result.TriangleIndices(), pcs.Result.GetVertex);
+                volErrAny = (vp.x - truth.SignedVolume) / Math.Abs(truth.SignedVolume);
+            }
+            double farArea37 = 0;
+            if (pcs.Result != null && pcs.Result.TriangleCount > 0 && pcs.Spacing > 0) {
+                var psU = new DMesh3(true, false, false, false);
+                var seen = new HashSet<Vector3d>();
+                foreach (var p in cloud.Points) {
+                    var k = new Vector3d(p.x + 0.0, p.y + 0.0, p.z + 0.0);
+                    if (seen.Add(k)) psU.AppendVertex(p);
+                }
+                var ptTree = new PointAABBTree3(psU, true);
+                double lim = 3.7 * pcs.Spacing, totA = 0;
+                foreach (int t in pcs.Result.TriangleIndices()) {
+                    double a = pcs.Result.GetTriArea(t);
+                    totA += a;
+                    Vector3d c = pcs.Result.GetTriCentroid(t);
+                    int j = ptTree.FindNearestPoint(c);
+                    if (psU.GetVertex(j).Distance(c) > lim) farArea37 += a;
+                }
+                farArea37 = totA > 0 ? farArea37 / totA : 0;
+            }
+
+            string verdict;
+            if (pcs.Status != PointCloudSurface.SurfaceStatus.Success) verdict = "refused";
+            else if (nv.Pass && sv.Pass) verdict = "ok";
+            else if (!nv.Pass && !sv.Pass) verdict = "silent-wrong-both";
+            else if (!nv.Pass) verdict = "silent-wrong-normals";
+            else verdict = "silent-wrong-surface";
+            bool ok2s = verdict == "ok" && Math.Abs(volErrAny) <= 0.25;
+
+            var (probe, probeMs) = ProbeInputPointDistances(pcs.Result, ns, cloud.Points);
+
+            var row = new Dictionary<string, object> {
+                ["id"] = id,
+                ["tris"] = trisIn,
+                ["arm"] = allowWrapBypass ? "pr" : "wrap",
+                ["variant"] = string.Format(ci, "scan-line_sc_{0}_n{1}_{2}", density, noise == 0.0 ? "0" : "025", allowWrapBypass ? "pr" : "wrap"),
+                ["density"] = density,
+                ["pts"] = cloud.Points.Length,
+                ["noise"] = noise,
+                ["ms"] = sw.ElapsedMilliseconds,
+                ["probe_ms"] = probeMs,
+                ["status"] = pcs.Status.ToString(),
+                ["error"] = pcs.Error,
+                ["norm_status"] = ns != null ? ns.Status.ToString() : "None",
+                ["wrap_bypassed"] = pcs.WrapBypassed,
+                ["wrap_area_frac"] = Math.Round(pcs.WrapAreaFraction, 5),
+                ["far_area_3p7"] = Math.Round(farArea37, 5),
+                ["uncovered_frac"] = Math.Round(pcs.UncoveredFraction, 5),
+                ["spacing"] = Math.Round(pcs.Spacing, 6),
+                ["used_cube"] = Math.Round(pcs.UsedCubeSize, 6),
+                ["norm_pass"] = nv.Pass,
+                ["wrong_frac"] = Math.Round(nv.WrongSignFrac, 5),
+                ["surf_pass"] = sv.Pass,
+                ["surf_reason"] = sv.Reason,
+                ["comp_count"] = compCountAny,
+                ["p95_out_s"] = Math.Round(sv.P95DistOutToInOverSpacing, 3),
+                ["p95_in_s"] = Math.Round(sv.P95DistInToOutOverSpacing, 3),
+                ["vol_rel_err"] = Math.Round(volErrAny, 5),
+                ["verdict"] = verdict,
+                ["ok_2s"] = ok2s,
+            };
+            foreach (var kv in probe) row[kv.Key] = kv.Value;
+            return row;
+        }
+
         public static void EmitEvalMatrix(DMesh3 mesh, string id)
         {
             var truth = RawMesh.FromDMesh(mesh);
             int trisIn = mesh.TriangleCount;
-            bool isFresh = FreshIds.Contains(id);
             foreach (int density in Densities) {
-                foreach (var (pattern, useSc) in PatternArms) {
-                    foreach (double noise in NoiseLevels) {
-                        var row = EvalOne(truth, id, trisIn, density, pattern, noise, useSc, 101);
-                        Console.WriteLine(JsonSerializer.Serialize(row));
-                        Console.Out.Flush();
-                        if (isFresh && pattern == "scan-line" && useSc) {
-                            var baseRow = EvalOne(truth, id, trisIn, density, pattern, noise, useSc, 101, allowWrapBypass: false);
-                            Console.WriteLine(JsonSerializer.Serialize(baseRow));
-                            Console.Out.Flush();
-                        }
-                    }
+                foreach (double noise in NoiseLevels) {
+                    var wrapRow = EvalUncovProbe(truth, id, trisIn, density, noise, 101, allowWrapBypass: false);
+                    Console.WriteLine(JsonSerializer.Serialize(wrapRow));
+                    Console.Out.Flush();
+                    var prRow = EvalUncovProbe(truth, id, trisIn, density, noise, 101, allowWrapBypass: true);
+                    Console.WriteLine(JsonSerializer.Serialize(prRow));
+                    Console.Out.Flush();
                 }
             }
         }
