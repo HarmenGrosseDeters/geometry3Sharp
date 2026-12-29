@@ -21,7 +21,7 @@ namespace RoundingLeftoversG8
                 foreach (bool on in new[] { false, true }) {
                     DMesh3[] ab = Bars.Sheets(seed, copies, small, far); new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, RoundingLeftoverCure = on }.Compute();
                 }
-            // (once: off and 1 million, one time each. two: only off and 1 million, each twice in the order a b b a, a changing from boolean to boolean; the shorter time counts. The first and the last column are then 1 million, the middle one, for leftovers only, is 3 million)
+            // (once: off and 1 million, one time each. two: only off and 1 million, each twice in the order a b b a, a changing from boolean to boolean; the shorter time counts. The first column is then 1 million, and for leftovers the middle one the first moves and the last one 300,000)
             Func<RunOutcome, RunOutcome, RunOutcome> shorter = (x, y) => { x.BooleanWithRepairMs = Math.Min(x.BooleanWithRepairMs, y.BooleanWithRepairMs); return x; };
             foreach (CaseSpec spec in Step2Collect.Specs(id, other == "-" ? null : other, false)) {
                 RunOutcome off2 = null, on2 = null;
@@ -33,14 +33,14 @@ namespace RoundingLeftoversG8
                 }
                 RunOutcome off = off2 ?? run(spec, 0, false);
                 if (off.Repair == null) { Say(spec, "none", off, off, off, off, "", off.BoolOp == null ? off.Note : off.BoolOp.Status.ToString()); continue; }
-                RunOutcome low = on2 ?? run(spec, 3, false), high = off.IsClean || once ? low : two ? First(() => shorter(run(spec, 1, false), run(spec, 1, false))) : run(spec, 12.5, false), one = off.IsClean || two ? low : run(spec, 1, false);   // (1 million: an extra arm of the second half)
+                RunOutcome low = on2 ?? run(spec, 3, false), high = off.IsClean || once ? low : two ? First(() => shorter(run(spec, 1, false), run(spec, 1, false))) : run(spec, 12.5, false), one = off.IsClean || once ? low : two ? shorter(run(spec, 0.3, false), run(spec, 0.3, false)) : run(spec, 1, false);   // (1 million: an extra arm of the second half)
                 string note = low.Repair == null || high.Repair == null || one.Repair == null ? "NO RESULT WITH THE OPTION" : off.IsClean ? (Same(off.BoolOp.Result, low.BoolOp.Result) ? "same" : "CHANGED") : "";
                 Say(spec, off.IsClean ? "clean" : off.HasGeometricDefect ? "leftover" : "marked", off, low, high, one, note, off.BoolOp.Status.ToString());
                 if (off.IsClean) continue;
                 if (two && low.Repair != null && high.Repair != null) { DMesh3 raw = run(spec, 0, true).RawBeforeRepair; Console.WriteLine($"MOVE\t{spec.Id}\t{Move(off, low)}\t{Move(off, high)}\t{low.Repair.SmallerMoves}\t{low.Repair.SmallestMovePairTests}\t{Tests(low)}\t{Exact(raw, off)}\t{Exact(raw, low)}\t{Exact(raw, high)}"); }
                 RunOutcome b = null;
                 foreach (var (tag, on) in new[] { ("3", low), ("12.5", high), ("1", one) })
-                    if (on.Repair != null && on.IsClean && (tag == "3" || (two == false || tag == "12.5") && (low.IsClean == false || Same(low.BoolOp.Result, on.BoolOp.Result) == false))) {     // (the same mesh is audited once)
+                    if (on.Repair != null && on.IsClean && (tag == "3" || (low.IsClean == false || Same(low.BoolOp.Result, on.BoolOp.Result) == false))) {     // (the same mesh is audited once)
                         b = b ?? run(spec, 0, true); var s = RepairSnapshot.Extract(on.Repair);
                         HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_" + tag + ".txt"), RepairSnapshot.Extract(b.Repair), on.Repair.Mesh, b.RawBeforeRepair, v => 1000000000 + s.PointIdF(v));
                     }

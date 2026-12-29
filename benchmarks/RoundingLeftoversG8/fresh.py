@@ -85,7 +85,7 @@ def total(a):
     L = by["leftover"]; one = {}
     for f in L: one.setdefault(f[1].split("_")[0], f)
     allL, allF, allM = L, F, by["marked"]
-    for name, c in ((("smallest moves", 9), ("first moves", 13)) if V else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
+    for name, c in ((("smallest moves", 9), ("first moves", 13), ("limit 300,000", 19)) if V else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
         L = [f for f in allL if len(f) > c]; F = [f for f in allF if len(f) > c]; by["marked"] = [f for f in allM if len(f) > c]; one = {}
         for f in L: one.setdefault(f[1].split("_")[0], f)
         for what, X in (("all leftovers", L), ("one per model", list(one.values())), ("open", [f for f in L if f[4] == "0"]), ("closed", [f for f in L if f[4] == "1"])):
@@ -108,7 +108,7 @@ def total(a):
         n = sorted(float(f[i]) for f in X); print("volume against the exact result over the diagonal cubed, %d, %s: median %.3g, 90 %% %.3g, most %.3g" % (len(X), name, med(n), (n or [0])[int(len(n) * .9)], max(n, default=0)))
     long = [f for f in V if float(f[3]) > float(f[8]) / 2]; print("move more than half as long as the first one: %d" % len(long))
     for f in long: print("  %s: move %s of the bound (first %s); volume against the exact result %s without, %s smallest, %s first" % (f[1], f[3], f[8], *f[15:18]))
-    for name, c in (("smallest moves", 11), ("first moves", 15)):
+    for name, c in (("smallest moves", 11), ("first moves", 15), ("limit 300,000", 21)):
         for what, Y in (("all booleans", allF), ("where the cure acts", allL + allM)):
             t, d2 = sum(int(f[7]) for f in Y), sum(int(f[c]) - int(f[7]) for f in allL + allM); print("time, %s, %s: %.0f s, added %.1f s = %.1f %%" % (name, what, t / 1000, d2 / 1000, 100 * d2 / max(1, t)))
     print("clean ones: %.0f s off, %.0f s on" % (sum(int(f[7]) for f in by["clean"]) / 1000, sum(int(f[11]) for f in by["clean"]) / 1000))
