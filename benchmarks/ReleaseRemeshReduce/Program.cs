@@ -92,6 +92,18 @@ static class Program
             Remesher.LimitCut = true;
             return 0;
         }
+        if (args.Length == 3 && args[0] == "lost") {
+            DMesh3 m = Load(args[1]); Scale s = ScaleOf(m); s.Row = new Dictionary<string, object>(); var R = new DMeshAABBTree3[2]; var M = new DMesh3[2];
+            for (int i = 0; i < 2; ++i) { M[i] = System.Linq.Enumerable.First(DefaultOps, o => o.Name == (i == 0 ? "remesh_def" : "remesh_defnew")).Apply(m, s).Mesh; R[i] = new DMeshAABBTree3(M[i], true); }
+            Console.WriteLine($"H {s.H:0.000} diag {m.GetBounds().DiagonalLength:0.0}");
+            var l = new List<(double, string)>(); var em = new Dictionary<int, int>();
+            foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); double a = MeshQueries.NearestPointDistance(M[0], R[0], p), b = MeshQueries.NearestPointDistance(M[1], R[1], p);
+                double defect = 2 * Math.PI, big = 0, area = 0; int border = m.IsBoundaryVertex(v) ? 1 : 0; foreach (int t in m.VtxTrianglesItr(v)) { Index3i tv = m.GetTriangle(t); int j = tv.a == v ? 0 : tv.b == v ? 1 : 2; defect -= m.GetTriInternalAngleR(t, j); area += m.GetTriArea(t); }
+                foreach (int e in m.VtxEdgesItr(v)) { double x = MeshUtil.OpeningAngleD(m, e); if (x < 1e6) big = Math.Max(big, x); }
+                l.Add((a - b, $"old {a / s.H:0.00} new {b / s.H:0.00} at {p.x:0.0} {p.y:0.0} {p.z:0.0} border {border} defect {defect * 57.3:0} maxdihedral {big:0} valence {m.GetVtxEdgeCount(v)}")); }
+            l.Sort(); for (int i = 0; i < 14; ++i) Console.WriteLine(l[i].Item2); Console.WriteLine("..."); for (int i = l.Count - 5; i < l.Count; ++i) Console.WriteLine(l[i].Item2);
+            return 0;
+        }
         if (args.Length == 3 && args[0] == "vary") {     // crossing or not at 17 edge lengths around the usual one
             DMesh3 m = Load(args[1]);
             foreach (string name in new[] { "remesh_guide", "remesh_guidenew", "remesh_guideeq", "remesh_def", "remesh_defnew", "remesh_defeq" }) {
