@@ -123,24 +123,32 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        [Fact]
-        public void Rounding_WorkOfATiltedPipe_IsNotQuadratic()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Rounding_WorkOfATiltedPipe_IsNotQuadratic(bool exactGiven)
         {
-            // the pairs of boxes that meet but whose triangles are apart along an axis: the candidates of the plain search
+            // the pairs of boxes that meet. With ExactVertexF (no vertex is exact) the search in which every triangle asks counts those apart along
+            // an axis; without it the one of MeshRepairMetrics counts them all
             Func<int, long> work = slices => {
                 DMesh3 m = Pipe(slices);
                 Assert.True(m.IsClosed());
-                var r = new MeshRoundingRepair(m);
+                var r = new MeshRoundingRepair(m) { SharedPositionsTouch = exactGiven };
+                if (exactGiven) r.ExactVertexF = v => false;
                 Assert.True(r.Apply());
                 Assert.Equal(0, r.InitialIntersections);
                 Assert.Equal(8 * slices, r.Mesh.TriangleCount);
                 Assert.Equal(1, r.FullPairSearches);
-                return r.AxisApartPairs;
+                return exactGiven ? r.AxisApartPairs : gs.MeshRepairMetrics.LastJoinWork;
             };
-            long w1 = work(500), w2 = work(1000);
-            Assert.True(w2 < 2.8 * w1 && w2 < 100 * 8000, $"{w1} -> {w2}");
-            long world = With(false, () => work(1000));
-            Assert.True(world > 5 * w2, $"{world} with the world boxes, {w2} aligned");
+            // (without CloseLayerPairs, which leaves most of these pairs out also with the world boxes)
+            CloseLayerPairs.DisableOnThisThread = true;
+            try {
+                long w1 = work(500), w2 = work(1000);
+                Assert.True(w2 < 2.8 * w1 && w2 < 100 * 8000, $"{w1} -> {w2}");
+                long world = With(false, () => work(1000));
+                Assert.True(world > 5 * w2, $"{world} with the world boxes, {w2} aligned");
+            } finally { CloseLayerPairs.DisableOnThisThread = false; }
         }
 
         [Theory]
