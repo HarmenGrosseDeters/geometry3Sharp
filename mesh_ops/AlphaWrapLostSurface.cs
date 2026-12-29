@@ -69,13 +69,14 @@ namespace gs
             AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
             double step = 1e-6 * box.DiagonalLength;
             var far = new bool[Samples];
+            var behind = new bool[Samples];     // far, and the result is within reach but behind a wall
             var inputTree = new DMeshAABBTree3(input, true);
             var resultTree = new DMeshAABBTree3(result, true);
             AlphaWrapVertexRounds.Run(team, (Samples + Chunk - 1) / Chunk, chunk => {
                 if (stop()) return;
                 int end = Math.Min(Samples, (chunk + 1) * Chunk);
                 for (int i = chunk * Chunk; i < end; ++i)
-                    far[i] = is_there(resultTree, inputTree, points[i], reach, step) == false;
+                    far[i] = is_there(resultTree, inputTree, points[i], reach, step, out behind[i]) == false;
             });
             if (stop())
                 return double.NaN;
@@ -93,31 +94,33 @@ namespace gs
                     if (far[i]) ++askedFar;
                 }
             asked.Sort((x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : x.Value.CompareTo(y.Value));
-            var seen = new bool[asked.Count];
+            bool[] seen = new bool[asked.Count], kept = new bool[asked.Count];
             using (var blocked = new System.Threading.ThreadLocal<int[]>(() => { var none = new int[Directions]; for (int k = 0; k < Directions; ++k) none[k] = DMesh3.InvalidID; return none; })) {
                 AlphaWrapVertexRounds.Run(team, (asked.Count + AskedChunk - 1) / AskedChunk, chunk => {
                     if (stop()) return;
                     int end = Math.Min(asked.Count, (chunk + 1) * AskedChunk);
                     for (int k = chunk * AskedChunk; k < end; ++k)
-                        seen[k] = sees(inputTree, points[asked[k].Value], step, directions, blocked.Value);
+                        seen[k] = sees(inputTree, points[asked[k].Value], step, directions, blocked.Value, behind[asked[k].Value] ? resultTree : null, reach, out kept[k]);
                 });
             }
             if (stop())
                 return double.NaN;
-            int seenFar = 0, seenNear = 0;
+            int lostFar = 0, keptFar = 0, seenNear = 0;
             for (int k = 0; k < seen.Length; ++k)
                 if (seen[k]) {
-                    if (far[asked[k].Value]) ++seenFar;
-                    else ++seenNear;
+                    if (far[asked[k].Value] == false) ++seenNear;
+                    else if (kept[k]) ++keptFar;
+                    else ++lostFar;
                 }
-            double lost = seenFar == 0 ? 0 : (double)farCount * seenFar / askedFar;
-            double there = seenNear == 0 ? 0 : (double)(Samples - farCount) * seenNear / (asked.Count - askedFar);
+            double ofFar = askedFar == 0 ? 0 : (double)farCount / askedFar, ofNear = asked.Count == askedFar ? 0 : (double)(Samples - farCount) / (asked.Count - askedFar);
+            double lost = ofFar * lostFar, there = ofFar * keptFar + ofNear * seenNear;
             return lost / (lost + there);      // (0 / 0 is NaN)
         }
 
         // the result has a triangle within reach of p whose nearest point can be reached from p in a straight line that does not pass through the input
-        static bool is_there(DMeshAABBTree3 result, DMeshAABBTree3 input, Vector3d p, double reach, double step)
+        static bool is_there(DMeshAABBTree3 result, DMeshAABBTree3 input, Vector3d p, double reach, double step, out bool behind)
         {
+            behind = false;
             int nearest = result.FindNearestTriangle(p, reach);
             if (nearest == DMesh3.InvalidID)
                 return false;
@@ -129,6 +132,7 @@ namespace gs
                 NextBoxDF = (b, depth) => found == false && b.DistanceSquared(p) <= reach * reach,
                 NextTriangleF = t => { if (found == false && t != nearest) found = is_open(result.Mesh, t, input, p, reach, step); }
             });
+            behind = found == false;
             return found;
         }
 
@@ -188,12 +192,24 @@ namespace gs
         static double fraction(double x) { return x - Math.Floor(x); }
 
         // (blocked: the triangle that was last in the way of each direction. It is asked first, as it mostly is in the way of the next point too. Any hit blocks, so the answer does not depend on it)
-        static bool sees(DMeshAABBTree3 tree, Vector3d p, double step, Vector3d[] directions, int[] blocked)
+        // behind: null, or the result, which is near p but not with the nearest point of any triangle. kept: it is within reach in a direction that is free after all
+        static bool sees(DMeshAABBTree3 tree, Vector3d p, double step, Vector3d[] directions, int[] blocked, DMeshAABBTree3 behind, double reach, out bool kept)
         {
-            for (int k = 0; k < directions.Length; ++k)
-                if (tree.HitsAnyTriangle(new Ray3d(p + step * directions[k], directions[k], true), ref blocked[k]) == false)
+            kept = false;
+            bool seen = false;
+            for (int k = 0; k < directions.Length; ++k) {
+                var ray = new Ray3d(p + step * directions[k], directions[k], true);
+                if (tree.HitsAnyTriangle(ray, ref blocked[k]))
+                    continue;
+                seen = true;
+                if (behind == null)
                     return true;
-            return false;
+                if (behind.FindNearestHitTriangle(ray, reach) != DMesh3.InvalidID) {
+                    kept = true;
+                    return true;
+                }
+            }
+            return seen;
         }
 
         // directions spread evenly over the sphere (Fibonacci lattice), each far from the one before: a point that can be seen mostly needs one or two
