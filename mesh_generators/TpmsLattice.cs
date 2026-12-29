@@ -43,7 +43,7 @@ namespace g3
         public TpmsStyle Style = TpmsStyle.Sheet;
         /// <summary> Period of the lattice along each axis, finite and positive. </summary>
         public double CellSize = 1;
-        /// <summary> Marching cubes cubes per period, 4 to 512. The cube is CellSize / Divisions; plain constant-fraction Sheet walls thinner than 2 cubes fall back to TwoLevelMarchingTetrahedra if marching cubes breaks, is refused, or misses the target volume fraction by more than 5 %. </summary>
+        /// <summary> Marching cubes cubes per period, 4 to 512. The cube is CellSize / Divisions; plain constant-fraction Sheet walls thinner than 2 cubes fall back to TwoLevelMarchingTetrahedra if marching cubes is not accepted (when marching cubes returned NotResolved, the two-level result is returned only if it passes the same 5 % volume and loose-part rule). </summary>
         public int Divisions = 16;
         /// <summary> Target solid fraction of the infinite lattice, in (0, 1); clamped to [0.001, 0.999] for the level. </summary>
         public double VolumeFraction = 0.3;
@@ -106,9 +106,13 @@ namespace g3
         /// triangles of marching cubes. When false, plain constant-fraction Sheet lattices whose estimated wall thickness is below
         /// 2 grid cubes (without Enclosure, SecondType or VolumeFractionAt) run marching cubes first and keep its result bit for bit
         /// if it is accepted, has no more solid bodies than the domain, and realizes a volume fraction within 5 % of the request;
-        /// otherwise <see cref="TwoLevelMarchingTetrahedra"/> runs and the better result is kept (accepted first, then fewer loose
-        /// parts, then closer volume). Check <see cref="TwoLevelSheetUsed"/> to see which result was kept. Not with Enclosure and
-        /// not with a hybrid (SecondType). See docs/internal/design/TPMS_LATTICE.md section 10.
+        /// otherwise <see cref="TwoLevelMarchingTetrahedra"/> runs. If marching cubes returned Ok, the better result is kept (fewer loose
+        /// parts, then closer volume). If marching cubes returned NotResolved, the two-level result is returned only if it passes the
+        /// same acceptance rule (volume fraction within 5 % of the request and no more solid bodies than the domain); otherwise Status
+        /// stays NotResolved and <see cref="Message"/> reports the better attempt's volume fraction, loose parts, and suggested Divisions.
+        /// When set to true explicitly, <see cref="TwoLevelMarchingTetrahedra"/> runs directly and keeps Status Ok even outside that rule,
+        /// with <see cref="Message"/> populated when a plain constant-fraction sheet falls outside it. Check <see cref="TwoLevelSheetUsed"/>
+        /// to see which result was kept. Not with Enclosure and not with a hybrid (SecondType). See docs/internal/design/TPMS_LATTICE.md section 10.
         /// </summary>
         public bool TwoLevelSheet = false;
         /// <summary> Slab-parallel field evaluation (id-identical to serial). </summary>
@@ -120,7 +124,10 @@ namespace g3
 
         // ---- outputs ----
         public TpmsStatus Status;
-        /// <summary> Why the status is not Ok, or for NotResolved what to change (an Enclosure that fills at least <see cref="EnclosureRefusalFraction"/> of the box grown by the margin; a Sheet that realized less than <see cref="SheetRefusalRatio"/> of the requested fraction: a wall thinner than about two cubes, see TwoLevelSheet); empty otherwise. </summary>
+        /// <summary>
+        /// Why the status is not Ok, or for NotResolved what to change (an Enclosure that fills at least <see cref="EnclosureRefusalFraction"/> of the box grown by the margin; a Sheet that realized less than <see cref="SheetRefusalRatio"/> of the requested fraction: a wall thinner than about two cubes, see TwoLevelSheet).
+        /// Can also be non-empty when Status is Ok: with explicit <see cref="TwoLevelSheet"/> = true, a plain constant-fraction sheet that falls outside the 5 % volume-fraction or loose-part acceptance rule keeps Status Ok and reports the realized volume fraction, loose parts, and suggested Divisions here. Empty otherwise.
+        /// </summary>
         public string Message = "";
         /// <summary> The lattice mesh in world coordinates; null unless Status == Ok. </summary>
         public DMesh3 Mesh;
@@ -345,15 +352,20 @@ namespace g3
             }
             // Thin plain constant-fraction sheets try marching cubes first and fall back to TwoLevelMarchingTetrahedra only when broken (#4513).
             bool explicitTwoLevel = TwoLevelSheet;
-            bool autoFallbackEligible = false;
-            if (!explicitTwoLevel && !DisableAutoTwoLevel && Style == TpmsStyle.Sheet && !Enclosure && !hybrid && VolumeFractionAt == null && fraction > 0) {
+            bool plainConstantSheet = Style == TpmsStyle.Sheet && !Enclosure && !hybrid && VolumeFractionAt == null && fraction > 0;
+            double wallInCubes = double.PositiveInfinity;
+            int minDivisionsForTwoCells = 0;
+            if (plainConstantSheet) {
                 double minPeriod = map != null ? Math.Min(CellSize, MinLocalCellSize) : CellSize;
-                double wallInCubes = WallThickness > 0
+                wallInCubes = WallThickness > 0
                     ? (WallThickness / CellSize) * Divisions
                     : (fraction / AreaRatio(Type)) * (minPeriod / CellSize) * Divisions;
-                if (wallInCubes < AutoTwoLevelMinWallCubes)
-                    autoFallbackEligible = true;
+                if (wallInCubes > 0) {
+                    int needed = (int)Math.Ceiling(AutoTwoLevelMinWallCubes * Divisions / wallInCubes);
+                    minDivisionsForTwoCells = (wallInCubes < AutoTwoLevelMinWallCubes && needed <= Divisions) ? Divisions + 1 : needed;
+                }
             }
+            bool autoFallbackEligible = !explicitTwoLevel && !DisableAutoTwoLevel && plainConstantSheet && wallInCubes < AutoTwoLevelMinWallCubes;
             double blendTermSum = 0, wmax = 0;
             if (hybrid) {
                 blendTermSum = TermSum(Type) + Math.Abs(level) + TermSum(SecondType.Value) + Math.Abs(level2);
@@ -399,18 +411,18 @@ namespace g3
             };
 
             if (explicitTwoLevel) {
-                ApplyOutcome(RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel));
+                PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
+                if (plainConstantSheet && twoExplicit.Status == TpmsStatus.Ok && !IsSheetAccepted(in twoExplicit, domainBodies, fraction)) {
+                    twoExplicit.Message = "TwoLevelSheet: kept with Status Ok, but outside sheet acceptance (realized volume fraction "
+                        + Inv(twoExplicit.RealizedVolumeFraction) + " vs requested " + Inv(fraction)
+                        + ", loose parts " + twoExplicit.LoosePartCount + ", domain bodies " + domainBodies + ")"
+                        + (minDivisionsForTwoCells > Divisions ? "; raise Divisions to at least " + minDivisionsForTwoCells + " for a wall of at least 2 cells" : "");
+                }
+                ApplyOutcome(twoExplicit);
                 return;
             }
             PassOutcome mc = RunContourPass(false, box, tree, domainVolume, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
-            if (!autoFallbackEligible || mc.Status == TpmsStatus.Cancelled) {
-                ApplyOutcome(mc);
-                return;
-            }
-            bool mcAccepted = mc.Status == TpmsStatus.Ok
-                && mc.SolidBodyCount <= domainBodies
-                && Math.Abs(mc.RealizedVolumeFraction - fraction) <= AutoTwoLevelMaxVolumeErrorRatio * fraction;
-            if (mcAccepted) {
+            if (!autoFallbackEligible || mc.Status == TpmsStatus.Cancelled || IsSheetAccepted(in mc, domainBodies, fraction)) {
                 ApplyOutcome(mc);
                 return;
             }
@@ -419,7 +431,65 @@ namespace g3
                 ApplyOutcome(two);
                 return;
             }
+            // Option C (#4513): when marching cubes returned Ok, the branch below is unreachable so all Ok-on-MC cases stay unchanged by construction.
+            if (mc.Status == TpmsStatus.NotResolved) {
+                if (IsSheetAccepted(in two, domainBodies, fraction)) {
+                    ApplyOutcome(two);
+                    return;
+                }
+                ApplyOutcome(BuildNotResolvedFallbackOutcome(in mc, in two, fraction, domainBodies, Divisions, minDivisionsForTwoCells));
+                return;
+            }
             ApplyOutcome(TwoLevelIsBetter(mc, two, fraction) ? two : mc);
+        }
+
+        static string Inv(double x) { return x.ToString("R", System.Globalization.CultureInfo.InvariantCulture); }
+
+        static bool IsSheetAccepted(in PassOutcome o, int domainBodies, double targetFraction)
+        {
+            return o.Status == TpmsStatus.Ok
+                && o.SolidBodyCount <= domainBodies
+                && Math.Abs(o.RealizedVolumeFraction - targetFraction) <= AutoTwoLevelMaxVolumeErrorRatio * targetFraction;
+        }
+
+        static PassOutcome BuildNotResolvedFallbackOutcome(
+            in PassOutcome mc,
+            in PassOutcome two,
+            double targetFraction,
+            int domainBodies,
+            int currentDivisions,
+            int minDivisionsForTwoCells)
+        {
+            bool useTwo = two.Status == TpmsStatus.Ok || two.RealizedVolumeFraction > mc.RealizedVolumeFraction;
+            PassOutcome better = useTwo ? two : mc;
+            int betterLoose = better.SolidBodyCount > 1 ? better.SolidBodyCount - 1 : 0;
+            string divAdvice = minDivisionsForTwoCells > currentDivisions
+                ? "raise Divisions to at least " + minDivisionsForTwoCells + " for a wall of at least 2 cells"
+                : "raise Divisions";
+            string msg = "Sheet: marching cubes returned NotResolved and TwoLevelSheet did not meet sheet acceptance "
+                + "(best attempt realized volume fraction " + Inv(better.RealizedVolumeFraction)
+                + " vs requested " + Inv(targetFraction)
+                + ", loose parts " + betterLoose
+                + ", domain bodies " + domainBodies
+                + "); " + divAdvice + ", or set TwoLevelSheet = true to keep the finer mesh";
+            return new PassOutcome {
+                Status = TpmsStatus.NotResolved,
+                Message = msg,
+                Mesh = null,
+                RealizedVolumeFraction = better.RealizedVolumeFraction,
+                MeanWallThickness = better.MeanWallThickness,
+                ComponentCount = 0,
+                LoosePartCount = 0,
+                SolidBodyCount = 0,
+                TwoLevelSheetUsed = false,
+                SelfIntersectionsFound = 0,
+                CellsEvaluated = better.CellsEvaluated,
+                GridShiftsUsed = better.GridShiftsUsed,
+                IsoValueUsed = better.IsoValueUsed,
+                LastGridMin = better.LastGridMin,
+                LipschitzBoundUsed = better.LipschitzBoundUsed,
+                NotCleanReason = ""
+            };
         }
 
         static bool TwoLevelIsBetter(in PassOutcome mc, in PassOutcome two, double targetFraction)
@@ -716,6 +786,7 @@ namespace g3
             }
             if (!AllowUnresolved && !Enclosure && !useTwoLevel && Style == TpmsStyle.Sheet && !hybrid && VolumeFractionAt == null
                 && fraction > 0 && o.RealizedVolumeFraction < SheetRefusalRatio * fraction) {
+                o.SolidBodyCount = CountSolidBodies(result, out _);
                 o.Status = TpmsStatus.NotResolved;
                 o.Message = "Sheet: the realized volume fraction " + inv(o.RealizedVolumeFraction)
                     + " is less than " + inv(SheetRefusalRatio) + " of the requested " + inv(fraction)

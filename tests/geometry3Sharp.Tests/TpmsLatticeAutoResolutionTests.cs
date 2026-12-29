@@ -88,44 +88,150 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.05, 16)]
+        [InlineData(0.10, 10)]
+        [InlineData(0.05, 12)]
+        [InlineData(0.10, 12)]
         [InlineData(0.10, 16)]
-        [InlineData(0.05, 6)]
-        [InlineData(0.30, 8)]
-        public void ThinPlainSheets_SucceedWithTwoLevel_InsteadOfNotResolved(double fraction, int divisions)
+        public void NotResolvedMarchingCubes_RescuesWithTwoLevel_WhenWithinAcceptance(double fraction, int divisions)
         {
-            var t = new TpmsLattice {
-                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = divisions, VolumeFraction = fraction,
-                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1))
-            };
-            t.Compute();
-            AssertCleanOk(t);
-            Assert.True(t.TwoLevelSheetUsed);
-            AssertComponentsMatch(t);
-            Assert.InRange(t.RealizedVolumeFraction, 0.6 * fraction, 1.6 * fraction);
-        }
-
-        [Fact]
-        public void NotResolvedMarchingCubes_SelectsOkTwoLevelEvenWithLooseParts()
-        {
-            // Gyroid (Div=8, VF=0.30, [0,1]^3): MC is NotResolved (vf=0.1274, lp=0),
-            // TwoLevel is Ok (vf=0.3236, lp=1). Kills Mutant 3b (accepted check removed from fallback + selection).
             var mc = new TpmsLattice {
-                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = divisions, VolumeFraction = fraction,
                 Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), DisableAutoTwoLevel = true
             };
             mc.Compute();
             Assert.Equal(TpmsStatus.NotResolved, mc.Status);
 
             var t = new TpmsLattice {
-                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = divisions, VolumeFraction = fraction,
                 Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
             };
             t.Compute();
             AssertCleanOk(t);
             Assert.True(t.TwoLevelSheetUsed);
-            Assert.Equal(1, t.LoosePartCount);
+            Assert.Equal("", t.Message);
+            Assert.Equal(0, t.LoosePartCount);
+            Assert.True(Math.Abs(t.RealizedVolumeFraction - fraction) <= 0.05 * fraction,
+                "expected within 5% of " + fraction + ", got " + t.RealizedVolumeFraction);
             AssertComponentsMatch(t);
+        }
+
+        [Theory]
+        [InlineData(0.30, 8, 1, false, false)]   // fails both (kills Mutant C1: Option C rule removed)
+        [InlineData(0.05, 8, 0, false, true)]    // fails 5% volume only (kills Mutant C2: volume condition removed)
+        [InlineData(0.18, 12, 1, true, false)]   // fails loose parts only (kills Mutant C3: loose-parts condition removed)
+        public void NotResolvedMarchingCubes_StaysNotResolved_WhenTwoLevelFailsAcceptance(
+            double fraction, int divisions, int expectedTwoLevelLoose, bool twoLevelVolumeOk, bool twoLevelLooseOk)
+        {
+            var mc = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = divisions, VolumeFraction = fraction,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), DisableAutoTwoLevel = true
+            };
+            mc.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, mc.Status);
+
+            var two = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = divisions, VolumeFraction = fraction,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), TwoLevelSheet = true
+            };
+            two.Compute();
+            AssertCleanOk(two);
+            Assert.Equal(expectedTwoLevelLoose, two.LoosePartCount);
+            Assert.Equal(twoLevelVolumeOk, Math.Abs(two.RealizedVolumeFraction - fraction) <= 0.05 * fraction);
+            Assert.Equal(twoLevelLooseOk, two.LoosePartCount == 0);
+
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = divisions, VolumeFraction = fraction,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One)
+            };
+            t.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, t.Status);
+            Assert.Null(t.Mesh);
+            Assert.False(t.TwoLevelSheetUsed);
+            Assert.Equal(0, t.ComponentCount);
+            Assert.Equal(0, t.LoosePartCount);
+            Assert.Equal(two.RealizedVolumeFraction, t.RealizedVolumeFraction);
+            string vfText = two.RealizedVolumeFraction.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains(vfText, t.Message);
+            Assert.Contains("loose parts " + expectedTwoLevelLoose, t.Message);
+            Assert.Contains("Divisions to at least ", t.Message);
+            Assert.Contains("TwoLevelSheet = true", t.Message);
+        }
+
+        [Fact]
+        public void ExplicitTwoLevelSheet_ReportsAcceptanceDiagnosticInMessage_WithStatusOk()
+        {
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), TwoLevelSheet = true
+            };
+            t.Compute();
+            AssertCleanOk(t);
+            Assert.True(t.TwoLevelSheetUsed);
+            string vfText = t.RealizedVolumeFraction.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains(vfText, t.Message);
+            Assert.Contains("loose parts 1", t.Message);
+            Assert.Contains("Divisions to at least ", t.Message);
+
+            // Reusing the same instance on an accepted explicit TwoLevelSheet clears Message.
+            t.Divisions = 16;
+            t.VolumeFraction = 0.10;
+            t.Compute();
+            AssertCleanOk(t);
+            Assert.True(t.TwoLevelSheetUsed);
+            Assert.Equal("", t.Message);
+            Assert.Equal(0, t.LoosePartCount);
+        }
+
+        [Fact]
+        public void OptionC_RefusalAndRescue_AreInvariantUnderSimilarities_Reusable_AndDeterministic()
+        {
+            string refusalRef = null;
+            DMesh3 rescueRef = null;
+            foreach (Similarity s in Similarity.All()) {
+                var refused = new TpmsLattice {
+                    Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, VolumeFraction = 0.30,
+                    CellSize = s.Scale, Divisions = 8,
+                    Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1) * s.Scale),
+                    Origin = s.Apply(Vector3d.Zero), Rotation = s.Rotation
+                };
+                refused.Compute();
+                Assert.Equal(TpmsStatus.NotResolved, refused.Status);
+                Assert.Null(refused.Mesh);
+                Assert.False(refused.TwoLevelSheetUsed);
+                if (refusalRef == null) refusalRef = refused.Message;
+                else if (s.IsExact) Assert.Equal(refusalRef, refused.Message);
+                else Assert.NotEqual("", refused.Message);
+
+                var rescued = new TpmsLattice {
+                    Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, VolumeFraction = 0.10,
+                    CellSize = s.Scale, Divisions = 10,
+                    Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1) * s.Scale),
+                    Origin = s.Apply(Vector3d.Zero), Rotation = s.Rotation
+                };
+                rescued.Compute();
+                AssertCleanOk(rescued);
+                Assert.True(rescued.TwoLevelSheetUsed, s.Name);
+                Assert.Equal("", rescued.Message);
+                Assert.Equal(0, rescued.LoosePartCount);
+                if (rescueRef == null) { rescueRef = new DMesh3(rescued.Mesh); continue; }
+                DMesh3 back = Invariance.MappedBack(rescued.Mesh, s);
+                if (s.IsExact) Assert.Equal("", Invariance.Difference(rescueRef, back));
+            }
+
+            // Reuse and parallel == serial determinism on both refusal and rescue.
+            var r = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One), ParallelCompute = false
+            };
+            r.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, r.Status);
+            Assert.Equal(refusalRef, r.Message);
+            r.Divisions = 10; r.VolumeFraction = 0.10;
+            r.Compute();
+            AssertCleanOk(r);
+            Assert.True(r.TwoLevelSheetUsed);
+            Assert.Equal("", r.Message);
+            Assert.Equal("", Invariance.Difference(rescueRef, r.Mesh));
         }
 
         [Fact]
@@ -205,17 +311,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void WallThicknessHalfCube_RoutesToTwoLevel()
+        public void WallThicknessHalfCube_RefusesUnderOptionC_AndSucceedsWithExplicitTwoLevel()
         {
-            var t = new TpmsLattice {
+            var auto = new TpmsLattice {
                 Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 10, WallThickness = 0.05,
                 Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5))
+            };
+            auto.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, auto.Status);
+            Assert.Null(auto.Mesh);
+            Assert.False(auto.TwoLevelSheetUsed);
+            Assert.Contains("loose parts 0", auto.Message);
+            Assert.Contains("Divisions to at least 40", auto.Message);
+
+            var t = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 10, WallThickness = 0.05,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1.5, 1.5, 1.5)), TwoLevelSheet = true
             };
             t.Compute();
             AssertCleanOk(t);
             Assert.True(t.TwoLevelSheetUsed);
             Assert.Equal(1, t.ComponentCount);
             Assert.Equal(0, t.LoosePartCount);
+            Assert.Contains("Divisions to at least 40", t.Message);
         }
 
         [Fact]
