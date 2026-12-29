@@ -85,6 +85,11 @@ def hard(d):
     return group(d) in ("none", "overlaps", "small_holes", "turned_small") and any(d.get("dmg_" + k) for k in ("crossings", "copies", "many_edges", "turned_edges", "open_edges", "inward", "thin"))
 
 
+# (run branch, #4098: from round 2 on only small files with two points or more: in round 1 these gave 29 of the 35 results to look at)
+def points(d):
+    return 2 * (d.get("dmg_turned_edges", 0) > 0) + (d.get("dmg_parts", 0) > 10) + (d.get("dmg_many_edges", 0) > 0) + ((d.get("dmg_crossings") or 0) > 0)
+
+
 def to_look(r):
     """why somebody has to look at this result with cuts (a list; empty if nothing speaks against it). Marks are not asked: a marked result says something about itself already"""
     if r.get("verdict") == "refused":
@@ -416,6 +421,9 @@ def run(cases, out, data, modes):
             damage["group"] = kind
             if c.get("small") and (load["tris"] > SMALL or not hard(damage)):
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_small" if load["tris"] > SMALL else "not_hard" if group(damage) not in ("large_hole", "turned", "unknown") else "not_in_group", **damage})
+                continue
+            if c.get("small") and points(damage) < 2:
+                emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "few_points", **damage})
                 continue
             if c.get("small"):
                 modes = ["robust"]
