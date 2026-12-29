@@ -21,6 +21,7 @@ The samples assume `using g3; using gs;` and a closed `DMesh3 mesh` of your own.
 ### Offset a solid
 
 A positive distance grows the solid, a negative one shrinks it.
+The mesh must be closed, and most [GLB files load open](file-formats.md#glb-meshes-are-often-open).
 
 ```csharp
 var offset = new MeshOffset(mesh, 0.1) { RelativeCellSize = 0.35 };

@@ -59,6 +59,20 @@ else
     Console.WriteLine(readRes.message);
 ```
 
+### GLB meshes are often open
+
+glTF and GLB store a corner once per normal, texture coordinate or colour, so a box with sharp edges loads with 24 vertices and is not closed. `SolidPlaneCut`, `MeshOffset` (hollowing) and other solid operations refuse such a mesh. Repair each object before them:
+
+```csharp
+var repair = new MeshRobustRepair(mesh);
+if (repair.Apply())
+    mesh = repair.Mesh;   // closed, equal corners joined
+else
+    Console.WriteLine(repair.ResultReason);
+```
+
+`new MergeCoincidentEdges(mesh).Apply()` only joins equal corners and keeps the triangles. That is enough for a box, but many models stay open or cross themselves, so check `MeshRobustRepair.NotCleanReason(mesh)` after it. Where the repair has to change the surface, it can fill openings, remove inner surfaces and lose normals, texture coordinates and colours: compare the result with the file. More: [Repair a broken file](repair-and-wrapping.md#repair-a-broken-file).
+
 ### Which files `ReadMesh` reads
 
 | Format | `ReadMesh` |

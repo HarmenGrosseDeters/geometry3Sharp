@@ -22,7 +22,8 @@ The samples assume `using g3; using gs;` and a `DMesh3 mesh` of your own.
 ### Even triangles of one size
 
 ```csharp
-GuardedRemesh.Remesh(mesh, 0.1, out GuardedRemeshReport report);   // changes mesh
+double edge = 0.02 * mesh.CachedBounds.DiagonalLength;   // from the size of the model
+GuardedRemesh.Remesh(mesh, edge, out GuardedRemeshReport report);   // changes mesh
 if (report.Loss.SurfaceLost)
     Console.WriteLine("parts of the surface were lost");
 ```
@@ -72,7 +73,8 @@ More: [handle-based deformation](#handle-based-deformation).
 
 ### Cut with a plane
 
-`SolidPlaneCut` keeps a closed solid closed.
+`SolidPlaneCut` keeps a closed solid closed. It refuses an open mesh, as most
+[GLB files load](file-formats.md#glb-meshes-are-often-open): join them first.
 
 ```csharp
 var cut = new SolidPlaneCut(mesh, Vector3d.Zero, Vector3d.AxisZ);
@@ -127,7 +129,7 @@ With `Remesher` itself, hold borders and creases and loop until few edges change
 using g3;
 
 var remesher = new Remesher(mesh);
-remesher.SetTargetEdgeLength(0.5);
+remesher.SetTargetEdgeLength(0.02 * mesh.CachedBounds.DiagonalLength);
 remesher.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
 MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, creaseAngle: 40);
 MeshConstraintUtil.PinSharpVertices(remesher, minAngleDeficit: 75);
