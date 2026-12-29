@@ -370,7 +370,7 @@ At the default settings, a smooth fill that sticks out as a horn is replaced by 
 
 The open end of a tube is therefore filled with a dome, as a smooth continuation of its walls; for a flat lid set `EnableLaplacianSmooth = false` or use `PlanarHoleFiller`.
 
-With `OffsetDistance`, a swollen fill that needs more than 200,000 triangles and cuts the mesh is not remeshed; the next attempt follows.
+With `OffsetDistance`, a smoothed fill that needs more than 200,000 triangles and cuts the mesh with more than 1 % of its area is not remeshed: the next attempt follows where there is one (none with `ConstrainToHoleInterior`), else `Apply()` returns false.
 
 A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
 
