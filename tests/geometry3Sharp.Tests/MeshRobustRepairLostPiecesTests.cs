@@ -443,8 +443,22 @@ namespace geometry3Sharp.Tests
                 Assert.True(r.LostSurfaceShare > MeshRobustRepair.SmallLossMarkShare);
                 Assert.True(Math.Max(r.LostOpenSurfaceShare, r.LostSurfaceShare - r.LostOpenSurfaceShare) < MeshRobustRepair.SmallLossMarkShare);
             }
-            Assert.Equal(Open, open.ResultLosses);
+            // (the boxes are solids that are gone, too: only a mark for their surface says so already)
+            Assert.Equal(Open | MeshRobustRepair.Losses.Body, open.ResultLosses);
             Assert.Equal(Outer, solid.ResultLosses);
+        }
+
+        // small sheets that are gone do not hide that solids are
+        [Theory]
+        [InlineData(1)]
+        [InlineData(10)]
+        [InlineData(20)]
+        public void SmallLossesOfSheets_DoNotHideALostSolid(int boxes)
+        {
+            MeshRobustRepair r = Run(Join(Cube(), Specks(100), SmallBoxes(boxes)), Cube());
+            Assert.True(r.LostSurfaceShare < MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(boxes, r.PartsChanged);
+            Assert.Equal(Open | MeshRobustRepair.Losses.Body, r.ResultLosses);
         }
 
         // the mark is all that small losses change: the same mesh, status and next step as without it, also where open surfaces are refused
