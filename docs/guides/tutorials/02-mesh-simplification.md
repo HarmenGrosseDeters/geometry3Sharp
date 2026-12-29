@@ -12,7 +12,7 @@ Throughout this tutorial, the **"classic pattern"** rows run those `1.0.324` cal
 
 ## 1. UTM Coordinates and Boundary Preservation
 
-As recorded in [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), `1.0.324` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds scale-relative `QuadricRegularization` (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
+As recorded in [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), `1.0.324` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds a scale-relative regularization (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
 
 <!-- snippet: Tutorial02MeshSimplificationExample.cs#utm-and-boundary -->
 ```csharp

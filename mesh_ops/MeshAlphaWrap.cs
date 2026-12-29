@@ -176,7 +176,7 @@ namespace gs
         /// </summary>
         public bool TwoPassBudget = false;
         /// <summary> the largest raw triangle count of a second budget pass, as a multiple of MaxEstimatedTriangles (see TwoPassBudget) </summary>
-        public double BudgetPassTolerance = 1.3;
+        internal double BudgetPassTolerance = 1.3;
         double forcedCoarsening;
         /// <summary> with TwoPassBudget: the coarsening of the first (pilot) wrap, 0 if no pilot was read (the second pass does not run then, or the option is off) </summary>
         public double BudgetPass1Coarsening { get; private set; }
@@ -232,7 +232,7 @@ namespace gs
         /// false: the manifold step alone, as before (the order of its candidates differs only where the old score rounded
         /// two volumes to the same value). Default on: owner decision 2026-11-02, with the time cost above.
         /// </summary>
-        public bool RefineNonManifold = true;
+        internal bool RefineNonManifold = true;
         const int MaxNonManifoldRounds = 10;
 
         /// <summary>

@@ -76,7 +76,7 @@ namespace g3 {
         /// held back. The effective floor is the smaller of this and MinTriangleQuality; 0 (or a negative or NaN value) switches the check off, so
         /// a projection move is checked for flips only, as before the issue. Without MinTriangleQuality it has no effect
         /// </summary>
-        public double ProjectionQualityFloor = DefaultProjectionQualityFloor;
+        internal double ProjectionQualityFloor = DefaultProjectionQualityFloor;
 
         // the floor in force: the smaller of ProjectionQualityFloor and MinTriangleQuality; 0 (no quality check) if either is not positive (or NaN)
         double effective_projection_floor()
