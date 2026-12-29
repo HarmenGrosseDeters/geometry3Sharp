@@ -155,7 +155,13 @@ namespace g3
                 if (q.OptimalPoint(ref result, mid, QuadricRegularization))
                     return project(result * (1.0 / quadricScale) + quadricOrigin);
 
-                // degenerate matrix, evaluate quadric at edge end and midpoints
+                return best_on_edge(ref q, ea, eb);     // (degenerate matrix)
+			}
+		}
+
+        // the end or the midpoint of an edge that has the lowest quadric error
+        Vector3d best_on_edge(ref QuadricError q, int ea, int eb)
+        {
 				// (could do line search here...)
 				Vector3d va = mesh.GetVertex(ea);
 				Vector3d vb = mesh.GetVertex(eb);
@@ -167,8 +173,34 @@ namespace g3
 				if (m == fa) return va;
 				else if (m == fb) return vb;
 				return c;
-			}
-		}
+        }
+
+        /// <summary> (tests) without the limit of too_far_outside, the old rule </summary>
+        internal bool LimitOptimalPoint = true;
+
+        // The quadric measures the distance to planes, not to triangles. Where the planes are nearly parallel, or belong to sheets that cross each other, they can meet
+        // far outside the mesh at almost no error (#4622), so no collapse may put a vertex outside the box of the mesh by more than a tenth of its diagonal; the edge gets
+        // the best point on itself instead. This is asked of a collapse that would be done, not of each queued point: a point beside a flattish face is often far
+        // away, never used, and right for the order of the queue
+        bool too_far_outside(Vector3d p, Vector3d a, Vector3d b)
+        {
+            if (LimitOptimalPoint == false || (EnableInlineProjection && target != null))
+                return false;
+            // (the target of a constraint can have taken the ends of the edge out of the box: between them is never too far)
+            AxisAlignedBox3d box = reachBox;
+            box.Contain(a);
+            box.Contain(b);
+            return p.x < box.Min.x || p.y < box.Min.y || p.z < box.Min.z || p.x > box.Max.x || p.y > box.Max.y || p.z > box.Max.z;
+        }
+
+        // the box of the mesh before the reduction, larger by a tenth of its diagonal on each side
+        private protected void set_reach_box()
+        {
+            reachBox = mesh.CachedBounds;
+            reachBox.Expand(0.1 * (reachBox.Diagonal * quadricScale).Length / quadricScale);
+        }
+        AxisAlignedBox3d reachBox = AxisAlignedBox3d.Infinite;
+
         Vector3d project(Vector3d pos) {
             if (EnableInlineProjection && target != null) {
                 return target.Project(pos);

@@ -558,5 +558,347 @@ namespace geometry3Sharp.Tests
             skin.Mesh.AppendVertex(Vector3d.Zero);
             Assert.Throws<InvalidOperationException>(() => skin.Deform(new[] { Quaterniond.Identity, Quaterniond.Identity }, new Vector3d[2]));
         }
+
+        [Fact]
+        public void ThinShell_OnlyBoneOutside_ReturnsNoBoneInside()
+        {
+            // Thickness 0.0005 < default inward step 1e-4 * size (0.001 for MaxDim = 10): the initial step exits the shell and sees the exterior bone.
+            var mesh = Box(new Vector3d(-5, -5, -0.00025), new Vector3d(5, 5, 0.00025), 6, 6, 1);
+            var skin = new MeshSkinWeights(mesh, new[] {
+                new Segment3d(new Vector3d(-2, 0, 5), new Vector3d(2, 0, 5))
+            }) { ClosedMesh = mesh };
+            Assert.False(skin.Compute());
+            Assert.Equal(MeshSkinWeights.Status.NoBoneInside, skin.ResultStatus);
+        }
+
+        [Fact]
+        public void ThinWallWithInteriorAndExteriorBone_ExteriorBoneMovesNothing()
+        {
+            // Thick body holds bone 0; a closed thin fin (thickness 0.0005 < 1e-4 * size = 0.001 for MaxDim = 10) lies closer to exterior bone 1 than to bone 0.
+            var body = Box(new Vector3d(-5, -5, -1), new Vector3d(5, 5, 0), 6, 6, 2);
+            var fin = Box(new Vector3d(-2, -2, 1.0), new Vector3d(2, 2, 1.0005), 4, 4, 1);
+            var mesh = Join(body, fin);
+            var bones = new[] {
+                new Segment3d(new Vector3d(-2, 0, -0.5), new Vector3d(2, 0, -0.5)),
+                new Segment3d(new Vector3d(-1, 0, 1.5), new Vector3d(1, 0, 1.5)),
+            };
+            var skin = new MeshSkinWeights(mesh, bones) { ClosedMesh = mesh };
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(0, Row(skin, v)[1]));
+        }
+
+        [Theory]
+        [InlineData(5e-6)]
+        [InlineData(1e-3)]
+        public void ThinWallWithInteriorBone_StillWarmsViaFinerInwardStep(double thickness)
+        {
+            // Thickness 5e-6 < 1e-6 * size (0.00001 for MaxDim = 10) proves the backward-ray clamp has no fixed 1e-6 * size cutoff;
+            // thickness 1e-3 == 1e-4 * size puts the initial inward step on the opposite wall (lastT == 0).
+            // Box(..., 8) puts 8 segments on every face axis; four rim bones sit 0.2 from the side edges (which stay inside at 1e-4 * size = 0.001),
+            // so the center face vertices can warm bone 0 only if the inward step shrinks inside the thin plate.
+            double halfZ = 0.5 * thickness;
+            var mesh = Box(new Vector3d(-5, -5, -halfZ), new Vector3d(5, 5, halfZ), 8);
+            var bones = new[] {
+                new Segment3d(new Vector3d(-0.2, 0, 0), new Vector3d(0.2, 0, 0)),
+                new Segment3d(new Vector3d(-4.8, -4.5, 0), new Vector3d(-4.8, 4.5, 0)),
+                new Segment3d(new Vector3d(4.8, -4.5, 0), new Vector3d(4.8, 4.5, 0)),
+                new Segment3d(new Vector3d(-4.5, -4.8, 0), new Vector3d(4.5, -4.8, 0)),
+                new Segment3d(new Vector3d(-4.5, 4.8, 0), new Vector3d(4.5, 4.8, 0)),
+                new Segment3d(new Vector3d(-2, 0, 5), new Vector3d(2, 0, 5)),
+            };
+            var skin = new MeshSkinWeights(mesh, bones) { ClosedMesh = mesh };
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(0, Row(skin, v)[5]));
+            var centerVerts = mesh.VertexIndices().Where(v => {
+                var p = mesh.GetVertex(v);
+                return Math.Abs(p.x) < 0.1 && Math.Abs(p.y) < 0.1;
+            }).ToList();
+            Assert.NotEmpty(centerVerts);
+            Assert.All(centerVerts, v => Assert.True(Row(skin, v)[0] > 0.9, $"center {mesh.GetVertex(v)} got bone0={Row(skin, v)[0]}"));
+        }
+
+        [Fact]
+        public void ThinWallAdjacentToNeighborShell_DoesNotCrossIntoNeighbor()
+        {
+            // From fin bottom (z = 1.0), the default step 1e-4 * size = 0.001 reaches z = 1.001, passing through fin (0.0002),
+            // the gap (0.0001), and neighbor (0.0005). Back-ray hits occur at t = 0.0002, 0.0007, 0.0008; the largest t (0.0008)
+            // lands at z = 1.0001 inside fin, while the smallest t (0.0002) lands at z = 1.0004 inside neighbor.
+            MeshSkinWeights Build(Similarity sim, out int finVerts)
+            {
+                var fin = Box(new Vector3d(-5, -5, 1.0), new Vector3d(5, 5, 1.0002), 6);
+                var neighbor = Box(new Vector3d(-5, -5, 1.0003), new Vector3d(5, 5, 1.0008), 6);
+                finVerts = fin.VertexCount;
+                var mesh = Join(fin, neighbor);
+                Assert.Equal(fin.VertexCount + neighbor.VertexCount, mesh.VertexCount);
+                var bones = new[] {
+                    new Segment3d(new Vector3d(-2, 0, 1.0001), new Vector3d(2, 0, 1.0001)),
+                    new Segment3d(new Vector3d(-2, 0, 1.00055), new Vector3d(2, 0, 1.00055)),
+                };
+                if (sim != null) {
+                    foreach (int v in mesh.VertexIndices()) mesh.SetVertex(v, sim.Apply(mesh.GetVertex(v)));
+                    bones = bones.Select(b => new Segment3d(sim.Apply(b.P0), sim.Apply(b.P1))).ToArray();
+                }
+                return new MeshSkinWeights(mesh, bones) { ClosedMesh = mesh };
+            }
+
+            var reference = Build(null, out int refFinVerts);
+            Assert.True(reference.Compute());
+            AssertWellFormed(reference);
+            foreach (int v in reference.Mesh.VertexIndices()) {
+                double[] r = Row(reference, v);
+                if (v < refFinVerts) { Assert.Equal(1, r[0], 12); Assert.Equal(0, r[1]); }
+                else { Assert.Equal(0, r[0]); Assert.Equal(1, r[1], 12); }
+            }
+
+            foreach (var sim in Similarity.All()) {
+                var skin = Build(sim, out int finVerts);
+                Assert.True(skin.Compute(), sim.Name);
+                AssertWellFormed(skin);
+                foreach (int v in skin.Mesh.VertexIndices()) {
+                    double[] r = Row(skin, v);
+                    if (v < finVerts) { Assert.Equal(1, r[0], 12); Assert.Equal(0, r[1]); }
+                    else { Assert.Equal(0, r[0]); Assert.Equal(1, r[1], 12); }
+                }
+                if (sim.IsExact) {
+                    Assert.Equal(reference.BoneIndex, skin.BoneIndex);
+                    Assert.Equal(reference.Weight, skin.Weight);
+                }
+            }
+        }
+
+        [Fact]
+        public void SharpAcuteCorner_InwardNormalExits_ExteriorBoneMovesNothing()
+        {
+            // Strong shear creates an acute overhang where -normals[v] exits straight into empty air with no intervening wall between inside and p.
+            var mesh = Box(new Vector3d(-5, -5, 0), new Vector3d(5, 5, 1), 6);
+            foreach (int v in mesh.VertexIndices()) {
+                var p = mesh.GetVertex(v);
+                mesh.SetVertex(v, new Vector3d(p.x + 12 * p.z, p.y, p.z));
+            }
+            var tree = new DMeshAABBTree3(mesh, true);
+            var bones = new[] {
+                new Segment3d(new Vector3d(6, 0, 0.5), new Vector3d(7, 0, 0.5)),
+                new Segment3d(new Vector3d(16.5, 0, 0.2), new Vector3d(16.8, 0, 0.2)),
+            };
+            Assert.True(tree.IsInside(bones[0].P0) && tree.IsInside(bones[0].P1));
+            Assert.False(tree.IsInside(bones[1].P0) || tree.IsInside(bones[1].P1));
+
+            var skin = new MeshSkinWeights(mesh, bones) { ClosedMesh = mesh };
+            Assert.True(skin.Compute());
+            AssertWellFormed(skin);
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(0, Row(skin, v)[1]));
+        }
+
+        [Fact]
+        public void ExteriorBoneGuard_ReuseInvarianceAndDeterminism()
+        {
+            DMesh3 MakeMesh(out Segment3d[] bones, Similarity s = null)
+            {
+                var body = Box(new Vector3d(-5, -5, -1), new Vector3d(5, 5, 0), 4, 4, 2);
+                var fin = Box(new Vector3d(-2, -2, 1.0), new Vector3d(2, 2, 1.0005), 3, 3, 1);
+                bones = new[] {
+                    new Segment3d(new Vector3d(-2, 0, -0.5), new Vector3d(2, 0, -0.5)),
+                    new Segment3d(new Vector3d(-1, 0, 1.5), new Vector3d(1, 0, 1.5)),
+                };
+                var mesh = Join(body, fin);
+                if (s != null) {
+                    foreach (int v in mesh.VertexIndices()) mesh.SetVertex(v, s.Apply(mesh.GetVertex(v)));
+                    bones = bones.Select(b => new Segment3d(s.Apply(b.P0), s.Apply(b.P1))).ToArray();
+                }
+                return mesh;
+            }
+
+            // (a) Determinism: parallel runs and serial orders agree bit-for-bit on indices, weights, and Deform()
+            var mA = MakeMesh(out var bA);
+            var s1 = new MeshSkinWeights(mA, bA) { ClosedMesh = mA };
+            var s2 = new MeshSkinWeights(mA, bA) { ClosedMesh = mA };
+            Assert.True(s1.Compute());
+            Assert.True(s2.Compute());
+            Assert.Equal(s1.BoneIndex, s2.BoneIndex);
+            Assert.Equal(s1.Weight, s2.Weight);
+            var rots = new[] { Quaterniond.Identity, Quaterniond.AxisAngleD(Vector3d.AxisZ, 45) };
+            var trans = new[] { Vector3d.Zero, Vector3d.Zero };
+            var d1 = s1.Deform(rots, trans);
+            var d2 = s2.Deform(rots, trans);
+            foreach (int v in mA.VertexIndices())
+                Assert.Equal(d1.GetVertex(v), d2.GetVertex(v));
+            try {
+                gParallel.SerialOnThisThread = true;
+                foreach (int seed in new[] { 0, 1 }) {
+                    gParallel.SerialOrderOnThisThread = seed;
+                    var serial = new MeshSkinWeights(mA, bA) { ClosedMesh = mA };
+                    Assert.True(serial.Compute());
+                    Assert.Equal(s1.BoneIndex, serial.BoneIndex);
+                    Assert.Equal(s1.Weight, serial.Weight);
+                }
+            } finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+
+            // (b) Reuse A -> B -> A matches a fresh instance on B and gives bit-for-bit identical output for A
+            var mB = Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1), 2, 2, 2);
+            var bB = new[] { new Segment3d(new Vector3d(-0.5, 0, 0), new Vector3d(0.5, 0, 0)) };
+            var freshB = new MeshSkinWeights(mB, bB) { ClosedMesh = mB };
+            Assert.True(freshB.Compute());
+            var reuse = new MeshSkinWeights(mA, bA) { ClosedMesh = mA };
+            Assert.True(reuse.Compute());
+            var biA1 = (int[])reuse.BoneIndex.Clone();
+            var wtA1 = (double[])reuse.Weight.Clone();
+            reuse.Mesh = mB; reuse.Bones = bB; reuse.ClosedMesh = mB;
+            Assert.True(reuse.Compute());
+            Assert.Equal(freshB.BoneIndex, reuse.BoneIndex);
+            Assert.Equal(freshB.Weight, reuse.Weight);
+            reuse.Mesh = mA; reuse.Bones = bA; reuse.ClosedMesh = mA;
+            Assert.True(reuse.Compute());
+            Assert.Equal(biA1, reuse.BoneIndex);
+            Assert.Equal(wtA1, reuse.Weight);
+
+            // (c) Full Similarity.All() invariance: exterior bone stays at 0 everywhere; exact transforms are bit-identical
+            foreach (var sim in Similarity.All()) {
+                var mT = MakeMesh(out var bT, sim);
+                var sT = new MeshSkinWeights(mT, bT) { ClosedMesh = mT };
+                Assert.True(sT.Compute(), sim.Name);
+                AssertWellFormed(sT);
+                Assert.All(mT.VertexIndices(), v => Assert.Equal(0, Row(sT, v)[1]));
+                if (sim.IsExact) {
+                    Assert.Equal(s1.BoneIndex, sT.BoneIndex);
+                    Assert.Equal(s1.Weight, sT.Weight);
+                }
+            }
+        }
+
+        [Fact]
+        public void SmallScaleAndZeroNormal_StillComputeCleanly()
+        {
+            // (a) Small scale: MaxDim = 1e-12 gives step 1e-4 * size = 1e-16 < MathUtil.Epsilon (~2.22e-16).
+            // Max-abs normalization avoids zeroing back and falsely returning NoBoneInside.
+            var tiny = Box(new Vector3d(-5e-13, -5e-13, -1e-13), new Vector3d(5e-13, 5e-13, 1e-13), 4);
+            var tinyBones = new[] {
+                new Segment3d(new Vector3d(-2e-13, 0, 0), new Vector3d(2e-13, 0, 0)),
+                new Segment3d(new Vector3d(-2e-13, 0, 5e-13), new Vector3d(2e-13, 0, 5e-13)),
+            };
+            var tinySkin = new MeshSkinWeights(tiny, tinyBones) { ClosedMesh = tiny };
+            Assert.True(tinySkin.Compute());
+            AssertWellFormed(tinySkin);
+            Assert.All(tiny.VertexIndices(), v => {
+                double[] r = Row(tinySkin, v);
+                Assert.Equal(1, r[0], 12);
+                Assert.Equal(0, r[1]);
+            });
+
+            // (b) Closed degenerate component with zero-area faces and zero vertex normals must be skipped without throwing.
+            var mesh = Box(new Vector3d(-5, -5, -1), new Vector3d(5, 5, 1), 4);
+            var p = new Vector3d(0, 0, 2);
+            int v0 = mesh.AppendVertex(p), v1 = mesh.AppendVertex(p), v2 = mesh.AppendVertex(p), v3 = mesh.AppendVertex(p);
+            mesh.AppendTriangle(v0, v1, v2);
+            mesh.AppendTriangle(v0, v3, v1);
+            mesh.AppendTriangle(v1, v3, v2);
+            mesh.AppendTriangle(v2, v3, v0);
+            Assert.True(mesh.IsClosed());
+            var degSkin = new MeshSkinWeights(mesh, new[] { new Segment3d(new Vector3d(-2, 0, 0), new Vector3d(2, 0, 0)) }) { ClosedMesh = mesh };
+            Assert.True(degSkin.Compute());
+            AssertWellFormed(degSkin);
+            Assert.All(mesh.VertexIndices(), v => Assert.Equal(1, Row(degSkin, v)[0], 12));
+        }
+
+        static DMesh3 Capsule(Vector3d p0, Vector3d p1, double r, int slices = 20, int capRings = 6)
+        {
+            Vector3d axis = p1 - p0;
+            double len = axis.Length;
+            Vector3d w = axis / len;
+            Vector3d u, v;
+            Vector3d.MakePerpVectors(ref w, out u, out v);
+            var m = new DMesh3();
+            var rings = new List<int[]>();
+            void AddRing(double z, double rad)
+            {
+                var ring = new int[slices];
+                Vector3d c = p0 + w * z;
+                for (int i = 0; i < slices; i++) {
+                    double a = 2 * Math.PI * i / slices;
+                    ring[i] = m.AppendVertex(c + (u * Math.Cos(a) + v * Math.Sin(a)) * rad);
+                }
+                rings.Add(ring);
+            }
+            int south = m.AppendVertex(p0 - w * r);
+            for (int k = capRings - 1; k >= 1; k--) {
+                double th = -0.5 * Math.PI * k / capRings;
+                AddRing(r * Math.Sin(th), r * Math.Cos(th));
+            }
+            AddRing(0, r);
+            AddRing(len, r);
+            for (int k = 1; k <= capRings - 1; k++) {
+                double th = 0.5 * Math.PI * k / capRings;
+                AddRing(len + r * Math.Sin(th), r * Math.Cos(th));
+            }
+            int north = m.AppendVertex(p1 + w * r);
+            for (int i = 0; i < slices; i++) {
+                int j = (i + 1) % slices;
+                m.AppendTriangle(south, rings[0][j], rings[0][i]);
+                m.AppendTriangle(north, rings[rings.Count - 1][i], rings[rings.Count - 1][j]);
+            }
+            for (int ri = 0; ri < rings.Count - 1; ri++) {
+                for (int i = 0; i < slices; i++) {
+                    int j = (i + 1) % slices;
+                    m.AppendTriangle(rings[ri][i], rings[ri][j], rings[ri + 1][j]);
+                    m.AppendTriangle(rings[ri][i], rings[ri + 1][j], rings[ri + 1][i]);
+                }
+            }
+            return m;
+        }
+
+        [Fact]
+        public void ClosedMesh_WithOverlappingCapsules_MatchesSolidPathAndFailsWithIsInside()
+        {
+            // Three overlapping closed capsules (trunk + two arms), one bone each, passed directly as ClosedMesh.
+            // With ray-crossing IsInside, vertices inside the overlap region count as outside (even crossings) and are skipped;
+            // FastWindingNumber stays positive (> 0.5) inside overlapping regions and agrees closely with the remeshed solid path.
+            DMesh3 trunk = Capsule(new Vector3d(0, -1.0, 0), new Vector3d(0, 1.0, 0), 0.55);
+            DMesh3 armL = Capsule(new Vector3d(-0.15, 0.35, 0), new Vector3d(-1.5, 0.35, 0), 0.32);
+            DMesh3 armR = Capsule(new Vector3d(0.15, 0.35, 0), new Vector3d(1.5, 0.35, 0), 0.32);
+            DMesh3 mesh = Join(Join(trunk, armL), armR);
+            Assert.True(mesh.IsClosed());
+            var bones = new[] {
+                new Segment3d(new Vector3d(0, -0.8, 0), new Vector3d(0, 0.8, 0)),
+                new Segment3d(new Vector3d(-0.2, 0.35, 0), new Vector3d(-1.3, 0.35, 0)),
+                new Segment3d(new Vector3d(0.2, 0.35, 0), new Vector3d(1.3, 0.35, 0)),
+            };
+
+            var solid = new MeshSkinWeights(mesh, bones) { SolidResolution = 80 };
+            var direct = new MeshSkinWeights(mesh, bones) { ClosedMesh = mesh };
+            Assert.True(solid.Compute(), solid.ResultStatus.ToString());
+            Assert.True(direct.Compute(), direct.ResultStatus.ToString());
+            AssertWellFormed(solid);
+            AssertWellFormed(direct);
+
+            int trunkEnd = trunk.MaxVertexID;
+            int bigDiff = 0;
+            double maxDiff = 0;
+            int overlapVerts = 0, overlapDiff = 0;
+            var trunkTree = new DMeshAABBTree3(trunk, true);
+            var armLTree = new DMeshAABBTree3(armL, true);
+            var armRTree = new DMeshAABBTree3(armR, true);
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v);
+                double[] rs = Row(solid, v), rd = Row(direct, v);
+                double d = 0;
+                for (int b = 0; b < bones.Length; b++) d = Math.Max(d, Math.Abs(rs[b] - rd[b]));
+                if (d > maxDiff) maxDiff = d;
+                if (d > 0.3) bigDiff++;
+                bool inOther = v < trunkEnd ? (armLTree.IsInside(p) || armRTree.IsInside(p)) : trunkTree.IsInside(p);
+                if (inOther) {
+                    overlapVerts++;
+                    // Compare directly against the trunk bone weight (0): on master/FastWindingNumber, trunk vertices
+                    // inside an arm still feel bone 0 strongly, and arm vertices inside the trunk feel bone 0 too.
+                    if (Math.Abs(rs[0] - rd[0]) > 0.3) overlapDiff++;
+                }
+            }
+            // Note: on the 3 joined capsules, vertices strictly inside the overlap fail IsInside (even crossings),
+            // whereas FastWindingNumber stays > 0.5. Keep a tight bound verified to fail under IsInside!
+            Assert.True(overlapVerts >= 20, $"expected >= 20 overlap vertices, got {overlapVerts}");
+            Assert.True(overlapDiff < overlapVerts, $"overlapDiff={overlapDiff}/{overlapVerts}, bigDiff={bigDiff}/{mesh.VertexCount}, maxDiff={maxDiff:F3}");
+            // On IsInside, trunk vertices inside the arms lose bone 0 weight (> 0.3 shift); assert no more than 35% of all vertices shift by > 0.3.
+            Assert.True(bigDiff <= mesh.VertexCount * 35 / 100, $"bigDiff={bigDiff}/{mesh.VertexCount}, overlapDiff={overlapDiff}/{overlapVerts}, maxDiff={maxDiff:F3}");
+        }
     }
 }

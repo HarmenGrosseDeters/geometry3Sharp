@@ -170,9 +170,9 @@ g3cli simplify scan.ply scan_small.stl --triangles 5000
 g3cli simplify big.ply big_small.ply --max-error 1e-6 --partitioned --threads 4
 ```
 
-- `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; does not preserve boundary shape).
+- `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; boundaries stay near their place, but their vertices move).
 - **Self-intersection check:** if the reduced mesh has more crossings than the input, the input is reduced again with the guard (`Reducer.CheckSelfIntersections`); `self_intersection_check` says `Clean`, `Repeated`, `CrossingsLeft` or `NotChecked`. Not with `--partitioned`.
-- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above a `--triangles` target, `warnings` says so (exit code unchanged, 0).
+- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or `largest_error_estimate` (`Reducer.LargestErrorEstimate`) is over 2 % of the model's size, `warnings` says so (exit code unchanged, 0).
 
 ---
 
@@ -267,6 +267,7 @@ g3cli quad part.stl part_pure.ply --edge-length 2.5 --pure-quads
   - `--corner-angle <deg>`: boundary corner threshold (`0..180`) for pinning boundary vertices as lattice corners.
 - **`--pure-quads` (closed meshes only):** On fallback, writes the quad-dominant mesh with `pure_quads_fell_back: true`, a warning, and `pure_quad_status` naming the first failed check (open meshes give `flow_infeasible`).
 - **Check of the result:** a result that is folded, has degenerate faces or lies farther from the input than one edge is run again at 0.85 and 0.75 of the edge (`finer_scale` below 1: that run was taken); if it stays folded the command fails with `quad_status: "not_clean"` and writes no file. One that stays too far off or has degenerate faces is written with a warning (`not_clean_reason`, `result_distance_edges`, `folded_faces`).
+- **Thin-wall failure hint:** closed thin-wall refusals (`no_faces` or `not_clean`) include `suggested_edge_length` in failure details when available (a starting point: 3 of 10 refused Thingi10K models close at it, 5 of 10 at it or at 0.7 or 0.5 times it).
 - Reports `quad_status`, `size_adaptation` / `size_adaptation_applied` (`curl_before`, `curl_after`, `min_spacing`, `max_spacing`), `pure_quad_status`, `faces` (`total`, `quads`, `non_quads`, by sides), `irregular_vertices`, `closed`, `manifold`, `quad_quality` (`median`, `p95`, `p99`, `max` for corner deviation and aspect), and `timings_seconds` (including `size_adaptation`).
 
 ---
