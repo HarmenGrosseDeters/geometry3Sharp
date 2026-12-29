@@ -79,6 +79,8 @@ An error of 0 or less counts as no error (below zero it is rounding). Such edges
 
 **Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `queue_priority`, `IndexPriorityQueue`, `QuadricRegularization`.
 
+**Pitfall.** The error must be that of the point the collapse will use. With a fixed vertex that is this vertex, not the best point: ranked by the best point, an edge from a crease to a fixed vertex inside a flat face counts as free, is taken first and pulls the crease into the face (`ReducerPinnedOrderTests`).
+
 **Pitfall.** A quadric measures the distance to planes, not to triangles. Nearly parallel planes meet far outside the mesh at almost no error: the limit stops that. A sheet with two sides (front and back, welded at the rim) has no boundary edge, and all planes at its rim are its own: without the rim planes it shrinks and slides away at no error (#4622).
 
 **Pitfall.** Equal priorities come out in an order that depends only on the data but is not the order of the edge ids.
