@@ -98,6 +98,25 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Wrap_SaysHowMuchVisibleSurfaceItClosedOver()
+        {
+            // two cubes a small gap apart, which the wrap closes; around one cube nothing is lost
+            DMesh3 two = ReadMesh(m.Cube);
+            DMesh3 other = new DMesh3(two);
+            MeshTransforms.Translate(other, 2.1 * Vector3d.AxisX);
+            MeshEditor.Append(two, other);
+            StandardMeshWriter.WriteMesh(m.Path_("two.obj"), two, WriteOptions.Defaults);
+            var (_, gap) = Run("wrap", m.Path_("two.obj"), m.Path_("wl.obj"), "--alpha", "0.2", "--offset", "0.02", "--compact");
+            Assert.True(D(gap["lost_surface_share"]) > MeshAlphaWrap.LostSurfaceMarkShare);
+            Assert.True(B(gap["lost_surface"]));
+            Assert.Contains(gap["warnings"].AsArray(), w => S(w).Contains("visible surface"));
+            var (_, cube) = Run("wrap", m.Cube, m.Path_("wn.obj"), "--compact");
+            Assert.Equal(0, D(cube["lost_surface_share"]));
+            Assert.False(B(cube["lost_surface"]));
+            Assert.DoesNotContain(cube["warnings"].AsArray(), w => S(w).Contains("visible surface"));
+        }
+
+        [Fact]
         public void Wrap_PointLimit_IsAValidWrapWithAWarning()
         {
             string output = m.Path_("wrap_limit.obj");
