@@ -83,6 +83,8 @@ now be refused or differ.
   (`GuardNarrowPassages`).
 - `MeshAutoRepair` checks its result for crossing triangles.
 - `MeshRobustRepair` notes lost surface in `ResultLosses` (`MarkLostSurface`). A result that lacks more than 10 % of the surface is refused, with the mesh and the reason (`MaxLostSurfaceShare`).
+- `ExactMeshBoolean` refuses a closed input that is stored inside out where the result would lack that solid
+  (`InsideOutInput`, `RefuseInsideOutInputs`).
 - `Remesher.KeepNarrowGaps` is on (off in `RemesherPro`, `RegionRemesher` and `EdgeLoopRemesher`).
 - `MeshRobustRepair` repairs a result that lost an inside-out part once more (`ResolveLostParts`).
 - `SmoothedHoleFill` fills inside the hole and leaves the surrounding triangles alone where it can (`KeepSurroundings`).
@@ -123,10 +125,12 @@ Cases where the library reports success and the result can be wrong:
   confident normals that point the wrong way. This is a limit of the method (see the point cloud guide).
 - `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success. `ResultLosses` and
   `LostSurfaceShare` say so.
-- `ExactMeshBoolean` expects closed, outward-oriented solids. An inside-out input returns `Success` with a wrong solid. Use
-  `SolidBooleanPipeline`, which refuses it.
-
-**[open: inside-out input to `ExactMeshBoolean` will be refused if PR 4490 is merged; drop that limit then]**
+- `RemesherPro` and `RegionRemesher` with plain defaults can eat a mesh away ([#4607](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4607)), and `Remesher` and
+  `GuardedRemesh` eat the border of an open mesh. Nothing reports it ([#4590](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4590)).
+- `MeshRobustRepair` can fill the hollow of a thin-walled box that crosses a larger box, without a mark ([#4576](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4576)).
+- A NaN or infinite coordinate is not refused: `MeshAutoRepair` returns `true` and the vertex stays ([#4579](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4579)).
+- `GeoTiffReader` reads a file with positions in degrees without saying so, and terrain tools then give wrong results
+  ([#4480](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4480)).
 
 A check of the less used classes is still running and finds wrong results in some of them
 ([#3930](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3930)).
