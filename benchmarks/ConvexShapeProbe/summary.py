@@ -15,6 +15,10 @@ def why(r, k=1):
 for tool in ("ours", "coacd"):
     c = canary[tool]
     assert why(c) == [] and c["hulls"] == 1 and abs(c["volume_ratio"] - 1) < 1e-9, f"canary wrong ({tool}): {c}"
+small, large, hole = (dict(j, status="Success") for j in canary["planted"])
+assert why(small) == ["input outside the pieces"], f"planted small piece not found: {small}"
+assert why(large) == ["pieces stick out"], f"planted large piece not found: {large}"
+assert "piece not closed or not convex" in why(hole), f"planted open piece not found: {hole}"
 used = [r for r in rows if "skipped" not in r["ours"]]
 print(f"planned {sys.argv[2]}, rows {len(rows)}, skipped {len(rows) - len(used)}, compared {len(used)}, repaired first {sum(bool(r['ours'].get('repaired')) for r in used)}")
 for r in rows:
