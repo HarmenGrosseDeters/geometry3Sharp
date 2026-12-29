@@ -11,8 +11,8 @@ get() { curl -fsSL --retry 4 --retry-delay 20 --max-filesize 300000000 -m 600 -o
 thingi() { get "$DIR/$1.stl" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$1.stl"; }
 judged() {     # <id> <file>
   local arm sides rc
-  for arm in library finished default; do
-    sides="-sides"; [ "$arm" = default ] && sides=""       # (the second check takes minutes on its hundreds of thousands of tets)
+  for arm in library finished wrap; do
+    sides="-sides"; [ "$arm" = wrap ] && sides=""       # (the second check takes minutes on its hundreds of thousands of tets)
     timeout $([ -n "$sides" ] && echo 4500 || echo 900) dotnet "$DLL" judge $arm "$2" $sides 2> "$DIR/err" < /dev/null | say; rc=${PIPESTATUS[0]}
     [ "$rc" -eq 0 ] || echo "$1 | $arm | EXIT $rc $(head -c 300 "$DIR/err" | head -n 1 | sed "s#$DIR##g")" | say
     [ "$arm" = library ] && grep -q "^$1 | library | starts, open" "$OUT" && break       # (the class refuses open inputs)

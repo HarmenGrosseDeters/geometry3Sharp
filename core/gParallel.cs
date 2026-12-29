@@ -203,7 +203,8 @@ namespace g3
         /// <summary>
         /// ForRange for few items of very different and long run times (above about 10 us) that the caller has sorted by size, the
         /// largest first: the items are handed out one at a time. ForRange hands out large blocks of neighbouring items first,
-        /// so with this order one thread would get all the large items and the others would wait for it (#4537)
+        /// so with this order one thread would get all the large items and the others would wait for it (#4537). Also for up to a few
+        /// thousand items in another order whose large ones are neighbours (the join of MeshRepairMetrics where two parts of a mesh cross, #4018)
         /// </summary>
         internal static void ForRangeLargestFirst(int count, Action<int> body)
         {
