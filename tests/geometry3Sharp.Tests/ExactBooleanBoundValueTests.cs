@@ -122,7 +122,7 @@ namespace geometry3Sharp.Tests
             {
                 var a = Box(new Vector3d(0.1, 0.2, 0.3), new Vector3d(1.1, 1.2, 1.3), turnsA);
                 var b = Box(new Vector3d(0.7, 0.45, 0.2), new Vector3d(1.0, 0.9, 1.1), turnsB);
-                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { KeepArrangementTouch = true };
                 Assert.True(op.Compute());
                 var arr = (ExactMeshArrangement)Field(typeof(ExactMeshBoolean), "arr").GetValue(op);
                 Assert.NotNull(arr);

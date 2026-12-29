@@ -298,7 +298,13 @@ namespace g3
                 a = x.ApproxVector3d();
                 e = 4 * U * max_abs(a) + Tiny;
             }
-            var shard = keyIndex[shard_of(salted(key.Mixed()))];
+            var index = keyIndex;
+            if (index == null) {
+                if (inCompute)
+                    throw new InvalidOperationException("keyIndex was already released");
+                index = keyIndex = make_shards<PointKey>();
+            }
+            var shard = index[shard_of(salted(key.Mixed()))];
             lock (shard) {
                 int id;
                 if (shard.TryGetValue(key, out id))
