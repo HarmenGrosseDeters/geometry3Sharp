@@ -283,7 +283,7 @@ namespace gs
         // the check for hollow spaces at the end of Apply(), with the walls put back as there. Without RefuseFilledHollows the result may fill those that the fallback fills, too
         bool fills_more_hollows(DMesh3 input, DMesh3 result, DMesh3 fallback)
         {
-            DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
+            DMesh3 reading = (coreInputWasGiven ? givenHollows ?? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
             Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF, resolves)) ?? m;

@@ -1513,6 +1513,14 @@ namespace gs
             return m;
         }
 
+        // the reading for the hollow spaces of an input whose walls touch along edges, or null: welded (see welded_reading) shows them all
+        DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
+        {
+            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _);
+            DMesh3 apart = full == null ? null : MeshRobustRepairTouchingWalls.Separated(full);
+            return apart != null && MeshRobustRepairHollows.HasInnerShell(apart) ? apart : null;
+        }
+
         // the same bit for bit, with its ids and edges
         static bool same_mesh(DMesh3 a, DMesh3 b)
         {
@@ -1683,8 +1691,9 @@ namespace gs
             DMesh3 givenSolid = measures_volume ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
-            DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
-            DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
+            givenHollows = inputTouching ? hollow_reading(Mesh, givenWelded) : null;
+            DMesh3 hollowGiven = givenHollows != null || MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
+            DMesh3 hollowReading = hollowGiven == null ? null : givenHollows ?? givenWelded ?? hollowGiven;
             // (of the input alone: it stays where another attempt takes the place of this one)
             WallsAcrossBodies = MeshRobustRepairWallsAcross.Count(givenWelded ?? Mesh, CancelF);
             DMesh3 nestedReading, nestedUnion;
@@ -2517,6 +2526,7 @@ namespace gs
         /// welded, consistently oriented input gets null, and so the unchanged behaviour
         /// </summary>
         DMesh3 givenWelded;
+        DMesh3 givenHollows;        // (what givenWelded does not show of the hollow spaces: see hollow_reading; null: it shows them)
         internal DMesh3 givenFor;
         internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
@@ -2635,7 +2645,8 @@ namespace gs
         internal double WrapFillLoopAlphas = RobustRepairWrapHoleFill.MaxLoopAlphas;
 
         /// <summary> how far SeparateTouchingVertices moves a vertex, relative to the distance to the centroid of its neighbours </summary>
-        internal double SeparateFraction = 1e-4;
+        internal double SeparateFraction = DefaultSeparateFraction;
+        internal const double DefaultSeparateFraction = 1e-4;
 
         static readonly KeyValuePair<Defects, string>[] defect_reasons = {
             new KeyValuePair<Defects, string>(Defects.Empty, "empty"),
