@@ -17,57 +17,59 @@ python3 benchmarks/MeshAutoRepairThingi/random_rates.py hard rows.jsonl --data /
 It prints each file beside its last seen result and marks what changed. A change is not a verdict: look at the file's row.
 A cloud machine may run at most 10 real models at once (temporary folder, deleted afterwards).
 
-Verdicts are those of the old judge in `random_rates.py`. The beta checks use a finer one, so a row from there can read `lost_fine` or `look_hollow` where this run says `right`.
+Verdicts are those of the judge in `random_rates.py`; the column "`hard` printed" is one run of all 30 files on GitHub runners, library 600fd1b5 ([run](https://github.com/HarmenGrosseDeters/geometry3Sharp/actions/runs/52581344300)).
+The beta checks use a finer judge, and some results were judged by eye. Where that differs, the column "how it is known" says so: `right` in the last column is then not the truth about the file.
+Three rows depend on the machine's speed (limits of 120 s per repair and 300 s for the judge): b5ec2a7a, df0dcc9b (115 s) and Thingi10K 1527410 (judge 284 s).
 
 ## Adding a file
 
-Add a row when a cause is found: the smallest file that shows it, what the right result is and how that is known, the commit of the last result, and the issue or PR.
+Add a row when a cause is found: the smallest file that shows it, what the right result is and how that is known, and the issue or PR. Leave `last_result` and `last_commit` empty until a run of this command has printed them.
 A file leaves the list only when a smaller one shows the same cause.
 
 ## Wrong results that were or are silent
 
-| file | triangles | kind of difficulty | right result, and how it is known | last seen (commit) | where |
+| file | triangles | kind of difficulty | right result, and how it is known | `hard` printed | where |
 |---|---|---|---|---|---|
-| e8ce3c16 | 1,481 | attic filled by a guessed surface | attic stays empty, or marked (blind judges) | other_solid [ThickenedSurface] (600fd1b5) | #3733 |
-| 9ea93fce | 5,120 | thin piece lost | mark (cuts) | right [OuterSurface] (7f69abb2) | #4098 8166275871 |
-| 41806fca | 6,348 | thin rods (inward winding) lost | mark (cuts at the places the mark names) | right [OuterSurface] (7f69abb2) | #4098 8166275871, PR 4506 |
-| 9970ee2e | 6,642 | hollow touches a notch along one edge | hollow space kept, or refused (winding number of every part 0 in the filled place; made block models) | look_hollow (b6f9ebd0) | #4098 8186976896, PR 4665 |
-| d9d324bc | 18,328 | thin rounded plate lost | mark (cuts) | right [OuterSurface] (7f69abb2) | #4098 8166275871 |
-| 11e055b4 | 26,069 | outer half of a wall end lost | mark (cuts) | right [OuterSurface] (7f69abb2) | #4098 8166275871 |
-| c72983be | 27,460 | flat sheets dropped | mark (61 sheets counted) | right [OpenSurface] (d0f67201) | #4098 8175015716 |
-| 4ed8c2cf | 37,704 | attic filled by a guessed surface | attic stays empty, or marked (blind judges) | wrong, no mark (before 86fb7e24) | #3733 |
-| 1200c694 | 122,798 | bands without thickness dropped | closed result cannot keep them: mark (exact step drops zero-volume shells) | lost_fine [OpenSurface] (d0f67201) | #4098 8175015716, PR 4621 |
-| 6e240367 | 481,360 | moved wall of a small hollow space | 34 hollow spaces kept, no mark (volume equals the file to 1e-10) | right (b6425467) | #4098 8177948975, PR 4628 |
+| e8ce3c16 | 1,481 | attic filled by a guessed surface | attic stays empty, or marked (blind judges) | other_solid [ThickenedSurface] | #3733 |
+| 9ea93fce | 5,120 | thin piece lost | mark (cuts) | right [OuterSurface] | #4098 8166275871 |
+| 41806fca | 6,348 | thin rods (inward winding) lost | mark (cuts at the places the mark names) | right [OuterSurface] | #4098 8166275871, PR 4506 |
+| 9970ee2e | 6,642 | hollow touches a notch along one edge | hollow space kept, or refused (winding number of every part 0 in the filled place; made block models) | look_hollow | #4098 8186976896, PR 4665 |
+| d9d324bc | 18,328 | thin rounded plate lost | mark (cuts) | right [OuterSurface] | #4098 8166275871 |
+| 11e055b4 | 26,069 | outer half of a wall end lost | mark (cuts) | right [OuterSurface] | #4098 8166275871 |
+| c72983be | 27,460 | flat sheets dropped | mark (61 sheets counted) | right [OpenSurface] | #4098 8175015716 |
+| 4ed8c2cf | 37,704 | slots filled | slots stay open, or marked (blind judges (#3733: wrong, no mark, 2.5 % lost)) | right | #3733, #3248 8027724934 |
+| 1200c694 | 122,798 | bands without thickness dropped | closed result cannot keep them: mark (exact step drops zero-volume shells; the finer judge of the beta checks says lost_fine) | right [OpenSurface] | #4098 8175015716, PR 4621 |
+| 6e240367 | 481,360 | moved wall of a small hollow space | 34 hollow spaces kept, no mark (volume equals the file to 1e-10) | right | #4098 8177948975, PR 4628 |
 
 ## Right results that look wrong (tests of the judge)
 
-| file | triangles | kind of difficulty | right result, and how it is known | last seen (commit) | where |
+| file | triangles | kind of difficulty | right result, and how it is known | `hard` printed | where |
 |---|---|---|---|---|---|
-| 34cad11e | 80 | every triangle twice, opposite ways | the body once (numbers of the second beta sample) | right (b6f9ebd0) | #4098 8186976896 |
-| Thingi10K 96306 | 457 | closed file with faces pointing both ways | judge on turned-to-agree copy (#4098 8119378939) | other_solid (600fd1b5) | #4098 8119378939 |
-| 6da25f30 | 680 | large part stored inside out | solid, not hollow (winding -1 also outside other parts) | look_hollow (b6f9ebd0) | #4098 8186976896 |
-| d358cce4 | 1,760 | surface behind lids of open parts | inner surface may go (none of 100,000 surface points outside the result) | lost_fine (8c5fe36f) | #4098 8175732267 |
-| f9873fb6 | 6,620 | all 28 parts stored inside out | solids, not hollows (winding -1 outside all other parts) | right (b6f9ebd0) | #4098 8186976896 |
-| Thingi10K 38318 | 13,150 | filled space only in UnclearShellsFilled | mark, not only the counter (memory note repair-web-classes) | lost_surface [NarrowSpace] (600fd1b5) | #4098 |
-| 66a32e08 | 16,568 | stored twice facing the same way | judge without copies (#4098 8119378939) | other_solid (17862d49) | #4098 8119378939 |
-| edbbe38f | 50,152 | mirrored copy of a part, inside out | solid where it sticks out (winding of every part alone) | look_hollow (8c5fe36f) | #4098 8175006967 |
-| 356f2eab | 146,520 | open tube read as a solid by the judge | do not count the room as solid (picture) | other_solid (17862d49) | memory note release-rates-4098 |
-| Thingi10K 1527410 | 2,274,166 | end cap turned, winding number not whole | result of the repair (ray crossing counts, blind check) | right (b6f9ebd0) | #4098 8190423882 |
+| 34cad11e | 80 | every triangle twice, opposite ways | the body once (numbers of the second beta sample) | right | #4098 8186976896 |
+| Thingi10K 96306 | 457 | closed file with faces pointing both ways | judge on turned-to-agree copy (#4098 8119378939) | other_solid | #4098 8119378939 |
+| 6da25f30 | 680 | large part stored inside out | solid, not hollow (winding -1 also outside other parts) | look_hollow | #4098 8186976896 |
+| d358cce4 | 1,760 | surface behind lids of open parts | inner surface may go (none of 100,000 surface points outside the result; the finer judge says lost_fine) | right | #4098 8175732267 |
+| f9873fb6 | 6,620 | all 28 parts stored inside out | solids, not hollows (winding -1 outside all other parts) | right | #4098 8186976896 |
+| 66a32e08 | 16,568 | stored twice facing the same way | judge without copies (#4098 8119378939) | other_solid | #4098 8119378939 |
+| edbbe38f | 50,152 | mirrored copy of a part, inside out | solid where it sticks out (winding of every part alone) | look_hollow | #4098 8175006967 |
+| 356f2eab | 146,520 | open tube read as a solid by the judge | do not count the room as solid (picture) | other_solid [EnclosedSpace] | memory note release-rates-4098 |
+| Thingi10K 1527410 | 2,274,166 | end cap turned, winding number not whole | result of the repair (ray crossing counts, blind check) | right | #4098 8190423882 |
 
 ## Open: wrong, refused or too slow
 
-| file | triangles | kind of difficulty | right result, and how it is known | last seen (commit) | where |
+| file | triangles | kind of difficulty | right result, and how it is known | `hard` printed | where |
 |---|---|---|---|---|---|
-| 68c128c3 | 68 | refused: hollow space filled (68 triangles) | hollow kept, or a justified refusal (not judged yet) | refused (600fd1b5) | #4098 |
-| aae14c42 | 220 | sheets only, no solid (220 triangles) | refused or marked (judge) | lost_surface [ThickenedSurface] (600fd1b5) | #4098 |
-| f88bdd91 | 678 | open surface lost by the grid step | surface kept or marked (judge) | refused [OpenSurface, Body, ThickenedSurface] (600fd1b5) | #4098 |
-| 5b76a98e | 1,080 | other solid without a mark | same solid, or marked (judge) | other_solid [UnclearHollowSpace] (600fd1b5) | #4098 |
-| Thingi10K 1004827 | 4,356 | refused: hollow space filled | hollow kept, or a justified refusal (not judged yet) | refused (b6f9ebd0) | #4098 8186976896 |
-| Thingi10K 89802 | 5,696 | body lost without a mark | every body kept, or marked (judge) | lost_body [OuterSurface] (600fd1b5) | #4098 |
-| 65574d22 | 7,616 | body lost without a mark | every body kept, or marked (judge) | lost_body (600fd1b5) | #4098 |
-| df0dcc9b | 7,664 | no answer in 120 s (7,664 triangles) | answer within 20 s (time) | timeout (600fd1b5) | #4098 |
-| 1abbb454 | 12,886 | closing of a wide opening is a guess | no single right answer: mark (winding 0.1 to 0.35 near 744 open edges) | other_solid (8c5fe36f) | #4098 8175006967 |
-| b5ec2a7a | 75,812 | refused after 188 s | answer within 20 s (time) | refused [OuterSurface, OpenSurface, UnclearHollowSpace] (b6f9ebd0) | #4098 8186976896 |
+| 68c128c3 | 68 | refused: hollow space filled (68 triangles) | hollow kept, or a justified refusal (not judged yet) | refused | #4098 |
+| aae14c42 | 220 | sheets only, no solid (220 triangles) | refused or marked (judge) | lost_surface [ThickenedSurface] | #4098 |
+| f88bdd91 | 678 | open surface lost by the grid step | surface kept or marked (judge) | refused [OpenSurface, Body, ThickenedSurface] | #4098 |
+| 5b76a98e | 1,080 | other solid | same solid, or marked (judge) | other_solid [UnclearHollowSpace] | #4098 |
+| Thingi10K 1004827 | 4,356 | refused: hollow space filled | hollow kept, or a justified refusal (not judged yet) | refused | #4098 8186976896 |
+| Thingi10K 89802 | 5,696 | small flaw: a piece lost | every body kept, or marked (judge) | lost_body [OuterSurface] | #4098 |
+| 65574d22 | 7,616 | body lost without a mark | every body kept, or marked (judge) | lost_body | #4098 |
+| df0dcc9b | 7,664 | no answer in 120 s (7,664 triangles) | answer within 20 s (time) | other_solid [ThickenedSurface, UnclearHollowSpace] | #4098 |
+| 1abbb454 | 12,886 | closing of a wide opening is a guess | no single right answer: mark (winding 0.1 to 0.35 near 744 open edges) | other_solid | #4098 8175006967 |
+| Thingi10K 38318 | 13,150 | hollow of a skull filled, dome cut off | hollow and dome kept, or marked (looked at with cuts) | lost_surface [NarrowSpace] | #4098 |
+| b5ec2a7a | 75,812 | refused after 188 s | answer within 20 s (time) | timeout | #4098 8186976896 (refused after 188 s there) |
 
 Not in the list: the rotated 718,788-triangle input of [#2359](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2359) (hours; the tool does not rotate), and faults that only made scenes show (#4576, #4386), which live in the tests.
 
