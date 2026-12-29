@@ -95,7 +95,7 @@ namespace gs
             Failed,
             /// <summary> CancelF returned true (during the repair of RefineMissingSurface: Success with the result so far, see SurfaceComplete) </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Also returned before grid allocation when EarlyRefusalVolThicknessFactor triggers (EarlyRefusedVolThickness = true, SuggestedCellSize = 0). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -160,16 +160,6 @@ namespace gs
         public bool RetriedAtSuggestedCell;
         /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes, MaxRefinementNodes or MaxStoredNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
         public bool RefinementLimited;
-        /// <summary>
-        /// Opt-in (default 0 = disabled, #3134 K4 Step 1): for Inward offsets, return Status.NotResolved before grid allocation
-        /// when |Distance| >= EarlyRefusalVolThicknessFactor * VolumetricThickness (centered 2*|V|/A). Negative, NaN or infinity is
-        /// InvalidParameters. Heuristic (not an emptiness proof): see #3134 for the Wave C1 AUROC (0.931) and false-refusal trade-off table.
-        /// </summary>
-        public double EarlyRefusalVolThicknessFactor = 0.0;
-        /// <summary> True when the last Compute() returned Status.NotResolved early via EarlyRefusalVolThicknessFactor </summary>
-        public bool EarlyRefusedVolThickness { get; private set; }
-        /// <summary> Centered volumetric thickness 2*|V|/A of the last valid input mesh (in input units), computed when Distance &lt; 0 and EarlyRefusalVolThicknessFactor &gt; 0 (0 otherwise) </summary>
-        public double VolumetricThickness { get; private set; }
         public bool UseParallel = true;
         /// <summary>
         /// #1802: a coordinate of the input's box centre beyond this many extents of the part from the origin is recentred: the
@@ -248,7 +238,7 @@ namespace gs
         public string RefineRejectReason = "";
         /// <summary> the cell size used, in mesh units </summary>
         public double UsedCellSize;
-        /// <summary> with Status.NotResolved: a cell size (a quarter of the last one) at which to try again, 0 otherwise (including early refusal via EarlyRefusalVolThicknessFactor); a part thinner than it can still be missed </summary>
+        /// <summary> with Status.NotResolved: a cell size (a quarter of the last one) at which to try again, 0 otherwise; a part thinner than it can still be missed </summary>
         public double SuggestedCellSize;
         /// <summary> polygons the contouring left out (Result then has holes and the status is Failed) </summary>
         public int NonManifoldTriangles;
@@ -459,7 +449,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedLargerCells = false; UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; OffsetPointsChecked = 0; MissingPoints = 0; MissingThinPoints = 0; MissingThinDistance = 0; MissingDistance = 0; MissingRefineFactor = 1; MissingBound = double.PositiveInfinity; SurfaceComplete = false; bandWithin = false; OpenPatches = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; LocalRounds = 0; ReusedRounds = 0; RoundsForeseen = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
         }
 
         bool compute_once()
@@ -478,8 +468,6 @@ namespace gs
             if (MaxBandSplitDepth < 0 || ExtraCertifyDepth < 0 || double.IsNaN(CellSize) || double.IsNegativeInfinity(CellSize))
                 return fail(Status.InvalidParameters);
             if (!(BandTolerance >= 0 || BandTolerance < 0) || double.IsInfinity(BandTolerance))
-                return fail(Status.InvalidParameters);
-            if (!(EarlyRefusalVolThicknessFactor >= 0) || double.IsInfinity(EarlyRefusalVolThicknessFactor))
                 return fail(Status.InvalidParameters);
             if (CellSize > 0) {
                 if (double.IsInfinity(CellSize) || !(CellSize <= 0.5 * Math.Abs(d)))
@@ -559,36 +547,10 @@ namespace gs
             if (CancelF()) return fail(Status.Cancelled);
             if (SkipOverlapCheckForTests == false && OverlapsItself(mesh))
                 return fail(Status.InvalidInput);
-            if (d < 0 && EarlyRefusalVolThicknessFactor > 0) {
-                // #3134 K4 Step 1: opt-in early refusal based on centered volumetric thickness 2*|V|/A (AUROC 0.931 on Wave C1 NotResolved).
-                // Heuristic, not an emptiness proof: returns Status.NotResolved (never Empty) before allocating the AABB tree or grid.
-                AxisAlignedBox3d mb = mesh.CachedBounds;
-                Vector3d vc = 0.5 * mb.Min + 0.5 * mb.Max;     // (halves first: no overflow when recentering was skipped for h < Pow2(-1000))
-                double vMaxDim = mb.MaxDim;
-                int vk = (vMaxDim > 0 && MathUtil.IsFinite(vMaxDim))
-                    ? (vMaxDim >= 2.2250738585072014e-308 ? -Exponent(vMaxDim) : 1022)
-                    : 0;
-                double vs = Pow2(vk), vsInv = Pow2(-vk);
-                double vol6 = 0, area = 0;
-                foreach (int t in mesh.TriangleIndices()) {
-                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                    mesh.GetTriVertices(t, ref a, ref b, ref c);
-                    Vector3d ac = (a - vc) * vs, bc = (b - vc) * vs, cc = (c - vc) * vs;
-                    vol6 += ac.Dot(bc.Cross(cc));
-                    area += 0.5 * (bc - ac).Cross(cc - ac).Length;
-                }
-                double volThick = (area > 0 ? (2.0 * Math.Abs(vol6) / 6.0) / area : 0) * vsInv;
-                VolumetricThickness = MathUtil.IsFinite(volThick) ? volThick * sInv : 0;
-                if (MathUtil.IsFinite(volThick) && volThick > 0 && ad >= EarlyRefusalVolThicknessFactor * volThick) {
-                    EarlyRefusedVolThickness = true;
-                    phase("inputcheck");
-                    return fail(Status.NotResolved);
-                }
-            }
             phase("inputcheck");
             if (CancelF()) return fail(Status.Cancelled);
 
-            var tree = LargerCells ? new LargeCellContour.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true);
+            var tree = flat_nearest(LargerCells ? new LargeCellContour.SlabAABBTree(mesh, true) : new DMeshAABBTree3(mesh, true));
             UsedThinTriangleBounds = ThinTriangleBounds && tree.UseDirectionBoundsIfTheyPay(d);
             phase("setup");
             if (CancelF()) return fail(Status.Cancelled);
@@ -1264,6 +1226,18 @@ namespace gs
             deviation = band_deviation(input, tree, surface, distance, tolerance, maxDepth, parallel, out uncertifiedTriangles);
             return deviation <= tolerance && !double.IsInfinity(deviation);      // (no bound: not within an infinite tolerance either)
         }
+
+        // The offset asks the input's tree for the nearest triangle millions of times: from a flat copy of the boxes, which the tree
+        // makes after enough questions (DMeshAABBTree3.UseFlatNearest, #3369; about 53 bytes for each input triangle). Same answers.
+        // Not for the trees of the result: they are many times larger, and the copy cost up to 60 MB there for a few percent of time.
+        static DMeshAABBTree3 flat_nearest(DMeshAABBTree3 tree)
+        {
+            tree.UseFlatNearest = !PlainNearestForTests;
+            NearestTreesForTests?.Add(tree);
+            return tree;
+        }
+        [ThreadStatic] internal static bool PlainNearestForTests;
+        [ThreadStatic] internal static List<DMeshAABBTree3> NearestTreesForTests;
 
         // Range guards for the hardware-double certified fast paths in CertifyBand (MO-1..MO-4 in bounds.py)
         const double NormalSqLo = 1e-290;
@@ -2041,7 +2015,7 @@ namespace gs
                     return false;
             }
             try {
-                var arrangement = new ExactMeshBoolean(new[] { mesh }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                var arrangement = new ExactMeshBoolean(new[] { mesh }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     Orientation = ExactMeshBoolean.OrientationModes.AreaMajority,
                     SafeRounding = false
                 };

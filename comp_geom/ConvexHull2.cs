@@ -24,6 +24,9 @@ namespace g3
     /// (points scaled to a 2^20 grid); QT_INTEGER, QT_RATIONAL and QT_FILTERED throw NotImplementedException.
     /// 
     /// HullIndices provides ordered indices of vertices of input points that form hull.
+    /// With QT_DOUBLE the ring is counterclockwise and has every corner of the hull. It can also have input points that lie on a hull edge
+    /// between two corners (common for points on a grid or on lines). Where only corners are wanted, remove each point with
+    /// ExactPredicates.Orient2d(previous, point, next) == 0.
     /// </summary>
     public class ConvexHull2
     {

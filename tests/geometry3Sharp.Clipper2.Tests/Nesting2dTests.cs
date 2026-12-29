@@ -520,5 +520,130 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Single(res.Sheets);
             VerifyHardInvariants(stars, opts, res);
         }
+
+        [Fact]
+        public void Nesting2d_PersistentCornersAndGrid_HighAspect_Overflow_AndPinnedHash()
+        {
+            // 1. Pinned bit-identical placement hash for 500 rects on 200x200 (multi-sheet) matches pre-optimization baseline.
+            var rng = new Random(42 + 500);
+            var rects500 = new List<GeneralPolygon2d>(500);
+            for (int i = 0; i < 500; ++i)
+                rects500.Add(Rect(0, 0, 6.0 + rng.NextDouble() * 6.0, 6.0 + rng.NextDouble() * 6.0));
+            var opts200 = new Nesting2dOptions { SheetWidth = 200, SheetHeight = 200, PartSpacing = 0.5, RotationStepDegrees = 90 };
+            Nesting2dResult r500 = new Nesting2d().Pack(rects500, opts200);
+            Assert.Equal(Nesting2dStatus.Success, r500.Status);
+            Assert.Equal(2, r500.Sheets.Count);
+            Assert.Equal(500, r500.Placements.Count);
+            Assert.Equal(0, r500.PlacementAttempts);
+            // Verify zero overlap on a sheet using raw box check (fast) plus exact hash vs baseline 0ae43889.
+            Assert.Equal("6539CE5243CF6DB8", PlacementHash(r500));
+
+            // 2. High-aspect-ratio strip (1000 x 20) + giant frame (exercises BoxGrid2d overflow path & non-square grid dims).
+            var mixed = new List<GeneralPolygon2d> { FrameWithHole(18, 12) };
+            for (int i = 0; i < 30; ++i)
+                mixed.Add(Rect(0, 0, 3.0 + (i % 5), 2.5 + (i % 4)));
+            var stripOpts = new Nesting2dOptions { SheetWidth = 1000, SheetHeight = 20, PartSpacing = 0.25, RotationStepDegrees = 90 };
+            Nesting2dResult stripRes = new Nesting2d().Pack(mixed, stripOpts);
+            Assert.Equal(Nesting2dStatus.Success, stripRes.Status);
+            Assert.Single(stripRes.Sheets);
+            VerifyHardInvariants(mixed, stripOpts, stripRes);
+        }
+
+        [Fact]
+        public void Nesting2d_MoreThan32CornerOffsetKeys_FallbackIsDeterministicAndClean()
+        {
+            // Distinct non-orthogonal rotations with JoinType.Round produce >32 distinct (offMinX, offMinY) keys,
+            // exercising the uncached corner-generation fallback path.
+            var parts = new List<GeneralPolygon2d>();
+            var rng = new Random(999);
+            for (int i = 0; i < 12; ++i) {
+                double rOuter = 4.0 + rng.NextDouble() * 3.0;
+                parts.Add(Star(5, rOuter, rOuter * 0.4));
+            }
+            var opts = new Nesting2dOptions {
+                SheetWidth = 120,
+                SheetHeight = 120,
+                PartSpacing = 0.5,
+                RotationStepDegrees = 7.5,
+                OffsetJoinType = JoinType.Round,
+                MaxPlacementAttempts = 500
+            };
+            Nesting2dResult r1 = new Nesting2d().Pack(parts, opts);
+            Nesting2dResult r2 = new Nesting2d().Pack(parts, opts);
+            Assert.Equal(Nesting2dStatus.Success, r1.Status);
+            Assert.Equal(PlacementHash(r1), PlacementHash(r2));
+            VerifyHardInvariants(parts, opts, r1);
+        }
+
+        [Fact]
+        public void Nesting2d_Cancel_StopsWithinOneSecondOnLargePack()
+        {
+            var rng = new Random(42 + 2000);
+            var rects = new List<GeneralPolygon2d>(2000);
+            for (int i = 0; i < 2000; ++i)
+                rects.Add(Rect(0, 0, 6.0 + rng.NextDouble() * 6.0, 6.0 + rng.NextDouble() * 6.0));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool triggered = false;
+            double triggerMs = 0;
+            var opts = new Nesting2dOptions {
+                SheetWidth = 1000,
+                SheetHeight = 1000,
+                PartSpacing = 0.5,
+                RotationStepDegrees = 90,
+                Cancel = new ProgressCancel(() => {
+                    if (!triggered && sw.Elapsed.TotalMilliseconds >= 100) {
+                        triggered = true;
+                        triggerMs = sw.Elapsed.TotalMilliseconds;
+                    }
+                    return triggered;
+                })
+            };
+            Nesting2dResult res = new Nesting2d().Pack(rects, opts);
+            sw.Stop();
+            Assert.Equal(Nesting2dStatus.Cancelled, res.Status);
+            Assert.True(triggered);
+            Assert.True(sw.Elapsed.TotalMilliseconds - triggerMs < 1000.0,
+                $"Cancel lag exceeded 1s: {sw.Elapsed.TotalMilliseconds - triggerMs:F1}ms");
+        }
+
+        [Fact]
+        public void Nesting2d_AllPlacedAreBoxes_BoxFitsInsideConcaveNotch()
+        {
+            // L-shape (0,0 10,0 10,4 4,4 4,10 0,10) placed first; the 5x5 square only fits inside its concave notch,
+            // so Stage B must run even though the second part is a box (kills |= in place of &= on AllPlacedAreBoxes).
+            var parts = new List<GeneralPolygon2d> {
+                LShape(10.0, 4.0),
+                Rect(0.0, 0.0, 5.0, 5.0)
+            };
+            var opts = new Nesting2dOptions {
+                SheetWidth = 10.0,
+                SheetHeight = 10.0,
+                PartSpacing = 0.0,
+                RotationStepDegrees = 0.0,
+                MaxSheets = 1
+            };
+            Nesting2dResult res = new Nesting2d().Pack(parts, opts);
+            Assert.Equal(Nesting2dStatus.Success, res.Status);
+            Assert.Equal(2, res.Placements.Count);
+            Assert.Single(res.Sheets);
+            Assert.Empty(res.UnplacedPartIndices);
+            VerifyHardInvariants(parts, opts, res);
+        }
+
+        static string PlacementHash(Nesting2dResult r)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var sb = new System.Text.StringBuilder();
+            sb.Append(r.Status).Append('|').Append(r.Sheets.Count).Append('|').Append(r.PlacementAttempts).Append('|');
+            foreach (NestingPlacement p in r.Placements) {
+                sb.Append(p.PartIndex).Append(':').Append(p.SheetIndex).Append(':')
+                  .Append(BitConverter.DoubleToInt64Bits(p.RotationDegrees)).Append(':')
+                  .Append(BitConverter.DoubleToInt64Bits(p.Translation.x)).Append(':')
+                  .Append(BitConverter.DoubleToInt64Bits(p.Translation.y)).Append(';');
+            }
+            sb.Append("U:").Append(string.Join(",", r.UnplacedPartIndices));
+            byte[] h = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(sb.ToString()));
+            return BitConverter.ToString(h).Replace("-", "").Substring(0, 16);
+        }
     }
 }

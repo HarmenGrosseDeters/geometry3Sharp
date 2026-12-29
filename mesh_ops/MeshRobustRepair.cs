@@ -615,7 +615,7 @@ namespace gs
             /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
             /// </summary>
             NarrowSpace = 32,
-            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsShrunk), however small it is </summary>
+            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
             Body = 64,
             /// <summary>
             /// space that the input leaves open may be filled: more than OpenSpaceMarkShare of the result's solid lies where the input's winding number decides nothing (between -1/2 and 1/2), away from its surface, and the
@@ -1795,9 +1795,10 @@ namespace gs
             SurfaceInputSolidShare = double.NaN;
             UsedSurfaceThickness = 0;
             InputWrapReason = "";
+            NextStep = "";
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
-            PartsShrunk = -1;
+            PartsChanged = -1;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
         }

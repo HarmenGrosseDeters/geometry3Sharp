@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Small parts with cracks beside a far larger one (#4386): the lengths of the repair go by the large part, so most triangles of the small one can be deleted as loose ones, and the rest is closed
-    /// flat. The result was accepted without a mark. MeshRobustRepair.PartsShrunk counts such parts now.
+    /// flat. The result was accepted without a mark. MeshRobustRepair.PartsChanged counts such parts now.
     /// </summary>
     public class MeshRobustRepairShrunkPartsTests
     {
@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(100, 0.05, 2e-6, 2, false, true)]
         [InlineData(100, 0.05, 2e-6, 4, false, true)]
-        [InlineData(100, 0.02, 2e-6, 3, true, true)]
+        [InlineData(100, 0.02, 4e-6, 3, true, true)]
         [InlineData(100, 0.2, 2e-6, 2, false, true)]
         [InlineData(100, 0.005, 2e-6, 2, false, true)]
         [InlineData(100, 0.5, 2e-6, 2, false, false)]
@@ -65,12 +65,12 @@ namespace geometry3Sharp.Tests
             for (int seed = 0; seed < 12; ++seed) {
                 var repair = new MeshRobustRepair(Scene(seed, distance, size, crack, n, 1e-6, ball));
                 if (repair.Apply() == false) {
-                    Assert.Equal(-1, repair.PartsShrunk);
+                    Assert.Equal(-1, repair.PartsChanged);
                     continue;
                 }
                 int shrunk = Solid(repair.Mesh, new Vector3d(distance, 0, 0), size) < 200 ? 1 : 0;
                 flat += shrunk;
-                Assert.Equal(shrunk, repair.PartsShrunk);
+                Assert.Equal(shrunk, repair.PartsChanged);
                 // (a larger part is seen by the marks for lost surface too: one mark is enough)
                 bool surface = (repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0;
                 Assert.Equal(shrunk == 1 && surface == false ? MeshRobustRepair.Losses.Body : MeshRobustRepair.Losses.None, repair.ResultLosses & ~MeshRobustRepair.Losses.OuterSurface);
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(some, flat > 0);
         }
 
-        static int Shrunk(DMesh3 given, DMesh3 result, Func<bool> cancelF = null) => MeshRobustRepair.shrunk_parts(given, result, cancelF ?? (() => false));
+        static int Shrunk(DMesh3 given, DMesh3 result, Func<bool> cancelF = null) => MeshRobustRepair.shrunk_parts(given, result, cancelF ?? (() => false))?.Count ?? -1;
 
         static readonly Vector3d Far = new Vector3d(100, 0, 0);
 
@@ -197,13 +197,68 @@ namespace geometry3Sharp.Tests
             var r = new MeshRobustRepair(sheets) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, SurfaceWrapAlpha = 0.02, SurfaceWrapOffset = 0.005 };
             Assert.True(r.Apply(), r.ResultReason);
             Assert.NotEqual("", r.InputWrapReason);
-            Assert.Equal(-1, r.PartsShrunk);
+            Assert.Equal(-1, r.PartsChanged);
         }
 
         [Fact]
         public void ACancelledCount_SaysNothing()
         {
             Assert.Equal(-1, Shrunk(Join(Box(2), At(Box(3), 0.05, Far)), Join(Box(2), At(Box(2), 0.05, Far, true)), () => true));
+        }
+
+        // a thin plate that is gone is found by both checks and counts once; a flat box, a filled gap and a plate that got shorter count beside it
+        [Fact]
+        public void EachChangedPart_CountsOnce()
+        {
+            DMesh3 Slab(double x, double length)
+            {
+                DMesh3 m = Box(3);
+                foreach (int v in m.VertexIndices())
+                    m.SetVertex(v, new Vector3d(x, 0, 0) + m.GetVertex(v) / Half * new Vector3d(0.5 * length, 1e-3, 0.4) + 0.5 * length * Vector3d.AxisX);
+                return m;
+            }
+            DMesh3 Turned(DMesh3 m) { m.ReverseOrientation(); return m; }
+            MeshRobustRepair Run(DMesh3 given, DMesh3 made)
+            {
+                var r = new MeshRobustRepair(given) { RepairF = _ => new DMesh3(made), ExactResolve = false, MinVolumeIoU = 0, PassThroughCleanParts = false, CheckLostComponents = false, AlphaWrapFallback = false, MaxLostSurfaceShare = 1 };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+                return r;
+            }
+            DMesh3 body = Slab(-0.5, 1);
+            foreach (int v in body.VertexIndices())
+                body.SetVertex(v, body.GetVertex(v) * new Vector3d(1, 1000, 2.5));
+            DMesh3 gap = Turned(Slab(-0.4, 0.8)), shortGap = Turned(Slab(-0.4, 0.5));
+            MeshRobustRepair one = Run(Join(body, Slab(3, 1)), body);
+            Assert.Equal((1, MeshRobustRepair.Losses.OuterSurface), (one.PartsChanged, one.ResultLosses));
+            MeshRobustRepair all = Run(Join(body, gap, Slab(3, 1), Slab(6, 1), At(Box(3), 0.05, Far)), Join(body, shortGap, Slab(6, 0.9), At(Box(2), 0.05, Far, true)));
+            Assert.Equal(4, all.PartsChanged);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface | MeshRobustRepair.Losses.NarrowSpace, all.ResultLosses & ~MeshRobustRepair.Losses.DividedSpace);
+        }
+
+        // the wrap moves all surface by its offset: points in the middle of a thin part say nothing there, so only remnants are asked
+        [Fact]
+        public void AfterTheWrap_ThinPartsAreNotAsked()
+        {
+            var r = new MeshRobustRepair(Join(Box(2), At(Box(2), 0.5, new Vector3d(0.7, 0.1, 0.1)))) {
+                RepairF = m => new DMesh3(m), PassThroughCleanParts = false, ExactResolve = false, SkipSolidifyForTests = true, WrapRelativeAlpha = 12, WrapRelativeOffset = 120, SimplifyAlphaWrap = false, NoClusterRepair = true
+            };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+            Assert.Equal((0, true, false), (r.PartsChanged, r.PhaseMilliseconds.ContainsKey("shrunk_parts"), r.PhaseMilliseconds.ContainsKey("thin_parts")));
+        }
+
+        [Fact]
+        public void TheCount_IsNoZero_WhereACheckSaidNothing()
+        {
+            AxisAlignedBox3d a = new AxisAlignedBox3d(0, 0, 0, 1, 1, 1), inA = new AxisAlignedBox3d(0, 0, 0, 1, 1, 0.01), other = new AxisAlignedBox3d(3, 0, 0, 4, 1, 0.01);
+            List<AxisAlignedBox3d> Of(params AxisAlignedBox3d[] boxes) => new List<AxisAlignedBox3d>(boxes);
+            Assert.Equal(0, MeshRobustRepair.changed_parts(true, Of(), 0, Of()));
+            Assert.Equal(-1, MeshRobustRepair.changed_parts(false, Of(), 0, Of()));
+            Assert.Equal(-1, MeshRobustRepair.changed_parts(true, Of(), 0, null));
+            Assert.Equal(1, MeshRobustRepair.changed_parts(false, Of(), 0, Of(a)));
+            Assert.Equal(3, MeshRobustRepair.changed_parts(true, Of(inA, other), 1, null));
+            Assert.Equal(3, MeshRobustRepair.changed_parts(true, Of(inA, other), 1, Of(a)));
         }
 
         // the mark changes no mesh and starts no attempt; off with MarkLostSurface, and the same in a second run of the instance
@@ -217,13 +272,13 @@ namespace geometry3Sharp.Tests
                 var on = new MeshRobustRepair(new DMesh3(m)) { RepairLostSurface = true };
                 Assert.Equal(off.Apply(), on.Apply());
                 Assert.True(off.Mesh.IsSameMesh(on.Mesh, true, true));
-                Assert.Equal(-1, off.PartsShrunk);
+                Assert.Equal(-1, off.PartsChanged);
                 Assert.Equal(MeshRobustRepair.Losses.None, off.ResultLosses);
-                marked += Math.Max(0, on.PartsShrunk);
-                if (on.PartsShrunk > 0) {
+                marked += Math.Max(0, on.PartsChanged);
+                if (on.PartsChanged > 0) {
                     on.Mesh = Join(Box(2), At(Box(2), 0.05, Far));
                     Assert.True(on.Apply());
-                    Assert.True(on.PartsShrunk <= 0);
+                    Assert.True(on.PartsChanged <= 0);
                     Assert.Equal(MeshRobustRepair.Losses.None, on.ResultLosses);
                 }
             }
@@ -244,7 +299,7 @@ namespace geometry3Sharp.Tests
             var repair = new MeshRobustRepair(RandomScene(seed, solids, holes));
             Assert.True(repair.Apply());
             Assert.False(IsRight(repair.Mesh, solids, holes));
-            Assert.Equal(parts, repair.PartsShrunk);
+            Assert.Equal(parts, repair.PartsChanged);
         }
 
         [Fact]
@@ -258,7 +313,7 @@ namespace geometry3Sharp.Tests
                 if (repair.Apply() == false || IsRight(repair.Mesh, solids, holes) == false)
                     continue;
                 ++right;
-                Assert.True(repair.PartsShrunk <= 0, "seed " + seed);
+                Assert.True(repair.PartsChanged <= 0, "seed " + seed);
             }
             Assert.True(right > 3, "right " + right);
         }

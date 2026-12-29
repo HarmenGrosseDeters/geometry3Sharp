@@ -222,6 +222,7 @@ namespace g3cli
             c.Params.Add(new Param("reject_topology_change", ParamType.Boolean, "robust: reject an exact resolve whose genus differs from the mesh it resolved (the fallbacks run instead)") { Default = false });
             c.Params.Add(new Param("refuse_filled_hollows", ParamType.Boolean, "robust: refuse a result that fills a hollow space of the input whose wall could not be put back (false: only count it in hollow_spaces_filled, " +
                 "eg for a print where only the outside counts)") { Default = true });
+            c.Params.Add(new Param("wrap_input", ParamType.String, "robust: which files get the alpha wrap of the file as it is in place of a repair (MeshRobustRepair.WrapInput): none, filled_spaces (the grid step filled a large open space, eg an attic), surface_files (these, and files that are mostly surfaces without thickness), surface_files_and_failures (these, and files whose repair is refused or loses surface). The wrap is an outer shape around the surfaces, not a repair") { Default = "filled_spaces", Enum = WrapInputs });
             c.Params.Add(new Param("max_lost_surface_share", ParamType.Number, "robust: refuse a result that lost more than this share of the input's surface (MeshRobustRepair.MaxLostSurfaceShare; 1: never)") { Default = 0.1 });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -318,6 +319,7 @@ namespace g3cli
                         RejectTopologyChange = args.Bool("reject_topology_change"),
                         RefuseFilledHollows = args.Bool("refuse_filled_hollows"),
                         MaxLostSurfaceShare = args.Number("max_lost_surface_share"),
+                        WrapInput = WrapInputOf(args.String("wrap_input")),
                         RoundingMaxDisplacement = rounding.MaxDisplacement, RoundingUlpFactor = rounding.UlpFactor,
                         RoundingAbsoluteTolerance = rounding.AbsoluteTolerance, StrictRounding = rounding.Strict,
                         RoundingMaxPairTests = rounding.MaxPairTests, RoundingPairTestsDefectScale = rounding.DefectScale,
@@ -336,7 +338,7 @@ namespace g3cli
                         AddLosses(refused, repair);
                         throw new CommandException(ResultCodes.OperationFailed,
                             "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
-                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair), refused);
+                                : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : "") + LostPartsText(repair) + LostSurfaceText(repair) + (repair.NextStep == "" ? "" : ". " + NextStepText(repair)), refused);
                     }
                     result = repair.Mesh;
                     o["used_exact_resolve"] = repair.UsedExactResolve;
@@ -360,6 +362,7 @@ namespace g3cli
                     string lost = LossWarning(repair);
                     if (lost != "") warnings.Add(lost);
                     if (repair.InputWrapReason != "") warnings.Add(WrapWarning(repair));
+                    if (repair.NextStep != "") warnings.Add(NextStepText(repair));
                     o["solidify_reason"] = repair.SolidifyReason == "" ? null : repair.SolidifyReason;
                     o["used_alpha_wrap"] = repair.UsedAlphaWrap;
                     o["alpha_wrap_triangles"] = repair.AlphaWrapTriangles;
@@ -400,7 +403,7 @@ namespace g3cli
                     // (hollow spaces of the input that the repair had filled: their walls put back, still filled, and inner shells that run the same way as the solid)
                     o["bodies_put_back"] = repair.BodiesPutBack;
                     o["bodies_lost"] = repair.BodiesLost;
-                    o["parts_shrunk"] = repair.PartsShrunk < 0 ? null : repair.PartsShrunk;
+                    o["parts_changed"] = repair.PartsChanged < 0 ? null : repair.PartsChanged;
                     o["hollow_spaces_put_back"] = repair.HollowSpacesPutBack;
                     o["hollow_spaces_filled"] = repair.HollowSpacesFilled;
                     o["thin_hollow_spaces_filled"] = repair.ThinHollowSpacesFilled;
@@ -497,12 +500,13 @@ namespace g3cli
             o["filled_piece_length"] = MeshReport.Num(repair.FilledPieceLength);
             o["gone_surface_share"] = MeshReport.Num(repair.GoneSurfaceShare);
             o["input_wrap_reason"] = repair.InputWrapReason == "" ? null : repair.InputWrapReason;
+            o["next_step"] = repair.NextStep == "" ? null : NextStepText(repair);
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Shrunk = 0);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Changed = 0);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.PartsShrunk);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.PartsChanged);
 
         internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
             r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole);
@@ -519,6 +523,26 @@ namespace g3cli
             o["lost_open_surface_share"] = MeshReport.Num(repair.OpenSurface);
             o["thickened_surface_share"] = MeshReport.Num(repair.Thickened);
             o["divided_space_share"] = MeshReport.Num(repair.Divided);
+        }
+
+        // the values of wrap_input, in the order of WrapInputOf
+        internal static readonly string[] WrapInputs = { "none", "filled_spaces", "surface_files", "surface_files_and_failures" };
+
+        internal static MeshRobustRepair.InputWraps WrapInputOf(string name)
+        {
+            return name switch {
+                "none" => MeshRobustRepair.InputWraps.None,
+                "filled_spaces" => MeshRobustRepair.InputWraps.GridFilledSpaces,
+                "surface_files" => MeshRobustRepair.InputWraps.SurfaceFiles,
+                "surface_files_and_failures" => MeshRobustRepair.InputWraps.SurfaceFilesAndFailures,
+                _ => throw new CommandException(ResultCodes.InvalidArguments, "'wrap_input' must be one of " + string.Join(", ", WrapInputs))
+            };
+        }
+
+        /// <summary> what the user can try next (MeshRobustRepair.NextStep), with the switch of this tool in place of the option of the library </summary>
+        internal static string NextStepText(MeshRobustRepair repair)
+        {
+            return repair.NextStep.Replace("MeshRobustRepair.WrapInput = InputWraps.SurfaceFilesAndFailures", "--wrap-input surface_files_and_failures");
         }
 
         /// <summary> the warning for a result that is a wrap of the file as given (MeshRobustRepair.WrapInput) </summary>
@@ -566,8 +590,8 @@ namespace g3cli
             var parts = new List<string>();
             if (bodies != "")
                 parts.Add(bodies);
-            if (repair.Shrunk > 0)
-                parts.Add("the repair left little or nothing (eg a flat remnant) of " + repair.Shrunk + (repair.Shrunk == 1 ? " separate part" : " separate parts") + " of the input");
+            if (repair.Changed > 0)
+                parts.Add("the repair did not keep " + repair.Changed + (repair.Changed == 1 ? " separate part" : " separate parts") + " of the input (eg only a flat remnant is left, a very thin pin lost its ends or a thin gap is filled)");
             if (wall || open)
                 parts.Add("the repair lost " + (wall && open ? "surface of a solid (eg a thin wall) and open surface" : wall ? "surface of a solid (eg a thin wall)" : "open surface (eg a sheet)") +
                 " of the input: " + percent(repair.Surface) + " of its area" + (repair.Surface <= MeshRobustRepair.LostSurfaceMarkShare && repair.LostPiece > 0 ? ", the longest piece " + percent(repair.LostPiece) + " of its diagonal" : ""));
@@ -776,6 +800,7 @@ namespace g3cli
             c.Params.Add(new Param("allow_open", ParamType.Boolean, "accept inputs that are not closed (winding number sense) and classify them by the generalized winding number above 1/2 (an open cutting surface then usually cuts nothing); false (default, as ExactMeshBoolean.AllowOpenMeshes): fail with operation_failed (OpenInput)") { Default = false });
             c.Params.Add(new Param("orientation", ParamType.String, "a closed input with inconsistently oriented faces: refuse (fail with operation_failed, boolean_status inconsistent_orientation) or area_majority (orient each component by its larger part by area, as before) or by_nesting (an input that is closed modulo 2 and embedded is oriented by the parity of the crossings of one exact ray per component: the solid is what the surface encloses; fails with boolean_status self_intersecting_inconsistent if it self-intersects and is inconsistently oriented)") { Default = "refuse", Enum = new[] { "refuse", "area_majority", "by_nesting" } });
             c.Params.Add(new Param("count_inside_out", ParamType.Boolean, "count the closed components of the inputs that are inside-out (boolean.inside_out_cells; up to about 10 percent of a boolean of 800k-triangle inputs, off: free)") { Default = false });
+            c.Params.Add(new Param("refuse_inside_out", ParamType.Boolean, "refuse a closed input (or a closed part of one) that is stored inside out where the result would lack its solid (InsideOutInput); false takes the inputs as given. Not asked with op at_least and xor") { Default = true });
             c.Params.Add(SafeRounding());
             AddRoundingTolerances(c);
             c.Params.Add(SimplifyFlatRegions());
@@ -839,6 +864,7 @@ namespace g3cli
                 string orientation = args.String("orientation");
                 op.Orientation = orientation == "area_majority" ? ExactMeshBoolean.OrientationModes.AreaMajority : orientation == "by_nesting" ? ExactMeshBoolean.OrientationModes.ByNesting : ExactMeshBoolean.OrientationModes.Refuse;
                 op.CountInsideOutCells = args.Bool("count_inside_out");
+                op.RefuseInsideOutInputs = args.Bool("refuse_inside_out");
                 op.SafeRounding = args.Bool("safe_rounding");
                 ApplyRoundingTolerances(op, args);
                 op.SimplifyFlatRegions = args.Bool("simplify_flat_regions");
@@ -900,6 +926,7 @@ namespace g3cli
                     SafeRounding = args.Bool("safe_rounding"), SimplifyFlatRegions = args.Bool("simplify_flat_regions"),
                     Orientation = ExactMeshBoolean.OrientationModes.AreaMajority,
                     AllowOpenMeshes = true,     // (resolve repairs one mesh, open or not, as ExactMeshBoolean.Resolve)
+                    RefuseInsideOutInputs = false,     // (as ExactMeshBoolean.Resolve: a mesh turned inside out gives an empty result, reported as empty_result)
                 };
                 ApplyRoundingTolerances(op, args);
                 if (op.Compute() == false)
@@ -1221,6 +1248,7 @@ namespace g3cli
                 if (targets[0] == "triangles" && mesh.TriangleCount > args.Integer("triangles"))
                     warnings.Add($"the triangle target {args.Integer("triangles")} was not reached: {mesh.TriangleCount} triangles remain");
                 if (partitioned) o["used_partition"] = usedPartition;
+                else o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);
                 o["warnings"] = Warnings(warnings);

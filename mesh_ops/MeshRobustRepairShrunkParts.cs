@@ -11,12 +11,16 @@ namespace gs
     public partial class MeshRobustRepair
     {
         /// <summary>
-        /// MarkLostSurface: the number of separate parts of the input (components whose boxes meet are one part) of which the result has only a remnant, eg a small box beside a far larger body that came
-        /// out flat: less than ShrunkPartShare of the part's volume, and of the points in the middle of its walls that are solid in the input. Above 0, ResultLosses has Body, unless it names lost surface already. -1 if not measured, eg with more than 4096 components that share no corner.
-        /// Sheets and open bowls are no such parts, and a part whose box meets another part of the result is not asked
+        /// MarkLostSurface: the number of separate parts of the input that the result does not have as they were, each counted once. Such a part is one of three.
+        /// (1) Only a remnant is left, eg of a small box beside a far larger body that came out flat: less than ShrunkPartShare of its volume, and of the points in the middle of its walls that are solid in the input
+        /// (components whose boxes meet are one part). ResultLosses has Body then, unless it names lost surface already.
+        /// (2) A thin plate or pin (closed, thickness below 1 % of its size) lost more than 5 % of the points in its middle, eg a pin so thin that its ends come out pointed: OuterSurface.
+        /// (3) A thin gap has more than 5 % of these points solid now: NarrowSpace.
+        /// -1 if not measured, eg with more than 4096 components that share no corner and no change found by (2) or (3). Sheets and open bowls are no such parts, (1) does not ask a part whose box meets another part of the
+        /// result, and (2) and (3) are asked only where the result keeps the triangles of the input (ResultPaths Repair and ExactResolve)
         /// </summary>
-        public int PartsShrunk { get; private set; } = -1;
-        /// <summary> PartsShrunk: a part of which the result has less than this share counts </summary>
+        public int PartsChanged { get; private set; } = -1;
+        /// <summary> PartsChanged: a part of which the result has less than this share is a remnant </summary>
         public const double ShrunkPartShare = 0.75;
         // (a part is asked if at least this share of the points on its surface has solid beside it: of a closed part nearly all have)
         internal const double SolidPartShare = 0.9;
@@ -24,33 +28,50 @@ namespace gs
         const int PlacesInPart = 256, MinPlaces = 24;
 
         // After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only
-        void mark_shrunk_parts(DMesh3 given)
+        void mark_changed_parts(DMesh3 given)
         {
-            PartsShrunk = shrunk_parts(given, Mesh, CancelF);
+            var thin = new List<AxisAlignedBox3d>();
+            int filled = 0;
+            bool asked = true;
+            // (the grid and the wrap move all surface: there a very thin part has other places)
+            if (ResultPath == ResultPaths.Repair || ResultPath == ResultPaths.ExactResolve) {
+                asked = thin_parts_not_kept(given, Mesh, CancelF, out thin, out filled);
+                ResultLosses |= (thin.Count > 0 ? Losses.OuterSurface : Losses.None) | (filled > 0 ? Losses.NarrowSpace : Losses.None);
+                end_phase("thin_parts");
+            }
+            List<AxisAlignedBox3d> shrunk = shrunk_parts(given, Mesh, CancelF);
             // (where surface is named as lost the result is marked, and the part is most often what lost it)
-            if (PartsShrunk > 0 && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
+            if (shrunk != null && shrunk.Count > 0 && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
                 ResultLosses |= Losses.Body;
+            PartsChanged = changed_parts(asked, thin, filled, shrunk);
             end_phase("shrunk_parts");
         }
 
-        /// <summary> PartsShrunk; -1 if cancelled, or if the input has more components than MeshRobustRepairLostParts looks at </summary>
-        internal static int shrunk_parts(DMesh3 given, DMesh3 result, Func<bool> cancelF)
+        // PartsChanged: a thin part in the box of a remnant is one of its components, and counts with it. asked: the thin parts were, or need not be; shrunk: null if not asked
+        internal static int changed_parts(bool asked, List<AxisAlignedBox3d> thin, int filled, List<AxisAlignedBox3d> shrunk)
         {
+            int count = filled + (shrunk == null ? thin.Count : shrunk.Count + thin.Count(t => shrunk.Exists(s => s.Contains(t)) == false));
+            return count > 0 || (asked && shrunk != null) ? count : -1;
+        }
+
+        /// <summary> the boxes of the parts of which the result has only a remnant; null if cancelled, or if the input has more components than MeshRobustRepairLostParts looks at </summary>
+        internal static List<AxisAlignedBox3d> shrunk_parts(DMesh3 given, DMesh3 result, Func<bool> cancelF)
+        {
+            var shrunk = new List<AxisAlignedBox3d>();
             List<MeshRobustRepairLostParts.Part> parts = MeshRobustRepairLostParts.Parts(given, true, out string skipped);
             if (parts == null && skipped == "too many components")
-                return -1;
+                return null;
             if (parts == null || result.TriangleCount == 0)
-                return 0;
+                return shrunk;
             List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(result, out int[] componentOf);
             var triangles = new List<int>[boxes.Count];
             foreach (int t in result.TriangleIndices()) {
                 int c = componentOf[result.GetTriangle(t).a];
                 (triangles[c] = triangles[c] ?? new List<int>()).Add(t);
             }
-            int shrunk = 0;
             foreach (KeyValuePair<AxisAlignedBox3d, List<int>> part in nested_parts(parts)) {
                 if (cancelF())
-                    return -1;
+                    return null;
                 double pad = MeshRobustRepairLostParts.BoxPadding * MeshRobustRepairLostParts.diagonal(part.Key);
                 var around = new AxisAlignedBox3d(part.Key.Min - pad * Vector3d.One, part.Key.Max + pad * Vector3d.One);
                 List<int> own = components_in(around, boxes);
@@ -61,9 +82,9 @@ namespace gs
                 foreach (int c in own)
                     left += volume_about(result, triangles[c], part.Key.Center);
                 if (left < ShrunkPartShare * volume && lacks_solid(given, part.Value, result, own.SelectMany(c => triangles[c]), part.Key.Center, cancelF))
-                    ++shrunk;
+                    shrunk.Add(part.Key);
             }
-            return cancelF() ? -1 : shrunk;
+            return cancelF() ? null : shrunk;
         }
 
         // The volume alone can be wrong: bodies that overlap count twice in the file and once in the result, and a surface with a hole has a volume too. So places are asked as well: in the middle of the

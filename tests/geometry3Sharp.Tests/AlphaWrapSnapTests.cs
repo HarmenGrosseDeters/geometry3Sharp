@@ -846,5 +846,54 @@ namespace geometry3Sharp.Tests
             Assert.True(pass.MovedFully > 1000, $"expected fine sphere vertices to snap, got {pass.MovedFully}");
             AssertClean(pass.Mesh, "clustered single-cell snap");
         }
+
+        // turned thin boxes and loose triangles that cross each other
+        static DMesh3 Pile(int seed)
+        {
+            var rnd = new Random(seed);
+            Func<double, Vector3d> any = s => s * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+            var all = new DMesh3();
+            var editor = new MeshEditor(all);
+            for (int i = 0; i < 6; ++i) {
+                var half = new Vector3d(0.05 + 0.6 * rnd.NextDouble(), 0.05 + 0.6 * rnd.NextDouble(), 0.05 + 0.2 * rnd.NextDouble());
+                DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, half) }.Generate().MakeDMesh();
+                MeshTransforms.Rotate(box, Vector3d.Zero, new Quaterniond(any(1).Normalized, 360 * rnd.NextDouble()));
+                MeshTransforms.Translate(box, any(1.4));
+                editor.AppendMesh(box, out _);
+            }
+            for (int i = 0; i < 6; ++i) {
+                Vector3d c = any(1.6);
+                all.AppendTriangle(all.AppendVertex(c + any(0.8)), all.AppendVertex(c + any(0.8)), all.AppendVertex(c + any(0.8)));
+            }
+            return all;
+        }
+
+        /// <summary>
+        /// At map coordinates Compute() works near the origin (CenterInput) and moves the result back, which rounds. The two sides of a snapped sheet lie on the
+        /// same triangle, and rounding them after the last check pushed them through each other: SelfIntersections with Success.
+        /// </summary>
+        [Fact]
+        public void AtMapCoordinates_TheSnappedResultIsClean()
+        {
+            string crossing = "";
+            int moved = 0;
+            for (int seed = 1; seed <= 12; ++seed) {
+                DMesh3 input = Pile(seed);
+                MeshTransforms.Translate(input, new Vector3d(632117.25, 5712043.5, 113.75));
+                var w = new MeshAlphaWrap(input) { RelativeAlpha = 15, RelativeOffset = 300, SnapToInput = true };
+                Assert.NotEqual(Vector3d.Zero, w.plan_centering());
+                Assert.True(w.Compute(), w.Error);
+                if (MeshRobustRepair.NotCleanReason(w.Result) != "" || MeshRepairMetrics.SelfIntersectionsAtMost(w.Result, 10) > 0) crossing += seed + " ";
+                moved += w.SnapReport.MovedFully;
+                Assert.Same(input, w.Mesh);
+                // the bounds describe Result as returned: the distance of its vertices, in the coordinates of the input
+                var tree = new DMeshAABBTree3(input, true);
+                double farthest = w.Result.Vertices().Max(p => Math.Sqrt(MeshQueries.TriDistanceSqr(input, tree.FindNearestTriangle(p), p)));
+                Assert.InRange(w.ResultDistanceBound, farthest, farthest + 2 * w.UsedAlpha + 2 * w.UsedOffset);
+                Assert.True(farthest <= w.SnapReport.HausdorffUpper && w.SnapReport.HausdorffUpper < 1);
+            }
+            Assert.Equal("", crossing);
+            Assert.True(moved > 1000);
+        }
     }
 }

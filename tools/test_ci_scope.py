@@ -302,9 +302,23 @@ class Net48Legs(unittest.TestCase):
         self.assertNotIn("matrix.shard", job)
         gate = text.split("\n  full-ci-status:\n")[1]
         self.assertRegex(gate, r"needs: \[[^\]]*\blinux-tools\b")
-        self.assertIn('ok "$DETERMINISM" && ok "$LINUX_TOOLS" && ok "$LINUX_PACKAGES"', gate)
+        self.assertIn('ok "$DETERMINISM" && ok "$LINUX_TOOLS" && ok "$LINUX_PACKAGES" && ok "$LINUX_HARNESSES"', gate)
         import master_batch
         self.assertIn("linux-tools", master_batch.NEWER)
+
+    def test_the_harness_steps_are_a_job_of_their_own_that_the_gate_needs(self):
+        # (owner 2026-12-28: linux-packages was the longest job of the merge build with them, 28 min)
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        jobs = {j: re.split(r"\n  # |\n  [a-z0-9-]+:\n", text.split("\n  %s:\n" % j)[1])[0] for j in ("linux-packages", "linux-harnesses")}
+        for name in ("Test the reader fuzz harness", "Test the mesh-operation fuzz harness", "Test the CI scripts", "Test the print preparation demo"):
+            self.assertIn("- name: " + name, jobs["linux-harnesses"])
+            self.assertNotIn("- name: " + name, jobs["linux-packages"], name)
+        gate = text.split("\n  full-ci-status:\n")[1]
+        self.assertRegex(gate, r"needs: \[[^\]]*\blinux-harnesses\b")
+        self.assertIn("LINUX_HARNESSES: ${{ needs.linux-harnesses.result }}", gate)
+        import master_batch
+        self.assertIn("linux-harnesses", master_batch.NEWER)
 
     def test_a_pull_request_and_a_batch_run_one_leg_named_netstandard(self):
         import json
@@ -411,7 +425,7 @@ class TwoStageWorkflow(unittest.TestCase):
         return self.job(name).split("steps:")[0]
 
     def test_full_stage_jobs_need_the_full_output(self):
-        for name in ("linux", "linux-packages", "isolated", "time-rule", "netstandard", "windows-net10"):
+        for name in ("linux", "linux-packages", "linux-harnesses", "isolated", "time-rule", "netstandard", "windows-net10"):
             self.assertIn("needs.scope.outputs.full == 'true'", self.header(name), name)
         # (owner 2026-12-08, CI audit item 4: the tier rule is a step of a job that the merge gate needs, `linux-packages` since 2026-12-28;
         # tier-rule.yml stays for a manual run and has no pull_request trigger; the Markdown it reads, docs/OPERATIONS.md and
@@ -502,7 +516,7 @@ class TwoStageWorkflow(unittest.TestCase):
 
     def test_the_status_is_the_merge_gate(self):
         h = self.header("full-ci-status")
-        self.assertIn("needs: [scope, linux, linux-packages, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]", h)
+        self.assertIn("needs: [scope, linux, linux-packages, linux-harnesses, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]", h)
         # (review: a cancelled run posts nothing, so it cannot race the newer run's status)
         self.assertIn("if: ${{ !cancelled() && ", h)
         self.assertNotIn("always()", h)
@@ -588,8 +602,8 @@ class AuditCuts(unittest.TestCase):
             cls.text = f.read()
 
     def step(self, name):
-        """the text of the step whose name starts with `name`, in the job linux-packages or linux-tools"""
-        jobs = "".join(re.search(r"\n  %s:\n(.*?)(?=\n  [a-z0-9-]+:\n|\n  # )" % j, self.text, re.S).group(1) for j in ("linux-packages", "linux-tools"))
+        """the text of the step whose name starts with `name`, in the job linux-packages, linux-harnesses or linux-tools"""
+        jobs = "".join(re.search(r"\n  %s:\n(.*?)(?=\n  [a-z0-9-]+:\n|\n  # )" % j, self.text, re.S).group(1) for j in ("linux-packages", "linux-harnesses", "linux-tools"))
         return [x for x in jobs.split("\n      - ") if x.startswith("name: " + name)][0]
 
     # --- item 2: path gates
