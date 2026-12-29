@@ -3,7 +3,8 @@
 
     python3 -I run.py --out DIR --tool PATH.dll --shard I --shards S [--pilot]
 
-The 98 models of run 52428861693 (the four bad ones with three moved copies) and 200 random models no run has used. Downloaded into DIR
+The 98 models of run 52428861693 (the four bad ones with three moved copies), 60 closed Thingi10K models (half of them with self-intersections, where folds
+are common) and 200 random web models no run has used. Downloaded into DIR
 (outside the repository) one at a time and deleted. Output: DIR/rows-I.jsonl, numbers and ids only."""
 import argparse, csv, json, os, subprocess, sys, time
 
@@ -44,18 +45,24 @@ def main():
         web = {r["uid"]: (int(r["faces"]), r["shard"]) for r in csv.DictReader(f)}
     fresh = order(k for k, v in web.items() if k not in used and 2000 <= v[0] < 1000000)[:args.fresh]
     # (large ones first, dealt out in turn: the shards get about equal work. The known models fill the first shards, so that a miss shows early)
-    size = lambda x: (not x[0].startswith(BAD), -web[x[0]][0])
-    known, fresh = sorted([(k, "known") for k in known], key=size), sorted([(k, "fresh") for k in fresh], key=size)
-    first = max(1, args.shards * 5 // 12)
-    todo = known + fresh
+    closed = {}
+    for name in ("clean_models.csv", "selfint_models.csv"):
+        with open(os.path.join(ROOT, "benchmarks", "BooleanComparison", "thingi-pairs", name), newline="") as f:
+            t = {r["id"]: int(r["tris"]) for r in csv.DictReader(l for l in f if not l.startswith("#"))}
+        closed.update({k: t[k] for k in order(k for k, n in t.items() if 5000 <= n < 400000)[:30]})
+    tris = lambda k: closed[k] if k in closed else web[k][0]
+    size = lambda x: -tris(x[0])
+    known = sorted([(k, "known", c) for k in known for c in range(4 if k.startswith(BAD) else 1)], key=size)
+    solid, fresh = sorted([(k, "closed", 0) for k in closed], key=size), sorted([(k, "fresh", 0) for k in fresh], key=size)
     if args.pilot:
-        todo = [t for t in todo if t[0].startswith(BAD[0]) or t[0].startswith(BAD[3])] + [t for t in todo if web[t[0]][0] < 60000][:4]
-    if args.pilot or args.shards == 1:
-        mine = todo[args.shard::args.shards]
+        mine = [t for t in known if t[0].startswith(BAD[0]) and t[2] < 2] + solid[-2:] + known[-2:]
     else:
-        mine = known[args.shard::first] if args.shard < first else fresh[args.shard - first::args.shards - first]
+        # (shares of the parts: 11 known, 4 closed, 13 fresh)
+        for todo, begin, n in ((known, 0, 11), (solid, 11, 4), (fresh, 15, 13)):
+            if begin <= args.shard < begin + n:
+                mine = todo[args.shard - begin::n]
     if args.list:
-        print(args.shard, len(mine), mine[0][1], sum(web[k][0] for k, _ in mine)); return
+        print(args.shard, len(mine), mine[0][1], sum(tris(m[0]) for m in mine), [m[0] for m in mine] if mine[0][1] == 'closed' else ''); return
     out = open(os.path.join(d, f"rows-{args.shard}.jsonl"), "w")
     def emit(row):
         out.write(json.dumps(row) + "\n"); out.flush()
@@ -66,17 +73,21 @@ def main():
     if c.returncode != 0:
         sys.exit("canary wrong: the run is invalid")
     stop = time.time() + args.minutes * 60
-    for k, sample in mine:
+    files = tp.file_list(d) if any(m[1] == "closed" for m in mine) else {}
+    for k, sample, copy in mine:
         if time.time() > stop:
-            emit({"id": k, "sample": sample, "not_run": "time"}); continue
+            emit({"id": k, "sample": sample, "copy": copy, "not_run": "time"}); continue
         path = os.path.join(d, "model.glb")
         try:
-            ss.download(f"{ss.HF}/glbs/{web[k][1]}/{k}.glb", path, 200_000_000)
+            if sample == "closed":
+                path = os.path.join(d, os.path.basename(files[k]))
+                tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", path)
+            else:
+                ss.download(f"{ss.HF}/glbs/{web[k][1]}/{k}.glb", path, 200_000_000)
         except Exception as e:
             emit({"id": k, "sample": sample, "not_run": type(e).__name__}); continue
-        copies = 4 if k.startswith(BAD) else 1
         try:
-            p = subprocess.run(dll + ["run", path, k, str(copies)], capture_output=True, text=True, timeout=max(60, stop + 180 - time.time()))
+            p = subprocess.run(dll + ["run", path, k, str(copy)], capture_output=True, text=True, timeout=max(60, stop + 180 - time.time()))
             text, code = p.stdout, p.returncode
         except subprocess.TimeoutExpired as e:
             text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"

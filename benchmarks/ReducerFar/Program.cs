@@ -1,5 +1,5 @@
 // The Reducer's vertex placement (#4622): today's rule, the reach limit, the held rims, both. One model per process, numbers only, plain defaults.
-//   canary | run <mesh> <id> <copies>
+//   canary | run <mesh> <id> <copy>
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -74,6 +74,8 @@ static class Program
 
     static bool Same(DMesh3 a, DMesh3 b) => a.VertexCount == b.VertexCount && a.TriangleCount == b.TriangleCount && a.Vertices().SequenceEqual(b.Vertices()) && a.Triangles().SequenceEqual(b.Triangles());
 
+    static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+
     static int Rims(DMesh3 m) => m.EdgeIndices().Count(e => { Index2i t = m.GetEdgeT(e); return t.b >= 0 && m.GetTriNormal(t.a).Dot(m.GetTriNormal(t.b)) < -0.99; });
 
     static void Row(string id, DMesh3 m, DMeshAABBTree3 tree, double q, int copy, int arm, DMesh3 c, Reducer r, double seconds, bool same)
@@ -84,15 +86,15 @@ static class Program
         f.Compute();
         Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"reduce\",\"arm\":\"{Arms[arm].name}\",\"ratio\":{F(q)},\"copy\":{copy},\"asked\":{(int)(m.TriangleCount * q)},\"out\":{c.TriangleCount},\"reached\":{(r.TargetReached ? 1 : 0)},"
             + $"\"estimate\":{F(r.LargestErrorEstimate / D)},\"largest\":{F(Farthest(m, tree, c, new DMeshAABBTree3(c, true)) / D)},\"mean\":{F(Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh) * f.Size / D)},"
-            + $"\"same\":{(same ? 1 : 0)},\"outside\":{F(c.Vertices().Max(p => box.Distance(p)) / D)},\"check\":\"{r.CheckStatus}\",\"crossings\":{MeshRepairMetrics.SelfIntersections(c)},\"defects\":\"{MeshRobustRepair.FindDefects(c, false)}\",\"s\":{F(seconds)}}}");
+            + $"\"same\":{(same ? 1 : 0)},\"volume\":{F(m.IsClosed() ? Volume(c) / Volume(m) : double.NaN)},\"outside\":{F(c.Vertices().Max(p => box.Distance(p)) / D)},\"check\":\"{r.CheckStatus}\",\"crossings\":{MeshRepairMetrics.SelfIntersections(c)},\"defects\":\"{MeshRobustRepair.FindDefects(c, false)}\",\"s\":{F(seconds)}}}");
     }
 
-    static void Run(DMesh3 input, string id, int copies)
+    static void Run(DMesh3 input, string id, int onlyCopy)
     {
         DMesh3 w = new Sphere3Generator_NormalizedCube { EdgeVertices = 50 }.Generate().MakeDMesh();
         for (int i = 0; i < 8; ++i) for (int arm = 0; arm < 4; ++arm) Reduce(new DMesh3(w), w.TriangleCount / 3, arm, out _);
         Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"input\",\"tris\":{input.TriangleCount},\"rims\":{Rims(input)},\"edges\":{input.EdgeCount},\"border\":{input.BoundaryEdgeIndices().Count()},\"crossings\":{MeshRepairMetrics.SelfIntersections(input)},\"defects\":\"{MeshRobustRepair.FindDefects(input, false)}\"}}");
-        for (int copy = 0; copy < copies; ++copy) {
+        for (int copy = onlyCopy; copy <= onlyCopy; ++copy) {
             DMesh3 m = Shuffled(input, copy);
             var tree = new DMeshAABBTree3(m, true);
             foreach (double q in Ratios) {
@@ -146,6 +148,11 @@ static class Program
         var outs = new DMesh3[4];
         for (int arm = 0; arm < 4; ++arm) { outs[arm] = new DMesh3(ball); Reduce(outs[arm], ball.TriangleCount / 4, arm, out _); }
         for (int arm = 1; arm < 4; ++arm) if (!outs[0].Vertices().SequenceEqual(outs[arm].Vertices())) bad.Add("ball differs in arm " + arm);
+        // known: folds in a closed ball are no rims
+        DMesh3 folded = new DMesh3(ball); new MergeCoincidentEdges(folded).Apply(); folded = new DMesh3(folded, true); var rnd = new Random(1);
+        foreach (int v in folded.VertexIndices().ToArray()) if (rnd.Next(60) == 0) { Vector3d w = folded.GetVertex(folded.VtxVerticesItr(v).First()); folded.SetVertex(v, w + 1.3 * (w - folded.GetVertex(v))); }
+        DMesh3 f0 = new DMesh3(folded), f2 = new DMesh3(folded); Reduce(f0, folded.TriangleCount / 10, 0, out _); Reduce(f2, folded.TriangleCount / 10, 2, out _);
+        if (Rims(folded) < 20 || !Same(f0, f2)) bad.Add("folds " + Rims(folded));
         int x = outs[0].VertexIndices().First(); outs[0].SetVertex(x, 3 * outs[0].GetVertex(x));
         double d = Farthest(ball, tb, outs[0], new DMeshAABBTree3(outs[0], true)) / ball.GetVertex(0).Length;
         if (!(Math.Abs(d - 2) < 0.05)) bad.Add("planted vertex at " + F(d));
