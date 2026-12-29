@@ -13,7 +13,7 @@ namespace gs
         /// <summary>
         /// MarkLostSurface: the number of separate parts of the input that the result does not have as they were, each counted once. Such a part is one of three.
         /// (1) Only a remnant is left, eg of a small box beside a far larger body that came out flat: less than ShrunkPartShare of its volume, and of the points in the middle of its walls that are solid in the input
-        /// (components whose boxes meet are one part). ResultLosses has Body then, unless it names lost surface already.
+        /// (components whose boxes meet are one part). ResultLosses has Body then, unless it names lost surface already (OpenSurface for small losses only, see SmallLossMarkShare, does not count).
         /// (2) A thin plate or pin (closed, thickness below 1 % of its size) lost more than 5 % of the points in its middle, eg a pin so thin that its ends come out pointed: OuterSurface.
         /// (3) A thin gap has more than 5 % of these points solid now: NarrowSpace.
         /// 0 says that none was found; -1 if not measured, eg for a refused result, or with more than 4096 components that share no corner and no change found by (2) or (3). Sheets and open bowls are no such parts, (1) does not ask a part whose box meets another part of the
@@ -27,8 +27,9 @@ namespace gs
         // places in the box of the part, and how many of them have to be solid to count
         const int PlacesInPart = 256, MinPlaces = 24;
 
-        // After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only
-        void mark_changed_parts(DMesh3 given)
+        // After everything that asks ResultLosses for a decision: it only describes the result. A cancel ends the mark only. named: the losses
+        // before the mark for small ones, whose open sheets say nothing about a lost solid
+        void mark_changed_parts(DMesh3 given, Losses named)
         {
             var thin = new List<AxisAlignedBox3d>();
             int filled = 0;
@@ -41,7 +42,7 @@ namespace gs
             }
             List<AxisAlignedBox3d> shrunk = shrunk_parts(given, Mesh, CancelF);
             // (where surface is named as lost the result is marked, and the part is most often what lost it)
-            if (shrunk != null && shrunk.Count > 0 && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
+            if (shrunk != null && shrunk.Count > 0 && ((ResultLosses & Losses.OuterSurface) | (named & Losses.OpenSurface)) == 0)
                 ResultLosses |= Losses.Body;
             PartsChanged = changed_parts(asked, thin, filled, shrunk);
             end_phase("shrunk_parts");
