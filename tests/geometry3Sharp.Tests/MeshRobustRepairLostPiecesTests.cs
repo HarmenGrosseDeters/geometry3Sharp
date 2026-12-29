@@ -384,6 +384,104 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.LostPieceLength, refused.LostPieceLength);
         }
 
+        // count open sheets of 0.01 by 0.01 above the cube, each far shorter than LostPieceMarkLength
+        static DMesh3 Specks(int count, double side = 0.01)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < count; ++i) {
+                double x = 0.05 + 0.03 * (i % 30), y = 0.05 + 0.03 * (i / 30);
+                int a = m.AppendVertex(new Vector3d(x, y, 1.1)), b = m.AppendVertex(new Vector3d(x + side, y, 1.1)), c = m.AppendVertex(new Vector3d(x + side, y + side, 1.1)), d = m.AppendVertex(new Vector3d(x, y + side, 1.1));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            return m;
+        }
+
+        // the same with closed boxes of 0.006, so small and so near to the cube that LostSolidLength does not see them
+        static DMesh3 SmallBoxes(int count)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < count; ++i)
+                MeshEditor.Append(m, Box(0.05 + 0.03 * (i % 30), 0.05 + 0.03 * (i / 30), 1.004, 0.056 + 0.03 * (i % 30), 0.056 + 0.03 * (i / 30), 1.01));
+            return m;
+        }
+
+        [Fact]
+        public void ManySmallLosses_AreMarkedTogether()
+        {
+            // (100 of 1e-4 beside an area of 6)
+            MeshRobustRepair sheets = Run(Join(Cube(), Specks(100)), Cube()), solids = Run(Join(Cube(), SmallBoxes(40)), Cube());
+            foreach (MeshRobustRepair r in new[] { sheets, solids }) {
+                Assert.InRange(r.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+                Assert.True(r.LostPieceLength < MeshRobustRepair.LostPieceMarkLength);
+            }
+            Assert.Equal(Open, sheets.ResultLosses);
+            Assert.True(sheets.LostSurfaceShare == sheets.LostOpenSurfaceShare);
+            Assert.Equal(Outer, solids.ResultLosses);
+        }
+
+        [Fact]
+        public void FewSmallLosses_AreNotMarked()
+        {
+            foreach (DMesh3 lost in new[] { Specks(50), SmallBoxes(20) }) {
+                MeshRobustRepair r = Run(Join(Cube(), lost), Cube());
+                Assert.InRange(r.LostSurfaceShare, 0.5 * MeshRobustRepair.SmallLossMarkShare, 0.9 * MeshRobustRepair.SmallLossMarkShare);
+                Assert.Equal(None, r.ResultLosses);
+            }
+        }
+
+        // both kinds below the limit, together above it: the larger one
+        [Fact]
+        public void TwoKindsOfSmallLosses_GiveTheLargerOne()
+        {
+            MeshRobustRepair open = Run(Join(Cube(), Specks(50), SmallBoxes(10)), Cube()), solid = Run(Join(Cube(), Specks(30), SmallBoxes(20)), Cube());
+            foreach (MeshRobustRepair r in new[] { open, solid }) {
+                Assert.True(r.LostSurfaceShare > MeshRobustRepair.SmallLossMarkShare);
+                Assert.True(Math.Max(r.LostOpenSurfaceShare, r.LostSurfaceShare - r.LostOpenSurfaceShare) < MeshRobustRepair.SmallLossMarkShare);
+            }
+            Assert.Equal(Open, open.ResultLosses);
+            Assert.Equal(Outer, solid.ResultLosses);
+        }
+
+        // the mark is all that small losses change: the same mesh, status and next step as without it, also where open surfaces are refused
+        [Fact]
+        public void SmallLossesTogether_ChangeOnlyTheMark()
+        {
+            DMesh3 given = Join(Cube(), Specks(100));
+            MeshRobustRepair with = Run(given, Cube()), without = Run(given, Cube(), mark: false), inner = Repair(given, Cube());
+            inner.NoLostPieces = true;
+            Assert.True(inner.Apply(), inner.ResultReason);
+            Assert.True(with.Mesh.IsSameMesh(without.Mesh, true));
+            Assert.Equal((without.ResultPath, without.ResultReason, None), (with.ResultPath, with.ResultReason, without.ResultLosses));
+            Assert.Equal((inner.NextStep, None), (with.NextStep, inner.ResultLosses));
+            MeshRobustRepair strict = Repair(given, Cube());
+            strict.RefuseOpenSurfaces = true;
+            Assert.True(strict.Apply(), strict.ResultReason);
+            Assert.Equal(Open, strict.ResultLosses);
+        }
+
+        [Theory, MemberData(nameof(Frames))]
+        public void ManySmallLosses_InEveryFrame_AndTwice(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (DMesh3 lost in new[] { Specks(100), SmallBoxes(40) }) {
+                DMesh3 given = Join(Cube(), lost);
+                MeshRobustRepair b = Run(given, Cube()), r = Repair(Invariance.Transformed(given, s), Invariance.Transformed(Cube(), s));
+                for (int run = 0; run < 2; ++run) {
+                    r.Mesh = Invariance.Transformed(given, s);
+                    Assert.True(r.Apply(), r.ResultReason);
+                    // (at 5.7e6 the coordinates of a box of 6e-6 are too coarse to tell for all its sides what is solid: some also count as open)
+                    Assert.True(r.ResultLosses.HasFlag(b.ResultLosses), r.ResultLosses.ToString());
+                    if (s.IsExact)
+                        Assert.Equal((b.ResultLosses, b.LostSurfaceShare, b.LostOpenSurfaceShare), (r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare));
+                }
+                r.RepairF = null;
+                r.Mesh = Invariance.Transformed(Cube(), s);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(None, r.ResultLosses);
+            }
+        }
+
         public static TheoryData<string> Frames() { var d = new TheoryData<string>(); foreach (Similarity s in Similarity.All()) d.Add(s.Name); return d; }
 
         [Theory, MemberData(nameof(Frames))]
@@ -440,7 +538,9 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(asked > 1);
             Assert.True(double.IsNaN(r.LostPieceLength) && double.IsNaN(r.FilledPieceLength));
-            Assert.Equal(None, r.ResultLosses);
+            // (the share of the area was known before the cancel)
+            Assert.InRange(r.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(Outer, r.ResultLosses);
         }
 
         // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the

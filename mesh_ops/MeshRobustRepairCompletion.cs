@@ -130,6 +130,9 @@ namespace gs
             lossesOfAll = ResultLosses;
             if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
+            // (many small losses that are together more than one can overlook. After everything that asks for a loss, as the longest piece)
+            if (ok && markLostSurface && NoLostPieces == false && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
+                ResultLosses |= surface_losses(SmallLossMarkShare, Losses.None);
             // (the grid and the wrap move all surface: there a very thin part has other places)
             if (ok && markLostSurface && (ResultPath == ResultPaths.Repair || ResultPath == ResultPaths.ExactResolve) && CancelF() == false)
                 mark_thin_parts(given);

@@ -564,7 +564,7 @@ namespace gs
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
         /// Mark (#3248), on by default: changes no result, and no status or reason but for MaxLostSurfaceShare. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
-        /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
+        /// SmallLossMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
         /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
@@ -575,8 +575,13 @@ namespace gs
         public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
         public const double LostSurfaceMarkTolerance = 1e-3;
-        /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
+        /// <summary> MarkLostSurface: the share of the input's area above which a loss counts as large: further attempts, WrapInput and RefuseOpenSurfaces go by it. ResultLosses names a loss from SmallLossMarkShare on </summary>
         public const double LostSurfaceMarkShare = 0.01;
+        /// <summary>
+        /// MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface or OpenSurface, eg where many small parts are gone, none of them long enough for LostPieceLength. A mark only: between this
+        /// share and LostSurfaceMarkShare it changes no result, no success and no further step
+        /// </summary>
+        public const double SmallLossMarkShare = 0.001;
         /// <summary>
         /// A result that lacks more of the input's surface than this share is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
         /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
@@ -601,13 +606,13 @@ namespace gs
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
             /// <summary>
-            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
+            /// surface of a solid is gone on the outside of the result, eg a thin wall or many small parts (only with MarkLostSurface, from SmallLossMarkShare on; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
             /// eg the flap of a pocket (LostPieceLength)
             /// </summary>
             OuterSurface = 4,
             // (8 is reserved for an orientation that is not settled, #3248)
             /// <summary>
-            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
+            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface, from SmallLossMarkShare on; its
             /// share is LostOpenSurfaceShare), or one connected piece of it that is long enough (LostPieceLength). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
             OpenSurface = 16,
@@ -1829,14 +1834,18 @@ namespace gs
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
             LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
+            ResultLosses |= surface_losses(LostSurfaceMarkShare, ResultLosses);
+        }
+
+        // the flags of LostSurfaceShare and LostOpenSurfaceShare for one limit, beside the flags known already
+        Losses surface_losses(double limit, Losses known)
+        {
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
-            if (solid > LostSurfaceMarkShare)
-                ResultLosses |= Losses.OuterSurface;
-            if (LostOpenSurfaceShare > LostSurfaceMarkShare)
-                ResultLosses |= Losses.OpenSurface;
+            Losses losses = (solid > limit ? Losses.OuterSurface : Losses.None) | (LostOpenSurfaceShare > limit ? Losses.OpenSurface : Losses.None);
             // (both small, together above the limit: the larger one)
-            if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
-                ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
+            if (LostSurfaceShare > limit && (known | losses) == Losses.None)
+                losses = solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
+            return losses;
         }
 
         // MeasureLostArea (MeshRobustRepairLostArea), in the working frame: the tolerance from the stage of the result, the lengths back to the caller's
