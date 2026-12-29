@@ -47,6 +47,21 @@ namespace geometry3Sharp.Tests
             Assert.Null(cancelled.resolved(TwoSpheres()));
         }
 
+        // the token cancelled between two questions of CancelF: the resolve of the exact stage that starts then ends at once
+        [Fact]
+        public void TheExactStageResolve_GetsTheToken()
+        {
+            bool stopped = false;
+            for (int k = 1; k <= 60 && !stopped; ++k) {
+                using var source = new CancellationTokenSource();
+                int n = 0, at = k;
+                var r = new MeshRobustRepair(TwoSpheres()) { Cancellation = source.Token, CancelF = () => { if (++n == at) source.Cancel(); return false; } };
+                r.Apply();
+                stopped = r.ExactResolveReason == "resolve failed";
+            }
+            Assert.True(stopped);
+        }
+
         [Fact]
         public void TheExactResolveStage_StopsForTheToken()
         {
@@ -56,6 +71,7 @@ namespace geometry3Sharp.Tests
             var cancelled = new MeshRobustRepair(TwoSpheres()) { Cancellation = new CancellationToken(true) };
             // (the token alone also ends the call: CancelF is not set)
             Assert.False(cancelled.Apply());
+            Assert.Equal("cancelled", cancelled.ResultReason);
             Assert.NotEqual(MeshRobustRepair.ResultPaths.ExactResolve, cancelled.ResultPath);
         }
     }

@@ -21,7 +21,12 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            try { return ComputeWithFallback() && ReportOnResult(); }
+            try {
+                bool ok = ComputeWithFallback() && ReportOnResult();
+                if (Status == TetStatus.Cancelled)
+                    Error = "cancelled";
+                return ok;
+            }
             finally { InputStructuresBuilt = shared.Built; shared = null; }
         }
 
@@ -275,8 +280,17 @@ namespace gs
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : FollowAdvice(finerTryStopped));
             return false;
+        }
+
+        // what to do about tets that do not follow the input: an open input is to be closed first, a finer wrap does not make it a solid
+        string FollowAdvice(string finerTryStopped)
+        {
+            var m = new DMesh3(Mesh, true);
+            new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
+            if (m.IsClosed()) return finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely";
+            return "the surface is open, so what is inside is a guess there: close it first, eg with MeshRobustRepair" + (finerTryStopped == null ? "" : "; " + finerTryStopped);
         }
 
         // how much finer the offset must be for a volume within the limit, with the alpha of the second try; NaN if that cannot help. The wrap lies the offset outside the surface, which
