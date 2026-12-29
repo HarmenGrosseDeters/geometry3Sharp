@@ -86,7 +86,6 @@ static class TieOrder
         if (tm.BoundarySlideFactor > 0 && input.TriangleCount > 0) {
             imp.InputTree = new DMeshAABBTree3(input, true);
             imp.BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset;
-            imp.TangentOnly = tm.BoundaryMovesTangentOnly;
         }
         imp.MaxPasses = tm.ImprovePasses; imp.RescuePasses = tm.RescuePasses;
         imp.StallStopPasses = int.Parse(Environment.GetEnvironmentVariable("G3_TIE_STALL") ?? "0", Inv);     // #1154: the opt-in stall stop (0 = off)

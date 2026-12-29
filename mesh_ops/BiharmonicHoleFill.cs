@@ -55,7 +55,7 @@ namespace gs
         /// Number of re-weighted C^1 biharmonic cotangent solves (>= 1). Iteration 1 solves from the remeshed initial
         /// patch; subsequent iterations recompute the cotangent Laplacian and lumped area masses on the curved surface.
         /// </summary>
-        public int FairIterations = 2;
+        internal int FairIterations = 2;
 
         /// <summary>
         /// Upper safety limit on patch triangles during remeshing; requests whose target edge length would exceed this
@@ -288,7 +288,7 @@ namespace gs
                 if (MathUtil.IsFinite(estTris) == false || estTris > MaxFillTriangles)
                     return fail("TargetEdgeLength would exceed MaxFillTriangles");
 
-                RegionRemesher rem = new RegionRemesher(local, patchTris) { MinTriangleQuality = 0 };
+                RegionRemesher rem = new RegionRemesher(local, patchTris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 rem.SetTargetEdgeLength(normTarget);
                 rem.SmoothSpeedT = 0.5;
                 rem.EnableParallelSmooth = false;

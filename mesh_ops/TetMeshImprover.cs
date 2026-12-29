@@ -54,14 +54,12 @@ namespace gs
         internal int MaxRing = 8;
         internal Func<bool> CancelF = () => false;
         /// <summary>
-        /// boundary smoothing: if set, boundary vertices may move (in any direction, or in their tangent plane with TangentOnly), at
+        /// boundary smoothing: if set, boundary vertices may move (in any direction), at
         /// most BoundarySlideLimit from their first position, if the swept region touches no input triangle and the moved boundary
         /// triangles cut no other one (exact)
         /// </summary>
         internal DMeshAABBTree3 InputTree;
         internal double BoundarySlideLimit = 0;
-        /// <summary> boundary moves only in the tangent plane of the vertex's boundary fan; false: any direction (still within the limit) </summary>
-        internal bool TangentOnly = false;
         /// <summary>
         /// if set, a moved boundary triangle has to lie within EnvelopeDistance of this mesh (TriangleDeviationBounds.IsWithin, as Reducer.MaxDeviation); then InputTree
         /// may be null: the boundary is the input surface itself, and may move within the tolerance

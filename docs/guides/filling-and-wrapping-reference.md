@@ -40,13 +40,6 @@ At the default settings, a smooth fill that sticks out as a horn is replaced by 
 
 A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
 
-
-The `TargetEdgeLength` of `SmoothedHoleFill` and `AutoHoleFill` is 0 by default: the fill gets the mean edge length of the hole's boundary, so it is the same at every size of the model. Set a length for a finer or coarser fill. Where the edges of a rim differ widely, that mean can be too long or too short for a smooth fill; look at `FillVertices` and `FillEdgeLength`. A finely meshed rim gets a fine fill: the triangle count grows with the square of the number of rim edges (about 150,000 triangles for a square hole with 1,000 rim edges). Set a longer length where that is too much.
-
-At the default settings, a smooth fill that sticks out as a horn is replaced by the faired one of `RefineAndFair` if that stays within 0.25 of the hole's size beyond the rim (`RefinedAndFaired` is then true). A horn is a fill rising more than 0.25 where the surface beside the rim runs nearly flat into the hole, or more than 1 where it does not lean into the hole (the open end of a tube). Otherwise the smooth fill stays. With a `TargetEdgeLength` of your own nothing is replaced.
-
-A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
-
 For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
 
 - The setting is for holes that you know to be flat. Where the rim is flat but the missing part was not (a cut-off cap or dome), the smooth fill came closer more often: without smoothing 46 of 227 such fills got worse and 19 better.
@@ -56,9 +49,9 @@ For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLa
 
 - Where no sound fill inside the hole is possible (without folds, intersections and triangles of area 0), two rings of triangles around the hole are remeshed. `SurroundingsRemeshed` is then true, and corners and edges next to the hole can be cut off. The rim of another opening near the hole does not change: its vertices keep their places and ids, its edges get new ids.
 - With `ConstrainToHoleInterior` such a hole is refused.
-- Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more than a quarter of the part's volume (or of the cube of the hole's diameter, and `VolumeGuard`), `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
+- Where no fill inside the hole is possible (eg the hole touches another body) and the one that remeshes the surroundings loses more than a quarter of the part's volume (or 3 % of the cube of the hole's diameter), `Apply()` is false and the mesh is as before; `VolumeChange` tells the loss.
 - The same where the fill would pull the mesh around the hole through itself and no other one is possible, as at the sharp edge of a thin wedge: `Apply()` is false, the mesh is as before and `FillCrossedMesh` is true. A crossing from before the fill is no reason to refuse: where the mesh crossed itself there already and it is not sure that the fill added one, `Apply()` is true and `FillCrossedMesh` too, so look at that result.
-- `KeepSurroundings = false` always remeshes the surroundings, limited by `VolumeGuard`. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
+- `KeepSurroundings = false` always remeshes the surroundings, limited by the same volume guard. On 17 holes of 10 real models this moved the old surface by up to 13 % of the hole's diameter, and the fill was farther from the removed surface on all 17. Neither way was smoother in general (the old one on 8 of 17).
 - With `KeepSurroundings = false`, a short `TargetEdgeLength` and large triangles around the hole (more than 10,000 triangles needed with the surroundings, and an edge more than 8 times as long as asked), the fill is made as in the default setting: inside the hole (`ConstrainedFallbackUsed`), and with the surroundings only where that is not possible. Smoothing such large triangles widens the gap, so the fill would lie farther from the lost surface, and it took minutes. Not with `FallBackToConstrained = false`.
 - With `OffsetDistance` the surroundings are remeshed, and only where that gives no sound fill is the fill made inside the hole (`FallBackToConstrained`).
 - The smoothing undoes most of an offset: with the default settings the fill of a flat hole ends at about the same height for every `OffsetDistance`. To keep the offset, set `EnableLaplacianSmooth = false` and `SmoothAlpha = 0`, and a `TargetEdgeLength` of at most about a quarter of the hole's width. With longer edges the offset can still be lost partly or completely, and `Apply()` returns true.
@@ -92,7 +85,6 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 
 - **Limits (`BiharmonicHoleFill`):** The initial triangulation uses `MinimalHoleFill` (not `LiepaHoleFill`, so there is no `MaxLoopVertices = 500` cap; loops are bounded by `n - 2 <= MaxFillTriangles` and `DMesh3`'s vertex valence limit of 32,766). With the default `TargetEdgeLength = 0` (mean loop edge length), a roughly circular loop of more than ~150 vertices exceeds `MaxFillTriangles = 4096` (`area / (sqrt(3)/4 * L^2) ≈ n^2 / 5.44`); set a larger explicit `TargetEdgeLength`, raise `MaxFillTriangles`, or set `RemeshRounds = 0` to keep the initial `n - 2`-triangle triangulation.
 
-
 ---
 
 ## `MeshWindingNumberSolidify`
@@ -108,7 +100,6 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 
   If an outward shell lies inside an outward one, `MinVolumeIoU > 0` and the readings differ by more than half, `Compute()` returns `false` with `ResultReason = NestingAmbiguous` and `Result = null`. An inward shell inside an inward one is never refused.
 - **Example:** [WindingNumberSolidifyExample.cs](../examples/WindingNumberSolidifyExample.cs)
-
 
 ---
 
@@ -155,7 +146,7 @@ In the world frames the two results are identical up to one ulp at a few vertice
 
 - **Other translations are not promised to give the same wrap:** after any other move the centred coordinates differ, and so can the refinement's choices. The volume then differs by up to about 1e-4 of itself and the triangle count by about 1 % (#3684); each wrap still has the guarantees above.
 - **Not moved:** an input near the origin, an input where the subtraction would round for any coordinate, and an input whose own or moved coordinates are outside the supported range (2^-128 to 2^128, extent at least 2^-40 of the largest coordinate) are wrapped as before, bit for bit.
-- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (eg no contact with the input) hold for the centred frame and up to that rounding in the world frame. `SnapToInput` and `FitToInput` run after the move back, so their checks and the `SnapReport` bound hold for `Result` as returned.
+- **Rounding of the move back:** `Result` is moved back by rounding, so for an input far from the origin the exact guarantees (eg no contact with the input) hold for the centred frame and up to that rounding in the world frame. `FitToInput` runs after the move back, so its checks hold for `Result` as returned.
 - **`ExtractTetMesh`:** moves its vertices back by rounding too; if that flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates), or if a coordinate of the tet is outside the exact predicate's range (magnitude 0 or 2^-100 to 2^100, eg a model near 2^110), it returns `null`. Set `CenterInput = false` for such a model. `MeshTetrahedralization` keeps `CenterInput = false`.
 
 ### Triangle Count & Budget on Open Surfaces
@@ -166,39 +157,31 @@ In the world frames the two results are identical up to one ulp at a few vertice
 - **Estimate accuracy & limits:** Typically `0.5–1.3×` actual triangles on closed solids and `0.79–0.96×` on calibrated sheets/plates; thin rods/wires count as plates (conservative overestimate). Narrow holes between `~2 * Alpha` and `~2.7 * Alpha` are not doubled in the estimate, so set `MaxEstimatedTriangles` to ~half your acceptable raw count when such holes are expected.
   - `MaxEstimatedTriangles` caps the estimate (`3 * area / Alpha^2`), not the result: a budget of twice the closed shape's wrap coarsens `Alpha` by only about 1.0-1.1, and the result can stay up to about twice the budget (about the budget with holes alone, about twice it with other soup defects).
 - **Budget & safety caps:** `MaxEstimatedTriangles` (`MeshRobustRepair.WrapMaxEstimatedTriangles`, off by default) coarsens `Alpha` and `Offset` together up to `MaxAlphaCoarsening` (`WrapMaxAlphaCoarsening`) until `EstimatedTriangles` fits (`AlphaCoarsening` may be `+Infinity` on tiny requests; inspect `UsedAlpha`/`UsedOffset`). Note that coarser `Alpha` closes holes/cavities narrower than `~2 * UsedAlpha`. Bound runtime with `MaxSteinerPoints` (`Status = PointLimitReached`). `PassageWrap.MaxTriangles` uses its own bulk+open estimate without the offset band.
-  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within `BudgetPassTolerance` times the budget: the unbudgeted wrap bit for bit).
+  - `TwoPassBudget` (`WrapTwoPassBudget`, off by default; needs a budget) corrects the estimate with the real count: the coarsened wrap is a pilot, and a second wrap runs at the alpha its count and `AlphaCoarsening` predict for the budget (the requested alpha if within 1.3 times the budget: the unbudgeted wrap bit for bit).
 
     A second wrap that is stopped or above that tolerance is rejected; one retry at the geometric mean of the pilot's and the predicted coarsening runs, and if that is rejected too the first wrap is kept (`Counts["budget_pass2"]`, `Counts["budget_pass3"]` 1 or 0). Costs up to the sum of the wraps; see the design note [ALPHA_WRAP_BUDGET_CORRECTION.md][o3].
 
 ---
 
-### Snap back onto the input (`SnapToInput`, opt-in)
+### A shell around the model, or the model itself (`FitToInput`)
 
-Because a standard alpha wrap sits at `Offset` outside the input, setting `SnapToInput = true` (default `false`; off is bit-identical) projects every wrap vertex onto its nearest point on the input triangles after wrapping ([ALPHA_WRAP_ACCURACY_2026-11.md][o2]).
+| You want | Setting | Result |
+|---|---|---|
+| a shell that encloses the input: clearance, mould, envelope, safety distance | `FitToInput = false` (default) | the input is strictly inside, `Offset` away; inner corners are rounded by up to about `Alpha` |
+| the model itself as a clean solid: volume, simulation or tetrahedral mesh, 3D print, replacement of a defective file | `FitToInput = true` | the surface lies on the input and follows inner corners and curves |
 
-- **Exact safety checks:** Each move is kept only if no incident triangle becomes degenerate (`MeshRobustRepair.NotCleanReason` threshold), turns by `>= 90°`, or intersects any non-adjacent triangle (exact). Refused moves retry at `1/2`, `1/4`, `1/8` over up to four deterministic parallel independent-set rounds (`MaxThreads`; bit-identical across thread counts). Output remains closed, 2-manifold, consistently oriented, and self-intersection-free.
-- **Contract change:** The result touches the input and no longer strictly encloses it or maintains `Offset`. Do not use `SnapToInput` when a strict enclosing envelope is required; use `MeshRobustRepair.AlphaWrapSharpFeatures` instead.
-- **Accuracy & triangle quality:** Median `~98%` of vertices reach the input (`SnapReport.MovedFullyShare`), dropping median surface distance from `~1e-3` to `~1e-9` of diagonal; bridged concavities (`~0.8 * Alpha`) and convex-edge offsets remain. Flattening offset strips onto sharp convex edges can create slivers (no angle floors); inspect `SnapReport` (`MinAngleDegrees`, `MaxAngleDegrees`, `ShareBelow5Degrees`, `ShareAbove170Degrees`) and remesh afterward if triangle quality matters.
-- **Replacement guarantee (`SnapReport.HausdorffLower` / `HausdorffUpper`):** Computes a certified two-sided Hausdorff interval (`MeshHausdorffDistance`, `CertifiedUpper`) to `HausdorffTolerance = 0.1 * UsedOffset`, capping subdivisions at `min(64 * T, 2^19)` to bound runtime (median `0.5 s`, max `8.7 s` on 191k triangles). When the cap stops refinement, `HausdorffConverged` is `false` and `HausdorffUpper` remains a looser certified upper bound (up to `double.MaxValue`).
-- **Inputs & lifecycle:** Points-only inputs have no triangles to snap onto (unchanged, `NaN` Hausdorff). `ExtractTetMesh()` returns the pre-snap wrap tetrahedra. Runs only on `Success`; `CancelF` returns `Cancelled` with no result.
-- **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs) (`WrapAndSnap`).
+On 50 closed Thingi10K models (`Alpha = diagonal / 40`, `Offset = diagonal / 600`) the median volume error is 13 % as a shell and 0.6 % with `FitToInput`, in about twice the time and with about 1.4 times the triangles (#4474). 18 of the 50 stay off by more than 1 %, nearly all where the wrap closed an opening.
 
-### Follow the input closely (`FitToInput`, opt-in)
-
-A wrap lies `Offset` outside the input and rounds off inner corners by up to about `Alpha`. With `FitToInput = true` (default `false`; off is bit-identical) every vertex moves onto the input as with `SnapToInput`, and then the surface is refined where its triangles still lie away from the input: edges are split and flipped and vertices inserted, so inner corners and curves are followed instead of cut across.
-
-- **When to use it:** when you want the shape of the model rather than a shell around it, eg its volume, a simulation mesh or a clean replacement for a defective file.
-- **When not:** when the wrap must enclose the input (clearances, a mould, an envelope). As with `SnapToInput` the input is no longer strictly inside, and the wrap's angle and distance guarantees do not hold.
+- **How it works:** after the wrap every vertex moves to its nearest point on the input triangles. Then edges are split and flipped and vertices inserted where the surface is still farther than half of `UsedOffset` from the input.
 - **What it does not do:** open what the wrap closed. A gap narrower than about `2 * Alpha` and a hollow not reached from outside stay closed; use a smaller `Alpha` for those.
-- **Validity:** each step must lower the measured distance to the input and pass the checks of the snap (not degenerate, no fold, exact intersection test). The result stays closed, 2-manifold, consistently oriented and free of self-intersections, with the wrap's parts and handles, and is the same for every `MaxThreads`.
-- **Input points:** `Points` given beside the triangles are not followed and could end up outside the fitted surface. The comparison below counts their distances, so the plain wrap is returned in such a case.
-- **Never worse:** the result is compared with the plain wrap in both directions. If its mean distance is larger, or its largest distance is larger by more than one `Offset`, the plain wrap is returned and `FitReport.KeptPlainWrap` is set. `FitReport` has the distances before and after; they are measured at samples and are no bounds. Set `SnapToInput` as well for the certified interval of `SnapReport`, which then describes the final result.
-- **`FitTolerance`:** the surface is refined where it is farther than this from the input (default half of `UsedOffset`). Smaller follows curves more closely, with more triangles and time. `FitReport.LimitReached` says that the refinement stopped at its limit (5 times the wrap's triangles, 20 rounds).
-- **Triangle quality:** a few very thin triangles appear along sharp edges; remesh afterwards if that matters.
-- **Inputs & lifecycle:** as for `SnapToInput`: points-only inputs are unchanged (`FitReport` is `null`), `ExtractTetMesh()` returns the tetrahedra of the plain wrap, and it runs only on `Success`.
+- **For tetrahedra** use a smaller `Alpha`, `diagonal / 100` or `/ 200`: on 10 models the tet mesh of the fitted wrap was right for 8 at that size and for 3 at `diagonal / 40`.
+- **What it gives up:** the input is no longer strictly inside (the surface touches it), and the wrap's angle and distance guarantees do not hold. A few very thin triangles appear along sharp edges; remesh afterwards if that matters.
+- **Validity:** a step is made only if no new triangle is degenerate (the threshold of `MeshRobustRepair.NotCleanReason`), none folds over and none crosses another (exact test). The result stays closed, 2-manifold, consistently oriented and free of self-intersections, with the wrap's parts and handles, and is the same for every `MaxThreads`.
+- **Never worse:** the result is compared with the plain wrap in both directions. If its mean distance is larger, or its largest distance is larger by more than one `Offset`, the plain wrap is returned and `FitReport.KeptPlainWrap` is set. `FitReport` has the distances before and after; they are measured at samples and are no bounds. For a certified bound run `MeshHausdorffDistance` on the result and the input with `CertifiedUpper = true`, `Tolerance = 0.1 * UsedOffset` and `MaxSubdivisions = 1 << 19`; the limit keeps large thin parts to seconds, and `UpperBound` holds also when it is reached.
+- **Limit:** `FitReport.LimitReached` says that the refinement stopped at 5 times the wrap's triangles or 20 rounds, with places left that are farther away.
+- **Input points:** `Points` given beside the triangles are not followed and could end up outside the fitted surface. The comparison counts their distances, so the plain wrap is returned in such a case. An input of points only has nothing to follow and is unchanged (`FitReport` is `null`).
+- **Lifecycle:** it runs only on `Success`; `CancelF` returns `Cancelled` with no result. `ExtractTetMesh()` returns the tetrahedra of the plain wrap.
 - **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs) (`WrapAndFit`).
-
----
 
 ## `PassageWrap` (Clearance-Certified Wrapping)
 
@@ -209,7 +192,6 @@ A wrap lies `Offset` outside the input and rounds off inner corners by up to abo
 - **Further reading:** [PASSAGE_WRAP.md](../internal/design/PASSAGE_WRAP.md)
 
 If verification fails, `PassageWrap` tightens `Alpha` (`×0.8`, up to 3 retries) and returns `PassageNotKept` rather than falsely claiming success. Other statuses: `PinBlockedByInput` (pin wider than input clearance), `BudgetExceeded` (exceeds `MaxTriangles`; never coarsens past the pin constraint), and `BoundPremisesHeld = false` (analytical premises did not apply; measurement still decides).
-
 
 ---
 
