@@ -468,7 +468,7 @@ namespace g3
         /// <summary> On failure, a coordinate where the problem was found. </summary>
         public Vector2d? ProblemCoordinate { get; }
         public string FailureDetail { get; }
-        /// <summary> The mesh on Success or Empty, null on Failed. </summary>
+        /// <summary> The mesh on Success, PointLimit or Empty, null on Failed. </summary>
         public ConstrainedMesh2 Mesh { get; }
         /// <summary> Inputs that were ignored or adjusted, with the reason (seeds on constraints, conflicting heights, ...). </summary>
         public IReadOnlyList<string> Diagnostics { get; }
