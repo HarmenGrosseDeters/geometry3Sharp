@@ -548,5 +548,83 @@ namespace geometry3Sharp.Tests
             Assert.True(bakerLid.UnmatchedMask[lidIdx]);
             Assert.Equal(0.0f, bakerLid.BaseColor[4 * lidIdx + 3]);
         }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_TinyChartsMovedArea_And_LargeCapRepairGuard()
+        {
+            // Source: unit square [0, 1]^2 at z = 0 (red).
+            DMesh3 src = new DMesh3();
+            src.EnableVertexNormals(Vector3f.AxisZ);
+            src.EnableVertexUVs(Vector2f.Zero);
+            int sv0 = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 0)));
+            int sv1 = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 0)));
+            int sv2 = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(1, 1)));
+            int sv3 = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f(0, 1)));
+            src.AppendTriangle(sv0, sv1, sv2);
+            src.AppendTriangle(sv0, sv2, sv3);
+            double diag = src.CachedBounds.DiagonalLength; // sqrt(2)
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+
+            static void AppendQuad(DMesh3 m, double x0, double y0, double x1, double y1, double z, double u0, double v0, double u1, double v1)
+            {
+                int a = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y0, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u0, (float)v0)));
+                int b = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y0, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u1, (float)v0)));
+                int c = m.AppendVertex(new NewVertexInfo(new Vector3d(x1, y1, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u1, (float)v1)));
+                int d = m.AppendVertex(new NewVertexInfo(new Vector3d(x0, y1, z), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)u0, (float)v1)));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+
+            // Target 1 (mimics multi-component decimation like 0114/0125): 96 tiny triangles slightly shifted (0.0005*diag),
+            // plus 1 large quad covering >90% of area shifted by 0.01*diag. Count-only quantiles stay near 0.0005*diag
+            // (limit ~0.002*diag) and miss the large quad; area-weighted tail in Regime 2 matches all of it.
+            DMesh3 decimated = new DMesh3();
+            decimated.EnableVertexNormals(Vector3f.AxisZ);
+            decimated.EnableVertexUVs(Vector2f.Zero);
+            for (int i = 0; i < 48; ++i)
+            {
+                double x = 0.02 + (i % 12) * 0.015;
+                double y = 0.02 + (i / 12) * 0.015;
+                AppendQuad(decimated, x, y, x + 0.01, y + 0.01, 0.0005 * diag, 0.0, 0.0, 0.01, 0.01);
+            }
+            AppendQuad(decimated, 0.2, 0.0, 1.0, 1.0, 0.01 * diag, 0.2, 0.0, 1.0, 1.0);
+
+            var bakerDec = new MeshAttributeBaker(src, decimated)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(bakerDec.Compute(), bakerDec.Error);
+            Assert.True(bakerDec.EffectiveMaxMatchDistance > 0.01 * diag, $"Expected area-weighted autoDist > 0.01*diag, got {bakerDec.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.Equal(0, bakerDec.UnmatchedTexelCount);
+
+            // Target 2 (mimics AlphaWrap/Solidify like 0100/0160/0171): 96 tiny triangles exact at z = 0,
+            // plus 1 large capping quad covering >90% of area at z = 0.04*diag. Count q75 gate (< 1e-4*diag)
+            // must keep Regime 1 so the large cap stays unmatched instead of being filled via area weighting.
+            DMesh3 repairCap = new DMesh3();
+            repairCap.EnableVertexNormals(Vector3f.AxisZ);
+            repairCap.EnableVertexUVs(Vector2f.Zero);
+            for (int i = 0; i < 48; ++i)
+            {
+                double x = 0.02 + (i % 12) * 0.015;
+                double y = 0.02 + (i / 12) * 0.015;
+                AppendQuad(repairCap, x, y, x + 0.01, y + 0.01, 0.0, 0.0, 0.0, 0.01, 0.01);
+            }
+            AppendQuad(repairCap, 0.2, 0.0, 1.0, 1.0, 0.04 * diag, 0.2, 0.0, 1.0, 1.0);
+
+            var bakerCap = new MeshAttributeBaker(src, repairCap)
+            {
+                Width = 64, Height = 64, DilationPixels = 4,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(bakerCap.Compute(), bakerCap.Error);
+            Assert.True(bakerCap.EffectiveMaxMatchDistance < 0.002 * diag, $"Expected Regime 1 repair limit < 0.002*diag, got {bakerCap.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.True(bakerCap.UnmatchedTexelCount > 2000, $"Expected large cap unmatched texels, got {bakerCap.UnmatchedTexelCount}");
+            int capIdx = 32 * 64 + 40;
+            Assert.True(bakerCap.UnmatchedMask[capIdx]);
+            Assert.Equal(0.0f, bakerCap.BaseColor[4 * capIdx + 3]);
+        }
     }
 }

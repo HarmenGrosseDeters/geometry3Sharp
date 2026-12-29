@@ -556,6 +556,32 @@ namespace g3
         }
 #pragma warning restore G3EXP006
 
+        struct DistSample
+        {
+            public double Dist;
+            public double Area;
+            public int Tid;
+        }
+
+        static double FencedTailLimit(double q75, double q95, double q98, double workDiag)
+        {
+            double tailRef = Math.Min(q95, 6.0 * q75);
+            double continuousRef = Math.Min(q98, 10.0 * q75);
+            return Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 2e-3 * workDiag));
+        }
+
+        static double AreaQuantile(DistSample[] sorted, double totalArea, double p)
+        {
+            double target = totalArea * p;
+            double acc = 0.0;
+            for (int i = 0; i < sorted.Length; ++i) {
+                acc += sorted[i].Area;
+                if (acc >= target)
+                    return sorted[i].Dist;
+            }
+            return sorted[sorted.Length - 1].Dist;
+        }
+
         static double ComputeAutoMatchDistanceLocal(
             DMesh3 lowWork,
             int numLowTris,
@@ -563,27 +589,48 @@ namespace g3
             double workDiag)
         {
             int count = Math.Min(numLowTris, MaxAutoDistSamples);
-            var dists = new double[count];
+            var samples = new DistSample[count];
+            double totalArea = 0.0;
             for (int i = 0; i < count; ++i) {
                 int tid = count == numLowTris ? i : (int)(((long)i * numLowTris) / count);
                 Index3i tv = lowWork.GetTriangle(tid);
-                Vector3d c = (lowWork.GetVertex(tv.a) + lowWork.GetVertex(tv.b) + lowWork.GetVertex(tv.c)) * (1.0 / 3.0);
+                Vector3d v0 = lowWork.GetVertex(tv.a);
+                Vector3d v1 = lowWork.GetVertex(tv.b);
+                Vector3d v2 = lowWork.GetVertex(tv.c);
+                Vector3d c = (v0 + v1 + v2) * (1.0 / 3.0);
+                double area = 0.5 * (v1 - v0).Cross(v2 - v0).Length;
+                if (!(area > 0.0) || !MathUtil.IsFinite(area))
+                    area = 0.0;
                 int hit = highTree.FindNearestTriangle(c, out double dSqr, workDiag);
-                dists[i] = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : workDiag;
+                double d = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : workDiag;
+                samples[i] = new DistSample { Dist = d, Area = area, Tid = tid };
+                totalArea += area;
             }
-            Array.Sort(dists);
-            double q75 = dists[(count * 3) / 4];
-            if (q75 < 1e-4 * workDiag)
-                return Math.Max(5.0 * q75, 1e-3 * workDiag);
+            Array.Sort(samples, (x, y) => {
+                int cmp = x.Dist.CompareTo(y.Dist);
+                return cmp != 0 ? cmp : x.Tid.CompareTo(y.Tid);
+            });
+            double cntQ75 = samples[(count * 3) / 4].Dist;
+            if (cntQ75 < 1e-4 * workDiag)
+                return Math.Max(5.0 * cntQ75, 1e-3 * workDiag);
 
-            // On moved surfaces (decimation/remeshing), follow the upper tail (q95 / q98) rather than q50/q75
-            // so unchanged flat regions do not cut off shifted curved detail, while fencing both relative to q75
-            // so a >=5% AlphaWrap lid or cavity cap cannot inflate the match limit.
-            double q95 = dists[(count * 19) / 20];
-            double q98 = dists[(count * 49) / 50];
-            double tailRef = Math.Min(q95, 6.0 * q75);
-            double continuousRef = Math.Min(q98, 10.0 * q75);
-            double candidate = Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 2e-3 * workDiag));
+            // Gate on count q75 so exact-overlay repairs (AlphaWrap, Solidify, ExactResolve) with large
+            // capping triangles stay in the tight repair regime above. Once the bulk of triangles moved
+            // (decimation/remeshing), take the max of count-weighted and area-weighted fenced upper tails:
+            // count-weighting ignores unchanged flat ground planes, while area-weighting ignores thousands
+            // of tiny untouched decorative components.
+            double cntQ95 = samples[(count * 19) / 20].Dist;
+            double cntQ98 = samples[(count * 49) / 50].Dist;
+            double candidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, workDiag);
+
+            if (totalArea > 0.0 && MathUtil.IsFinite(totalArea)) {
+                double areaQ75 = AreaQuantile(samples, totalArea, 0.75);
+                if (areaQ75 >= 1e-4 * workDiag) {
+                    double areaQ95 = AreaQuantile(samples, totalArea, 0.95);
+                    double areaQ98 = AreaQuantile(samples, totalArea, 0.98);
+                    candidate = Math.Max(candidate, FencedTailLimit(areaQ75, areaQ95, areaQ98, workDiag));
+                }
+            }
             return MathUtil.Clamp(candidate, 1e-4 * workDiag, 0.05 * workDiag);
         }
 
