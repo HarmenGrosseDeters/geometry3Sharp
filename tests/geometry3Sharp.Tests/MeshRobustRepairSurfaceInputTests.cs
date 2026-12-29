@@ -724,7 +724,7 @@ namespace geometry3Sharp.Tests
                 r.SolidifyResolution = 48;
                 Assert.True(r.Apply(), r.ResultReason);
             }
-            Assert.Equal(MeshRobustRepair.Losses.Body, off.ResultLosses);
+            Assert.Equal(MeshRobustRepair.Losses.Body | MeshRobustRepair.Losses.OuterSurface, off.ResultLosses);
             Assert.Equal(MeshRobustRepair.InputWrapLostSurface, on.InputWrapReason);
             Assert.Equal(MeshRobustRepair.Losses.ThickenedSurface, on.ResultLosses);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));

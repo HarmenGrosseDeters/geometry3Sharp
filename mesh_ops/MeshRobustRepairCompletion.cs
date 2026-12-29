@@ -143,6 +143,12 @@ namespace gs
             // (with RefuseOpenSurfaces its reasons come first)
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
                 ok = false;
+            // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
+            if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
+                mark_lost_solid(given);
+            // (after all that names lost surface. A wrap of the file as given is a solid around its surfaces)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_changed_parts(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;
@@ -267,7 +273,7 @@ namespace gs
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
-            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,

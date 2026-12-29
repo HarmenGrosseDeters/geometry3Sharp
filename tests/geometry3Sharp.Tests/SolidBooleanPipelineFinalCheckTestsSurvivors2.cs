@@ -61,19 +61,16 @@ namespace geometry3Sharp.Tests
         {
             var inputs = new List<DMesh3> { Cube(10), Cube(1), Cube(2) };
             var p = new SolidBooleanPipeline(inputs, D) { SheetExtension = Modes.StatedSheets };
-            Assert.False(Call<bool>(p, "ExtensionWanted", 0, false));       // the workpiece is no sheet
-            Assert.True(Call<bool>(p, "ExtensionWanted", 1, false));
-            Assert.True(Call<bool>(p, "ExtensionWanted", 2, false));
-            Assert.False(Call<bool>(p, "ExtensionWanted", 3, false));       // there is no input 3
-            Assert.False(Call<bool>(p, "ExtensionWanted", -1, false));
-            Assert.False(Call<bool>(p, "ExtensionWanted", 1, true));        // a routed tool needs AlsoAutoRoutedTools
-            p.SheetExtension = Modes.AlsoAutoRoutedTools;
-            Assert.True(Call<bool>(p, "ExtensionWanted", 1, true));
+            Assert.False(Call<bool>(p, "ExtensionWanted", 0));       // the workpiece is no sheet
+            Assert.True(Call<bool>(p, "ExtensionWanted", 1));
+            Assert.True(Call<bool>(p, "ExtensionWanted", 2));
+            Assert.False(Call<bool>(p, "ExtensionWanted", 3));       // there is no input 3
+            Assert.False(Call<bool>(p, "ExtensionWanted", -1));
             p.SheetExtension = Modes.Off;
-            Assert.False(Call<bool>(p, "ExtensionWanted", 1, false));
+            Assert.False(Call<bool>(p, "ExtensionWanted", 1));
             p.SheetExtension = Modes.StatedSheets;
             var union = new SolidBooleanPipeline(inputs, ExactMeshBoolean.Operations.Union) { SheetExtension = Modes.StatedSheets };
-            Assert.False(Call<bool>(union, "ExtensionWanted", 1, false));
+            Assert.False(Call<bool>(union, "ExtensionWanted", 1));
         }
 
         // ---- RimRefusal ----

@@ -299,7 +299,10 @@ namespace gs
             second.RetryAlignCreases = false;     // (the crease ladder is the last tier of the top level only)
             second.ComputeCore();
             AdaptedRunProbe?.Invoke(second);
-            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
+            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) {
+                failedAdaptedEdge = edge;
+                return false;
+            }
             Adopt(second, caller, 0);
             AdaptedEdgeLength = edge;
             return true;
@@ -359,6 +362,7 @@ namespace gs
 
         DMesh3 cachedWallMesh;
         double cachedWallP05 = -1;
+        double failedAdaptedEdge;
 
         /// <summary> the adapted target edge of RetryAdaptedEdge (see there); 0 if the wall thickness of the input cannot be computed or the floor is not positive and finite </summary>
         double AdaptedEdge(DMesh3 caller)
@@ -422,11 +426,13 @@ namespace gs
             }
             if (Cancellation.IsCancellationRequested) { ResetResults(); Fail(QuadRemeshStatus.Cancelled, "cancelled"); return; }
             if (!(suggested > 0) || !(suggested <= 0.97 * TargetEdgeLength)) return;
+            double triedAdapted = AdaptedEdgeLength > 0 ? AdaptedEdgeLength : failedAdaptedEdge;
+            if (triedAdapted > 0 && !(suggested < triedAdapted)) return;
             double scaledSuggested = scaleExponent == 0 ? suggested : ExactPoint3.ScaleB(suggested, scaleExponent);
             if (!(scaledSuggested > 0) || !MathUtil.IsFinite(scaledSuggested)) return;
             SuggestedEdgeLength = suggested;
             double ratio = suggested / TargetEdgeLength;
-            string hint = "thin walls: try TargetEdgeLength <= " + ratio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture) + " target edges (see SuggestedEdgeLength)";
+            string hint = "thin walls: try " + ratio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture) + " times TargetEdgeLength (see SuggestedEdgeLength)";
             Error = string.IsNullOrEmpty(Error) ? hint : Error + "; " + hint;
         }
 

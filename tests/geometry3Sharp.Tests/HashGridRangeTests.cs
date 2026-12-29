@@ -140,5 +140,45 @@ namespace geometry3Sharp.Tests
             Assert.True(Timed.Finishes(() => found = grid.FindNearestInRadius(q, 0.2, i => p[i].Distance(q)), Budget));
             Assert.Equal(-1, found.Key);
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AllGrids_FirstOfEqualDistancesStrictlyInsideTheRadius_AndTheIgnoreFilter(bool loop)
+        {
+            // four points at 0.5 around the query, each in a cell of its own, inserted against the order of the visit (the cells by y, then x), and a second
+            // value at the first one. With 2000 far cells the query loops over the cells in its range, without them it scans the occupied ones
+            Vector2d q = new Vector2d(0.5, 0.5);
+            var p = new[] { new Vector2d(0.5, 1), new Vector2d(1, 0.5), new Vector2d(0, 0.5), new Vector2d(0.5, 0), new Vector2d(0.5, 0) };
+            var grid2 = new PointHashGrid2d<int>(0.05, -1);
+            var grid3 = new PointHashGrid3d<int>(0.05, -1);
+            var segments = new SegmentHashGrid2d<int>(0.05, -1);
+            for (int i = 0; i < p.Length; ++i) {
+                grid2.InsertPoint(i, p[i]);
+                grid3.InsertPoint(i, new Vector3d(0, p[i].x, p[i].y));
+                segments.InsertSegment(i, p[i], 0);
+            }
+            for (int d = 0; loop && d < 20000; ++d) {
+                grid2.InsertPoint(-2, new Vector2d(100 + d, 0));
+                grid3.InsertPoint(-2, new Vector3d(100 + d, 0, 0));
+                segments.InsertSegment(-2, new Vector2d(100 + d, 0), 0);
+            }
+            Func<int, double> dist = i => i < 0 ? 100 : p[i].Distance(q);
+
+            // the visit goes by rows, so the lowest point comes first, then the left one, the right one and the upper one; at 0.5 none is inside a radius of 0.5
+            foreach (var (ignored, expected) in new (int[], int)[] { (new int[0], 3), (new[] { 3 }, 4), (new[] { 3, 4 }, 2), (new[] { 3, 4, 2 }, 1), (new[] { 3, 4, 2, 1 }, 0), (new[] { 0, 1, 2, 3, 4 }, -1) }) {
+                Func<int, bool> ignore = i => ignored.Contains(i);
+                foreach (double radius in new[] { 0.5, 0.5000000000000001, 0.6 }) {
+                    int nearest = radius > 0.5 ? expected : -1;
+                    double value = nearest < 0 ? double.MaxValue : 0.5;
+                    var a = grid2.FindNearestInRadius(q, radius, dist, ignore);
+                    var b = grid3.FindNearestInRadius(new Vector3d(0, q.x, q.y), radius, dist, ignore);
+                    var c = segments.FindNearestInRadius(q, radius, dist, ignore);
+                    Assert.Equal((nearest, value), (a.Key, a.Value));
+                    Assert.Equal((nearest, value), (b.Key, b.Value));
+                    Assert.Equal((nearest, value), (c.Key, c.Value));
+                }
+            }
+        }
     }
 }
