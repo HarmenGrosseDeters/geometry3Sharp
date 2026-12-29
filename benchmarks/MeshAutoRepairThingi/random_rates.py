@@ -54,8 +54,7 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["edbbe38fa8574fb781ca895ee5448aad",
-         "1abbb454980e4e45a531756edf9cff4d"]     # (run branch, #4098: what does the file have where only the result is solid?)
+PILOT = ["6e240367b8bd49d1a69e2eefe93761d4"]     # (run branch, #4098: which hollow space does the repair of an undamaged file fill?)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
@@ -262,6 +261,8 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         if row.get("mode", mode) == "robust":
             d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "places", in_g3ar, out], JUDGE_TIMEOUT_S)
             row.update({k: v for k, v in d.items() if k.startswith("pl_")} if isinstance(d, dict) and not dl and not dc else {"pl_error": "timeout" if dl else "crash"})
+            d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "shells", in_g3ar, out], JUDGE_TIMEOUT_S)
+            row.update({k: v for k, v in d.items() if k.startswith("sh_")} if isinstance(d, dict) and not dl and not dc else {"sh_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row

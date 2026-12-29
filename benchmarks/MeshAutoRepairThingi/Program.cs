@@ -50,6 +50,8 @@ static class Program
                     return RunDamage(args);
                 case "places":
                     return RunPlaces(args);
+                case "shells":
+                    return RunShells(args);
                 case "differ":
                     return RunDiffer(args);
                 default:
@@ -173,6 +175,53 @@ static class Program
             ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
             ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
             ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
+        return 0;
+    }
+
+    /// <summary>(run branch) The parts of the file that run the other way round in the result, or are not in it with as many triangles at their place. For each: triangles, size, signed volume in the file and in
+    /// the result, open edges, and the winding number of the other parts around it (least, mean, largest of up to 200 of its triangles) in the file and in the result</summary>
+    static int RunShells(string[] args)
+    {
+        DMesh3 file = ReadG3ar(args[1], out _), result = ReadG3ar(args[2], out _);
+        double diagonal = file.GetBounds().DiagonalLength;
+        List<(int count, Vector3d center, double size, double volume, int open, string around)> read(DMesh3 mesh)
+        {
+            var all = new DMeshAABBTree3(mesh, true);
+            all.FastWindingNumber(Vector3d.Zero);
+            return PartsByPosition(mesh).Select(p => {
+                DMesh3 m = new DSubmesh3(mesh, p).SubMesh;
+                var own = new DMeshAABBTree3(m, true);
+                own.FastWindingNumber(Vector3d.Zero);
+                Vector3d c = m.GetBounds().Center;
+                double volume = 0;
+                var open = new Dictionary<(Vector3d, Vector3d), int>();
+                foreach (int i in m.TriangleIndices()) {
+                    Vector3d a = m.GetTriVertex(i, 0), b = m.GetTriVertex(i, 1), d = m.GetTriVertex(i, 2);
+                    volume += (a - c).Dot((b - c).Cross(d - c)) / 6;
+                    foreach ((Vector3d x, Vector3d y) in new[] { (a, b), (b, d), (d, a) }) {
+                        open[(x, y)] = open.GetValueOrDefault((x, y)) + 1;
+                        open[(y, x)] = open.GetValueOrDefault((y, x)) - 1;
+                    }
+                }
+                List<double> w = Enumerable.Range(0, Math.Min(200, p.Count)).Select(i => mesh.GetTriCentroid(p[(int)((long)i * p.Count / Math.Min(200, p.Count))]))
+                    .Select(q => all.FastWindingNumber(q) - own.FastWindingNumber(q)).ToList();
+                return (p.Count, c, SizeOf(mesh, p), volume, open.Values.Where(v => v > 0).Sum(), $"[{FmtDouble(Math.Round(w.Min(), 3))}, {FmtDouble(Math.Round(w.Average(), 3))}, {FmtDouble(Math.Round(w.Max(), 3))}]");
+            }).ToList();
+        }
+        var before = read(file);
+        var after = read(result);
+        var turned = new List<string>();
+        int inward = before.Count(p => p.volume < 0), inwardAfter = after.Count(p => p.volume < 0);
+        foreach (var p in before) {
+            var there = after.Where(q => q.count == p.count && (q.center - p.center).Length < 0.01 * p.size).OrderBy(q => (q.center - p.center).Length).ToList();
+            if (there.Count > 0 && (there[0].volume < 0) == (p.volume < 0))
+                continue;
+            turned.Add($"[{p.count}, {FmtDouble(p.size / diagonal)}, {FmtDouble(p.volume / Math.Pow(diagonal, 3))}, {(there.Count > 0 ? FmtDouble(there[0].volume / Math.Pow(diagonal, 3)) : "null")}, {p.open}, {p.around}, {(there.Count > 0 ? there[0].around : "null")}]");
+        }
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("sh_parts", before.Count.ToString(CultureInfo.InvariantCulture)), ("sh_parts_result", after.Count.ToString(CultureInfo.InvariantCulture)),
+            ("sh_inward", inward.ToString(CultureInfo.InvariantCulture)), ("sh_inward_result", inwardAfter.ToString(CultureInfo.InvariantCulture)),
+            ("sh_changed", "[" + string.Join(", ", turned.Take(20)) + "]") }));
         return 0;
     }
 
