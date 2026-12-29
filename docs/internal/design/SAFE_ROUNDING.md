@@ -1767,10 +1767,15 @@ every edit. The defects fall with every change. A result that is clean without t
 retries too. The numbers come from a fixed sequence, so runs repeat, and a 2^k
 scale gives the same bits. The depth orders the steps only; exact tests decide what counts as a defect.
 
-**The work limit** is `OpenEdgeMaxPairTests` (1 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
+**The work limit** is `OpenEdgeMaxPairTests` (300,000 pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
 sample costs one test, and it and a step of the walk half a test per triangle they move: most are refused before any pair test, and in dense tangles (12 to 16 near copies of an open sheet)
 such free proposals took over 20 s. Counted, the longest cure of ten such sheets added 7 s with 12.5 million. On fresh web models that limit cured little more than 1 million (82 against 75 of 100 leftovers) for
-about 12 times the work of every try that fails, so 1 million is the default (#4491).
+about 12 times the work of every try that fails. Of 92 cures within 1 million, 86 took under 300,000, and on 35 unused models 54 of 56 were kept with that limit, so it is the default (#4491).
+
+**Failed defects are remembered** (`MeshRoundingRepair.SampleMemory.cs`). After each repair the stage starts again at the first defect with the same sequence of proposals. A defect whose
+proposals all failed is passed over until a repair changes something in the space they can reach: the triangles at its corners and at their neighbours, widened by twice the bound. The
+result is the same bit for bit where the work limit is not reached, with up to half the pair tests. Not remembered: a proposal refused for a part of the mesh that need not be near
+(`moves_to_wrong_side`), and a search that the limit ended. In check mode every try that is passed over is made anyway, and must fail.
 
 **Result.** Two draws of 2,000 random Thingi10K models each that were not used while it was built (about 14,000 Booleans each, 1.7 and 2.0 % left unclean at the default bound), one leftover per
 model, both registered before the run (#3913):
@@ -1785,8 +1790,19 @@ A separate exact check (another program: crossings, areas, contacts, seams, dist
 removed parts. Of the 56 not clean 43 have fewer defects and none has more. The registered hypothesis was 60 %; the first draw missed it (44 of 75 before refused proposals counted). At first the check
 refused one of the 64: it had overlooked an old rim at a triangle with two corners at one point (the cure had only moved points there, by at most 0.7 of the bound), and was corrected.
 
-**The default (#4491).** A run on 44 web models not used before (299 Booleans, 1 million pair tests): 80 of 106 leftovers clean, one per model 20 of 28, 0 of 180 clean results changed, none
-worse, all 72 checked results right. The time rose by 5.6 % (range by model draw 2.7 to 12 %), so the registered bar of 5 % was missed; the longest single cure took 1.6 s.
+**The default (#4491).** Four runs on web models not used before:
+
+| models | version | leftovers clean | clean results changed | added time |
+|---|---|---|---|---|
+| 44 | limit 1 million, first moves | 80 of 106 | 0 of 180 | 5.6 % |
+| 54 (those 44 and 10 more) | 1 million | 92 of 119 | 0 of 218 | 10.7 % |
+| 35 | 1 million | 56 of 67 | 0 of 114 | 11.7 % |
+| the same 35 | 300,000 | 54 of 67 | 0 of 114 | 9.2 % |
+| 53 | 300,000 | 80 of 96 | 0 of 199 | 12.7 % |
+| the same 53 | 300,000, failed defects remembered (the default) | 85 of 96 | 0 of 199 | 13.1 % |
+
+None got worse, no cure was lost by the memory, and every checked result was right. The registered bar of 5 % was missed in each. The share depends on the models and on how many leftovers they have.
+On the last draw the largest move is 0.009 of the bound in the median (0.63 with the first moves), but 27 of 80 cured results keep a move of more than half the first length.
 
 **What it does not promise.** The cured surface is not nearer to the exact one than before; it is as near, within the bound, and free of defects. Rims of an open mesh move
 by up to the bound, and walls that only touched can part. What it gives is a clean mark, and a next cut that starts from a clean mesh: without the cure, 12 of 42 such results left

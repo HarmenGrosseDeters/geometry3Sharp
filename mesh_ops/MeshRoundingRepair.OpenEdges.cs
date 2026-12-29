@@ -245,6 +245,8 @@ namespace g3
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
             HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
+            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
+                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;
