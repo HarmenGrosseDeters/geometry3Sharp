@@ -571,7 +571,7 @@ namespace gs
         /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
         /// solid cannot keep has a flag of its own, Losses.OpenSurface. A single piece that can be seen and is long enough counts too, however small its share (LostPieceLength, FilledPieceLength). It does not see smaller losses, a filled hollow, nor added volume. Costs a
         /// copy of the input and a report of its own, for the input's triangles that are not in the result unchanged.
-        /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value, LostSurfaceShare is NaN
+        /// Cancelling (CancelF) during it ends the mark only: Apply() keeps its value (a false then has ResultReason "cancelled"), LostSurfaceShare is NaN
         /// </summary>
         public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
@@ -751,7 +751,7 @@ namespace gs
         /// <summary> the solidify fallback, if it ran (for its statistics); null otherwise </summary>
         public MeshWindingNumberSolidify Solidify;
         /// <summary>
-        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason).
+        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason); "cancelled" if Apply() is false after CancelF was true.
         /// Every Apply() that returns true leaves ResultReason == "" and NotCleanReason(Mesh, CheckSelfIntersections) == "";
         /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
@@ -907,6 +907,11 @@ namespace gs
             if (reversed)
                 given.ReverseOrientation(false);
             bool ok;
+            // (a cancel seen anywhere in the call: no later stage or fallback goes on, and a false reads as cancelled)
+            Func<bool> userCancel = CancelF;
+            CancelLatch latch = userCancel == null ? null : new CancelLatch(userCancel);
+            if (latch != null)
+                CancelF = latch.Cancelled;
             try {
                 ok = apply_unreversed();
             } catch {
@@ -914,6 +919,7 @@ namespace gs
                     given.ReverseOrientation(false);
                 throw;
             } finally {
+                CancelF = userCancel;
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
@@ -927,6 +933,8 @@ namespace gs
                 reversed = false;
             }
             InputReversedAsAWhole = reversed;
+            if (ok == false && latch != null && latch.Seen)
+                ResultReason = "cancelled";
             return ok;
         }
 
