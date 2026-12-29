@@ -217,12 +217,13 @@ Files made for renderers that draw front faces only store a surface twice: every
 ```csharp
 var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union);
 if (!pipeline.Compute())
-    Console.WriteLine(pipeline.Error + (pipeline.Report.UnconfirmedResult != null ? " (Report.UnconfirmedResult holds an unconfirmed result)" : ""));
+    Console.WriteLine(pipeline.Error);   // the defect of the input, what the repair did, and the setting that returns an unconfirmed result
 else
     foreach (SolidBooleanInputRepair r in pipeline.Report.RepairedInputs)
         Console.WriteLine($"input {r.Index}: {r.RepairPath}, volume {r.VolumeBefore} -> {r.VolumeAfter}, triangles {r.TrianglesBefore} -> {r.TrianglesAfter}");
 ```
 
+- **When it gives no answer:** `Status` is that of the first refusal. `Error` starts with its text and goes on with what the repair did, why its result was not taken, and the option that returns it.
 - **Switch it off:** `RepairOnRefusal = false` refuses every defective input, and nothing is repaired or turned. `AutomaticSteps = None` does not switch it off, and `InputRepair = Refuse` does not either: that option is about the repair before the first run. `Diagnose()` judges the inputs as given, so it can say `false` where `Compute()` answers.
 - **Solids that touch:** parts of a repaired file that touch along an edge or at a corner still touch in the result, as in a file that needs no repair, and `Report.OnlyContacts` says so. `MeshRobustRepair` by itself moves them apart by a ten-thousandth of the edge length, because its result must not touch itself.
 - **More answers, with marks:** `RepairOnRefusalRefuseNotConfirmed = false` returns an unconfirmed result with `Report.RepairVolumeNotConfirmed` set, and `RepairOnRefusalNewSurface = true` also lets the repair close openings by a guess. Check the mark then.
@@ -253,7 +254,7 @@ else
   - A tool may be a cutting surface (below). Where one stays a surface there is no solid to compare with, and the volumes of the repaired copies decide (`VolumeIoU`, at least 0.99).
 - **Only confirmed results (default):** two options trade answers for certainty.
   - `RepairOnRefusalNewSurface = false`: only the exact stages of the repair are used, never `Solidify` or `AlphaWrap`, which close openings by a guess and move the whole surface. An input that needs them is refused. `MeshRobustRepair.NewSurfaceFallback = false` is the same for a repair alone; its `ResultReason` then starts with `NewSurfaceNeeded`.
-  - `RepairOnRefusalRefuseNotConfirmed = true`: a result of the repair that would be marked is refused, and an input that is open by more than 0.25 is not repaired at all. `Status` and `Error` are those of the first refusal, `Report.RepairResultRefused` is set, and the step `RepairOnRefusal` says what was not confirmed. The refused result is in `Report.UnconfirmedResult`, if one was made. A result that needed no repair is not refused, also where it is marked.
+  - `RepairOnRefusalRefuseNotConfirmed = true`: a result of the repair that would be marked is refused, and an input that is open by more than 0.25 is not repaired at all. `Status` is that of the first refusal, and `Report.RepairResultRefused` is set. The refused result is in `Report.UnconfirmedResult`, if one was made. A result that needed no repair is not refused, also where it is marked.
   - The same goes for the open tool of a Difference that is open by more than that and is no surface either (an edge with three triangles, or two triangles that face opposite ways): the other inputs are not repaired then, because no repair of them could give an answer.
   - **What the result was made without:** `Report.LeftOutParts` lists the pieces of the inputs that are neither at the surface nor in the solid of the mesh that the boolean used: open sheets that a repair leaves out, and triangles stored with both sides, which cancel in every boolean (also without a repair). Each entry has the input, the first triangle, the number of triangles, the area and the box.
   - **How much that can matter:** `Report.LeftOutVolumeShare` is an estimate from above, relative to the volume of the result: the convex hull of the pieces, their area times their distance from the surface that they lie on, or the space that the piece shuts off: a lid over a pit, or the two lids of a tunnel, which count it once each. In an Intersection, or as the tool of a Difference, a piece counts only where it can reach the solid of the other input. Above 1 % the result is marked with `RepairVolumeNotConfirmed`, and the strict mode refuses a repaired one.
@@ -264,7 +265,7 @@ else
 - **The last run (step `Residue`):** where a run still ends in `RoundingNotClean`, it is done once more and accepts two leftovers that no edit of the rounding can clean. Every other defect is still refused.
   - A splinter of the exact result thinner than 1e-6 of the inputs' diagonal that the rounding had to remove. It is listed in `Report.RoundingRemoved`. A part of an input as given is never given up this way, also where the tool cuts it into several thin pieces: the run is refused where the pieces inside the box of a part have more than 1 % of its volume. Only dust, a part so small that the rounding may move all its vertices to one point, does not stop the result; it is marked (`RepairVolumeNotConfirmed`).
   - A tiny triangle of an input that is unchanged in the result and counts as degenerate only because the result is larger than that input. `Report.InputDegenerateKept` counts them, and `Clean` is false because of them; the result is closed and has no crossing.
-- **If the repair does not help,** `Status` and `Error` are those of the first refusal, and the route step says why.
+- **If the repair does not help,** `Status` is that of the first refusal, and `Error` and the route step say why.
 - **Open tools of a Difference:** closing one can make a solid that nobody meant, so its `OpenShare` (caps over its boundary relative to its area) decides. A box without one face has 0.2, an open half sphere 0.5, a flat sheet 1.
   - Up to an open share of 0.25 it is repaired like the other inputs.
   - Up to an open share of 0.45 it is tried as a cutting surface first. If that is refused as open or as inconsistently oriented, it is closed, `ClosedSurface` is set for it, and the result is always marked with `RepairVolumeNotConfirmed`.

@@ -57,7 +57,8 @@ namespace geometry3Sharp.Tests
         {
             var off = new SolidBooleanPipeline(p.Inputs[0], p.Inputs[1], p.Operation) { RepairOnRefusal = false };
             Assert.False(off.Compute());
-            Assert.Equal((off.Status, off.Error), (p.Status, p.Error));
+            Assert.Equal(off.Status, p.Status);
+            Assert.StartsWith(off.Error.TrimEnd(), p.Error);
             Assert.Null(p.Result);
             Assert.Empty(p.Report.RepairedInputs);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
