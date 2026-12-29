@@ -8,6 +8,7 @@ MeshRobustRepair ("robust") and the three settings of MeshAutoRepair, and the in
   random_rates.py plan  cases.jsonl --source web --first 1600 --count 300 [--shard 0 --shards 8 | --ids a,b]
   random_rates.py run   cases.jsonl rows.jsonl --data DIR       (DIR outside the repository; each file is fetched, used and deleted)
   random_rates.py summary rows*.jsonl
+  random_rates.py hard  rows.jsonl --data DIR [--ids a,b]      (the known hard files of hard_cases.csv, with what changed)
 
 A row holds ids, counts, shares, times and verdicts: no geometry, no path.
 """
@@ -26,6 +27,7 @@ import run_autorepair as ra
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
 MODES = ["robust"] + ra.MODES
+HARD_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard_cases.csv")
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 JUDGE_TIMEOUT_S = 300.0
 MAX_LOST = 0.001            # share of the surface seen from outside that may be missing (farther than 1 % of the diagonal), as PrintPrep
@@ -35,6 +37,34 @@ SOLID_SHARE = 0.5           # a file counts as a solid if at most this share of 
 
 LOOK = ("look_lid", "look_sheets", "look_hollow")       # the judge cannot decide these; they are listed, never counted as right, and somebody looks at each
 NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
+
+
+def plan_hard(out, path=HARD_LIST):
+    """the catalogue of known hard files (docs/internal/qa/hard-cases.md): ids of both sources, with the path of each file"""
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = [{"idx": i, "source": r["source"], "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
+    with open(out, "w") as w:
+        for r in rows:
+            w.write(json.dumps(r) + "\n")
+    print(f"{len(rows)} known hard files of {os.path.basename(path)}")
+    return rows
+
+
+def compare_hard(rows_path, path=HARD_LIST):
+    """each row of the run beside what was seen last; returns the number of files whose verdict or marks differ"""
+    _, rows = load_rows([rows_path])
+    now = {r["id"]: r for r in rows if r["mode"] in ("robust", "load")}
+    changed = 0
+    print("| id | kind | last | now |\n|---|---|---|---|")
+    with open(path, newline="", encoding="utf-8") as f:
+        for c in csv.DictReader(f):
+            r = now.get(c["file_id"])
+            seen = "not run" if r is None else r["verdict"] + ("" if r.get("marks", "None") == "None" else " [" + r["marks"] + "]")
+            differs = r is not None and seen != c["last_result"]
+            changed += differs
+            print(f"| {c['file_id']} | {c['kind']} | {c['last_result']} ({c['last_commit']}) | {seen}{' CHANGED' if differs else ''} |")
+    print(f"{changed} of {len(now)} files run differ from the catalogue")
+    return changed
 
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
@@ -188,6 +218,22 @@ def run(cases, out, data, modes):
     return 0
 
 
+def hard(out, data, ids=(), path=HARD_LIST):
+    """repairs the known hard files (all, or the ids) with MeshRobustRepair and prints what changed. It finds errors and gives no rate."""
+    with tempfile.TemporaryDirectory(prefix="g3hard_") as td:
+        cases = os.path.join(td, "cases.jsonl")
+        rows = plan_hard(cases, path)
+        unknown = sorted(set(ids) - {r["id"] for r in rows})
+        if unknown:
+            sys.exit(f"not in {os.path.basename(path)}: {unknown[:5]}")
+        if ids:
+            with open(cases, "w") as w:
+                w.writelines(json.dumps(r) + "\n" for r in rows if r["id"] in ids)
+        run(cases, out, data, ["robust"])
+    compare_hard(out, path)
+    return 0
+
+
 def load_rows(paths):
     rows = []
     for p in paths:
@@ -287,6 +333,7 @@ def main(argv=None):
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default=",".join(MODES))
+    p = sp.add_parser("hard"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--ids", default="")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     a = ap.parse_args(argv)
@@ -298,6 +345,8 @@ def main(argv=None):
         if any(m not in MODES for m in modes):
             sys.exit(f"modes are {MODES}")
         return run(a.cases, a.rows, a.data, modes)
+    if a.cmd == "hard":
+        return hard(a.rows, a.data, [i for i in a.ids.replace(" ", "").split(",") if i])
     return summary(a.rows, a.planned, a.shards, {i for i in a.without.replace(" ", "").split(",") if i})
 
 

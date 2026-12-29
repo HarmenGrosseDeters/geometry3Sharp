@@ -27,6 +27,37 @@ def judged(vi, ti, vo, to):
     return j
 
 
+class HardList(unittest.TestCase):
+    def test_the_catalogue_is_complete(self):
+        with open(rr.HARD_LIST, newline="", encoding="utf-8") as f:
+            rows = list(rr.csv.DictReader(f))
+        self.assertEqual(len({r["file_id"] for r in rows}), len(rows))
+        for r in rows:
+            self.assertIn(r["source"], rr.LISTS, r["file_id"])
+            self.assertIn(r["file_id"], os.path.basename(r["path"]))
+            self.assertTrue(all(r[k] for k in r), r["file_id"])
+
+    def test_a_change_is_named_and_a_file_not_run_is_not(self):
+        head = "source,file_id,path,triangles,kind,right_result,how_known,last_result,last_commit,ref\n"
+        with tempfile.TemporaryDirectory() as td:
+            cat, run = os.path.join(td, "c.csv"), os.path.join(td, "r.jsonl")
+            with open(cat, "w") as f:
+                f.write(head + "".join(f"web,{i},g/{i}.glb,1,k,w,h,{last},c,r\n" for i, last in (("a", "right"), ("b", "right"), ("c", "refused [OuterSurface]"), ("d", "right"))))
+            with open(run, "w") as f:
+                for i, verdict, marks in (("a", "right", "None"), ("b", "right", "OuterSurface"), ("c", "refused", "OuterSurface")):
+                    f.write(json.dumps({"id": i, "source": "web", "mode": "robust", "verdict": verdict, "marks": marks}) + "\n")
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                self.assertEqual(rr.compare_hard(run, cat), 1)
+        self.assertIn("right [OuterSurface] CHANGED", text.getvalue())
+        self.assertIn("| not run |", text.getvalue())
+
+    def test_an_id_that_is_not_listed_is_refused(self):
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()):
+            rr.hard("unused", "unused", ["no-such-file"])
+        self.assertIn("no-such-file", str(stop.exception))
+
+
 class Judge(unittest.TestCase):
     def setUp(self):
         self.big = box(0, 0, 0, 10, 10, 10)
