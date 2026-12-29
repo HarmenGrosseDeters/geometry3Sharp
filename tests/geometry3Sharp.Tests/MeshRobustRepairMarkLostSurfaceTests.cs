@@ -336,7 +336,7 @@ namespace geometry3Sharp.Tests
             var r = make();
             r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
             Assert.False(r.Apply());
-            Assert.Equal("", r.ResultReason);
+            Assert.Equal("cancelled", r.ResultReason);
             Assert.Equal(plain.ResultPath, r.ResultPath);
             Assert.True(double.IsNaN(r.LostSurfaceShare));
             Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);

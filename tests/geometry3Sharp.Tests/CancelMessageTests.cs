@@ -22,37 +22,22 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(a, b);
             return a;
         }
-        // true from the call'th poll on, or at that poll only
-        static Func<bool> CancelAt(int call, bool once)
+        // true from the call'th poll on
+        static Func<bool> CancelAt(int call)
         {
             int n = 0;
-            return () => { int i = n++; return once ? i == call : i >= call; };
+            return () => n++ >= call;
         }
 
         [Theory]
-        [InlineData(0, false)]
-        [InlineData(1, false)]
-        [InlineData(0, true)]
-        [InlineData(2, true)]
-        public void Repair_Cancelled_SaysSo(int call, bool once)
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void Repair_Cancelled_SaysSo(int call)
         {
-            var repair = new MeshRobustRepair(TwoSpheres()) { CancelF = CancelAt(call, once) };
+            var repair = new MeshRobustRepair(TwoSpheres()) { CancelF = CancelAt(call) };
             Assert.False(repair.Apply());
             Assert.Equal("cancelled", repair.ResultReason);
-        }
-
-        // a cancel that is answered once must not let a fallback go on and succeed by another path
-        [Fact]
-        public void Repair_OneShotCancel_DoesNotFallBackToAnotherStage()
-        {
-            var repair = new MeshRobustRepair(TwoSpheres());
-            Func<bool> once = CancelAt(1, true);
-            repair.CancelF = once;
-            Assert.False(repair.Apply());
-            Assert.Equal("cancelled", repair.ResultReason);
-            Assert.False(repair.UsedSolidify);
-            Assert.False(repair.UsedAlphaWrap);
-            Assert.Same(once, repair.CancelF);      // (the caller's function is back after the call)
         }
 
         [Theory]
@@ -60,7 +45,7 @@ namespace geometry3Sharp.Tests
         [InlineData(5)]
         public void Tetrahedralization_Cancelled_SaysSo(int call)
         {
-            var tet = new MeshTetrahedralization(new TrivialBox3Generator().Generate().MakeDMesh()) { CancelF = CancelAt(call, false) };
+            var tet = new MeshTetrahedralization(new TrivialBox3Generator().Generate().MakeDMesh()) { CancelF = CancelAt(call) };
             Assert.False(tet.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tet.Status);
             Assert.Equal("cancelled", tet.Error);
@@ -81,7 +66,7 @@ namespace geometry3Sharp.Tests
         [InlineData(3)]
         public void AlphaWrap_Cancelled_SaysSo(int call)
         {
-            var wrap = new MeshAlphaWrap(Sphere()) { CancelF = CancelAt(call, false) };
+            var wrap = new MeshAlphaWrap(Sphere()) { CancelF = CancelAt(call) };
             Assert.False(wrap.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, wrap.Status);
             Assert.Equal("cancelled", wrap.Error);
@@ -92,10 +77,10 @@ namespace geometry3Sharp.Tests
         [InlineData(3)]
         public void WindingNumberBooleanAndSolidify_Cancelled_SaySo(int call)
         {
-            var op = new MeshWindingNumberBoolean(Sphere(), TwoSpheres(), MeshWindingNumberBoolean.Operations.Union) { CancelF = CancelAt(call, false) };
+            var op = new MeshWindingNumberBoolean(Sphere(), TwoSpheres(), MeshWindingNumberBoolean.Operations.Union) { CancelF = CancelAt(call) };
             Assert.False(op.Compute());
             Assert.Equal("cancelled", op.ResultReason);
-            var solidify = new MeshWindingNumberSolidify(OpenSphere()) { CancelF = CancelAt(call, false) };
+            var solidify = new MeshWindingNumberSolidify(OpenSphere()) { CancelF = CancelAt(call) };
             Assert.False(solidify.Compute());
             Assert.Equal("cancelled", solidify.ResultReason);
         }

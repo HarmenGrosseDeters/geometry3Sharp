@@ -21,21 +21,13 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            // (a cancel seen anywhere in the call: no later try or fallback goes on, and a false reads as Cancelled)
-            Func<bool> userCancel = CancelF;
-            // (NeverCancel stays as it is: it says that no CancelF was set)
-            CancelLatch latch = userCancel == null || userCancel == NeverCancel ? null : new CancelLatch(userCancel);
-            if (latch != null)
-                CancelF = latch.Cancelled;
             try {
                 bool ok = ComputeWithFallback() && ReportOnResult();
-                if (ok == false && latch != null && latch.Seen)
-                    Status = TetStatus.Cancelled;
                 if (Status == TetStatus.Cancelled)
                     Error = "cancelled";
                 return ok;
             }
-            finally { CancelF = userCancel; InputStructuresBuilt = shared.Built; shared = null; }
+            finally { InputStructuresBuilt = shared.Built; shared = null; }
         }
 
         // what is only reported, once for the result: the parts and holes of an input whose faces cross (RequireSameSolid has compared every try) and the distance of the whole surfaces.
