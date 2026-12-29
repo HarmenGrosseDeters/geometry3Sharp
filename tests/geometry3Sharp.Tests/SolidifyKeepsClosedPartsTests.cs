@@ -100,6 +100,25 @@ namespace geometry3Sharp.Tests
             Assert.True(tree.WindingNumber(new Vector3d(1.0, 0.1, 0.05)) > 0.5);
         }
 
+        // the measure turns its reference the same way: the right result matches it, and in an inside-out file the closed part is still turned
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Fidelity_TurnsTheReferenceLikeTheSolid(bool closedPartInwardToo)
+        {
+            DMesh3 reference = Box(Vector3d.Zero, 0.5);
+            if (closedPartInwardToo)
+                reference.ReverseOrientation();
+            MeshEditor.Append(reference, OpenInsideOut(new Vector3d(5, 0, 0), 1.5, 3));
+            DMesh3 right = Box(Vector3d.Zero, 0.5);
+            MeshEditor.Append(right, Box(new Vector3d(5, 0, 0), 1.5));
+
+            var metrics = new MeshFidelityMetrics(reference, right);
+            Assert.True(metrics.Compute());
+
+            Assert.True(metrics.VolumeIoU > 0.99, "VolumeIoU " + metrics.VolumeIoU);
+        }
+
         [Fact]
         public void Solidify_KeepsTheClosedPart()
         {
