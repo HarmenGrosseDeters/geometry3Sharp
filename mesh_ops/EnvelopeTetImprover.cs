@@ -539,7 +539,7 @@ namespace gs
                 try {
                     while (true) {
                         int place = System.Threading.Interlocked.Increment(ref readyFrom) - 1; if (place >= total) return;
-                        int v; var spin = new System.Threading.SpinWait(); while ((v = System.Threading.Volatile.Read(ref ready[place])) < 0) { if (System.Threading.Volatile.Read(ref failed)) return; spin.SpinOnce(); }
+                        int v; var spin = new System.Threading.SpinWait(); while ((v = System.Threading.Volatile.Read(ref ready[place])) < 0) { if (System.Threading.Volatile.Read(ref failed)) return; spin.SpinOnce(-1); }      // (never asleep: a move takes microseconds, the shortest sleep a millisecond)
                         if (changed[v] >= round - 1) smooth(s, v);
                         foreach (int t in M.VT[v].Span) for (int i = 0; i < 4; ++i) {
                             int u = M.V[4 * t + i]; if (u > v && wait[u] >= 0 && System.Threading.Interlocked.Decrement(ref wait[u]) == 0) System.Threading.Volatile.Write(ref ready[System.Threading.Interlocked.Increment(ref readyTo) - 1], u);
