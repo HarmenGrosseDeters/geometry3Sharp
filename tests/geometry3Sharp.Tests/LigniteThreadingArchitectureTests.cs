@@ -516,7 +516,7 @@ namespace g3.Tests
         [Fact]
         public void ParallelBackgroundCoordinator_UsesBackgroundRoutes_AndStaysBitIdentical()
         {
-            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. A stale reject inside the run was NOT observed (most prepared routes are replaced by a newer prefetch before the coordinator asks for them), so the stale path is pinned by the unit tests above
+            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. The run also refuses a few routes as out of date (3 seen), without asserting it; the stale path is pinned by the unit tests above
             var c = SerialVersusParallelRun(500, excavationNorthEdge: 500f);
             Assert.True(c.ParallelCutBatches > 0);
             Assert.True(c.BackgroundPlanner.JobsSubmitted > 0, "the background planner must have been used");
