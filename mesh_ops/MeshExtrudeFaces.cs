@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -78,6 +78,14 @@ namespace g3
         /// </summary>
         public virtual bool Extrude()
         {
+            if (Mesh != null && Triangles != null) {
+                for (int i = 0; i < Triangles.Length; ++i) {
+                    int tid = Triangles[i];
+                    if (tid < 0 || tid >= Mesh.MaxTriangleID)
+                        throw new ArgumentOutOfRangeException(nameof(Triangles), tid, "MeshExtrudeFaces.Extrude: triangle id is out of range.");
+                }
+            }
+
             MeshEditor editor = new MeshEditor(Mesh);
 
             bool bOK = editor.SeparateTriangles(Triangles, true, out EdgePairs);
