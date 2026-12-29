@@ -185,7 +185,7 @@ namespace geometry3Sharp.Tests
             Assert.True(MovedAtOpenEdges(off, on) > 0);
             Assert.InRange(on.Rounding.OpenEdgePairTests, 1, on.RoundingLeftoverCureMaxPairTests);
             // (the work is on top of the repair's own limit)
-            Assert.Equal(off.Rounding.PairBudget + on.Rounding.OpenEdgePairTests, on.Rounding.PairBudget);
+            Assert.Equal(off.Rounding.PairBudget + on.Rounding.OpenEdgePairTests + on.Rounding.SmallestMovePairTests, on.Rounding.PairBudget);
             Assert.Equal(name.StartsWith("walk") || name == "crossing", on.Rounding.PointWalkRepairs > 0);
         }
 
@@ -219,6 +219,65 @@ namespace geometry3Sharp.Tests
             // the volume stays, within the bound over the surface
             double area = on.Result.TriangleIndices().Sum(t => on.Result.GetTriArea(t));
             Assert.InRange(Math.Abs(Volume(on.Result) - Volume(off.Result)), 0, on.Rounding.MaxLength * area);
+        }
+
+        // the largest move of a vertex between two results with the same vertices, over the bound
+        static double LargestMove(ExactMeshBoolean from, ExactMeshBoolean to)
+        {
+            return from.Result.VertexIndices().Max(v => from.Result.GetVertex(v).Distance(to.Result.GetVertex(v))) / to.Rounding.MaxLength;
+        }
+
+        static T FirstMoves<T>(Func<T> f)
+        {
+            MeshRoundingRepair.FirstMovesOnThisThread = true;
+            try {
+                return f();
+            } finally {
+                MeshRoundingRepair.FirstMovesOnThisThread = false;
+            }
+        }
+
+        static int Moved(ExactMeshBoolean from, ExactMeshBoolean to) { return from.Result.VertexIndices().Count(v => from.Result.GetVertex(v) != to.Result.GetVertex(v)); }
+
+        /// <summary>
+        /// the cure moves no farther than it needs to (#4491): the first move that works is up to the bound long and changes the volume; what stays of it is the size of the defect
+        /// </summary>
+        [Theory]
+        [InlineData(938)]
+        [InlineData(1103)]
+        [InlineData(1634)]
+        public void OnSolids_TheMovesAreSmall(int seed)
+        {
+            ExactMeshBoolean off = Odd("near", seed, false), first = FirstMoves(() => Odd("near", seed, true)), on = Odd("near", seed, true);
+            AssertClean(first);
+            AssertClean(on);
+            Assert.True(LargestMove(off, first) > 0.1, LargestMove(off, first) + " of the bound");
+            Assert.True(LargestMove(off, on) < 1e-3 * LargestMove(off, first), LargestMove(off, on) + " of the bound");
+            Assert.True(Math.Abs(Volume(on.Result) - Volume(off.Result)) <= 1e-3 * Math.Abs(Volume(first.Result) - Volume(off.Result)));
+            Assert.True(Moved(off, on) < Moved(off, first) && on.Rounding.SmallerMoves > 0 && first.Rounding.SmallerMoves == 0);
+            // (the reused instance, and the work it took)
+            Assert.InRange(on.Rounding.SmallestMovePairTests, 1, 100000);
+            DMesh3 again = new DMesh3(on.Result);
+            Assert.True(on.Compute());
+            Assert.Equal("", Invariance.Difference(again, on.Result));
+        }
+
+        /// <summary> a triangle far smaller than the bound needs a move of its own size: the points around it go back, each by itself, and it stays above the limit </summary>
+        [Theory]
+        [InlineData("rim")]
+        [InlineData("three")]
+        [InlineData("contact")]
+        [InlineData("crossing")]
+        [InlineData("walk")]
+        [InlineData("walk2")]
+        [InlineData("open contact")]
+        public void OnOpenSheets_OnlyThePointsThatMustMoveDo(string name)
+        {
+            ExactMeshBoolean off = Union(name, false), first = FirstMoves(() => Union(name, true)), on = Union(name, true);
+            AssertClean(on);
+            Assert.True(LargestMove(off, on) <= LargestMove(off, first));
+            Assert.True(Moved(off, on) < 0.8 * Moved(off, first), Moved(off, on) + " of " + Moved(off, first));
+            Assert.True(SmallestArea(on.Result) >= 1);
         }
 
         static double Volume(DMesh3 m)
