@@ -39,7 +39,8 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal(0.0, D(r["boolean"]["rounding_defect_scale"]));
             Assert.True(B(r["boolean"]["rounding"]["evaluation_limit_reached"]));
-            Assert.False(B(r["boolean"]["rounding_clean"]));
+            Assert.True(B(r["boolean"]["rounding_clean"]));         // the cure of what the rounding leaves has a limit of its own (#4491)
+            Assert.True(B(r["mesh"]["clean"]), r["mesh"].ToJsonString());
             // a scale of 100 grows it to 3.18 times and finishes clean; a ceiling of 1 forbids the growth
             (exit, r) = Run("boolean", s[0], s[1], m.Path_("o2.stl"), "--op", "union", "--rounding-max-pair-tests", "3000", "--rounding-defect-scale", "100");
             Assert.Equal(0, exit);
