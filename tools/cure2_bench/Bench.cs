@@ -397,6 +397,111 @@ class Bench
         return 0;
     }
 
+    record ParPairSpec(string Name, string IdA, string IdB, ExactMeshBoolean.Operations Op, Vector3d OffsetB, double RotDegB);
+
+    static DMesh3 CenterAndNormalizeRot(DMesh3 src, Vector3d offset, double rotDeg)
+    {
+        var m = new DMesh3(src);
+        var b = m.GetBounds();
+        double scale = 1.0 / Math.Max(1e-9, b.MaxDim);
+        Vector3d c = b.Center;
+        bool hasRot = rotDeg != 0;
+        Quaterniond q = hasRot ? Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, rotDeg) : Quaterniond.Identity;
+        foreach (int vid in m.VertexIndices()) {
+            Vector3d v = (m.GetVertex(vid) - c) * scale;
+            if (hasRot) v = q * v;
+            m.SetVertex(vid, v + offset);
+        }
+        return m;
+    }
+
+    static ParPairSpec[] GetParSuite(string suite)
+    {
+        if (suite == "ordinary") {
+            return new[] {
+                new ParPairSpec("p20_101330_109015", "101330", "109015", ExactMeshBoolean.Operations.Intersection, new Vector3d(0.25, 0.20, 0.15), 0),
+                new ParPairSpec("p21_1514905_200083", "1514905", "200083", ExactMeshBoolean.Operations.Union, new Vector3d(0.25, 0.20, 0.15), 0),
+                new ParPairSpec("p22_37962_398304", "37962", "398304", ExactMeshBoolean.Operations.Difference, new Vector3d(0.25, 0.20, 0.15), 0),
+                new ParPairSpec("p24_50879_548864", "50879", "548864", ExactMeshBoolean.Operations.Union, new Vector3d(0.25, 0.20, 0.15), 0),
+                new ParPairSpec("p26_668057_697229", "668057", "697229", ExactMeshBoolean.Operations.Intersection, new Vector3d(0.25, 0.20, 0.15), 0),
+                new ParPairSpec("p28_77508_789085", "77508", "789085", ExactMeshBoolean.Operations.Difference, new Vector3d(0.25, 0.20, 0.15), 0),
+            };
+        }
+        if (suite == "original") {
+            return new[] {
+                new ParPairSpec("S_112834_r1", "112834", "112834", ExactMeshBoolean.Operations.Union, Vector3d.Zero, 1),
+                new ParPairSpec("S_668057_r13", "668057", "668057", ExactMeshBoolean.Operations.Intersection, new Vector3d(0.03, 0.02, 0.01), 13),
+                new ParPairSpec("S_77508_r1", "77508", "77508", ExactMeshBoolean.Operations.Difference, Vector3d.Zero, 1),
+                new ParPairSpec("S_50879_r1", "50879", "50879", ExactMeshBoolean.Operations.Union, Vector3d.Zero, 1),
+                new ParPairSpec("P_112834_112835_c", "112834", "112835", ExactMeshBoolean.Operations.Difference, new Vector3d(0.02, 0.01, 0.01), 11),
+                new ParPairSpec("S_101330_r1", "101330", "101330", ExactMeshBoolean.Operations.Intersection, Vector3d.Zero, 1),
+            };
+        }
+        throw new ArgumentException("Unknown par-scaling suite: " + suite);
+    }
+
+    static int RunParScaling(string cfg, int threads, string suite, int reps, string commit, string modelsDir, string outJson)
+    {
+        if (Environment.ProcessorCount != threads)
+            throw new InvalidOperationException($"Expected ProcessorCount={threads}, got {Environment.ProcessorCount}");
+        ApplyCfg(cfg);
+        var specs = GetParSuite(suite);
+        var loaded = new Dictionary<string, DMesh3>();
+        foreach (var s in specs) {
+            foreach (var id in new[] { s.IdA, s.IdB }) {
+                if (!loaded.ContainsKey(id))
+                    loaded[id] = new DMesh3(StandardMeshReader.ReadMergedMesh(Path.Combine(modelsDir, id + ".stl")), true);
+            }
+        }
+        var proc = Process.GetCurrentProcess();
+        var pairResults = new List<object>();
+        foreach (var s in specs) {
+            DMesh3 a = CenterAndNormalizeRot(loaded[s.IdA], Vector3d.Zero, 0);
+            DMesh3 b = CenterAndNormalizeRot(loaded[s.IdB], s.OffsetB, s.RotDegB);
+            int inTris = a.TriangleCount + b.TriangleCount;
+            new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), s.Op).Compute();
+            var runs = new List<object>();
+            for (int r = 1; r <= reps; ++r) {
+                DMesh3 aRun = new DMesh3(a);
+                DMesh3 bRun = new DMesh3(b);
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                long alloc0 = GC.GetTotalAllocatedBytes(true);
+                long lock0 = System.Threading.Monitor.LockContentionCount;
+                var pause0 = GC.GetTotalPauseDuration();
+                int g0_0 = GC.CollectionCount(0), g1_0 = GC.CollectionCount(1), g2_0 = GC.CollectionCount(2);
+                var cpu0 = proc.TotalProcessorTime;
+                var sw = Stopwatch.StartNew();
+                var eb = new ExactMeshBoolean(aRun, bRun, s.Op);
+                eb.Compute();
+                sw.Stop();
+                long wallUs = sw.ElapsedTicks * 1000000 / Stopwatch.Frequency;
+                long cpuUs = (long)((proc.TotalProcessorTime - cpu0).Ticks / 10);
+                long allocBytes = GC.GetTotalAllocatedBytes(true) - alloc0;
+                long lockCont = System.Threading.Monitor.LockContentionCount - lock0;
+                long pauseUs = (long)((GC.GetTotalPauseDuration() - pause0).Ticks / 10);
+                int gc0 = GC.CollectionCount(0) - g0_0, gc1 = GC.CollectionCount(1) - g1_0, gc2 = GC.CollectionCount(2) - g2_0;
+                string status = eb.Status.ToString();
+                int outTris = eb.Result?.TriangleCount ?? 0;
+                string hash = MeshHash(eb.Result);
+                var phases = eb.PhaseMilliseconds.ToDictionary(kv => kv.Key, kv => kv.Value);
+                runs.Add(new {
+                    rep = r, wall_us = wallUs, cpu_us = cpuUs,
+                    alloc_bytes = allocBytes, lock_contentions = lockCont,
+                    gc_pause_us = pauseUs, gc0, gc1, gc2,
+                    status, out_tris = outTris, hash, phases
+                });
+                Console.WriteLine($"[par][{cfg}][{suite}][t={threads}][{s.Name}][r={r}] {status} wall={wallUs/1000.0:F1}ms cpu={cpuUs/1000.0:F1}ms ({(wallUs>0?(double)cpuUs/wallUs:0):F2}c) lock={lockCont} gc={pauseUs/1000.0:F1}ms({gc0}/{gc1}/{gc2}) hash={hash}");
+            }
+            pairResults.Add(new { name = s.Name, idA = s.IdA, idB = s.IdB, op = s.Op.ToString(), in_tris = inTris, runs });
+        }
+        var wrapper = new {
+            kind = "par-scaling", cfg, commit, suite, threads, proc_count = Environment.ProcessorCount,
+            server_gc = System.Runtime.GCSettings.IsServerGC, cpu_model = ReadCpuModel(), pairs = pairResults
+        };
+        File.WriteAllText(outJson, JsonSerializer.Serialize(wrapper, new JsonSerializerOptions { WriteIndented = false }));
+        return 0;
+    }
+
     static int Main(string[] args)
     {
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true });
@@ -405,6 +510,7 @@ class Bench
         if (args[0] == "bool-batch") return RunBoolBatch(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7], args[8]);
         if (args[0] == "sweep-batch") return RunSweepBatch(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7]);
         if (args[0] == "sweep") return RunSweep(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7]);
+        if (args[0] == "par-scaling") return RunParScaling(args[1], int.Parse(args[2]), args[3], int.Parse(args[4]), args[5], args[6], args[7]);
         return 2;
     }
 }

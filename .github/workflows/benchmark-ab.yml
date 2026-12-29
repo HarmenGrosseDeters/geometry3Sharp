@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Optional single job name (empty = all 4 jobs: 76391_t4, 66480_t4, sweep_t4, bool_t4)'
+        description: 'Optional single job name (empty = all 4 jobs: 76391_t4, 66480_t4, sweep_bool_t4, par_scaling)'
         default: ''
         type: string
 
@@ -30,8 +30,8 @@ jobs:
         job:
           - 76391_t4
           - 66480_t4
-          - sweep_t4
-          - bool_t4
+          - sweep_bool_t4
+          - par_scaling
     steps:
       - name: Skip unselected job
         id: sel
@@ -50,7 +50,7 @@ jobs:
         with:
           ref: 8f1a051341a34442a4abf706dcb10531dc2881cf
           path: lib_cure1
-      - name: Verify and log checked-out SHAs
+      - name: Verify and log checked-out SHAs and CPU topology
         id: shas
         if: steps.sel.outputs.run == 'true'
         run: |
@@ -62,6 +62,11 @@ jobs:
           test "$SHA_CURE1" = "8f1a051341a34442a4abf706dcb10531dc2881cf"
           echo "cure1=$SHA_CURE1" >> "$GITHUB_OUTPUT"
           echo "bench=$SHA_BENCH" >> "$GITHUB_OUTPUT"
+          lscpu || true
+          echo "=== L1d cache sharing ==="
+          for c in /sys/devices/system/cpu/cpu[0-9]*/cache/index0/shared_cpu_list; do
+            echo "$(basename "$(dirname "$(dirname "$c")")"): $(cat "$c")"
+          done
       - uses: actions/setup-dotnet@v4
         if: steps.sel.outputs.run == 'true'
         with:
@@ -73,6 +78,10 @@ jobs:
           set -euo pipefail
           python3 bench/tools/cure2_bench/patch_gparallel.py lib_cure1/core/gParallel.cs
           python3 bench/tools/cure2_bench/patch_gparallel.py bench/core/gParallel.cs
+          if [ "${{ matrix.job }}" = "par_scaling" ]; then
+            python3 bench/tools/cure2_bench/patch_phaseclock.py lib_cure1/math/PredicateStats.cs
+            python3 bench/tools/cure2_bench/patch_phaseclock.py bench/math/PredicateStats.cs
+          fi
           sha=$(sha256sum bench/tools/cure2_bench/patch_gparallel.py | cut -c1-16)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Build cure1 and variants

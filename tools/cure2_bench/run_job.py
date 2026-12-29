@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
-"""Runner for #4570 Cure 2 four-variant A/B GitHub Actions jobs.
+"""Runner for #4570 Cure 2 four-job A/B & parallel-scaling GitHub Actions suite.
 
-Variants: cure1, cap128, cap512, lpt_c (using gParallel.ForRangeLargestFirst).
+Jobs (4 total):
+  - 76391_t4:       cure1 vs cap128 (3 alternating rounds, 4t)
+  - 66480_t4:       cure1 vs cap128 (3 alternating rounds, 4t)
+  - sweep_bool_t4:  cure1 vs cap128 for sweep-batch (10) AND bool-batch (30) (3 alternating rounds each, 4t)
+  - par_scaling:    6 original + 6 ordinary 6-pair suites at 1/2/4t on cure1 + 4t on cap128 (pre-loaded, 3 passes after warm-up)
+
 Never commits meshes or emits local filesystem paths in JSON/Markdown outputs.
 Downloads required Thingi10K STLs into a temp cache and deletes them unconditionally on exit.
 """
@@ -19,10 +24,73 @@ from pathlib import Path
 
 THINGI_URL = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/2d5d3b2f3cd3711028ad75b12788c13b25559ec6/raw_meshes/{id}.stl"
 VARIANTS = ["cure1", "cap128"]
+PAR_IDS = [
+    "101330", "109015",
+    "1514905", "200083",
+    "37962", "398304",
+    "50879", "548864",
+    "668057", "697229",
+    "77508", "789085",
+    "112834", "112835",
+]
+
+
+def read_core_topology():
+    info = {
+        "model": "unknown",
+        "logical_cpus": os.cpu_count() or 0,
+        "real_cores": 0,
+        "l1d_groups": [],
+        "threads_per_core": "",
+        "cores_per_socket": "",
+        "sockets": "",
+        "hypervisor": "",
+    }
+    try:
+        out = subprocess.check_output(["lscpu"], text=True, timeout=10)
+        for line in out.splitlines():
+            if ":" not in line:
+                continue
+            k, v = line.split(":", 1)
+            k, v = k.strip(), v.strip()
+            if k == "Model name":
+                info["model"] = v
+            elif k == "CPU(s)":
+                info["logical_cpus"] = int(v)
+            elif k == "Thread(s) per core":
+                info["threads_per_core"] = v
+            elif k == "Core(s) per socket":
+                info["cores_per_socket"] = v
+            elif k == "Socket(s)":
+                info["sockets"] = v
+            elif k == "Hypervisor vendor":
+                info["hypervisor"] = v
+    except Exception:
+        pass
+    try:
+        groups = sorted({
+            p.read_text(encoding="utf-8").strip()
+            for p in Path("/sys/devices/system/cpu").glob("cpu[0-9]*/cache/index0/shared_cpu_list")
+        })
+        if groups:
+            info["l1d_groups"] = groups
+            info["real_cores"] = len(groups)
+    except Exception:
+        pass
+    if info["real_cores"] == 0:
+        try:
+            cps = int(info["cores_per_socket"] or 0)
+            socks = int(info["sockets"] or 1)
+            if cps > 0:
+                info["real_cores"] = cps * socks
+        except ValueError:
+            pass
+    return info
 
 
 def read_cpu_info():
-    model = "unknown"
+    topo = read_core_topology()
+    model = topo["model"]
     mhz = []
     try:
         for line in Path("/proc/cpuinfo").read_text(encoding="utf-8").splitlines():
@@ -40,7 +108,7 @@ def read_cpu_info():
                 break
     except Exception:
         pass
-    return model, (f"{min(mhz):.1f}/{sum(mhz)/len(mhz):.1f}/{max(mhz):.1f}" if mhz else "n/a"), mem_gb
+    return model, (f"{min(mhz):.1f}/{sum(mhz)/len(mhz):.1f}/{max(mhz):.1f}" if mhz else "n/a"), mem_gb, topo
 
 
 def load_manifest(path: Path):
@@ -102,58 +170,6 @@ def fmt_pct(new, base):
     return f"{(new - base) / base * 100:+.1f}%"
 
 
-def job_spec(job: str, bools, sweeps):
-    if job == "76391_t4":
-        return {
-            "kind": "sweep",
-            "model": "76391",
-            "threads": 4,
-            "variants": VARIANTS,
-            "rounds": 3,
-            "shift0": 0,
-            "ids": ["76391"],
-            "timeout": 480,
-            "time_guard_s": 22 * 60,
-        }
-    if job == "66480_t4":
-        return {
-            "kind": "sweep",
-            "model": "66480",
-            "threads": 4,
-            "variants": VARIANTS,
-            "rounds": 3,
-            "shift0": 0,
-            "ids": ["66480"],
-            "timeout": 480,
-            "time_guard_s": 22 * 60,
-        }
-    if job == "bool_t4":
-        ids = sorted({b["idA"] for b in bools} | {b["idB"] for b in bools})
-        return {
-            "kind": "bool-batch",
-            "only": "all",
-            "threads": 4,
-            "variants": VARIANTS,
-            "rounds": 3,
-            "shift0": 0,
-            "ids": ids,
-            "timeout": 300,
-            "time_guard_s": 24 * 60,
-        }
-    if job == "sweep_t4":
-        return {
-            "kind": "sweep-batch",
-            "threads": 4,
-            "variants": VARIANTS,
-            "rounds": 3,
-            "shift0": 0,
-            "ids": [s["id"] for s in sweeps],
-            "timeout": 360,
-            "time_guard_s": 24 * 60,
-        }
-    raise ValueError(f"Unknown job: {job}")
-
-
 def sanitize_row(d):
     """Strip anything that could contain a filesystem path."""
     if isinstance(d, dict):
@@ -194,6 +210,165 @@ def run_mem_canary(dll: str, out_dir: Path):
     return canary
 
 
+def run_cmd(cmd, threads, timeout, models_dir, log_loops=True):
+    env = os.environ.copy()
+    env["DOTNET_PROCESSOR_COUNT"] = str(threads)
+    env["G3_LOG_LOOP_THREADS"] = "1" if log_loops else "0"
+    t0 = time.monotonic()
+    loop_lines = []
+    rc = -1
+    try:
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+        rc = proc.returncode
+        for line in (proc.stdout or "").splitlines():
+            if line.startswith("[LOOP]"):
+                loop_lines.append(line)
+            else:
+                print("  " + line, flush=True)
+        if proc.stderr:
+            for line in proc.stderr.splitlines()[:20]:
+                print("  STDERR: " + line.replace(str(models_dir), "<models>"), flush=True)
+    except subprocess.TimeoutExpired:
+        print(f"  TIMEOUT after {timeout}s", flush=True)
+        rc = -99
+    return rc, time.monotonic() - t0, loop_lines
+
+
+def append_batch_table(lines, title, results):
+    lines.append("")
+    lines.append(f"### {title}")
+    lines.append("| r | cfg | wall_s | arr_s | arr% | isect | cross | pred | tri | cpu_s | gc_ms | hwm_MB |")
+    lines.append("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    by_cfg = defaultdict(list)
+    for d in results:
+        runs = d.get("runs", [])
+        w = sum(x["wall_s"] for x in runs)
+        a = sum(x["arr_ms"] for x in runs) / 1000.0
+        i = sum(x["isect_ms"] for x in runs) / 1000.0
+        cr = sum(x["cross_ms"] for x in runs) / 1000.0
+        pr = sum(x["predict_ms"] for x in runs) / 1000.0
+        tr = sum(x["triang_ms"] for x in runs) / 1000.0
+        cp = sum(x["cpu_s"] for x in runs)
+        gc = sum(x["gc_pause_ms"] for x in runs)
+        hw = d.get("batch_peak_hwm_mb", -1)
+        by_cfg[d["cfg"]].append((w, a, i, cr, pr, tr, cp, gc, hw))
+        lines.append(f"| {d['rep']} | `{d['cfg']}` | {w:.2f} | {a:.2f} | {(a/w*100 if w>0 else 0):.1f}% | {i:.2f} | {cr:.2f} | {pr:.2f} | {tr:.2f} | {cp:.1f} | {gc:.0f} | {hw:.1f} |")
+    lines.append("")
+    lines.append("| cfg | n | wall_s | spread_s | d_wall | arr_s | d_arr | isect | c+p+t | cpu_s | gc_ms | hwm_MB | hwm_spread_MB |")
+    lines.append("|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+    c1w = med([x[0] for x in by_cfg["cure1"]])
+    c1a = med([x[1] for x in by_cfg["cure1"]])
+    for cfg in VARIANTS:
+        xs = by_cfg[cfg]
+        if not xs:
+            continue
+        ws = [x[0] for x in xs]
+        hws = [x[8] for x in xs]
+        w = med(ws)
+        a = med([x[1] for x in xs])
+        i = med([x[2] for x in xs])
+        cpt = med([x[3] + x[4] + x[5] for x in xs])
+        cp = med([x[6] for x in xs])
+        gc = med([x[7] for x in xs])
+        hw = med(hws)
+        lines.append(f"| `{cfg}` | {len(xs)} | {w:.2f} | {fmt_spread(ws, 2)} | {fmt_pct(w, c1w)} | {a:.2f} | {fmt_pct(a, c1a)} | {i:.2f} | {cpt:.2f} | {cp:.1f} | {gc:.0f} | {hw:.1f} | {fmt_spread(hws, 1)} |")
+
+
+def run_ab_batch(kind, prefix, ids, threads, rounds, timeout, time_guard_s, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches):
+    results = []
+    completed = 0
+    reason = ""
+    for r in range(1, rounds + 1):
+        elapsed = time.monotonic() - t_job0
+        if r > 2 and elapsed > time_guard_s:
+            reason = f"time guard triggered before {prefix} round {r} ({elapsed:.0f}s > {time_guard_s}s)"
+            print(reason, flush=True)
+            break
+        for cfg in rotated(VARIANTS, r - 1):
+            dll, commit = (args.dll_cure1, args.commit_cure1) if cfg == "cure1" else (args.dll_variants, args.commit_variants)
+            out_json = out_dir / f"{prefix}_r{r}_{cfg}.json"
+            if kind == "bool-batch":
+                cmd = ["dotnet", dll, "bool-batch", cfg, str(threads), str(r), commit, str(models_dir), str(manifest), "all", str(out_json)]
+            elif kind == "sweep-batch":
+                cmd = ["dotnet", dll, "sweep-batch", cfg, str(threads), str(r), commit, str(models_dir), str(manifest), str(out_json)]
+            else:
+                cmd = ["dotnet", dll, "sweep", cfg, str(threads), str(r), commit, ids[0], str(models_dir), str(out_json)]
+            print(f"RUN {prefix} r={r} cfg={cfg} t={threads} commit={commit[:12]}", flush=True)
+            rc, dt, loop_lines = run_cmd(cmd, threads, timeout, models_dir, log_loops=True)
+            if out_json.exists() and out_json.stat().st_size > 0:
+                data = sanitize_row(json.loads(out_json.read_text(encoding="utf-8")))
+            else:
+                data = {
+                    "kind": kind, "cfg": cfg, "commit": commit, "cpu_model": cpu_model,
+                    "threads": threads, "rep": r, "status": f"ExitCode:{rc}",
+                    "wall_s": dt, "cpu_s": 0.0, "arr_ms": 0, "isect_ms": 0, "cross_ms": 0,
+                    "predict_ms": 0, "triang_ms": 0, "gc_pause_ms": 0, "gc0": 0, "gc1": 0, "gc2": 0,
+                    "peak_hwm_mb": -1, "hash": "", "out_tris": 0,
+                }
+            data["returncode"] = rc
+            data["loop_logs"] = loop_lines
+            out_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            results.append(data)
+            if loop_lines:
+                print(f"  Loops >=50ms ({len(loop_lines)}):", flush=True)
+                for ll in loop_lines[:10]:
+                    print("    " + ll, flush=True)
+            if "runs" in data:
+                for x in data["runs"]:
+                    key = f"{prefix}:{'p' + str(x['pair']) if 'pair' in x else 's' + str(x['id'])}"
+                    sig = (x.get("status", ""), x.get("out_tris", 0), x.get("hash", ""))
+                    hashes[key].add(sig)
+                    if len(hashes[key]) > 1:
+                        mismatches.append((key, r, cfg, sig))
+            else:
+                key = f"{prefix}:s{ids[0]}"
+                sig = (data.get("status", ""), data.get("out_tris", 0), data.get("hash", ""))
+                if sig[0] == "Success":
+                    hashes[key].add(sig)
+                    if len(hashes[key]) > 1:
+                        mismatches.append((key, r, cfg, sig))
+        completed = r
+    return results, completed, reason
+
+
+def append_par_suite_summary(lines, suite, cfg_data):
+    lines.append("")
+    lines.append(f"### Parallel Scaling — `{suite}` (6 pairs, pre-loaded, 3 passes after warm-up)")
+    lines.append("| cfg | threads | server_gc | wall_ms | cpu_ms | cores | speedup_vs_c1_t1 | lock | gc_ms |")
+    lines.append("|---|---:|---|---:|---:|---:|---:|---:|---:|")
+    base_t1 = None
+    for key in [("cure1", 1), ("cure1", 2), ("cure1", 4), ("cap128", 4)]:
+        d = cfg_data.get(key)
+        if not d or "pairs" not in d:
+            continue
+        tw = sum(med([r["wall_us"] for r in p["runs"]]) for p in d["pairs"]) / 1000.0
+        tc = sum(med([r["cpu_us"] for r in p["runs"]]) for p in d["pairs"]) / 1000.0
+        lk = sum(med([r["lock_contentions"] for r in p["runs"]]) for p in d["pairs"])
+        gp = sum(med([r["gc_pause_us"] for r in p["runs"]]) for p in d["pairs"]) / 1000.0
+        if key == ("cure1", 1):
+            base_t1 = tw
+        sp = (base_t1 / tw) if (base_t1 and tw > 0) else 0.0
+        lines.append(f"| `{key[0]}` | {key[1]} | {d.get('server_gc', False)} | {tw:.1f} | {tc:.1f} | {(tc/tw if tw>0 else 0):.2f} | {sp:.2f}× | {lk:.0f} | {gp:.1f} |")
+    d4 = cfg_data.get(("cure1", 4))
+    if d4 and "pairs" in d4:
+        all_ph = sorted({
+            k[:-9] for p in d4["pairs"] for r in p["runs"] for k in r.get("phases", {})
+            if k.endswith("__wall_us")
+        })
+        rows = []
+        for ph in all_ph:
+            w = sum(med([r.get("phases", {}).get(ph + "__wall_us", 0) for r in p["runs"]]) for p in d4["pairs"]) / 1000.0
+            c = sum(med([r.get("phases", {}).get(ph + "__cpu_us", 0) for r in p["runs"]]) for p in d4["pairs"]) / 1000.0
+            lost = max(0.0, w - c / 4.0)
+            rows.append((lost, ph, w, c))
+        lines.append("")
+        lines.append("Top 5 stages by `lost_w4` (`cure1`, 4 threads):")
+        lines.append("| stage | wall_ms | cpu_ms | cores | lost_w4_ms |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for lost, ph, w, c in sorted(rows, reverse=True)[:5]:
+            lines.append(f"| `{ph}` | {w:.1f} | {c:.1f} | {(c/w if w>0 else 0):.2f} | {lost:.1f} |")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
@@ -212,12 +387,12 @@ def main():
     models_dir = Path(args.models_dir)
     manifest = Path(args.manifest)
     bools, sweeps, _ = load_manifest(manifest)
-    spec = job_spec(args.job, bools, sweeps)
 
-    cpu_model, cpu_mhz, mem_gb = read_cpu_info()
-    nproc = os.cpu_count()
-    print(f"JOB={args.job} kind={spec['kind']} threads={spec['threads']} rounds={spec['rounds']} variants={spec['variants']}", flush=True)
-    print(f"HOST cpu_model={cpu_model!r} nproc={nproc} mhz={cpu_mhz} mem_gb={mem_gb:.2f}", flush=True)
+    cpu_model, cpu_mhz, mem_gb, topo = read_cpu_info()
+    nproc = topo["logical_cpus"]
+    real_cores = topo["real_cores"]
+    print(f"JOB={args.job}", flush=True)
+    print(f"HOST cpu_model={cpu_model!r} logical_cpus={nproc} real_cores={real_cores} l1d_groups={topo['l1d_groups']} tpc={topo['threads_per_core']} cps={topo['cores_per_socket']} mhz={cpu_mhz} mem_gb={mem_gb:.2f}", flush=True)
     print(f"COMMITS lib_cure1={args.commit_cure1} bench_variants={args.commit_variants} gparallel_patch_sha={args.patch_sha}", flush=True)
 
     canary = run_mem_canary(args.dll_cure1, out_dir)
@@ -225,175 +400,131 @@ def main():
         print(f"FAIL: mem-canary out of expected range: {canary}", flush=True)
         return 1
 
-    results = []
     hashes = defaultdict(set)
     mismatches = []
-    completed_rounds = 0
+    all_results = []
     stopped_early_reason = ""
+    completed_summary = ""
     t_job0 = time.monotonic()
 
+    if args.job in ("76391_t4", "66480_t4"):
+        model = args.job.split("_")[0]
+        fetch_ids = [model]
+    elif args.job == "sweep_bool_t4":
+        fetch_ids = sorted({s["id"] for s in sweeps} | {b["idA"] for b in bools} | {b["idB"] for b in bools})
+    elif args.job == "par_scaling":
+        fetch_ids = PAR_IDS
+    else:
+        raise ValueError(f"Unknown job: {args.job}")
+
+    lines = []
+    lines.append(f"## Cure 2 Job: `{args.job}`")
+    lines.append(f"- **CPU:** `{cpu_model}` (`{real_cores}` real cores, `{nproc}` logical CPUs, L1d groups `{topo['l1d_groups']}`, `tpc={topo['threads_per_core']}`, `cps={topo['cores_per_socket']}`, `{cpu_mhz}` MHz, `{mem_gb:.2f}` GiB RAM)")
+    lines.append(f"- **Checked-out SHAs:** `lib_cure1` = `{args.commit_cure1}`, `bench_variants` = `{args.commit_variants}`, `gparallel_patch_sha` = `{args.patch_sha}`")
+    lines.append(f"- **Mem canary (256 MB):** `ok={canary['ok']}`, `delta_hwm={canary['delta_hwm_mb']:.1f} MB` (`{canary['hwm_0_mb']:.1f}->{canary['hwm_256_mb']:.1f}`), `delta_gc={canary['delta_gc_mb']:.1f} MB`")
+
     try:
-        print(f"Fetching {len(spec['ids'])} Thingi10K meshes...", flush=True)
-        for tid in spec["ids"]:
+        print(f"Fetching {len(fetch_ids)} Thingi10K meshes...", flush=True)
+        for tid in fetch_ids:
             fetch_stl(tid, models_dir)
         print(f"Fetch complete in {time.monotonic() - t_job0:.1f}s", flush=True)
 
-        for r in range(1, spec["rounds"] + 1):
-            elapsed = time.monotonic() - t_job0
-            if r > 2 and elapsed > spec["time_guard_s"]:
-                stopped_early_reason = f"time guard triggered before round {r} ({elapsed:.0f}s > {spec['time_guard_s']}s)"
-                print(stopped_early_reason, flush=True)
-                break
-            order = rotated(spec["variants"], spec["shift0"] + r - 1)
-            for cfg in order:
-                if cfg == "cure1":
-                    dll, commit = args.dll_cure1, args.commit_cure1
-                else:
-                    dll, commit = args.dll_variants, args.commit_variants
+        if args.job in ("76391_t4", "66480_t4"):
+            model = args.job.split("_")[0]
+            results, comp, reason = run_ab_batch("sweep", args.job, [model], 4, 3, 480, 22 * 60, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches)
+            all_results.extend(results)
+            completed_summary = f"{comp}/3"
+            stopped_early_reason = reason
+            lines.append(f"- **Threads:** `4` | **Rounds completed:** `{completed_summary}` | **Bit-identity mismatches:** `{len(mismatches)}`")
+            if stopped_early_reason:
+                lines.append(f"- **Stopped early:** {stopped_early_reason}")
+            lines.append("")
+            lines.append("| r | cfg | status | wall_s | arr_s | isect | cross | pred | tri | c+p+t | cpu_s | gc_ms | gc(0/1/2) | hwm_MB | hash |")
+            lines.append("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|")
+            by_cfg = defaultdict(list)
+            for d in results:
+                w = d.get("wall_s", 0.0)
+                a = d.get("arr_ms", 0) / 1000.0
+                i = d.get("isect_ms", 0) / 1000.0
+                cr = d.get("cross_ms", 0) / 1000.0
+                pr = d.get("predict_ms", 0) / 1000.0
+                tr = d.get("triang_ms", 0) / 1000.0
+                cpt = cr + pr + tr
+                cp = d.get("cpu_s", 0.0)
+                gc = d.get("gc_pause_ms", 0.0)
+                gcs = f"{d.get('gc0',0)}/{d.get('gc1',0)}/{d.get('gc2',0)}"
+                hw = d.get("peak_hwm_mb", -1)
+                by_cfg[d["cfg"]].append((w, a, i, cr, pr, tr, cp, gc, hw))
+                lines.append(f"| {d['rep']} | `{d['cfg']}` | {d.get('status','?')} | {w:.2f} | {a:.2f} | {i:.2f} | {cr:.2f} | {pr:.2f} | {tr:.2f} | {cpt:.2f} | {cp:.1f} | {gc:.0f} | {gcs} | {hw:.1f} | `{d.get('hash','')}` |")
+            lines.append("")
+            lines.append("### Medians & Spread vs `cure1`")
+            lines.append("| cfg | n | wall_s | spread_s | d_wall | arr_s | d_arr | isect | c+p+t | cpu_s | gc_ms | hwm_MB | hwm_spread_MB |")
+            lines.append("|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+            c1w = med([x[0] for x in by_cfg["cure1"]])
+            c1a = med([x[1] for x in by_cfg["cure1"]])
+            for cfg in VARIANTS:
+                xs = by_cfg[cfg]
+                if not xs:
+                    continue
+                ws = [x[0] for x in xs]
+                hws = [x[8] for x in xs]
+                lines.append(f"| `{cfg}` | {len(xs)} | {med(ws):.2f} | {fmt_spread(ws, 2)} | {fmt_pct(med(ws), c1w)} | {med([x[1] for x in xs]):.2f} | {fmt_pct(med([x[1] for x in xs]), c1a)} | {med([x[2] for x in xs]):.2f} | {med([x[3]+x[4]+x[5] for x in xs]):.2f} | {med([x[6] for x in xs]):.1f} | {med([x[7] for x in xs]):.0f} | {med(hws):.1f} | {fmt_spread(hws, 1)} |")
 
-                out_json = out_dir / f"{args.job}_r{r}_{cfg}.json"
-                if spec["kind"] == "bool-batch":
-                    cmd = ["dotnet", dll, "bool-batch", cfg, str(spec["threads"]), str(r), commit, str(models_dir), str(manifest), spec["only"], str(out_json)]
-                elif spec["kind"] == "sweep-batch":
-                    cmd = ["dotnet", dll, "sweep-batch", cfg, str(spec["threads"]), str(r), commit, str(models_dir), str(manifest), str(out_json)]
-                else:
-                    cmd = ["dotnet", dll, "sweep", cfg, str(spec["threads"]), str(r), commit, spec["model"], str(models_dir), str(out_json)]
+        elif args.job == "sweep_bool_t4":
+            sw_res, sw_comp, sw_reason = run_ab_batch("sweep-batch", "sweep_t4", [], 4, 3, 360, 14 * 60, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches)
+            bo_res, bo_comp, bo_reason = run_ab_batch("bool-batch", "bool_t4", [], 4, 3, 300, 24 * 60, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches)
+            all_results.extend(sw_res)
+            all_results.extend(bo_res)
+            completed_summary = f"sweep {sw_comp}/3, bool {bo_comp}/3"
+            stopped_early_reason = "; ".join(x for x in (sw_reason, bo_reason) if x)
+            lines.append(f"- **Threads:** `4` | **Rounds completed:** `{completed_summary}` | **Bit-identity mismatches:** `{len(mismatches)}`")
+            if stopped_early_reason:
+                lines.append(f"- **Stopped early:** {stopped_early_reason}")
+            append_batch_table(lines, "Ordinary Sweeps (10 models, 4 threads)", sw_res)
+            append_batch_table(lines, "Ordinary Booleans (30 pairs, 4 threads)", bo_res)
 
-                env = os.environ.copy()
-                env["DOTNET_PROCESSOR_COUNT"] = str(spec["threads"])
-                env["G3_LOG_LOOP_THREADS"] = "1"
-                print(f"RUN job={args.job} r={r} cfg={cfg} t={spec['threads']} commit={commit[:12]}", flush=True)
-                t0 = time.monotonic()
-                loop_lines = []
-                rc = -1
-                try:
-                    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=spec["timeout"], check=False)
-                    rc = proc.returncode
-                    for line in (proc.stdout or "").splitlines():
-                        if line.startswith("[LOOP]"):
-                            loop_lines.append(line)
-                        else:
-                            print("  " + line, flush=True)
-                    if proc.stderr:
-                        for line in proc.stderr.splitlines()[:20]:
-                            print("  STDERR: " + line.replace(str(models_dir), "<models>"), flush=True)
-                except subprocess.TimeoutExpired:
-                    print(f"  TIMEOUT after {spec['timeout']}s", flush=True)
-                    rc = -99
-                dt = time.monotonic() - t0
-
-                if out_json.exists() and out_json.stat().st_size > 0:
-                    data = sanitize_row(json.loads(out_json.read_text(encoding="utf-8")))
-                else:
-                    data = {
-                        "kind": spec["kind"], "cfg": cfg, "commit": commit, "cpu_model": cpu_model,
-                        "threads": spec["threads"], "rep": r, "status": f"ExitCode:{rc}",
-                        "wall_s": dt, "cpu_s": 0.0, "arr_ms": 0, "isect_ms": 0, "cross_ms": 0,
-                        "predict_ms": 0, "triang_ms": 0, "gc_pause_ms": 0, "gc0": 0, "gc1": 0, "gc2": 0,
-                        "peak_hwm_mb": -1, "hash": "", "out_tris": 0,
-                    }
-                data["returncode"] = rc
-                data["loop_logs"] = loop_lines
-                out_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
-                results.append(data)
-
-                if loop_lines:
-                    print(f"  Loops >=50ms ({len(loop_lines)}):", flush=True)
-                    for ll in loop_lines[:15]:
-                        print("    " + ll, flush=True)
-                    if len(loop_lines) > 15:
-                        print(f"    ... ({len(loop_lines) - 15} more in artifact JSON)", flush=True)
-
-                # Hash check
-                if "runs" in data:
-                    for x in data["runs"]:
-                        key = f"p{x['pair']}" if "pair" in x else f"s{x['id']}"
-                        sig = (x.get("status", ""), x.get("out_tris", 0), x.get("hash", ""))
-                        hashes[key].add(sig)
-                        if len(hashes[key]) > 1:
-                            mismatches.append((key, r, cfg, sig))
-                else:
-                    key = f"s{spec.get('model', '?')}"
-                    sig = (data.get("status", ""), data.get("out_tris", 0), data.get("hash", ""))
-                    if sig[0] == "Success":
-                        hashes[key].add(sig)
-                        if len(hashes[key]) > 1:
-                            mismatches.append((key, r, cfg, sig))
-            completed_rounds = r
+        elif args.job == "par_scaling":
+            runs_plan = [
+                ("cure1", 1),
+                ("cure1", 2),
+                ("cure1", 4),
+                ("cap128", 4),
+            ]
+            suite_data = {"original": {}, "ordinary": {}}
+            for suite in ["original", "ordinary"]:
+                for cfg, threads in runs_plan:
+                    dll, commit = (args.dll_cure1, args.commit_cure1) if cfg == "cure1" else (args.dll_variants, args.commit_variants)
+                    out_json = out_dir / f"par_{suite}_{cfg}_t{threads}.json"
+                    cmd = ["dotnet", dll, "par-scaling", cfg, str(threads), suite, "3", commit, str(models_dir), str(out_json)]
+                    print(f"RUN par_scaling suite={suite} cfg={cfg} t={threads} commit={commit[:12]}", flush=True)
+                    rc, dt, loop_lines = run_cmd(cmd, threads, 600, models_dir, log_loops=(cfg == "cure1" and threads == 4))
+                    if out_json.exists() and out_json.stat().st_size > 0:
+                        data = sanitize_row(json.loads(out_json.read_text(encoding="utf-8")))
+                    else:
+                        data = {"kind": "par-scaling", "cfg": cfg, "suite": suite, "threads": threads, "status": f"ExitCode:{rc}", "pairs": []}
+                    data["returncode"] = rc
+                    data["loop_logs"] = loop_lines
+                    out_json.write_text(json.dumps(data), encoding="utf-8")
+                    all_results.append(data)
+                    suite_data[suite][(cfg, threads)] = data
+                    for p in data.get("pairs", []):
+                        for r in p.get("runs", []):
+                            key = f"{suite}:{p['name']}"
+                            sig = (r.get("status", ""), r.get("out_tris", 0), r.get("hash", ""))
+                            hashes[key].add(sig)
+                            if len(hashes[key]) > 1:
+                                mismatches.append((key, cfg, threads, sig))
+            completed_summary = "original+ordinary x (cure1 t1/t2/t4, cap128 t4)"
+            lines.append(f"- **Completed:** `{completed_summary}` | **Bit-identity mismatches:** `{len(mismatches)}`")
+            append_par_suite_summary(lines, "original", suite_data["original"])
+            append_par_suite_summary(lines, "ordinary", suite_data["ordinary"])
     finally:
         if models_dir.exists():
             shutil.rmtree(models_dir, ignore_errors=True)
             print("Deleted downloaded meshes.", flush=True)
 
-    # Build summary markdown (stdout, GITHUB_STEP_SUMMARY, summary.md).
-    lines = []
-    lines.append(f"## Cure 2 Four-Variant Job: `{args.job}`")
-    lines.append(f"- **CPU:** `{cpu_model}` (`{nproc}` vCPUs, `{cpu_mhz}` MHz, `{mem_gb:.2f}` GiB RAM)")
-    lines.append(f"- **Checked-out SHAs:** `lib_cure1` = `{args.commit_cure1}`, `bench_variants` = `{args.commit_variants}`, `gparallel_patch_sha` = `{args.patch_sha}`")
-    lines.append(f"- **Mem canary (256 MB):** `ok={canary['ok']}`, `delta_hwm={canary['delta_hwm_mb']:.1f} MB` (`{canary['hwm_0_mb']:.1f}->{canary['hwm_256_mb']:.1f}`), `delta_gc={canary['delta_gc_mb']:.1f} MB`")
-    lines.append(f"- **Threads:** `{spec['threads']}` | **Rounds completed:** `{completed_rounds}/{spec['rounds']}` | **Bit-identity mismatches:** `{len(mismatches)}`")
-    if stopped_early_reason:
-        lines.append(f"- **Stopped early:** {stopped_early_reason}")
     if mismatches:
-        lines.append(f"- **MISMATCHES:** `{mismatches[:5]}`")
-
-    by_cfg = defaultdict(list)
-    if spec["kind"] in ("bool-batch", "sweep-batch"):
-        lines.append("")
-        lines.append("| r | cfg | wall_s | arr_s | arr% | isect | cross | pred | tri | cpu_s | gc_ms | hwm_MB |")
-        lines.append("|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-        for d in results:
-            runs = d.get("runs", [])
-            w = sum(x["wall_s"] for x in runs)
-            a = sum(x["arr_ms"] for x in runs) / 1000.0
-            i = sum(x["isect_ms"] for x in runs) / 1000.0
-            cr = sum(x["cross_ms"] for x in runs) / 1000.0
-            pr = sum(x["predict_ms"] for x in runs) / 1000.0
-            tr = sum(x["triang_ms"] for x in runs) / 1000.0
-            cp = sum(x["cpu_s"] for x in runs)
-            gc = sum(x["gc_pause_ms"] for x in runs)
-            hw = d.get("batch_peak_hwm_mb", -1)
-            by_cfg[d["cfg"]].append((w, a, i, cr, pr, tr, cp, gc, hw))
-            lines.append(f"| {d['rep']} | `{d['cfg']}` | {w:.2f} | {a:.2f} | {(a/w*100 if w>0 else 0):.1f}% | {i:.2f} | {cr:.2f} | {pr:.2f} | {tr:.2f} | {cp:.1f} | {gc:.0f} | {hw:.1f} |")
-    else:
-        lines.append("")
-        lines.append("| r | cfg | status | wall_s | arr_s | isect | cross | pred | tri | c+p+t | cpu_s | gc_ms | gc(0/1/2) | hwm_MB | hash |")
-        lines.append("|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|")
-        for d in results:
-            w = d.get("wall_s", 0.0)
-            a = d.get("arr_ms", 0) / 1000.0
-            i = d.get("isect_ms", 0) / 1000.0
-            cr = d.get("cross_ms", 0) / 1000.0
-            pr = d.get("predict_ms", 0) / 1000.0
-            tr = d.get("triang_ms", 0) / 1000.0
-            cpt = cr + pr + tr
-            cp = d.get("cpu_s", 0.0)
-            gc = d.get("gc_pause_ms", 0.0)
-            gcs = f"{d.get('gc0',0)}/{d.get('gc1',0)}/{d.get('gc2',0)}"
-            hw = d.get("peak_hwm_mb", -1)
-            by_cfg[d["cfg"]].append((w, a, i, cr, pr, tr, cp, gc, hw))
-            lines.append(f"| {d['rep']} | `{d['cfg']}` | {d.get('status','?')} | {w:.2f} | {a:.2f} | {i:.2f} | {cr:.2f} | {pr:.2f} | {tr:.2f} | {cpt:.2f} | {cp:.1f} | {gc:.0f} | {gcs} | {hw:.1f} | `{d.get('hash','')}` |")
-
-    lines.append("")
-    lines.append("### Medians & Spread vs `cure1`")
-    lines.append("| cfg | n | wall_s | spread_s | d_wall | arr_s | d_arr | isect | c+p+t | cpu_s | gc_ms | hwm_MB | hwm_spread_MB |")
-    lines.append("|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|")
-    c1w = med([x[0] for x in by_cfg["cure1"]])
-    c1a = med([x[1] for x in by_cfg["cure1"]])
-    for cfg in spec["variants"]:
-        xs = by_cfg[cfg]
-        if not xs:
-            continue
-        ws = [x[0] for x in xs]
-        hws = [x[8] for x in xs]
-        w = med(ws)
-        a = med([x[1] for x in xs])
-        i = med([x[2] for x in xs])
-        cpt = med([x[3] + x[4] + x[5] for x in xs])
-        cp = med([x[6] for x in xs])
-        gc = med([x[7] for x in xs])
-        hw = med(hws)
-        lines.append(f"| `{cfg}` | {len(xs)} | {w:.2f} | {fmt_spread(ws, 2)} | {fmt_pct(w, c1w)} | {a:.2f} | {fmt_pct(a, c1a)} | {i:.2f} | {cpt:.2f} | {cp:.1f} | {gc:.0f} | {hw:.1f} | {fmt_spread(hws, 1)} |")
+        lines.append(f"\n- **MISMATCHES:** `{mismatches[:5]}`")
 
     md = "\n".join(lines) + "\n"
     (out_dir / "summary.md").write_text(md, encoding="utf-8")
@@ -401,14 +532,15 @@ def main():
         "job": args.job,
         "cpu_model": cpu_model,
         "nproc": nproc,
+        "real_cores": real_cores,
+        "topology": topo,
         "cpu_mhz": cpu_mhz,
         "mem_gb": round(mem_gb, 2),
         "commit_cure1": args.commit_cure1,
         "commit_variants": args.commit_variants,
         "patch_sha": args.patch_sha,
         "mem_canary": canary,
-        "requested_rounds": spec["rounds"],
-        "completed_rounds": completed_rounds,
+        "completed_summary": completed_summary,
         "stopped_early_reason": stopped_early_reason,
         "mismatches": len(mismatches),
     }, indent=2), encoding="utf-8")
@@ -421,7 +553,7 @@ def main():
     if mismatches:
         print(f"FAIL: {len(mismatches)} bit-identity mismatches!", flush=True)
         return 1
-    if any(d.get("returncode", 0) != 0 or d.get("status", "Success").startswith("Exception:") for d in results):
+    if any(d.get("returncode", 0) != 0 or str(d.get("status", "Success")).startswith("Exception:") for d in all_results):
         print("FAIL: one or more runs failed or threw an exception!", flush=True)
         return 1
     return 0
