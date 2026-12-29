@@ -85,11 +85,12 @@ An input that is not closed (in the winding number sense: every edge used equall
 ### Orientation & SafeRounding Options
 
 - **Orientation (`boolean`):** Closed inputs with flipped faces fail with `inconsistent_orientation` unless `--orientation area_majority` is passed; `--orientation by_nesting` orients an embedded input that is closed modulo 2 by the parity of the crossings of one exact ray per component (the solid is what the surface encloses); `--count-inside-out` reports `boolean.inside_out_cells`.
+- **Models stored inside out (`boolean`):** a closed input, or a closed part of it, that is stored inside out fails with `inside_out_input` where the result would lack its solid; `--no-refuse-inside-out` takes the inputs as given (also `at_least` and `xor` do).
 - **SafeRounding (on by default):** `--no-safe-rounding` disables repair after rounding (`boolean.rounding: null`). Tuning options: `--rounding-max-displacement` (default `1e-5` of diagonal), `--rounding-ulp-factor` (default `256`, for large/UTM coordinates), `--rounding-absolute-tolerance`, `--rounding-max-pair-tests` (default `5M`), `--rounding-defect-scale` (`20000`), `--rounding-max-growth` (`4`), `--strict-rounding` (fails with `rounding_not_clean` rather than writing defects).
 
 ### Additive Result Fields (`boolean` / `resolve`)
 
-- `boolean.status` (`success`, `open_input`, `invalid_input`, `rounding_not_clean`, `inconsistent_orientation`), `boolean.safe_rounding`, `boolean.rounding_clean`, `boolean.contacts`, `boolean.reoriented_triangles`, `boolean.counts` (`null` on early failure).
+- `boolean.status` (`success`, `open_input`, `invalid_input`, `rounding_not_clean`, `inconsistent_orientation`, `inside_out_input`), `boolean.safe_rounding`, `boolean.rounding_clean`, `boolean.contacts`, `boolean.reoriented_triangles`, `boolean.counts` (`null` on early failure).
 - `boolean.rounding`: `initial_intersections`, `remaining_intersections`, `initial_false_contacts`, `remaining_false_contacts`, `remaining_crossed_contacts`, `vertex_removals`, `max_drift`, `max_length`, `smallest_rejected_drift`, `remaining_defect_at` (`[x, y, z]` or `null`), `scale_disparity`, `scale_not_finite`, `evaluation_limit_reached`.
 - On failure (`operation_failed`): `boolean_status`, `boolean_error`, and the `boolean` object.
 
@@ -309,7 +310,7 @@ g3cli convert part.3mf part.glb
 g3cli convert part.obj part.stl --binary=false
 ```
 
-`uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
+`uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free; at the default 1024 such a run can be tried again with 4096, and `chart_limit` is the limit used), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
 
 `convert` preserves vertex normals, colors, UVs, and triangle groups whenever the target format supports them (`obj`, `ply`, `gltf`/`glb`, `g3mesh` for vertex attributes; `obj` and `g3mesh` for triangle groups), and emits a warning in `warnings` when the target format omits attributes present on the input mesh. An attribute that only some parts of a file have, or that has values that are not finite, is left out with a warning; corners of an OBJ file that name no normal or UV where others do, and primitives of one glTF mesh that lack an attribute, get a default, with a warning.
 
@@ -317,7 +318,7 @@ g3cli convert part.obj part.stl --binary=false
 
 ## `solid_boolean` & `solid_boolean_diagnose`
 
-Wraps `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline.cs`) with exact classification, `SafeRounding`, optional verification (`none`, `no_invented_surface`, `rounding_volume`, `exact_quantities`, `topology_preservation`, `input_intent_guard`, `standard`, or comma-separated combinations), optional `BatchUnion` (`off`, `auto`, `force_batched`), optional `SheetExtension` (`off`, `stated_sheets`, `also_auto_routed_tools`), optional reduction, and strongly-typed `remediations[]` on every refusal or actionable warning.
+Wraps `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline.cs`) with exact classification, `SafeRounding`, optional verification (`none`, `no_invented_surface`, `rounding_volume`, `exact_quantities`, `topology_preservation`, `input_intent_guard`, `standard`, or comma-separated combinations), optional `BatchUnion` (`off`, `auto`, `force_batched`), optional `SheetExtension` (`off`, `stated_sheets`), optional reduction, and strongly-typed `remediations[]` on every refusal or actionable warning.
 
 ```bash
 # Fast read-only O(V+T) pre-flight check (no boolean, no output file)

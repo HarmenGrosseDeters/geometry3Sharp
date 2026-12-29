@@ -107,14 +107,11 @@ The diagnosis and the construction are linear in the sheet and dominated by the 
 |---|---|
 | `Off` | none (the default) |
 | `StatedSheets` | only a sheet the caller stated in `InputRoles` (the caller's word that the tool is a cutting surface) |
-| `AlsoAutoRoutedTools` | also an open tool that the pipeline routed to the sheet role by itself (no entry in `InputRoles`); read the warning below |
 
-- **Warning for `AlsoAutoRoutedTools`:** a routed tool may be a closed body that lost a face near the surface, which shape cannot tell from a sheet; it is then continued and cut as an open surface, with `Success`, instead of being repaired by `InputRepair`.
+- **Stated sheets only:** an open tool that the pipeline routes to the sheet role by itself is never extended. It may be a closed body that lost a face near the surface, which shape cannot tell from a sheet, and cutting it as a sheet would give a wrong result with `Success`. To have a short sheet extended, state it in `InputRoles`.
+- **The order of a run:** the direct sheet cut; then the grid retry (`AutomaticSteps`: it answers a rim that is meant to lie in a face, exactly, with no convention); then the extension, on the inputs as given (not the snapped copies of the grid retry). A routed tool goes from the grid retry to the fallback to solids.
 
-  Example: a box tool [3,7]^2 x [2,9.95] without its lid in the cube [0,10]^3: `AutoRepair` without the option gives a closed cavity (volume 872.8); this mode gives an open pocket (872.0), a clean `Solid`, and nothing in `Status` or `ResultKind` says so. The only signals are in `Report.SheetExtensions`: `Stated == false` and `AddedArea`. Use `StatedSheets` where a tool may be such a body.
-- **The order of a run:** the direct sheet cut; then the grid retry (`AutomaticSteps`: it answers a rim that is meant to lie in a face, exactly, with no convention); then the extension, on the inputs as given (not the snapped copies of the grid retry); then, for a routed tool, the fallback to solids. A flush rim is therefore cured by the grid and never extended.
-
-  When `InputRepair = ThickenOpenSheet` is set, unstated open Difference tools bypass the sheet route altogether (so `AlsoAutoRoutedTools` does not run on them; explicit `InputRole.Sheet` tools still use the sheet route and `StatedSheets`).
+  A flush rim is therefore cured by the grid and never extended. When `InputRepair = ThickenOpenSheet` is set, unstated open Difference tools bypass the sheet route altogether (explicit `InputRole.Sheet` tools still use the sheet route and `StatedSheets`).
 - **Several sheets:** the sheet role names one refused sheet. Only that sheet is continued, then the cut is tried again; each sheet at most once per `Compute` (n short sheets: at most n + 1 cuts). A sheet that cuts is not touched.
 
   The strip is checked by the helper against the other tools of the Difference (a solid or a sheet that is fine); another short sheet is left out of that check and is checked when it is extended in its turn, with the first strip among its tools.

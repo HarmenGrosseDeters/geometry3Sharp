@@ -40,6 +40,13 @@ At the default settings, a smooth fill that sticks out as a horn is replaced by 
 
 A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
 
+
+The `TargetEdgeLength` of `SmoothedHoleFill` and `AutoHoleFill` is 0 by default: the fill gets the mean edge length of the hole's boundary, so it is the same at every size of the model. Set a length for a finer or coarser fill. Where the edges of a rim differ widely, that mean can be too long or too short for a smooth fill; look at `FillVertices` and `FillEdgeLength`. A finely meshed rim gets a fine fill: the triangle count grows with the square of the number of rim edges (about 150,000 triangles for a square hole with 1,000 rim edges). Set a longer length where that is too much.
+
+At the default settings, a smooth fill that sticks out as a horn is replaced by the faired one of `RefineAndFair` if that stays within 0.25 of the hole's size beyond the rim (`RefinedAndFaired` is then true). A horn is a fill rising more than 0.25 where the surface beside the rim runs nearly flat into the hole, or more than 1 where it does not lean into the hole (the open end of a tube). Otherwise the smooth fill stays. With a `TargetEdgeLength` of your own nothing is replaced.
+
+A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
+
 For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
 
 - The setting is for holes that you know to be flat. Where the rim is flat but the missing part was not (a cut-off cap or dome), the smooth fill came closer more often: without smoothing 46 of 227 such fills got worse and 19 better.
@@ -93,8 +100,7 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 - **Namespace & class:** `gs.MeshWindingNumberSolidify`
 - **Input / mutability:** Read-only input; writes a new closed `DMesh3` to `Result`.
 - **Guarantees & limits:** Reconstructs a closed solid from soups, overlapping parts, or large holes by contouring the generalized winding number. Features smaller than the grid cell size are lost. Contour post-processing simplifies with localized self-intersection replay (falling back to a full checked pass if needed) so outputs remain closed, manifold, and self-intersection-free.
-
-  A contour that still self-intersects after that (walls thinner than about a cell) is computed once more at half the cell; if that one self-intersects too, `Compute()` returns `false` with `ResultReason = SelfIntersectingResult` (`RetryOnSelfIntersections = false` skips the check).
+- **Self-intersecting contours:** A contour that still self-intersects after that (walls thinner than about a cell) is computed once more at half the cell; if that one self-intersects too, `Compute()` returns `false` with `ResultReason = SelfIntersectingResult`. With coordinates beyond a million cells, crossing corners are first moved by at most 1/1000 of the cell; without a crossing left, the result is returned. `RetryOnSelfIntersections = false` skips the check.
 - **Local-refinement grow-round retention (default on, `#2546`):** In `WindingContouring.ContourRefined`, when the initial local region fits within `MaxLocalFraction` and a neighbor-grow round pushes it past the cap, the local refinement (and following non-manifold rounds) is kept instead of rebuilding globally; a later new refinement level above `MaxLocalFraction` still falls back globally.
 
   Survey across 23 grow-triggering models (4 Thingi10K + 19 procedural): median time `0.614×` (`22/23` faster, `0` regressions, `23/23` clean), median Hausdorff `0.565%` of diagonal (max `4.1%` on Thingi10K `147736`).

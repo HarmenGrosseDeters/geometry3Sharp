@@ -53,6 +53,8 @@ namespace gs
 		}
 
 		internal const int MaxRankedCandidatesPerEdge = 64;
+		internal bool RefineSearch = true;	// (tests) false: the cells as wide as asked for; the same result, slower where one is crowded
+		internal int SearchRefinements;		// (tests) how many times the cells of the search were made finer
 		internal const int MaxRankedPairs = 65536;
 		internal long LastRankedPairs { get; private set; }
 
@@ -139,13 +141,17 @@ namespace gs
 				AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
 				double cellSize = bounds.MaxDim / hashN;
 				if (absDist > cellSize) cellSize = absDist;
-				hash.Build(cellSize, bounds.Min);
+				if (RefineSearch)
+					hash.BuildForBalls(cellSize, bounds.Min, absDist);
+				else
+					hash.Build(cellSize, bounds.Min);
+				SearchRefinements = hash.Refinements;
 
 				int[] buffer = new int[1024];
 				foreach ( int eid in Mesh.BoundaryEdgeIndices() ) {
 					Vector3d midpt = Mesh.GetEdgePoint(eid, 0.5);
 					int N;
-					while (hash.FindInBall(midpt, absDist, buffer, out N) == false)
+					while (hash.FindInBallInOrder(midpt, absDist, buffer, out N) == false)
 						buffer = new int[2 * buffer.Length];        // too many points for the buffer: grow it
 					if (N == 1 && buffer[0] != eid)
 						throw new Exception("MergeCoincidentEdges.Apply: how could this happen?!");

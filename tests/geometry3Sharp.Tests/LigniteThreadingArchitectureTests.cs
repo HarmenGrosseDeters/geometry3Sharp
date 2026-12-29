@@ -451,7 +451,7 @@ namespace g3.Tests
         }
 
         /// <summary> Two coordinators on equal terrain, one serial and one with the parallel cut batches and the background planner, run for <paramref name="steps"/> steps; asserts they are bit-identical and returns the parallel one. Interlocks off so that both excavators keep cutting (with them on, the scenario stops after a handful of cuts and no batch or job ever happens). </summary>
-        static AutoMineCoordinator SerialVersusParallelRun(int steps)
+        static AutoMineCoordinator SerialVersusParallelRun(int steps, float excavationNorthEdge = 580f)
         {
             var opts = new MiningOptions {
                 Method = MiningMethod.FullBlockParallel,
@@ -462,7 +462,7 @@ namespace g3.Tests
                 BatterDeg = 42f,
                 Spec = ExcavatorSpec.Bagger288
             };
-            var excZone = new List<Vector2> { new Vector2(220f, 440f), new Vector2(780f, 440f), new Vector2(780f, 580f), new Vector2(220f, 580f) };
+            var excZone = new List<Vector2> { new Vector2(220f, 440f), new Vector2(780f, 440f), new Vector2(780f, excavationNorthEdge), new Vector2(220f, excavationNorthEdge) };
             var dumpZone = new List<Vector2> { new Vector2(220f, 120f), new Vector2(780f, 120f), new Vector2(780f, 260f), new Vector2(220f, 260f) };
 
             var storeSerial = MakeBenchedTerrain(upperHeightM: 24.0, faceSlopeDeg: 35.0);
@@ -482,8 +482,8 @@ namespace g3.Tests
             for (int step = 0; step < steps; ++step) {
                 coordSerial.Step(24.0f, 0.05f, storeSerial, netSerial, out _);
                 coordPar.Step(24.0f, 0.05f, storePar, netPar, out _);
+                coordPar.BackgroundPlanner.WaitAll();   // a route job started in this step is ready for the next: how many are committed does not depend on the machine's speed
             }
-            coordPar.BackgroundPlanner.WaitAll();
 
             Assert.Equal(HashTiles(storeSerial), HashTiles(storePar));
             Assert.Equal(BitConverter.DoubleToInt64Bits(storeSerial.ExcavatedM3), BitConverter.DoubleToInt64Bits(storePar.ExcavatedM3));
@@ -512,12 +512,12 @@ namespace g3.Tests
             Assert.NotEqual(BitConverter.DoubleToInt64Bits(a1), BitConverter.DoubleToInt64Bits(b1));
         }
 
-        [Trait("Category", "Nightly")]   // 66 s: the run is the check (the background jobs only start once an excavator reaches a later station, after about 4000 steps)
+        [Trait("Category", "Nightly")]   // about a minute: the run is the check (the background jobs only commit once an excavator reaches a later station, at about step 300 of this narrow zone; in the 580 m zone at about step 3000, over half an hour on a runner, #4586)
         [Fact]
         public void ParallelBackgroundCoordinator_UsesBackgroundRoutes_AndStaysBitIdentical()
         {
-            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. A stale reject inside the run was NOT observed (most prepared routes are replaced by a newer prefetch before the coordinator asks for them), so the stale path is pinned by the unit tests above
-            var c = SerialVersusParallelRun(4500);
+            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. The run also refuses 3 routes as out of date, without asserting it; the stale path is pinned by the unit tests above
+            var c = SerialVersusParallelRun(500, excavationNorthEdge: 500f);
             Assert.True(c.ParallelCutBatches > 0);
             Assert.True(c.BackgroundPlanner.JobsSubmitted > 0, "the background planner must have been used");
             Assert.True(c.BackgroundPlanner.JobsCommitted > 0, "at least one background route must have been committed");   // mutant: TryTakeValidRoute discards every route -> fails here

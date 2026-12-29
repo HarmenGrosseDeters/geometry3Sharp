@@ -91,13 +91,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(Repair(m, false)) ?? "");
         }
 
-        // MeshRobustRepair and SolidBooleanPipeline set the flag: their repaired copies stay what they were
+        // MeshRobustRepair and SolidBooleanPipeline set the flag: it keeps fills that cross the surface, but a crack is closed for them too (#4098)
         [Fact]
-        public void ExactPipelines_GetTheFillAsBefore()
+        public void ExactPipelines_GetTheCrackClosedToo()
         {
             var repair = new MeshAutoRepair(CreaseTJunctionBox()) { KeepIntersectingFills = true };
             Assert.True(repair.Apply());
-            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh) ?? "");
         }
     }
 }

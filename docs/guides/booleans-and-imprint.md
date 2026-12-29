@@ -32,7 +32,8 @@ if (op.Compute() && op.RoundingClean) {
 ```
 
 `Union` and `Intersection` work the same way. Both inputs must be closed, with triangles that face outward. An open input is
-refused (`OpenInput`). The inputs are not changed.
+refused (`OpenInput`). A part stored inside out that would be lost is refused too
+(`InsideOutInput`, [details](booleans-options.md#input-orientation--open-meshes)). The inputs are not changed.
 
 More: [inputs, rounding, budgets and limits](booleans-options.md).
 
