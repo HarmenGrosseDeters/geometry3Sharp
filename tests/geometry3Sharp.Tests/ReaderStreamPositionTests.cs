@@ -45,6 +45,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ball.MakeDMesh().TriangleCount, builder.Meshes.Sum(m => m.TriangleCount));
         }
 
+        // a caller that read part of the file and did not go back gets the whole mesh or an error, never a part of it with Ok
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void StreamLeftInsideTheFile_GivesAllOrAnError(bool binary)
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = 4 };
+            sphere.Generate();
+            DMesh3 mesh = sphere.MakeDMesh();
+            byte[] file = Bytes("stl", binary, mesh);
+            int errors = 0;
+            for (int position = 1; position < file.Length; ++position) {
+                using var stream = new MemoryStream(file);
+                stream.Position = position;
+                var builder = new DMesh3Builder();
+
+                IOReadResult result = StandardMeshReader.ReadFile(stream, "stl", ReadOptions.Defaults, builder);
+
+                if (result.code == IOCode.Ok)
+                    Assert.True(builder.Meshes.Sum(m => m.TriangleCount) == mesh.TriangleCount, "position " + position);
+                else
+                    errors++;
+            }
+            Assert.True(binary ? errors == file.Length - 1 : errors > file.Length / 2);
+        }
+
+        // two text files in one stream: the second is read from its start
+        [Fact]
+        public void TextStlBehindAnother_IsRead()
+        {
+            var box = new TrivialBox3Generator();
+            box.Generate();
+            byte[] file = Bytes("stl", false, box.MakeDMesh());
+            using var stream = new MemoryStream();
+            stream.Write(file, 0, file.Length);
+            stream.Write(file, 0, file.Length);
+            stream.Position = file.Length;
+            var builder = new DMesh3Builder();
+
+            IOReadResult result = StandardMeshReader.ReadFile(stream, "stl", ReadOptions.Defaults, builder);
+
+            Assert.True(result.code == IOCode.Ok, result.message);
+            Assert.Equal(12, builder.Meshes.Sum(m => m.TriangleCount));
+        }
+
         // a stream written and not rewound
         [Theory]
         [InlineData("stl", true)]
