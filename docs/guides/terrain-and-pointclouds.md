@@ -97,6 +97,40 @@ More: [point cloud processing](#point-cloud-processing).
 
 ---
 
+## Tiled Multi-LOD Terrain (`TerrainTilePyramid`)
+
+- **Experimental:** needs `#pragma warning disable G3EXP006` (see the README).
+- **Namespace & classes:** `gs.TerrainTilePyramid`, `gs.TerrainTile`, `gs.TerrainTilePyramidStatus`
+- **Example:** [TerrainTilePyramidExample.cs](../examples/TerrainTilePyramidExample.cs)
+- **Settings:** `Grid`, `TileSize` (cells per edge, default `128`, remainder tiles allowed on East/North), `LevelCount` (default `4`), `HeightError` (level-0 bound, default `0.1`), and `CancelF`. Level `l` targets error `HeightError * 4^l` with no extra schedule option.
+- **Guarantees & limits:**
+  - Reuses `TerrainGridTin` with no second triangulator. Shared interior seams are computed from the symmetric two-cell strip around each seam with its outer walls pre-selected (`E2W`) using global grid indices, so adjacent tiles at the same level share bit-identical seam vertices and edges regardless of build order or thread count.
+  - Whenever an interior point still forces a diagonal flip across a corner or border strip and prevents convergence, a synchronous monotone seam rescue pass adds the missing integer seam nodes on both neighbours and rebuilds the affected pair until every valid tile meets `SurfaceError <= GuaranteedError` with `Status == Ok`.
+  - Each `TerrainTile` exposes `SurfaceMesh` (pure terrain surface for error checks, collision, and height queries) and `MeshWithWalls` (strictly 2-manifold surface plus downward walls on shared interior seams with data on both sides). Walls drop to `minZ(seam) - 2 * maxLevelError` (corners at the minimum of their two incident seams), closing cracks across any pair of adjacent levels without knowing the neighbour's level.
+  - `TileOrigin` places XY at the tile center and Z at the shared `SharedDatumZ` midpoint so 32-bit exports preserve precision at large (e.g. UTM) coordinates.
+  - Outer map borders and one-sided coastlines (missing data) carry no walls; empty tiles report `HasData == false`.
+  - Results are bit-identical across parallel and serial execution (`gParallel`) and under power-of-two scaling.
+
+```csharp
+using g3;
+using gs;
+
+#pragma warning disable G3EXP006
+var pyramid = new TerrainTilePyramid {
+    Grid = grid,
+    TileSize = 128,
+    LevelCount = 4,
+    HeightError = 0.1
+};
+if (!pyramid.Compute())
+    Console.WriteLine($"{pyramid.Status}: {pyramid.Message}");
+TerrainTile finest = pyramid.GetTile(0, 0, 0);
+// finest.SurfaceMesh (terrain only), finest.MeshWithWalls (crack-free render mesh)
+#pragma warning restore G3EXP006
+```
+
+---
+
 ## Certified Slope Design (`TerrainSlopeDesign`)
 
 - **Namespace & classes:** `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopePiece`, `SlopeRamp`, `CatchLine`, `TargetHeightLine`
