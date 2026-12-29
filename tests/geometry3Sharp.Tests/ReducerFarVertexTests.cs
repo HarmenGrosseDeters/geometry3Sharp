@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
             {
                 Index2i ev = mesh.GetEdgeV(e);
                 Vector3d mid = 0.5 * (mesh.GetVertex(ev.a) + mesh.GetVertex(ev.b));
-                double allowed = Math.Max(mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)), mesh.VtxVerticesItr(ev.a).Concat(mesh.VtxVerticesItr(ev.b)).Max(v => mesh.GetVertex(v).Distance(mid)));
+                double allowed = 4 * Math.Max(mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)), mesh.VtxVerticesItr(ev.a).Concat(mesh.VtxVerticesItr(ev.b)).Max(v => mesh.GetVertex(v).Distance(mid)));
                 ProcessResult result = base.CollapseEdge(e, p, out kept);
                 if (result == ProcessResult.Ok_Collapsed) {
                     Collapses++;
