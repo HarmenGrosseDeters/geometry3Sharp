@@ -73,8 +73,8 @@ More: [handle-based deformation](#handle-based-deformation).
 
 ### Cut with a plane
 
-`SolidPlaneCut` keeps a closed solid closed. It refuses an open mesh, as most
-[GLB files load](file-formats.md#glb-meshes-are-often-open): join them first.
+`SolidPlaneCut` keeps a closed solid closed. It refuses an open mesh, as
+[GLB files often load](file-formats.md#glb-meshes-are-often-open): repair it first.
 
 ```csharp
 var cut = new SolidPlaneCut(mesh, Vector3d.Zero, Vector3d.AxisZ);

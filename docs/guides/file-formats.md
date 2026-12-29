@@ -71,7 +71,7 @@ else
     Console.WriteLine(repair.ResultReason);
 ```
 
-`new MergeCoincidentEdges(mesh).Apply()` only joins equal corners and keeps the triangles. That is enough for a box, but many models stay open or cross themselves, so check `MeshRobustRepair.NotCleanReason(mesh)` after it. Where the repair has to change the surface, it can fill openings, remove inner surfaces and lose normals, texture coordinates and colours: compare the result with the file. More: [Repair a broken file](repair-and-wrapping.md#repair-a-broken-file).
+`new MergeCoincidentEdges(mesh).Apply()` only joins equal corners and keeps the triangles. That is enough for a box, but many models stay open or cross themselves, so check `MeshRobustRepair.NotCleanReason(mesh)` after it. Either way, a joined corner keeps only one of its normals, texture coordinates and colours, so sharp edges and texture seams can look wrong afterwards. Where the repair has to change the surface, it can also fill openings, remove inner surfaces and drop these attributes altogether: compare the result with the file. More: [Repair a broken file](repair-and-wrapping.md#repair-a-broken-file).
 
 ### Which files `ReadMesh` reads
 
