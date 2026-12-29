@@ -119,13 +119,14 @@ namespace g3
             return groups;
         }
 
-        // the other edge of the point triangle t that has a length: two of its three have one, and from is one of them
-        int other_side(int t, int from)
+        // the other edge of the point triangle t between two exact points: two of its three are, and from is one of them. (By the points, not by the positions: the rounding can put
+        // all three corners at one position, and then no edge has a length)
+        int other_side(int t, int from, List<int> ids)
         {
             Index3i te = Mesh.GetTriEdges(t);
             for (int k = 0; k < 3; ++k) {
                 Index2i ev = Mesh.GetEdgeV(te[k]);
-                if (te[k] != from && Mesh.GetVertex(ev.a) != Mesh.GetVertex(ev.b))
+                if (te[k] != from && (ids[ev.a] != ids[ev.b] || Mesh.GetVertex(ev.a) != Mesh.GetVertex(ev.b)))
                     return te[k];
             }
             return -1;
@@ -145,7 +146,9 @@ namespace g3
                         continue;
                     int e = te[k], at = t;
                     while (at >= 0 && gone.Contains(at)) {
-                        e = other_side(at, e);
+                        e = other_side(at, e, ids);
+                        if (e < 0)
+                            return false;       // (a safeguard: no such triangle is known)
                         at = other_of(e, at);
                     }
                     if (at >= 0 && te[k] < e)
