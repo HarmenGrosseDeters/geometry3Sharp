@@ -677,6 +677,50 @@ namespace gs
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;
+        // the hole fills of the repair stage of the attempt behind the result (area: of the largest, in the caller's units; NaN: the stage did not run, or a RepairF), whether
+        // the result was made from that stage's mesh, the lids of CapCurvedSheets, and the surface area of the input as given (the caller's units)
+        int stageFillCount, capFillCount;
+        double stageFillArea = double.NaN, capFillArea, givenSurfaceArea;
+        bool fillsInResult, resultIsInput;      // (resultIsInput: the input as given or its exact resolve, with no fill of the repair stage)
+        DMesh3 repairedMesh;
+
+        // the fills behind the result; false: not known for all of it (area NaN then, count: those that are known)
+        bool fill_numbers(out int count, out double area)
+        {
+            count = 0;
+            area = double.NaN;
+            if (ResultPath == ResultPaths.None && stoppedBeforeNewSurface == false)
+                return false;
+            if (ResultPath == ResultPaths.PassThrough) {
+                area = 0;
+                return true;
+            }
+            count = capFillCount;
+            if (fillsInResult) {
+                count += stageFillCount;
+                if (double.IsNaN(stageFillArea))
+                    return false;
+                area = Math.Max(capFillArea, stageFillArea);
+                return true;
+            }
+            if (resultIsInput) {
+                area = capFillArea;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// the number of openings that were closed with added surface which the result was made with: the hole fills of the repair step (MeshAutoRepair.HoleFillCount), where the
+        /// result comes from that step's mesh, and the lids put on curved open sheets before it. What the solidify and the alpha wrap close by themselves is not counted;
+        /// LargestHoleFillShare is NaN where the result was made that way from the input, so that 0 then means "not known"
+        /// </summary>
+        public int HoleFillCount { get { fill_numbers(out int count, out _); return count; } }
+        /// <summary>
+        /// the area of the largest of these fills or lids as a share of the surface area of the input (can be above 1). A caller can read from it that a wide hole was closed with
+        /// a guess, eg 0.001 is a tenth of a percent of the surface. 0: nothing was closed. NaN: not known (no result, or a solidify or alpha wrap made from the input; with RepairF)
+        /// </summary>
+        public double LargestHoleFillShare { get { return fill_numbers(out _, out double area) && givenSurfaceArea > 0 ? area / givenSurfaceArea : double.NaN; } }
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -867,6 +911,7 @@ namespace gs
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
+                repairedMesh = null;
                 resultTree = null;
                 readCopy = readCopyOf = null;
             }
@@ -901,6 +946,9 @@ namespace gs
             // unused vertices are no part of the solid, but far away they would make every threshold relative to the
             // diagonal (degenerate area, solidify cell size, wrap alpha) meaningless
             MeshEditor.RemoveUnusedVertices(Mesh);
+            givenSurfaceArea = 0;
+            foreach (int tid in Mesh.TriangleIndices())
+                givenSurfaceArea += Mesh.GetTriArea(tid);
             // a diagonal that is not finite (an extent above about 1e154, or coordinates that are not finite): every
             // threshold relative to it would be infinite (the repair collapsed whole components); not repaired, Mesh not
             // replaced
@@ -1155,6 +1203,10 @@ namespace gs
             ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
+            stageFillCount = capFillCount = 0;
+            stageFillArea = double.NaN;
+            capFillArea = 0;
+            fillsInResult = resultIsInput = false;
             PassedThroughTriangles = 0;
             LooseTrianglesLeftOut = 0;
             PassThroughFellBack = false;
@@ -1597,7 +1649,10 @@ namespace gs
             var partKind = new MeshRobustRepairLostPartKind(partsInput);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
-            CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
+            double capArea = 0;
+            CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps, out capArea) : 0;
+            capFillCount = CurvedSheetsCapped;
+            capFillArea = capArea * frameAreaBack();
             CurvedSheetCapsRefused = refusedCaps;
             inputStamp = Mesh.ShapeTimestamp;
             end_phase("pre_cap_sheets");
