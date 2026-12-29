@@ -205,10 +205,11 @@ namespace g3
         {
             bool doBoundary = PreserveBoundaryShape && BoundaryQuadricWeight > 0;
             bool doFeatures = FeatureAngle > 0 && FeatureQuadricWeight > 0;
-            if (doBoundary == false && doFeatures == false)
+            // (the rim of a sheet that has the same triangles on both sides has no boundary edge, but the planes of the triangles leave it as free as a
+            // boundary. It is held whatever PreserveBoundaryShape says: it is no boundary, and its vertices can still move)
+            bool doRims = BoundaryQuadricWeight > 0 && RimDot > -1;
+            if (doBoundary == false && doFeatures == false && doRims == false)
                 return;
-            // (the rim of a sheet that has the same triangles on both sides has no boundary edge, but the planes of the triangles leave it as free as a boundary)
-            bool doRims = doBoundary && RimDot > -1;
             double featureDot = Math.Cos(FeatureAngle * MathUtil.Deg2Rad);
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
@@ -218,9 +219,7 @@ namespace g3
                 double w = AreaWeightedQuadrics ? ((b - a) * quadricScale).LengthSquared : 1.0;
 
                 bool rim = doRims && et.b != DMesh3.InvalidID && tri_normal(et.a).Dot(tri_normal(et.b)) < RimDot;
-                if (et.b == DMesh3.InvalidID || rim) {
-                    if (doBoundary == false)
-                        continue;
+                if (et.b == DMesh3.InvalidID ? doBoundary : rim) {
                     Vector3d n = tri_normal(et.a);
                     Vector3d fe = (b - a) * quadricScale;       // (in the frame: an edge length above 1e154 or below 1e-154 over- or underflows in Length)
                     Vector3d m = fe.Cross(n);
@@ -229,7 +228,8 @@ namespace g3
                     QuadricError q = plane_quadric(m, a);
                     vertQuadrics[ev.a].Add(BoundaryQuadricWeight * w, ref q);
                     vertQuadrics[ev.b].Add(BoundaryQuadricWeight * w, ref q);
-                } else if (doFeatures) {
+                }
+                if (doFeatures && et.b != DMesh3.InvalidID) {
                     Vector3d n0 = tri_normal(et.a), n1 = tri_normal(et.b);
                     if (n0.Dot(n1) >= featureDot)
                         continue;
