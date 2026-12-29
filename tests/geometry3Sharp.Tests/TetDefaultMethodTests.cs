@@ -26,12 +26,12 @@ namespace geometry3Sharp.Tests
         static void AssertWithoutWrap(MeshTetrahedralization t)
         {
             Assert.True(t.Status == TetStatus.Success, t.Status + ": " + t.Error); Assert.Null(t.Error); Assert.Null(t.EnvelopeRefusal); Assert.Equal(1, t.Counts["envelope"]); Assert.False(t.Counts.ContainsKey("envelope_fallback"));
-            Assert.Null(t.Wrap); Assert.Equal((0.0, 0.0, 0.0), (t.UsedAlpha, t.UsedOffset, t.UsedFloor)); Assert.Null(TetMeshQuality.NotValidReason(t.Result)); Assert.True(t.Result.ToSurfaceMesh().IsClosed()); Assert.NotNull(t.Fidelity);
+            Assert.Null(t.Wrap); Assert.False(t.UsedWrap); Assert.Equal((0.0, 0.0, 0.0), (t.UsedAlpha, t.UsedOffset, t.UsedFloor)); Assert.Null(TetMeshQuality.NotValidReason(t.Result)); Assert.True(t.Result.ToSurfaceMesh().IsClosed()); Assert.NotNull(t.Fidelity);
             TetQualityStatistics q = TetMeshQuality.Measure(t.Result); Assert.Equal(q.MinDihedral.Worst, t.Targets.WorstMinDihedral);
         }
         static void AssertOfTheWrap(MeshTetrahedralization expected, MeshTetrahedralization t)
         {
-            Assert.Equal((expected.Status, expected.Error, expected.UsedAlpha, expected.UsedOffset), (t.Status, t.Error, t.UsedAlpha, t.UsedOffset)); AssertSame(expected.Result, t.Result); Assert.Equal(expected.Counts, t.Counts); Assert.NotNull(t.Wrap); Assert.Null(t.SmallPartsKept);
+            Assert.Equal((expected.Status, expected.Error, expected.UsedAlpha, expected.UsedOffset), (t.Status, t.Error, t.UsedAlpha, t.UsedOffset)); AssertSame(expected.Result, t.Result); Assert.Equal(expected.Counts, t.Counts); Assert.NotNull(t.Wrap); Assert.True(t.UsedWrap); Assert.Null(t.SmallPartsKept);
         }
 
         [Fact]
@@ -166,6 +166,78 @@ namespace geometry3Sharp.Tests
         public void AnyNumberOfThreads_GivesTheSame()
         {
             foreach (int threads in new[] { 1, 2, 4 }) { MeshTetrahedralization t = Tets(Crossing(), x => x.MaxThreads = threads); AssertSame(Reference.Value.Result, t.Result); Assert.Equal(Reference.Value.Counts, t.Counts); }
+        }
+
+        [Fact]
+        public void UsedWrap_MatchesEveryWayToResult()
+        {
+            DMesh3 box = Box(0, 0, 0, 10, 10, 10);
+
+            // 1. Default Automatic on closed box -> wrap-free envelope
+            MeshTetrahedralization env = Tets(box);
+            Assert.True(env.Status == TetStatus.Success && env.Result != null);
+            Assert.Equal(1, env.Counts["envelope"]);
+            Assert.False(env.UsedWrap);
+
+            // 2. KeepInputSurface -> wrap-free input surface
+            var keep = new MeshTetrahedralization(box) { KeepInputSurface = true };
+            Assert.True(keep.Compute(), keep.Error);
+            Assert.NotNull(keep.Result);
+            Assert.Null(keep.Wrap);
+            Assert.False(keep.UsedWrap);
+
+            // 3. SurfaceTolerance succeeding -> wrap-free tolerance envelope
+            var tolOk = new MeshTetrahedralization(box) { SurfaceTolerance = 0.01 };
+            Assert.True(tolOk.Compute(), tolOk.Error);
+            Assert.Equal(1, tolOk.Counts["surface_tolerance"]);
+            Assert.False(tolOk.UsedWrap);
+
+            // 4. SurfaceTolerance falling back to wrap
+            var tolFb = new MeshTetrahedralization(box) { SurfaceTolerance = 0.01, SurfaceToleranceMaxTriangles = 1 };
+            Assert.True(tolFb.Compute(), tolFb.Error);
+            Assert.Equal(1, tolFb.Counts["surface_tolerance_fallback"]);
+            Assert.NotNull(tolFb.Result);
+            Assert.True(tolFb.UsedWrap);
+
+            // 5. Explicit Method = AlphaWrap
+            MeshTetrahedralization explicitWrap = Wrapped(box);
+            Assert.NotNull(explicitWrap.Result);
+            Assert.True(explicitWrap.UsedWrap);
+
+            // 6. Automatic falling back from envelope refusal
+            MeshTetrahedralization envFb = Tets(box, x => x.EnvelopeForTest = e => { Coarse(e); e.MaxTets = 10; });
+            Assert.Equal(1, envFb.Counts["envelope_fallback"]);
+            Assert.NotNull(envFb.Result);
+            Assert.True(envFb.UsedWrap);
+
+            // 7. Automatic on open input -> wrap
+            MeshTetrahedralization openWrap = Tets(Open());
+            Assert.NotNull(openWrap.Result);
+            Assert.True(openWrap.UsedWrap);
+
+            // 8. Automatic with a size setting -> switches to wrap
+            MeshTetrahedralization sized = Tets(box, x => x.TargetEdgeLength = 2.0);
+            Assert.NotNull(sized.Result);
+            Assert.False(sized.Counts.ContainsKey("envelope"));
+            Assert.True(sized.UsedWrap);
+
+            // 9. Automatic with shape limits turned off -> wrap
+            MeshTetrahedralization noLimits = Tets(box, x => { x.MaxVolumeError = 0; x.RequireSameTopology = false; });
+            Assert.NotNull(noLimits.Result);
+            Assert.True(noLimits.UsedWrap);
+
+            // 10. Reuse after a wrap run when refused (CavityInput) or cancelled -> Result is null, UsedWrap is false
+            sized.Mesh = And(Box(0, 0, 0, 10, 10, 10), Turned(Box(3, 3, 3, 7, 7, 7)));
+            Assert.False(sized.Compute());
+            Assert.Equal(TetStatus.CavityInput, sized.Status);
+            Assert.Null(sized.Result);
+            Assert.False(sized.UsedWrap);
+
+            var cancelled = new MeshTetrahedralization(box) { Method = TetMethod.AlphaWrap, CancelF = () => true };
+            Assert.False(cancelled.Compute());
+            Assert.Equal(TetStatus.Cancelled, cancelled.Status);
+            Assert.Null(cancelled.Result);
+            Assert.False(cancelled.UsedWrap);
         }
     }
 }

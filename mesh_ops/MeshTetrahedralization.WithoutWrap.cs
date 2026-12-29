@@ -30,6 +30,8 @@ namespace gs
         /// wrap, which often lose them too
         /// </summary>
         public bool? SmallPartsKept { get; private set; }
+        /// <summary> true if the last <see cref="Compute"/> built <see cref="Result"/> with the alpha wrap (false for wrap-free envelope, <see cref="KeepInputSurface"/>, <see cref="SurfaceTolerance"/>, or when <see cref="Result"/> is null) </summary>
+        public bool UsedWrap { get { return Result != null && Wrap != null; } }
 
         internal Action<MeshEnvelopeTetrahedralization> EnvelopeForTest;
 
