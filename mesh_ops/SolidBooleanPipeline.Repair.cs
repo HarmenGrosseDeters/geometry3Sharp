@@ -860,7 +860,7 @@ namespace gs
                 invalidOptionTag = "Verification";
                 return fail(PipelineStatus.InvalidInput, "Verification is not a defined value", total);
             }
-            if (SheetExtension < SheetExtensionModes.Off || SheetExtension > SheetExtensionModes.AlsoAutoRoutedTools) {
+            if (SheetExtension < SheetExtensionModes.Off || SheetExtension > SheetExtensionModes.StatedSheets) {
                 invalidOptionTag = "SheetExtension";
                 return fail(PipelineStatus.InvalidInput, "SheetExtension is not a defined value", total);
             }

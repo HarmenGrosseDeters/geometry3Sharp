@@ -2015,7 +2015,7 @@ namespace gs
                     return false;
             }
             try {
-                var arrangement = new ExactMeshBoolean(new[] { mesh }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                var arrangement = new ExactMeshBoolean(new[] { mesh }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     Orientation = ExactMeshBoolean.OrientationModes.AreaMajority,
                     SafeRounding = false
                 };

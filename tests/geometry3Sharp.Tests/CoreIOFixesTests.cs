@@ -757,7 +757,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, mesh.VertexCount);
             Assert.Equal(1, mesh.TriangleCount);
             Assert.Equal(new Vector3d(0, 1, 2), mesh.GetVertex(2));
-            Assert.Empty(warnings);
+            // colours and normals are named as left out (#4551)
+            if (off.StartsWith("COFF") || off.StartsWith("NOFF") || off.StartsWith("CNOFF"))
+                Assert.Contains("are not read", Assert.Single(warnings));
+            else
+                Assert.Empty(warnings);
         }
 
         [Theory]
