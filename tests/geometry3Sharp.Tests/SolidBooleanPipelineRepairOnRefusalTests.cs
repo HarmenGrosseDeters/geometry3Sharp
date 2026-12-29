@@ -374,7 +374,7 @@ namespace geometry3Sharp.Tests
                 Assert.False(on.Compute());
                 Assert.Null(on.Result);
                 Assert.Equal(off.Status, on.Status);
-                Assert.Equal(off.Error, on.Error);
+                Assert.StartsWith(off.Error.TrimEnd(), on.Error);
                 Assert.Equal(Names(off) + ",RepairOnRefusal", Names(on));
                 Assert.Contains("looks like a cutting surface", on.Report.Route.Last().Change);
                 Assert.Empty(on.Report.RepairedInputs);
@@ -490,7 +490,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, n);
             Assert.Null(p.Result);
             Assert.Equal(off.Status, p.Status);
-            Assert.Equal(off.Error, p.Error);
+            Assert.StartsWith(off.Error.TrimEnd(), p.Error);
             Assert.Empty(p.Report.RepairedInputs);
             Assert.False(p.Report.RepairVolumeNotConfirmed);
             Assert.Contains("refused input 1", p.Report.Route.Last(s => s.Name == "RepairOnRefusal").Change);
@@ -590,7 +590,7 @@ namespace geometry3Sharp.Tests
                 Assert.False(on.Compute());
                 Assert.Null(on.Result);
                 Assert.Equal(off.Status, on.Status);
-                Assert.Equal(off.Error, on.Error);
+                Assert.StartsWith(off.Error.TrimEnd(), on.Error);
                 Assert.Equal(off.BooleanStatus, on.BooleanStatus);
                 Assert.Equal(off.SheetReason, on.SheetReason);
                 Assert.Contains("MeshRobustRepair refused input 1", on.Report.Route.Last().Change);
@@ -688,7 +688,7 @@ namespace geometry3Sharp.Tests
             var on = new SolidBooleanPipeline(inputs, Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, RepairOnRefusal = true, RepairOnRefusalNewSurface = true, RepairOnRefusalRefuseNotConfirmed = false, ConfigureBoolean = b => booleans++ };
             Assert.False(on.Compute());
             Assert.Equal(3, booleans);      // (the run, the last run of the conflict search and the step Residue)
-            Assert.Equal(off.Error, on.Error);
+            Assert.StartsWith(off.Error.TrimEnd(), on.Error);
             Assert.StartsWith("BooleanFailed: RoundingNotClean", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Reason);
             Assert.Contains("nothing to repair", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
             // a repair that leaves nothing of the first input's solid (here: a repair of the test puts a box around everything in the tool's place) is no answer to a rounding refusal
@@ -707,8 +707,9 @@ namespace geometry3Sharp.Tests
             Assert.False(on.Compute());
             Assert.Null(on.Result);
             Assert.Equal(off.Status, on.Status);
-            Assert.Equal(off.Error, on.Error);
+            Assert.StartsWith(off.Error.TrimEnd(), on.Error);
             Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
+            Assert.EndsWith(" The run with repaired copies of the inputs (RepairOnRefusal) gave no answer either: its result is empty although the first input is not", on.Error.TrimEnd('.'));
             // nothing of the rejected run stays, its provenance neither (at the effort limit of the rounding no other run comes after it)
             input = 0;
             on.TrackFaceProvenance = true;
@@ -732,10 +733,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, runs);
             Assert.Null(on.Result);
             Assert.Equal(PS.OpenInput, on.Status);
-            Assert.Equal(off.Error, on.Error);
+            Assert.StartsWith(off.Error.TrimEnd(), on.Error);
             Assert.Equal(off.BooleanStatus, on.BooleanStatus);
             Assert.Equal(Names(off) + ",RepairOnRefusal", Names(on));
             Assert.Contains("it failed too (BooleanFailed: BudgetExceeded", on.Report.Route.Last().Change);
+            Assert.Contains(" The run with repaired copies of the inputs (RepairOnRefusal) gave no answer either: BooleanFailed: BudgetExceeded", on.Error);
             Assert.Empty(on.Report.RepairedInputs);
             Assert.Equal(off.Report.InputClosed, on.Report.InputClosed);
             Assert.Equal(off.Report.Remediations.Select(r => r.ActionId), on.Report.Remediations.Select(r => r.ActionId));
@@ -763,7 +765,7 @@ namespace geometry3Sharp.Tests
             Assert.False(on.Compute());
             Assert.True(repaired);
             Assert.Contains("it failed too (BooleanFailed: BudgetExceeded", on.Report.Route.Last().Change);
-            Assert.Equal(off.Error, on.Error);
+            Assert.StartsWith(off.Error.TrimEnd(), on.Error);
             Assert.Equal(Text(off), Text(on));
         }
 

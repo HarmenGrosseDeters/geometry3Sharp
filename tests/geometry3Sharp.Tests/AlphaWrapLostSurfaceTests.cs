@@ -140,10 +140,10 @@ namespace geometry3Sharp.Tests
         [InlineData(0.35, true)]
         public void LostFromHalfAPercentOfTheDiagonalOn(double depth, bool lost)
         {
-            // the diagonal is 49, so surface is lost from 0.245 on. The floor of the groove is 1.4 % of the surface
+            // the diagonal is 49, so surface is lost from 0.245 on. The floor of the groove is 2 % of the surface
             MeshAlphaWrap w = Wrap(Slotted(4, depth), x => { x.RelativeAlpha = 5; x.RelativeOffset = 4000; });
             Assert.Equal(lost, w.LostSurface);
-            Assert.InRange(w.LostSurfaceShare, lost ? 0.008 : 0, lost ? 0.016 : 0);
+            Assert.InRange(w.LostSurfaceShare, lost ? 0.018 : 0, lost ? 0.022 : 0);
         }
 
         [Fact]
