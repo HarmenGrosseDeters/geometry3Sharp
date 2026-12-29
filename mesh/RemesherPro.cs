@@ -848,7 +848,7 @@ namespace gs
                 }
 
                 Vector3d curpos = mesh.GetVertex(vID);
-                Vector3d projPos = vBufferV[vID] / vBufferVWeights[vID];
+                Vector3d projPos = projected_border_place(vID, vBufferV[vID] / vBufferVWeights[vID]);
                 if (curpos.EpsilonEqual(projPos, moved_tolerance(curpos)))
                     return;
 

@@ -260,6 +260,7 @@ namespace geometry3Sharp.Tests
         [InlineData("projected")]
         [InlineData("pro")]
         [InlineData("pro projected")]
+        [InlineData("pro sharp projected")]
         public void BordersDoNotCrossEachOther(string how)
         {
             var crossed = new List<string>();
@@ -273,11 +274,29 @@ namespace geometry3Sharp.Tests
                     r.SeparateSweeps = r.KeepNarrowGaps = r.EnableSplits = false;
                     r.MaxEdgeLength = 0.01 * edge;
                 }
-                if (r is RemesherPro pro) pro.FastestRemesh();
+                if (how == "pro sharp projected") ((RemesherPro)r).SharpEdgeReprojectionRemesh(10, 5);
+                else if (r is RemesherPro pro) pro.FastestRemesh();
                 else for (int k = 0; k < 8; ++k) r.BasicRemeshPass();
                 if (MeshRepairMetrics.HasSelfIntersections(m)) crossed.Add($"{kind}/{seed}");
             }
             Assert.True(crossed.Count == 0, string.Join(" ", crossed));
+        }
+
+        // on a bent surface the other border lies a little beside the plane of the triangle, here in the next cell of the grid
+        [Theory]
+        [InlineData(0.05, true)]
+        [InlineData(-0.05, true)]
+        [InlineData(0.3, false)]
+        public void ABorderALittleBesideThePlaneCounts(double height, bool crosses)
+        {
+            var m = new DMesh3();
+            foreach (double z in new[] { 0, height }) {
+                double x = z == 0 ? 0 : 0.4, y = z == 0 ? 0 : 0.2, at = height > 0 ? 0.98 : 1.02;
+                int a = m.AppendVertex(new Vector3d(x, y, at + z)), b = m.AppendVertex(new Vector3d(x + 1, y, at + z)), c = m.AppendVertex(new Vector3d(x + 0.5, y + 1, at + z));
+                m.AppendTriangle(a, b, c);
+            }
+            var r = new Remesher(m) { MaxEdgeLength = 1 };
+            Assert.Equal(crosses, r.border_would_cross(0, 1));
         }
 
         // the borders of another sheet, half an edge above, are no obstacle: the two come out about as fine as each alone
