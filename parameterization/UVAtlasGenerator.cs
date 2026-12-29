@@ -144,9 +144,10 @@ namespace g3
         /// <summary> fraction of the unit square covered (after packing) </summary>
         public double Coverage;
         /// <summary>
-        /// the gap kept between the charts' bounding rectangles and to the border of the unit square after packing
-        /// (UVPacker.AchievedPadding): at least Padding, within 1e-9 relative and the rounding of placing the charts, unless
-        /// PaddingLowered; 0 without Pack or when packing failed
+        /// the gap kept between the charts (their bounding rectangles for UVPacker, or exact Euclidean edge gap when
+        /// UVOutlinePacker improves coverage) and to the border of the unit square after packing: at least Padding,
+        /// within 1e-9 relative and the rounding of placing the charts, unless PaddingLowered; 0 without Pack or when
+        /// packing failed
         /// </summary>
         public double AchievedPadding;
         /// <summary>
@@ -255,6 +256,7 @@ namespace g3
             Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
             Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
             DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
+            UsedOutlinePacking = other.UsedOutlinePacking;
         }
 
         // the atlas with at most MaxCharts charts; limitReached: a computation used all of them
@@ -282,6 +284,7 @@ namespace g3
         bool compute(int localFrom)
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
+            UsedOutlinePacking = false;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
@@ -389,6 +392,10 @@ namespace g3
         internal int DistanceSplitShare = 500;
         /// <summary> for tests: runs on the second thread before its segmentation </summary>
         internal Action AheadStarted;
+        /// <summary> internal switch for A/B benchmarks (no public user option) </summary>
+        internal bool UseOutlinePacking = true;
+        /// <summary> internal diagnostic: true when the last Compute() used UVOutlinePacker </summary>
+        internal bool UsedOutlinePacking;
 
         // the first segmentation of a component's charts, on another thread: a function of the mesh (only read) and its
         // arguments, so the result is that of the call it replaces, whatever the threads do
@@ -891,14 +898,34 @@ namespace g3
 
             string packError = null;
             Vector2d[] unitUV = null;           // unpacked UVs at unit scale, for Distortion (both sides of it at unit scale)
+            UVOverlap preOverlap = null;
+            int preCollapsed = 0;
+            ParameterizationDistortion preDistortion = null;
             if (Pack) {
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
                 ParameterizationResult pr = packer.Compute();
                 if (pr.Succeeded) {
-                    UV = pr.UV;
-                    Coverage = packer.Coverage;
-                    AchievedPadding = packer.AchievedPadding;
-                    PaddingLowered = !pr.Converged;
+                    UVOutlinePacker outPacker = null;
+                    ParameterizationResult opr = null;
+                    if (UseOutlinePacking) {
+                        outPacker = new UVOutlinePacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
+                        opr = outPacker.ComputeWithBaseline(packer, pr, false);
+                    }
+                    if (outPacker != null && !outPacker.UsedFallback && opr.Succeeded) {
+                        UV = opr.UV;
+                        Coverage = outPacker.Coverage;
+                        AchievedPadding = outPacker.AchievedPadding;
+                        PaddingLowered = outPacker.AchievedPadding < Padding - 1e-9;
+                        preOverlap = outPacker.FinalOverlap;
+                        preCollapsed = outPacker.CollapsedCount;
+                        preDistortion = opr.Distortion;
+                        UsedOutlinePacking = true;
+                    } else {
+                        UV = pr.UV;
+                        Coverage = packer.Coverage;
+                        AchievedPadding = packer.AchievedPadding;
+                        PaddingLowered = !pr.Converged;
+                    }
                 } else
                     packError = "packing failed (" + pr.Status + "): " + pr.Error;   // fails closed below: the UVs are unpacked
             }
@@ -922,9 +949,9 @@ namespace g3
                     SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
             }
 
-            Distortion = ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
+            Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
             if (Pack) {
-                Overlap = UVOverlap.Compute(atlas, UV);
+                Overlap = preOverlap ?? UVOverlap.Compute(atlas, UV);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
             } else {
                 // charts are not placed: test each chart by itself, with the triangle ids of AtlasMesh
@@ -936,7 +963,7 @@ namespace g3
                     merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV)), discToAtlasT[ci]);
                 }
             }
-            CollapsedTriangleCount = CollapsedTriangles(atlas, Overlap);
+            CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
             FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);
             bool overflow = false;
             foreach (int v in atlas.VertexIndices()) {

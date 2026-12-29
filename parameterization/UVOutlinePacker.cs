@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Experimental outline-packing prototype beside UVPacker (#4508, test-only branch, no PR).
+// Outline-based UV chart packer beside UVPacker (#4508).
 // The coarse bitmask occupancy grid and dilation approach follows the idea of jpcy/xatlas (MIT License,
 // https://github.com/jpcy/xatlas); this C# implementation is written from scratch and uses exact 2D
 // triangle-AABB conservative rasterization, Euclidean disc Minkowski dilation (not Chebyshev), proper
@@ -11,7 +11,7 @@ using System.Collections.Generic;
 namespace g3
 {
     /// <summary>
-    /// Experimental outline-based UV chart packer (prototype beside <see cref="UVPacker"/>).
+    /// Outline-based UV chart packer used beside <see cref="UVPacker"/>.
     /// Places true rasterized chart outlines (conservatively rasterized and dilated by Euclidean
     /// <see cref="Padding"/>) onto a coarse <c>ulong</c> bitmask grid, trying proper 0/90/180/270
     /// degree rotations so concave/curved strips can interlock and small charts can tuck into voids.
@@ -90,17 +90,33 @@ namespace g3
 
         public ParameterizationResult Compute()
         {
-            UsedFallback = false;
-            FallbackReason = null;
-            BinarySearchSteps = 0;
-            PlacementChecks = 0;
-
             var baseline = new UVPacker(Mesh) {
                 UV = UV,
                 Padding = Padding,
                 ScaleChartsToSurfaceArea = ScaleChartsToSurfaceArea
             };
             ParameterizationResult baseRes = baseline.Compute();
+            return ComputeWithBaseline(baseline, baseRes, true);
+        }
+
+        internal ParameterizationResult ComputeWithBaseline(UVPacker baseline, ParameterizationResult baseRes, bool computeBaselineOverlap)
+        {
+            UsedFallback = false;
+            FallbackReason = null;
+            BinarySearchSteps = 0;
+            PlacementChecks = 0;
+            ScaleUsed = 0;
+            GridCellSize = 0;
+            MinBorderDistance = 0;
+            MinChartGap = 0;
+            FinalOverlap = null;
+            CollapsedCount = 0;
+            Coverage = 0;
+            AchievedPadding = 0;
+            ChartCount = 0;
+            TriangleChart = null;
+            Result = null;
+
             if (!baseRes.Succeeded) {
                 Result = baseRes;
                 UsedFallback = true;
@@ -109,16 +125,48 @@ namespace g3
             }
 
             if (GridResolution < 32 || GridResolution > 2048) {
-                return UseBaseline(baseline, baseRes, "unsupported grid resolution");
+                return UseBaseline(baseline, baseRes, "unsupported grid resolution", computeBaselineOverlap);
             }
             if (Padding < 0 || Padding >= UVPacker.MaxPadding) {
-                return UseBaseline(baseline, baseRes, "invalid padding");
+                return UseBaseline(baseline, baseRes, "invalid padding", computeBaselineOverlap);
+            }
+            if (baseline.ChartCount <= 1) {
+                return UseBaseline(baseline, baseRes, "single chart", computeBaselineOverlap);
+            }
+
+            int G = GridResolution;
+            GridCellSize = 1.0 / G;
+            double padCellsF = Padding * G;
+            int margin = (int)Math.Ceiling(padCellsF);
+            int usable = G - 2 * margin;
+            if (usable < 4) {
+                return UseBaseline(baseline, baseRes, "padding leaves no grid room", computeBaselineOverlap);
+            }
+
+            // Fast exact scale-cap skip when UVPacker already oriented every chart to its ContMinBox2 frame.
+            // Because UVOutlinePacker only tries 0/90/180/270 degree rotations of that same frame inside the
+            // usable grid square, no scale above baseline is possible if either the longest chart side exceeds
+            // usable / G or the packed area already exceeds (usable / G)^2.
+            double usableFrac = (double)usable / G;
+            if (baseline.Coverage >= usableFrac * usableFrac + 1e-9) {
+                return UseBaseline(baseline, baseRes, "area already at grid ceiling", computeBaselineOverlap);
+            }
+            if (baseline.AllowRotation && baseline.UnrotatedCharts == 0 && baseline.ChartBounds != null && baseline.ChartBounds.Count == baseline.ChartCount) {
+                double maxBoxDim = 0.0;
+                for (int ci = 0; ci < baseline.ChartBounds.Count; ++ci) {
+                    AxisAlignedBox2d b = baseline.ChartBounds[ci];
+                    double d = Math.Max(b.Width, b.Height);
+                    if (d > maxBoxDim) maxBoxDim = d;
+                }
+                if (maxBoxDim > usableFrac + 1e-9) {
+                    return UseBaseline(baseline, baseRes, "longest chart caps scale at grid border", computeBaselineOverlap);
+                }
             }
 
             IList<Vector2d> srcUV = UV;
             if (srcUV == null) {
                 if (!Mesh.HasVertexUVs)
-                    return UseBaseline(baseline, baseRes, "mesh has no vertex UVs");
+                    return UseBaseline(baseline, baseRes, "mesh has no vertex UVs", computeBaselineOverlap);
                 var arr = new Vector2d[Mesh.MaxVertexID];
                 foreach (int v in Mesh.VertexIndices())
                     arr[v] = (Vector2d)Mesh.GetVertexUV(v);
@@ -127,7 +175,7 @@ namespace g3
 
             List<Chart> charts = ExtractCharts(srcUV, baseline.TriangleChart, baseline.ChartCount, out double totalSurfArea, out double totalUvArea);
             if (charts.Count == 0 || !(totalUvArea > 0)) {
-                return UseBaseline(baseline, baseRes, "empty or zero-area charts");
+                return UseBaseline(baseline, baseRes, "empty or zero-area charts", computeBaselineOverlap);
             }
 
             // Use baseline's exact uniform scale as the lower bracket.
@@ -137,16 +185,7 @@ namespace g3
             double baseArea = 0.0;
             foreach (Chart c in charts) baseArea += c.UvArea;
             if (!(baseArea > 0) || !MathUtil.IsFinite(baseArea)) {
-                return UseBaseline(baseline, baseRes, "invalid local UV area");
-            }
-
-            int G = GridResolution;
-            GridCellSize = 1.0 / G;
-            double padCellsF = Padding * G;
-            int margin = (int)Math.Ceiling(padCellsF);
-            int usable = G - 2 * margin;
-            if (usable < 4) {
-                return UseBaseline(baseline, baseRes, "padding leaves no grid room");
+                return UseBaseline(baseline, baseRes, "invalid local UV area", computeBaselineOverlap);
             }
 
             // Precompute Euclidean disc dilation offsets for exact conservative separation >= Padding.
@@ -168,7 +207,7 @@ namespace g3
             double lo = sBase * 0.99;
 
             if (!(hi > sBase)) {
-                return UseBaseline(baseline, baseRes, "no scale room above baseline");
+                return UseBaseline(baseline, baseRes, "no scale room above baseline", computeBaselineOverlap);
             }
 
             // Sort charts deterministically: largest bounding-box area first.
@@ -217,7 +256,7 @@ namespace g3
             }
 
             if (!haveBest) {
-                return UseBaseline(baseline, baseRes, "no outline layout fit above baseline scale");
+                return UseBaseline(baseline, baseRes, "no outline layout fit above baseline scale", computeBaselineOverlap);
             }
 
             // Materialize double UVs in [0, 1]^2 using exact rotated integer cell extents matching RotateMask.
@@ -254,26 +293,26 @@ namespace g3
                 cov += 0.5 * Math.Abs((outUV[t.b] - outUV[t.a]).Cross(outUV[t.c] - outUV[t.a]));
             }
             if (cov <= baseline.Coverage) {
-                return UseBaseline(baseline, baseRes, $"outline coverage {cov:F4} <= baseline {baseline.Coverage:F4}");
+                return UseBaseline(baseline, baseRes, $"outline coverage {cov:F4} <= baseline {baseline.Coverage:F4}", computeBaselineOverlap);
             }
             foreach (int vid in Mesh.VertexIndices()) {
                 Vector2f f = (Vector2f)outUV[vid];
                 if (!MathUtil.IsFinite(f.x) || !MathUtil.IsFinite(f.y) || f.x < 0 || f.x > 1 || f.y < 0 || f.y > 1)
-                    return UseBaseline(baseline, baseRes, "non-finite or out-of-range float UV");
+                    return UseBaseline(baseline, baseRes, "non-finite or out-of-range float UV", computeBaselineOverlap);
             }
 
             // Exact overlap, inversion, and collapsed-triangle check across ALL charts (within + cross-chart).
             UVOverlap ov = UVOverlap.Compute(Mesh, outUV);
             int collapsed = UVAtlasGenerator.CollapsedTriangles(Mesh, ov);
             if (ov.OverlappingPairs > 0 || ov.InvertedTriangles > 0 || collapsed > 0) {
-                return UseBaseline(baseline, baseRes, $"exact check failed: ov={ov.OverlappingPairs} inv={ov.InvertedTriangles} col={collapsed}");
+                return UseBaseline(baseline, baseRes, $"exact check failed: ov={ov.OverlappingPairs} inv={ov.InvertedTriangles} col={collapsed}", computeBaselineOverlap);
             }
 
             // Exact Euclidean border & cross-chart separation check against requested Padding (or baseline's lowered padding).
             MeasurePadding(outUV, baseline.TriangleChart, out double minBorder, out double minGap);
             double minReqPad = Math.Min(Padding, baseline.AchievedPadding) - 1e-12;
             if (minBorder < minReqPad || minGap < minReqPad) {
-                return UseBaseline(baseline, baseRes, $"achieved padding too small: border={minBorder:F6} gap={minGap:F6} req={minReqPad:F6}");
+                return UseBaseline(baseline, baseRes, $"achieved padding too small: border={minBorder:F6} gap={minGap:F6} req={minReqPad:F6}", computeBaselineOverlap);
             }
 
             Result = new ParameterizationResult() {
@@ -294,7 +333,7 @@ namespace g3
             return Result;
         }
 
-        ParameterizationResult UseBaseline(UVPacker baseline, ParameterizationResult baseRes, string reason)
+        ParameterizationResult UseBaseline(UVPacker baseline, ParameterizationResult baseRes, string reason, bool computeOverlap)
         {
             UsedFallback = true;
             FallbackReason = reason;
@@ -303,8 +342,10 @@ namespace g3
             TriangleChart = baseline.TriangleChart;
             Coverage = baseline.Coverage;
             AchievedPadding = baseline.AchievedPadding;
-            FinalOverlap = UVOverlap.Compute(Mesh, baseRes.UV);
-            CollapsedCount = UVAtlasGenerator.CollapsedTriangles(Mesh, FinalOverlap);
+            if (computeOverlap) {
+                FinalOverlap = UVOverlap.Compute(Mesh, baseRes.UV);
+                CollapsedCount = UVAtlasGenerator.CollapsedTriangles(Mesh, FinalOverlap);
+            }
             return Result;
         }
 
@@ -347,29 +388,26 @@ namespace g3
                 else if (ScaleChartsToSurfaceArea && c.UvArea == 0)
                     c.Degenerate = true;
 
+                // Scale before ContMinBox2 to match UVPacker.prepare() identically.
                 var pts = new Vector2d[c.Verts.Count];
-                for (int k = 0; k < c.Verts.Count; ++k) pts[k] = srcUV[c.Verts[k]];
+                for (int k = 0; k < c.Verts.Count; ++k) pts[k] = srcUV[c.Verts[k]] * s;
 
                 // Orient each chart to its minimum-area bounding rectangle using a proper rotation (det = +1).
                 Vector2d ax = Vector2d.AxisX, ay = Vector2d.AxisY;
                 if (pts.Length >= 3) {
                     var mb = new ContMinBox2(pts, 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox;
-                    Vector2d ux = mb.AxisX.Normalized;
-                    Vector2d uy = new Vector2d(-ux.y, ux.x); // enforce right-handed det = +1
-                    if (mb.Extent.y > mb.Extent.x) {
-                        ax = uy;
-                        ay = new Vector2d(-ax.y, ax.x);
-                    } else {
-                        ax = ux;
-                        ay = uy;
+                    Vector2d pick = mb.Extent.y > mb.Extent.x ? mb.AxisY : mb.AxisX;
+                    if (pick.Length > 0 && MathUtil.IsFinite(pick.x) && MathUtil.IsFinite(pick.y)) {
+                        ax = pick.Normalized;
+                        ay = new Vector2d(-ax.y, ax.x); // enforce right-handed det = +1
                     }
                 }
                 double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
                 double minY = double.PositiveInfinity, maxY = double.NegativeInfinity;
                 var lp = new Vector2d[pts.Length];
                 for (int k = 0; k < pts.Length; ++k) {
-                    double px = pts[k].Dot(ax) * s;
-                    double py = pts[k].Dot(ay) * s;
+                    double px = pts[k].Dot(ax);
+                    double py = pts[k].Dot(ay);
                     lp[k] = new Vector2d(px, py);
                     if (px < minX) minX = px;
                     if (px > maxX) maxX = px;
