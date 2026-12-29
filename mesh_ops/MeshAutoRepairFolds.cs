@@ -62,13 +62,16 @@ namespace gs
         {
             var before = Array.ConvertAll(f.Added, Mesh.GetTriangle);
             int old = Mesh.HasTriangleGroups && f.Added.Length > 0 ? Mesh.GetTriangleGroup(f.Added[0]) : -1;
+            int entry = pass_fill_of(f.Added);
             foreach (int tid in f.Added)
                 Mesh.RemoveTriangle(tid, false, false);
             f.Added = append(by, old);
-            if (f.Added != null)
-                return true;
-            f.Added = append(before, old);
-            return false;
+            bool done = f.Added != null;
+            if (done == false)
+                f.Added = append(before, old);
+            if (entry >= 0)
+                passFills[entry] = f.Added ?? new int[0];
+            return done;
         }
 
         int[] append(IList<Index3i> triangles, int gid)

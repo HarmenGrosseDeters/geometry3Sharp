@@ -13,7 +13,7 @@ of about one cell and the guards):
   input but sits a few rounding units inside it.
 
 The retry is the run with `InputGrid` set to a cell that is taken from the data. This note derives the cell. User-facing
-behaviour: [booleans-and-imprint.md](../../guides/booleans-and-imprint.md#the-grid-step-automaticsteps).
+behaviour: [booleans-and-imprint.md](../../guides/booleans-pipeline.md#the-grid-step-automaticsteps).
 
 ## The cell
 

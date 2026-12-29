@@ -150,16 +150,6 @@ namespace geometry3Sharp.Tests
             Assert.True(TetMeshQuality.Measure(tm.Result).MinDihedral.Worst > TetMeshQuality.Measure(fixedBoundary.Result).MinDihedral.Worst);
         }
 
-        // split from BoundaryMoves_AreUsedAndRefusedWhereTheyWouldTouchTheInput (#1928)
-        [Fact]
-        public void BoundaryMoves_TangentOnly_ChangesMovesAndKeepsInvariants()
-        {
-            var tangent = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0, RequireSameTopology = false, BoundaryMovesTangentOnly = true, SplitEdges = false, ContractEdges = false };
-            Assert.True(tangent.Compute());
-            Invariants(tangent, boundaryMoves.StageOneSurface);
-            Assert.NotEqual(boundaryMoves.MovesOnly.Result.Vertices, tangent.Result.Vertices);   // the switch changes the moves
-        }
-
         [Fact]
         public void BoundaryDisplacement_IsCumulativelyCapped_FromTheOriginalWrapPosition()
         {

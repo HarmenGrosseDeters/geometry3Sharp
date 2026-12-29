@@ -128,7 +128,7 @@ explain only part of it (345 ms); the rest is not explained.
 **Remesher, long thin triangles.** On a generated block with walls of 1 x 60 m triangles and 0.7 m edges, the default 10 passes stop at 253,418
 triangles; 60,000 are needed, and 20 passes give 67,166. Alone, the slowest guarded case takes 80 s.
 
-**Reducer, two-sided bound.** `MaxDeviationTwoSided` makes a generated case of 8,432 triangles 14 to 19 times slower (13.5 to 15.2 s against 0.8 to 1.0 s) for
+**Reducer, two-sided bound** (measured on 2026-12-22; since the certificate by cuts such a block takes about twice the one-sided time, [ReducerBenchmark](../ReducerBenchmark/README.md)). `MaxDeviationTwoSided` made a generated case of 8,432 triangles 14 to 19 times slower (13.5 to 15.2 s against 0.8 to 1.0 s) for
 the same number of triangles. On terrain the slowest case takes 30 s alone.
 
 **Hole fill, distance to the removed surface** (plain blocks, 36 holes): `RefineAndFair` is closer than the default fill inside the hole in 24

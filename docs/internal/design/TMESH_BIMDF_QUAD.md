@@ -1,6 +1,6 @@
 # Clean-Room T-Mesh / Bi-MDF Quad Remeshing Design (`#2535`)
 
-Status: Stage 0 design specification (2026-12-20, no library code yet). Pre-registration on [`#2535`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2535#issuecomment-7885710801), anchored on `origin/master` commit `e6dd5c11d3aa08fcdece0c486ae24c0fcf4ef797`. Implements [QUAD_REMESHER_REFLECTION.md](../research/QUAD_REMESHER_REFLECTION.md) section 5 Rank 1.
+Status: Stage 0 design specification (2026-12-20, no library code yet). Pre-registration on [`#2535`](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2535#issuecomment-7885710801), anchored on `origin/master` commit `e6dd5c11d3aa08fcdece0c486ae24c0fcf4ef797`. Implements [QUAD_REMESHER_REFLECTION.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/5236e5c4bcfe501f87bfd9454726c41b0561fa7f/docs/internal/research/QUAD_REMESHER_REFLECTION.md) section 5 Rank 1.
 
 Licence rule: papers only. Zero GPL source code (`quadwild`, `quadwild-bimdf`, `libQEx`, `libSatsuma`, `CoMISo`, `CGAL`, `Triangle`) may be read, opened, or ported. Sources are recorded in [sources/meshing-and-repair.md](../../sources/meshing-and-repair.md).
 
