@@ -791,8 +791,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hPar1, hSer);
             Assert.Equal(hPar1, hRev);
             Assert.Equal(hPar1, hShuf);
+        }
 
-            // Also verify determinism when synchronous seam rescue actually executes (multi-pass rescue).
+        [Fact]
+        public void Determinism_RescuePath_ParallelMatchesSerialAndReversedOrder()
+        {
+            // Verify determinism when synchronous seam rescue actually executes (multi-pass rescue).
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
             HeightGrid gr = MakeRoughTerrain(65, 65, 7);
             TerrainTilePyramid prPar1 = Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false);
             Assert.True(prPar1.TotalRescuePasses >= 1);
@@ -882,19 +888,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TerrainTilePyramidStatus.Ok, p.Status);
             Assert.NotNull(p.GetTile(0, 0, 0));
 
-            // Step 3 (wall build) also polls CancelF.
+            // Step 3 (wall build) also polls CancelF: on a 1-level 2x2 tilted plane (1 round per seam/tile),
+            // Steps 1-2 poll 18 times (1 + 4*2 + 1 + 4*2) and Step 3 adds 4 polls (22 total).
             bool prevSerial = gParallel.SerialOnThisThread;
             try {
                 gParallel.SerialOnThisThread = true;
+                int n = 33;
+                var gp = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i)
+                        gp[i, j] = 0.125 * i - 0.0625 * j;
                 int totalPolls = 0;
-                p.Grid = HillsAndCliffs(33, 33);
+                p.Grid = gp;
                 p.TileSize = 16;
                 p.LevelCount = 1;
                 p.HeightError = 0.1;
                 p.CancelF = () => { Interlocked.Increment(ref totalPolls); return false; };
                 Assert.True(p.Compute());
+                Assert.Equal(22, totalPolls);
                 int polls = 0;
-                p.CancelF = () => Interlocked.Increment(ref polls) >= totalPolls;
+                p.CancelF = () => Interlocked.Increment(ref polls) >= 20;
                 Assert.False(p.Compute());
                 Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.Status);
             } finally {
@@ -1030,7 +1043,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void CenteredNegativeOriginNonDyadic_AllConvergeWithoutDrop()
+        public void CenteredNegativeOriginNonDyadic_SmoothSine_ConvergesWithoutDrop()
         {
             // Smooth sine terrain spanning y = 0 with non-dyadic CellSize = 0.3 (repro for F1).
             double y0 = -500.9, cell = 0.3;
@@ -1042,30 +1055,30 @@ namespace geometry3Sharp.Tests
             TerrainTilePyramid pSmooth = Run(gSmooth, tileSize: ts, levels: 2, eps: 0.1);
             AssertValidTileSurfaceAndWalls(pSmooth, gSmooth);
             Assert.Null(CheckSameLevelSeams(pSmooth, gSmooth));
+        }
 
-            // Centered grids with a steep cliff across the zero-crossing seam.
-            foreach (var (cy0, cCell, cTs) in new[] {
-                (-250.0, 0.1, 16),
-                (-500.0, 0.1, 16),
-                (-1000.0, 0.2, 16),
-                (-500.0, 0.3, 8),
-                (-1000.9, 0.3, 8),
-            }) {
-                int mid = (int)Math.Floor(-cy0 / cCell);
-                int j0 = (mid / cTs) * cTs;
-                int cny = j0 + cTs + 9;
-                int cnx = 2 * cTs + 1;
-                var g = new HeightGrid(new double[cnx * cny], cnx, cny, -cTs * cCell, cy0, cCell);
-                for (int j = j0; j <= j0 + cTs && j < cny; ++j) {
-                    g[cTs, j] = (j % 2 == 0) ? 5.0 : 0.0;
-                    g[cTs - 1, j] = 2.5;
-                    g[cTs + 1, j] = -2.5;
-                }
-                TerrainTilePyramid p = Run(g, tileSize: cTs, levels: 2, eps: 0.1);
-                AssertValidTileSurfaceAndWalls(p, g);
-                Assert.Null(CheckSameLevelSeams(p, g));
-                AssertCrossLevelWallsCoverAllPairs(p, g);
+        [Theory]
+        [InlineData(-250.0, 0.1, 16)]
+        [InlineData(-500.0, 0.1, 16)]
+        [InlineData(-1000.0, 0.2, 16)]
+        [InlineData(-500.0, 0.3, 8)]
+        [InlineData(-1000.9, 0.3, 8)]
+        public void CenteredNegativeOriginNonDyadic_CliffAtZeroCrossing_ConvergesWithoutDrop(double cy0, double cCell, int cTs)
+        {
+            int mid = (int)Math.Floor(-cy0 / cCell);
+            int j0 = (mid / cTs) * cTs;
+            int cny = j0 + cTs + 9;
+            int cnx = 2 * cTs + 1;
+            var g = new HeightGrid(new double[cnx * cny], cnx, cny, -cTs * cCell, cy0, cCell);
+            for (int j = j0; j <= j0 + cTs && j < cny; ++j) {
+                g[cTs, j] = (j % 2 == 0) ? 5.0 : 0.0;
+                g[cTs - 1, j] = 2.5;
+                g[cTs + 1, j] = -2.5;
             }
+            TerrainTilePyramid p = Run(g, tileSize: cTs, levels: 2, eps: 0.1);
+            AssertValidTileSurfaceAndWalls(p, g);
+            Assert.Null(CheckSameLevelSeams(p, g));
+            AssertCrossLevelWallsCoverAllPairs(p, g);
         }
 
         [Fact]
