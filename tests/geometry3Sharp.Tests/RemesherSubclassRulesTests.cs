@@ -99,5 +99,31 @@ namespace geometry3Sharp.Tests
             Assert.True(Rough(smooth) < 0.4 * Rough(noisy) && Rough(smooth) < 1.6 * Rough(old), all);
             Assert.True(Math.Abs(1 - Volume(smooth) / Volume(ball)) < 0.5 * Math.Abs(1 - Volume(old) / Volume(ball)), all);
         }
+
+        // the same for a region: RegionSmooth leaves everything outside of it alone
+        [Fact]
+        public void ANoisyRegionIsSmoothedWithoutTheRest()
+        {
+            const double radius = 10, edge = 1;
+            DMesh3 mesh = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 16, NoSharedVertices = false }.Generate().MakeDMesh();
+            var rnd = new Random(4611);
+            foreach (int v in mesh.VertexIndices().ToArray())
+                mesh.SetVertex(v, mesh.GetVertex(v) * (1 + 0.3 * (rnd.NextDouble() - 0.5) * edge / radius));
+
+            var r = new RegionRemesher(mesh, mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).x < 0).ToArray());
+            r.SetTargetEdgeLength(edge);
+            for (int k = 0; k < 7; ++k) r.BasicRemeshPass();
+            Assert.True(r.BackPropropagate());
+
+            int[] region = r.CurrentBaseTriangles;
+            var inside = region.ToHashSet();
+            double Rough() => region.Average(t => Vector3d.AngleD(mesh.GetTriNormal(t), mesh.GetTriCentroid(t).Normalized));
+            var held = mesh.VertexIndices().Where(v => mesh.VtxTrianglesItr(v).Any(t => !inside.Contains(t))).ToDictionary(v => v, v => mesh.GetVertex(v));
+            double before = Rough();
+            LaplacianMeshSmoother.RegionSmooth(mesh, region, 2, 0, false, 10, 0.5);
+            Assert.True(Rough() < 0.6 * before, $"{before:F2} to {Rough():F2}");
+            Assert.All(held, h => Assert.Equal(h.Value, mesh.GetVertex(h.Key)));
+            Assert.True(mesh.IsClosed());
+        }
     }
 }
