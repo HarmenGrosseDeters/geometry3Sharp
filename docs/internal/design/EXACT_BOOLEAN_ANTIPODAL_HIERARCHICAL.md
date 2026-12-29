@@ -66,6 +66,11 @@ The threshold of every evaluated piece is therefore that of the full sum. A carr
 reference, which is the same in both. Every margin is sound. So the result is the same mesh. Only the l2 counts and
 the time differ.
 
+One case is not covered by this argument: a piece that is evaluated only because of the smaller margin, and whose ray gives
+no value there, takes another ray, and the pieces after it inherit that ray. The value does not depend on the ray, but its
+bound does, so a value within 1e-6 of a half-integer and not on it could snap with one ray and not with the other. No
+difference was seen in 363 pairs built for it (review of PR 4589).
+
 **Status 1 and 2 (another ray, or undecided).**
 - The full sum returns at the first segment, in segment order, that fails a test.
 - The hierarchical sum meets its leaf segments in another order. Where any leaf term fails a test, it hands over to

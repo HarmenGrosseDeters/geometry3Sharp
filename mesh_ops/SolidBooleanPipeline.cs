@@ -198,6 +198,8 @@ namespace gs
         public string Reason;
         /// <summary> what the step changed </summary>
         public string Change;
+        // RepairOnRefusal without an answer: the sentences for SolidBooleanPipeline.Error
+        internal string Note;
         /// <summary> Fallback, and Grid after a refused sheet: the reason the sheet role refused (the witness is in Reason), else None </summary>
         public ExactMeshBoolean.SheetRefusal SheetReason = ExactMeshBoolean.SheetRefusal.None;
         /// <summary> for the step Grid: the cell the inputs were snapped to (a power of two); 0 otherwise </summary>
@@ -1295,7 +1297,7 @@ namespace gs
         public DMesh3 Result;
         /// <summary> the code of the last Compute() </summary>
         public PipelineStatus Status = PipelineStatus.NotComputed;
-        /// <summary> the reason of a Status that is not Success </summary>
+        /// <summary> the reason of a Status that is not Success: the first refusal, and behind it what RepairOnRefusal did and which setting returns its result, if there is one </summary>
         public string Error;
         /// <summary> if Status is BooleanFailed: the boolean's status </summary>
         public ExactMeshBoolean.BooleanStatus BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
@@ -1497,6 +1499,8 @@ namespace gs
                 Sources = null;
             Report.ResultKind = KindOf(Status, Result, Report, ThinInputs, Operation);
             populateRemediations();
+            if (done == false)
+                addRepairNote();
             return done;
         }
 
