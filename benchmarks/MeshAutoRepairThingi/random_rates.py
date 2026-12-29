@@ -34,7 +34,7 @@ BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingfac
 SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "PartsChanged")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
-OLD_SHA = "4aad3a44ded041b2437b4a587ce21ba98280be77"
+OLD_SHA = "b6f9ebd07e9ad69b5b3b0425a36bafde523d7337"
 OLD_DLL = os.path.join(tempfile.gettempdir(), "g3_old_library", "benchmarks", "MeshAutoRepairThingi", "bin", "Release", "net10.0", "MeshAutoRepairThingi.dll")
 PAIR = ("robust", "robust_old")
 STOP_S, REPEAT_S = 200.0, (100.0, 144.0)    # a paired repair is stopped later than its limit, and one that ends near the limit is made three times: the median decides, not the machine
@@ -253,7 +253,7 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, name=""):
            "judge_ms": round(judge_ms)}
     if len(times) > 1:
         row["times_ms"] = [round(x) for x in times]
-    if paired:
+    if paired or mode in PAIR:
         row["plain"] = verdict_without_marks(drv, j) if isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed else verdict
     if mode in (*PAIR, *MESHFIX) and isinstance(drv, dict) and isinstance(j, dict) and not late and not crashed and not failed:
         row["coarse"] = classify_robust(drv, dict(j, out_si_capped=False), False)[0]        # (shown beside the verdict, for the comparison with earlier runs)
@@ -275,6 +275,24 @@ def repair_and_judge(in_g3ar, mode, td, paired=False, name=""):
             d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, command, in_g3ar, out], JUDGE_TIMEOUT_S)
             row.update({k: v for k, v in d.items() if k.startswith(key)} if isinstance(d, dict) and not dl and not dc else {key + "error": "timeout" if dl else "crash"})
     return row
+
+
+def same_result(src, td, w, emit, head, load, damage):
+    """run branch: both libraries repair the file; the same mesh bit for bit, marks and reason: one row, and nothing is judged"""
+    got = {}
+    for mode, dll in (("robust", ra.DRIVER_DLL), ("robust_old", OLD_DLL)):
+        out = os.path.join(td, f"first_{mode}.g3ar")
+        if os.path.exists(out):
+            os.remove(out)
+        d, wall, late, crashed, _ = ra._run_subprocess_json(["dotnet", dll, "repair", src, "robust", out], REPAIR_TIMEOUT_S)
+        sha = hashlib.sha256(open(out, "rb").read()).hexdigest()[:16] if os.path.exists(out) else ""
+        d = d if isinstance(d, dict) else {}
+        got[mode] = {"sha": sha, "ok": d.get("apply_ok"), "marks": d.get("marks"), "reason": d.get("reason"), "late": late, "crashed": bool(crashed), "ms": round(d.get("elapsed_ms") or wall), "touching": d.get("touching")}
+    a, b = got["robust"], got["robust_old"]
+    same = all(a[k] == b[k] for k in ("sha", "ok", "marks", "reason", "late", "crashed"))
+    emit(w, {**head, "tris": load["tris"], "mode": "both", "verdict": "same" if same else "differs", "touching": a["touching"], "ms_new": a["ms"], "ms_old": b["ms"], "ok": a["ok"], "ok_old": b["ok"], "marks": a["marks"], "marks_old": b["marks"],
+             "reason": a["reason"], "reason_old": b["reason"], **damage})
+    return same
 
 
 def build_old():
@@ -383,9 +401,11 @@ def run(cases, out, data, modes):
             if kind in ("large_hole", "turned") and c["id"] not in PILOT:      # (run branch: only light damage is repaired)
                 emit(w, {**head, "tris": load["tris"], "mode": "other", "verdict": "not_in_group", **damage})
                 continue
+            if set(PAIR) <= set(modes) and same_result(src, td, w, emit, head, load, damage):      # (run branch: only what differs is judged)
+                continue
             # (the first of two repairs may find the machine colder)
             for m in modes if c["idx"] % 2 == 0 else reversed(modes):
-                row = repair_and_judge(src, m, td, paired, c["id"])
+                row = repair_and_judge(src, m, td, False, c["id"])      # (run branch: with the measures of the places that differ)
                 measured = measured or bool(row.get("vis_samples"))
                 emit(w, {**head, "tris": load["tris"], **row, **damage})
             if not measured:        # (no result to judge: the file is measured against itself, so that it is not missing among the solids)
@@ -555,7 +575,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust,robust_old")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     p = sp.add_parser("meshfix-tool"); p.add_argument("mode", choices=sorted(MESHFIX)); p.add_argument("input"); p.add_argument("out")

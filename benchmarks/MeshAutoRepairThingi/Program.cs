@@ -610,6 +610,7 @@ static class Program
         bool applyOk = false;
         string exceptionStr = null;
         string path = null, marks = null, reason = null;   // (robust only)
+        bool touching = false;
         string phases = "";                                // (run branch: the steps above half a second)
         var shares = new List<(string, string)>();
         double effRepairTol = 0.0;
@@ -626,6 +627,7 @@ static class Program
                 Func<string, object> get = name => typeof(MeshRobustRepair).GetProperty(name)?.GetValue(robust) ?? typeof(MeshRobustRepair).GetField(name)?.GetValue(robust);
                 path = get("ResultPath")?.ToString();
                 marks = get("ResultLosses")?.ToString();
+                touching = typeof(MeshRobustRepair).GetField("givenHollows", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(robust) != null;      // (run branch)
                 foreach (string name in Shares)
                     shares.Add((name, get(name) is double d ? FmtDouble(d) : get(name) is int n ? n.ToString(CultureInfo.InvariantCulture) : "null"));
                 reason = Sanitize(robust.ResultReason);
@@ -674,6 +676,7 @@ static class Program
             ("eff_min_edge", FmtDouble(effMinEdge)),
             ("path", JsonStr(path)),
             ("marks", JsonStr(marks)),
+            ("touching", touching ? "true" : "false"),
             ("reason", JsonStr(reason)),
             ("phases", JsonStr(phases)),
             ("exception", exceptionStr == null ? "null" : JsonStr(exceptionStr))
