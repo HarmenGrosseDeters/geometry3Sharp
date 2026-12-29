@@ -511,5 +511,57 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(first = first ?? c, c));
             }
         }
+
+        // the target of a constraint takes a line of vertices out of the box: an edge between two of them must not go back into the queue again and again
+        [Theory]
+        [InlineData(810)]
+        [InlineData(1939)]
+        [InlineData(2598)]
+        public void EdgesThatATargetTookOutOfTheBox_AreNotPutBackForEver(int seed)
+        {
+            var r = new Random(seed);
+            var gen = new Sphere3Generator_NormalizedCube() { EdgeVertices = 4 };
+            gen.Generate();
+            DMesh3 m = gen.MakeDMesh();
+            var target = new WavyPlane() { Height = 1.4 + 0.5 * r.NextDouble(), Wave = 0.05 * r.NextDouble() };
+            var c = new MeshConstraints();
+            int cur = 0;
+            foreach (int v in m.VertexIndices())
+                if (r.Next(m.VertexCount) == 0)
+                    cur = v;
+            var line = new HashSet<int> { cur };
+            var dir = new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5);
+            c.SetOrUpdateVertexConstraint(cur, new VertexConstraint(target));
+            for (int k = 0; k < 14; ++k) {
+                int best = -1;
+                double bestDot = -9;
+                foreach (int n in m.VtxVerticesItr(cur)) {
+                    double d = (m.GetVertex(n) - m.GetVertex(cur)).Normalized.Dot(dir);
+                    if (line.Contains(n) == false && m.VtxVerticesItr(n).Count(line.Contains) == 1 && d > bestDot) {
+                        bestDot = d;
+                        best = n;
+                    }
+                }
+                if (best < 0)
+                    break;
+                dir = (m.GetVertex(best) - m.GetVertex(cur)).Normalized;
+                c.SetOrUpdateVertexConstraint(best, new VertexConstraint(target));
+                c.SetOrUpdateEdgeConstraint(m.FindEdge(cur, best), new EdgeConstraint(EdgeRefineFlags.NoConstraint, target));
+                line.Add(best);
+                cur = best;
+            }
+            int polls = 0;
+            var reducer = new Reducer(m) { PreventFoldOver = false, Progress = new ProgressCancel(() => ++polls > 100000) };
+            reducer.SetExternalConstraints(c);
+            reducer.ReduceToTriangleCount(4 + r.Next(20));
+            Assert.True(polls < 10000, $"{polls} polls");
+            Assert.True(m.CachedBounds.Max.z > 1.35, "no vertex left the box: the test checks nothing");
+        }
+
+        class WavyPlane : IProjectionTarget
+        {
+            public double Height, Wave;
+            public Vector3d Project(Vector3d p, int id = -1) => new Vector3d(0.9 * p.x, 0.9 * p.y, Height + Wave * Math.Sin(5 * p.x + 7 * p.y));
+        }
     }
 }

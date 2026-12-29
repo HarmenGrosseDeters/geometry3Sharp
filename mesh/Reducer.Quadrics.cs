@@ -234,6 +234,7 @@ namespace g3
             // the vertices part by part, and within a part in order along three directions square to each other (and to no usual face): where many are at the
             // same height in one of them, as in a flat model, they are not in another
             Vector3d[] along = { new Vector3d(0.5341, 0.6173, 0.5777), new Vector3d(0.5705, 0.2412, -0.7851), new Vector3d(-0.624, 0.7489, -0.2233) };
+            var faced = new Dictionary<int, Vector3d>();     // (once per vertex: a hub is the third vertex of many edges)
             int[] byPart = vertices_by_part(out int[] partOf, out List<int> starts);
             var ids = new int[3][];
             var heights = new double[3][];
@@ -254,10 +255,12 @@ namespace g3
 
             Vector3d facing(int vid)
             {
+                if (faced.TryGetValue(vid, out Vector3d known))
+                    return known;
                 Vector3d sum = Vector3d.Zero;
                 foreach (int tid in mesh.VtxTrianglesFast(vid))
                     sum += tri_normal(tid);
-                return sum;
+                return faced[vid] = sum;
             }
 
             // the first place from lo to hi in the sorted list with a value of at least x
@@ -287,7 +290,7 @@ namespace g3
                 Vector3d facingV = facing(v);
                 for (int k = from; k < to; ++k) {
                     int o = ids[best][k];
-                    if (o != v && p.DistanceSquared(in_frame(o)) <= r * r && mesh.FindEdge(v, o) == DMesh3.InvalidID && facing(o).Dot(facingV) < 0)
+                    if (o != v && p.DistanceSquared(in_frame(o)) <= r * r && facing(o).Dot(facingV) < 0 && mesh.FindEdge(v, o) == DMesh3.InvalidID)
                         return true;
                 }
                 return false;
