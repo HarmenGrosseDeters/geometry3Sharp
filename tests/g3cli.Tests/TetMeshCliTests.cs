@@ -198,6 +198,19 @@ namespace g3cli.Tests
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("max_steiner_points"));
         }
 
+        // which of the two ways gave the tets, and why
+        [Fact]
+        public void Method_SaysHowTheTetsWereMade()
+        {
+            var (exit, r) = Run("tetmesh", m.Cube, m.Path_("m_auto.mesh"), "--compact");
+            Assert.Equal((0, "without_wrap"), (exit, S(r["method"]))); Assert.Null(r["wrap_status"]); Assert.Equal(0, D(r["used_alpha"])); Assert.Null(r["without_wrap_refusal"]); Assert.True(B(r["small_parts_kept"])); Assert.True(B(r["valid"])); Assert.Equal(1, I(r["steps"]["envelope"]));
+            Assert.InRange(Math.Abs(D(r["fidelity"]["volume_drift"])), 0, 0.01);
+            foreach (string[] asked in new[] { new[] { "--method", "wrap", "--max-volume-error", "0" }, new[] { "--relative-alpha", "10", "--relative-offset", "200" } }) {
+                (exit, r) = Run(new[] { "tetmesh", m.Cube, m.Path_("m_wrap.mesh"), "--compact" }.Concat(asked).ToArray());
+                Assert.Equal((0, "wrap", "success"), (exit, S(r["method"]), S(r["wrap_status"]))); Assert.True(D(r["used_alpha"]) > 0); Assert.Null(r["without_wrap_refusal"]); Assert.Null(r["small_parts_kept"]);
+            }
+        }
+
         /// <summary> an input the wrap refuses (coordinates outside the supported range, not invalid parameters) fails with operation_failed
         /// and both statuses, and writes nothing </summary>
         [Fact]
@@ -375,7 +388,7 @@ namespace g3cli.Tests
             // the third try makes the offset as fine as needed, at most 20 times
             (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(3, I(r["steps"]["fidelity_retries"]));
-            (exit, r) = Run("tetmesh", plate, output, "--compact");
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--method", "wrap");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) <= 0.05);
             Assert.Equal(1, I(r["steps"]["fidelity_retries"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("do not follow"));
             File.Delete(output);

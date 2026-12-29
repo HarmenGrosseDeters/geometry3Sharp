@@ -162,7 +162,7 @@ namespace TetRealData
             return most;
         }
 
-        /// <summary> arm: library (MeshEnvelopeTetrahedralization), finished (SurfaceTolerance 0.001 with FinishSurfaceTolerance) or default (MeshTetrahedralization). null: refused, note says why </summary>
+        /// <summary> arm: library (MeshEnvelopeTetrahedralization), finished (SurfaceTolerance 0.001 with FinishSurfaceTolerance), default (MeshTetrahedralization) or wrap (the same with Method = AlphaWrap). null: refused, note says why </summary>
         public static TetMesh3 Run(string arm, DMesh3 mesh, out string note)
         {
             if (arm == "library") {
@@ -170,9 +170,9 @@ namespace TetRealData
                 note = $"tolerance {t.UsedTolerance}, bits {(t.Result == null ? "none" : Hash(t.Result))}, {string.Join(", ", t.Counts.Select(c => c.Key + " " + c.Value))}, whole distance {100 * (t.Fidelity == null ? double.NaN : t.Fidelity.WholeSurfaceDistance / mesh.GetBounds().DiagonalLength):F2} %";
                 if (!ok) note = $"refused: {t.Status} {t.Error} | {note}"; return ok ? t.Result : null;
             }
-            if (arm != "default" && arm != "finished") throw new ArgumentException("no such method: " + arm);
-            var d = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false, SurfaceTolerance = arm == "default" ? 0 : 0.001, FinishSurfaceTolerance = arm == "finished" };
-            if (d.Compute()) { note = ""; return d.Result; }
+            if (arm != "default" && arm != "finished" && arm != "wrap") throw new ArgumentException("no such method: " + arm);
+            var d = new MeshTetrahedralization(mesh) { FillEnclosedCavities = false, SurfaceTolerance = arm == "finished" ? 0.001 : 0, FinishSurfaceTolerance = arm == "finished", Method = arm == "wrap" ? MeshTetrahedralization.TetMethod.AlphaWrap : MeshTetrahedralization.TetMethod.Automatic };
+            if (d.Compute()) { note = arm == "default" ? (d.Counts.ContainsKey("envelope") ? "without a wrap" : "wrap") + ", bits " + Hash(d.Result) + (d.EnvelopeRefusal == null ? "" : ", as " + d.EnvelopeRefusal) : ""; return d.Result; }
             note = $"refused: {d.Status} {d.Error}"; return null;
         }
         /// <summary> the bits of a result in the frame where the largest coordinate is in [1, 2): equal for inputs that differ by a power of 2 </summary>
