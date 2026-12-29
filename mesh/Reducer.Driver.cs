@@ -43,6 +43,7 @@ namespace g3
         /// new vertex to the planes of the original triangles it stands for. The true largest distance is usually 2 to 4 times as large, and a single
         /// spot in a large flat area can be missed; measure it with MeshHausdorffDistance. A value of some percent of the model's size means that whole parts
         /// have lost their shape, which happens when TargetReached is false or the target is close to the fewest triangles the mesh can have.
+        /// With PreserveBoundaryShape = false it does not see an open border that shrinks along its own surface. 0 after FastCollapsePass.
         /// </summary>
         public double LargestErrorEstimate { get; private set; }
 
@@ -297,6 +298,8 @@ namespace g3
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            LargestErrorEstimate = 0;
+            TargetReached = true;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
             count_non_finite();

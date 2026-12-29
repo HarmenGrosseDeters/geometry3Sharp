@@ -81,6 +81,10 @@ namespace geometry3Sharp.Tests
             Assert.False(r.PreventSelfIntersections);
             Assert.Equal("", Invariance.Difference(Guarded(input, target), m));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            // (the estimate is that of the second reduction, not the larger one of both)
+            var guarded = new Reducer(new DMesh3(input)) { PreventSelfIntersections = true };
+            guarded.ReduceToTriangleCount(target);
+            Assert.Equal((guarded.LargestErrorEstimate, guarded.TargetReached), (r.LargestErrorEstimate, r.TargetReached));
             if (sim.IsExact)
                 Assert.Equal("", Invariance.Difference(Reduce(ThinShell(), target).Item1, Invariance.MappedBack(m, sim)));
         }

@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     public class ReducerFarVertexTests
     {
         // bent sheets with two sides, welded along three sides and open at the fourth
-        internal static DMesh3 Leaves(int n, int nu, int nv, double bend, int seed = 3)
+        internal static DMesh3 Leaves(int n, int nu, int nv, double bend, int seed = 3, bool otherDiagonals = false)
         {
             var rnd = new Random(seed);
             var m = new DMesh3(false);
@@ -33,7 +33,8 @@ namespace geometry3Sharp.Tests
                     for (int j = 0; j < nv; ++j)
                         foreach (int[,] g in new[] { front, back }) {
                             int a = g[i, j], b = g[i + 1, j], c = g[i + 1, j + 1], d = g[i, j + 1];
-                            bool first = (i < nu / 2.0) == (j < nv / 2.0);      // (no triangle with three vertices on the rim)
+                            bool corner = (i == 0 || i == nu - 1) && (j == 0 || j == nv - 1);
+                            bool first = (i < nu / 2.0) == (j < nv / 2.0) != (otherDiagonals && g == back && !corner);      // (no triangle with three vertices on the rim)
                             foreach (Index3i t in first ? new[] { new Index3i(a, b, c), new Index3i(a, c, d) } : new[] { new Index3i(a, b, d), new Index3i(b, c, d) })
                                 Assert.True((g == front ? m.AppendTriangle(t.a, t.b, t.c) : m.AppendTriangle(t.a, t.c, t.b)) >= 0);
                         }
@@ -79,6 +80,59 @@ namespace geometry3Sharp.Tests
             Assert.True(Rim(free) > 0.9 * Rim(m), $"{Rim(free)} of {Rim(m)}");
         }
 
+        // the sides of the sheet are cut into triangles differently: the triangles at the rim are no copies of each other, their vertices are
+        [Fact]
+        public void SidesWithOtherDiagonals_KeepTheirRimToo()
+        {
+            DMesh3 m = Leaves(20, 12, 6, 0.3, 3, true), now = new DMesh3(m), old = new DMesh3(m);
+            Reduce(now, 0.5);
+            Reduce(old, 0.5, Old);
+            double d = Largest(m, now), before = Largest(m, old);
+            Assert.True(d < 0.0025 && before > 5 * d, $"{before} before, {d} now");
+        }
+
+        // a closed ball where single vertices were pushed over a neighbour, as in scans and noisy meshes: triangles lie back to back there too, but nothing has two
+        // sides. Held like rims, the folds stayed and crossed the surface around them, and the ball lost up to a quarter of its volume
+        [Theory]
+        [InlineData(300, 0.3, 0.1)]
+        [InlineData(100, 1.3, 0.03)]
+        [InlineData(30, 1.3, 0.03)]
+        public void FoldsInAClosedMesh_AreReducedAsBefore(int every, double push, double share)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 40 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            m = new DMesh3(m, true);
+            var rnd = new Random(1);
+            foreach (int v in m.VertexIndices().ToArray()) {
+                if (rnd.Next(every) != 0)
+                    continue;
+                Vector3d w = m.GetVertex(m.VtxVerticesItr(v).First());
+                m.SetVertex(v, w + push * (w - m.GetVertex(v)));
+            }
+            Assert.True(m.IsClosed() && Rim(m) > 0);
+            DMesh3 now = new DMesh3(m), old = new DMesh3(m);
+            Reducer r = Reduce(now, share, x => x.CheckSelfIntersections = true), before = Reduce(old, share, x => { x.CheckSelfIntersections = true; Old(x); });
+            Assert.Equal(before.CheckStatus, r.CheckStatus);
+            Assert.Equal("", Invariance.Difference(old, now));
+        }
+
+        // a thin solid with a sharp edge all round is no sheet: its edge may move with its faces
+        [Fact]
+        public void ThinEdgeOfASolid_IsNoRim()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 25 }.Generate().MakeDMesh(), now, old;
+            new MergeCoincidentEdges(m).Apply();
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                double t = 1 - p.x * p.x - p.y * p.y;
+                m.SetVertex(v, new Vector3d(p.x, p.y, p.z < 0 ? -0.01 * t : 0.01 * t));
+            }
+            Assert.True(Rim(m) > 1);
+            Reduce(now = new DMesh3(m), 0.1);
+            Reduce(old = new DMesh3(m), 0.1, x => x.RimDot = -1);
+            Assert.Equal("", Invariance.Difference(old, now));
+        }
+
         // the length of the edges between triangles that lie back to back
         static double Rim(DMesh3 m) => m.EdgeIndices().Where(e => !m.IsBoundaryEdge(e) && m.GetTriNormal(m.GetEdgeT(e).a).Dot(m.GetTriNormal(m.GetEdgeT(e).b)) < -0.9)
             .Sum(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1)));
@@ -103,10 +157,12 @@ namespace geometry3Sharp.Tests
         }
 
         // every single collapse, whatever its planes are: with the rims free, the planes of the leaves meet far away
-        [Fact]
-        public void NewVertex_StaysNearItsEdge()
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(1.0)]
+        public void NewVertex_StaysNearItsEdge(double bend)
         {
-            DMesh3 m = Leaves(20, 12, 6, 0.3);
+            DMesh3 m = Leaves(20, 12, 6, bend, 4);
             Watch now = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { RimDot = -1, PreserveBoundaryShape = false, LimitOptimalPoint = false };
             now.ReduceToTriangleCount(m.TriangleCount / 3);
             old.ReduceToTriangleCount(m.TriangleCount / 3);
@@ -138,6 +194,24 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(r0.LargestErrorEstimate / m.GetBounds().DiagonalLength, r.LargestErrorEstimate / size);
             } else
                 Assert.InRange(r.LargestErrorEstimate / size, 0.5 * r0.LargestErrorEstimate / m.GetBounds().DiagonalLength, 2 * r0.LargestErrorEstimate / m.GetBounds().DiagonalLength);
+        }
+
+        // beyond an extent of 2^32 the quadrics are in a frame of their own
+        [Theory]
+        [InlineData(1099511627776.0)]
+        [InlineData(1 / 1099511627776.0)]
+        public void ExtremeSizes_GiveTheScaledResult(double scale)
+        {
+            DMesh3 m = Leaves(10, 12, 6, 0.3), reference = new DMesh3(m), scaled = new DMesh3(m);
+            foreach (int v in m.VertexIndices())
+                scaled.SetVertex(v, scale * m.GetVertex(v));
+            Reducer r0 = Reduce(reference, 0.4), r = Reduce(scaled, 0.4);
+            foreach (int v in scaled.VertexIndices())
+                scaled.SetVertex(v, scaled.GetVertex(v) / scale);
+            Assert.True(r0.LargestErrorEstimate > 0);
+            Assert.Equal(r0.LargestErrorEstimate, r.LargestErrorEstimate / scale, 1e-9 * r0.LargestErrorEstimate);
+            Assert.Equal(reference.TriangleCount, scaled.TriangleCount);
+            Assert.True(Largest(m, scaled) < 0.004);
         }
 
         [Fact]
@@ -174,6 +248,10 @@ namespace geometry3Sharp.Tests
             r.ReduceToTriangleCount(5);
             r.ReduceToMaxQuadricError(1e-12);
             Assert.True(r.TargetReached);
+            r.ReduceToTriangleCount(5);
+            Assert.False(r.TargetReached);
+            r.FastCollapsePass(1e-9);
+            Assert.True(r.TargetReached && r.LargestErrorEstimate == 0);
         }
 
         static DMesh3 Moved(DMesh3 m, double x)
