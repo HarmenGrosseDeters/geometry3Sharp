@@ -52,3 +52,4 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1229-2 | rating doc list of known silent wrong results: stale entries, #4576 and #4622 missing | "Rate every feature beyond robust" | 2026-12-29 | open |
 | R1229-3 | close #4590 and #4607; rate a feature only after plain-default runs of every class in it | "Run Remesher and Reducer in parallel" | 2026-12-29 | open |
 | R1229-4 | README 2D row: name QualityMesh2 limit and the plain-default figures (#4451, #4516) | "Clean up repo and documentation" | 2026-12-29 | open |
+| R1229-5 | way of working: in the last repair sample, files above 20,000 triangles were a third of the files but 76 % of the repair time and 97 % of the automatic judging time (coordinator's figures, not yet checked); check what fast rounds with small files save; let lie by the coordinator, Harmen pointed it out | coordinator (check: retro, 12-30) | 2026-12-29 | open |
