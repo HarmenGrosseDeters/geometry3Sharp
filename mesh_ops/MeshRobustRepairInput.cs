@@ -109,13 +109,12 @@ namespace gs
             }
             DMesh3 m = welded_copy(input, rep, tris, null);
             touching = m == null;
-            if (touching && full == false)
+            if (touching && without_repeats(input, ref tris, triangleIds))
+                m = welded_copy(input, rep, tris, null);
+            if (m == null && full == false)
                 m = welded_copy(input, rep, tris, null, true, triangleIds);
-            else if (touching) {
-                // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
-                // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
-                var seen = new HashSet<Index3i>();
-                tris.RemoveAll(t => seen.Add(t.a < t.b && t.a < t.c ? t : t.b < t.c ? new Index3i(t.b, t.c, t.a) : new Index3i(t.c, t.a, t.b)) == false);
+            else if (m == null) {
+                // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it
                 var count = new Dictionary<Index2i, int>();
                 foreach (Index3i t in tris)
                     for (int j = 0; j < 3; ++j) {
@@ -132,6 +131,30 @@ namespace gs
             if (repeats)
                 MeshRobustRepairPatches.TurnOpenInsideOut(m, cancelF);
             return m;
+        }
+
+        // for WeldedOriented: the welded triangles that are stored more than once, eg a rounding apart, as MeshRobustRepairRepeats has them (which drops those of equal corners before). A copy would take the place of
+        // another triangle at its edges
+        static bool without_repeats(DMesh3 input, ref List<Index3i> tris, List<int> triangleIds)
+        {
+            var loose = new DMesh3(false, false, false);
+            foreach (Index3i t in tris)
+                loose.AppendTriangle(loose.AppendVertex(input.GetVertex(t.a)), loose.AppendVertex(input.GetVertex(t.b)), loose.AppendVertex(input.GetVertex(t.c)));
+            if (MeshRobustRepairRepeats.Drop(loose) == 0)
+                return false;
+            var kept = new List<Index3i>(loose.TriangleCount);
+            var ids = new List<int>(loose.TriangleCount);
+            for (int i = 0; i < tris.Count; ++i)
+                if (loose.IsTriangle(i)) {
+                    kept.Add(tris[i]);
+                    if (triangleIds != null) ids.Add(triangleIds[i]);
+                }
+            tris = kept;
+            if (triangleIds != null) {
+                triangleIds.Clear();
+                triangleIds.AddRange(ids);
+            }
+            return true;
         }
 
         // for WeldedOriented: corners this near, as a share of the diagonal, are the same corner (MeshAutoRepair.RelativeRepairTolerance)

@@ -639,37 +639,33 @@ namespace gs
 		{
 			compute_statistics(FullSumsForTests == false);
 			MeshEditor editor = new MeshEditor(Mesh);
-			AxisAlignedBox3d bounds = finiteBounds;
 			double diag = areaDiag;
 			var inward = Components.FindAll(c => is_inward(c, diag));
-			finiteBounds = bounds;
-			areaDiag = diag;
 			foreach (Component c in inward)
 				editor.ReverseTriangles(c.triangles);
 			componentsStamp = Mesh.ShapeTimestamp;      // (the parts are still the same)
 		}
 
-		// By the rays. Without any evidence (all triangles of c are too small for the size of the whole mesh, or no ray tells its sides apart) they are asked again at the size of c, and then the exact
-		// sign of its volume, if it is closed. A closed one whose two sides lie on each other up to the rounding goes by that sign at once: rays meet one side or the other by chance there
+		// By the rays. Without any evidence (all triangles of c are too small for the size of the whole mesh, or no ray tells its sides apart) a closed one goes by the exact sign of its volume, and for an open one the
+		// rays are asked again at its own size. A closed one whose two sides lie on each other up to the rounding goes by that sign at once: rays meet one side or the other by chance there
 		bool is_inward(Component c, double wholeDiag)
 		{
 			AxisAlignedBox3d bounds = finite_triangle_bounds(c.triangles);
 			bool closed = is_closed(c, bounds.DiagonalLength, out bool flat);
-			int sign = closed && flat ? MeshPostRepairCleanup.volume_sign(Mesh, c.triangles.ToArray()) : 0;
+			double inFacing = c.inFacing, outFacing = c.outFacing;
+			bool none = inFacing == 0 && outFacing == 0;
+			int sign = closed && (flat || none) ? MeshPostRepairCleanup.volume_sign(Mesh, c.triangles.ToArray()) : 0;
 			if (sign != 0)
 				return sign < 0;
-			double inFacing = c.inFacing, outFacing = c.outFacing;
-			if (inFacing == 0 && outFacing == 0 && bounds.DiagonalLength < wholeDiag) {
-				finiteBounds = bounds;
+			if (none && bounds.DiagonalLength < wholeDiag) {
+				finiteBounds = bounds;		// (the next ComputeStatistics sets both for the whole mesh again)
 				areaDiag = bounds.DiagonalLength;
 				compute_statistics(c, FullSumsForTests == false);
 				inFacing = c.inFacing;
 				outFacing = c.outFacing;
 				c.inFacing = c.outFacing = 0;		// (the sums stay those of ComputeStatistics)
 			}
-			if (inFacing > 0 || outFacing > 0 || closed == false || flat)
-				return inFacing > outFacing;
-			return MeshPostRepairCleanup.volume_sign(Mesh, c.triangles.ToArray()) < 0;
+			return inFacing > outFacing;
 		}
 
 		// flat: its volume is rounding noise for its area and size (as MeshPostRepairCleanup)

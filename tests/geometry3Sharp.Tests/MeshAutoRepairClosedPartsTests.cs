@@ -75,6 +75,23 @@ namespace geometry3Sharp.Tests
             Assert.InRange(volumes[1], 7.99e-6, 8.01e-6);
         }
 
+        // (an open one has no volume: the rays are asked again at its own size)
+        [Fact]
+        public void ATinyOpenPartBesideALargeOne_IsTurned()
+        {
+            foreach (bool inward in new[] { false, true }) {
+                DMesh3 cup = Box(1100, 0.02, inward);
+                cup.RemoveTriangle(cup.TriangleIndices().First(t => Math.Abs(cup.GetTriNormal(t).z) > 0.9), true, false);
+                DMesh3 m = Together(Box(0, 1000), cup);
+                var orientation = new MeshRepairOrientation(m);
+                orientation.OrientComponents();
+                orientation.SolveGlobalOrientation();
+                int up = m.TriangleIndices().Last(t => Math.Abs(m.GetTriNormal(t).x) > 0.9);
+                Vector3d c = m.GetTriCentroid(up);
+                Assert.True(m.GetTriNormal(up).x * (c.x - 1100.01) > 0);
+            }
+        }
+
         [Fact]
         public void ATinyHollowSpace_StaysHollow()
         {
@@ -110,20 +127,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, r.KeptHollowSpaces + r.UnclearHollowSpaces);
         }
 
-        // (loose triangles that lie on a body: the repair closes them to slivers, which are no hollow spaces to report)
-        [Fact]
-        public void SliversInABody_AreNotReported()
+        // (the same space in a thicker body holds less than 1e-4 of its volume, as the slivers that the repair makes of loose triangles: no mark)
+        [Theory]
+        [InlineData(0.1, 1)]
+        [InlineData(5, 0)]
+        public void AFlatHollowSpace_IsReportedByItsShareOfTheVolume(double height, int reported)
         {
-            DMesh3 all = Box(0, 10);
-            var random = new Random(5);
-            for (int i = 0; i < 40; ++i) {
-                Vector3d p() => new Vector3d(1 + 8 * random.NextDouble(), 1 + 8 * random.NextDouble(), 1 + 8 * random.NextDouble());
-                Vector3d a = p(), b = p(), c = p();
-                all.AppendTriangle(all.AppendVertex(a), all.AppendVertex(b), all.AppendVertex(c));
-            }
-            var r = new MeshAutoRepair(all);
-            Assert.True(r.Apply());
-            Assert.Equal(0, r.UnclearHollowSpaces);
+            DMesh3 space = Box(new Vector3d(0.5, 0.5, 0.5 * height), new Vector3d(4, 4, 0.0001), true);
+            foreach (int t in space.TriangleIndices().Where(t => Math.Abs(space.GetTriCentroid(t).z - 0.5 * height - 0.0001) < 1e-7).ToList())
+                space.RemoveTriangle(t, true, false);
+            var r = Repaired(Together(Box(Vector3d.Zero, new Vector3d(5, 5, height)), space));
+            Assert.Equal(0, r.KeptHollowSpaces);
+            Assert.Equal(reported, r.UnclearHollowSpaces);
         }
 
         [Theory]

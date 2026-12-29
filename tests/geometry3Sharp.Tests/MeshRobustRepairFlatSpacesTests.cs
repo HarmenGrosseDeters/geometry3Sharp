@@ -96,5 +96,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8, read.VertexCount);
             Assert.Equal(12, read.TriangleCount);
         }
+
+        // a thin plate of which some triangles are stored a second time, where one is turned or missing. The copies took the place of other triangles in the reading, and the right result was refused for its volume
+        // and replaced by a wrap 13 times as thick
+        [Theory]
+        [InlineData(5, 1e-11, 0, -1)]
+        [InlineData(5, 1e-11, -1, 9)]
+        [InlineData(4, 0, -1, 9)]
+        public void AThinPlateWithTrianglesStoredTwice_KeepsItsThickness(int every, double apart, int turned, int missing)
+        {
+            DMesh3 plate = new DMesh3(new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 0.004)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh(), false, MeshComponents.None);
+            MeshRobustRepair repair = Repaired(WithCopies(plate, every, apart, turned, missing));
+            Assert.Equal(0.128, Math.Abs(Invariance.Volume(repair.Mesh)), 6);
+            Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+        }
+
+        // the triangles of m as loose ones, every n-th stored twice
+        static DMesh3 WithCopies(DMesh3 m, int every, double apart, int turned, int missing)
+        {
+            var loose = new DMesh3();
+            foreach (int t in m.TriangleIndices()) {
+                if (t == missing) continue;
+                for (int copy = 0; copy < (t % every == 0 ? 2 : 1); ++copy) {
+                    Vector3d p(int j) => m.GetTriVertex(t, j) + copy * apart * Vector3d.One;
+                    int a = loose.AppendVertex(p(0)), b = loose.AppendVertex(p(1)), c = loose.AppendVertex(p(2));
+                    if (t == turned && copy == 0) loose.AppendTriangle(a, c, b); else loose.AppendTriangle(a, b, c);
+                }
+            }
+            return loose;
+        }
+
+        // and the ids that the reading gives are still those of its triangles
+        [Fact]
+        public void TheReading_LeavesOutCopies_AndKnowsItsTriangles()
+        {
+            DMesh3 input = WithCopies(Box(Vector3d.Zero, 20 * Vector3d.One, false), 3, 1e-9, -1, -1);
+            DMesh3 read = MeshRobustRepair.OrientedReference(input, out int[] ids);
+            Assert.True(read.IsClosed());
+            Assert.Equal(12, read.TriangleCount);
+            foreach (int t in read.TriangleIndices())
+                Assert.True(read.GetTriCentroid(t).Distance(input.GetTriCentroid(ids[t])) < 1e-6);
+        }
     }
 }
