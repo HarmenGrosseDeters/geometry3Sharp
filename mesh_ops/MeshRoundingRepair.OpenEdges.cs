@@ -68,8 +68,12 @@ namespace g3
 
         bool has_false_contacts() { return PointIdF != null && atPosition != null && false_contacts().Count > 0; }
 
-        // the stage; for a crossing or a contact first the searches of ConflictSearch where they were off (one or two vertices, finer steps): they need little and clear some that
-        // cost this stage much
+        // after the stage: the searches of ConflictSearch where they were off (single vertices, finer steps), only where the stage left this many defects at most. On web models they
+        // took most of the time when they came first, and the stage alone cures nearly all that they cure (#4491)
+        internal int OpenEdgeLastMostDefects = 10;
+        // (for tests: how often they ran)
+        internal int OpenEdgeLastSearches;
+
         void open_edges(ref List<Index2i> pairs, ref List<int> bad)
         {
             if (left_to_others(pairs, bad)) {
@@ -85,13 +89,16 @@ namespace g3
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
             Vector3d[] from = positions_now();
-            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
+            open_edge_stage(ref pairs, ref bad, false);
+            int left = pairs.Count + bad.Count + (PointIdF != null && atPosition != null ? false_contacts().Count : 0);
+            if (left > 0 && left <= OpenEdgeLastMostDefects && ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false) {
+                OpenEdgeLastSearches++;
                 conflict_stage(ref pairs, ref bad);
-                if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
+                if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
                     joint_sample_stage(ref pairs, ref bad);
+                if (stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+                    open_edge_stage(ref pairs, ref bad, false);
             }
-            if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
-                open_edge_stage(ref pairs, ref bad, false);
             smallest_moves(from, ref pairs, ref bad);
         }
 

@@ -396,7 +396,7 @@ namespace geometry3Sharp.Tests
         [InlineData(300, 4, .6)]
         [InlineData(280, 4, .8)]
         [InlineData(410, 10, .6)]
-        [InlineData(690, 6, .6)]
+        [InlineData(250, 6, .6)]
         // (a repair beside a failed defect makes it curable)
         [InlineData(1100, 5, .96)]
         [InlineData(10100, 6, .85)]
@@ -416,15 +416,15 @@ namespace geometry3Sharp.Tests
 
         /// <summary> so the work limit is enough for defects that it did not reach before </summary>
         [Theory]
-        [InlineData(420, 10)]
-        [InlineData(540, 10)]
+        [InlineData(270, 10)]
+        [InlineData(210, 4)]
         public void FailedDefects_LeaveWorkForTheOthers(int seed, int count)
         {
             ExactMeshBoolean every = NearlyEqualBodiesInARow(seed, count), once = NearlyEqualBodiesInARow(seed, count);
             every.RoundingLeftoverCureMaxPairTests = once.RoundingLeftoverCureMaxPairTests = 300000;
             EveryTime(every);
             Assert.True(once.Compute());
-            Assert.True(every.Rounding.RemainingFalseContacts + every.Rounding.RemainingDegenerate > 0);
+            Assert.True(every.Rounding.RemainingFalseContacts + every.Rounding.RemainingDegenerate + every.Rounding.RemainingIntersections > 0);
             Assert.Equal(0, once.Rounding.RemainingFalseContacts + once.Rounding.RemainingDegenerate + once.Rounding.RemainingIntersections);
         }
 
@@ -472,6 +472,90 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", BooleanFuzzCheck.SameBits(plain.Result, scaled.Result, scale));
         }
 
+        static ExactMeshBoolean NearByDefault(int seed, double scale = 1)
+        {
+            return new ExactMeshBoolean(BooleanManySolidsCases.Make("near", seed, out _).Select(m => Moved(m, p => scale * p)).ToList(), w => w.Count(x => x > 0) % 2 == 1);
+        }
+
+        /// <summary> what the stage of whole points leaves is cleaned by the searches of single vertices after it (#4491) </summary>
+        [Theory]
+        [InlineData(3555)]
+        [InlineData(4110)]
+        [InlineData(4180)]
+        public void SearchesOfSingleVertices_CleanWhatTheStageLeaves(int seed)
+        {
+            ExactMeshBoolean on = NearByDefault(seed), without = NearByDefault(seed);
+            Assert.True(on.Compute());
+            Assert.True(on.RoundingClean);
+            Assert.Equal("", BooleanOracle.CleanReason(on.Result));
+            Assert.Equal(1, on.Rounding.OpenEdgeLastSearches);
+            MeshRoundingRepair.NoConflictSearchOnThisThread = true;
+            try {
+                Assert.True(without.Compute());
+            } finally {
+                MeshRoundingRepair.NoConflictSearchOnThisThread = false;
+            }
+            Assert.False(without.RoundingClean);
+            DMesh3 first = new DMesh3(on.Result);
+            Assert.True(on.Compute());
+            Assert.Equal("", BooleanFuzzCheck.SameBits(first, on.Result, 1));
+            foreach (double scale in new[] { Math.Pow(2, -9), Math.Pow(2, 14) }) {
+                ExactMeshBoolean scaled = NearByDefault(seed, scale);
+                Assert.True(scaled.Compute());
+                Assert.Equal("", BooleanFuzzCheck.SameBits(first, scaled.Result, scale));
+            }
+        }
+
+        /// <summary> they do not run where the stage alone cleans the result, nor where it leaves many defects: there they took most of the time </summary>
+        [Theory]
+        [InlineData(3029)]
+        [InlineData(3168)]
+        [InlineData(3239)]
+        public void SearchesOfSingleVertices_NotWhereTheStageCleans(int seed)
+        {
+            ExactMeshBoolean on = NearByDefault(seed);
+            Assert.True(on.Compute());
+            Assert.True(on.RoundingClean);
+            Assert.True(on.Rounding.OpenEdgePairTests > 0);
+            Assert.Equal(0, on.Rounding.OpenEdgeLastSearches);
+            Assert.Equal(0, on.Rounding.ConflictSearchProposals);
+        }
+
+        [Theory]
+        [InlineData(720, 6, 0)]
+        [InlineData(480, 10, 0)]
+        [InlineData(410, 10, 1)]
+        public void SearchesOfSingleVertices_OnlyForFewDefects(int seed, int count, int searches)
+        {
+            ExactMeshBoolean on = NearlyEqualBodiesInARow(seed, count);
+            Assert.True(on.Compute());
+            Assert.False(on.RoundingClean);
+            int left = on.Rounding.RemainingIntersections + on.Rounding.RemainingDegenerate + on.Rounding.RemainingFalseContacts;
+            Assert.Equal(searches, on.Rounding.OpenEdgeLastSearches);
+            Assert.True(searches == 1 ? left <= 10 : left > 10, left + " left");
+        }
+
+        /// <summary> the call before the first edit: never for a mesh without defects, else once, with the mesh as it was </summary>
+        [Fact]
+        public void BeforeEdits_OnlyWithADefect()
+        {
+            var box = new TrivialBox3Generator().Generate().MakeDMesh();
+            int calls = 0;
+            var repair = new MeshRoundingRepair(box) { BeforeEdits = () => calls++ };
+            Assert.True(repair.Apply());
+            Assert.Equal(0, calls);
+            DMesh3 flat = new DMesh3(box), start = null;
+            Assert.Equal(MeshResult.Ok, flat.PokeTriangle(0, out DMesh3.PokeTriangleInfo poke));
+            Index3i t = box.GetTriangle(0);
+            flat.SetVertex(poke.new_vid, .5 * (box.GetVertex(t.a) + box.GetVertex(t.b)));
+            DMesh3 given = new DMesh3(flat);
+            repair = new MeshRoundingRepair(flat) { BeforeEdits = () => { calls++; start = new DMesh3(flat); } };
+            repair.Apply();
+            Assert.Equal(1, calls);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(given, start, 1));
+            Assert.NotEqual("", BooleanFuzzCheck.SameBits(given, flat, 1));
+        }
+
         static void EveryTime(ExactMeshBoolean b)
         {
             MeshRoundingRepair.NoSampleMemoryOnThisThread = true;
@@ -511,9 +595,14 @@ namespace geometry3Sharp.Tests
             Assert.False(r.OpenEdgesLeftAnotherKind);
         }
 
-        /// <summary> the stage that runs once more for sheets crossed in a contact edge has its way back too (one of the 17 here) </summary>
+        /// <summary> the stage that runs once more for sheets crossed in a contact edge has its way back too (one of the 21 here) </summary>
         [Fact]
-        public void TheSecondStage_HasItsWayBackToo() { Assert.Equal(17, Computed(NearlyEqualBodies(30)).Rounding.SmallerMoves); }
+        public void TheSecondStage_HasItsWayBackToo()
+        {
+            ExactMeshBoolean on = NearlyEqualBodies(30);
+            on.RoundingLeftoverCureMaxPairTests = 1000000;
+            Assert.Equal(21, Computed(on).Rounding.SmallerMoves);
+        }
 
         /// <summary> on its way back a point does not sweep over another part of the mesh either </summary>
         [Fact]
