@@ -174,13 +174,14 @@ namespace g3
         internal bool LimitOptimalPoint = true;
 
         // The quadric measures the distance to planes, not to triangles. Where the planes are nearly parallel, or belong to sheets that cross each other, they can meet
-        // far outside the mesh at almost no error (#4622). The new point may lie as far from the middle of the edge as the edge is long, or as its farthest neighbour.
+        // far outside the mesh at almost no error (#4622). The new point may lie four times as far from the middle of the edge as the edge is long, or as its
+        // farthest neighbour. (Once as far is too little: on a flattish face the best point is often a corner some edges away, and simplified wraps kept more triangles.)
         // p and mid are in the frame of the quadrics
         bool stays_near(ref Vector3d p, ref Vector3d mid, int ea, int eb)
         {
             if (LimitOptimalPoint == false)
                 return true;
-            double away = p.DistanceSquared(mid) / (quadricScale * quadricScale);
+            double away = p.DistanceSquared(mid) / (16 * quadricScale * quadricScale);
             Vector3d a = mesh.GetVertex(ea), b = mesh.GetVertex(eb);
             if (away <= a.DistanceSquared(b))       // (nearly always)
                 return true;
