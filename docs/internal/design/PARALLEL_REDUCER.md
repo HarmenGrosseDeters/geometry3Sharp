@@ -50,7 +50,8 @@ stays on one core where a collapse asks a projection target: that is the caller'
   1.06 times on average of 6 and 7 slightly moved copies.
 - A relief on a flat bottom kept all 1,194 needles of the bottom at a tenth of its triangles (one core: none). They run across the whole model, so every cut parts them from
   one of the walls and their ends are held in every round. Now, where many edges at the last borders have less than 1/1024 of the limit reached, the surroundings of all
-  borders become one patch without a cut between two rounds, and it takes these edges only.
+  borders become one patch without a cut between two rounds, and it takes what is below a quarter of the limit. (Taking only the 1/1024 left needles on a bottom that
+  is uneven by a thousandth of an edge.)
 
 ## Limits
 
