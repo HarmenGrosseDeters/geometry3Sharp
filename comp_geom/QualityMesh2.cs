@@ -942,6 +942,8 @@ namespace g3
                     coarseDirty = null; k.Dirty = null;
                 }
                 if (options.SmoothingPasses > 0) SmoothSteiner();
+                if (b.SteinerLimitReached)
+                    b.diagnostics.Add("steiner limit reached: refinement stopped at " + limit.ToString(System.Globalization.CultureInfo.InvariantCulture) + " Steiner points (mesh is valid constrained Delaunay, but angle/size bounds may remain unmet)");
                 return null;
             }
 
