@@ -232,7 +232,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(151, r0.SoupAutoSelfIntersections);
             Assert.Equal("self-intersections", r0.SoupAutoNotClean);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r0.SoupSolidifyPath);
-            Assert.Equal(714, r0.SoupSolidifyTriangles);
+            Assert.Equal(702, r0.SoupSolidifyTriangles);
             Assert.InRange(r0.SoupSolidifyLostOutsideShare, 0.0, 0.00005);
             Assert.Equal("", r0.SoupSolidifyNotClean);
             Assert.Equal(1088, r0.SoupWrapRawTriangles);

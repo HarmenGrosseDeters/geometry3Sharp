@@ -29,7 +29,7 @@ namespace g3
         // exactly by a power of two, so the order is the old one wherever the floats did not overflow or underflow. Set by InitializeQueue, fixed for a run.
         protected double PriorityScale = 1;
 
-        float priority(double err)
+        internal float priority(double err)
         {
             return (float)(err * PriorityScale);
         }
@@ -38,7 +38,7 @@ namespace g3
         // minimum of the rounded sum, and the vertex that has swallowed the most has the largest sums and so the lowest values. Taken by those values it is chosen again
         // and again, up to a star of 26,000 edges, and each collapse there walks through all of them: minutes instead of seconds (#4644). So errors of 0 or less are
         // one and the same, before all others, and among them the edge whose vertices have the fewest edges goes first; that spreads the collapses over the flat area
-        float queue_priority(int eid, double err)
+        internal virtual float queue_priority(int eid, double err)
         {
             if (!(err <= 0))
                 return priority(err);
