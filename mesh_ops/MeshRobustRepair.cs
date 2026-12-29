@@ -632,7 +632,7 @@ namespace gs
             OpenSpaceFilled = 128,
             /// <summary>
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
-            /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
+            /// ThickenedSurfaceShare); or a thin solid, eg a plate or a shell, became a thick one there: the result has more than 1.25 times the volume of the file's solids; or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
             ThickenedSurface = 256,
             /// <summary>

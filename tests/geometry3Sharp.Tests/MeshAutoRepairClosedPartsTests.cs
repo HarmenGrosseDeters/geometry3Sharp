@@ -168,6 +168,19 @@ namespace geometry3Sharp.Tests
                 AssertSolid(Repaired(Turned(Box(Vector3d.Zero, new Vector3d(10, 10, thickness), true), turned), true).Mesh);
         }
 
+        // small and flat beside a large part: its rounding goes by its own box. By that of the whole it would count as too flat to tell
+        [Theory]
+        [InlineData(4.4e-5, 2e-15)]
+        [InlineData(1e-3, 2e-15)]
+        [InlineData(4.4e-5, 7.5e-15)]
+        public void ASmallThinPlateInsideOut_BesideALargePart_IsTurned(double width, double thickness)
+        {
+            foreach (bool turned in new[] { false, true }) {
+                DMesh3 m = Together(Box(20, 10), Turned(Box(Vector3d.Zero, new Vector3d(width, width, thickness), true), turned));
+                AssertSolid(Repaired(m, true).Mesh);
+            }
+        }
+
         // a tiny part inside out, one of the size of the shortest edges, a tiny hollow space and a flat plate inside out
         [Fact]
         public void EveryFrame_GivesTheSameParts_AndARepeatTheSameMesh()

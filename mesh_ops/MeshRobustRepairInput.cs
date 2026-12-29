@@ -88,21 +88,26 @@ namespace gs
             var rep = new int[maxV];
             foreach (int vid in input.VertexIndices())
                 rep[vid] = vid;
-            bool welded = false;
+            bool welded = false, first = true;
+            var copy = new bool[input.MaxTriangleID];
             double limit = SamePlace * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
             do {
                 limit = limit > 0 && limit < tol ? limit : tol;
                 if (weld_vertices(input, onBoundary, shortest, limit, rep, ref welded) == false)
                     return null;
                 limit *= WeldSteps;
-            } while (limit < WeldSteps * tol && still_open(input, rep, onBoundary));
-            if (welded == false && conflict == false)
+                // (before the originals reach farther: closed ones do not, and their copies would stay behind as loose sheets)
+                if (first && still_open(input, rep, copy, onBoundary))
+                    find_copies(input, rep, tol, copy);
+                first = false;
+            } while (limit < WeldSteps * tol && still_open(input, rep, copy, onBoundary));
+            if (welded == false && conflict == false && Array.IndexOf(copy, true) < 0)
                 return null;
             var tris = new List<Index3i>(input.TriangleCount);
             foreach (int tid in input.TriangleIndices()) {
                 Index3i t = input.GetTriangle(tid);
                 t = new Index3i(rep[t.a], rep[t.b], rep[t.c]);
-                if (t.a != t.b && t.b != t.c && t.a != t.c) {
+                if (copy[tid] == false && t.a != t.b && t.b != t.c && t.a != t.c) {
                     tris.Add(t);
                     if (triangleIds != null) triangleIds.Add(tid);
                 }
@@ -199,33 +204,125 @@ namespace gs
                     list.Add(vid);
                 }
             }
-            foreach (int vid in input.VertexIndices())
+            // (a corner of a loose triangle knows only the edges of that one: without those of the others at its place, the two sides of a thin plate were welded at an opening in its rim)
+            foreach (int vid in input.VertexIndices()) {
                 rep[vid] = rep[rep[vid]];
+                shortest[rep[vid]] = Math.Min(shortest[rep[vid]], shortest[vid]);
+            }
             return true;
         }
 
-        // open: the vertices at edges with one triangle once those of one representative are one; false if there are none
-        static bool still_open(DMesh3 input, int[] rep, bool[] open)
+        // open: the vertices at edges with one triangle once those of one representative are one, without the triangles in left out; false if there are none
+        static bool still_open(DMesh3 input, int[] rep, bool[] leftOut, bool[] open)
         {
-            var once = new HashSet<Index2i>();
-            var more = new HashSet<Index2i>();
+            Dictionary<Index2i, int> sides = sides_of(input, rep, leftOut, null);
+            Array.Clear(open, 0, open.Length);
+            bool any = false;
+            foreach (KeyValuePair<Index2i, int> e in sides)
+                if (e.Value >= 0)
+                    any = open[e.Key.a] = open[e.Key.b] = true;
+            return any;
+        }
+
+        // for each edge of the welded triangles the one triangle at it, or -1 if there are more. Those of equal corners count as one: a triangle and its copy do not close an edge. joined (triangle ids): the triangles at an edge become one piece
+        static Dictionary<Index2i, int> sides_of(DMesh3 input, int[] rep, bool[] leftOut, int[] joined)
+        {
+            var sides = new Dictionary<Index2i, int>();
+            var last = joined == null ? null : new Dictionary<Index2i, int>();
+            var seen = new HashSet<Index3i>();
             foreach (int tid in input.TriangleIndices()) {
                 Index3i t = input.GetTriangle(tid);
                 t = new Index3i(rep[t.a], rep[t.b], rep[t.c]);
-                if (t.a == t.b || t.b == t.c || t.a == t.c)
+                if (leftOut[tid] || t.a == t.b || t.b == t.c || t.a == t.c)
                     continue;
+                int low = Math.Min(t.a, Math.Min(t.b, t.c)), high = Math.Max(t.a, Math.Max(t.b, t.c));
+                bool one = seen.Add(new Index3i(low, (int)((long)t.a + t.b + t.c - low - high), high));
                 for (int j = 0; j < 3; ++j) {
                     Index2i e = MeshRobustRepairPatches.Edge(t, j);
-                    if (more.Contains(e) == false && once.Add(e) == false) {
-                        once.Remove(e);
-                        more.Add(e);
+                    if (one)
+                        sides[e] = sides.ContainsKey(e) ? -1 : tid;
+                    if (last == null)
+                        continue;
+                    if (last.TryGetValue(e, out int other))
+                        joined[root(joined, tid)] = root(joined, other);
+                    else
+                        last[e] = tid;
+                }
+            }
+            return sides;
+        }
+
+        const double BothWays = 1e-4;       // (of the hundredth)
+        static bool same_corners(Vector3d a, Vector3d b, Vector3d c, Vector3d x, Vector3d y, Vector3d z, double near)
+        {
+            return (a.Distance(x) <= near && b.Distance(y) <= near && c.Distance(z) <= near) || (a.Distance(y) <= near && b.Distance(z) <= near && c.Distance(x) <= near)
+                || (a.Distance(z) <= near && b.Distance(x) <= near && c.Distance(y) <= near);
+        }
+
+        internal static int root(int[] joined, int i)
+        {
+            while (joined[i] != i)
+                i = joined[i] = joined[joined[i]];
+            return i;
+        }
+
+        // copy: the triangles of open pieces that lie within limit and a hundredth of their shortest edge of a triangle of a closed or larger piece and run the same way. The walls of a hollow space or a thin solid, which are
+        // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is
+        static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy)
+        {
+            var piece = new int[copy.Length];
+            var size = new int[copy.Length];
+            var open = new bool[copy.Length];
+            for (int i = 0; i < piece.Length; ++i)
+                piece[i] = i;
+            Dictionary<Index2i, int> sides = sides_of(input, rep, copy, piece);
+            foreach (int tid in input.TriangleIndices())
+                ++size[piece[tid] = root(piece, tid)];
+            foreach (int tid in sides.Values)
+                if (tid >= 0)
+                    open[piece[tid]] = true;
+            // (cells of the farthest distance asked for: with those of limit, all of a small model beside one far vertex would be in one)
+            var near = new double[copy.Length];
+            double farthest = 0;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero, x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
+            foreach (int tid in input.TriangleIndices())
+                if (open[piece[tid]]) {
+                    input.GetTriVertices(tid, ref a, ref b, ref c);
+                    near[tid] = Math.Min(limit, 0.01 * Math.Min(a.Distance(b), Math.Min(b.Distance(c), c.Distance(a))));
+                    if (near[tid] > farthest)       // (not for NaN)
+                        farthest = near[tid];
+                }
+            if (!(farthest > 0))
+                return;
+            var cells = new Dictionary<(long x, long y, long z), List<int>>();
+            Func<Vector3d, (long x, long y, long z)> cell = p => ((long)Math.Floor(p.x / farthest), (long)Math.Floor(p.y / farthest), (long)Math.Floor(p.z / farthest));
+            foreach (int tid in input.TriangleIndices()) {
+                (long, long, long) at = cell(input.GetTriCentroid(tid));
+                if (cells.TryGetValue(at, out List<int> list) == false)
+                    cells[at] = list = new List<int>();
+                list.Add(tid);
+            }
+            foreach (int tid in input.TriangleIndices()) {
+                int of = piece[tid];
+                if (open[of] == false)
+                    continue;
+                input.GetTriVertices(tid, ref a, ref b, ref c);
+                (long x, long y, long z) at = cell(input.GetTriCentroid(tid));
+                for (int k = 0; k < 27 && copy[tid] == false; ++k) {
+                    if (cells.TryGetValue((at.x + k % 3 - 1, at.y + k / 3 % 3 - 1, at.z + k / 9 - 1), out List<int> list) == false)
+                        continue;
+                    foreach (int other in list) {
+                        int o = piece[other];
+                        if (o == of || (open[o] && (size[o] < size[of] || (size[o] == size[of] && o > of))))
+                            continue;
+                        input.GetTriVertices(other, ref x, ref y, ref z);
+                        if (same_corners(a, b, c, x, y, z, near[tid]) || same_corners(a, b, c, x, z, y, BothWays * near[tid])) {
+                            copy[tid] = true;
+                            break;
+                        }
                     }
                 }
             }
-            Array.Clear(open, 0, open.Length);
-            foreach (Index2i e in once)
-                open[e.a] = open[e.b] = true;
-            return once.Count > 0;
         }
 
         // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
