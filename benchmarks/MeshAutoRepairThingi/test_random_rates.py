@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import math
 import os
 import sys
 import tempfile
@@ -384,6 +385,39 @@ def damage(v, t):
         d, _, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "damage", a], 60)
     assert d and not late and not crashed and "crash" not in d, (d, err)
     return {k[4:]: x for k, x in d.items()}
+
+
+def tube(x0, x1, r, lids=False, n=32):
+    v = [(x, r * math.cos(2 * math.pi * i / n), r * math.sin(2 * math.pi * i / n)) for x in (x0, x1) for i in range(n)]
+    t = [f for i in range(n) for f in ((i, (i + 1) % n, n + i), ((i + 1) % n, n + (i + 1) % n, n + i))]
+    if lids:
+        t += [(0, i + 1, i) for i in range(1, n - 1)] + [(n, n + i, n + i + 1) for i in range(1, n - 1)]
+    return v, t
+
+
+class Lost(unittest.TestCase):
+    """where the lost surface lies: inside another part of the file, or free"""
+    def lost(self, a, b):
+        with tempfile.TemporaryDirectory() as td:
+            pa, pb = os.path.join(td, "a"), os.path.join(td, "b")
+            ra.write_g3ar(pa, *a)
+            ra.write_g3ar(pb, *b)
+            d, _, late, crashed, err = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "lost", pa, pb], 60)
+        self.assertFalse(late or crashed or "crash" in d, (d, err))
+        return d["lo_lost"], d["lo_free"]
+
+    def test_a_tube_seen_only_through_the_ends_of_another_is_not_free(self):
+        lost, free = self.lost(ra._merge_meshes(*tube(-1, 1, 0.1), *tube(-1, 1, 0.05)), tube(-1, 1, 0.1, True))
+        self.assertGreater(lost, 0.05)
+        self.assertLess(free, 0.001)
+
+    def test_a_tube_beside_or_through_another_is_free(self):
+        outer = tube(-1, 1, 0.1)
+        lost, free = self.lost(ra._merge_meshes(*outer, *tube(-2, -1.2, 0.05, True)), tube(-1, 1, 0.1, True))
+        self.assertGreater(lost, 0.1)
+        self.assertEqual(free, lost)
+        lost, free = self.lost(ra._merge_meshes(*outer, *tube(-2, 0.9, 0.05, True)), tube(-1, 1, 0.1, True))
+        self.assertAlmostEqual(free, 0.314 / (1.257 + 0.314), delta=0.05)     # (the part outside)
 
 
 class Damage(unittest.TestCase):

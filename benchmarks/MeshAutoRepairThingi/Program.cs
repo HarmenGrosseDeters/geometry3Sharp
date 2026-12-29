@@ -48,6 +48,8 @@ static class Program
                     return RunRepair(args);
                 case "damage":
                     return RunDamage(args);
+                case "lost":
+                    return RunLost(args);
                 case "places":
                     return RunPlaces(args);
                 case "shells":
@@ -230,6 +232,75 @@ static class Program
             ("sh_parts", before.Count.ToString(CultureInfo.InvariantCulture)), ("sh_parts_result", after.Count.ToString(CultureInfo.InvariantCulture)),
             ("sh_inward", inward.ToString(CultureInfo.InvariantCulture)), ("sh_inward_result", inwardAfter.ToString(CultureInfo.InvariantCulture)),
             ("sh_changed", "[" + string.Join(", ", turned.Take(20)) + "]") }));
+        return 0;
+    }
+
+    /// <summary>(run branch) Where the surface lies that the finer measure of the judge calls lost (one side seen from outside, farther than 0.2 % of the diagonal from the result): on its seen side,
+    /// inside another part of the file (the winding number of the file without the part itself is above 0.5: it is seen only through an opening of that part), or free. lo_free is the share of the seen
+    /// surface that is lost and free</summary>
+    static int RunLost(string[] args)
+    {
+        DMesh3 file = ReadG3ar(args[1], out _), result = ReadG3ar(args[2], out _);
+        double diagonal = file.GetBounds().DiagonalLength, far = 0.002 * diagonal, eps = 1e-6 * diagonal;
+        var partOf = new Dictionary<int, int>();
+        var parts = PartsByPosition(file);
+        for (int k = 0; k < parts.Count; ++k)
+            foreach (int t in parts[k])
+                partOf[t] = k;
+        var ofFile = new DMeshAABBTree3(file, true);
+        var ofResult = new DMeshAABBTree3(result, true);
+        ofFile.FastWindingNumber(Vector3d.Zero);
+        var own = new Dictionary<int, DMeshAABBTree3>();
+        int[] tris = file.TriangleIndices().ToArray();
+        var sums = new double[tris.Length];
+        double sum = 0;
+        for (int i = 0; i < tris.Length; ++i)
+            sums[i] = sum += file.GetTriArea(tris[i]);
+        var dirs = Enumerable.Range(0, 64).Select(i => {
+            double z = 1 - 2 * (i + 0.5) / 64, r = Math.Sqrt(1 - z * z), f = 2.39996322972865332 * i;
+            return new Vector3d(r * Math.Cos(f), r * Math.Sin(f), z);
+        }).ToArray();
+        bool seen_from(Vector3d p, Vector3d n) => dirs.Any(d => d.Dot(n) > 0 && ofFile.FindNearestHitTriangle(new Ray3d(p + eps * n, d)) == DMesh3.InvalidID);
+        const int N = 20000;
+        var random = new Random(4098);
+        int visible = 0, asked = 0, lost = 0, free = 0;
+        double farthest = 0;
+        var where = new Dictionary<int, int>();
+        for (int i = 0; i < N; ++i) {
+            int k = Array.BinarySearch(sums, random.NextDouble() * sum);
+            int t = tris[Math.Min(tris.Length - 1, k < 0 ? ~k : k)];
+            double u = Math.Sqrt(random.NextDouble()), v = random.NextDouble();
+            Vector3d p = (1 - u) * file.GetTriVertex(t, 0) + u * (1 - v) * file.GetTriVertex(t, 1) + u * v * file.GetTriVertex(t, 2), n = file.GetTriNormal(t);
+            if (n.LengthSquared < 0.5)
+                continue;
+            double distance = MeshQueries.TriangleDistance(result, ofResult.FindNearestTriangle(p), p).DistanceSquared;
+            bool isFar = distance > far * far;
+            if (!isFar && i % 5 != 0)       // (the share of the seen surface from every fifth sample)
+                continue;
+            bool front = seen_from(p, n), back = seen_from(p, -n);
+            if (i % 5 == 0) {
+                asked++;
+                if (front || back)
+                    visible++;
+            }
+            if (!isFar || front == back)
+                continue;
+            lost++;
+            int part = partOf[t];
+            if (!own.TryGetValue(part, out var tree)) {
+                own[part] = tree = new DMeshAABBTree3(new DSubmesh3(file, parts[part]).SubMesh, true);
+                tree.FastWindingNumber(Vector3d.Zero);
+            }
+            Vector3d q = p + (front ? eps : -eps) * n;
+            if (ofFile.FastWindingNumber(q) - tree.FastWindingNumber(q) > 0.5)
+                continue;
+            free++;
+            where[part] = where.GetValueOrDefault(part) + 1;
+            farthest = Math.Max(farthest, Math.Sqrt(distance));
+        }
+        double share = Math.Max(1, visible) / (double)Math.Max(1, asked) * N;
+        Console.WriteLine(JsonObj(new (string, string)[] {
+            ("lo_lost", FmtDouble(lost / share)), ("lo_free", FmtDouble(free / share)), ("lo_free_far", FmtDouble(farthest / diagonal)), ("lo_free_parts", where.Count.ToString(CultureInfo.InvariantCulture)) }));
         return 0;
     }
 
