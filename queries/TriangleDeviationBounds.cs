@@ -50,7 +50,7 @@ namespace g3
             double u2 = dmax + covering_radius(e01, e12, e20);
 
             double u = Math.Min(u0, Math.Min(u1, u2));
-            if (PatchBound && !(u <= threshold) && (PatchMinTargetSize <= 0 || corner_triangle_size(n0, n1, n2) >= PatchMinTargetSize * threshold))
+            if (PatchBound && !(u <= threshold + PatchSlack) && (PatchMinTargetSize <= 0 || corner_triangle_size(n0, n1, n2) >= PatchMinTargetSize * threshold))
                 // (never below the largest corner distance, a distance of a point of the triangle)
                 u = Math.Min(u, Math.Max(dmax, patch_bound(p0, p1, p2, n0, n1, n2)));
             return u;
@@ -61,6 +61,9 @@ namespace g3
         /// region (eg a coarse mesh against the fine one it was reduced from). Off by default; MeshHausdorffDistance.PatchBound
         /// </summary>
         internal bool PatchBound = false;
+        /// <summary> the patch bound is asked only where the other bounds are above threshold + PatchSlack (not with Certified): a
+        /// caller that stops at threshold + PatchSlack needs no tighter bound below it </summary>
+        internal double PatchSlack = 0;
 
         /// <summary>
         /// (with PatchBound, not with Certified) the patch bound also covers a triangle that boundary edges of the patch only touch

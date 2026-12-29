@@ -170,7 +170,7 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                Index2i counts = builder_counts();
+                Index3i counts = builder_counts();
                 var result = useReader.ReadFile(sFilename, MeshBuilder, options, on_warning);
                 normalize_limit_result(ref result, limits);
                 report_builder_changes(ref result, counts);
@@ -219,7 +219,7 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                Index2i counts = builder_counts();
+                Index3i counts = builder_counts();
                 IOReadResult result;
                 if (useReader is OBJFormatReader objReader)
                     result = objReader.ReadFromStreamWithPath(stream, sFilename, MeshBuilder, options, on_warning);
@@ -300,7 +300,7 @@ namespace g3
                 if (ReadInvariantCulture)
                     Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
 
-                Index2i counts = builder_counts();
+                Index3i counts = builder_counts();
                 IOReadResult result;
                 if (wrapStream) {
                     using (var bounded = new BoundedMeshIO.NonClosingBoundedStream(stream, limits.EffectiveFileBytesCap, limits.Cancel, limits, unlimitedWhenZero: !limits.StrictZeroFileBytes))
@@ -334,22 +334,24 @@ namespace g3
 
 
 
-        // what the builder has counted so far: (triangles it left out, vertices it doubled)
-        Index2i builder_counts()
+        // what the builder has counted so far: (triangles it left out, vertices it doubled, repeated triangles it kept once)
+        Index3i builder_counts()
         {
-            return (MeshBuilder is DMesh3Builder b) ? new Index2i(b.RefusedTriangles, b.DoubledVertices) : Index2i.Zero;
+            return (MeshBuilder is DMesh3Builder b) ? new Index3i(b.RefusedTriangles, b.DoubledVertices, b.DiscardedDuplicates) : Index3i.Zero;
         }
 
         // a read whose mesh is not what the file says must not look like it: warning and result message say what differs
-        void report_builder_changes(ref IOReadResult result, Index2i before)
+        void report_builder_changes(ref IOReadResult result, Index3i before)
         {
             if (result.code != IOCode.Ok)
                 return;
-            Index2i n = builder_counts();
+            Index3i n = builder_counts();
             if (n.a > before.a)
                 report(ref result, (n.a - before.a) + " triangles are missing from the mesh: they name a vertex that does not exist");
             if (n.b > before.b)
                 report(ref result, (n.b - before.b) + " vertices were doubled: a vertex can have at most 32766 triangles, so the mesh has an open seam there");
+            if (n.c > before.c)
+                report(ref result, (n.c - before.c) + " triangles repeat an earlier one (same corners, same direction) and are in the mesh once");
         }
 
         void report(ref IOReadResult result, string message)
@@ -679,6 +681,66 @@ namespace g3
             return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
+        // Is position start inside an STL file that begins at position 0? A binary one that reaches past start, or a text one with a
+        // corner of a facet before start and no "solid" at start (so not a second file behind the first). Leaves the stream at start
+        static bool stands_inside_stl(Stream stream, long start)
+        {
+            try {
+                // (a whole binary file from start to the end: eg behind another file, where a binary header seldom says "solid")
+                if (binary_length(stream, start) == stream.Length - start)
+                    return false;
+                long first = binary_length(stream, 0);
+                if (start < first && first <= stream.Length)
+                    return true;
+                stream.Seek(start, SeekOrigin.Begin);
+                if (next_word_is(stream, "solid"))
+                    return false;
+                stream.Seek(0, SeekOrigin.Begin);
+                if (next_word_is(stream, "solid") == false)
+                    return false;
+                // (the first line names the solid and may hold any word)
+                const string corner = "vertex";
+                int matched = 0;
+                bool pastFirstLine = false;
+                while (stream.Position < start) {
+                    int c = stream.ReadByte();
+                    if (c <= 0)
+                        return false;       // (the end, or binary data: not one text file up to start)
+                    pastFirstLine |= c == '\n' || c == '\r';
+                    matched = pastFirstLine && char.ToLowerInvariant((char)c) == corner[matched] ? matched + 1 : 0;
+                    if (matched == corner.Length)
+                        return true;
+                }
+                return false;
+            } finally {
+                stream.Seek(start, SeekOrigin.Begin);
+            }
+        }
+
+        // the length of a binary STL that begins at position at, by its triangle count; -1 if no header fits there
+        static long binary_length(Stream stream, long at)
+        {
+            if (stream.Length - at < 84)
+                return -1;
+            byte[] count = new byte[4];
+            stream.Seek(at + 80, SeekOrigin.Begin);
+            if (stream.Read(count, 0, 4) != 4)
+                return -1;
+            return 84 + 50L * (uint)(count[0] | (count[1] << 8) | (count[2] << 16) | (count[3] << 24));
+        }
+
+        // after white space and a byte order mark
+        static bool next_word_is(Stream stream, string word)
+        {
+            int c = stream.ReadByte();
+            while (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0xEF || c == 0xBB || c == 0xBF)
+                c = stream.ReadByte();
+            for (int i = 0; i < word.Length; ++i, c = stream.ReadByte())
+                if (c < 0 || char.ToLowerInvariant((char)c) != word[i])
+                    return false;
+            return true;
+        }
+
         public IOReadResult ReadFile(Stream stream, IMeshBuilder builder, ReadOptions options, ParsingMessagesHandler messages)
         {
             MeshReadLimits limits = options != null ? options.Limits : null;
@@ -727,6 +789,14 @@ namespace g3
                 // detect binary STL
                 //BinaryReader binReader = new BinaryReader(stream);
                 //byte[] header = binReader.ReadBytes(80);
+                // (the file need not begin where the stream does. A stream at its end, eg written and not rewound, is read as a whole)
+                if (stream.CanSeek && stream.Position >= stream.Length)
+                    stream.Position = 0;
+                long start = stream.Position;
+                // (what is left of a file that was partly read can read as a smaller mesh, without a mark)
+                if (start > 0 && stream.CanSeek && stands_inside_stl(stream, start))
+                    return new IOReadResult(IOCode.FileParsingError, "the stream does not stand at the start of an STL file but inside the one "
+                        + "that begins at position 0; set Position to where the file begins");
                 bool bIsBinary = Util.IsBinaryStream(stream, 500);
 
                 // [RMS] Thingi10k includes some files w/ unicode string in ascii header...
@@ -748,14 +818,14 @@ namespace g3
 
                 // a file whose length is exactly 84 + 50 x the triangle count of bytes 80..83 is binary, whatever its first 500 bytes hold
                 // (a text header "solid ..." and bytes that are all printable: #1897)
-                if (bIsBinary == false && stream.CanSeek && stream.Length >= 84) {
-                    stream.Seek(80, SeekOrigin.Begin);
+                if (bIsBinary == false && stream.CanSeek && stream.Length - start >= 84) {
+                    stream.Seek(start + 80, SeekOrigin.Begin);
                     byte[] countBytes = new byte[4];
-                    if (stream.Read(countBytes, 0, 4) == 4 && stream.Length == 84 + 50L * (uint)(countBytes[0] | (countBytes[1] << 8) | (countBytes[2] << 16) | (countBytes[3] << 24)))
+                    if (stream.Read(countBytes, 0, 4) == 4 && stream.Length - start == 84 + 50L * (uint)(countBytes[0] | (countBytes[1] << 8) | (countBytes[2] << 16) | (countBytes[3] << 24)))
                         bIsBinary = true;
                 }
 
-                stream.Seek(0, SeekOrigin.Begin); // reset stream
+                stream.Seek(start, SeekOrigin.Begin); // reset stream
 
                 STLReader reader = new STLReader();
                 reader.warningEvent += messages;
@@ -902,7 +972,12 @@ namespace g3
         {
             ThreeMFReader reader = new ThreeMFReader();
             reader.warningEvent += messages;
-            return reader.Read(stream, options, builder);
+            IOReadResult result = reader.Read(stream, options, builder);
+            if (result.code == IOCode.Ok && reader.Extensions.PropertyGroups.Count > 0) {
+                messages?.Invoke("3MF: colours and base materials are not in the meshes read this way; "
+                    + "ThreeMFReader gives them in Extensions", null);
+            }
+            return result;
         }
     }
 

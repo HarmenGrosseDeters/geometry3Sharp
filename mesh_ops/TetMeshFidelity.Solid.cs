@@ -262,7 +262,7 @@ namespace gs
         {
             solid = null; why = null; DMesh3 closed = welded(input);
             if (!closed.IsClosed()) { why = "the input is open"; return true; }
-            var op = new ExactMeshBoolean(closed, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
+            var op = new ExactMeshBoolean(closed, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
             if (!ComputeCancellable(op, cancel, out bool done)) return false;
             DMesh3 both = done ? op.Result : null;
             if (both == null) why = "the crossing faces of the input could not be resolved";

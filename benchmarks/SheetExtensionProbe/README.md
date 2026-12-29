@@ -2,7 +2,7 @@
 
 Spike of [docs/internal/design/SHEET_EXTENSION.md](../../docs/internal/design/SHEET_EXTENSION.md) (section 10, step 2): the construction of
 section 4, measured on procedural cases. The construction was built here with public members only (the spike); since the helper PR it is the library's
-`gs.MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`, [guide](../../docs/guides/booleans-and-imprint.md#a-sheet-that-ends-short-of-the-surface)) and this
+`gs.MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`, [guide](../../docs/guides/booleans-cutting.md#a-sheet-that-ends-short-of-the-surface)) and this
 project runs the library: `SheetExtension.cs` is an adapter that keeps the probe's option, report and refusal types, and the mutants of `mutants` are the
 library's internal test switches (`InternalsVisibleTo`). The cases, the frames and the results are those of the spike (outcomes and volumes identical; the digits
 past the 12th differ because the library's Boolean moved). Findings and the go / no-go:

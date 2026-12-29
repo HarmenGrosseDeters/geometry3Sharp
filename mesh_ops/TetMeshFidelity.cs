@@ -172,7 +172,7 @@ namespace gs
                 DMesh3 part; if (sides != null) part = sides[side]; else if (!side_of(solid, side, cancel, out part)) return false;
                 if (part == null) return true;
                 if (part.TriangleCount == 0) continue;
-                var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection) { ReadOneSide = false };
+                var both = new ExactMeshBoolean(boundary, part, ExactMeshBoolean.Operations.Intersection) { ReadOneSide = false, RefuseInsideOutInputs = false };
                 if (!ComputeCancellable(both, cancel, out bool done)) return false;
                 if (!done) return true;       // (OpenInput too: an open input has no volume of its own)
                 input += SignedVolume(part, unit); covered += SignedVolume(both.Result, unit);
@@ -195,7 +195,7 @@ namespace gs
         // ExactMeshBoolean.Resolve with a cancel function; false: cancelled. part is null if the boolean fails
         internal static bool ResolveCancellable(DMesh3 mesh, Func<bool> cancel, out DMesh3 part)
         {
-            var op = new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            var op = new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true };
             bool finished = ComputeCancellable(op, cancel, out bool done);
             part = done ? op.Result : null;
             return finished;
