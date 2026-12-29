@@ -164,6 +164,22 @@ namespace gs
             public bool UnderHole;      // see Counts
         }
 
+        // is p in a component of m other than own that runs outward (or inward) there?
+        static bool lies_in_another_like(DMesh3 m, MeshConnectedComponents comps, AxisAlignedBox3d[] boxes, int own, Vector3d p, bool outward)
+        {
+            for (int i = 0; i < comps.Count; ++i) {
+                if (i == own || boxes[i].Contains(p) == false)
+                    continue;
+                double w = 0;
+                foreach (int t in comps[i].Indices)
+                    w += MathUtil.TriSolidAngle(m.GetTriVertex(t, 0), m.GetTriVertex(t, 1), m.GetTriVertex(t, 2), ref p);
+                w /= 4 * Math.PI;
+                if (outward ? w > 0.5 : w < -0.5)
+                    return true;
+            }
+            return false;
+        }
+
         static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
         {
             if (reading.TriangleCount == 0 || result.TriangleCount == 0)
@@ -189,6 +205,7 @@ namespace gs
                 var rnd = new Random(1 + 7919 * k);
                 var probe = new ShellPoints { Box = box };
                 var enclosed = new List<Vector3d>();
+                var hollowPoints = new List<(Vector3d At, bool Outward, bool Filled)>();
                 int hollow = 0, hollowFilled = 0, hollowOutward = 0, same = 0, sameFilled = 0, outside = 0, solidAsGiven = 0, underHole = 0, underHoleSolid = 0, covered = 0;
                 // (the file as given has a say against a hollow space only where it has another side of the wall. Asked when first needed: most walls never do)
                 int otherSide = -1;
@@ -228,8 +245,10 @@ namespace gs
                     bool twiceAsGiven = Math.Abs(all) <= 0.25 && Math.Abs(asGiven) >= 1.5;
                     if (twiceAsGiven == false && (emptyAsGiven || (Math.Abs(all) <= 0.25 && (asGiven < 0.5 || ((w < 0 || inwardAround()) && twoSides() == false))))) {
                         ++hollow;
-                        if (4 * outside <= Points && solid(p)) ++hollowFilled;
+                        bool filledHere = 4 * outside <= Points && solid(p);
+                        if (filledHere) ++hollowFilled;
                         if (w > 0) ++hollowOutward;
+                        hollowPoints.Add((p, w > 0, filledHere));
                     } else if (w * rest > 0 || (twiceAsGiven && twoSides() == false)) {
                         ++same;
                         probe.Inside.Add(p);
@@ -242,8 +261,15 @@ namespace gs
                 };
                 // (more than a quarter of Points outside: it is neither a hollow space nor a shell in the solid, whatever the result has there; twice Points outside: hollow + same stays below)
                 // (covered by another part, more tries look for a rest that is hollow; more again for one that only few points hit, eg an edge)
-                for (int i = 0; i < (hollow > 0 && hollow + same + outside < MinPoints ? MoreTries : Tries) && hollow < Points && same < Points && outside < 2 * Points && (i < 512 || hollow + same + covered > 0); ++i)
+                int tries = 0;
+                for (; tries < (hollow > 0 && hollow + same + outside < MinPoints ? MoreTries : Tries) && hollow < Points && same < Points && outside < 2 * Points && (tries < 512 || hollow + same + covered > 0); ++tries)
                     look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
+                // (so small a rest says nothing where another part that runs the same way as the shell reaches into it: then that one makes it empty, eg a body in two that are stored inside out)
+                if (tries > Tries && hollowPoints.RemoveAll(h => lies_in_another_like(reading, comps, boxes, inner[k], h.At, h.Outward)) > 0) {
+                    hollow = hollowPoints.Count;
+                    hollowFilled = hollowPoints.Count(h => h.Filled);
+                    hollowOutward = hollowPoints.Count(h => h.Outward);
+                }
                 // (a gap much thinner than its box: random points miss it. Not where they lie in a solid of the file as given)
                 if (hollow < MinPoints && same < MinPoints && outside < MinPoints && solidAsGiven < MinPoints) {
                     hollow = hollowFilled = hollowOutward = same = sameFilled = outside = underHole = underHoleSolid = 0;

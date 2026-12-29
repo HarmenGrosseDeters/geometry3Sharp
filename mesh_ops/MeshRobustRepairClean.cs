@@ -71,6 +71,12 @@ namespace gs
             // up to 200 samples per component, at most about 50000 in all (assemblies with many parts), at least 8
             int perComp = Math.Max(8, Math.Min(200, 50000 / closedComps.Count));
             bool[] flip = new bool[closedComps.Count];
+            // (the reference with every part as it is stored. Rarely needed)
+            var asStored = new Lazy<DMeshAABBTree3>(() => {
+                var stored = new DMeshAABBTree3(reference, true);
+                stored.FastWindingNumber(Vector3d.Zero);
+                return stored;
+            });
             gParallel.ForEach(Interval1i.Range(closedComps.Count), (ci) => {
                 int[] tris = closedComps[ci];
                 // area of the sampled triangles with the reference solid only on the inner side, only on the
@@ -78,6 +84,7 @@ namespace gs
                 double inner = 0, outer = 0, both = 0, total = 0;
                 // of both: where the winding number of the reference is higher on the outer side of its surface
                 double outerOfBoth = 0;
+                var covered = new List<(Vector3d At, Vector3d Normal, double Area)>();
                 // (a sample further inside than the body is thick is beyond it, eg in the solid that a thin plate lies on or in the empty space behind the plate. Of a slab this is the thickness)
                 Vector2d volumeArea = MeshMeasurements.VolumeArea(m, tris, m.GetVertex);
                 double thickness = 2 * Math.Abs(volumeArea.x) / volumeArea.y;
@@ -117,14 +124,22 @@ namespace gs
                     total += area;
                     if (sIn && sOut) {
                         both += area;
-                        if (winding_is_higher_outside(tree, c, n, 1e-4 * Math.Sqrt(area)))
+                        if (winding_beside(tree, c, n, area, 1) - winding_beside(tree, c, n, area, -1) > 0.5) {
                             outerOfBoth += area;
+                            covered.Add((c, n, area));
+                        }
                     }
                     else if (sIn) inner += area;
                     else if (sOut) outer += area;
                 }
                 // (less than a twentieth uncovered is a triangle or two: a body stored inside out in two others that overlap has them too. If it is a hollow space, the check of the result sees it)
-                if (outer > inner && (outer > 0.5 * total || (outer > 0.05 * total && outer + outerOfBoth > 0.5 * total)))
+                bool mostlyCovered = outer > inner && outer <= 0.5 * total && outer > 0.05 * total && outer + outerOfBoth > 0.5 * total;
+                // (a body in one that is stored inside out reads like a hollow space, too. But then the part that covers the wall is stored like the body, not the other way round)
+                if (mostlyCovered)
+                    mostlyCovered = outer + covered.Where(s => Math.Abs(winding_beside(asStored.Value, s.At, s.Normal, s.Area, 1)) - Math.Abs(winding_beside(asStored.Value, s.At, s.Normal, s.Area, -1)) > 0.5).Sum(s => s.Area) > 0.5 * total
+                        // (and a hollow space lies in one body; a body inside out can lie in several together)
+                        && comps.Components.Exists(c => c.Indices != tris && lies_mostly_in(m, tris, c.Indices));
+                if ((outer > inner && outer > 0.5 * total) || mostlyCovered)
                     flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
                     flip[ci] = volumeArea.x < 0;
@@ -144,10 +159,29 @@ namespace gs
             return m;
         }
 
-        // is the winding number of tree higher on the side of n of c, by about a whole turn? near: how far beside c to ask (away from the surface of tree there is no difference)
-        static bool winding_is_higher_outside(DMeshAABBTree3 tree, Vector3d c, Vector3d n, double near)
+        // are at least 9 of 10 of up to 64 vertices of these triangles of m in the part of the other ones?
+        static bool lies_mostly_in(DMesh3 m, int[] tris, int[] other)
         {
-            return tree.FastWindingNumber(c + near * n) - tree.FastWindingNumber(c - near * n) > 0.5;
+            var box = AxisAlignedBox3d.Empty;
+            foreach (int t in other)
+                box.Contain(m.GetTriBounds(t));
+            int n = Math.Min(64, tris.Length), inside = 0;
+            for (int k = 0; k < n; ++k) {
+                Vector3d p = m.GetVertex(m.GetTriangle(tris[(int)((long)k * tris.Length / n)])[k % 3]);
+                double angle = 0;
+                if (box.Contains(p))
+                    foreach (int t in other)
+                        angle += MathUtil.TriSolidAngle(m.GetTriVertex(t, 0), m.GetTriVertex(t, 1), m.GetTriVertex(t, 2), ref p);
+                if (Math.Abs(angle) > 2 * Math.PI)
+                    ++inside;
+            }
+            return inside >= 0.9 * n;
+        }
+
+        // the winding number of tree right beside the centre c of a triangle with this normal and area, on the side of the normal (1) or the other one (-1)
+        static double winding_beside(DMeshAABBTree3 tree, Vector3d c, Vector3d n, double area, int side)
+        {
+            return tree.FastWindingNumber(c + side * 1e-4 * Math.Sqrt(area) * n);
         }
 
         /// <summary>

@@ -189,6 +189,53 @@ namespace geometry3Sharp.Tests
             AssertOnlyTheEdgeIsHollow(scene, expected, free, Similarity.ByName(frame));
         }
 
+        // a small body in a larger one, and a third over most of it. Which of them are stored inside out: 1 the larger, 2 the small one, 4 the third
+        [Theory]
+        [InlineData(1)]
+        [InlineData(3)]
+        [InlineData(6)]
+        public void ABodyInOneStoredTheOtherWayRound_IsNoHollowSpace_WhereTheThirdRunsAsItDoes(int insideOut)
+        {
+            // (the free part of the small body reads like the wall of a hollow space in the larger one. But the third body runs the same way as the small one, that of a hollow space would not)
+            Vector3d a = new Vector3d(1, 1, 1), b = 0.4 * a;
+            DMesh3 m = Box(-a, a, (insideOut & 1) != 0);
+            MeshEditor.Append(m, Box(-b, b, (insideOut & 2) != 0));
+            MeshEditor.Append(m, Box(new Vector3d(-2, -0.9, -0.9), new Vector3d(0.28, 0.9, 0.9), (insideOut & 4) != 0));
+            var r = new MeshRobustRepair(m);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(8 + 1.8 * 1.8, Invariance.Volume(r.Mesh), 6);
+        }
+
+        [Fact]
+        public void ABodyInsideOutThatLiesInTwoTogether_IsNotTurned()
+        {
+            // (its free part lies in the one, the rest in both or in the other: no body has it whole, as one has a hollow space)
+            DMesh3 boxes = Box(new Vector3d(-2, -1, -1), new Vector3d(0.3, 1, 1));
+            MeshEditor.Append(boxes, Box(new Vector3d(-0.25, -0.9, -0.9), new Vector3d(2, 0.9, 0.9)));
+            DMesh3 file = new DMesh3(boxes), repaired = new DMesh3(boxes);
+            MeshEditor.Append(file, Box(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(0.4, 0.4, 0.4), true));
+            MeshEditor.Append(repaired, Box(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(0.4, 0.4, 0.4)));
+            Assert.All(Volumes(MeshRobustRepair.OrientedByReference(repaired, file)), v => Assert.True(v > 0));
+        }
+
+        [Fact]
+        public void ABodyInTwoThatAreInsideOut_WithACornerInAnother_IsNoFilledHollowSpace()
+        {
+            // (in the corner the file reads empty, by the fourth body alone. So few points hit it that only the further ones do)
+            Vector3d one = new Vector3d(1, 1, 1);
+            DMesh3 m = Box(-one, one, true);
+            MeshEditor.Append(m, Box(-0.9 * one, 1.1 * one, true));
+            MeshEditor.Append(m, Box(-0.3 * one, 0.3 * one));
+            MeshEditor.Append(m, Box(0.22 * one, 2 * one));
+            var r = new MeshRobustRepair(m);
+            Assert.True(r.Apply(), r.ResultReason);
+            var union = new ExactMeshBoolean(Box(-one, one), Box(-0.9 * one, 1.1 * one), ExactMeshBoolean.Operations.Union);
+            Assert.True(union.Compute());
+            var all = new ExactMeshBoolean(union.Result, Box(0.22 * one, 2 * one), ExactMeshBoolean.Operations.Union);
+            Assert.True(all.Compute());
+            Assert.Equal(Invariance.Volume(all.Result), Invariance.Volume(r.Mesh), 6);
+        }
+
         static double[] Volumes(DMesh3 m)
         {
             var parts = new MeshConnectedComponents(m);
