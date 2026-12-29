@@ -209,6 +209,7 @@ namespace g3 {
             // some new edges. Can't see how we could efficiently prevent this.
             //
             begin_ops();
+            borderVertices = null;
 
             ModifiedEdgesLastPass = 0; EdgesVisitedLastPass = 0;
             bool completed = true;
