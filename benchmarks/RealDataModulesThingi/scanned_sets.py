@@ -84,6 +84,11 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
         if unknown:
             sys.exit(f"ids not usable (licence, size or unknown): {unknown[:5]}")
         pool = pool[:count] if count > 0 else pool
+        # (run branch of #4548, second run: the first 800 are used; from them only the ten files with a missed expectation)
+        known = "ee5fc21a72a94449bc9cebf8a47c09ff cfa6e4ea2b0e43f198493ba16fc1c907 d0667aa28d6f40b28ea104c5a4bc5540 386cf5f2c00341109e3fe07617a3dc1d 1fe3ce1a0eb441b1ad5ca8a1b58a6fdf d908e51e8dba4eaeb22b48d8cfd2c186 34e40c6868174fc8bae0e499ede758e4 1460543c35cf4210bc578c3f9982b013 4364a676faf947f89080d16c7766b709 905d01926b0f404fa4bf6bb6cfe73af6".split()
+        if count > 800:
+            pool = [k for k in pool[:800] if k in known] + pool[800:]
+            print("known", len([k for k in pool if k in known]))
         for k in pool:
             for m in modules:
                 cases.append({"case": f"{k}-{m}", "id": k, "module": m, "tris": sel[k][1], "path": sel[k][0], "license": meta[k]["license"]})

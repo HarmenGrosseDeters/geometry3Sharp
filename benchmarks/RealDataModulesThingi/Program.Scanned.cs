@@ -29,11 +29,10 @@ static partial class Program
 
     // run branch of #4548 (never merged): the union of the file as given with a turned copy, with the boundary trees of before ("old") and with groups of loops ("new"),
     // and once with every traced piece checked against the full sum. Same bits, no mismatch, the times.
-    static ulong OpenUnion(DMesh3 a, DMesh3 b, bool old, bool verify, string tag)
+    static ulong OpenUnion(DMesh3 a, DMesh3 b, bool old, bool verify, string tag, bool trees = true)
     {
         ExactMeshBoolean.AntipodalTree.OldTrees = old;
-        ExactMeshBoolean.AntipodalTree.MaxRemainder = old ? double.PositiveInfinity : 1e-3;
-        var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, AntipodalTheta = old ? 0.25 : 0.35, VerifyTracedOpenWinding = verify };
+        var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, AntipodalTheta = old ? 0.25 : 0.35, VerifyTracedOpenWinding = verify, AntipodalHierarchical = trees };
         var sw = Stopwatch.StartNew();
         op.Compute();
         if (tag == null) return 0;
@@ -41,7 +40,7 @@ static partial class Program
         double ms = sw.Elapsed.TotalMilliseconds, cl = op.PhaseMilliseconds.TryGetValue("classification", out long c) ? c : 0;
         if (verify) { row["mismatches"] = op.TracedMismatches; if (op.TracedMismatches != 0) Defect("traced_mismatch", op.TracedMismatches); }
         else {
-            row["ms_" + tag] = ms; row["class_" + tag] = cl; row["status_" + tag] = op.Status.ToString();
+            row["ms_" + tag] = ms; row["class_" + tag] = cl; row["culled_" + tag] = op.OpenRegionCulled; row["evals_" + tag] = op.OpenRegionCullEvaluations; row["status_" + tag] = op.Status.ToString();
             foreach (string k in new[] { "antipodal_hierarchical", "antipodal_hierarchical_fallbacks" }) row[k.Replace("antipodal_hierarchical", "tree") + "_" + tag] = op.Counts.TryGetValue(k, out var n) ? n : 0;
         }
         return HashOf(op.Result) ^ (ulong)op.Status;
@@ -64,10 +63,20 @@ static partial class Program
         for (int i = 0; i < 1600; ++i) { var o = new Vector3d(i % 40, i / 40, 0.3 * (i % 3)); small.AppendTriangle(small.AppendVertex(o), small.AppendVertex(o + new Vector3d(0.8, 0.1, 0)), small.AppendVertex(o + new Vector3d(0.2, 0.7, 0.2))); }
         DMesh3 small2 = new DMesh3(small); MeshTransforms.Rotate(small2, new Vector3d(20, 20, 0), new Quaterniond(new Vector3d(1, 2, 3).Normalized, 7));
         for (int k = 0; k < 3; ++k) { OpenUnion(small, small2, true, false, null); OpenUnion(small, small2, false, false, null); }
-        ulong a = OpenUnion(mesh, rot, true, false, "old1"), b = OpenUnion(mesh, rot, false, false, "new1");
+        // (which of the two runs first alternates by file, so that neither has the warm last place in all of them)
+        bool first = (seed >> 8) % 2 == 0;
+        row["old_first"] = first;
+        ulong x = OpenUnion(mesh, rot, first, false, first ? "old1" : "new1"), y = OpenUnion(mesh, rot, !first, false, first ? "new1" : "old1"), a = first ? x : y, b = first ? y : x;
         row["hash_old"] = a.ToString("x"); row["hash_new"] = b.ToString("x");
         if (a != b) Defect("result_differs", 1);
-        if ((double)row["ms_old1"] < 40000) { if (OpenUnion(mesh, rot, false, false, "new2") != b) Defect("not_repeatable", 1); OpenUnion(mesh, rot, true, false, "old2"); }
+        if ((double)row["ms_old1"] < 40000) {
+            if (OpenUnion(mesh, rot, !first, false, first ? "new2" : "old2") != y) Defect("not_repeatable", 1);
+            if (OpenUnion(mesh, rot, first, false, first ? "old2" : "new2") != x) Defect("not_repeatable", 1);
+        }
+        // the reference: no trees at all
+        ulong none = OpenUnion(mesh, rot, false, false, "none", false);
+        row["hash_none"] = none.ToString("x");
+        if (none != b) Defect("differs_from_no_trees", 1);
         if (OpenUnion(mesh, rot, false, true, "verify") != b) Defect("verify_differs", 1);
     }
 
