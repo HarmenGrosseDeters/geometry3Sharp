@@ -146,6 +146,19 @@ namespace geometry3Sharp.Tests
             Assert.All(m.TriangleIndices(), t => Assert.Equal(.5, m.GetTriArea(t)));
         }
 
+        /// <summary> the rounding has put the third corner at the same position too, though it is another point: no edge of the two triangles has a length (this was an exception, on a web model) </summary>
+        [Fact]
+        public void AThirdCornerRoundedToTheSamePlace_IsStillAnotherPoint()
+        {
+            DMesh3 m = Named(Pair, out Dictionary<string, int> at);
+            MeshRoundingRepair r = Repair(m);
+            m.SetVertex(at["C"], m.GetVertex(at["P1"]));
+            Assert.Equal(2, r.TakeOutPointTrianglesForTests());
+            Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.Equal(new Vector2i(4, 5), new Vector2i(m.TriangleCount, m.VertexCount));
+            Assert.Equal(4, m.BoundaryEdgeIndices().Count());
+        }
+
         /// <summary> a repair that only looks takes nothing out, and nothing goes where vertices or edges are held </summary>
         [Fact]
         public void OnlyWhereAllowed()
