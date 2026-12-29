@@ -689,15 +689,32 @@ namespace g3
         }
 
 
-        // [TODO] these could be a lot faster if DVector had a block-iterator...
+        const int StoreDVectorChunkElements = 2048;
+
         public static void Store(DVector<double> vec, BinaryWriter writer)
         {
-            byte[] buffer = new byte[vec.BlockCount * sizeof(double)];
+            byte[] buffer = new byte[StoreDVectorChunkElements * sizeof(double)];
             int N = vec.Length;
             writer.Write(N);
             foreach ( DVector<double>.DBlock block in vec.BlockIterator() ) {
-                Buffer.BlockCopy(block.data, 0, buffer, 0, block.usedCount*sizeof(double));
-                writer.Write(buffer, 0, block.usedCount*sizeof(double));
+                int remaining = block.usedCount;
+                int offset = 0;
+                while (remaining > 0) {
+                    int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
+                    int byteCount = n * sizeof(double);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (double* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
+                    writer.Write(buffer, 0, byteCount);
+                    offset += n;
+                    remaining -= n;
+                }
             }
         }
         public static void Restore(DVector<double> vec, BinaryReader reader)
@@ -712,17 +729,33 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(double), limits);
             double[] buffer = new double[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
         public static void Store(DVector<float> vec, BinaryWriter writer)
         {
-            byte[] buffer = new byte[vec.BlockCount * sizeof(float)];
+            byte[] buffer = new byte[StoreDVectorChunkElements * sizeof(float)];
             int N = vec.Length;
             writer.Write(N);
             foreach ( DVector<float>.DBlock block in vec.BlockIterator() ) {
-                Buffer.BlockCopy(block.data, 0, buffer, 0, block.usedCount*sizeof(float));
-                writer.Write(buffer, 0, block.usedCount*sizeof(float));
+                int remaining = block.usedCount;
+                int offset = 0;
+                while (remaining > 0) {
+                    int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
+                    int byteCount = n * sizeof(float);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (float* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
+                    writer.Write(buffer, 0, byteCount);
+                    offset += n;
+                    remaining -= n;
+                }
             }
         }
         public static void Restore(DVector<float> vec, BinaryReader reader)
@@ -737,17 +770,33 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(float), limits);
             float[] buffer = new float[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
         public static void Store(DVector<int> vec, BinaryWriter writer)
         {
-            byte[] buffer = new byte[vec.BlockCount * sizeof(int)];
+            byte[] buffer = new byte[StoreDVectorChunkElements * sizeof(int)];
             int N = vec.Length;
             writer.Write(N);
             foreach ( DVector<int>.DBlock block in vec.BlockIterator() ) {
-                Buffer.BlockCopy(block.data, 0, buffer, 0, block.usedCount*sizeof(int));
-                writer.Write(buffer, 0, block.usedCount*sizeof(int));
+                int remaining = block.usedCount;
+                int offset = 0;
+                while (remaining > 0) {
+                    int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
+                    int byteCount = n * sizeof(int);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (int* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
+                    writer.Write(buffer, 0, byteCount);
+                    offset += n;
+                    remaining -= n;
+                }
             }
         }
         public static void Restore(DVector<int> vec, BinaryReader reader)
@@ -762,17 +811,33 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(int), limits);
             int[] buffer = new int[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
         public static void Store(DVector<short> vec, BinaryWriter writer)
         {
-            byte[] buffer = new byte[vec.BlockCount * sizeof(short)];
+            byte[] buffer = new byte[StoreDVectorChunkElements * sizeof(short)];
             int N = vec.Length;
             writer.Write(N);
             foreach ( DVector<short>.DBlock block in vec.BlockIterator() ) {
-                Buffer.BlockCopy(block.data, 0, buffer, 0, block.usedCount*sizeof(short));
-                writer.Write(buffer, 0, block.usedCount*sizeof(short));
+                int remaining = block.usedCount;
+                int offset = 0;
+                while (remaining > 0) {
+                    int n = remaining < StoreDVectorChunkElements ? remaining : StoreDVectorChunkElements;
+                    int byteCount = n * sizeof(short);
+#if NET5_0_OR_GREATER
+                    System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.data.AsSpan(offset, n)).CopyTo(buffer);
+#else
+                    unsafe {
+                        fixed (short* p = &block.data[offset]) {
+                            System.Runtime.InteropServices.Marshal.Copy((IntPtr)p, buffer, 0, byteCount);
+                        }
+                    }
+#endif
+                    writer.Write(buffer, 0, byteCount);
+                    offset += n;
+                    remaining -= n;
+                }
             }
         }
         public static void Restore(DVector<short> vec, BinaryReader reader)
@@ -787,7 +852,7 @@ namespace g3
             byte[] bytes = read_bytes(reader, N * sizeof(short), limits);
             short[] buffer = new short[N];
             Buffer.BlockCopy(bytes, 0, buffer, 0, bytes.Length);
-            vec.Initialize(buffer);
+            vec.AdoptExact(buffer);
         }
 
 

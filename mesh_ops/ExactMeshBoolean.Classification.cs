@@ -304,6 +304,27 @@ namespace g3
                 winding[m] = saved;
                 return result;
             };
+            // (RefuseInsideOutInputs: the closed inputs with a negative winding number on a side of the piece, and the operation with the absolute values of those)
+            bool askInsideOut = RefuseInsideOutInputs && WindingPredicate is null && TriangleWeights == null;
+            insideOutEffect = null;
+            var negative = new List<int>();
+            int[] given = new int[nm], changeFront = new int[nm], changeBack = new int[nm];
+            Func<bool> insideTurned = () => {
+                foreach (int m in negative) {
+                    given[m] = winding[m];
+                    winding[m] = Math.Abs(winding[m]);
+                }
+                bool result = inside(winding, touched);
+                foreach (int m in negative)
+                    winding[m] = given[m];
+                return result;
+            };
+            // (the inputs whose number changes the operation without those of the others)
+            var alone = new bool[nm];
+            Action<bool> noteAlone = given_ => {
+                foreach (int m in negative)
+                    alone[m] = alone[m] || (winding[m] < 0 && insideWith(m, -winding[m]) != given_);
+            };
             for (int i = 0; i < n; ++i) {
                 if (representative[i] == false)
                     continue;
@@ -323,9 +344,16 @@ namespace g3
                 if (front != null && (RecordCertificate || stack[i] != null))
                     front[i] = (int[])winding.Clone();
                 foreach (int m in touched)
-                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1))
+                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
                         outsideZeroOne[m] = true;
+                        if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                            negative.Add(m);
+                    }
                 bool inFront = inside(winding, touched);
+                int negativeInFront = negative.Count;
+                bool frontTurned = negativeInFront > 0 ? insideTurned() : inFront;
+                if (frontTurned != inFront)
+                    noteAlone(inFront);
                 foreach (int m in openInputs) {
                     mine[m] = ot.Mesh == m;
                     if (stack[i] != null)
@@ -358,11 +386,29 @@ namespace g3
                         if (sheetFront[m] != null && sheetFront[m][i] != sheetBack[m][i])
                             add(m, sheetBack[m][i] - sheetFront[m][i]);
                 foreach (int m in touched)
-                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1))
+                    if (ExactWinding[m] && (winding[m] < 0 || winding[m] > 1)) {
                         outsideZeroOne[m] = true;
+                        if (askInsideOut && winding[m] < 0 && negative.Contains(m) == false)
+                            negative.Add(m);
+                    }
                 bool inBack = inside(winding, touched);
                 keep[i] = inFront != inBack;
                 flip[i] = inFront;
+                if (negative.Count > 0) {
+                    bool backTurned = insideTurned();
+                    if (backTurned != inBack)
+                        noteAlone(inBack);
+                    if (frontTurned != inFront || backTurned != inBack) {
+                        // (per input and side: what changes there where the number of that input is negative)
+                        int changedFront = (frontTurned ? 1 : 0) - (inFront ? 1 : 0), changedBack = (backTurned ? 1 : 0) - (inBack ? 1 : 0);
+                        for (int k = 0; k < negative.Count; ++k) {
+                            changeFront[negative[k]] = k < negativeInFront ? changedFront : 0;
+                            changeBack[negative[k]] = winding[negative[k]] < 0 ? changedBack : 0;
+                        }
+                        add_inside_out_effect(ot, stack[i], changeFront, changeBack, negative, alone);
+                    }
+                    negative.Clear();
+                }
                 foreach (int m in openInputs) {
                     bool zeroBack = winding[m] > 0 ? insideWith(m, 0) : inBack;
                     if (mine[m] && matters[m] == false)

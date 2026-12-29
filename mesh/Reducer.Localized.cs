@@ -151,6 +151,7 @@ namespace g3
             // Pass 1: no si_grid (KeepClearOf stays active if configured) + record collapse log
             Reducer pass1 = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
             configure?.Invoke(pass1);
+            pass1.CheckSelfIntersections = false;     // (this method checks and repeats itself)
             if (cancelF != null && pass1.Progress == null) pass1.Progress = new ProgressCancel(cancelF);
             pass1.RecordCollapseLog = true;
             pass1.PreventPartJumps = false;     // (partsMoved finds the parts on another side at the end)
@@ -205,6 +206,7 @@ namespace g3
                 mesh.Copy(original);
                 Reducer rep = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
                 configure?.Invoke(rep);
+                rep.CheckSelfIntersections = false;     // (this method checks and repeats itself)
                 if (cancelF != null && rep.Progress == null) rep.Progress = new ProgressCancel(cancelF);
                 rep.PreventSelfIntersections = true;
                 rep.PreventPartJumps = false;
@@ -243,6 +245,7 @@ namespace g3
                 mesh.Copy(original);
                 Reducer full = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
                 configure?.Invoke(full);
+                full.CheckSelfIntersections = false;     // (this method checks and repeats itself)
                 if (cancelF != null && full.Progress == null) full.Progress = new ProgressCancel(cancelF);
                 full.PreventSelfIntersections = true;
                 full.LocalizedSelfIntersectionVertices = null;

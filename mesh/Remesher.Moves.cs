@@ -76,7 +76,7 @@ namespace g3 {
         /// held back. The effective floor is the smaller of this and MinTriangleQuality; 0 (or a negative or NaN value) switches the check off, so
         /// a projection move is checked for flips only, as before the issue. Without MinTriangleQuality it has no effect
         /// </summary>
-        public double ProjectionQualityFloor = DefaultProjectionQualityFloor;
+        internal double ProjectionQualityFloor = DefaultProjectionQualityFloor;
 
         // the floor in force: the smaller of ProjectionQualityFloor and MinTriangleQuality; 0 (no quality check) if either is not positive (or NaN)
         double effective_projection_floor()
@@ -195,7 +195,9 @@ namespace g3 {
             };
 
             StageProgressReporter rep = activeProgress;
-            if (run_smooth_stage(rep, bParallel, smooth, out int total) && rep != null)
+            // on one thread also with bParallel: a vertex reads neighbours that others would be moving at that moment (another result on
+            // every run, and half-written positions). Going over the vertices in order is what in-place smoothing means
+            if (run_smooth_stage(rep, false, smooth, out int total) && rep != null)
                 rep.CompleteStage("smooth", total);
 		}
 
@@ -394,6 +396,9 @@ namespace g3 {
                 return Mesh.GetVertex(vID);
             VertexControl vControl = (VertexControlF == null) ? VertexControl.AllowAll : VertexControlF(vID);
             if ( (vControl & VertexControl.NoSmooth) != 0 )
+                return Mesh.GetVertex(vID);
+            // (all neighbours of an open border lie on its inner side: smoothing would move the border inwards in every pass)
+            if (KeepOpenBorders && CustomSmoothF == null && MeshIsClosed == false && border_rank(vID) > 0)
                 return Mesh.GetVertex(vID);
 
             Vector3d vSmoothed;

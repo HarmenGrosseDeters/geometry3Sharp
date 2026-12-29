@@ -449,14 +449,24 @@ better; 0.75 is 1.09-1.22x.
 
 ### Done / history
 
+#### Alpha wrap: one switch, `FitToInput` (#4474, 2026-12-28)
+
+Owner 2026-12-28: the enclosing wrap stays the default, `FitToInput` is the one switch for the model itself as a clean solid; `SnapToInput`, `SnapReport` and `FitTolerance` were removed before the first release.
+100 random Thingi10K models (runs 52355097986, 52373010880): all clean, median volume error 13 % as a shell and 0.6 % fitted at d/40, 2.0 times the time.
+
+#### Alpha wrap: opt-in fit to the input (#4474, 2026-12-28)
+
+`MeshAlphaWrap.FitToInput` (default off, bit-identical off): the snap below, then splits, insertions and flips where the surface is still more than half the offset from the input (`AlphaWrapFitPass`). On 12 closed Thingi10K
+models (alpha = diagonal / 40) the constant distance was the largest part of the volume error on 10, rounded inner corners and cut curves came next. Tried and dropped: the feature pass before the snap (larger
+largest distance), several rounds of snap and fit (no gain on 8 models). Open: tets on the fitted surface (as `CreaseAngleDegrees`), and any default, which is the owner's. Numbers: #4474.
+
 #### Alpha wrap: opt-in snap back onto the input (#1478, 2026-11-30)
 
-`MeshAlphaWrap.SnapToInput` (default off, bit-identical off): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md),
+`MeshAlphaWrap.SnapToInput` (removed on 2026-12-28; the pass is now the first step of `FitToInput`): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md),
 option A1) with a certified two-sided Hausdorff report (`SnapReport`). Owner decisions: go (2026-11-26); without angle floors (2026-11-30): the feature pass's floors moved a median of
 86 % of the vertices onto the input on 66 procedural configurations (go criterion 95 %), without them 98 %; the triangle quality is measured and reported instead (slivers at sharp
 convex edges: below 5 degrees 0.5 % -> 4.2 %, above 170 degrees 0.2 % -> 2.9 %, medians). The Hausdorff report's subdivisions are capped at min(64 T, 2^19) for T triangles (a ceiling: time bounded, the bound loosens on large wraps):
-at most 8.7 s on the 66 configurations, 49 converged, the others a looser certified upper bound. Guide: [repair-and-wrapping.md](../../guides/repair-and-wrapping.md), "Snap back
-onto the input"; numbers: `benchmarks/WrapAccuracyProbe` README. Not done: an 800-mesh Thingi10K run (criterion a of the note: clean on 99 %; 283 of 283 in the spikes).
+at most 8.7 s on the 66 configurations, 49 converged, the others a looser certified upper bound. Numbers: `benchmarks/WrapAccuracyProbe` README. Not done: an 800-mesh Thingi10K run (criterion a of the note: clean on 99 %; 283 of 283 in the spikes).
 
 #### Stage 7: envelope containment
 

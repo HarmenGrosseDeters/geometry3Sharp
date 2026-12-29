@@ -241,7 +241,14 @@ namespace gs
         /// </summary>
         internal static int CapCurvedSheets(DMesh3 mesh, out int refused)
         {
+            return CapCurvedSheets(mesh, out refused, out _);
+        }
+
+        // largestArea: the area of the largest of the lids (one for each sheet), 0 if there is none
+        static int CapCurvedSheets(DMesh3 mesh, out int refused, out double largestArea)
+        {
             refused = 0;
+            largestArea = 0;
             bool open = false;
             foreach (int eid in mesh.BoundaryEdgeIndices()) {
                 open = true;
@@ -309,13 +316,17 @@ namespace gs
                 var ids = new int[plan.Centroids.Count];
                 for (int k = 0; k < ids.Length; ++k)
                     ids[k] = mesh.AppendVertex(plan.Centroids[k]);
+                double area = 0;
                 foreach (Index3i t in plan.Triangles) {
                     // (cap_valid appended the same triangles to a copy of the component; the mesh refuses one only at an edge with two
                     // triangles already, and the cap's edges are the component's boundary edges, which no other component shares, and edges
                     // at the new centroids: unreachable)
-                    if (mesh.AppendTriangle(plan.Id(t.a, ids), plan.Id(t.b, ids), plan.Id(t.c, ids)) < 0)
+                    int tid = mesh.AppendTriangle(plan.Id(t.a, ids), plan.Id(t.b, ids), plan.Id(t.c, ids));
+                    if (tid < 0)
                         throw new InvalidOperationException("MeshRobustRepair.CapCurvedSheets: a valid cap was refused by the mesh");
+                    area += mesh.GetTriArea(tid);
                 }
+                largestArea = Math.Max(largestArea, area);
                 ++capped;
             }
             return capped;

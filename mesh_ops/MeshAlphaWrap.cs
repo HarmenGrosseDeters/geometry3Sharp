@@ -28,8 +28,7 @@ namespace gs
     ///
     /// Guarantees (with the exact predicates of Delaunay3; the result vertices are the triangulation vertices,
     /// no rounding; with a moved input, see CenterInput, they hold exactly in the centred frame, and Result is moved back by rounding:
-    /// closed and manifold stay, but the exactly tested parts below (no self-intersection, no contact, the margin, the Hausdorff
-    /// bound of SnapReport) hold up to that rounding):
+    /// closed and manifold stay, but the exactly tested parts below (no self-intersection, no contact, the margin) hold up to that rounding):
     ///   - closed, consistently oriented (outwards), 2-manifold, no self-intersections;
     ///   - the input is strictly inside: no outside cell comes closer than 1e-6 * Offset to it (the margin of
     ///     the floating-point distance tests);
@@ -41,7 +40,12 @@ namespace gs
     ///     from the input), so between them the result can come closer
     ///     to the input than Offset (by the sagitta of the triangles); it stays within about Offset + Alpha (2 Offset + Alpha
     ///     with PullPinchPoints) where the facets come from carving. Where the manifold step moved cells inside it can reach farther (measured
-    ///     up to 8.8 (Offset + Alpha) without RefineNonManifold, 1.1 with it, on an 800 mesh Thingi10K sample).
+    ///     up to 8.8 (Offset + Alpha) without RefineNonManifold, 1.1 with it, on an 800 mesh Thingi10K sample). These two
+    ///     figures are measurements, not bounds (a soup of random triangles reached 1.45 with RefineNonManifold, #3494).
+    ///   - What holds for every wrap: each point of a result triangle is within the radius R of the triangle's smallest
+    ///     enclosing circle of one of its vertices, so within (distance of that vertex to the input) + R of the input.
+    ///     ResultDistanceBound is the largest vertex distance plus the largest R of Result. Before Compute() nothing
+    ///     bounds R in terms of Alpha and Offset.
     /// Alpha controls the detail: cavities and gaps narrower than about 2 * Alpha are not entered (they are
     /// wrapped over), and the result has triangles with a circumradius of at most about Alpha. Smaller Alpha =
     /// more detail, more triangles, more time (about 1 / Alpha^2). Offset keeps the result away from the input.
@@ -172,7 +176,7 @@ namespace gs
         /// </summary>
         public bool TwoPassBudget = false;
         /// <summary> the largest raw triangle count of a second budget pass, as a multiple of MaxEstimatedTriangles (see TwoPassBudget) </summary>
-        public double BudgetPassTolerance = 1.3;
+        internal double BudgetPassTolerance = 1.3;
         double forcedCoarsening;
         /// <summary> with TwoPassBudget: the coarsening of the first (pilot) wrap, 0 if no pilot was read (the second pass does not run then, or the option is off) </summary>
         public double BudgetPass1Coarsening { get; private set; }
@@ -228,7 +232,7 @@ namespace gs
         /// false: the manifold step alone, as before (the order of its candidates differs only where the old score rounded
         /// two volumes to the same value). Default on: owner decision 2026-11-02, with the time cost above.
         /// </summary>
-        public bool RefineNonManifold = true;
+        internal bool RefineNonManifold = true;
         const int MaxNonManifoldRounds = 10;
 
         /// <summary>
@@ -330,77 +334,61 @@ namespace gs
         bool forceRefineNonManifold;
 
         /// <summary>
-        /// Opt-in (default false; off, Compute() is the one before, bit for bit): snap the result back onto the input. After a
-        /// successful wrap, every result vertex moves to its nearest point on the input triangles, as far as an exact check of its one ring
-        /// allows: no degenerate triangle (the threshold of MeshRobustRepair.NotCleanReason), no flipped triangle, no self-intersection
-        /// (exact). A refused move is tried at 1/2, 1/4 and 1/8 of the way, up to four rounds, in deterministic independent-set sub-rounds
-        /// evaluated in parallel (MaxThreads), so the result does not depend on MaxThreads. The result stays closed, 2-manifold,
-        /// consistently oriented and free of self-intersections (by induction over the checked moves) and keeps the wrap's topology.
-        /// <para>What it gives up: the input is no longer strictly inside, the result no longer keeps the Offset from the input and it
-        /// touches the input at every moved vertex (the guarantees of the class doc on the input, the offset band and the separation do
-        /// not hold for the snapped result). The triangle shape is not kept either: at sharp convex edges of the input the wrap's rounding
-        /// strip is flattened onto the edge, into slivers (measured on 66 procedural configurations, median: triangles with a smallest angle
-        /// below 5 degrees 0.5 % -> 4.2 %, with a largest above 170 degrees 0.2 % -> 2.9 %, the smallest angle down to about 0); the angle
-        /// bound of the class doc does not hold. SnapReport measures the result's angles.</para>
-        /// <para>What it gains: the offset error leaves most of the surface (median 98 % of the vertices on the input; accuracy spikes: the
-        /// median sample distance from 1e-3 to about 1e-9 of the diagonal at Alpha = diagonal / 100, Offset 1e-3). What it does not change:
-        /// the worst point; concavities and gaps the ball did not enter stay bridged (the Alpha floor), and at sharp convex edges a share of
-        /// the Offset remains. The replacement guarantee is SnapReport: a certified two-sided Hausdorff interval between the snapped result
-        /// and the input triangles. Input points without triangles are not snap targets (an input of points only is not moved). The
-        /// tetrahedra of ExtractTetMesh() are those of the wrap before the snap. The snap pass follows MaxThreads; the Hausdorff report runs
-        /// MeshHausdorffDistance's own parallel loops whatever MaxThreads is (neither result depends on the threads). Guide:
-        /// docs/guides/repair-and-wrapping.md.</para>
+        /// For the model itself as a clean solid (its volume, a simulation or tetrahedral mesh, a print), instead of a shell around it. Default false: the wrap encloses the input
+        /// at the distance Offset, which is what clearances, moulds and envelopes need. (At Alpha = diagonal / 40, Offset = diagonal / 600 on 50 closed Thingi10K models the volume was off by 13 %
+        /// in the median as a shell and by 0.6 % with this option, in about twice the time.)
+        /// <para>After a successful wrap every vertex moves to its nearest point on the input triangles, and then the surface is refined where its triangles still lie away from them:
+        /// edges are split and flipped so that inner corners and curves are followed instead of cut across. Every step is checked: the result stays closed, 2-manifold, consistently
+        /// oriented and free of self-intersections (exact) and keeps the wrap's topology, and a refinement lowers the measured distance to the input. It does not depend on MaxThreads.</para>
+        /// <para>What it does not do: open what the wrap closed. A gap narrower than about 2 Alpha, and a hollow that is not reached from
+        /// outside, stay closed; a smaller Alpha opens gaps.</para>
+        /// <para>What it gives up: the input is no longer strictly inside, the result touches it, and the distance and angle guarantees
+        /// of the class doc do not hold (along sharp convex edges the wrap's rounding strip is flattened into slivers). Do not use it where the wrap has to enclose the input.</para>
+        /// <para>The result is compared with the plain wrap at the end, in both directions (FitReport). If its mean distance is larger, or its
+        /// largest distance is larger by more than one Offset (the surface over a closed gap moves by up to that much with its rim), the plain
+        /// wrap is returned, with FitReport.KeptPlainWrap set. Input points (Points) are not followed, and the ones off the triangles can end up outside; the comparison
+        /// counts their distances too, so the plain wrap is returned where the fitted surface has left them.
+        /// The tetrahedra of ExtractTetMesh() are those of the wrap before. Guide: docs/guides/repair-and-wrapping.md.</para>
         /// </summary>
-        public bool SnapToInput = false;
+        public bool FitToInput = false;
 
-        /// <summary> the report of SnapToInput (null unless the snap ran in the last Compute()) </summary>
-        public sealed class SnapToInputReport
+        /// <summary> the report of FitToInput: distances are measured at samples (of the wrap: vertices, edge midpoints and centroids; of the input: vertices, and points spread over its larger triangles), they are no bounds </summary>
+        public sealed class FitToInputReport
         {
-            /// <summary> vertices of the result; those that reached their nearest input point, moved part of the way, or stayed </summary>
-            public int Vertices, MovedFully, MovedPartly, NotMoved;
-            /// <summary> trial moves refused, by the first check that refused them (a vertex has up to four trials per round) </summary>
-            public int RefusedDegenerate, RefusedFlip, RefusedIntersection;
-            /// <summary>
-            /// two-sided Hausdorff distance between the snapped result and the input triangles (MeshHausdorffDistance, Symmetric, with
-            /// CertifiedUpper: the interval contains the exact distance, rounding included). HausdorffConverged: the interval is narrower
-            /// than HausdorffTolerance; if not (the subdivision budget ran out: min(64 T, 2^19) subdivisions for T triangles of both meshes, a
-            /// ceiling that bounds the report's time, so on large wraps the interval is not narrowed and HausdorffConverged is false),
-            /// HausdorffUpper is still a certified upper bound, only looser; it can be double.MaxValue where a triangle's bound could not be
-            /// resolved before the budget ran out (rounding in a degenerate triangle). NaN if the distance could not be computed (no input
-            /// triangles). The report's parallel loops (MeshHausdorffDistance) do not follow MaxThreads; its result does not depend on the threads.
-            /// </summary>
-            public double HausdorffLower = double.NaN, HausdorffUpper = double.NaN;
-            /// <summary> the tolerance of the Hausdorff interval (0.1 UsedOffset) </summary>
-            public double HausdorffTolerance;
-            public bool HausdorffConverged;
-            /// <summary> the smallest and the largest angle of the result's triangles (degrees), measured, no bound </summary>
-            public double MinAngleDegrees = double.NaN, MaxAngleDegrees = double.NaN;
-            /// <summary> the shares of the result's triangles with a smallest angle below 5 degrees, and with a largest angle above 170 degrees </summary>
-            public double ShareBelow5Degrees = double.NaN, ShareAbove170Degrees = double.NaN;
-            /// <summary> MovedFully / Vertices (1 for a result without vertices) </summary>
-            public double MovedFullyShare { get { return Vertices > 0 ? (double)MovedFully / Vertices : 1; } }
+            /// <summary> the fitted surface was farther from the input than the plain wrap (see FitToInput), so the plain wrap is the result </summary>
+            public bool KeptPlainWrap;
+            /// <summary> the refinement stopped at its limit (5 times the wrap's triangles or 20 rounds) with places left above the tolerance </summary>
+            public bool LimitReached;
+            /// <summary> the surface was refined where it was farther than this from the input: half of UsedOffset </summary>
+            public double Tolerance;
+            /// <summary> triangles of the plain wrap and of the fitted one </summary>
+            public int WrapTriangles, FittedTriangles;
+            /// <summary> edges split, vertices inserted in triangles, edges flipped </summary>
+            public int Splits, Insertions, Flips;
+            /// <summary> mean (by area) and largest distance from the surface to the input: plain wrap and fitted </summary>
+            public double WrapMeanDistance, WrapMaxDistance, FittedMeanDistance, FittedMaxDistance;
+            /// <summary> the same from the input to the surface </summary>
+            public double InputToWrapMean, InputToWrapMax, InputToFittedMean, InputToFittedMax;
+            /// <summary> the same from the input points (Points) to the surface (0 without points) </summary>
+            public double PointsToWrapMean, PointsToWrapMax, PointsToFittedMean, PointsToFittedMax;
+
+            // the rule of KeptPlainWrap (written so that a NaN is worse). One offset more is allowed for the largest distances: every vertex moves by about that much, so
+            // a lid over a gap can move that far with its rim
+            internal bool FittedIsWorse(double offset)
+            {
+                return !(FittedMeanDistance <= WrapMeanDistance && FittedMaxDistance <= WrapMaxDistance + offset
+                    && InputToFittedMean <= InputToWrapMean && InputToFittedMax <= InputToWrapMax + offset
+                    && PointsToFittedMean <= PointsToWrapMean && PointsToFittedMax <= PointsToWrapMax + offset);
+            }
         }
+        /// <summary> output of FitToInput (null if it did not run) </summary>
+        public FitToInputReport FitReport;
+        /// <summary> (tests) set up the fit pass before it runs; change the fitted mesh before it is compared with the plain wrap </summary>
+        internal Action<AlphaWrapFitPass> ConfigureFit;
+        internal Action<DMesh3> ChangeFittedForTests;
 
-        /// <summary> output of SnapToInput (null if it did not run) </summary>
-        public SnapToInputReport SnapReport;
-
-        /// <summary> (tests) set up the snap pass before it runs </summary>
+        /// <summary> (tests) set up the snap pass, the first step of FitToInput, before it runs </summary>
         internal Action<AlphaWrapSnapPass> ConfigureSnap;
-        /// <summary>
-        /// the ceiling of the snap's Hausdorff report: SnapHausdorffBudget(T, this) subdivisions for T triangles of both meshes (tests lower it).
-        /// Measured (net10.0, cloud container, CertifiedUpper): about 15 to 25 us per subdivision, so 2^19 take about 7 to 13 s; the report's own
-        /// pass before the subdivisions (a distance query per vertex and a bound per triangle, in parallel) took 0.25 s for 191k triangles. The
-        /// thin plate of 1e-4 of the diagonal at Alpha = diagonal / 100, Offset 1e-4 (191k triangles) needs 1.36M subdivisions to converge (31 s);
-        /// with the ceiling it gives a certified upper bound of about ten offsets in 8.7 s (benchmarks/WrapAccuracyProbe README)
-        /// </summary>
-        internal int SnapHausdorffMaxSubdivisions = 1 << 19;
-
-        /// <summary> the subdivision budget of the snap's Hausdorff report: min(64 T, ceiling) for T triangles of both meshes </summary>
-        internal static int SnapHausdorffBudget(long triangles, int ceiling)
-        {
-            return (int)Math.Max(1, Math.Min(64 * Math.Max(0, triangles), Math.Max(1, ceiling)));
-        }
-
         /// <summary> return true to cancel (checked during the refinement and the manifold step); null = never </summary>
         public Func<bool> CancelF = () => { return false; };
 
@@ -439,6 +427,19 @@ namespace gs
         /// the retry); 0 for a result without it. Those points can have no min-angle bound around them
         /// </summary>
         public int CornerPinchPoints { get; private set; }
+        /// <summary>
+        /// An upper bound, up to rounding, on the distance from any point of Result to the input (the true largest distance can be
+        /// smaller): the largest distance of a result vertex to the input plus the largest radius of the smallest circle enclosing a
+        /// result triangle. NaN without a Result.
+        /// Usual value: while all triangles are within Alpha, at most UsedOffset + UsedAlpha (2 UsedOffset + UsedAlpha with
+        /// PullPinchPoints). A value clearly above that, say above 1.1 (UsedOffset + UsedAlpha), with PullPinchPoints 1.1
+        /// (2 UsedOffset + UsedAlpha), means that the result has larger
+        /// triangles (mostly from the step that makes it manifold, see the class comment) and may lie that far from the input. Then
+        /// set PullPinchPoints, which leaves fewer spots to that step, or a smaller Alpha, which lowers the distance in absolute
+        /// terms (relative to UsedOffset + UsedAlpha it can stay above 1.1), and read this value again. The value describes Result as
+        /// Compute() left it: it is not updated if the caller changes that mesh.
+        /// </summary>
+        public double ResultDistanceBound { get; private set; } = double.NaN;
         public Dictionary<string, long> Counts = new Dictionary<string, long>();
         /// <summary> the triangulation of the last Compute() (for tests) </summary>
         internal Delaunay3 Triangulation { get { return dt; } }
@@ -533,6 +534,7 @@ namespace gs
                 : System.Threading.Thread.CurrentThread.IsThreadPoolThread ? 1 : Environment.ProcessorCount;
             UsedThreads = threads;
             team = threads > 1 ? new WorkerTeam(threads) : null;
+            ResultDistanceBound = double.NaN;
             // (CenterInput: the wrap runs on the input moved by the lattice multiple nearest to its bounding box centre, and its Result is moved back)
             DMesh3 meshWorld = Mesh; List<Vector3d> pointsWorld = Points; Func<Vector3d, double> fieldWorld = AlphaField;
             Vector3d shift = CenterInput ? plan_centering() : Vector3d.Zero;
@@ -552,15 +554,24 @@ namespace gs
                     }
                     if (fieldWorld != null) { Vector3d sh = shift; AlphaField = (q) => fieldWorld(q + sh); }
                 }
-                SnapReport = null;
+                FitReport = null;
                 BudgetPass1Coarsening = 0;
                 bool ok = compute_with_retry();
                 if (ok && TwoPassBudget && MaxEstimatedTriangles > 0 && AlphaCoarsening > 1)
                     ok = budget_second_pass();
-                if (ok && SnapToInput)
-                    ok = snap_to_input();
+                bool fit = ok && FitToInput;
+                // (here, in the frame of the oracle: before the result is moved back)
+                if (Result != null && !fit)
+                    ResultDistanceBound = distance_bound(Result, Vector3d.Zero);
                 if (centered && Result != null)
                     foreach (int v in Result.VertexIndices()) Result.SetVertex(v, Result.GetVertex(v) + shift);
+                Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
+                if (fit) {
+                    // (after the move back: a fitted surface lies on the input, and rounding it afterwards can push two parts of it through each other)
+                    ok = snap_and_fit();
+                    if (Result != null)
+                        ResultDistanceBound = distance_bound(Result, shift);
+                }
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
@@ -568,6 +579,37 @@ namespace gs
                 team?.Dispose();
                 team = null;
             }
+        }
+
+        // largest vertex distance to the input + largest radius of a triangle's smallest enclosing circle (ResultDistanceBound)
+        // (shift: from the frame of m to that of the oracle)
+        double distance_bound(DMesh3 m, Vector3d shift)
+        {
+            // (the vertices are on the offset surface up to rounding: IsCloserThan ends at the first primitive near enough, the
+            // full search runs only for a vertex farther out, eg a pulled pinch point, a box corner or a snapped vertex)
+            double farthest = UsedOffset * (1 + 1e-9);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v) - shift;
+                if (!oracle.IsCloserThan(p, farthest))
+                    farthest = Math.Max(farthest, oracle.Distance(p));
+            }
+            double radius = 0;
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t);
+                radius = Math.Max(radius, EnclosingRadius(m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c)));
+            }
+            return farthest + radius;
+        }
+
+        // radius of the smallest circle enclosing the triangle: half the longest edge, or the circumradius if it is acute
+        internal static double EnclosingRadius(Vector3d a, Vector3d b, Vector3d c)
+        {
+            Vector3d ab = b - a, ac = c - a, bc = c - b;
+            double x = bc.LengthSquared, y = ac.LengthSquared, z = ab.LengthSquared;
+            double longest = Math.Max(x, Math.Max(y, z));
+            if (2 * longest >= x + y + z)
+                return 0.5 * Math.Sqrt(longest);
+            return Math.Sqrt(x) * Math.Sqrt(y) * Math.Sqrt(z) / (2 * ab.Cross(ac).Length);
         }
 
         /// <summary>
@@ -580,7 +622,7 @@ namespace gs
         /// lattice multiple is 0 (the input is near the origin), nothing is moved and the result is that of before. Not used by the tetrahedral
         /// meshing (Triangulation is in the frame of the wrap). ExtractTetMesh moves its vertices back by rounding and returns null if that
         /// flips or flattens a tet (a near-flat sliver tet whose volume is within the rounding of the move back, seen for symmetric inputs of mm to cm size at UTM coordinates: set CenterInput false
-        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. Set false for the coordinates of before.
+        /// there). Result is moved back by rounding too, so its exact guarantees (see the class) hold for the centred frame, up to that rounding in the world frame. FitToInput runs after the move back, in the coordinates of the input, so its result is not rounded afterwards. Set false for the coordinates of before.
         /// </summary>
         public bool CenterInput = true;
         Vector3d centerShift = Vector3d.Zero;
@@ -845,69 +887,82 @@ namespace gs
         }
 
 
-        // SnapToInput: the angle quality of the snapped result (measured, no bound)
-        static void snap_angles(DMesh3 m, SnapToInputReport report)
+        // FitToInput: the snap pass on Result, then the fit (Status Cancelled and Result null if cancelled)
+        bool snap_and_fit()
         {
-            if (m.TriangleCount == 0)
-                return;
-            double lo = 180, hi = 0;
-            int below = 0, above = 0;
-            foreach (int t in m.TriangleIndices()) {
-                Index3i tv = m.GetTriangle(t);
-                var tri = new Triangle3d(m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c));
-                double a = AlphaWrapFeaturePass.MinAngle(tri), b = AlphaWrapFeaturePass.MaxAngle(tri);
-                lo = Math.Min(lo, a); hi = Math.Max(hi, b);
-                if (a < 5) below++;
-                if (b > 170) above++;
-            }
-            report.MinAngleDegrees = lo; report.MaxAngleDegrees = hi;
-            report.ShareBelow5Degrees = (double)below / m.TriangleCount;
-            report.ShareAbove170Degrees = (double)above / m.TriangleCount;
-        }
-
-        // SnapToInput: the snap pass on Result, then the certified Hausdorff report (Status Cancelled and Result null if cancelled)
-        bool snap_to_input()
-        {
+            if (Mesh == null || Mesh.TriangleCount == 0)
+                return true;    // (points only: no triangles to follow)
             phaseTimer.Restart();
-            var report = new SnapToInputReport();
-            DMesh3 snapped = new DMesh3(Result, true);
-            // (a cancel seen once stays seen: CancelF need not latch, and a run whose Hausdorff report stopped on it must not read as Success)
-            bool cancelSeen = false;
-            Func<bool> cancel = () => cancelSeen || (cancelSeen = cancelled());
-            var pass = new AlphaWrapSnapPass(snapped, Mesh) { CancelF = cancel, MaxThreads = MaxThreads, Team = team };
+            DMesh3 fitted = new DMesh3(Result, true);
+            var inputTree = new DMeshAABBTree3(Mesh, true);
+            var pass = new AlphaWrapSnapPass(fitted, Mesh) { CancelF = cancelled, MaxThreads = MaxThreads, Team = team, Reach = 1.1 * UsedOffset, InputTree = inputTree };
             ConfigureSnap?.Invoke(pass);
-            if (!pass.Compute() || cancelSeen) {
+            bool done = pass.Compute();
+            if (done) {
+                end_phase("snap");
+                done = fit_to_input(ref fitted, inputTree, cancelled);
+            }
+            if (!done) {
                 Result = null;
                 Status = WrapStatus.Cancelled;
                 return false;
             }
-            end_phase("snap");
-            report.Vertices = pass.Vertices; report.MovedFully = pass.MovedFully; report.MovedPartly = pass.MovedPartly; report.NotMoved = pass.NotMoved;
-            report.RefusedDegenerate = pass.RefusedDegenerate; report.RefusedFlip = pass.RefusedFlip;
-            report.RefusedIntersection = pass.RefusedIntersection;
-            snap_angles(snapped, report);
-            report.HausdorffTolerance = 0.1 * UsedOffset;
-            if (Mesh != null && Mesh.TriangleCount > 0 && snapped.TriangleCount > 0) {
-                int budget = SnapHausdorffBudget((long)snapped.TriangleCount + Mesh.TriangleCount, SnapHausdorffMaxSubdivisions);
-                var hd = new MeshHausdorffDistance(snapped, Mesh) {
-                    Symmetric = true, CertifiedUpper = true, Tolerance = report.HausdorffTolerance,
-                    MaxSubdivisions = budget, CancelF = cancel };
-                bool computed = hd.Compute();
-                if (cancelSeen) {
-                    Result = null;
-                    Status = WrapStatus.Cancelled;
-                    return false;
-                }
-                if (computed) {
-                    report.HausdorffLower = hd.LowerBound;
-                    report.HausdorffUpper = hd.UpperBound;
-                    report.HausdorffConverged = hd.Converged;
-                }
+            end_phase("fit");
+            Result = fitted;
+            return true;
+        }
+
+        // mean and largest distance of the input points to a surface
+        void points_distance(DMeshAABBTree3 tree, double reach, out double mean, out double max)
+        {
+            var d = new double[Points.Count];
+            const int Chunk = 4096;
+            for (int off = 0; off < d.Length; off += Chunk) {
+                int start = off;
+                AlphaWrapVertexRounds.Run(team, Math.Min(Chunk, d.Length - off), i => {
+                    Vector3d p = Points[start + i];
+                    d[start + i] = Math.Sqrt(MeshQueries.TriDistanceSqr(tree.Mesh, AlphaWrapFitPass.NearestTriangle(tree, p, reach), p));
+                });
             }
-            end_phase("snap.hausdorff");
-            Counts["snap_moved_fully"] = report.MovedFully;
-            Result = snapped;
-            SnapReport = report;
+            double sum = 0; max = 0;
+            foreach (double x in d) { sum += x; if (!(x <= max)) max = x; }
+            mean = sum / d.Length;
+        }
+
+        // FitToInput: refines the snapped wrap; the plain wrap in its place if that is nearer to the input
+        bool fit_to_input(ref DMesh3 mesh, DMeshAABBTree3 inputTree, Func<bool> cancel)
+        {
+            DMesh3 plain = Result;
+            var report = new FitToInputReport { Tolerance = 0.5 * UsedOffset, WrapTriangles = plain.TriangleCount };
+            var fit = new AlphaWrapFitPass(mesh, Mesh) { Tolerance = report.Tolerance, MinEdgeLength = report.Tolerance, CancelF = cancel,
+                MaxThreads = MaxThreads, Team = team, InputTree = inputTree };
+            ConfigureFit?.Invoke(fit);
+            if (!fit.Compute()) return false;
+            ChangeFittedForTests?.Invoke(mesh);
+            report.Splits = fit.Splits; report.Insertions = fit.Pokes; report.Flips = fit.Flips; report.LimitReached = fit.LimitReached;
+            report.FittedTriangles = mesh.TriangleCount;
+            double reach = 1.1 * UsedOffset;    // (most of the plain wrap is one offset away)
+            var plainTree = new DMeshAABBTree3(plain, true);
+            var fittedTree = new DMeshAABBTree3(mesh, true);
+            // (the plain wrap at the same kind of samples as the pass measures the fitted one: with fewer of them it would look nearer than it is)
+            if (!AlphaWrapFitPass.Distances(plain, inputTree, MaxThreads, team, cancel, out report.WrapMeanDistance, out report.WrapMaxDistance, reach: reach)
+                || !AlphaWrapFitPass.Distances(mesh, inputTree, MaxThreads, team, cancel, out _, out double vertexMax, true, reach: report.Tolerance)
+                || !AlphaWrapFitPass.Distances(Mesh, plainTree, MaxThreads, team, cancel, out report.InputToWrapMean, out report.InputToWrapMax, cells: plain.TriangleCount, reach: reach)
+                || !AlphaWrapFitPass.Distances(Mesh, fittedTree, MaxThreads, team, cancel, out report.InputToFittedMean, out report.InputToFittedMax, cells: plain.TriangleCount, reach: report.Tolerance))
+                return false;
+            // (the pass keeps the distances at the edge midpoints and centroids; only the vertices are missing)
+            report.FittedMeanDistance = fit.MeanAfter;
+            report.FittedMaxDistance = vertexMax <= fit.MaxAfter ? fit.MaxAfter : vertexMax;
+            if (Points != null && Points.Count > 0) {
+                if (cancel()) return false;
+                points_distance(plainTree, reach, out report.PointsToWrapMean, out report.PointsToWrapMax);
+                if (cancel()) return false;
+                points_distance(fittedTree, report.Tolerance, out report.PointsToFittedMean, out report.PointsToFittedMax);
+            }
+            report.KeptPlainWrap = report.FittedIsWorse(UsedOffset);
+            if (report.KeptPlainWrap)
+                mesh = new DMesh3(plain, true);
+            FitReport = report;
             return true;
         }
 

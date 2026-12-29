@@ -166,7 +166,6 @@ namespace geometry3Sharp.Tests
             ExactMeshPartition p = Clean(inputs, rule);
             Check(p, inputs, name, 1);
             // no material touches itself along a side where the exact one does not
-            if (name == "three boxes, places 2") return;     // the steps that draw places together leave one there, in one frame (#4397)
             var exact = new ExactMeshPartition(inputs) { Rule = rule, SafeRounding = false, AbsorbThinCells = false };
             Assert.True(exact.Compute());
             Dictionary<int, HashSet<(Vector3d, Vector3d)>> there = Contacts(exact);
@@ -250,7 +249,7 @@ namespace geometry3Sharp.Tests
             }).ToArray();
 
         // the sides that a material has more than twice
-        static Dictionary<int, HashSet<(Vector3d, Vector3d)>> Contacts(ExactMeshPartition p)
+        internal static Dictionary<int, HashSet<(Vector3d, Vector3d)>> Contacts(ExactMeshPartition p)
         {
             var number = new Dictionary<(int, int, int), int>();
             foreach (int t in p.Complex.TriangleIndices()) {

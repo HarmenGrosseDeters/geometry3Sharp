@@ -6,7 +6,7 @@ using g3;
 namespace gs
 {
     /// <summary>
-    /// Snap back onto the input (MeshAlphaWrap.SnapToInput, issue #1478; the "safe snap" of the accuracy spikes,
+    /// The first step of MeshAlphaWrap.FitToInput: snap back onto the input (issue #1478; the "safe snap" of the accuracy spikes,
     /// docs/research/ALPHA_WRAP_ACCURACY_2026-11.md, option A1): every vertex of a wrap moves to its nearest point on the
     /// input triangles. A move is kept only if the moved one ring
     ///   - has no degenerate triangle (area at least 1e-12 of the squared diagonal of the wrap's triangles, the threshold of
@@ -23,7 +23,7 @@ namespace gs
     /// No angle floors (owner decision on #1478, 2026-11-30): the wrap rounds a sharp convex edge with a strip about one offset
     /// wide, and snapping flattens that strip onto the edge, so its triangles must become slivers; a floor stops those vertices
     /// short (per-triangle floors of the feature pass: a median of 86 % of the vertices moved fully on 66 procedural configurations,
-    /// against 98 % without). The angle quality is measured and reported instead (MeshAlphaWrap.SnapToInputReport).
+    /// against 98 % without).
     /// What it gives up: the input is no longer strictly inside (the result touches it at every moved vertex), the offset band
     /// and the "no contact with the input" property of the wrap; nothing checks the input here.
     /// </summary>
@@ -70,6 +70,9 @@ namespace gs
 
         /// <summary> (optional) a built tree of the input, read only </summary>
         internal DMeshAABBTree3 InputTree { set { inputTree = value; } }
+
+        /// <summary> (optional) a guess of how far the vertices are from the input, for speed only: the result does not depend on it </summary>
+        internal double Reach;
 
         struct SnapResult
         {
@@ -381,7 +384,7 @@ namespace gs
         // the nearest point of the input triangles (NaN if the input has none in reach)
         Vector3d nearest(Vector3d p)
         {
-            int tid = inputTree.FindNearestTriangle(p);
+            int tid = AlphaWrapFitPass.NearestTriangle(inputTree, p, Reach);
             if (tid < 0) return new Vector3d(double.NaN, double.NaN, double.NaN);
             DistPoint3Triangle3 d = MeshQueries.TriangleDistance(input, tid, p);
             return d.TriangleClosest;

@@ -516,7 +516,6 @@ namespace g3cli.Tests
                 ("MaxDeviation", "0.02", -1),
                 ("MaxDeviationTwoSided", "false", -1),
                 ("MinTriangleQuality", "0", -1),
-                ("PairContacts", "false", -1),
                 ("PairContactsMode", "Auto", -1),
                 ("InputRoles", "Sheet", 1),
                 ("InputRepair", "AutoRepair", 1),
@@ -559,6 +558,13 @@ namespace g3cli.Tests
                 Args parsed = cmd.ParseJson(doc.RootElement);
                 Assert.True(parsed.Has(kv.Key));
             }
+
+            // switching pairing off also clears the boolean switch, which would turn it on again
+            var off = Commands.MapRemediationParameterDelta(new SolidBooleanRemediation {
+                ActionId = "test_pairing_off", TargetInput = -1,
+                ParameterDelta = new Dictionary<string, string> { { "PairContactsMode", "Off" } } }, inputCount: 2, currentMaxPieces: 0);
+            Assert.Equal("off", (string)off["pair_contacts_mode"]);
+            Assert.False((bool)off["pair_contacts"]);
 
             // Overflow boundary for ConfigureBoolean=MaxPieces
             var mpRem = new SolidBooleanRemediation {

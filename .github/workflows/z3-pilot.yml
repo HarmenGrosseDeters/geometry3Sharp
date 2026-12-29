@@ -130,7 +130,7 @@ jobs:
           for file in tools/Z3Pilot/test_*.py; do
             suite=${file##*/}
             case "$suite" in
-              test_adaptive_range.py|test_clipper_frame.py|test_conservative_mc.py|test_drift_reference.py|test_may_meet_box.py|test_pilot.py|test_rounding_oracle.py|test_separating_axis.py|test_split_termination.py)
+              test_adaptive_range.py|test_clipper_frame.py|test_drift_reference.py|test_may_meet_box.py|test_pilot.py|test_rounding_oracle.py|test_separating_axis.py|test_split_termination.py)
                 continue ;;
             esac
             timeout 10s python -m unittest discover -s tools/Z3Pilot -p "$suite" -v

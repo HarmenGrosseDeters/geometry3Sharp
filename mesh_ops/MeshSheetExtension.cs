@@ -116,7 +116,9 @@ namespace gs
 
     /// <summary>
     /// Continues the free rim of a sheet that ends just short of a closed workpiece's surface up to that surface, so that the sheet role of
-    /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it. Design and the spike
+    /// <see cref="ExactMeshBoolean"/> (or <see cref="SolidBooleanPipeline"/>) can cut with it. Opt-in: nothing in the library calls it.
+    /// Experimental: the class may change. On real sheets it often refuses with GrazingExit, and an accepted extension can run elsewhere than a curved surface
+    /// would, mostly without <see cref="SheetExtensionRun.CurvedExitMayGraze"/> (numbers in docs/guides/booleans-cutting.md). Design and the spike
     /// it follows: docs/internal/design/SHEET_EXTENSION.md, docs/research/SHEET_EXTENSION_SPIKE_2026-11.md.
     ///
     /// What it builds. For each free edge of the sheet that meets the interior of the workpiece (chosen per edge, not per end: a long rim edge can pass through
@@ -1658,7 +1660,7 @@ namespace gs
             void Unite()
             {
                 // (only its volume is used: no safe rounding is needed)
-                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, SafeRounding = false };
+                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, SafeRounding = false };
                 union.Compute();
                 solidVolume = union.Status == ExactMeshBoolean.BooleanStatus.Success && union.Result != null ? Math.Abs(Volume(union.Result)) : double.NaN;
                 hasSolidVolume = united = true;
@@ -1728,7 +1730,7 @@ namespace gs
                         roles.Add(O.OtherRoles != null && i < O.OtherRoles.Count ? O.OtherRoles[i] : ExactMeshBoolean.InputRole.Solid);
                     }
                 Lap();
-                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false,
+                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     AllowOpenMeshes = true, Roles = roles, SheetUncutSide = O.UncutSide, RoundingConflictSearch = false     // (a check of the strip: decided as before)
                 };
                 op.Compute();

@@ -26,7 +26,7 @@ namespace geometry3Sharp.Tests
         {
             var imp = new TetMeshImprover(tm.Result) {
                 TargetDegrees = floor, CancelF = () => false, InputTree = new DMeshAABBTree3(input, true),
-                BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset, TangentOnly = tm.BoundaryMovesTangentOnly,
+                BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset,
                 MaxPasses = tm.ImprovePasses, RescuePasses = tm.RescuePasses, Contraction = tm.ContractEdges, Insertion = tm.SplitEdges,
                 SplitEarlyReject = early };
             imp.Run();

@@ -22,6 +22,8 @@ namespace g3
         // more defects than this are not tried: a tangle (of the known cures none started with more than 97). The proposals per defect, in rounds over all of them
         internal int OpenEdgeMaxDefects = 1000;
         static readonly int[] OpenEdgeRounds = { 512, 8192 };
+        // for crossed contacts: what 512 proposals do not find, the walk found in half of the work
+        static readonly int[] CrossedContactRounds = { 512 };
         // a proposal of the sample and a step of the walk cost one test per so many triangles that they move, also when they are refused before any pair test
         const int OpenEdgeTrianglesPerTest = 2;
 
@@ -91,6 +93,25 @@ namespace g3
                         if (g.at.b == v) balls.Add(new SampleBall() { Centre = g.a1, Radius = most - g.carry });
                         if (g.at.c == v) balls.Add(new SampleBall() { Centre = g.a2, Radius = most - g.carry });
                     }
+        }
+
+        // the cure of crossed contacts (CureCrossedContacts): two sheets turned past each other by the last place, which small moves turn back
+        bool sample_small_first() { return sampleCrossedContacts && MovePointsAtOpenEdges == false; }
+
+        // how often the largest room can be halved, beyond the sizes of the search, until a move is below the last place of the coordinates
+        const int SmallFirstMostLevels = 40;
+        int levels_to_ulp(List<int> points, Dictionary<int, double> room)
+        {
+            double largest = 0, r = 0;
+            foreach (int v in points) {
+                largest = Math.Max(largest, largest_of(Mesh.GetVertex(v)));
+                r = Math.Max(r, room[v]);
+            }
+            double last = ulp(largest);
+            int levels = 0;
+            for (double s = r / (1 << SearchSizes); levels < SmallFirstMostLevels && s >= last; s /= 2)
+                ++levels;
+            return levels;
         }
 
         static double smallest_ball(List<SampleBall> balls)

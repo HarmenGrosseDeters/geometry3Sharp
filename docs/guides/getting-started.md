@@ -1,12 +1,24 @@
 # Getting Started with geometry3Sharp
 
-This guide covers project setup, target frameworks, namespaces, core `DMesh3` conventions, and the common operation-object pattern used across the library.
+This guide shows how to add the library to a project and the few rules that hold across it: the mesh type, how an operation is run and checked, and what happens to your input.
+
+## Add it to your project
+
+There is no NuGet package of this fork yet, so reference the project file. You need the .NET 10 SDK:
+
+```bash
+git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git
+dotnet new console -o MyApp
+dotnet add MyApp reference geometry3Sharp/geometry3Sharp_netstandard.csproj
+```
+
+The [README](../../README.md#a-first-program) has a first program to put into `MyApp/Program.cs`.
 
 ---
 
 ## Project File & Target Frameworks
 
-Always reference **`geometry3Sharp_netstandard.csproj`**:
+The project file to reference, **`geometry3Sharp_netstandard.csproj`**:
 
 - **Targets:** `net10.0` and `netstandard2.0` (compatible with .NET Framework 4.6.1+ / 4.8 and Unity).
 - **NativeAOT & trimming:** `net10.0+` builds set `<IsAotCompatible>true</IsAotCompatible>`.
@@ -51,14 +63,21 @@ using gs;
 
 ### 2. Operation-Object Lifecycle
 
-Most non-trivial operations follow the same pattern:
+Most operations are objects that you create, set up, run and then check:
 
 1. Construct the operation with its input mesh(es) or geometry.
 2. Set public option fields or properties.
 3. Call `Compute()`, `Apply()`, or `Cut()`.
 4. Check the `bool` return value and inspect `Status`, `Error`, or diagnostic fields before using the result.
 
-Most operations report failures via status enums and error strings rather than throwing exceptions on geometric failure cases. Operations that accept `ProgressCancel` support `CancellationToken` cancellation (`ProgressCancel.FromToken`). Per-stage progress (`OperationProgress`) is reported by `Remesher`/`RemesherPro` and `Reducer` via `ProgressCancel.Progress` (`ProgressCancel.FromProgress`), and by `QuadRemesher`, `MeshConvexDecomposition`, `ExactMeshSweptVolume`, and `ExactMeshMinkowskiSum` via their optional `IProgress<OperationProgress> Progress` member.
+A geometric failure is usually reported by a status value and an error text, not by an exception.
+
+**Cancel:** operations that accept a `ProgressCancel` stop on a `CancellationToken` (`ProgressCancel.FromToken`).
+
+**Progress:** some long operations report each stage as `OperationProgress`:
+
+- `Remesher`, `RemesherPro` and `Reducer`, through `ProgressCancel.Progress` (`ProgressCancel.FromProgress`);
+- `QuadRemesher`, `MeshConvexDecomposition`, `ExactMeshSweptVolume` and `ExactMeshMinkowskiSum`, through their optional `IProgress<OperationProgress> Progress` member.
 
 ### 3. In-Place vs. New Output Mesh
 
@@ -103,12 +122,13 @@ The library does part of this itself. `TerrainSlopeDesign.LocalFrame` computes i
 
 ## High-Level Facade (`SolidOps` & `MeshOps`)
 
-For everyday workflows where you want non-mutating calls with upfront validation and clean result checking, use `g3.SolidOps` (closed solids) and `g3.MeshOps` (general or open meshes):
+If you want one call that leaves your mesh as it is and tells you whether it worked, use `g3.SolidOps` for closed solids and `g3.MeshOps` for any mesh, open ones included:
 
 - **Never mutates inputs:** every method validates null, empty, and non-finite coordinates first and operates on defensive `DMesh3` copies.
 - **Explicit results:** methods return `GeometryResult<T>` (`IsSuccess`, `Status`, `Value`, `Error`, `Warnings`) instead of throwing on geometric failures.
 - **Booleans follow `SolidBooleanPipeline`:** `SolidOps` booleans do not pre-reject repairable inputs; the pipeline's own defaults govern (override via nullable `SolidBooleanFacadeOptions.RepairOnRefusal`). `RepairedInputs`, `TurnedInputs`, and `RepairVolumeNotConfirmed` surface as `Warnings` (`SuccessWithWarnings`), and refused runs with `Report.UnconfirmedResult` name it in `Error`.
 - **Nullable options & strict non-boolean solids:** forwarded facade options default to `null` so each wrapped class's own defaults apply (`SolidOps.Simplify` defaults `PreventSelfIntersections` to `true`). `Offset`, `PlaneCut`, `Simplify`, and `Remesh` refuse defective solid inputs (open, inconsistent, inside-out, self-intersecting) and point to `SolidOps.Repair`.
+- **Few options on purpose:** the facade carries the settings most callers set. For any other setting use the class behind the call (eg `MeshRobustRepair`, `MeshOffset`, `SolidBooleanPipeline`).
 - **General meshes:** `MeshOps` provides `Repair` (delegating to `MeshRobustRepair`, which closes open meshes into watertight solids), `Simplify`, scale-safe `ComputeNormals`, and read-only `Measure` returning `MeshSummary`.
 
 Compiled example: [SolidOpsFacadeExample.cs](../examples/SolidOpsFacadeExample.cs).
@@ -183,5 +203,6 @@ Compiled example: [MeshBuffersExample.cs](../examples/MeshBuffersExample.cs).
 ## Next Steps
 
 - [File Formats & Precision](file-formats.md) — reading/writing meshes, point clouds, height grids, quad meshes, and tet meshes.
+- [Which Class to Take](choosing.md) — the class to start with per core operation, and the options most callers set.
 - [Operations Index](../OPERATIONS.md) — full task-to-class matrix with compiled examples.
 - [Changes vs. Upstream 1.0.324](../UPSTREAM_CHANGES.md) — behavioral improvements and bug fixes if migrating from upstream.

@@ -4,9 +4,81 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 
 ---
 
+## Common tasks
+
+The samples assume `using g3; using gs;`. `grid` is a `HeightGrid`, `tin` a terrain `DMesh3` and `points` a list of `Vector3d`
+of your own. `before` and `after` are two height grids.
+
+| I want to | Go to |
+|---|---|
+| A triangle surface from a height grid, within a tolerance | [TIN](#a-triangle-surface-from-a-height-grid) |
+| Cut and fill volumes between two surveys | [Volumes](#cut-and-fill-volumes) |
+| Contour lines and height profiles | [Contours](#contour-lines-and-a-profile) |
+| Basins and lake volumes | [Basins](#basins-and-lakes) |
+| A surface from a point cloud | [Points](#a-surface-from-points) |
+| Slopes from a toe line to the terrain | [Slope design](#certified-slope-design-terrainslopedesign) |
+
+### A triangle surface from a height grid
+
+```csharp
+var builder = new TerrainGridTin { Grid = grid, Epsilon = 0.1 };
+if (builder.Compute()) {
+    var surface = builder.Result;
+}
+```
+
+More: [height grids and TINs](#height-grids-dgm--dtm--certified-tins).
+
+### Cut and fill volumes
+
+```csharp
+var volumes = TerrainCellVolumes.Of(before, after, x0: 0, y0: 0, dx: 5.0, dy: 5.0, nx: 2, ny: 2);
+volumes.Compute();
+```
+
+More: [cut/fill volumes](#cutfill-cell-volumes-terrain-tools--lidar-ground-filtering).
+
+### Contour lines and a profile
+
+```csharp
+var contours = new TerrainContours(tin) { Interval = 2.0, UpAxis = TerrainUpAxis.Z };
+if (contours.Compute())
+    foreach (TerrainContourLine line in contours.Lines)
+        Console.WriteLine($"{line.Level}: {line.Points.Count} points");
+
+var profile = new TerrainProfile(tin) { Path = new[] { new Vector2d(0, 5), new Vector2d(10, 5) } };
+profile.Compute();
+```
+
+More: [contours and profiles](#contour-lines-and-height-profiles-terraincontours-terrainprofile).
+
+### Basins and lakes
+
+```csharp
+var basins = new TerrainBasins { Terrain = tin };
+basins.Compute();
+```
+
+More: [basins and lake volumes](#basins-spill-levels--lake-volumes-terrainbasins).
+
+### A surface from points
+
+Experimental: it needs `#pragma warning disable G3EXP001`.
+
+```csharp
+#pragma warning disable G3EXP001
+var surface = new PointCloudSurface(points);
+surface.Compute();
+```
+
+More: [point cloud processing](#point-cloud-processing).
+
+---
+
 ## Height Grids (DGM / DTM) & Certified TINs
 
 - **Namespace & classes:** `g3.HeightGrid`, `g3.HeightGridReader`, `g3.HeightGridWriter`, `gs.TerrainGridTin`, `gs.TerrainBreakline`
+- **Units:** the terrain tools need x, y and z in one unit, and no reader converts. A GeoTIFF with geographic positions (longitude, latitude) reads as it is, with `GeographicPositions = true` and a note in `Message`: reproject it first. XYZ and ESRI ASCII files do not name their units, so check them yourself.
 - **Example:** [TerrainToolsExample.cs](../examples/TerrainToolsExample.cs); the chain DGM, TIN, volumes, crests, safety line: [TerrainPipelineExample.cs](../examples/TerrainPipelineExample.cs)
 - **Input / mutability:** Reads regular-lattice XYZ ASCII and ESRI ASCII Grid (`.asc`) rasters with no-data gaps (status codes instead of exceptions).
 - **Guarantees & limits:**
@@ -30,8 +102,12 @@ This guide covers height grids (DGM/DTM) and error-certified TIN generation (`He
 - **Namespace & classes:** `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopePiece`, `SlopeRamp`, `CatchLine`, `TargetHeightLine`
 - **Input / mutability:** Takes toe lines (`SlopeToe`) and a terrain `DMesh3` height field; generates slope surface, catch lines, target-height bench lines, volumes/areas, and composite terrain.
 - **Guarantees & limits:**
-  - **Never steeper than specified:** Every output triangle is verified exactly against its slope and supporting toe. Any uncertifiable design fails with `SlopeViolation` (`StatusKinds.NotCertified`) rather than returning an invalid slope. Where the ground crosses the toe (`Directions.Auto`), the cut and the fill share one vertex in `Composite`, while `SlopeRegion` has both heights, about two toe lowerings apart; the composite is checked for steepness there, but the planes of its triangles can pass the ends of the toe on the wrong side (up to 0.2 mm measured, no bound). Use `SlopeRegion` where the exact side of the toe matters.
-  - **Tolerance-certified composite:** Composite stays within `Tolerance` (required; no library default) of the theoretical cut/fill clamp (`max(S_fill, min(T, S_cut))`) in what is joined to the toe, and on the terrain elsewhere (see terrain pockets), except for catch-point step shifts of up to `2 * UsedMinFeatureSize`; where cut and fill slopes meet at a toe crossing (`Directions.Auto`) the shift can be larger by the snap of the two catch points onto each other (up to the larger of `UsedMinFeatureSize` and 1e-4 of the toes' size). The shift is measured per composite and included in `CatchLine.ProvenUncertainty`.
+  - **Never steeper than specified:** Every output triangle is verified exactly against its slope and supporting toe. Any uncertifiable design fails with `SlopeViolation` (`StatusKinds.NotCertified`) rather than returning an invalid slope.
+
+    Where the ground crosses the toe (`Directions.Auto`), the cut and the fill share one vertex in `Composite`, while `SlopeRegion` has both heights, about two toe lowerings apart; the composite is checked for steepness there, but the planes of its triangles can pass the ends of the toe on the wrong side (up to 0.2 mm measured, no bound). Use `SlopeRegion` where the exact side of the toe matters.
+  - **Tolerance-certified composite:** Composite stays within `Tolerance` (required; no library default) of the theoretical cut/fill clamp (`max(S_fill, min(T, S_cut))`) in what is joined to the toe, and on the terrain elsewhere (see terrain pockets), except for catch-point step shifts of up to `2 * UsedMinFeatureSize`; where cut and fill slopes meet at a toe crossing (`Directions.Auto`) the shift can be larger by the snap of the two catch points onto each other (up to the larger of `UsedMinFeatureSize` and 1e-4 of the toes' size).
+
+    The shift is measured per composite and included in `CatchLine.ProvenUncertainty`.
   - **Ground at the toe height:** where the check or the composite would refuse the hair-thin cut or fill that the toe lowering leaves there, terrain within `ToeBand` of the slope (the depth of the narrowest feature the check can certify) counts as no work. `Volume`, `SlopeRegion` and `CatchLines` leave it out, and the composite can differ from the terrain by up to that depth there.
   - **Terrain left at the toe:** the cut or fill is what terrain beyond the slope joins to the toe along an edge. A wall that the toe reaches only at a point, or behind a strip at the toe's height, stays. `TerrainLeftAtToe` names such places within `Tolerance` of the toe, and `Message` says so; the result is `Success`, with a step steeper than specified there.
   - **Terrain pockets:** the slope ends where it first meets the terrain, so a ridge a few millimetres above it keeps the fill out of a hollow behind (and a dip keeps the cut from a rise). `TerrainPockets` lists such places with volume, plan area, a point and `StripHeight`, and `Message` counts them: those more than `Tolerance` beyond the slope behind a strip of terrain at most `Tolerance` short of it. The result is right as it is; to work a pocket, lower the ridge in the terrain.
@@ -64,7 +140,9 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 - **Slope directions & specs:** Cut, fill, or mixed `Directions.Auto`. Specify slopes via `SlopeSpec.Ratio(n)` (`1:n`), `Percent`, `Degrees`, or `Rise` (open toes use `Left`/`Right` sides, and each slope ends at the normals at its own toe's two ends, also next to other toes; closed toes use `Inside`/`Outside`). A U-shaped open toe with the slope inside needs level ends (within `Tolerance` where one limit would pass the other end and the other runs into the toe): the two limits are then the segment between them.
 - **Bench levels & ramps:** `TargetHeights` extracts level lines (`TargetHeightLines`); `Ramps` cuts access ramps into cut slopes (`SlopeRamp`, cut-only in phase R1).
 - **Composite modes:** `CompositeKinds.Full` (default) outputs the entire modified terrain; `CompositeKinds.Replacement` outputs only the replaced patch along with `ReplacedTerrainTriangles` and `CompositeTerrainVertices`.
-- **UTM coordinates & `LocalFrame`:** Because output vertices round to world coordinates, `UsedMinFeatureSize` scales with coordinate magnitude (~1.5 cm at UTM with default `SlopeMargin`, micrometers near origin). Enable `LocalFrame = true` to compute in a local origin near the toes (`UsedOrigin`); all outputs are returned in that local frame (add `UsedOrigin` to XY to map back to world coordinates, noting half-ULP rounding is outside exact checks). While `Compute()` runs with `LocalFrame = true`, `Terrain` is translated in place and restored bit-for-bit on return (do not share that `Terrain` across concurrent threads).
+- **UTM coordinates & `LocalFrame`:** Because output vertices round to world coordinates, `UsedMinFeatureSize` scales with coordinate magnitude (~1.5 cm at UTM with default `SlopeMargin`, micrometers near origin).
+
+  Enable `LocalFrame = true` to compute in a local origin near the toes (`UsedOrigin`); all outputs are returned in that local frame (add `UsedOrigin` to XY to map back to world coordinates, noting half-ULP rounding is outside exact checks). While `Compute()` runs with `LocalFrame = true`, `Terrain` is translated in place and restored bit-for-bit on return (do not share that `Terrain` across concurrent threads).
 - **What `LocalFrame` changes at map coordinates:** Without it, `Composite` leaves out strips of cut or fill thinner than `UsedMinFeatureSize`: its own volume can then differ from `Volume` by some litres, and a catch line can run beside such a strip. `Volume` and the position of the catch lines are not affected beyond `UsedMinFeatureSize`. With it, work with the local meshes: moved back to map coordinates, their thinnest triangles can fold or get slightly steeper than specified by the rounding.
 - **Other operations at UTM:** the general recipe (an exact shift to a local origin and back) is in [Large coordinates](getting-started.md#4-large-coordinates-utm-gauss-krüger).
 - **`CoordinateRatio` (the resolution rule):** the diagonal of the toes' XY box over the ulp of the largest toe or terrain coordinate; unchanged by a scaling by 2^k. From about 1e10 down a run needs a second attempt (a third from about 1e9, 2-12 s for a 200 m design); below about 1e8 it fails after 16-40 s. A run that needed more than one attempt or failed below 1e10 says so in `Message` and names `LocalFrame = true` (local coordinates, outputs in the local frame, no such limit). The explicit `LocalFrame` makes no note; there is no automatic local frame.
@@ -115,10 +193,28 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 `TerrainSafetyLines.Status == Success` means that the lines were drawn; what they guarantee depends on the mode (#1833):
 
 - **Horizontal:** the line's vertices lie on `SafetyDistance`, and the line is at most `Tolerance` inside it (chords of arcs; up to the rounding of the coordinates; proven for any set of sources, points, crest polylines or several crests, #2037). It is not bounded outside: across the inner side of a crest corner the chords lie farther out, on the safe side (eg 0.09 at the default `Tolerance` of 0.01 on a right-angled corner at 8 m; it grows with the edge length near the sources).
-- **Guaranteed:** the lines lie on the safe side (`MinLineDistance >= SafetyDistance`, the straight 3D distance, exact; a run with a line inside it is `NotCertified`, also with `RequireCertified` false, and keeps the lines for inspection). That they lie at most `ExcessTolerance` beyond it holds only if `Certified` is true: with `RequireCertified` false (the default) an uncertified result is still `Success`, with `MaxExcess` possibly infinite. Check `Certified`, or set `RequireCertified` to get `NotCertified` instead. The certificate doubles `SteinerPoints` until it holds (up to `MaxSteinerPoints`); its time grows quickly on large steep terrain. To bound it, set `MaxCertifyRelaxations` (no budget by default; about 6e-8 s per relaxation): a pass, the first one included, is not made when the work of the passes so far plus the most it can do would exceed it, and the result stays uncertified (`CertifyBudgetExhausted`; `NotCertified` with `RequireCertified`, the budget named in `Error`): at the points reached, or, if even the first pass would exceed it, with no excess bound at all (`MaxExcess` +infinity, `UsedSteinerPoints` 0; #2068). A pass at S points can make up to 9 T (1 + S)^2 relaxations for the T triangles of the certificate within its reach of the sources; to certify within a budget, raise it to at least what the passes up to the points needed can make. The certificate runs its shortest paths on a well-shaped triangulation of the terrain's own triangles near the sources (the same surface: the bound is the same distance), not on the refined terrain, whose triangles are slivers on steep terrain (#2068; where whole terrain triangles would give more triangles than the refined terrain, eg a few very large ones or long thin ones, it runs on the refined terrain). Where it ends uncertified on that triangulation and the budget did not stop it, the certificate runs again on the refined terrain, under the same budget (the work of both counts): at a tight `ExcessTolerance` the refined terrain, finer near the sources, can certify where the coarser triangulation does not. Its result is reported if it is certified or better (fewer uncertified segments, or as many and a lower `MaxExcess`); otherwise, and if the budget does not allow its first pass, the first result stays (`CertifyBudgetExhausted` when the budget stopped the second run). The 40 m ramps of slope 30 and 100 at 5 m (`benchmarks/TerrainSafetySlope`) are certified in 1.8 s (3 points, 7.6e6 relaxations) and 11.7 s (6 points, 1.0e8), against 12.8 s and 143 s on the refined terrain. The terrain is refined near the sources longest edge first: on the ramps of that benchmark 15 to 40 % fewer triangles than before, with a larger first percentile of their smallest angles.
-- **Failures:** `Error` names the cause of a failed `Compute()` (null after a success). A null terrain or a source vertex id that is not a vertex of the terrain is `InvalidInput`; a `SteinerPoints` whose certificate graph would exceed `MaxCertifySteps` nodes is `TooLarge` (it threw before, #1786).
+- **Guaranteed:** the lines lie on the safe side (`MinLineDistance >= SafetyDistance`, the straight 3D distance, exact; a run with a line inside it is `NotCertified`, also with `RequireCertified` false, and keeps the lines for inspection).
+
+  That they lie at most `ExcessTolerance` beyond it holds only if `Certified` is true: with `RequireCertified` false (the default) an uncertified result is still `Success`, with `MaxExcess` possibly infinite. Check `Certified`, or set `RequireCertified` to get `NotCertified` instead. The certificate doubles `SteinerPoints` until it holds (up to `MaxSteinerPoints`); its time grows quickly on large steep terrain.
+
+  To bound it, set `MaxCertifyRelaxations` (no budget by default; about 6e-8 s per relaxation): a pass, the first one included, is not made when the work of the passes so far plus the most it can do would exceed it, and the result stays uncertified (`CertifyBudgetExhausted`; `NotCertified` with `RequireCertified`, the budget named in `Error`): at the points reached, or, if even the first pass would exceed it, with no excess bound at all (`MaxExcess` +infinity, `UsedSteinerPoints` 0; #2068).
+
+  A pass at S points can make up to 9 T (1 + S)^2 relaxations for the T triangles of the certificate within its reach of the sources; to certify within a budget, raise it to at least what the passes up to the points needed can make.
+
+  The certificate runs its shortest paths on a well-shaped triangulation of the terrain's own triangles near the sources (the same surface: the bound is the same distance), not on the refined terrain, whose triangles are slivers on steep terrain (#2068; where whole terrain triangles would give more triangles than the refined terrain, eg a few very large ones or long thin ones, it runs on the refined terrain).
+
+  Where it ends uncertified on that triangulation and the budget did not stop it, the certificate runs again on the refined terrain, under the same budget (the work of both counts): at a tight `ExcessTolerance` the refined terrain, finer near the sources, can certify where the coarser triangulation does not.
+
+  Its result is reported if it is certified or better (fewer uncertified segments, or as many and a lower `MaxExcess`); otherwise, and if the budget does not allow its first pass, the first result stays (`CertifyBudgetExhausted` when the budget stopped the second run).
+
+  The 40 m ramps of slope 30 and 100 at 5 m (`benchmarks/TerrainSafetySlope`) are certified in 1.8 s (3 points, 7.6e6 relaxations) and 11.7 s (6 points, 1.0e8), against 12.8 s and 143 s on the refined terrain. The terrain is refined near the sources longest edge first, which keeps the triangles few and well shaped.
+- **Failures:** `Error` names the cause of a failed `Compute()` (null after a success). A null terrain or a source vertex id that is not a vertex of the terrain is `InvalidInput`; a `SteinerPoints` whose certificate graph would exceed `MaxCertifySteps` nodes is `TooLarge` (#1786).
 - **Units:** `Tolerance` (0.01) and `ExcessTolerance` (0.2) are absolute lengths in the terrain's units (1 cm and 20 cm for metres), not relative to `SafetyDistance`: set them for other units or scales. Or opt in with `TolerancesRelativeToSafetyDistance = true`: then they are `SafetyDistance / 500` and `SafetyDistance / 25` (the defaults at a `SafetyDistance` of 5), the two fields are not read, and the lines scale with the input (bit for bit at power-of-two scales). `UsedTolerance` and `UsedExcessTolerance` give the values of the last run.
-- **AlongSurface:** no distance guarantee. The heat method overestimates the distance, so the line can lie inside `SafetyDistance` (on a rough 1 m grid at 12 m: up to 0.61 m at 74 of 210 points). `MeasureAlongSurface = true` measures it: `MinLineGeodesic` (the smallest distance of a line point, by `PolyhedralGeodesicDistance` on the band, refined and not remeshed, with the source points inserted) and `LinePointsBelowSafetyDistance`, valid only when `AlongSurfaceMeasured` is true (false if the measurement failed). A measurement, not a certificate (0.2 s of a 1.5 s run on an 81 x 81 grid); for a certified safe side use Guaranteed.
+- **AlongSurface:** no distance guarantee. The heat method overestimates the distance, so the line can lie inside `SafetyDistance` (on a rough 1 m grid at 12 m: up to 0.61 m at 74 of 210 points).
+
+  `MeasureAlongSurface = true` measures it: `MinLineGeodesic` (the smallest distance of a line point, by `PolyhedralGeodesicDistance` on the band, refined and not remeshed, with the source points inserted) and `LinePointsBelowSafetyDistance`, valid only when `AlongSurfaceMeasured` is true (false if the measurement failed).
+
+  A measurement, not a certificate (0.2 s of a 1.5 s run on an 81 x 81 grid); for a certified safe side use Guaranteed.
 - **`DistanceGuaranteed`** says it in one flag after a successful `Compute()`: `true` for Horizontal, for Guaranteed only if `Certified`, and always `false` for AlongSurface (a `MeasureAlongSurface` measurement is not a certificate, so it does not set it); `false` after a `Compute()` that returned false. With no lines (sources off the terrain, a distance beyond it) it is `true` in Horizontal and, as `Certified`, in Guaranteed: there is nothing that could be wrong.
 
 ### Data gaps in a point cloud (`TerrainDualContouring`)
@@ -130,10 +226,14 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 
 ### Refusals of the ground filter and the terrain offset
 
-- **`ClothSimulationFilter.Compute()`** returns `false` for no points, no finite point, a cloth larger than `MaxCells`, a cancel, or an invalid option: `ClothResolution` not finite and positive, `TimeStep` zero or not finite (it is used squared, so a negative step is the positive one), `ClassThreshold` not finite and non-negative, `SlopeStep` or `SlopeStepDown` NaN (before #1786 these gave `true` with a meaningless classification). A `false` leaves no output of an earlier run (`IsGround` and `ClothHeight` null, `ClothOrigin` zero, `Iterations` 0). `Error` says why (it names the invalid option); a null `Points` or `CancelF` is refused there too.
+- **`ClothSimulationFilter.Compute()`** returns `false` for no points, no finite point, a cloth larger than `MaxCells`, a cancel, or an invalid option: `ClothResolution` not finite and positive, `TimeStep` zero or not finite (it is used squared, so a negative step is the positive one), `ClassThreshold` not finite and non-negative, `SlopeStep` or `SlopeStepDown` NaN.
+
+  A `false` leaves no output of an earlier run (`IsGround` and `ClothHeight` null, `ClothOrigin` zero, `Iterations` 0). `Error` says why (it names the invalid option); a null `Points` or `CancelF` is refused there too.
 - **Small time steps of the ground filter.** The cloth falls slower with a smaller `TimeStep`: below about 0.02 it needs more `MaxIterations`. When it reaches no point, `Compute()` returns `false` and `Error` names both options.
-- **Units of the ground filter.** The defaults of `ClothResolution` (1), `ClassThreshold` (0.5), `SlopeStep` (1.5) and `SlopeStepDown` (20) are absolute lengths in the units of the points, chosen for metres and an airborne cloud of about one point per square metre. For another unit or point spacing, scale all four with the cloud (for millimetres, multiply them by 1000). Or opt in with `LengthsInPointSpacings = true`: then the four are multiples of the point spacing estimated from the cloud (`PointSpacing`, as `PointCloudNormals.Spacing`: median 6th-neighbor distance / sqrt(6/pi)), so the defaults give a cloth at the spacing of the points and the classification scales with the cloud. A cloud of fewer than 7 different finite points is then refused.
-- **`TerrainOffset.Compute()`** also returns `false` for a null terrain and for a `|Distance|` below 2^-40 of the largest terrain coordinate (rounded down to a power of two): below it the stepping cannot advance (#1786). A small `Distance` under a high relief, eg 1e-5 under 3000 m, is computed (it returned `false` before). `TerrainOffset.Error` says why `Compute()` returned `false`.
+- **Units of the ground filter.** The defaults of `ClothResolution` (1), `ClassThreshold` (0.5), `SlopeStep` (1.5) and `SlopeStepDown` (20) are absolute lengths in the units of the points, chosen for metres and an airborne cloud of about one point per square metre. For another unit or point spacing, scale all four with the cloud (for millimetres, multiply them by 1000).
+
+  Or opt in with `LengthsInPointSpacings = true`: then the four are multiples of the point spacing estimated from the cloud (`PointSpacing`, as `PointCloudNormals.Spacing`: median 6th-neighbor distance / sqrt(6/pi)), so the defaults give a cloth at the spacing of the points and the classification scales with the cloud. A cloud of fewer than 7 different finite points is then refused.
+- **`TerrainOffset.Compute()`** also returns `false` for a null terrain and for a `|Distance|` below 2^-40 of the largest terrain coordinate (rounded down to a power of two): below it the stepping cannot advance (#1786). A small `Distance` under a high relief, eg 1e-5 under 3000 m, is computed. `TerrainOffset.Error` says why `Compute()` returned `false`.
 
 ---
 
@@ -170,7 +270,9 @@ Experimental additive APIs for extracting unsmoothed elevation contours and exac
 - **Topology rule:** A vertex with `height >= level` counts as above; only this comparison decides the topology, so lines are bit-identical under power-of-two scaling and independent of triangle or vertex order.
 - **Degenerate features:** A contour line is the boundary between `< level` and `>= level`. Flat triangles at the level count as above: a plateau produces a rim line next to lower ground, while a flat pit bottom at the level produces no line. A peak or 1D ridge crest touching the level from below produces no line; a saddle vertex at the level may be shared by lines that touch without crossing.
 - **Orientation & endpoints:** Open lines start and end on the mesh or hole boundary; closed lines repeat no point and connect last to first. Every line runs with higher ground on its left, with no junctions on a manifold height field and no zero-length segments. Edge crossings are interpolated from the lower to the higher endpoint, with height set to the exact level.
-- **Levels & limits:** Automatic levels use `Base + k * Interval` for integer `k` (never accumulated); for intervals reciprocal to `odd * 2^e` (`0.1`, `0.05`, `0.02`, `0.25`), `k * Interval` is computed by exact division so decimal terraces match their level, while for other decimal intervals (such as `0.3`) explicit `Levels` avoid binary rounding placing a terrace below its level. Non-positive or non-finite intervals, non-finite vertices, non-height-fields (overlapping plan triangles), or requests exceeding `MaxLevels` (default `10,000`) fail cleanly via `Status` and `Message`. Smoothing and labels are out of scope (smoothed lines of neighbouring levels can cross).
+- **Levels & limits:** Automatic levels use `Base + k * Interval` for integer `k` (never accumulated); for intervals reciprocal to `odd * 2^e` (`0.1`, `0.05`, `0.02`, `0.25`), `k * Interval` is computed by exact division so decimal terraces match their level, while for other decimal intervals (such as `0.3`) explicit `Levels` avoid binary rounding placing a terrace below its level.
+
+  Non-positive or non-finite intervals, non-finite vertices, non-height-fields (overlapping plan triangles), or requests exceeding `MaxLevels` (default `10,000`) fail cleanly via `Status` and `Message`. Smoothing and labels are out of scope (smoothed lines of neighbouring levels can cross).
 
 ### Height Profiles (`TerrainProfile`)
 
@@ -250,8 +352,12 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 - **Scanner positions (optional):** Set `ScannerPositions` (one per point: where the sensor stood when it measured the point) if the scanner reports them. Each normal is then turned towards its sensor instead of being decided by probes, so walls thinner than the probe distance are oriented too. `PointCloudSurface.ScannerPositions` passes them on.
 - **Positions that contradict the points:** If the line of sight from a point to its sensor passes through other points for more than `MaxBlockedFraction` of the points (`BlockedCount`), `Status` is `ScannerContradicts`: wrong poses or a swapped order. A wrong position that looks past every point is not detected, eg one behind a single-sided open sheet.
 - **Positions inside the solid:** Positions that were never set, or are in another unit than the points, can lie inside the solid, where no line of sight is blocked. They are refused where the probes against the alpha wrap clearly say the opposite. For a cavity scanned from inside, set `CheckScannerAgainstProbes = false` on `PointCloudNormals`; `PointCloudSurface` needs outward normals and keeps the check.
-- **Thin walls:** Trust a `Success` for walls of at least 2.5 `Spacing` (median 6th-neighbor distance / sqrt(6/pi)) if both sides are sampled about equally densely; with ten times fewer points on one side even a thick wall can come out inside-out. Thinner walls, down to about one `Spacing`, can end as `Success` with about half of their signs wrong, and a solid built from them comes out filled. `SecondSheetSuspected` (below) finds them only on almost noise-free points: on generated walls always with noise up to 0.14 `Spacing` per coordinate, never from 0.18. An unset mark proves nothing. Scan thin parts densely enough. Many thin walls above the limit are refused (`AmbiguousOrientation`).
-- **Warning on a doubtful `Success`:** `SecondSheetSuspected` is true if part of the points forms a second surface inside or close beside the first. It changes neither status nor normals. On generated clouds it marked 67 of 80 wrong results of hollow bodies with one sparse side and all 83 with equally sampled walls of about one `Spacing` or less. Some wrong results stay unmarked, among them thinner walls with one sparse side. It is not set with `ScannerPositions`. It marked 26 of 802 results with at most 2 % wrong signs (3.2 %; 2 of the 678 with none). Real clouds: 18 successes, none marked. A noisy surface can be marked too.
+- **Thin walls:** Trust a `Success` for walls of at least 2.5 `Spacing` (median 6th-neighbor distance / sqrt(6/pi)) if both sides are sampled about equally densely; with ten times fewer points on one side even a thick wall can come out inside-out. Thinner walls, down to about one `Spacing`, can end as `Success` with about half of their signs wrong, and a solid built from them comes out filled.
+
+  `SecondSheetSuspected` (below) finds them only on almost noise-free points: on generated walls always with noise up to 0.14 `Spacing` per coordinate, never from 0.18. An unset mark proves nothing. Scan thin parts densely enough. Many thin walls above the limit are refused (`AmbiguousOrientation`).
+- **Warning on a doubtful `Success`:** `SecondSheetSuspected` is true if part of the points forms a second surface inside or close beside the first. It changes neither status nor normals. On generated clouds it marked 67 of 80 wrong results of hollow bodies with one sparse side and all 83 with equally sampled walls of about one `Spacing` or less.
+
+  Some wrong results stay unmarked, among them thinner walls with one sparse side. It is not set with `ScannerPositions`. It marked 26 of 802 results with at most 2 % wrong signs (3.2 %; 2 of the 678 with none). Real clouds: 18 successes, none marked. A noisy surface can be marked too.
 
 ### 3. Detailed Surface Reconstruction (`PointCloudSurface`)
 

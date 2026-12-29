@@ -215,6 +215,16 @@ namespace geometry3Sharp.Tests
             Assert.True(sadErr.maxErr < errSmooth.maxErr * 0.3, $"saddle biharmonic {sadErr.maxErr:F5} vs Smoothed {errSmooth.maxErr:F5}");
         }
 
+        // the fill is remeshed without the gap rules that RegionRemesher has on by default (#4607): with them its vertices keep to the first, flat patch, and the fill gets other triangles
+        [Fact]
+        public void TheFillIsRemeshedWithoutTheGapRules()
+        {
+            DMesh3 m = SphereHole(0.42);
+            var fill = new BiharmonicHoleFill(m, SmallestLoop(m));
+            Assert.True(fill.Apply(), fill.FailureReason);
+            Assert.Equal(662, fill.FillTriangles.Length);
+        }
+
         [Fact]
         public void PlanarHole_StaysExactInPlane()
         {
