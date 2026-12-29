@@ -272,13 +272,12 @@ namespace geometry3Sharp.Tests
         }
 
         // 70 added wedges at the hub, slightly above the plane (each crosses the fins near it), plus extra ones
-        static void Added(int hub, List<Index3i> tris, List<Triangle3d> T, int firstId)
+        static void Added(DMesh3 m, int hub, List<Index3i> tris, List<Triangle3d> T)
         {
-            int id = firstId;
             for (int k = 0; k < 70; ++k) {
-                tris.Add(new Index3i(hub, id, id + 1));
-                T.Add(new Triangle3d(Vector3d.Zero, Ring(5.1 * k + 1, 0.01), Ring(5.1 * k + 4, 0.01)));
-                id += 2;
+                Vector3d b = Ring(5.1 * k + 1, 0.01), c = Ring(5.1 * k + 4, 0.01);
+                tris.Add(new Index3i(hub, m.AppendVertex(b), m.AppendVertex(c)));
+                T.Add(new Triangle3d(Vector3d.Zero, b, c));
             }
         }
 
@@ -290,7 +289,7 @@ namespace geometry3Sharp.Tests
             var r = new MeshRoundingRepair(m);
             var tris = new List<Index3i>();
             var T = new List<Triangle3d>();
-            Added(hub, tris, T, m.MaxVertexID + 10);
+            Added(m, hub, tris, T);
             Assert.Equal(70, r.HubBatchCheckForTests(tris, T.ToArray()));
             Assert.True(r.HubBatchSkippedStar > 0);
         }
@@ -304,9 +303,10 @@ namespace geometry3Sharp.Tests
             var r = new MeshRoundingRepair(m);
             var tris = new List<Index3i>();
             var T = new List<Triangle3d>();
-            Added(hub, tris, T, m.MaxVertexID + 10);
-            tris.Add(new Index3i(hub, m.MaxVertexID + 500, m.MaxVertexID + 501));
-            T.Add(new Triangle3d(Vector3d.Zero, Ring(40, 0.01), new Vector3d(0, 0, 1)));
+            Added(m, hub, tris, T);
+            Vector3d wb = Ring(40, 0.01), wc = new Vector3d(0, 0, 1);
+            tris.Add(new Index3i(hub, m.AppendVertex(wb), m.AppendVertex(wc)));
+            T.Add(new Triangle3d(Vector3d.Zero, wb, wc));
             Assert.Equal(71, r.HubBatchCheckForTests(tris, T.ToArray()));
         }
 
@@ -319,7 +319,7 @@ namespace geometry3Sharp.Tests
             var r = new MeshRoundingRepair(m);
             var tris = new List<Index3i>();
             var T = new List<Triangle3d>();
-            Added(hub, tris, T, m.MaxVertexID + 10);
+            Added(m, hub, tris, T);
             Assert.Equal(70, r.HubBatchCheckForTests(tris, T.ToArray()));
             // 20 wedges gone: 60 triangles and 61 edges at the hub, below 64; the hubs stay those of the first call
             for (int k = 0; k < 20; ++k)
