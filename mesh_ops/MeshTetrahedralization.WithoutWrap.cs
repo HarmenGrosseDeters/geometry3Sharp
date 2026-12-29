@@ -20,7 +20,7 @@ namespace gs
         /// <summary>
         /// how the tets are made. Automatic (default) uses the mesher without a wrap where it can. Options that both ways have: MaxVolumeError, RequireSameTopology, RequireSameSolid, MaxWholeDistance, CheckCrossingInput, MeasureDistance,
         /// MaxThreads and CancelF. Every other option that differs from its default selects the wrap, eg a size (one set to its default value does not); KeepInputSurface and SurfaceTolerance select ways of their own. Without the wrap there are about a tenth of the tets with larger angles, on both sides of the input's surface within 0.1 % of
-        /// the bounding box diagonal, and hollow spaces stay empty; it takes about twice as long, on single models minutes instead of seconds. A CancelF that ends it leaves no tets (Cancelled), also where the wrap would have been done in time: with a time limit use AlphaWrap. Counts["envelope"] is 1 for tets made without the wrap, Wrap is null and UsedAlpha, UsedOffset and UsedFloor are 0
+        /// the bounding box diagonal, and hollow spaces stay empty; it takes longer, 1.4 times at the median, on single models minutes instead of seconds. A CancelF that ends it leaves no tets (Cancelled), also where the wrap would have been done in time: with a time limit use AlphaWrap. Counts["envelope"] is 1 for tets made without the wrap, Wrap is null and UsedAlpha, UsedOffset and UsedFloor are 0
         /// </summary>
         public TetMethod Method = TetMethod.Automatic;
         /// <summary> why the last Compute() did not use the mesher without a wrap although Method and the options allowed it; null if it did, or was not asked </summary>

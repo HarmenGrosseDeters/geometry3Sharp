@@ -94,6 +94,7 @@ On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 
 - **None is lost:** every model that is right with the wrap is right with the first column. The wrap steps in for ten models and is right on three.
 - **Time:** seven models take more than two minutes, 399 s at most; the wrap needs 15 s for that one.
 - **Volume:** more than 1 % off on ten of the 169.
+- **The built call** on 49 closed models of a further sample, with several cores used better: right on 48, the wrap on 37, none lost; 1.4 times the time of the wrap at the median, 2.7 times in total ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8177553576)).
 
 **CAD parts** (100 closed ones among 133 random files of the FreeCAD parts library, same method, registration 8128954882, run 52209044031): 94 right (95 % interval 88 to 97 %), `SurfaceTolerance` 85, the wrap 75. No wrong success (2 for `SurfaceTolerance`), 0.7 times its time, 1st percentile of the angles 19.2 against 10.0 degrees. The six refusals cross themselves. It is one library of hobby parts, no sample of industrial CAD.
 
