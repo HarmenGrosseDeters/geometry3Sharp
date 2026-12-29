@@ -65,7 +65,7 @@ static class Program
         if (args[0] == "canary") {
             mesh = new Sphere3Generator_NormalizedCube { EdgeVertices = 12 }.Generate().MakeDMesh();
         } else {
-            mesh = StandardMeshReader.ReadMesh(args[0]);
+            mesh = StandardMeshReader.ReadMergedMesh(args[0]);
             if (mesh == null || mesh.TriangleCount == 0) { Console.WriteLine("{\"verdict\": \"unread\"}"); return 0; }
             new MergeCoincidentEdges(mesh).Apply();
         }

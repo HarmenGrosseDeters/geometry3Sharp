@@ -212,40 +212,30 @@ namespace g3cli.Tests
         }
 
         [Fact]
-        public void Wrap_SnapToInput_MovesVerticesOntoInputAndReportsCertifiedHausdorff()
+        public void Wrap_FitToInput_FollowsTheInputAndReportsTheDistances()
         {
-            string plainOut = m.Path_("wrap_plain.obj");
-            var (ep, rp) = Run("wrap", m.Cube, plainOut, "--relative-alpha", "10", "--relative-offset", "100", "--deviation", "--compact");
-            Assert.Equal(0, ep);
-            Assert.Null(rp["snap_report"]);
-            double plainHausdorff = D(rp["hausdorff"]["distance"]);
+            string fitOut = m.Path_("wrap_fit.obj");
+            var (e, r) = Run("wrap", m.Cube, fitOut, "--relative-alpha", "10", "--relative-offset", "100", "--fit-to-input", "--compact");
+            Assert.Equal(0, e);
+            JsonNode fr = r["fit_report"];
+            Assert.False(B(fr["kept_plain_wrap"]) || B(fr["limit_reached"]));
+            Assert.Equal(0.5 * D(r["used_offset"]), D(fr["tolerance"]), 12);
+            Assert.True(D(fr["fitted_mean_distance"]) < 0.1 * D(fr["wrap_mean_distance"]) && D(fr["fitted_max_distance"]) < D(fr["wrap_max_distance"]), fr.ToJsonString());
+            Assert.True(D(fr["input_to_fitted_mean"]) < 0.1 * D(fr["input_to_wrap_mean"]) && D(fr["input_to_fitted_max"]) < D(fr["input_to_wrap_max"]), fr.ToJsonString());
+            Assert.Equal(I(fr["wrap_triangles"]) + 2 * (I(fr["splits"]) + I(fr["insertions"])), I(fr["fitted_triangles"]));
+            DMesh3 fitted = ReadMesh(fitOut);
+            Assert.Equal(I(fr["fitted_triangles"]), fitted.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(fitted, true));
+            Assert.Empty(r["warnings"].AsArray());
 
-            string snapOut = m.Path_("wrap_snap.obj");
-            var (es, rs) = Run("wrap", m.Cube, snapOut, "--relative-alpha", "10", "--relative-offset", "100", "--snap-to-input", "--compact");
-            Assert.Equal(0, es);
-            Assert.Equal("success", S(rs["wrap_status"]));
-            Assert.True(B(rs["mesh"]["clean"]), rs["mesh"].ToJsonString());
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(ReadMesh(snapOut), true));
+            // the switches of before are refused, not ignored
+            Assert.NotEqual(0, Run("wrap", m.Cube, m.Path_("wrap_fit_bad.obj"), "--snap-to-input", "--compact").Item1);
+            Assert.NotEqual(0, Run("wrap", m.Cube, m.Path_("wrap_fit_bad.obj"), "--fit-to-input", "--fit-tolerance", "0.25", "--compact").Item1);
 
-            JsonNode sr = rs["snap_report"];
-            Assert.NotNull(sr);
-            Assert.True(I(sr["vertices"]) > 0);
-            Assert.True(I(sr["moved_fully"]) > 0);
-            Assert.True(D(sr["moved_fully_share"]) > 0.5);
-            Assert.True(I(sr["refused_degenerate"]) >= 0 && I(sr["refused_flip"]) >= 0 && I(sr["refused_intersection"]) >= 0);
-            Assert.True(D(sr["hausdorff_tolerance"]) > 0);
-            Assert.True(B(sr["hausdorff_converged"]));
-            Assert.True(D(sr["min_angle_degrees"]) > 0 && D(sr["max_angle_degrees"]) < 180);
-            double lo = D(sr["hausdorff_lower"]), hi = D(sr["hausdorff_upper"]);
-            Assert.True(lo >= 0 && lo <= hi);
-            Assert.True(hi < plainHausdorff, $"expected snapped Hausdorff {hi} < plain {plainHausdorff}");
-
-            // When max_steiner_points stops the wrap, snap_to_input does not run and an explicit warning is emitted
-            var (el, rl) = Run("wrap", m.Sphere, m.Path_("wrap_snap_lim.obj"), "--alpha", "0.1", "--offset", "0.01", "--max-steiner-points", "50", "--snap-to-input", "--compact");
+            var (el, rl) = Run("wrap", m.Sphere, m.Path_("wrap_fit_lim.obj"), "--alpha", "0.1", "--offset", "0.01", "--max-steiner-points", "50", "--fit-to-input", "--compact");
             Assert.Equal(0, el);
-            Assert.Equal("point_limit_reached", S(rl["wrap_status"]));
-            Assert.Null(rl["snap_report"]);
-            Assert.Contains(rl["warnings"].AsArray().Select(S), w => w.Contains("snap_to_input did not run"));
+            Assert.Null(rl["fit_report"]);
+            Assert.Contains(rl["warnings"].AsArray().Select(S), w => w.Contains("fit_to_input did not run"));
         }
 
         [Fact]

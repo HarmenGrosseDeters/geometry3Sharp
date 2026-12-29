@@ -21,7 +21,7 @@ algorithms, repair that reports whether its result is clean, and a command line 
 | Read or write OBJ, STL, PLY, 3MF, glTF and more | `StandardMeshReader`, `StandardMeshWriter` | [File formats](docs/guides/file-formats.md) |
 | Repair a model with holes, self-intersections or bad triangles | `MeshRobustRepair`, `MeshAutoRepair` | [Repair and wrapping](docs/guides/repair-and-wrapping.md) |
 | Unite, subtract or intersect solids | `ExactMeshBoolean`, `SolidBooleanPipeline` | [Booleans](docs/guides/booleans-and-imprint.md) |
-| Remesh, simplify or deform a mesh | `Remesher`, `Reducer`, `ArapMeshDeformer` | [Remeshing and deformation](docs/guides/remeshing-and-deformation.md) |
+| Remesh, simplify or deform a mesh | `GuardedRemesh`, `Remesher`, `Reducer`, `ArapMeshDeformer` | [Remeshing and deformation](docs/guides/remeshing-and-deformation.md) |
 | Triangulate 2D shapes or build tetrahedral meshes | `QualityMesh2`, `MeshTetrahedralization` | [2D and tet meshing](docs/guides/meshing-2d-and-tet.md) |
 | Offset a surface, extract iso-surfaces, build lattices | `MeshOffset`, `MarchingCubes`, `TpmsLattice` | [Contouring and offsets](docs/guides/contouring-and-offsets.md) |
 | Find nearest points, ray hits, inside or outside, collisions | `DMeshAABBTree3`, `ContinuousCollision` | [Analysis and queries](docs/guides/analysis-and-queries.md) |
@@ -68,12 +68,13 @@ DMesh3 Sphere(double x)
     return mesh;
 }
 DMesh3 a = Sphere(0), b = Sphere(1);
-// From files instead: DMesh3 a = StandardMeshReader.ReadMergedMesh("a.stl");  (null if it cannot be read)
+// From files instead: StandardMeshReader.ReadMeshes("a.glb") gives one mesh per object, ReadMergedMesh all of them
+// as one mesh (both null if the file cannot be read)
 
 // 1. Check: an empty string means closed, manifold, no self-intersections, no degenerate triangles
 Console.WriteLine($"problem: '{MeshRobustRepair.NotCleanReason(a)}'");
 
-// 2. Unite, and simplify the result to 2000 triangles. An open or inside-out input is refused, and Error says why
+// 2. Unite, and simplify the result to 2000 triangles. A defective input is repaired on a copy or refused, and Error says why
 var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union) { TargetTriangleCount = 2000 };
 if (!pipeline.Compute()) {
     Console.WriteLine($"refused: {pipeline.Status}: {pipeline.Error}");
@@ -100,9 +101,15 @@ problem: ''
 ```
 
 Operations report failure through their return value and status fields, so check them before you use a result.
-`SolidBooleanPipeline` refuses open (except cutting sheets of a Difference), inconsistently oriented and inside-out input instead of guessing; closed input that
-crosses itself is united. Models from files often are like that: the next step is to repair them with `MeshRobustRepair` and to check the
-repaired shape, because a repair can lose thin walls. More on
+`SolidBooleanPipeline` also takes defective solids: open, inconsistently oriented or inside-out ones. By default it repairs a copy and runs again
+(`RepairOnRefusal`), and it refuses what it cannot confirm. It closes a missing piece with new surface, up to about one side of a box, without
+knowing the true shape; `Report.ClosedOpeningNotConfirmed` says so.
+
+**A broken file? Start with `MeshRobustRepair`.** On 100 broken Thingi10K models, picked towards hard defects, it got 94 right and refused 3.
+`MeshAutoRepair`, which keeps the input triangles where it can, got 27 right with its default settings.
+
+Closed input that crosses itself is united. If you repair with
+`MeshRobustRepair` yourself, check the shape: it can lose thin walls. More on
 the conventions: [getting started](docs/guides/getting-started.md). Longer walk-throughs: [tutorials](docs/guides/tutorials/README.md).
 
 ---
@@ -111,7 +118,9 @@ the conventions: [getting started](docs/guides/getting-started.md). Longer walk-
 
 Three groups. **Supported:** a wrong result is fixed first, and the API stays compatible. **Usable:** works, with the named limit. **Experimental:** may change or go in any version (classes of upstream `1.0.324` keep their API). "Supported" is a promise about defects, not a claim that nothing fails.
 
-"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. Web-model rates come from few of Objaverse's 160 metadata shards (the boolean pairs from one, about 2,500 usable objects), not from the whole collection.
+"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. The web models of the boolean and repair rows are drawn at random from all of Objaverse's metadata, with permissive licences only.
+
+A separate program, not the library, decides whether a shape is "right". For booleans: the result is clean and at most 1 % of the solid is wrong at random sample points. For repair: the result is clean and what can be seen from outside is kept to 1 % of the model's diagonal. "Cannot be judged": the files are too open to say what the solid is.
 
 ### Supported
 
@@ -119,20 +128,20 @@ Three groups. **Supported:** a wrong result is fixed first, and the API stays co
 |---|---|---|
 | Reading and writing files (OBJ, STL, OFF, PLY, 3MF, glTF/GLB) | 467 print files read without lost area; 366 web `glb` and 6 `3mf` files match a second reader triangle for triangle | Reading drops a repeated triangle; STL also loses triangles whose corners weld together. glTF is not axis- or unit-converted |
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean Thingi10K pairs clean or consistently empty | Input must be closed and outward: an inside-out input gives a wrong solid with `Success`. Exact contact and nearly coplanar sheets can end not clean (reported as such) |
-| `SolidBooleanPipeline`, then `MeshRobustRepair` where it refuses | All operations right on 238 of 240 print-file pairs and 60 of 60 scanned pairs | Web models: 73 of 105 pairs (from 1 of the collection's 160 parts), mostly because repair loses thin walls. On web models the pipeline's defaults alone refuse most defective files |
-| `MeshRobustRepair` | 4,449 of 4,476 self-intersecting print files clean, 24 refused | Can lose thin walls on web models without saying so. Some files take more than 20 s |
-| `MeshAlphaWrap` | 800 of 800 wraps enclose the input and are clean | Can leak through gaps narrower than the ball. Size and time depend on tiny changes of the input |
-| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
+| `SolidBooleanPipeline` with its defaults | Web models, 2,100 operations on 700 new pairs: 576 right, none known to be wrong, 1,497 refused, 24 with an answer that cannot be judged, 3 without an answer in 120 s | Refuses 7 of 10 operations on web models. Print files (238 of 240 pairs) and scans (60 of 60) were measured before the pipeline repaired inputs itself, with `MeshRobustRepair` where it refused |
+| `MeshRobustRepair` | Right shape on 197 of 200 new print files and 146 of 300 new web files. Web files closed or with holes up to 0.1 % of the surface: 104 of 118; with a hole above 1 %: 14 of 90; with neighbouring triangles that face opposite ways: 17 of 72 | 17 of the 300 web results are wrong without a mark. Can lose thin walls. Some files take more than 20 s |
+| `MeshAlphaWrap` | 200 of 200 wraps (100 print files of at most 50,000 triangles, two settings each) clean, around the input and at most offset + alpha from it | Can leak through gaps narrower than the ball and goes inside through wide openings, so an open file can lose solid (3 of the 100). On a made triangle soup the distance reached 1.45 times offset + alpha. Size and time depend on tiny changes of the input |
+| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (`SteinerLimitReached`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models at most 0.02 % of points differ away from the surface; within 1e-5 of the diagonal 0.49 % (clearly wrong in 8 of 300 models) |
 
 Sources:
 
-- end-to-end boolean [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7947384768), pipeline defaults on web models [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7933620778)
+- booleans on web models [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-8142838376) (28 December), on print files and scans [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7947384768) (22 December)
 - reading [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7934546162) and [#3326](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3326)
 - exact boolean [BooleanComparison](benchmarks/BooleanComparison/README.md) (November)
-- repair [#2430](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2430#issuecomment-7789021753)
-- alpha wrap [upstream changes](docs/UPSTREAM_CHANGES.md)
-- 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
+- repair [#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8122300761) (27 December)
+- alpha wrap [#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494#issuecomment-8147206059) (28 December)
+- 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743), `QualityMesh2` point limit [#4516](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4516)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
 Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/algorithms/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
@@ -146,15 +155,17 @@ Measured on small random samples, from Thingi10K unless named:
   (larger sums can take 30 s and more); one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
 - collision of moving meshes: no missed hit in 396 judged sweeps of 99 pairs; the default mode reports 11 very close
   passes as contact, `ExactCertification` none ([CollisionThingi](benchmarks/CollisionThingi/README.md));
-- tetrahedra without a wrap, `MeshEnvelopeTetrahedralization`, closed inputs only: right on 206 of 212 print files, 94 of 100 CAD
+- tetrahedra of closed inputs, `MeshTetrahedralization` with its defaults: right on 169 of 176 print files, 5 refused; it can take minutes
+  ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8172038152));
+- the part of it without a wrap, `MeshEnvelopeTetrahedralization`, alone: right on 206 of 212 print files, 94 of 100 CAD
   parts of one library and 159 of 204 web models. The others are nearly all refused, most of them inputs whose faces cross; it can take
   minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured)).
 
-Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
+Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRemesh`: `Remesher` does not check its result), `Reducer` (checks for crossings only), deformation (a motion can cross the mesh over itself), tetrahedral meshing of open inputs (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
 ### Experimental
 
-`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), and every other new class without a rate on real data.
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, `MeshSkinWeights` (can put vertices on a wrong limb), `MeshSlicer`, `MeshSheetExtension` (refuses most trimmed real sheets, and an accepted extension can miss a curved surface), `OverhangAnalysis`, `Nesting2d`, `CatmullClarkSubdivision`, `LoopSubdivision`, glTF PBR materials (`PbrMaterial`), `MeshTangents`, `MeshLayoutOptimizer`, `MeshAttributeBaker`, the Godot adapter, and every other new class without a rate on real data.
 
 The classes whose results are not reliable yet (and did not exist in upstream 1.0.324) carry `[Experimental("G3EXPxxx")]`; a compiler that knows the attribute (.NET 8 SDK or newer) reports an error, whatever the project targets, until you acknowledge the ID. Diagnostic IDs are grouped by area:
 

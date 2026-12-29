@@ -119,17 +119,18 @@ namespace gs
         /// <summary>
         /// Maximum miter extrusion ratio relative to <see cref="Distance"/> (must be in [1, 1e4], default 4.0).
         /// Acute convex creases and corners whose exact miter distance exceeds MiterLimit * Distance are bevel-clamped.
+        /// Triangles that a damaged mesh folds back onto their neighbours are such creases: they get a tip up to MiterLimit * Distance long that looks like a spike. Repair the mesh first
+        /// (<see cref="MeshRobustRepair"/>), that removes them.
         /// </summary>
         public double MiterLimit = 4.0;
         /// <summary> Strict safe rounding and world-coordinate cleanliness verification (default true). </summary>
         public bool SafeRounding = true;
         /// <summary>
-        /// Opt-in (default false): lets an <see cref="OffsetModes.Outward"/> offset use the certified octree drop of buried
-        /// prisms, wedges and corners (replaced by cuboid fillers). The result is the same solid, the triangulation may differ, and
-        /// the octree costs about 0.1 s per call, so it is off until a sweep shows that it pays off. The default Outward output
-        /// is the output without the drop. <see cref="OffsetModes.Inward"/> always uses it (see the contouring guide).
+        /// Not public: lets an <see cref="OffsetModes.Outward"/> offset use the certified octree drop of buried prisms, wedges and
+        /// corners too. Off, because it was not measured to pay off (#2643); tests keep the path correct.
+        /// <see cref="OffsetModes.Inward"/> always uses the drop.
         /// </summary>
-        public bool OutwardOctreeDrop = false;
+        internal bool OutwardOctreeDrop = false;
         /// <summary>
         /// Optional budget of the exact boolean of the offset polyhedra: the largest number of arrangement pieces
         /// (<see cref="ExactMeshBoolean.MaxPieces"/>) it takes on. With more, <see cref="Compute"/> stops before the
@@ -399,6 +400,12 @@ namespace gs
         public int Contacts { get; private set; }
         /// <summary> Number of clipped corners in the last Compute() that had grown to the clipping box and were cut back by tighter edge planes. </summary>
         internal int CutBackCornerCount { get; private set; }
+
+        /// <summary> the number of corners of the last run that stood out past the offset of the faces below them and were cut </summary>
+        internal int SpikeCutCornerCount { get; private set; }
+
+        /// <summary> test switch: false builds the corners without that cut </summary>
+        internal bool SpikeCutsEnabled = true;
         /// <summary> True when <see cref="SafeRounding"/> verified the result free of rounding defects. </summary>
         public bool RoundingClean { get; private set; }
 
@@ -1008,6 +1015,7 @@ namespace gs
             BisectorBorderWedgeCount = 0;
             ConvexC1CornerCount = 0;
             CutBackCornerCount = 0;
+            SpikeCutCornerCount = 0;
             FlatVertexCellCount = 0;
             FlatVertexCellReach = 0;
             ConvexC1FallbackCount = 0;
@@ -1263,7 +1271,7 @@ namespace gs
             return true;
         }
 
-        /// <summary> Default on: the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the result does not depend on the order of the input vertices and triangles or on the rotation of a triangle's vertex list. <c>false</c> keeps the caller's order (the results of earlier versions, which can succeed or refuse with the order). Not combined with face provenance. </summary>
-        public bool CanonicalInputOrderEnabled = true;
+        /// <summary> Not public. On: the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the result does not depend on the order of the input vertices and triangles or on the rotation of a triangle's vertex list. <c>false</c> keeps the caller's order (the results of earlier versions, which can succeed or refuse with the order). Not combined with face provenance. </summary>
+        internal bool CanonicalInputOrderEnabled = true;
     }
 }

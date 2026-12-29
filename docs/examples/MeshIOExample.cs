@@ -34,8 +34,8 @@ namespace g3.Examples
                 if (read.code != IOCode.Ok)
                     throw new IOException(read.message);
                 result[ext] = builder.Meshes[0];
-                // the whole file as one mesh: StandardMeshReader.ReadMergedMesh(path); one mesh per part: ReadMeshes(path);
-                // ReadMesh(path) gives the first part only (all three: null on error)
+                // one mesh per part: StandardMeshReader.ReadMeshes(path); the whole file as one mesh: ReadMergedMesh(path)
+                // (both null on error); ReadMesh(path) is for files that hold one mesh and refuses 3MF and glTF
             }
             return result;
         }

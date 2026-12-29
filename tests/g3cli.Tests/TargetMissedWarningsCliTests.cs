@@ -23,8 +23,9 @@ namespace g3cli.Tests
             new MeshEditor(mesh).AppendMesh(box);
         }
 
+        // the walls would cross: the reducer repeats with the self-intersection guard, which cannot reach six triangles
         [Fact]
-        public void Simplify_HollowCubeToSixTriangles_WarnsThatTheResultIsNotClean()
+        public void Simplify_HollowCubeToSixTriangles_ReportsTheRepeatAndTheMissedTarget()
         {
             var hollow = new DMesh3();
             AppendBox(hollow, 1.0, false);
@@ -33,7 +34,13 @@ namespace g3cli.Tests
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, hollow, WriteOptions.Defaults).code);
             var (exit, r) = Run("simplify", input, m.Path_("hollow_s.obj"), "--triangles", "6", "--compact");
             Assert.Equal(0, exit);
-            Assert.False(B(r["mesh"]["clean"]));
+            Assert.True(B(r["mesh"]["clean"]));
+            Assert.Equal("Repeated", (string)r["self_intersection_check"]);
+            Assert.Contains(Warn(r), w => w.Contains("triangle target 6 was not reached"));
+
+            // (the partitioned reduction is not checked)
+            (exit, r) = Run("simplify", input, m.Path_("hollow_p.obj"), "--max_error", "10", "--partitioned", "--compact");
+            Assert.Equal(0, exit);
             Assert.Contains(Warn(r), w => w.Contains("simplified mesh is not clean"));
         }
 

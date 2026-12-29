@@ -397,7 +397,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(0.09, 0.034, 4)]
-        [InlineData(0.075, 0.049, 16)]
+        [InlineData(0.075, 0.049, 16 | 4)]    // (LostSolidLength marks the cube too)
         public void TwoSmallLosses_TogetherAboveTheLimit_SetTheLargerOne(double side, double height, int flag)
         {
             // of an area of about 6.2: a cube of 6 * side^2 and a sheet of 1 * height outside the box, each below 1 % alone
@@ -567,6 +567,40 @@ namespace geometry3Sharp.Tests
             Assert.True(calls >= plain + 16, calls + " and " + plain);
             int left = calls;
             Assert.Null(MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, () => --left == 0, true, 1e-3));
+        }
+
+        [Fact]
+        public void LooseTriangles_AreSortedWithoutTheFullSum()
+        {
+            // two balls and an open square, every triangle by itself: the full winding number has a term for each of them (#4425, 83 of 177 s of a repair). One ball stays, and one is gone
+            // (each a little smaller: edges in the same place would cancel, and leave only those of the square to sum over)
+            Func<DMesh3, DMesh3> loose = m => {
+                var r = new DMesh3();
+                foreach (int t in m.TriangleIndices()) {
+                    Vector3d c = m.GetTriCentroid(t);
+                    Func<int, int> add = k => r.AppendVertex(c + (1 - 1e-13) * (m.GetTriVertex(t, k) - c));
+                    r.AppendTriangle(add(0), add(1), add(2));
+                }
+                return r;
+            };
+            DMesh3 kept = Sphere(1, 14), gone = Sphere(1, 14), input = loose(kept);
+            MeshTransforms.Translate(gone, new Vector3d(4, 0, 0));
+            MeshEditor.Append(input, loose(gone));
+            DMesh3 square = new GriddedRectGenerator() { Width = 3, Height = 3, EdgeVertices = 9 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(square, new Vector3d(-4, 0, 0.3));
+            MeshEditor.Append(input, loose(square));
+            ExactWindingCache.DirectSums = 0;
+            MeshRobustRepairLostArea.Report r1 = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, false, null, true, 1e-3);
+            long full = ExactWindingCache.DirectSums;
+            o.WriteLine($"triangles {input.TriangleCount} samples {r1.Samples} lost {r1.LostOutsideArea} open {r1.LostOpenArea} moved {r1.MovedArea} full sums {full}");
+            Assert.True(input.TriangleCount >= SolidBooleanPipeline.ResultCheck.WindingNumber.FastTerms);
+            // (the square; and a little of the ball, where a ray through its centre leaves exactly between two triangles)
+            Assert.InRange(r1.LostOpenArea, 9.0 - 1e-6, 9.2);
+            Assert.InRange(r1.LostOutsideArea, 9 + 12, 9 + 4 * Math.PI);
+            Assert.Equal(0.0, r1.MovedArea);
+            Assert.True(full < 0.05 * r1.Samples, full + " full sums");
+            MeshRobustRepairLostArea.Report parallel = MeshRobustRepairLostArea.Measure(input, kept, 1e-3, true, null, true, 1e-3);
+            Assert.Equal(new[] { r1.LostOutsideArea, r1.LostOpenArea, r1.MovedArea, r1.LayerArea }, new[] { parallel.LostOutsideArea, parallel.LostOpenArea, parallel.MovedArea, parallel.LayerArea });
         }
 
         [Fact]

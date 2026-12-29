@@ -256,6 +256,64 @@ namespace g3
         }
 
 
+        internal void ReserveCapacity(int vertexCap, int triangleCap, int edgeCap = -1, bool exact = true)
+        {
+            if (edgeCap < 0 && triangleCap > 0) {
+                long est = ((long)triangleCap * 3 + 1) / 2 + 16;
+                edgeCap = (int)Math.Min(DVector<int>.MaxArrayLength / 4, est);
+            }
+            bool expectEdges = triangleCap > 0 || edgeCap > 0;
+
+            if (vertexCap > 0) {
+                long v3 = (long)vertexCap * 3;
+                if (v3 <= DVector<double>.MaxArrayLength) {
+                    if (exact) {
+                        vertices.Reserve((int)v3);
+                        if (normals != null) normals.Reserve((int)v3);
+                        if (colors != null) colors.Reserve((int)v3);
+                        if (uv != null) uv.Reserve(vertexCap * 2);
+                        vertices_refcount.Reserve(vertexCap);
+                        vertex_edges.Reserve(vertexCap, reserveBlocks: expectEdges);
+                    } else {
+                        vertices.EnsureCapacity((int)v3);
+                        if (normals != null) normals.EnsureCapacity((int)v3);
+                        if (colors != null) colors.EnsureCapacity((int)v3);
+                        if (uv != null) uv.EnsureCapacity(vertexCap * 2);
+                        vertices_refcount.EnsureCapacity(vertexCap);
+                        vertex_edges.EnsureCapacity(vertexCap, reserveBlocks: expectEdges);
+                    }
+                }
+            }
+            if (triangleCap > 0) {
+                long t3 = (long)triangleCap * 3;
+                if (t3 <= DVector<int>.MaxArrayLength) {
+                    if (exact) {
+                        triangles.Reserve((int)t3);
+                        triangle_edges.Reserve((int)t3);
+                        triangles_refcount.Reserve(triangleCap);
+                        if (triangle_groups != null) triangle_groups.Reserve(triangleCap);
+                    } else {
+                        triangles.EnsureCapacity((int)t3);
+                        triangle_edges.EnsureCapacity((int)t3);
+                        triangles_refcount.EnsureCapacity(triangleCap);
+                        if (triangle_groups != null) triangle_groups.EnsureCapacity(triangleCap);
+                    }
+                }
+            }
+            if (edgeCap > 0) {
+                long e4 = (long)edgeCap * 4;
+                if (e4 <= DVector<int>.MaxArrayLength) {
+                    if (exact) {
+                        edges.Reserve((int)e4);
+                        edges_refcount.Reserve(edgeCap);
+                    } else {
+                        edges.EnsureCapacity((int)e4);
+                        edges_refcount.EnsureCapacity(edgeCap);
+                    }
+                }
+            }
+        }
+
         /// <summary>
         /// Copy IMesh into this mesh. Currently always compacts.
         /// [TODO] if we get dense hint, we could be smarter w/ vertex map, etc
@@ -283,6 +341,7 @@ namespace g3
             uv = (bUVs && copy.HasVertexUVs) ? new DVector<float>() : null;
             triangle_groups = (copy.HasTriangleGroups) ? new DVector<int>() : null;
 
+            ReserveCapacity(copy.VertexCount, copy.TriangleCount, copy is DMesh3 dm ? dm.EdgeCount : -1);
 
             // [TODO] if we knew some of these were dense we could copy directly...
 

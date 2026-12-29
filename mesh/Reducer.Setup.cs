@@ -13,7 +13,7 @@ namespace g3
                 return;
             if (constraints != null)
                 throw new InvalidOperationException("Reducer.PairCoincidentVertices does not support edge constraints");
-            if (two_sided_active)
+            if (two_sided_asked == true && two_sided_active)
                 throw new InvalidOperationException("Reducer.PairCoincidentVertices does not support MaxDeviationTwoSided");
             if (KeepClearOf != null)
                 throw new InvalidOperationException("Reducer.PairCoincidentVertices does not support KeepClearOf");

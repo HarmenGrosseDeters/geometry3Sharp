@@ -1014,7 +1014,8 @@ namespace geometry3Sharp.Tests
             ulong hQm = MemoryCompactionHash.Of(qm);
 
             Assert.Equal(9209053650872733238UL, hBelow);
-            Assert.Equal(7305626868625863120UL, hQm);
+            // Updated for the SteinerLimitReached diagnostic appended when SteinerLimit = 2000 stops refinement (hashed by MemoryCompactionHash.Of)
+            Assert.Equal(2813534357353501541UL, hQm);
         }
 
         [Theory]

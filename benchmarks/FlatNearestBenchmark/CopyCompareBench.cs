@@ -25,7 +25,7 @@ static partial class Program
 
         for (int mi = 0; mi < models.Count; ++mi) {
             var (id, path, _) = models[mi];
-            DMesh3 mesh = StandardMeshReader.ReadMesh(path);
+            DMesh3 mesh = StandardMeshReader.ReadMergedMesh(path);
             int nTris = mesh.TriangleCount;
             int qStop = DMeshAABBTree3.FlatNearestThreshold(nTris);
 

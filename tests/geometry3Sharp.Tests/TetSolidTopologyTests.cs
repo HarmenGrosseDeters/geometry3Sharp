@@ -15,16 +15,59 @@ namespace geometry3Sharp.Tests
         {
             var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference); Assert.True(op.Compute()); return op.Result;
         }
+        static DMesh3 Turned(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
         static DMesh3 Together(params DMesh3[] parts) { var all = new DMesh3(); foreach (DMesh3 p in parts) MeshEditor.Append(all, p); return all; }
 
         // a plate 40 x 40 x 10 with a through hole of the given width, and a bar that crosses it
         static DMesh3 Plate(double hole) => Less(Box(0, 0, 0, 40, 40, 10), Box(10, 10, -1, 10 + hole, 10 + hole, 11));
         static DMesh3 Bar => Box(25, 25, -5, 32, 32, 15);
         // (the comparison is what is tested here, so it is only reported unless a test asks for more; the refusal by default: TetShapeLimitsDefaultTests)
-        static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m) { RequireSameSolid = false, MaxWholeDistance = 0 }; set?.Invoke(t); t.Compute(); return t; }
+        static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m) { Method = MeshTetrahedralization.TetMethod.AlphaWrap, RequireSameSolid = false, MaxWholeDistance = 0 }; set?.Invoke(t); t.Compute(); return t; }
         static void AssertShape(TetMeshFidelity.ShapeCounts? s, int parts, int holes, int hollows)
         {
             Assert.True(s.HasValue); Assert.Equal((parts, holes, hollows), (s.Value.Parts, s.Value.ThroughHoles, s.Value.Hollows));
+        }
+
+        // the parts with a removed ball before each: gaps in the numbers of vertices, edges and triangles, as after a repair; otherwise Together(parts)
+        static DMesh3 WithGaps(params DMesh3[] parts)
+        {
+            var all = new DMesh3(); DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = 5, EdgeVertices = 12 }.Generate().MakeDMesh(); MeshTransforms.Translate(ball, new Vector3d(-90, 0, 0));
+            foreach (DMesh3 p in parts) { MeshEditor.Append(all, ball); MeshEditor.Append(all, p); }
+            foreach (int t in all.TriangleIndices().Where(t => all.GetTriCentroid(t).x < -50).ToArray()) Assert.Equal(MeshResult.Ok, all.RemoveTriangle(t));
+            Assert.False(all.IsCompactV); Assert.True(all.IsClosed()); Assert.Equal(Together(parts).Vertices(), new DMesh3(all, true).Vertices()); return all;
+        }
+        static string Said(MeshTetrahedralization.TetStatus status, TetMesh3 tets, TetMeshFidelity f) => string.Join(" | ", status, tets == null ? "" : string.Join(" ", tets.Vertices) + string.Join(" ", tets.Tets),
+            f == null ? "" : string.Join(" | ", f.Topology, f.SolidTopology, f.InputShape, f.ResultShape, f.ShapeNote, f.VolumeError, f.SurfaceDistance, f.WholeSurfaceDistance));
+
+        // #4549: a closed input with gaps in its numbers threw where the solid of its slightly moved surface is asked for. That question and every way to make the tets say the same as without the gaps
+        public static System.Collections.Generic.IEnumerable<object[]> GapCases() =>
+            from shape in new[] { "nearly touching", "filled hole", "bodies that lie on each other", "two that cross", "hollow" } from way in new[] { "moved", "default", "keep the surface", "tolerance", "fill", "no wrap" } select new object[] { shape, way };
+        [Theory, MemberData(nameof(GapCases))]
+        public void GapsInTheVertexNumbers_ChangeNothing(string shape, string way)
+        {
+            DMesh3[] parts = shape == "filled hole" ? new[] { Plate(0.8), Bar } : shape == "bodies that lie on each other" ? new[] { Box(0, 0, 0, 10, 10, 10), Box(10, 2, 2, 18, 8, 8) }
+                : shape == "nearly touching" ? new[] { Box(0, 0, 0, 10, 10, 10), Box(10.001, 0, 0, 20, 10, 10) } : shape == "hollow" ? new[] { Box(0, 0, 0, 10, 10, 10), Turned(Box(3, 3, 3, 7, 7, 7)) } : new[] { Box(0, 0, 0, 10, 10, 10), Box(5, 3, 4, 16, 7, 8) };
+            string said(DMesh3 m)
+            {
+                if (way == "moved") {
+                    TetMeshFidelity.Shells least = default, most = default; least.Parts = least.Holes = least.Hollows = 99; Assert.True(TetMeshFidelity.counts_if_moved(m, m.GetBounds().DiagonalLength, null, ref least, ref most));
+                    Assert.True(least.Parts > 0 && least.Parts <= most.Parts && most.Parts < 99); return string.Join(" ", least.Parts, most.Parts, least.Holes, most.Holes, least.Hollows, most.Hollows, most.ThinParts, most.ThinHollows);
+                }
+                if (way == "no wrap") { var e = new MeshEnvelopeTetrahedralization(m) { EdgeLength = 0.15 }; e.Compute(); Assert.NotNull(e.Result); return Said(e.Status, e.Result, e.Fidelity); }
+                var t = new MeshTetrahedralization(m) { FidelityRetries = 0, KeepInputSurface = way == "keep the surface", SurfaceTolerance = way == "tolerance" ? 0.002 : 0, FillEnclosedCavities = way == "fill" }; t.Compute(); return Said(t.Status, t.Result, t.Fidelity);
+            }
+            Assert.Equal(said(Together(parts)), said(WithGaps(parts)));
+        }
+
+        // large inputs take the four moved solids one after the other, for the memory: the answer is that of the small ones
+        [Theory, InlineData(20, true), InlineData(66, false)]
+        public void MovedSolids_OfLargeInputs_AreCountedToo(int edge, bool beside)
+        {
+            DMesh3 ball(double x) { var g = new Sphere3Generator_NormalizedCube() { EdgeVertices = edge, Radius = 5 }; g.Generate(); DMesh3 b = g.MakeDMesh(); new MergeCoincidentEdges(b).Apply(); MeshTransforms.Translate(b, x, 0.1, 0.2); return new DMesh3(b, true); }
+            DMesh3 m = Together(ball(0), ball(7), ball(20)); Assert.True(m.IsClosed()); Assert.Equal(beside, TetMeshFidelity.few_enough_beside(m.TriangleCount));
+            TetMeshFidelity.Shells least = default, most = default; least.Parts = least.Holes = least.Hollows = 99;
+            Assert.True(TetMeshFidelity.counts_if_moved(m, m.GetBounds().DiagonalLength, null, ref least, ref most));
+            Assert.Equal((2, 2, 0, 0, 0, 0), (least.Parts, most.Parts, least.Holes, most.Holes, least.Hollows, most.Hollows));
         }
 
         [Fact]
@@ -61,7 +104,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void EqualNumbersOfShells_WhereFacesCross_AreNotTakenForTheSame()
         {
-            DMesh3 input = Together(Plate(0.8), Box(25, 25, -5, 32, 32, 15)); var one = new MeshTetrahedralization(Box(0, 0, 0, 40, 40, 10)); Assert.True(one.Compute());
+            DMesh3 input = Together(Plate(0.8), Box(25, 25, -5, 32, 32, 15)); var one = new MeshTetrahedralization(Box(0, 0, 0, 40, 40, 10)) { Method = MeshTetrahedralization.TetMethod.AlphaWrap }; Assert.True(one.Compute());
             var ring = Less(Box(60, 0, 0, 80, 20, 10), Box(65, 5, -1, 75, 15, 11)); DMesh3 both = Together(input, ring);
             // shells: three with two holes. The tets: made for three separate boxes with two holes elsewhere have the same Euler number, the solid has two parts
             MeshTetrahedralization t = Tets(Together(Plate(8), Box(60, 0, 0, 80, 20, 10), Less(Box(60, 40, 0, 80, 60, 10), Box(65, 45, -1, 75, 55, 11))));

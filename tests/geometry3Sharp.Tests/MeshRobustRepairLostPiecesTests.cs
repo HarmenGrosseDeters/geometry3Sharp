@@ -144,7 +144,9 @@ namespace geometry3Sharp.Tests
             DMesh3 given = Join(Cube(), Bar(length));
             MeshRobustRepair r = Run(given, Cube());
             Assert.Equal(length / Diagonal(given), r.LostPieceLength, 0.005);
-            Assert.Equal(marked ? Outer : None, r.ResultLosses);
+            Assert.Equal(marked, r.LostPieceLength >= MeshRobustRepair.LostPieceMarkLength);
+            // (the bar is a solid: LostSolidLength marks shorter ones too)
+            Assert.Equal(Outer, r.ResultLosses);
         }
 
         // two long triangles, a tenth as wide as the samples are apart: a row of samples without gaps
@@ -282,7 +284,7 @@ namespace geometry3Sharp.Tests
             DMesh3 given = Join(Cube(), Bar(0.07, 0.1), Bar(0.07, 0.25), Bar(0.07, 0.4), Bar(0.07, 0.1, 0.7));
             MeshRobustRepair r = Run(given, Cube());
             Assert.InRange(r.LostPieceLength, 0.03, 0.045);
-            Assert.Equal(None, r.ResultLosses);
+            Assert.Equal(4, r.PartsChanged);
         }
 
         [Fact]
@@ -383,6 +385,145 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.LostPieceLength, refused.LostPieceLength);
         }
 
+        // count open sheets of 0.01 by 0.01 above the cube, each far shorter than LostPieceMarkLength
+        static DMesh3 Specks(int count, double side = 0.01)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < count; ++i) {
+                double x = 0.05 + 0.03 * (i % 30), y = 0.05 + 0.03 * (i / 30);
+                int a = m.AppendVertex(new Vector3d(x, y, 1.1)), b = m.AppendVertex(new Vector3d(x + side, y, 1.1)), c = m.AppendVertex(new Vector3d(x + side, y + side, 1.1)), d = m.AppendVertex(new Vector3d(x, y + side, 1.1));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+            return m;
+        }
+
+        // the same with closed boxes of 0.006, so small and so near to the cube that LostSolidLength does not see them
+        static DMesh3 SmallBoxes(int count)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < count; ++i)
+                MeshEditor.Append(m, Box(0.05 + 0.03 * (i % 30), 0.05 + 0.03 * (i / 30), 1.004, 0.056 + 0.03 * (i % 30), 0.056 + 0.03 * (i / 30), 1.01));
+            return m;
+        }
+
+        [Fact]
+        public void ManySmallLosses_AreMarkedTogether()
+        {
+            // (100 of 1e-4 beside an area of 6)
+            MeshRobustRepair sheets = Run(Join(Cube(), Specks(100)), Cube()), solids = Run(Join(Cube(), SmallBoxes(40)), Cube());
+            foreach (MeshRobustRepair r in new[] { sheets, solids }) {
+                Assert.InRange(r.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+                Assert.True(r.LostPieceLength < MeshRobustRepair.LostPieceMarkLength);
+            }
+            Assert.Equal(Open, sheets.ResultLosses);
+            Assert.True(sheets.LostSurfaceShare == sheets.LostOpenSurfaceShare);
+            Assert.Equal(Outer, solids.ResultLosses);
+        }
+
+        [Fact]
+        public void FewSmallLosses_AreNotMarked()
+        {
+            foreach (DMesh3 lost in new[] { Specks(50), SmallBoxes(20) }) {
+                MeshRobustRepair r = Run(Join(Cube(), lost), Cube());
+                Assert.InRange(r.LostSurfaceShare, 0.5 * MeshRobustRepair.SmallLossMarkShare, 0.9 * MeshRobustRepair.SmallLossMarkShare);
+                // (a solid part that is gone has a mark of its own, however small it is)
+                bool solid = r.LostOpenSurfaceShare == 0;
+                Assert.Equal(solid ? MeshRobustRepair.Losses.Body : None, r.ResultLosses);
+                Assert.Equal(solid ? 20 : 0, r.PartsChanged);
+            }
+        }
+
+        // both kinds below the limit, together above it: the larger one
+        [Fact]
+        public void TwoKindsOfSmallLosses_GiveTheLargerOne()
+        {
+            MeshRobustRepair open = Run(Join(Cube(), Specks(50), SmallBoxes(10)), Cube()), solid = Run(Join(Cube(), Specks(30), SmallBoxes(20)), Cube());
+            foreach (MeshRobustRepair r in new[] { open, solid }) {
+                Assert.True(r.LostSurfaceShare > MeshRobustRepair.SmallLossMarkShare);
+                Assert.True(Math.Max(r.LostOpenSurfaceShare, r.LostSurfaceShare - r.LostOpenSurfaceShare) < MeshRobustRepair.SmallLossMarkShare);
+            }
+            // (the boxes are solids that are gone, too: only a mark for their surface says so already)
+            Assert.Equal(Open | MeshRobustRepair.Losses.Body, open.ResultLosses);
+            Assert.Equal(Outer, solid.ResultLosses);
+        }
+
+        // small sheets that are gone do not hide that solids are
+        [Theory]
+        [InlineData(1)]
+        [InlineData(10)]
+        [InlineData(20)]
+        public void SmallLossesOfSheets_DoNotHideALostSolid(int boxes)
+        {
+            MeshRobustRepair r = Run(Join(Cube(), Specks(100), SmallBoxes(boxes)), Cube());
+            Assert.True(r.LostSurfaceShare < MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(boxes, r.PartsChanged);
+            Assert.Equal(Open | MeshRobustRepair.Losses.Body, r.ResultLosses);
+        }
+
+        // the mark is all that small losses change: the same mesh, status and next step as without it, also where open surfaces are refused
+        [Fact]
+        public void SmallLossesTogether_ChangeOnlyTheMark()
+        {
+            DMesh3 given = Join(Cube(), Specks(100));
+            MeshRobustRepair with = Run(given, Cube()), without = Run(given, Cube(), mark: false), inner = Repair(given, Cube());
+            inner.NoLostPieces = true;
+            Assert.True(inner.Apply(), inner.ResultReason);
+            Assert.True(with.Mesh.IsSameMesh(without.Mesh, true));
+            Assert.Equal((without.ResultPath, without.ResultReason, None), (with.ResultPath, with.ResultReason, without.ResultLosses));
+            Assert.Equal((inner.NextStep, None), (with.NextStep, inner.ResultLosses));
+            MeshRobustRepair strict = Repair(given, Cube());
+            strict.RefuseOpenSurfaces = true;
+            Assert.True(strict.Apply(), strict.ResultReason);
+            Assert.Equal(Open, strict.ResultLosses);
+        }
+
+        // an open file, where a large loss names the next step
+        [Fact]
+        public void SmallLossesTogether_NameNoNextStep()
+        {
+            DMesh3 open = Cube();
+            open.RemoveTriangle(0);
+            MeshRobustRepair small = new MeshRobustRepair(Join(open, Specks(100))), large = new MeshRobustRepair(Join(open, Specks(100, 0.028)));
+            Assert.True(small.Apply(), small.ResultReason);
+            Assert.True(large.Apply(), large.ResultReason);
+            Assert.InRange(small.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.True(large.LostSurfaceShare > MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal((Open, ""), (small.ResultLosses, small.NextStep));
+            Assert.Equal((Open, MeshRobustRepair.NextStepWrapInput), (large.ResultLosses, large.NextStep));
+        }
+
+        [Fact]
+        public void SmallLossesTogether_AreNamedBesideAFilledGap()
+        {
+            // (the gap of AFilledGap_IsNarrowSpace_AndNoLostSurface)
+            MeshRobustRepair r = Run(Join(TwoBoxes(0.1), Specks(150)), Filled());
+            Assert.InRange(r.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(Open | Narrow, r.ResultLosses);
+        }
+
+        [Theory, MemberData(nameof(Frames))]
+        public void ManySmallLosses_InEveryFrame_AndTwice(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (DMesh3 lost in new[] { Specks(100), SmallBoxes(40) }) {
+                DMesh3 given = Join(Cube(), lost);
+                MeshRobustRepair b = Run(given, Cube()), r = Repair(Invariance.Transformed(given, s), Invariance.Transformed(Cube(), s));
+                for (int run = 0; run < 2; ++run) {
+                    r.Mesh = Invariance.Transformed(given, s);
+                    Assert.True(r.Apply(), r.ResultReason);
+                    // (at 5.7e6 the coordinates of a box of 6e-6 are too coarse to tell for all its sides what is solid: some also count as open)
+                    Assert.True(r.ResultLosses.HasFlag(b.ResultLosses), r.ResultLosses.ToString());
+                    if (s.IsExact)
+                        Assert.Equal((b.ResultLosses, b.LostSurfaceShare, b.LostOpenSurfaceShare), (r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare));
+                }
+                r.RepairF = null;
+                r.Mesh = Invariance.Transformed(Cube(), s);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(None, r.ResultLosses);
+            }
+        }
+
         public static TheoryData<string> Frames() { var d = new TheoryData<string>(); foreach (Similarity s in Similarity.All()) d.Add(s.Name); return d; }
 
         [Theory, MemberData(nameof(Frames))]
@@ -439,7 +580,9 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(asked > 1);
             Assert.True(double.IsNaN(r.LostPieceLength) && double.IsNaN(r.FilledPieceLength));
-            Assert.Equal(None, r.ResultLosses);
+            // (the share of the area was known before the cancel)
+            Assert.InRange(r.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(Outer, r.ResultLosses);
         }
 
         // these tests assert on wall time: they run while no other test runs (WallClockCollection). The class inside has the
@@ -474,6 +617,179 @@ namespace geometry3Sharp.Tests
                     Assert.True(best < 1.8, "the mark takes " + best + " times as long as the repair");
                 }
             }
+        }
+
+        // ---- the shortcuts (#4428): the same answers as when each sample is asked each question
+
+        static void SameWithoutShortcuts(DMesh3 given, DMesh3 result, bool askFilled = true)
+        {
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, result, () => false, out var gone, out var filled, 0, askFilled, shortcuts: false));
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, result, () => false, out var goneNow, out var filledNow, 0, askFilled));
+            Assert.Equal((gone.Length, gone.OfSolid, filled.Length), (goneNow.Length, goneNow.OfSolid, filledNow.Length));
+        }
+
+        static DMesh3 Turned(DMesh3 m, System.Random r)
+        {
+            MeshTransforms.Rotate(m, m.CachedBounds.Center, new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized, 360 * r.NextDouble()));
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1)] [InlineData(2)] [InlineData(3)] [InlineData(4)] [InlineData(5)] [InlineData(6)]
+        public void Shortcuts_GiveTheSameAnswers(int seed)
+        {
+            var r = new System.Random(seed);
+            DMesh3 a = Turned(Box(0, 0, 0, 1, 0.8, 0.5), r), b = Turned(Box(0.3, 0.2, 0.2, 1.2, 0.9, 0.9), r), bar = Turned(Bar(0.3), r), given = Join(a, b, bar, Turned(Sheet(0.3), r));
+            var union = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+            Assert.True(union.Compute());
+            SameWithoutShortcuts(given, union.Result);
+            // (moved by about the limit of what is lost: some patches are half in, half out)
+            DMesh3 moved = new DMesh3(union.Result);
+            MeshTransforms.Translate(moved, new Vector3d(0.002, 0.0015, 0.001) * r.NextDouble() * Diagonal(given));
+            SameWithoutShortcuts(given, moved);
+            // (an open result has no sides)
+            foreach (int t in System.Linq.Enumerable.ToArray(moved.TriangleIndices()))
+                if (r.Next(4) == 0)
+                    moved.RemoveTriangle(t);
+            SameWithoutShortcuts(given, moved);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Shortcuts_GiveTheSameAnswers_ForAFilledGap(bool askFilled)
+        {
+            SameWithoutShortcuts(Join(TwoBoxes(0.05), Turned(Bar(0.3), new System.Random(1))), Filled(), askFilled);
+        }
+
+        // a wall that goes through the opening of a bowl and touches none of it: far from the result all along, and yet its lower end is inside
+        [Fact]
+        public void AnOpenResult_HasNoSides()
+        {
+            DMesh3 bowl = Cube();
+            foreach (int t in System.Linq.Enumerable.ToArray(bowl.TriangleIndices()))
+                if (bowl.GetTriNormal(t).z > 0.5)
+                    bowl.RemoveTriangle(t);
+            DMesh3 given = Join(bowl, Box(0.3, 0.3, 0.2, 0.7, 0.4, 1.8));
+            SameWithoutShortcuts(given, bowl);
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, bowl, () => false, out var gone, out _));
+            Assert.InRange(gone.Length * Diagonal(given), 0.7, 1.4);
+        }
+
+        // a large sheet above the cube, between many hidden ones in the order of the triangles: the first look at each cell sees only hidden ones
+        [Fact]
+        public void ALargePieceAmongHiddenSurfaces_IsFound()
+        {
+            DMesh3 At(double z)
+            {
+                var m = new DMesh3();
+                int a = m.AppendVertex(new Vector3d(0.2, 0.2, z)), b = m.AppendVertex(new Vector3d(0.5, 0.2, z)), c = m.AppendVertex(new Vector3d(0.5, 0.5, z)), d = m.AppendVertex(new Vector3d(0.2, 0.5, z));
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+                return m;
+            }
+            var parts = new System.Collections.Generic.List<DMesh3>() { Cube() };
+            for (int i = 0; i < 21; ++i)
+                parts.Add(At(i == 8 ? 1.0145 : 0.989 - 0.0001 * i));
+            // (at some heights the sheet and the hidden ones share the cells of the first look)
+            for (int i = 0; i < 6; ++i) {
+                DMesh3 given = Join(parts.ToArray()), cube = Cube();
+                MeshTransforms.Translate(given, new Vector3d(0, 0, 0.0058 * i));
+                MeshTransforms.Translate(cube, new Vector3d(0, 0, 0.0058 * i));
+                SameWithoutShortcuts(given, cube, false);
+                Assert.True(MeshRobustRepairLostPieces.Longest(given, cube, () => false, out var gone, out _, 0, false));
+                Assert.InRange(gone.Length * Diagonal(given), 0.38, 0.45);
+            }
+        }
+
+        // a repair of a small model asks a few dozen times whether to stop: 736 questions made a test that cancels at each of them take 23 s (#4428)
+        [Fact]
+        public void TheCallerIsNotAsked_ForSamplesThatNeedNoQuestion()
+        {
+            DMesh3 given = Join(Box(0, 0, 0, 1, 1, 1), Box(2, 0, 0, 3, 1, 1));
+            int asked = 0;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, given, () => { System.Threading.Interlocked.Increment(ref asked); return false; }, out _, out _));
+            DMesh3 moved = new DMesh3(given);
+            MeshTransforms.Translate(moved, new Vector3d(0.001, 0, 0));
+            asked = 0;
+            Assert.True(MeshRobustRepairLostPieces.Longest(given, moved, () => { System.Threading.Interlocked.Increment(ref asked); return false; }, out _, out _));
+            Assert.InRange(asked, 3, 40);
+        }
+
+        // the samples of single triangles: one that lies across the end of the result, needles, and one with a corner far outside of its longest edge's middle
+        [Fact]
+        public void MarkFar_IsWhatEachSampleSays()
+        {
+            var r = new System.Random(7);
+            var buffers = new MeshRobustRepairLostPieces.Buffers();
+            DMesh3 result = Join(Cube(), Box(1.001, 0, 0, 1.6, 0.4, 0.3));
+            var tree = new DMeshAABBTree3(result, true);
+            int near = 0, far = 0, inPatches = 0, outPatches = 0;
+            for (int i = 0; i < 120; ++i) {
+                var m = new DMesh3();
+                Vector3d P() { return new Vector3d(2 * r.NextDouble() - 0.2, 1.4 * r.NextDouble() - 0.2, r.Next(2) == 0 ? 1.0 : 1.004 * r.NextDouble()); }
+                Vector3d a = P(), b = P(), c = i % 3 == 0 ? a + 0.6 * (b - a) + 0.004 * r.NextDouble() * Vector3d.AxisY : P();
+                if (i % 2 == 0)
+                    a.z = b.z = c.z = 1 + 0.004 * r.NextDouble();
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+                MeshRobustRepairLostPieces.Rows rows = MeshRobustRepairLostPieces.rows_of(m, 0, 2 * MeshRobustRepairLostPieces.Spacing * MeshRobustRepairLostPieces.Pitch);
+                sbyte[] each = new sbyte[rows.Count], patches = new sbyte[rows.Count];
+                var patch = new int[rows.Count];
+                var inside = new bool[rows.Count];
+                MeshRobustRepairLostPieces.mark_far(rows, tree, 0.004, each, () => false, eachSample: true);
+                MeshRobustRepairLostPieces.mark_far(rows, tree, 0.004, patches, () => false, patch: patch);
+                Assert.Equal(each, patches);
+                // (what is kept of them: those that are lost, in their order; the buffers are those of the triangle before)
+                MeshRobustRepairLostPieces.LostSamples kept = MeshRobustRepairLostPieces.lost_samples(m, 0, rows.Pitch, tree, 0.004, buffers, () => false, false);
+                int next = 0;
+                var before = new int[rows.Count + 1];     // lost ones before each
+                for (int k = 0; k < rows.Count; ++k)
+                    before[k + 1] = before[k] + each[k];
+                for (int s = 0; s < rows.Strips; ++s)
+                    for (int k = rows.First[s]; k < rows.First[s + 1]; ++k)
+                        if (each[k] == 1) {
+                            Assert.Equal(rows.Sample(s, k), kept.Points[next]);
+                            Assert.Equal(rows.AreaIn(s), kept.Areas[next]);
+                            Assert.Equal(patch[k] < 0, kept.Patch[next] < 0);
+                            if (patch[k] >= 0)
+                                Assert.Equal(before[patch[k]], kept.Patch[next]);
+                            ++next;
+                        }
+                Assert.Equal(next, kept.Points == null ? 0 : kept.Points.Count);
+                for (int s = 0; s < rows.Strips; ++s)
+                    for (int k = rows.First[s]; k < rows.First[s + 1]; ++k) {
+                        Vector3d p = rows.Sample(s, k);
+                        Assert.Equal(tree.FindNearestTriangle(p, out _, 0.004) == DMesh3.InvalidID ? 1 : 0, each[k]);
+                        if (each[k] == 0 || patch[k] < 0)
+                            continue;
+                        // (all of a patch lies on the side of its first sample)
+                        Assert.True(patch[k] <= k && patch[patch[k]] == patch[k]);
+                        inside[k] = System.Math.Abs(tree.WindingNumber(p)) > 0.5;
+                        Assert.Equal(inside[patch[k]], inside[k]);
+                        if (inside[k]) ++inPatches; else ++outPatches;
+                    }
+                foreach (sbyte e in each)
+                    if (e == 0) ++near; else ++far;
+            }
+            Assert.True(near > 5000 && far > 5000 && inPatches > 5000 && outPatches > 5000, near + " " + far + " " + inPatches + " " + outPatches);
+        }
+
+        [Fact]
+        public void ARay_IsStoppedByTheSameQuestion_WhateverWasHitBefore()
+        {
+            var r = new System.Random(5);
+            DMesh3 m = Join(Cube(), Turned(Box(1.5, 0, 0, 2, 0.5, 0.5), r), Sheet(0.4));
+            var tree = new DMeshAABBTree3(m, true);
+            int hits = 0, hit = DMesh3.InvalidID;
+            for (int i = 0; i < 3000; ++i) {
+                var ray = new Ray3d(new Vector3d(4 * r.NextDouble() - 1, 3 * r.NextDouble() - 1, 3 * r.NextDouble() - 1), new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized);
+                bool any = tree.HitsAnyTriangle(ray, ref hit);
+                Assert.Equal(tree.FindNearestHitTriangle(ray) != DMesh3.InvalidID, any);
+                Assert.Equal(any, tree.HitsAnyTriangle(ray));
+                Assert.True(any == false || MeshQueries.TriangleIntersection(m, hit, ray).Result == IntersectionResult.Intersects);
+                hits += any ? 1 : 0;
+            }
+            Assert.InRange(hits, 300, 2700);
         }
     }
 }

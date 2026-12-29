@@ -313,5 +313,21 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Simplify(pts, loop).Select(v => Array.IndexOf(pts, v)), r.Select(v => Array.IndexOf(moved, v)));
             }
         }
+
+        [Fact]
+        public void DouglasPeucker_OfTwoEquallyFarVertices_SplitsAtTheFirst()
+        {
+            // both corners of the step are 1 away from the chord. Split at the first one, the second is still 1 off, so both stay; with a tolerance that the
+            // second one then keeps (it is less than 1 from the new chord), only the first stays
+            var step = new[] { V(0, 0), V(4, 1), V(6, 1), V(10, 0) };
+            var line = new PolyLine2d(step);
+            line.Simplify(0.0001, 0.7);
+            Assert.Equal(new[] { step[0], step[1], step[3] }, line.Vertices);
+
+            // the same step in a polygon, whose start vertex is its first corner
+            var polygon = new Polygon2d(step.Concat(new[] { V(10, -10), V(0, -10) }));
+            polygon.Simplify(0.0001, 0.7);
+            Assert.Contains(step[1], polygon.Vertices);
+        }
     }
 }

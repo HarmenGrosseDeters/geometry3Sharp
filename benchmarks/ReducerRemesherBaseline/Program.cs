@@ -86,8 +86,9 @@ static class Program
         }
         if (A.ContainsKey("thingi"))
             foreach (string f in Directory.GetFiles(A["thingi"]).OrderBy(f => f, StringComparer.Ordinal)) {
-                DMesh3 m = StandardMeshReader.ReadMesh(f);
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(f);
                 if (m != null && m.TriangleCount > 0) inputs.Add(("thingi", Path.GetFileNameWithoutExtension(f), m));
+                else Console.Error.WriteLine("skipped " + Path.GetFileName(f) + ": unreadable or empty");
             }
 
         var cases = new List<Case>();

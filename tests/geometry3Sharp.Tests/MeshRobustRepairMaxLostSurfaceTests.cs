@@ -185,6 +185,9 @@ namespace geometry3Sharp.Tests
             int all = 0;
             var counted = new MeshRobustRepair(BoxWithFin(2)) { CancelF = () => { all++; return false; } };
             Assert.False(counted.Apply());
+            // (the very last question is that of the next step, which comes when the result stands)
+            Assert.NotEqual("", counted.NextStep);
+            --all;
             var r = new MeshRobustRepair(BoxWithFin(2));
             int n = 0;
             r.CancelF = () => ++n >= all;

@@ -44,6 +44,7 @@ namespace g3
             public List<SharedThreeHit> Double;
             public List<(int[] Vertices, bool Shell)> Places;
             public int Steps, FilledPieces, TouchingCavities;
+            List<int>[] Merged;     // (of a state)
             // the cells of the exact complex that TryClean refused to lose (their materials and boxes), though a step or the result would have been clean
             // without them
             public readonly LostCells Lost = new LostCells();
@@ -52,34 +53,66 @@ namespace g3
             // the pairs of triangles compared, and how many may be (0: from the number of triangles)
             internal long Pairs, MaxPairs;
 
+            // whether the complex given passes all audits, and only has contacts along a side that the rounding made (#4397); Places are these sides (AllSidesMade)
+            public bool OnlySides;
+
             // whether the steps under way are all there are, not only the ones that draw places together
             bool more;
             internal bool WithoutMoreStepsForTest;
 
             /// <summary>
             /// Whether the complex passes all audits after the steps; the lists above are its lists then. The arrays given are not written to. First only the steps
-            /// that draw places together; if they do not do it, all steps, from the start.
+            /// that draw places together; if they do not do it, all steps, from the start. Only those see a contact along a side that the rounding made, so they also run
+            /// where the first steps leave one (#4397); if they do not end clean, the result of the first ones stands.
             /// </summary>
             public bool TryClean()
             {
-                var start = new TinySpots {
-                    Pos = Pos, OrigPos = OrigPos, VComp = VComp, SheetKeys = SheetKeys, Tris = Tris, Sheets = Sheets, Prov = Prov,
-                    Degenerate = Degenerate, Crossing = Crossing, Double = Double, Places = Places
-                };
-                List<int>[] merged = Fans.Merged;
-                if (try_steps()) return true;
-                if (is_cancelled() || WithoutMoreStepsForTest) return false;
-                Pos = start.Pos; OrigPos = start.OrigPos; VComp = start.VComp;
-                SheetKeys = start.SheetKeys; Tris = start.Tris; Sheets = start.Sheets; Prov = start.Prov;
-                Degenerate = start.Degenerate; Crossing = start.Crossing; Double = start.Double; Places = start.Places;
-                Steps = FilledPieces = 0;
-                Pairs = 0;
-                Fans.Merged = merged;
+                TinySpots start = state();
+                first = null;
+                if (!OnlySides) {
+                    bool drawn = try_steps();
+                    if (drawn && Fans.AllSidesMade(Tris, Sheets, SheetKeys).Count == 0) return true;
+                    if (is_cancelled() || WithoutMoreStepsForTest) return drawn;
+                    if (drawn) first = state();
+                    set_state(start);
+                }
                 more = true;
                 Fans.AllSteps = true;
                 bool clean = try_steps();
                 Fans.AllSteps = false;
-                return clean;
+                return clean || BackToFirst();
+            }
+
+            // the state that the first steps left, if it was clean and all steps ran after them
+            TinySpots first;
+
+            /// <summary> Goes back to the clean result of the first steps, once. False if there is none. </summary>
+            public bool BackToFirst()
+            {
+                if (first == null) return false;
+                set_state(first);
+                first = null;
+                return true;
+            }
+
+            // what the steps change
+            internal TinySpots state()
+            {
+                return new TinySpots {
+                    Pos = Pos, OrigPos = OrigPos, VComp = VComp, SheetKeys = SheetKeys, Tris = Tris, Sheets = Sheets, Prov = Prov,
+                    Degenerate = Degenerate, Crossing = Crossing, Double = Double, Places = Places,
+                    Steps = Steps, FilledPieces = FilledPieces, TouchingCavities = TouchingCavities, Merged = Fans.Merged
+                };
+            }
+
+            internal void set_state(TinySpots s)
+            {
+                Pos = s.Pos; OrigPos = s.OrigPos; VComp = s.VComp;
+                SheetKeys = s.SheetKeys; Tris = s.Tris; Sheets = s.Sheets; Prov = s.Prov;
+                Degenerate = s.Degenerate; Crossing = s.Crossing; Double = s.Double; Places = s.Places;
+                Steps = s.Steps; FilledPieces = s.FilledPieces; TouchingCavities = s.TouchingCavities;
+                Pairs = 0;
+                Fans.Merged = s.Merged;
             }
 
             bool try_steps()
@@ -93,7 +126,7 @@ namespace g3
                 Shift = new double[Pos.Length];
                 Fans.CopyOf = null;
                 if (MaxPairs == 0) MaxPairs = MaxSpotPairs + MaxSpotPairsPerTriangle * Tris.Length;
-                if (more && Audit()) return keeps_all();
+                if (more && !OnlySides && Audit()) return keeps_all();
                 for (int round = 0; round < MaxSpotRounds; ++round) {
                     int filled = fill_flat_pieces();
                     var spots = new SpotCollapse {
@@ -331,7 +364,7 @@ namespace g3
                 return spots.TryJoin(one, two) || spots.TryFlip(one, two);
             }
 
-            bool is_cancelled() { return Owner.Cancellation.IsCancellationRequested; }
+            bool is_cancelled() { return Owner.last_step_cancelled(); }
         }
 
         // whether the triangles lie between two parallel planes (normal: theirs, extent: their distance, in the rounded complex) so close that the walls

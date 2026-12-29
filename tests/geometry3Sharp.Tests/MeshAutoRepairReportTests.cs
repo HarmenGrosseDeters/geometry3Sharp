@@ -140,7 +140,7 @@ namespace geometry3Sharp.Tests
         [InlineData("crossing")]
         public void ChangeNoResult(string name)
         {
-            var plain = new MeshAutoRepair(Scene(name));
+            var plain = new MeshAutoRepair(Scene(name)) { CheckSelfIntersections = false };
             Assert.True(plain.Apply());
             Assert.Null(plain.ResultSelfIntersects);
             Assert.True(double.IsNaN(plain.MeasuredVolumeIoU) && double.IsNaN(plain.ResultVolumeMissing) && double.IsNaN(plain.ResultVolumeExtra));
@@ -199,7 +199,7 @@ namespace geometry3Sharp.Tests
             Assert.True(none > 0);
         }
 
-        // a corner of the result that is not finite: the repair goes on as without the reports, and they say "not checked". (The exact test throws for such a corner)
+        // corners of the input that are not finite: the repair drops them (#4579) and runs as without the reports. (The exact test throws for such a corner)
         [Theory]
         [InlineData(double.NaN, false)]
         [InlineData(double.PositiveInfinity, false)]
@@ -216,8 +216,10 @@ namespace geometry3Sharp.Tests
                 MeshAutoRepair r = Repair(m);
                 Assert.Equal(plain.Apply(), r.Apply());
                 Assert.Equal(plain.Mesh.TriangleCount, r.Mesh.TriangleCount);
-                Assert.Null(r.ResultSelfIntersects);
-                Assert.True(double.IsNaN(r.MeasuredVolumeIoU) && double.IsNaN(r.ResultVolumeMissing) && double.IsNaN(r.ResultVolumeExtra));
+                // (#4579: such corners are dropped, so a result never has one)
+                Assert.All(r.Mesh.VertexIndices(), v => Assert.True(r.Mesh.GetVertex(v).IsFinite));
+                if (all)
+                    Assert.True(double.IsNaN(r.MeasuredVolumeIoU) && double.IsNaN(r.ResultVolumeMissing) && double.IsNaN(r.ResultVolumeExtra));
             }
         }
 

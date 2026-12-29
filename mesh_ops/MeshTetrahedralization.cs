@@ -14,7 +14,8 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// Tetrahedral mesh of any input (docs/algorithms/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
+    /// Tetrahedral mesh of any input. A closed one without size or wrap options is meshed without a wrap (Method, MeshEnvelopeTetrahedralization); all others, and one where that refuses, as follows.
+    /// With the wrap (docs/algorithms/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
     /// cells are already a valid tet mesh of the wrap surface, refined inside by Delaunay refinement (Shewchuk, "Tetrahedral mesh
     /// generation by Delaunay refinement", SoCG 1998; Cheng, Dey, Shewchuk, "Delaunay Mesh Generation", 2012): a bad inside tet
     /// (radius-edge ratio above MaxRadiusEdgeRatio, or circumradius above MaxCircumradius) gets its circumcentre.
@@ -58,6 +59,7 @@ namespace gs
         /// <summary> the wrap does not enter a space through a gap of the input narrower than its ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
         public bool WrapGuardNarrowPassages = true;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): measured on 39 real models only.
         /// Surface fidelity target, absolute, in the input's units (docs/algorithms/TET_MESHING.md); 0, a negative value, NaN or infinity = off
         /// (the default: the uniform alpha, the output as before bit for bit). With a value above 0 the wrap is refined only where the input is farther
         /// than this from the wrap's boundary: the wrap at RelativeAlpha measures the distance of area-weighted input samples to its boundary
@@ -72,11 +74,13 @@ namespace gs
         /// </summary>
         public double MaxSurfaceDeviation = 0;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): measured on 39 real models only.
         /// the passes of the local alpha (MaxSurfaceDeviation), 1 to 3 (other values count as 1): every pass measures the distance of the wrap before it and refines
         /// its alpha where it is still above the tolerance, at one more wrap. Two passes reach about 0.87x the maximum distance of one at 1.1x the tets
         /// </summary>
         public int LocalAlphaPasses = 1;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): measured on 24 real models only (19 recovered), before the corner step was added.
         /// Sharp creases in the boundary (docs/algorithms/TET_MESHING.md, P4(b), S1-F); 0, a negative value, NaN or infinity = off (the default: the
         /// boundary is the alpha wrap's rounded surface, S1-R, the output as before bit for bit). With a value above 0 (30 is suggested) the wrap's
         /// surface gets the sharp-feature pass (vertices onto the offset surface's planes and creases, edges split and flipped along input edges whose
@@ -104,13 +108,13 @@ namespace gs
         /// 0, a negative value, NaN or infinity = off. A tet is refined while its circumradius exceeds 0.75 h (h at the
         /// tet's centroid), so the mean edge is about h and the mesh has about volume / (0.12 h^3) tets. Combines with SizeFunction and GradingFactor (the smallest size at a point wins).
         /// The boundary keeps the wrap's spacing (RelativeAlpha): tets at the fixed surface are not refined below its triangles
-        /// (counted in unrefined_bad_tets), and a size below MinSizeFactor * alpha is clamped.
+        /// (counted in unrefined_bad_tets), and a size below 0.25 * alpha is clamped.
         /// </summary>
         public double TargetEdgeLength = 0;
         /// <summary>
         /// size control: the wanted edge length at a point (absolute), evaluated at the centroid of each tet, serially, so it need not be thread-safe;
         /// null = off. A result that is NaN, not positive or infinite is invalid and means "no size here" (not the finest mesh: a buggy function must not turn into a
-        /// run of minutes): the other size options still apply there, and the samples are counted in InvalidSizeSamples. A valid size below MinSizeFactor * alpha is clamped
+        /// run of minutes): the other size options still apply there, and the samples are counted in InvalidSizeSamples. A valid size below 0.25 * alpha is clamped
         /// to it and counted in Counts["size_clamped_tets"]. It must be deterministic for a deterministic result.
         /// </summary>
         public Func<Vector3d, double> SizeFunction = null;
@@ -123,7 +127,7 @@ namespace gs
         /// size control, automatic (docs/algorithms/TET_MESHING.md, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
         /// at each valid vertex v of the wrap's surface (k_max = max(|K1|, |K2|) from MeshPrincipalCurvature with 1 smoothing round),
         /// graded into the interior by a 3D Lipschitz field with slope GradingFactor (or 0.5 when GradingFactor &lt;= 0, NaN or infinite),
-        /// and clamped below by MinSizeFactor * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
+        /// and clamped below by 0.25 * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
         /// (mean wrap edge + GradingFactor * d); when multiple size options are active, the smallest size at a point wins.
         /// Vertices with zero or non-finite curvature add no constraint. 0, a negative value, NaN or +infinity = off.
         /// </summary>
@@ -154,15 +158,15 @@ namespace gs
         /// measured with benchmarks/TetMeshBenchmark surfprobe: 419 of 76k tets on a sphere at h = diagonal / 40 and the default alpha, 2 of 79k with this option). With the option the wrap is
         /// made once more with a local alpha (MeshAlphaWrap.AlphaField, the field of MaxSurfaceDeviation): BoundaryAlphaPerSize * h at
         /// area-weighted input samples (h the smallest active size from TargetEdgeLength, SizeFunction, and CurvatureSizingFactor at the sample),
-        /// graded with a slope of 0.25, never above the uniform alpha and never below max(alpha / 4, 3 offsets) at default MinSizeFactor = 0.25
-        /// (or monotonically extended via BoundaryAlphaPerSize * MinSizeFactor * alpha for custom MinSizeFactor). With CurvatureSizingFactor, the interior
+        /// graded with a slope of 0.25, never above the uniform alpha and never below max(alpha / 4, 3 offsets)
+        ///. With CurvatureSizingFactor, the interior
         /// size field reuses the curvature field built from the uniform wrap when the follow wrap succeeds so boundary and interior match without sharp-edge feedback.
         /// Counts["boundary_size_fine_samples"] says how many samples got a finer alpha;
         /// Counts["boundary_size_wrap_failed"] = 1 if that wrap failed (the uniform wrap is then meshed, and MaxSurfaceDeviation starts from it as without
         /// this option). The wrap keeps the surface angle refinement (SurfaceMinAngleDegrees; without it the boundary triangles get worse and with them the
         /// tets on them). If the result misses the dihedral target, Compute() runs once more with half the gradation, as for MaxSurfaceDeviation
         /// (Counts["local_alpha_retry"]). Combines with MaxSurfaceDeviation: its passes start from these alphas (the smaller alpha wins, preserving
-        /// a custom MinSizeFactor floor below alpha / 4), and Counts["local_alpha_fine_samples"] then counts only the samples it refined beyond them.
+        /// a size floor below alpha / 4), and Counts["local_alpha_fine_samples"] then counts only the samples it refined beyond them.
         /// Off (the default) or without TargetEdgeLength / SizeFunction / CurvatureSizingFactor (GradingFactor already starts at the
         /// wrap's own spacing) or without input triangles: the output as before, bit for bit.
         /// </summary>
@@ -170,7 +174,7 @@ namespace gs
         /// <summary> the wrap's local alpha per unit of wanted size h with BoundaryFollowsSize (calibrated on the four procedural shapes of the research note) </summary>
         internal const double BoundaryAlphaPerSize = 0.6;
         /// <summary> size control: sizes below this many alpha (UsedAlpha) are clamped and counted (a cost guard); 0, a negative value or NaN = 0.25 </summary>
-        public double MinSizeFactor = 0.25;
+        internal double MinSizeFactor = 0.25;
         /// <summary> size control: the tets of the refinement (before stage 2) at whose centroid SizeFunction gave an invalid value (NaN, not positive or infinite): the function applied no size there (other size options still do). 0 if no size option is set; reset by Compute() </summary>
         public long InvalidSizeSamples;
         /// <summary>
@@ -190,7 +194,7 @@ namespace gs
         /// its other two facets) if the new surface edge is not a surface edge yet and the tet touches no input triangle (exact).
         /// The surface stays closed, 2-manifold, intersection-free and around the input; it moves inwards by the sliver's height.
         /// </summary>
-        public bool PeelBoundarySlivers = true;
+        internal bool PeelBoundarySlivers = true;
         /// <summary> threads of the wrap's carving, sharp-feature pass and Stage-1 refinement (MeshAlphaWrap.MaxThreads: 0 = all cores, 1 = one thread); the result is bit-identical for every value </summary>
         public int MaxThreads = 0;
         /// <summary>
@@ -205,12 +209,12 @@ namespace gs
         /// planes, up to the midpoint's rounding, checked exactly), the new vertex is smoothed, and the split is undone unless the
         /// smallest dihedral angle of the tets around it then strictly increases (Klingner and Shewchuk 2007's insertion with roll-back)
         /// </summary>
-        public bool SplitEdges = true;
+        internal bool SplitEdges = true;
         /// <summary>
         /// stage 2: contraction of an edge of a bad tet with an interior end into its other end (the boundary does not change), under
         /// the link condition and only if the smallest dihedral angle of the changed tets strictly increases
         /// </summary>
-        public bool ContractEdges = true;
+        internal bool ContractEdges = true;
         /// <summary>
         /// stage 2, opt-in objective on both ends (B. M. Klingner's thesis, ch. 3-5): with a value from 70.6 to below 180, the improver also
         /// works on tets with a largest dihedral angle above it (degrees). The quality of a tet becomes min(smallest dihedral,
@@ -228,13 +232,13 @@ namespace gs
         public double MaxDihedralDegrees = 0;
         internal bool MaxDihedralGuard = true, MaxDihedralStaged = true;
         /// <summary> stage 2: passes over the bad tets, at most (the improvement stops earlier when a pass changes nothing) </summary>
-        public int ImprovePasses = 50;
+        internal int ImprovePasses = 50;
         /// <summary>
         /// stage 2 (TET_MESHING.md): if tets below SliverDihedralDegrees are left after ImprovePasses, up to this many more
         /// passes with smoothing also along the active-set direction (Freitag, Jones, Plassmann 1995); a mesh that reached the target
         /// is not changed by it. 0: none
         /// </summary>
-        public int RescuePasses = 150;
+        internal int RescuePasses = 150;
         /// <summary>
         /// stage 2 (TET_MESHING.md): rescue-only transactional compound passes after standard rescue
         /// (Klingner and Shewchuk 2007, sec. 4.2-4.3). On by default (4), guarded by RescueCompoundMaxBadTets (default 4):
@@ -249,7 +253,7 @@ namespace gs
         /// zero work when standard rescue already reaches the target or when more than RescueCompoundMaxBadTets bad tets
         /// remain. 0 or less: off (bit-identical to without it).
         /// </summary>
-        public int RescueCompoundPasses = 4;
+        internal int RescueCompoundPasses = 4;
         /// <summary>
         /// stage 2 (TET_MESHING.md): maximum number of bad tets remaining after ImprovePasses and RescuePasses
         /// for which RescueCompoundPasses runs (default 4). When more than this many tets remain below SliverDihedralDegrees
@@ -288,14 +292,12 @@ namespace gs
         /// where PeelBoundarySlivers moved it inwards, single points can be further from the wrap by the height of the peeled slivers (measured: 29 mm for a band of 19 mm).
         /// </summary>
         public double BoundarySlideFactor = 0.5;
-        /// <summary> stage 2: boundary moves only in the tangent plane of the vertex's boundary fan (measured: 39 of 40 instead of 40 of 40 on the subset) </summary>
-        public bool BoundaryMovesTangentOnly = false;
         /// <summary>
         /// the floor in units of the wrap's vertex separation min(Offset, Alpha - Offset). Not checked: NaN, 0 or a negative value
         /// turns the floor off (the termination argument below a radius-edge bound of 2 needs it; the work bound still holds), +infinity
         /// refuses every insertion (Success without refinement)
         /// </summary>
-        public double MinFeatureFactor = 0.125;
+        internal double MinFeatureFactor = 0.125;
         /// <summary> stop (status PointLimitReached, result still valid) after this many inserted points </summary>
         public int MaxSteinerPoints = 2000000;
         /// <summary>
@@ -742,7 +744,6 @@ namespace gs
             if (BoundarySlideFactor > 0 && Mesh.TriangleCount > 0) {
                 imp.InputTree = shared.Tree(Mesh);
                 imp.BoundarySlideLimit = BoundarySlideFactor * UsedOffset;
-                imp.TangentOnly = BoundaryMovesTangentOnly;
             }
             imp.MaxPasses = ImprovePasses;
             imp.RescuePasses = RescuePasses;

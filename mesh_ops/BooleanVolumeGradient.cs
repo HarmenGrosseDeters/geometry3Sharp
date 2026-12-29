@@ -8,7 +8,7 @@ namespace g3
 {
     /// <summary>
     /// The gradient of the volume of an exact Boolean result with respect to the input vertex positions, each component a
-    /// double with a proven absolute error bound (docs/guides/booleans-and-imprint.md, "Volume gradient";
+    /// double with a proven absolute error bound (docs/guides/booleans-more.md, "Volume gradient";
     /// docs/research/EXACT_BOOLEAN_GRADIENTS_2026-11.md).
     ///
     /// The result before rounding (the exact result of <see cref="ExactMeshBoolean"/>) is made of pieces of the input

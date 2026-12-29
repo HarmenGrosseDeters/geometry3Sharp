@@ -468,9 +468,15 @@ namespace geometry3Sharp.Tests
         public void InsideOutMesh_HasEmptySolid()
         {
             // winding number -1 inside: not part of the solid (like MeshWindingNumberBoolean, gwn > 0.5)
-            DMesh3 solid = SolidOf(Reversed(Box(0, 0, 0, 1, 1, 1)), out int farTris);
-            Assert.Equal(farTris, solid.TriangleCount);
-            Assert.Equal(1.0, Volume(solid), 12);
+            // (refused by default; with RefuseInsideOutInputs = false the input as given)
+            DMesh3 far = Box(100, 100, 100, 101, 101, 101);
+            var op = new ExactMeshBoolean(Reversed(Box(0, 0, 0, 1, 1, 1)), far, Ops.Union);
+            Assert.False(op.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, op.Status);
+            op.RefuseInsideOutInputs = false;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(far.TriangleCount, op.Result.TriangleCount);
+            Assert.Equal(1.0, Volume(op.Result), 12);
         }
 
         // replace triangle (p, q, r) by (p, m, r), (m, q, r) with m the midpoint of p-q; the neighbour across p-q

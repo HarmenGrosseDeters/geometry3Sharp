@@ -23,10 +23,16 @@ namespace gs
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
             // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
             // triangles with it, 714 without). The insertion does not mind crossings; what counts is that the solid keeps its parts and holes
-            DMesh3 s = null;
-            if (MeshRepairMetrics.HasSelfIntersections(input)) {
-                if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 solid, out _)) throw new EnvelopeStop(true, "cancelled");
-                if (solid != null) { s = Simplified(false); if (!SameSolid(solid, s)) s = null; }
+            DMesh3 s = null, copy = several ? new DMesh3(input) : null; double within = eps;
+            askedBeside = several ? Beside(_ => new EnvelopeInput(copy, within)) : null;
+            bool crosses = MeshRepairMetrics.HasSelfIntersections(input); StartSolids(crosses || !OnePart(input));
+            if (crosses && several) {
+                var own = new DMesh3(input); var solidOf = Beside(stopped => TetMeshFidelity.SolidOf(own, stopped, out DMesh3 x, out _) ? x : null); s = Simplified(false);
+                if (!solidOf.Wait(Cancel, out DMesh3 inside)) throw new EnvelopeStop(true, "cancelled");
+                if (inside == null || !SameSolid(inside, s)) s = null;
+            } else if (crosses) {
+                if (!TetMeshFidelity.SolidOf(input, Cancel, out DMesh3 inside, out _)) throw new EnvelopeStop(true, "cancelled");
+                if (inside != null) { s = Simplified(false); if (!SameSolid(inside, s)) s = null; }
             }
             s = s ?? Simplified(true);
             S = ShellsAndEuler(s) == ShellsAndEuler(input) ? s : input;
@@ -58,7 +64,7 @@ namespace gs
             var s = new DMesh3(input, true); double rest = 0.8;
             // a large input in two stages: first by quadrics, which cost little, then the rest with the certificate
             if (input.TriangleCount > 20000) { DMesh3 first = FirstStage(noNewCrossings); if (first != null) { s = first; rest = 0.6; } }
-            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = noNewCrossings, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4); work.Ask();
+            new Reducer(s) { EdgeFlipTolerance = -1, MaxDeviation = rest * eps, MaxDeviationTwoSided = true, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) }.ReduceToTriangleCount(4); work.Ask();
             return new DMesh3(s, true);
         }
         // s has the parts, through holes and hollow spaces of a, the input's solid
@@ -73,23 +79,30 @@ namespace gs
         // stage runs again. null: places are left after three more runs
         DMesh3 FirstStage(bool noNewCrossings)
         {
-            var fixedAt = new HashSet<int>();
+            var fixedAt = new HashSet<int>(); var ofInput = new DMeshAABBTree3(input, true);
             for (int run = 0; run < 4; ++run) {
-                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, Progress = new ProgressCancel(CancelF) };
+                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) };
                 if (fixedAt.Count > 0) { var c = new MeshConstraints(); foreach (int v in fixedAt) c.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned); r.SetExternalConstraints(c); }
                 r.ReduceToMaxQuadricError(0.04 * eps * eps); work.Ask(); s = new DMesh3(s, true); QuadricsForTest?.Invoke(s, eps);
-                var far = new HashSet<int>(); FarTriangles(input, s, far, false); FarTriangles(s, input, far, true); if (far.Count == 0) return s;
+                var far = new HashSet<int>(); FarTriangles(input, new DMeshAABBTree3(s, true), far, false); FarTriangles(s, ofInput, far, true); if (far.Count == 0) return s;
                 foreach (int t in far) { Index3i i = input.GetTriangle(t); for (int k = 0; k < 3; ++k) { fixedAt.Add(i[k]); foreach (int v in input.VtxVerticesItr(i[k])) fixedAt.Add(v); } }
             }
             return null;
         }
-        // the triangles of from (or those of to next to them) where from is more than 0.2 envelopes from to, at its corners, the middles of its edges and its own middle
-        void FarTriangles(DMesh3 from, DMesh3 to, HashSet<int> far, bool ofTo)
+        // the triangles of from (or those of to next to them) where from is more than 0.2 envelopes from to, at its corners, the middles of its edges and its own middle. Nearly all are near everywhere, and whether a
+        // point is that near is a small question that neighbours share; only for the others is the distance asked, and the farthest point
+        void FarTriangles(DMesh3 from, DMeshAABBTree3 to, HashSet<int> far, bool ofTo) => far_triangles(from, to, eps, Threads, far, ofTo);
+        internal static void far_triangles(DMesh3 from, DMeshAABBTree3 to, double eps, ParallelOptions threads, HashSet<int> far, bool ofTo)
         {
-            var tree = new DMeshAABBTree3(to, true); int[] all = from.TriangleIndices().ToArray(); var most = new double[all.Length]; var at = new int[all.Length];
-            Parallel.For(0, all.Length, Threads, x => {
-                Vector3d a = Vector3d.Zero, b = a, c = a; from.GetTriVertices(all[x], ref a, ref b, ref c);
-                foreach (Vector3d p in new[] { a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3 }) { int t = tree.FindNearestTriangle(p, out double d2); if (d2 > most[x]) { most[x] = d2; at[x] = t; } }
+            // (a little less than 0.2, so that rounding makes no near point of a far one)
+            double close = 0.2 * eps * (1 - 1e-12); bool near(Vector3d p) => to.FindNearestTriangle(p, out _, close) != DMesh3.InvalidID;
+            var nearV = new bool[from.MaxVertexID]; Parallel.For(0, nearV.Length, threads, v => { if (from.IsVertex(v)) nearV[v] = near(from.GetVertex(v)); });
+            var nearE = new bool[from.MaxEdgeID]; Parallel.For(0, nearE.Length, threads, e => { if (!from.IsEdge(e)) return; Index2i v = from.GetEdgeV(e); nearE[e] = nearV[v.a] && nearV[v.b] && near((from.GetVertex(v.a) + from.GetVertex(v.b)) / 2); });
+            int[] all = from.TriangleIndices().ToArray(); var most = new double[all.Length]; var at = new int[all.Length];
+            Parallel.For(0, all.Length, threads, x => {
+                Vector3d a = Vector3d.Zero, b = a, c = a; from.GetTriVertices(all[x], ref a, ref b, ref c); Index3i e = from.GetTriEdges(all[x]);
+                if (nearE[e.a] && nearE[e.b] && nearE[e.c] && near((a + b + c) / 3)) return;
+                foreach (Vector3d p in new[] { a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3 }) { int t = to.FindNearestTriangle(p, out double d2); if (d2 > most[x]) { most[x] = d2; at[x] = t; } }
             });
             for (int x = 0; x < all.Length; ++x) if (most[x] > 0.04 * eps * eps) far.Add(ofTo ? at[x] : all[x]);
         }
@@ -109,6 +122,7 @@ namespace gs
             }
             S = new DMesh3(S, true);
         }
+        static bool OnePart(DMesh3 m) { var cc = new MeshConnectedComponents(m); cc.FindConnectedT(); return cc.Count == 1; }
         static (int, int) ShellsAndEuler(DMesh3 m)
         {
             var cc = new MeshConnectedComponents(m); cc.FindConnectedT();

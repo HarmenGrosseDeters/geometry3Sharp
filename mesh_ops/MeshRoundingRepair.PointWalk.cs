@@ -111,7 +111,7 @@ namespace g3
             if (walkBalls.TryGetValue(v, out b))
                 return b;
             sample_copies(v, sampleCopies);
-            if (sampleCopies.TrueForAll(sample_movable)) {
+            if (sampleCopies.TrueForAll(sample_movable) && (MovePointsAtOpenEdges || sampleCopies.Exists(Mesh.IsBoundaryVertex) == false)) {
                 b = new List<SampleBall>();
                 foreach (int u in sampleCopies)
                     sample_add_balls(u, b);
@@ -182,8 +182,9 @@ namespace g3
                     }
                     walk_step(int.MaxValue / 2);
                 }
-                // (the first step sizes of the walks: the ball of the point over 2^1, 2^6, 2^12, 2^22, then any up to 2^28)
-                int size = 4 * (restart % 5 == 0 ? 1 : restart % 5 == 1 ? 6 : restart % 5 == 2 ? 12 : restart % 5 == 3 ? 22 : sample_next(29)), refused = 0;
+                // (the first step sizes of the walks: the ball of the point over 2^1, 2^6, 2^12, 2^22, then any up to 2^28; in the cure of crossed contacts from the smallest)
+                int first = sample_small_first() && restart % 5 < 4 ? 3 - restart % 5 : restart % 5;
+                int size = 4 * (first == 0 ? 1 : first == 1 ? 6 : first == 2 ? 12 : first == 3 ? 22 : sample_next(29)), refused = 0;
                 if (restart >= 5 && walk_count > 0) {
                     // a kick: all corners of a few defects at once, by any size
                     walk_clear_step();

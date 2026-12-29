@@ -122,7 +122,7 @@ namespace gs
             Configure?.Invoke(probe);
             if (probe.MaxDeviation > 0)
                 throw new ArgumentException("Configure must not set MaxDeviation: the partitioned parts would each take their own mesh as the reference");
-            if (probe.MaxDeviationTwoSided)
+            if (probe.MaxDeviationTwoSidedAsked == true)
                 throw new ArgumentException("Configure must not set MaxDeviationTwoSided (it needs MaxDeviation, see above)");
             if (probe.Constraints != null)
                 throw new ArgumentException("Configure must not set external constraints: the parts and the last pass work on meshes with other vertex ids");
@@ -132,6 +132,7 @@ namespace gs
             Action<Reducer> configure = (r) => {
                 Configure?.Invoke(r);
                 r.PreserveBoundaryShape = false;
+                r.CheckSelfIntersections = false;     // (a slab is not the mesh: the result of the parts is not checked)
                 if (CancelF != null) r.Progress = new ProgressCancel(CancelF);
             };
             // (a copy without the vertices no triangle uses: they would steer the axis and the cuts of the slabs)

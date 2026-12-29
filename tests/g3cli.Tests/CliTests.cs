@@ -187,13 +187,21 @@ namespace g3cli.Tests
                 Assert.Equal(I(r["vertices"]), atlas.VertexCount);
                 Assert.True(g3.UVOverlap.Compute(atlas).IsInjective);
             }
-            // the cube: cones at its corners
+            // the cube: cones at its corners; default auto splits the long 4x3 cross net into 3 axis-aligned pieces
+            // (coverage 0.3673 -> 0.6460, seam 14 -> 18, zero distortion, #4508)
             var (e2, r2) = Run("uv", m.Cube, m.Path_("cube_atlas.obj"));
             AssertOk(e2, r2);
             Assert.Equal(8, I(r2["cones"]));
-            Assert.Equal(1, I(r2["charts"]));
-            Assert.Equal(1, I(r2["chart_methods"]["cones"]));
+            Assert.Equal(3, I(r2["charts"]));
+            Assert.Equal(3, I(r2["chart_methods"]["cones"]));
             Assert.Contains("vt ", File.ReadAllText(m.Path_("cube_atlas.obj")));
+
+            // explicit --method cones keeps the single unsplit cone net
+            var (e3, r3) = Run("uv", m.Cube, m.Path_("cube_cones.obj"), "--method", "cones");
+            AssertOk(e3, r3);
+            Assert.Equal(8, I(r3["cones"]));
+            Assert.Equal(1, I(r3["charts"]));
+            Assert.Equal(1, I(r3["chart_methods"]["cones"]));
         }
 
         [Fact]
@@ -273,6 +281,15 @@ namespace g3cli.Tests
             var (exit, r) = Run("repair", input, m.Path_("one_triangle_repaired.obj"), "--method", "auto");
             Assert.NotEqual(0, exit);
             Assert.Contains("repair removed all triangles", r.ToJsonString());
+        }
+
+        [Fact]
+        public void Repair_AutoSaysThatItKeepsCrossings()
+        {
+            var (exit, r) = Run("repair", m.Overlapping, m.Path_("auto_overlap.obj"), "--method", "auto");
+            AssertOk(exit, r);
+            Assert.Single(r["warnings"].AsArray(), w => S(w).Contains("self-intersections"));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("use method 'robust'"));
         }
 
         [Fact]
