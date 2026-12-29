@@ -149,7 +149,7 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, CheckSelfIntersections = false, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
+                var repair = new MeshAutoRepair(Mesh) { KeepHollowSpaces = false, PostRepairCleanup = true, KeepThinVolume = false, CheckSelfIntersections = false, KeepIntersectingFills = true, InvertedCache = applyCache?.Inverted };
                 ConfigureRepair?.Invoke(repair);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
@@ -245,6 +245,12 @@ namespace gs
             if (FallbackReason == "") {
                 if (partShare < 1 && scene_limits_decide(input, result, false, out bool sceneOk))
                     return sceneOk;
+                // (a clean result can have lost a part of a thin one too: the cleanups collapse what is small for the whole scene)
+                if (ExactResolve && with_thin_parts_kept(reference, result, out UsedInput) is DMesh3 kept) {
+                    result = kept;
+                    UsedExactResolve = true;
+                }
+                end_phase("thin_parts");
                 Mesh = result;
                 ResultReason = "";
                 return true;
@@ -268,17 +274,11 @@ namespace gs
                 }
                 bool fromResult = exact != null;
                 // (the cleanups of the repair stage can narrow a thin gap or plate, by far less than the volume check sees: then rather those of the input, where that can be resolved)
-                if (exact != null && MinVolumeIoU > 0 && CancelF() == false && thin_parts_changed(reference, result) is List<AxisAlignedBox3d> changed) {
-                    // (an open input has no exact result: there only these parts go back)
-                    DMesh3 asGiven = reference.CachedIsClosed ? reference : with_parts_as_given(result, reference, changed);
-                    DMesh3 ofInput = asGiven != null ? resolved_as_given(asGiven, reference) : null;
-                    // (of a cluster, a very thin part as given can be too thin for the whole: that would cost the repair by clusters)
-                    if (ofInput != null && (wholeScene.HasValue == false || has_degenerate_triangles(ofInput, wholeScene.Value) == false)) {
-                        exact = ofInput;
-                        if (asGiven == reference) {
-                            solidifyFrom = reference;
-                            fromResult = false;
-                        }
+                if (exact != null && with_thin_parts_kept(reference, result, out bool ofReference) is DMesh3 kept) {
+                    exact = kept;
+                    if (ofReference) {
+                        solidifyFrom = reference;
+                        fromResult = false;
                     }
                 }
                 if (exact == null && uncleanVolumePending) {

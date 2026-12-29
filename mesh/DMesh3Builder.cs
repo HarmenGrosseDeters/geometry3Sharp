@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -108,6 +108,12 @@ namespace g3
             Metadata.Add(new Dictionary<string, object>());
             nActiveMesh = index;
             return index;
+        }
+
+        internal void ReserveActiveMesh(int vertexCap, int triangleCap, int edgeCap = -1)
+        {
+            if (nActiveMesh >= 0 && nActiveMesh < Meshes.Count)
+                Meshes[nActiveMesh].ReserveCapacity(vertexCap, triangleCap, edgeCap);
         }
 
 

@@ -421,4 +421,21 @@ public class FilledHollowsTests
         Vector3d at = Assert.Single(RepairPipeline.RepairForPrint(file).Filled).Center;
         Assert.Contains(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"at ({at.x:G5}, {at.y:G5}, {at.z:G5})"), r.Message);
     }
+
+    // a flat gap at rounding level that another body crosses: the library counts it as no hollow space, so its mark has to name it
+    [Theory]
+    [InlineData(0.03, 0.003, 20, true)]
+    [InlineData(0.02, 0.004, 20, true)]
+    [InlineData(0.6, 0.05, 10, false)]
+    public void PrepareNamesANarrowGapThatIsClosed(double half, double flat, double x, bool closed)
+    {
+        DMesh3 file = Pocket(half, flat, 1.5, x);
+        RepairResult repair = RepairPipeline.RepairForPrint(file);
+        Assert.True(repair.Applied, repair.ResultReason);
+        Assert.Equal(0, repair.HollowSpacesFilled);
+        Assert.Equal(closed, repair.NarrowSpaceFilled);
+        PartPreparation.Result r = PartPreparation.Prepare(file, 160);
+        Assert.True(r.Printable, r.Message);
+        Assert.Equal(closed, r.Message.Contains(PartPreparation.NarrowSpace));
+    }
 }

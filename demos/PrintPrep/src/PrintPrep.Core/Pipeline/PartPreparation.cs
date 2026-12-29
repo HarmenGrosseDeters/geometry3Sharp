@@ -43,7 +43,7 @@ public static class PartPreparation
         {
             double mm = Extent(model) / inputExtent;
             var spaces = repair.Filled.Select(s => (s.Volume * mm * mm * mm, s.Center)).Concat((thickened ?? []).Select(s => (s.Volume, s.Center / mm))).ToList();
-            return At(model, made, message + Filled(spaces, repair.HollowSpacesFilled - repair.Filled.Count));
+            return At(model, made, message + Filled(spaces, repair.HollowSpacesFilled - repair.Filled.Count) + (repair.NarrowSpaceFilled ? NarrowSpace : ""));
         }
         if (repaired != null)
         {
@@ -121,6 +121,7 @@ public static class PartPreparation
         return string.Create(CultureInfo.InvariantCulture, $" {spaces.Count} hollow space{(spaces.Count == 1 ? " inside is" : "s inside are")} filled, {Small(spaces.Sum(s => s.Mm3))} mm3 in all: {each}{more} (places in the file).") + thin;
     }
 
+    internal const string NarrowSpace = " A narrow gap or space of the file is closed, at least in part.";
     private const int MaxNamed = 10;
     private static string Small(double mm3) => mm3.ToString(mm3 >= 0.01 ? "0.##" : "G2", CultureInfo.InvariantCulture);
     private static string ScaledUp(double size, double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";

@@ -76,8 +76,8 @@ Cases where the library reports success and the result can be wrong:
 - `MeshAutoRepair` on its own can drop almost the whole surface of a cracked file and return `true`, when the cracks are just
   wider than the welding distance. `SolidBooleanPipeline` with `InputRepair` checks for this.
 - `MeshRobustRepair`: a small part far from a large body can come out flat, with no mark ([#4386](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4386)).
-- `ExactMeshPartition`: a material can touch itself along a side that the rounding made, and the result still says
-  `RoundingClean` ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
+- `ExactMeshPartition`: where faces of two solids lie in one plane, a material can touch itself along a side that the
+  rounding made, and the result still says `RoundingClean` ([#4397](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4397)).
 - `TerrainSlopeDesign`: a wall that a toe reaches only at its start stays by design. `TerrainLeftAtToe` and `Message` name
   such places within `Tolerance` of the toe; the status is `Success` ([#3870](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3870)).
 - `MeshOffset` can leave out surface or gaps thinner than about a grid cell with status `Success`. `SurfaceComplete` and

@@ -860,6 +860,8 @@ namespace g3
         DMeshAABBTree3 nestingTree;
         bool nestingClosed;
         double[] areaEpsC, sizeAreaC, maxLengthC;
+        bool degenerateUsesAllBox;
+        double degenerateAreaSize;
         bool[] coarseC;
         double maxLength;
         bool anyCoarse;
@@ -1323,6 +1325,8 @@ namespace g3
             Diagnostics = diag;
             diagRec = null;
             largestDiagonal = double.NaN;
+            degenerateUsesAllBox = false;
+            degenerateAreaSize = double.NaN;
             SmallestRejectedDrift = double.PositiveInfinity;
             RemainingDefectAt = Vector3d.Zero;
             RemainingDefectLocated = false;
@@ -1611,6 +1615,9 @@ namespace g3
             // thin parts on the wrong side of the surface: also where nothing was found to repair, but not where parts still cross
             if (RemoveMisplacedParts && KeepMisplacedPartsOnThisThread == false && pairs.Count == 0 && crossed_left() == 0 && remove_misplaced_parts() > 0)
                 bad = degenerate_triangles();
+            // if repair moves expanded the bounding-box diagonal, raise the degenerate-area threshold to match
+            // MeshRobustRepair.NotCleanReason (never lowering it, and keeping the FarApart guard)
+            refresh_degenerate_diagonal(ref pairs, ref bad);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1645,6 +1652,66 @@ namespace g3
             if (diag != null)
                 diag_finish(bad, pairs, contactsLeft);
             return IsClean;
+        }
+
+        // Keeps the degenerate-area threshold aligned with MeshRobustRepair.NotCleanReason when vertex moves during
+        // apply() expand the triangle bounding-box diagonal. Strictly monotone (never lowers degenerateAreaSize) and
+        // preserves the FarApart guard and DegenerateAreaDiagonal overrides.
+        void refresh_degenerate_diagonal(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            if (!degenerateUsesAllBox || double.IsNaN(degenerateAreaSize) || double.IsNaN(largestDiagonal))
+                return;
+            const int MaxDiagRefreshRounds = 2;
+            bool anyEdited = false;
+            for (int r = 0; r < MaxDiagRefreshRounds; ++r) {
+                double finalDiag = triangle_bounds().DiagonalLength;
+                if (!(finalDiag > degenerateAreaSize) || !(finalDiag <= FarApart * largestDiagonal))
+                    break;
+                degenerateAreaSize = finalDiag;
+                double eps = relativeDegenerateArea * finalDiag * finalDiag;
+                for (int c = 0; c < areaEpsC.Length; ++c)
+                    areaEpsC[c] = eps;
+                bad = degenerate_triangles();
+                if (MaxPasses <= 0 || bad.Count == 0 || stopped)
+                    break;
+                long editsBefore = (long)Collapses + Flips + Moves + Zips + StripZips + ZeroLengthEdgesMerged + VertexRemovals + PositionSearchMoves + JointMoves + JointSampleMoves + ConflictMoves;
+                repair_passes(ref pairs, ref bad);
+                for (int round = 0; round < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                    bad = degenerate_triangles();
+                    pairs = intersecting_pairs();
+                    repair_passes(ref pairs, ref bad);
+                }
+                if (JointSearch && NoJointSearchOnThisThread == false && bad.Count > 0 && stopped == false)
+                    joint_stage(ref pairs, ref bad);
+                if (NoCornerRemovalOnThisThread == false && SearchWithoutPasses == false && bad.Count > 0) {
+                    bool cornerStoppedBefore = CornerStageStopped;
+                    corner_stage(ref pairs, ref bad);
+                    CornerStageStopped |= cornerStoppedBefore;
+                }
+                if (ConflictSearch && NoConflictSearchOnThisThread == false && NoJointSampleOnThisThread == false && stopped == false
+                    && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
+                    joint_sample_stage(ref pairs, ref bad);
+                long editsAfter = (long)Collapses + Flips + Moves + Zips + StripZips + ZeroLengthEdgesMerged + VertexRemovals + PositionSearchMoves + JointMoves + JointSampleMoves + ConflictMoves;
+                if (editsAfter > editsBefore)
+                    anyEdited = true;
+                else
+                    break;
+            }
+            if (anyEdited && PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0) {
+                int initialCrossedBefore = InitialCrossedContacts;
+                contact_order_stage(bad.Count == 0);
+                InitialCrossedContacts = initialCrossedBefore;
+            }
+            // Final sync runs after any edits (including contact_order_stage) so RemainingDegenerate / IsClean never
+            // lag behind the final triangle bounds.
+            double endDiag = triangle_bounds().DiagonalLength;
+            if (endDiag > degenerateAreaSize && endDiag <= FarApart * largestDiagonal) {
+                degenerateAreaSize = endDiag;
+                double eps = relativeDegenerateArea * endDiag * endDiag;
+                for (int c = 0; c < areaEpsC.Length; ++c)
+                    areaEpsC[c] = eps;
+                bad = degenerate_triangles();
+            }
         }
 
 
