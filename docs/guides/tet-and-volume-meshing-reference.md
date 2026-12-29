@@ -7,7 +7,21 @@ Settings, statuses and measured limits. Back to the [task page](meshing-2d-and-t
 ## 3D Tetrahedral Meshing (`MeshTetrahedralization`)
 
 - **Namespace & classes:** `gs.MeshTetrahedralization`, `gs.TetMeshMarkers`, `gs.TetMeshWriter`
-- **Input / mutability:** Takes any triangle mesh (including soups, open or self-intersecting meshes); builds a valid volumetric tetrahedral mesh via alpha wrap, 3D Delaunay refinement, flips, and smoothing.
+- **Input / mutability:** Takes any triangle mesh (including soups, open or self-intersecting meshes) and builds a valid volumetric tetrahedral mesh; the input is not changed.
+- **Two ways, chosen by itself (`Method`, default `Automatic`):**
+
+| Input and options | How the tets are made |
+|---|---|
+| closed, no size or wrap option set | without a wrap, by [`MeshEnvelopeTetrahedralization`](#tets-inside-a-closed-surface-without-a-wrap-meshenvelopetetrahedralization): the border lies within 0.1 % of the diagonal of the input, on both sides of it; few, large tets; hollow spaces stay empty |
+| the same, but that way refuses it | alpha wrap; `EnvelopeRefusal` says why, `Counts["envelope_fallback"]` is 1 |
+| open, or any size, wrap, crease or improvement option set, or all limits on the shape off, or `Method = AlphaWrap` | alpha wrap: the tets fill a surface around the input and enclose it; smaller tets near the surface |
+
+- **How often it is right:** on 176 closed Thingi10K models it had never seen the default gave a right result for 96 % (95 % interval 92 to 98 %), the wrap alone for 73 %. At the median a tenth of the tets, 0.2 instead of 2.5 % volume difference. On 49 further models it was 98 against 76 %. Numbers: [issue 4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8172038152), [second run](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8177553576).
+- **Time:** 1.4 times that of the wrap at the median, 2.7 times in total (49 models, 4 cores). Most models take seconds, a few take minutes: two that were very slow took 162 and 62 s, the wrap 15 and 7 s. Long thin triangles on nearly flat or gently curved faces are the reason; ask for the wrap there (next point). Memory: at most 3.5 GB in that run, 1.6 GB with the wrap.
+- **When to ask for the wrap (`Method = AlphaWrap`):** the tets have to enclose the input, every model has to be done in seconds, or many tets of about the same size are wanted. For smaller tets set a size (`TargetEdgeLength`, `TargetTetCount`), which selects the wrap too. An option set to its default value does not count as set.
+- **With a time limit (`CancelF`):** a cancel ends the call, also while it works without a wrap; the wrap is not tried then and `Result` is null. A limit that was enough for the wrap can now give no tets, so ask for the wrap where a limit counts.
+- **Which way it was:** `Counts["envelope"]` is 1 without the wrap; `Wrap` is null then and `UsedAlpha` is 0. `SmallPartsKept` is `false` if tiny parts or hollow spaces (below 1 % of the diagonal) were lost, added or joined to others; it is `null` for the wrap, which often loses them too.
+- **What follows from here to the next heading is about the wrap,** except the limits (`MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance`), `Fidelity` and `Targets`, which are the same for both.
 - **Guarantees & limits:** The result is a valid tetrahedral mesh; `TetMeshQuality.NotValidReason` checks it exactly (null when every tet is exactly positively oriented, every facet is matched or on the boundary, and the boundary is a closed 2-manifold). Reports target compliance (a measurement of the output, not a promise) (`Targets`) against `SliverDihedralDegrees` (default `10°`) and `MaxRadiusEdgeRatio` (default `2.0`). Boundary triangles receive a marker (nearest input triangle's group ID if present, else triangle ID) and tets receive a connected-component region ID.
 - **Default compound rescue (`RescueCompoundMaxBadTets = 4`):** On by default when `1..4` bad tets below `SliverDihedralDegrees` (or failing `MaxDihedralDegrees` when active) remain after the improvement and rescue passes.
 
@@ -23,7 +37,7 @@ Settings, statuses and measured limits. Back to the [task page](meshing-2d-and-t
 - **To accept more:** set the limit that `Error` names higher, eg `MaxWholeDistance = 0.05` for 5 % of the diagonal; `0` turns a distance or volume limit off, `RequireSameSolid = false` only reports other parts and holes of an input whose faces cross. `MaxVolumeError = 0` with `RequireSameTopology = false` turns all of them off, unless `MaxWholeDistance` or `RequireSameSolid` is set by hand, and gives the first try as it is.
 - **Limits that depend on others:** `RequireSameTopology = false` alone turns `RequireSameSolid` off too. `MaxRelativeDistance` looks at the vertices only and does not raise `MaxWholeDistance`: to accept 10 %, set both to `0.1`. With a `SurfaceTolerance` above `0.01` tets within that tolerance are accepted up to twice the tolerance, unless you set `MaxWholeDistance`.
 - **What the limits refuse:** on 200 random real models they refused 23 results that had another shape than the input and three that were right (surfaces 2.1, 2.4 and 3.7 % apart). The checks and finer tries took about 22 % more time in total, for half of the models less than 10 %.
-- **Cancel and tet counts:** a cancel during the check or a finer try returns `Cancelled` with the best try so far in `Result`. With `TargetTetCount` the limit is checked, but no finer try runs.
+- **Cancel and tet counts:** with the wrap, a cancel during the check or a finer try returns `Cancelled` with the best try so far in `Result`; without it a cancel leaves no tets. With `TargetTetCount` the limit is checked, but no finer try runs.
 - **Open inputs:** a finer wrap can go through an opening and follow the surface from both sides, a thin shell in place of the solid. Such a try stops before it is meshed, and so does one whose wrap has more than 400,000 triangles; `Error` says so. A finer try keeps the smallest tet size of the first and ends at 400,000 added points. Close the opening first (`MeshRobustRepair`), or accept the default try with `MaxVolumeError = 0` (an open input has no holes to compare, and its distance is measured from the input to the tets only).
 - **Numbers of a result (`Fidelity`):** `VolumeError` is the number judged: volume outside the input plus volume of the input without tets. One closed part that does not cross itself is measured by its exact signed volume (`VolumeDrift`, `NaN` for an open input); every other input by samples against the winding number (`ExcessVolume`, `MissingVolume`). `NaN` means that it cannot be measured, eg an open part that fills less than about 0.3 % of its bounding box; `Error` says so and the result is no `Success`. The largest vertex distances both ways are measured too.
 - **Exact where samples are not enough:** samples scatter, and triangles that are turned over mislead them. So near the limit (from about 3.7 % for a limit of 5 %) up to 16 times as many samples are taken, and exact booleans measure a closed input before samples refuse it, or if they still leave a doubt. An input that is not closed keeps the best estimate.
@@ -45,10 +59,10 @@ Settings, statuses and measured limits. Back to the [task page](meshing-2d-and-t
 
 ### Tets that fill the input itself (`KeepInputSurface`)
 
-The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurface = true` fills the input itself: the boundary of the tets lies on the input faces (within about 1e-6 of the diagonal), sharp edges and thin parts stay, and small parts need far fewer tets than a fine wrap. Example: [TetKeepSurfaceExample.cs](../examples/TetKeepSurfaceExample.cs), design: [TET_KEEP_SURFACE.md](../internal/design/TET_KEEP_SURFACE.md).
+The tets of the wrap fill a surface around the input, those without a wrap one within a tolerance of it. `KeepInputSurface = true` fills the input itself: the boundary of the tets lies on the input faces (within about 1e-6 of the diagonal), sharp edges and thin parts stay, and small parts need far fewer tets than a fine wrap. Example: [TetKeepSurfaceExample.cs](../examples/TetKeepSurfaceExample.cs), design: [TET_KEEP_SURFACE.md](../internal/design/TET_KEEP_SURFACE.md).
 
 - **Input:** closed, consistently oriented, no triangle without area, no faces that cross or touch, at most `KeepSurfaceMaxVertices` vertices (default `400`, after merging equal positions). Anything else is refused with `TetStatus.InputNotSupported`, and `Error` says why. Repair first with `MeshRobustRepair` if the input is defective.
-- **Hollow solids** are meshed with the space inside empty, unlike the default mesher, which refuses them.
+- **Hollow solids** are meshed with the space inside empty, unlike with the wrap, which refuses them.
 - **Guarantee:** every result passes `TetMeshQuality.NotValidReason`. The mesher never falls back to the wrap: if it cannot keep the surface, `Status` is `WorkLimitReached` or `SurfaceNotKept` and `Result` is null.
 - **Checks of the default mesher:** `MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance` and `MaxRelativeDistance` apply here too. There are no finer tries (`FidelityRetries`), because there is no wrap to refine.
 - **Angles are not guaranteed:** the improvement stops once at most 1 % of the tets are below 5°. Check `Targets`. A sharp edge or a thin wall of the input limits what is possible, and long thin parts are the usual reason for a miss.
@@ -77,27 +91,29 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 
 | You want | Use |
 |---|---|
-| tets from any input, also open or damaged, in the shortest time | `MeshTetrahedralization` with its defaults |
+| tets from any input, also open or damaged | `MeshTetrahedralization` with its defaults: this class for closed inputs, the wrap for the others |
+| the same in the shortest time, or tets that enclose the input | `MeshTetrahedralization` with `Method = AlphaWrap` |
 | fewer tets near the input's surface, with the wrap as fallback | `SurfaceTolerance` |
-| the fewest tets and the largest angles from a closed input, eg for a simulation that runs many times | `MeshEnvelopeTetrahedralization` |
+| another tolerance or edge length, or no fallback to the wrap | `MeshEnvelopeTetrahedralization` |
 | the input's own triangles as the border, small parts | `KeepInputSurface` |
 
-- **How often it works:** on 212 closed Thingi10K models it had never seen it gave a right result for 97 % (95 % interval 94 to 99 %), `SurfaceTolerance` for 86 % and the default for 81 %. On 100 closed CAD parts of one library it was 94 % (88 to 97 %) against 85 and 75 %. On 204 closed web models it was 78 % (72 to 83 %) against 67 % for `SurfaceTolerance`; models that cross themselves are the hard ones (88 of 130, the others 71 of 74). Scans are not measured yet. Numbers: [Measured](../algorithms/ENVELOPE_TET_MESHING.md#measured).
+- **How often it works:** on 212 closed Thingi10K models it had never seen it gave a right result for 97 % (95 % interval 94 to 99 %), `SurfaceTolerance` for 86 % and the wrap for 81 %. On 100 closed CAD parts of one library it was 94 % (88 to 97 %) against 85 and 75 %. On 204 closed web models it was 78 % (72 to 83 %) against 67 % for `SurfaceTolerance`; models that cross themselves are the hard ones (88 of 130, the others 71 of 74). Scans are not measured yet. Numbers: [Measured](../algorithms/ENVELOPE_TET_MESHING.md#measured).
 - **Input:** closed. Parts may cross or touch and become one solid; hollow spaces stay empty; a closed shell with some faces wound the wrong way is turned. An open surface is refused with `InputNotSupported`: close it first, eg with `MeshRobustRepair`.
 - **`Success`:** the tets are valid (`TetMeshQuality.NotValidReason`), no dihedral angle is below 1° and at most 1 % of the tets are below 5°. The limits on volume, parts, holes and distance are those of `MeshTetrahedralization` with the same names and defaults (`MaxVolumeError`, `RequireSameTopology`, `RequireSameSolid`, `MaxWholeDistance`).
 - **The tolerance holds one way:** no point of the tets' border is farther than `UsedTolerance` from the input. The other way, from the input to the border, is only measured and limited by `MaxWholeDistance` (2 %); read `Fidelity.WholeSurfaceDistance`. Sharp edges can move by the tolerance.
 - **What a `Success` does not promise:** parts and hollow spaces below 1 % of the diagonal (hollow spaces also if thinner than 0.2 %) can be lost or added, or joined to a part that they touch. `SmallPartsKept` is `false` then (`null` if not compared, eg with `RequireSameSolid = false`), and `Counts` has their numbers (`small_parts_input`, `small_parts`, `small_hollows_input`, `small_hollows`).
 
   One right at the limit can count as small on one side only, so compare the sums with `Fidelity.InputShape` and `ResultShape`. Where parts touch, the number of parts and holes can be uncertain: that is a success with `Fidelity.SolidTopology == NotComparable`, and `Fidelity.ShapeNote` says why.
-- **No success:** `Status` and `Error` say why. With `InputNotFollowed` and `TetsTooFlat` the tets are still in `Result`. There is no fallback to the wrap.
+- **Volume error:** `Fidelity.VolumeError` is the space that only one of input and tets fills, over the input's volume. On 206 right results on Thingi10K it is 0.5 % at the median, above 1 % for 56 of them and at most 4.9 %. With `MaxVolumeError = 0.01` a result above 1 % is no `Success`; one between 1 and 2 % is tried once more with half the tolerance.
+- **No success:** `Status` and `Error` say why. With `InputNotFollowed` and `TetsTooFlat` the tets are still in `Result`. The class has no fallback; `MeshTetrahedralization` goes on with the wrap then.
 - **Thin walls:** if a limit on the shape is missed, it runs once more with half the tolerance (`RetryFiner`). For walls near or below twice the tolerance set a smaller `Tolerance`.
 - **Sharp edges:** an input with edges sharper than about 5° is mostly refused with `TetsTooFlat`, as the tets there are as flat as the edge.
 - **Size:** `EdgeLength` (default 5 % of the diagonal) is the length aimed at inside; tets get smaller where the shape needs it.
-- **Time:** at the median about twice that of `MeshTetrahedralization` with its defaults (275 real models; three times above 10,000 triangles), seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, a work limit per input triangle, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `CancelF` ends the call.
+- **Time:** at the median about twice that of the wrap (275 real models; three times above 10,000 triangles), seconds for most models, minutes for some. The work is limited by counts (`MaxWork`, a work limit per input triangle, `MaxTets`), not by a clock: the result is the same on every machine and with any `MaxThreads`. `MaxThreads = 1` keeps everything on the calling thread; 0 (default) uses all cores. `CancelF` ends the call.
 
-### Limit: enclosed cavities are refused (#2081)
+### Limit of the wrap: enclosed cavities are refused (#2081)
 
-The alpha wrap sees the outer surface only, so the tets of a hollow solid (a closed inward shell nested inside an outward one, eg a box minus an inner box, a hollow sphere) would fill the cavity: one boundary shell, more volume. Such an input is refused: `Compute()` returns false with `Status` `TetStatus.CavityInput`, `Result` null, and `Error` naming the cavity and its encloser (triangle counts, first triangle, box).
+Without the wrap a hollow space stays empty, so this concerns inputs that go to the wrap. The alpha wrap sees the outer surface only, so the tets of a hollow solid (a closed inward shell nested inside an outward one, eg a box minus an inner box, a hollow sphere) would fill the cavity: one boundary shell, more volume. Such an input is refused: `Compute()` returns false with `Status` `TetStatus.CavityInput`, `Result` null, and `Error` naming the cavity and its encloser (triangle counts, first triangle, box).
 
 The nesting is the one `MeshPostRepairCleanup` uses for inverted components (interior samples, winding numbers, surfaces that do not meet; open components are not shells): a shell inside another with the *same* orientation (an insert in a housing, overlapping solids) is not a cavity and is meshed as the outer solid; disjoint solids are meshed as usual; an inside-out hollow solid is a cavity too, and so is a flipped insert (a closed inside-out part nested once in an outward one): the geometry cannot tell it from a cavity, so it is refused as one (mesh it with `FillEnclosedCavities`, or repair its orientation first).
 
@@ -145,7 +161,7 @@ It gets much worse when the interior size (`TargetEdgeLength`, `SizeFunction`) i
 
 ### Size Control: Curvature, Target Element Count, and Boundary Sizing
 
-All size-control options on `MeshTetrahedralization` are opt-in and off by default; leaving them at default values keeps the output bit-for-bit identical. See [TetMeshSizeControlExample.cs](../examples/TetMeshSizeControlExample.cs) for a compiled walkthrough and [TET_MESHING.md](../algorithms/TET_MESHING.md) §17.18–17.20 for design details and benchmarks.
+All size-control options on `MeshTetrahedralization` are opt-in and off by default. Setting one selects the alpha wrap, also for a closed input. See [TetMeshSizeControlExample.cs](../examples/TetMeshSizeControlExample.cs) for a compiled walkthrough and [TET_MESHING.md](../algorithms/TET_MESHING.md) §17.18–17.20 for design details and benchmarks.
 
 | Option | Default | Effect | Key limits & counts |
 |---|---|---|---|

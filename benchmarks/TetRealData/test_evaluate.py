@@ -57,9 +57,9 @@ class Evaluate(unittest.TestCase):
         self.assertIn("1 no result: [('9', 'library')]", text)
         self.assertFalse(ev.right({**rows["1", "library"]}, 0.2))
 
-    def test_the_default_has_the_judge_only(self):
-        _, _, (rows, _) = self.run_on(model(1, "default", sides=None))
-        self.assertTrue(ev.right(rows["1", "default"]))
+    def test_the_wrap_has_the_judge_only(self):
+        _, _, (rows, _) = self.run_on(model(1, "wrap", sides=None))
+        self.assertTrue(ev.right(rows["1", "wrap"]))
 
     def test_open_inputs_do_not_count_and_logs_are_read(self):
         web = "0123456789abcdef0123456789abcdef"

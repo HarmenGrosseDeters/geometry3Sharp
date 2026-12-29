@@ -428,5 +428,34 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(checkerLoops[i].BowtieVertices, checkerLoops2[i].BowtieVertices);
             }
         }
+
+        // walks that pass vertices two or three times: the loops, their order and their first vertices, which MeshBoundaryLoops and
+        // MeshRegionBoundaryLoops both take from here (#4018)
+        [Theory]
+        // the first part of 0 holds both passes of 1, so the search must go on to its next parts, and those are shorter than the part of 1
+        [InlineData("0 1 2 3 9 1 4 0 5 6 0 7 8", "1 0", "0 5 6|0 7 8|1 2 3 9|0 1 4")]
+        // only the third part of 0 is free, and it is the shortest of all
+        [InlineData("0 1 2 3 4 1 12 0 5 6 7 8 5 13 0 9 10", "1 5 0", "0 9 10|1 2 3 4|0 1 12|5 6 7 8|0 5 13")]
+        // once the part of 1 is cut out, what is left of the first part of 0 is shorter than the part of 5
+        [InlineData("0 1 2 3 1 4 0 5 6 7 8 5 9", "1 5 0", "1 2 3|0 1 4|5 6 7 8|0 5 9")]
+        public void Subloops_VerticesPassedSeveralTimes_ShortestFirst(string passed, string bowties, string expected)
+        {
+            List<int> walk = passed.Split(' ').Select(int.Parse).ToList(), twice = bowties.Split(' ').Select(int.Parse).ToList();
+            var mesh = new DMesh3();
+            for (int i = 0; i < 14; ++i) mesh.AppendVertex(new Vector3d(i, i * i, 0));
+            var edges = new List<int>();
+            for (int i = 0; i < walk.Count; ++i) {
+                int a = walk[i], b = walk[(i + 1) % walk.Count];
+                mesh.AppendTriangle(a, b, mesh.AppendVertex(new Vector3d(i, 0, 1)));
+                edges.Add(mesh.FindEdge(a, b));
+            }
+            List<EdgeLoop> loops = BoundarySubloops.Extract(mesh, walk, edges, twice);
+            Assert.Equal(expected.Split('|'), loops.Select(l => string.Join(" ", l.Vertices)));
+            foreach (EdgeLoop l in loops) {
+                Assert.Equal(twice, l.BowtieVertices);
+                for (int i = 0; i < l.Vertices.Length; ++i)
+                    Assert.Equal(mesh.FindEdge(l.Vertices[i], l.Vertices[(i + 1) % l.Vertices.Length]), l.Edges[i]);
+            }
+        }
     }
 }
