@@ -572,13 +572,18 @@ namespace g3
                 dists[i] = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : workDiag;
             }
             Array.Sort(dists);
-            double q50 = dists[count / 2];
             double q75 = dists[(count * 3) / 4];
             if (q75 < 1e-4 * workDiag)
                 return Math.Max(5.0 * q75, 1e-3 * workDiag);
 
-            double spread = q75 - q50;
-            double candidate = Math.Max(q50 + 4.0 * spread, Math.Max(2.5 * q75, 2e-3 * workDiag));
+            // On moved surfaces (decimation/remeshing), follow the upper tail (q95 / q98) rather than q50/q75
+            // so unchanged flat regions do not cut off shifted curved detail, while fencing both relative to q75
+            // so a >=5% AlphaWrap lid or cavity cap cannot inflate the match limit.
+            double q95 = dists[(count * 19) / 20];
+            double q98 = dists[(count * 49) / 50];
+            double tailRef = Math.Min(q95, 6.0 * q75);
+            double continuousRef = Math.Min(q98, 10.0 * q75);
+            double candidate = Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 2e-3 * workDiag));
             return MathUtil.Clamp(candidate, 1e-4 * workDiag, 0.05 * workDiag);
         }
 

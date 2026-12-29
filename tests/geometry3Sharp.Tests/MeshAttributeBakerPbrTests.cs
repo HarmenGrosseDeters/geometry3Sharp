@@ -470,5 +470,83 @@ namespace geometry3Sharp.Tests
             Assert.True(reused.Compute(), reused.Error);
             Assert.Equal(par.BaseColor.Length, reused.BaseColor.Length);
         }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_AutoDist_FlatDominatedDecimation_And_MovedLidFence()
+        {
+            // Grid of 10x10 quads (200 triangles) on z = 0 as source (red).
+            DMesh3 src = new DMesh3();
+            src.EnableVertexNormals(Vector3f.AxisZ);
+            src.EnableVertexUVs(Vector2f.Zero);
+            int n = 10;
+            for (int j = 0; j <= n; ++j)
+            {
+                for (int i = 0; i <= n; ++i)
+                {
+                    double x = (double)i / n;
+                    double y = (double)j / n;
+                    src.AppendVertex(new NewVertexInfo(new Vector3d(x, y, 0), Vector3f.AxisZ, Vector3f.One, new Vector2f((float)x, (float)y)));
+                }
+            }
+            int stride = n + 1;
+            for (int j = 0; j < n; ++j)
+            {
+                for (int i = 0; i < n; ++i)
+                {
+                    int a = j * stride + i, b = a + 1, c = a + stride + 1, d = a + stride;
+                    src.AppendTriangle(a, b, c);
+                    src.AppendTriangle(a, c, d);
+                }
+            }
+
+            // Target 1: flat-dominated moved mesh (mimics af1504fd (b) where q50=0, q75~5e-4*diag, smooth upper tail up to ~0.0045*diag).
+            // Old q50+4*spread clamped at 2e-3*diag and left the shifted strip unmatched.
+            DMesh3 movedTail = new DMesh3(src);
+            double diag = src.CachedBounds.DiagonalLength; // sqrt(2)
+            foreach (int vid in movedTail.VertexIndices())
+            {
+                Vector3d p = movedTail.GetVertex(vid);
+                double z = 0.0;
+                if (p.x > 0.55)
+                {
+                    double t = (p.x - 0.55) / 0.45;
+                    z = 0.0045 * diag * t * t;
+                }
+                movedTail.SetVertex(vid, new Vector3d(p.x, p.y, z));
+            }
+            var mats = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+            var bakerTail = new MeshAttributeBaker(src, movedTail)
+            {
+                Width = 64, Height = 64, DilationPixels = 0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(bakerTail.Compute(), bakerTail.Error);
+            Assert.True(bakerTail.EffectiveMaxMatchDistance > 0.0045 * diag, $"Expected autoDist > 0.0045*diag, got {bakerTail.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.Equal(0, bakerTail.UnmatchedTexelCount);
+
+            // Target 2: moved mesh (all vertices offset by 0.002*diag) plus a 10% AlphaWrap-style lid raised to 0.06*diag.
+            // Outlier fence on q95/q98 must keep autoDist below 0.06*diag so the lid stays unmatched (never silently filled).
+            DMesh3 movedWithLid = new DMesh3(src);
+            foreach (int vid in movedWithLid.VertexIndices())
+            {
+                Vector3d p = movedWithLid.GetVertex(vid);
+                double z = p.x >= 0.9 ? 0.06 * diag : 0.002 * diag;
+                movedWithLid.SetVertex(vid, new Vector3d(p.x, p.y, z));
+            }
+            var bakerLid = new MeshAttributeBaker(src, movedWithLid)
+            {
+                Width = 64, Height = 64, DilationPixels = 4,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats
+            };
+            Assert.True(bakerLid.Compute(), bakerLid.Error);
+            Assert.True(bakerLid.EffectiveMaxMatchDistance < 0.05 * diag, $"Expected fenced autoDist < 0.05*diag, got {bakerLid.EffectiveMaxMatchDistance / diag:G4}*diag");
+            Assert.True(bakerLid.UnmatchedTexelCount > 100, $"Expected lid unmatched texels, got {bakerLid.UnmatchedTexelCount}");
+            // Verify a texel in the middle of the raised lid (x~0.95, y~0.5) stayed unmatched and unfilled.
+            int lidIdx = 32 * 64 + 61;
+            Assert.True(bakerLid.UnmatchedMask[lidIdx]);
+            Assert.Equal(0.0f, bakerLid.BaseColor[4 * lidIdx + 3]);
+        }
     }
 }
