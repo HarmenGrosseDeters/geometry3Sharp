@@ -149,11 +149,15 @@ namespace gs
         }
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
-        bool Judge()
+        bool Judge(bool volumesToo = true)
         {
             DMesh3 solid = SolidToFollow();
             if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
             if (RequireSameSolid && !CompareSolid() || LimitOn(MaxWholeDistance) && !MeasureWholeDistance()) return false;
+            return !volumesToo || JudgeVolumes(solid);
+        }
+        bool JudgeVolumes(DMesh3 solid)
+        {
             // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
             // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
             bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
@@ -174,21 +178,29 @@ namespace gs
             return true;
         }
         // the same checks for tets of another method (MeshEnvelopeTetrahedralization): Fidelity, and what they miss of the limits, distance among them. false: cancelled
-        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, out List<string> misses, out bool distance)
+        // sideBySide: the exact volumes, which take longest, are measured on another thread beside the rest
+        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, bool sideBySide, out List<string> misses, out bool distance)
         {
-            misses = null; distance = false; shared = structures;
+            misses = null; distance = false; shared = structures; Func<bool> cancel = cancel_or_null(); SideWork<bool> beside = null;
             try {
-                Result = tets; Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared);
+                Result = tets;
                 // (tets that can lie inside the input as well as outside of it: the drift would let one cancel the other)
-                var volumes = new TetMeshFidelity(); if (LimitOn(MaxVolumeError) && !volumes.MeasureVolumesExactly(tets, Mesh, cancel_or_null()) || !Judge()) return false;
-                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes);
+                var volumes = new TetMeshFidelity();
+                if (LimitOn(MaxVolumeError)) {
+                    DMesh3[] sides = shared.Sides(Mesh, cancel); if (sides == null) return false;
+                    if (sideBySide) beside = new SideWork<bool>(stopped => volumes.MeasureVolumesExactly(tets, Mesh, stopped, sides));
+                    else if (!volumes.MeasureVolumesExactly(tets, Mesh, cancel, sides)) return false;
+                }
+                Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared); if (!Judge(volumesToo: false)) return false;
+                if (beside != null && !beside.Wait(cancel, out _)) return false;
+                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes); else if (!JudgeVolumes(SolidToFollow())) return false;
                 misses = Misses(Fidelity, smallOnesCount: false); distance = LimitOn(MaxWholeDistance) && !(Fidelity.WholeSurfaceDistance <= MaxWholeDistance * Mesh.GetBounds().DiagonalLength);
                 return true;
             }
-            finally { Result = null; shared = null; }
+            finally { beside?.Stop(); Result = null; shared = null; }
         }
         bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
-        static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
+        internal static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
         static bool same_counts(TetMeshFidelity f) { return f.SolidTopology == TetMeshFidelity.TopologyResult.Same && f.InputShape.HasValue && f.InputShape.Value.ToString() == f.ResultShape.ToString(); }
         // what the result misses of the limits, in words (whole: false: without RequireSameSolid and MaxWholeDistance; smallOnesCount: false: RequireSameTopology goes by the parts, holes and hollow spaces of SolidTopology

@@ -59,6 +59,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(said(Together(parts)), said(WithGaps(parts)));
         }
 
+        // large inputs take the four moved solids one after the other, for the memory: the answer is that of the small ones
+        [Theory, InlineData(20, true), InlineData(66, false)]
+        public void MovedSolids_OfLargeInputs_AreCountedToo(int edge, bool beside)
+        {
+            DMesh3 ball(double x) { var g = new Sphere3Generator_NormalizedCube() { EdgeVertices = edge, Radius = 5 }; g.Generate(); DMesh3 b = g.MakeDMesh(); new MergeCoincidentEdges(b).Apply(); MeshTransforms.Translate(b, x, 0.1, 0.2); return new DMesh3(b, true); }
+            DMesh3 m = Together(ball(0), ball(7), ball(20)); Assert.True(m.IsClosed()); Assert.Equal(beside, TetMeshFidelity.few_enough_beside(m.TriangleCount));
+            TetMeshFidelity.Shells least = default, most = default; least.Parts = least.Holes = least.Hollows = 99;
+            Assert.True(TetMeshFidelity.counts_if_moved(m, m.GetBounds().DiagonalLength, null, ref least, ref most));
+            Assert.Equal((2, 2, 0, 0, 0, 0), (least.Parts, most.Parts, least.Holes, most.Holes, least.Hollows, most.Hollows));
+        }
+
         [Fact]
         public void FilledHole_WhereFacesCross_IsReported()
         {
