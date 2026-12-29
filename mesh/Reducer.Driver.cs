@@ -48,8 +48,8 @@ namespace g3
         /// vertices (evenly by id) to the result. On real models the true largest distance was up to 3 times as large in three of four results, and over
         /// 6 times in one of ten: a small spot can be missed, eg one result triangle that cuts across a curve; measure it with
         /// MeshHausdorffDistance. A value of some percent of the model's size means that whole parts have lost their shape, which happens when TargetReached is false or the target is close to the fewest triangles the mesh can have.
-        /// The distances are measured when the value is read for the first time, so read it before you change the mesh: afterwards only the first
-        /// of the two values is left, which does not see a thin part that draws back along its own faces. 0 after FastCollapsePass.
+        /// The distances are measured when the value is read for the first time, so read it before you change the mesh. NaN if they can't be measured: the
+        /// mesh was changed before the first read, no triangle is left, or the input had vertices that are not finite. 0 after FastCollapsePass.
         /// </summary>
         public double LargestErrorEstimate { get { measure_input_samples(); return largestError; } }
 
@@ -78,7 +78,7 @@ namespace g3
         // vertices of the input, evenly by id
         List<Vector3d> input_samples()
         {
-            if (ErrorSamples <= 0 || NonFiniteVertices > 0)
+            if (ErrorSamples <= 0)
                 return null;
             var samples = new List<Vector3d>();
             int step = (mesh.VertexCount + ErrorSamples - 1) / ErrorSamples, i = 0;
@@ -96,8 +96,12 @@ namespace g3
         {
             List<Vector3d> samples = inputSamples;
             inputSamples = null;
-            if (samples == null || mesh.TriangleCount == 0 || mesh.ShapeTimestamp != inputSamplesStamp)
+            if (samples == null)
                 return;
+            if (mesh.TriangleCount == 0 || mesh.ShapeTimestamp != inputSamplesStamp || NonFiniteVertices > 0) {
+                largestError = double.NaN;      // (not the errors to the planes alone: they can be far too low)
+                return;
+            }
             var tree = new DMeshAABBTree3(mesh, true);
             foreach (Vector3d v in samples) {
                 // (stops at the first triangle no farther than the largest distance so far)

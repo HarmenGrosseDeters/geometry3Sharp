@@ -104,9 +104,40 @@ namespace geometry3Sharp.Tests
             // (read before the change: it stays)
             MeshTransforms.Translate(c, 100 * Vector3d.AxisX);
             Assert.Equal(first, r.LargestErrorEstimate);
-            // (first read after the change: the vertices can't be compared any more)
+            // (first read after the change: it can't be measured any more and says so, also when read again)
             MeshTransforms.Translate(changed, 100 * Vector3d.AxisX);
-            Assert.Equal(old, moved.LargestErrorEstimate);
+            Assert.True(double.IsNaN(moved.LargestErrorEstimate) && double.IsNaN(moved.LargestErrorEstimate));
+            // (one removed triangle is a change too; the next reduction starts again)
+            Reducer cut = Reduce(changed = new DMesh3(m), 0.1);
+            changed.RemoveTriangle(changed.TriangleIndices().First());
+            Assert.True(double.IsNaN(cut.LargestErrorEstimate));
+            cut.ReduceToTriangleCount(changed.TriangleCount);
+            Assert.Equal(0, cut.LargestErrorEstimate);
+            // (nothing left)
+            cut.ReduceToTriangleCount(changed.TriangleCount - 2);
+            foreach (int t in changed.TriangleIndices().ToList())
+                changed.RemoveTriangle(t);
+            Assert.True(double.IsNaN(cut.LargestErrorEstimate));
+        }
+
+        class RemovesAll : Reducer
+        {
+            public RemovesAll(DMesh3 m) : base(m) { CheckSelfIntersections = false; }
+            protected override void Precompute(bool bMeshIsClosed = false)
+            {
+                foreach (int t in mesh.TriangleIndices().ToList())
+                    mesh.RemoveTriangle(t);
+            }
+        }
+
+        [Fact]
+        public void NoTriangleLeft_IsNotMeasured()
+        {
+            DMesh3 m = ThinLeaves(1, 4);
+            var r = new RemovesAll(m);
+            r.ReduceToTriangleCount(5);
+            Assert.Equal(0, m.TriangleCount);
+            Assert.True(double.IsNaN(r.LargestErrorEstimate));
         }
 
         [Fact]
@@ -159,7 +190,7 @@ namespace geometry3Sharp.Tests
             c.SetVertex(20, new Vector3d(double.NaN, 0, 0));
             Reducer r = Reduce(c, 0.5);
             Assert.Equal(1, r.NonFiniteVertices);
-            Assert.True(MathUtil.IsFinite(r.LargestErrorEstimate), $"{r.LargestErrorEstimate}");
+            Assert.True(double.IsNaN(r.LargestErrorEstimate), $"{r.LargestErrorEstimate}");
         }
     }
 }
