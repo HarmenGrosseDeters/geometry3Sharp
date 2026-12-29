@@ -735,6 +735,27 @@ namespace geometry3Sharp.Tests
                             }
                         }
             }
+
+            // Non-zero origin scaled by 2^k keeps vertices and triangles bit-identical away from the margin floor.
+            HeightGrid gz1 = HillsAndCliffs(33, 33, x0: 100.0, y0: 200.0, cell: 1.0);
+            TerrainTilePyramid pz1 = Run(gz1, tileSize: 16, levels: 3, eps: 0.2);
+            foreach (double s in new[] { 1.0 / 1024.0, 1024.0 }) {
+                var gzs = new HeightGrid(gz1.Z.Select(v => v * s).ToArray(), gz1.NX, gz1.NY, gz1.X0 * s, gz1.Y0 * s, gz1.CellSize * s);
+                TerrainTilePyramid pzs = Run(gzs, tileSize: 16, levels: 3, eps: 0.2 * s);
+                for (int l = 0; l < 3; ++l)
+                    for (int ty = 0; ty < pz1.TilesY; ++ty)
+                        for (int tx = 0; tx < pz1.TilesX; ++tx) {
+                            TerrainTile a = pz1.GetTile(tx, ty, l), b = pzs.GetTile(tx, ty, l);
+                            Assert.Equal(a.MeshWithWalls.VertexCount, b.MeshWithWalls.VertexCount);
+                            Assert.Equal(a.MeshWithWalls.TriangleCount, b.MeshWithWalls.TriangleCount);
+                            foreach (int vid in a.MeshWithWalls.VertexIndices()) {
+                                Vector3d pa = a.MeshWithWalls.GetVertex(vid), pb = b.MeshWithWalls.GetVertex(vid);
+                                Assert.Equal(s * pa.x, pb.x);
+                                Assert.Equal(s * pa.y, pb.y);
+                                Assert.Equal(s * pa.z, pb.z);
+                            }
+                        }
+            }
         }
 
         [Fact]
@@ -764,6 +785,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hPar1, hSer);
             Assert.Equal(hPar1, hRev);
             Assert.Equal(hPar1, hShuf);
+
+            // Also verify determinism when synchronous seam rescue actually executes (multi-pass rescue).
+            HeightGrid gr = MakeRoughTerrain(65, 65, 7);
+            TerrainTilePyramid prPar1 = Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false);
+            Assert.True(prPar1.TotalRescuePasses >= 1);
+            ulong hrPar1 = HashPyramid(prPar1);
+            ulong hrPar2 = HashPyramid(Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false));
+            ulong hrSer, hrRev, hrShuf;
+            try {
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = 0;
+                hrSer = HashPyramid(Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false));
+                gParallel.SerialOrderOnThisThread = -1;
+                hrRev = HashPyramid(Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false));
+                gParallel.SerialOrderOnThisThread = 42;
+                hrShuf = HashPyramid(Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false));
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+                gParallel.SerialOrderOnThisThread = prevOrder;
+            }
+            Assert.Equal(hrPar1, hrPar2);
+            Assert.Equal(hrPar1, hrSer);
+            Assert.Equal(hrPar1, hrRev);
+            Assert.Equal(hrPar1, hrShuf);
         }
 
         [Fact]
@@ -830,6 +875,25 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute());
             Assert.Equal(TerrainTilePyramidStatus.Ok, p.Status);
             Assert.NotNull(p.GetTile(0, 0, 0));
+
+            // Step 3 (wall build) also polls CancelF.
+            bool prevSerial = gParallel.SerialOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = true;
+                int totalPolls = 0;
+                p.Grid = HillsAndCliffs(33, 33);
+                p.TileSize = 16;
+                p.LevelCount = 1;
+                p.HeightError = 0.1;
+                p.CancelF = () => { Interlocked.Increment(ref totalPolls); return false; };
+                Assert.True(p.Compute());
+                int polls = 0;
+                p.CancelF = () => Interlocked.Increment(ref polls) >= totalPolls;
+                Assert.False(p.Compute());
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.Status);
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+            }
         }
 
         [Fact]
@@ -940,6 +1004,7 @@ namespace geometry3Sharp.Tests
             g[9, 9] = double.NaN;
             TerrainTilePyramid p = Run(g, tileSize: 8, levels: 2, eps: 0.1);
             Assert.Null(CheckSameLevelSeams(p, g));
+            AssertCrossLevelWallsCoverAllPairs(p, g);
             for (int l = 0; l < p.LevelCount; ++l)
                 for (int ty = 0; ty < p.TilesY; ++ty)
                     for (int tx = 0; tx < p.TilesX; ++tx) {
@@ -959,19 +1024,134 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void CenteredNegativeOriginNonDyadic_AllConvergeWithoutDrop()
+        {
+            // Smooth sine terrain spanning y = 0 with non-dyadic CellSize = 0.3 (repro for F1).
+            double y0 = -500.9, cell = 0.3;
+            int ts = 8, ny = 1681, nx = 17;
+            var gSmooth = new HeightGrid(new double[nx * ny], nx, ny, -2.5, y0, cell);
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i)
+                    gSmooth[i, j] = 10.0 * Math.Sin(i * 0.2) * Math.Cos(j * 0.2);
+            TerrainTilePyramid pSmooth = Run(gSmooth, tileSize: ts, levels: 2, eps: 0.1);
+            AssertValidTileSurfaceAndWalls(pSmooth, gSmooth);
+            Assert.Null(CheckSameLevelSeams(pSmooth, gSmooth));
+
+            // Centered grids with a steep cliff across the zero-crossing seam.
+            foreach (var (cy0, cCell, cTs) in new[] {
+                (-250.0, 0.1, 16),
+                (-500.0, 0.1, 16),
+                (-1000.0, 0.2, 16),
+                (-500.0, 0.3, 8),
+                (-1000.9, 0.3, 8),
+            }) {
+                int mid = (int)Math.Floor(-cy0 / cCell);
+                int j0 = (mid / cTs) * cTs;
+                int cny = j0 + cTs + 9;
+                int cnx = 2 * cTs + 1;
+                var g = new HeightGrid(new double[cnx * cny], cnx, cny, -cTs * cCell, cy0, cCell);
+                for (int j = j0; j <= j0 + cTs && j < cny; ++j) {
+                    g[cTs, j] = (j % 2 == 0) ? 5.0 : 0.0;
+                    g[cTs - 1, j] = 2.5;
+                    g[cTs + 1, j] = -2.5;
+                }
+                TerrainTilePyramid p = Run(g, tileSize: cTs, levels: 2, eps: 0.1);
+                AssertValidTileSurfaceAndWalls(p, g);
+                Assert.Null(CheckSameLevelSeams(p, g));
+                AssertCrossLevelWallsCoverAllPairs(p, g);
+            }
+        }
+
+        [Fact]
+        public void OrphanNodesAndOneSidedCoastline_DoNotAffectDatumOrSeamBottoms()
+        {
+            // Unused orphan node on a shared seam surrounded by a 3x3 NaN moat must not pull SharedDatumZ or SeamBottomV.
+            HeightGrid g = HillsAndCliffs(33, 33);
+            for (int dj = -1; dj <= 1; ++dj)
+                for (int di = -1; di <= 1; ++di)
+                    if (di != 0 || dj != 0) g[16 + di, 8 + dj] = double.NaN;
+            g[16, 8] = -1e6;
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.1);
+            Assert.True(p.SharedDatumZ > -100.0 && p.SharedDatumZ < 100.0, $"Orphan polluted SharedDatumZ={p.SharedDatumZ}");
+            Assert.True(p.SeamBottomV[1, 0] > -100.0, $"Orphan polluted SeamBottomV={p.SeamBottomV[1, 0]}");
+            AssertCrossLevelWallsCoverAllPairs(p, g);
+
+            // Extreme -1e308 orphan node must not cause overflow InvalidInput.
+            g[16, 8] = -1e308;
+            TerrainTilePyramid pExt = Run(g, tileSize: 16, levels: 2, eps: 1e307);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pExt.Status);
+
+            // One-sided coastline at -1e308 (neighbor tile completely NaN) emits zero walls and succeeds.
+            var gCoast = new HeightGrid(new double[9 * 5], 9, 5, 0, 0, 1.0);
+            for (int j = 0; j < 5; ++j)
+                for (int i = 0; i < 9; ++i)
+                    gCoast[i, j] = (i <= 4) ? -1e308 : double.NaN;
+            TerrainTilePyramid pCoast = Run(gCoast, tileSize: 4, levels: 2, eps: 1e307);
+            Assert.True(double.IsNaN(pCoast.SeamBottomV[1, 0]));
+            Assert.Equal(pCoast.GetTile(0, 0, 0).SurfaceMesh.TriangleCount, pCoast.GetTile(0, 0, 0).MeshWithWalls.TriangleCount);
+            AssertCrossLevelWallsCoverAllPairs(pCoast, gCoast);
+        }
+
+        [Fact]
+        public void TerrainGridTin_WithoutHook_MatchesMasterMarginBits()
+        {
+            var g = new HeightGrid(new double[65 * 33], 65, 33, 1234.5, 6789.1, 0.7);
+            g[1, 0] = 11.4;
+            var tin = new TerrainGridTin { Grid = g, Epsilon = 0.1 };
+            Assert.True(tin.Compute());
+            Assert.Equal(0x3DC9DE0FBE608BC1L, BitConverter.DoubleToInt64Bits(tin.SurfaceError));
+        }
+
+        [Fact]
+        public void FrozenSeamHook_DiagonalSplitUsesExactIntegerNode()
+        {
+            // For dx=22, k=15: 0.0 + (15.0 / 22.0) * 22.0 == 14.999999999999998 < 15.0, exercising snapSplitBorder.
+            int nx = 23, ny = 3;
+            var g = new HeightGrid(new double[nx * ny], nx, ny, 0, 0, 1.0);
+            g[15, 0] = 5.0;
+            var tin = new TerrainGridTin {
+                Grid = g,
+                Epsilon = 0.1,
+                SeamHook = new TerrainGridTinSeamHook {
+                    GlobalX0 = 0, GlobalY0 = 0, GlobalNX = nx, GlobalNY = ny, OriginI = 0, OriginJ = 0,
+                    FrozenSouth = new[] { 0, 22 },
+                    AllowSeamSplit = true
+                }
+            };
+            Assert.True(tin.Compute(), tin.Status + ": " + tin.Message);
+            foreach (Vector3d v in tin.Result.Vertices()) {
+                if (Math.Abs(v.y) < 1e-12)
+                    Assert.Equal(Math.Floor(v.x), v.x);
+            }
+        }
+
+        [Fact]
         public void RescuePassLimit_ReturnsFailed()
         {
-            var p = new TerrainTilePyramid {
-                Grid = MakeRoughTerrain(65, 65, 7),
+            HeightGrid g = MakeRoughTerrain(65, 65, 7);
+            var pFail = new TerrainTilePyramid {
+                Grid = g,
                 TileSize = 16,
                 LevelCount = 3,
                 HeightError = 0.15,
                 UseWallLockedPrepass = false,
                 MaxRescuePassesOverride = 1
             };
-            Assert.False(p.Compute());
-            Assert.Equal(TerrainTilePyramidStatus.Failed, p.Status);
-            Assert.Contains("rescue pass limit", p.Message);
+            Assert.False(pFail.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.Failed, pFail.Status);
+            Assert.Contains("rescue pass limit", pFail.Message);
+
+            // Exact boundary: cap == 2 succeeds with TotalRescuePasses == 2 (kills > vs >=).
+            var pExact = new TerrainTilePyramid {
+                Grid = g,
+                TileSize = 16,
+                LevelCount = 3,
+                HeightError = 0.15,
+                UseWallLockedPrepass = false,
+                MaxRescuePassesOverride = 2
+            };
+            Assert.True(pExact.Compute(), pExact.Status + ": " + pExact.Message);
+            Assert.Equal(2, pExact.TotalRescuePasses);
         }
 
         [Fact]

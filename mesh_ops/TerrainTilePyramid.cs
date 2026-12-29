@@ -242,21 +242,22 @@ namespace gs
             if (IsCancelled())
                 return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
 
-            // Scan valid cells and global vertical extent (HeightGrid.IsData excludes NaN and +/-Infinity).
+            // Scan valid cells and global vertical extent over corners of valid cells only
+            // (HeightGrid.IsData excludes NaN and +/-Infinity; unused orphan nodes do not shift SharedDatumZ).
             double globalMinZ = double.PositiveInfinity, globalMaxZ = double.NegativeInfinity;
             bool anyValidCell = false;
-            for (int cj = 0; cj < g.NY - 1 && !anyValidCell; ++cj)
-                for (int ci = 0; ci < g.NX - 1 && !anyValidCell; ++ci)
-                    if (CellOk(g, ci, cj)) anyValidCell = true;
+            for (int cj = 0; cj < g.NY - 1; ++cj)
+                for (int ci = 0; ci < g.NX - 1; ++ci) {
+                    if (!CellOk(g, ci, cj)) continue;
+                    anyValidCell = true;
+                    double z00 = g[ci, cj], z10 = g[ci + 1, cj], z01 = g[ci, cj + 1], z11 = g[ci + 1, cj + 1];
+                    double lo = Math.Min(Math.Min(z00, z10), Math.Min(z01, z11));
+                    double hi = Math.Max(Math.Max(z00, z10), Math.Max(z01, z11));
+                    if (lo < globalMinZ) globalMinZ = lo;
+                    if (hi > globalMaxZ) globalMaxZ = hi;
+                }
             if (!anyValidCell)
                 return Fail(TerrainTilePyramidStatus.NoData, "Grid contains no valid cell with data.");
-
-            for (int k = 0; k < g.Z.Length; ++k) {
-                double z = g.Z[k];
-                if (!HeightGrid.IsData(z)) continue;
-                if (z < globalMinZ) globalMinZ = z;
-                if (z > globalMaxZ) globalMaxZ = z;
-            }
             double sharedDatumZ = 0.5 * globalMinZ + 0.5 * globalMaxZ;
             if (!IsFinite(sharedDatumZ))
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "Shared vertical datum overflows finite double range.");
@@ -524,6 +525,7 @@ namespace gs
                 var finalized = new TerrainTile[tilesX * tilesY];
                 var wallErrors = new string[tilesX * tilesY];
                 gParallel.ForIndex(tilesX * tilesY, flatIdx => {
+                    if (cancelCheck()) return;
                     int tx = flatIdx % tilesX, ty = flatIdx / tilesX;
                     TileExtent(g, TileSize, tx, ty, out int ci0, out int cj0, out int ci1, out int cj1);
                     Vector3d origin = new Vector3d(
@@ -555,6 +557,9 @@ namespace gs
                         eps, rt.SurfaceError, rt.NodeError, origin,
                         rt.Mesh, withWalls);
                 });
+
+                if (Volatile.Read(ref cancelled) != 0)
+                    return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
 
                 for (int flatIdx = 0; flatIdx < wallErrors.Length; ++flatIdx) {
                     if (wallErrors[flatIdx] != null)
@@ -652,10 +657,12 @@ namespace gs
         static bool TryComputeSeamBottomZ(HeightGrid g, bool isVert, int fixedIdx, int s0, int s1, double wallDrop, out double zBottom)
         {
             double minZ = double.PositiveInfinity;
-            for (int s = s0; s <= s1; ++s) {
-                double z = isVert ? g[fixedIdx, s] : g[s, fixedIdx];
-                if (HeightGrid.IsData(z) && z < minZ)
-                    minZ = z;
+            for (int s = s0; s < s1; ++s) {
+                if (!BothSidesHaveDataStep(g, isVert, fixedIdx, s)) continue;
+                double za = isVert ? g[fixedIdx, s] : g[s, fixedIdx];
+                double zb = isVert ? g[fixedIdx, s + 1] : g[s + 1, fixedIdx];
+                if (za < minZ) minZ = za;
+                if (zb < minZ) minZ = zb;
             }
             if (double.IsInfinity(minZ)) {
                 zBottom = double.NaN;
@@ -769,8 +776,10 @@ namespace gs
                     var pts = new List<Vector2d>();
                     while (k < arr.Length) {
                         int s = arr[k];
-                        double wx = isVert ? g.X0 + fixedIdx * g.CellSize : g.X0 + (s0 + s) * g.CellSize;
-                        double wy = isVert ? g.Y0 + (s0 + s) * g.CellSize : g.Y0 + fixedIdx * g.CellSize;
+                        // Use strip-local origin/indices so TerrainGridTin.snap_index never suffers cancellation
+                        // on origin-centered grids with non-dyadic CellSize.
+                        double wx = isVert ? strip.X0 + (fixedIdx - ci0) * strip.CellSize : strip.X0 + s * strip.CellSize;
+                        double wy = isVert ? strip.Y0 + s * strip.CellSize : strip.Y0 + (fixedIdx - cj0) * strip.CellSize;
                         pts.Add(new Vector2d(wx, wy));
                         if (k + 1 >= arr.Length || !BothSidesHaveDataStep(g, isVert, fixedIdx, s0 + arr[k]))
                             break;

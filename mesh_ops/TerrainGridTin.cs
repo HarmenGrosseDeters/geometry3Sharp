@@ -452,8 +452,7 @@ namespace gs
             double extX = (gnx - 1) * g.CellSize, extY = (gny - 1) * g.CellSize;
             double extMult = hook != null ? 3.0 : 2.0;
             double dx = u * (Math.Abs(gx0) + extMult * extX), dy = u * (Math.Abs(gy0) + extMult * extY);
-            double dm = Math.Max(Math.Abs(dx), Math.Abs(dy));
-            double delta = dm == 0 ? 0 : dm * Math.Sqrt((dx / dm) * (dx / dm) + (dy / dm) * (dy / dm));
+            double delta = Math.Sqrt(dx * dx + dy * dy);
             double d = 0;
             int nx = g.NX, ny = g.NY;
             for (int j = 0; j < ny; ++j)
@@ -464,9 +463,16 @@ namespace gs
                     if (j + 1 < ny && HeightGrid.IsData(g[i, j + 1])) d = Math.Max(d, Math.Abs(g[i, j + 1] - z));
                 }
             if (d == 0) return 0;
+            if (hook == null && !double.IsInfinity(delta)) {
+                double direct = 2 * Math.Sqrt(2) * d / g.CellSize * delta;
+                if (!double.IsNaN(direct) && !double.IsInfinity(direct))
+                    return direct;
+            }
+            double dm = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            double safeDelta = dm == 0 ? 0 : (double.IsInfinity(dm) ? double.PositiveInfinity : dm * Math.Sqrt((dx / dm) * (dx / dm) + (dy / dm) * (dy / dm)));
             double slope = d / g.CellSize;
-            if (double.IsInfinity(slope) || double.IsInfinity(delta)) return double.PositiveInfinity;
-            return 2 * Math.Sqrt(2) * slope * delta;
+            if (double.IsInfinity(slope) || double.IsInfinity(safeDelta)) return double.PositiveInfinity;
+            return 2 * Math.Sqrt(2) * slope * safeDelta;
         }
 
         static IEnumerable<int> Marks(Mesh2Subsegment ss)
