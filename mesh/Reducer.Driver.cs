@@ -51,7 +51,8 @@ namespace g3
         /// <summary>
         /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, some parts can't have fewer triangles (a closed part keeps at least 4), and
         /// the result is the last one with LargestErrorEstimate at or below 1 % of the diagonal of the mesh, or one with 1.25 times the fewest triangles (vertices) it can be reduced to if that is less.
-        /// Going on would cost the large parts their shape and miss the count all the same. With MaxDeviation, and in a derived class, it is the one with the fewest.
+        /// Going on would cost the large parts their shape and miss the count all the same. So it can have more triangles than the result for a larger count that is reached: check this before the result is used as the next level of detail.
+        /// With MaxDeviation, and in a derived class, it is the one with the fewest.
         /// True after the other ReduceTo... functions.
         /// </summary>
         public bool TargetReached { get; private set; } = true;
@@ -169,7 +170,6 @@ namespace g3
                 if (Cancelled())
                     return;
 
-                hold_before_large_error(eid);
                 Index2i ends = mesh.GetEdgeV(eid);
                 int vKept;
                 ProcessResult result;
@@ -236,6 +236,7 @@ namespace g3
 
             end_pass();
             } finally {
+                end_step_back();
                 activeProgress = prevProgress;
             }
         }

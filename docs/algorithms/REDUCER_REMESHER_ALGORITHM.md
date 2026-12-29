@@ -99,7 +99,7 @@ An edge that a test rejects leaves the queue. It comes back only if a collapse n
 **A count that can't be reached (#4686).** Some parts can't give up their triangles: a closed part keeps 4, a net of bars most of what it has. The queue goes on with what is left, the large parts, until these are at their last triangles too, and the count is missed all the same.
 
 ```
-before the first collapse with an error estimate above 1 % of the diagonal: copy the mesh; from then on log the collapses
+before the first collapse with an error estimate above 1 % of the diagonal (at the point it really uses): copy the mesh; from then on log the collapses
 at the end, if the count is missed:
     from the copy, repeat logged collapses while the estimate stays at or below 1 %
     or the mesh has more than 1.25 times the lowest count

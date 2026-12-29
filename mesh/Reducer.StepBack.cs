@@ -18,8 +18,9 @@ namespace g3
         // the mesh before the first collapse with a large error, and the collapses since then
         DMesh3 stepBackMesh;
         MeshConstraints stepBackConstraints;
-        double stepBackEstimate, stepBackLimit;
+        double stepBackEstimate, stepBackLimit = double.PositiveInfinity;     // (infinity: the rule is off)
         List<StepBackCollapse> stepBackLog;
+        internal bool HoldsStepBackCopy { get { return stepBackMesh != null || stepBackLog != null; } }     // (tests)
 
         struct StepBackCollapse
         {
@@ -30,20 +31,26 @@ namespace g3
 
         void begin_step_back()
         {
-            stepBackMesh = null; stepBackConstraints = null; stepBackLog = null;
             // (a distance limit holds the shape itself, and there a missed count is the usual end. A subclass may keep a state of its own per collapse)
             bool applies = (ReduceMode == TargetModes.TriangleCount || ReduceMode == TargetModes.VertexCount) && StepBackError > 0 && GetType() == typeof(Reducer)
                 && !(MaxDeviation > 0) && !(SampleDeviation > 0) && ReplayLog == null;
             stepBackLimit = applies ? StepBackError * ((mesh.CachedBounds.Diagonal * quadricScale).Length / quadricScale) : double.PositiveInfinity;
         }
 
-        // before the collapse of an edge from the queue
-        void hold_before_large_error(int eid)
+        // just before a collapse, after all its checks: the errors asked here are the ones note_error finds after it (the queue's point is not always the one that is used)
+        void hold_before_large_error(int eid, int keep, int gone, int keep2, int gone2, Vector3d position)
         {
             if (stepBackMesh != null || double.IsInfinity(stepBackLimit))
                 return;
-            QEdge e = EdgeQuadrics[eid];
-            if (!(LargestErrorEstimate > stepBackLimit) && !(error_estimate(ref e.q, e.collapse_pt) > stepBackLimit))
+            bool large;
+            if (keep2 < 0) {
+                QuadricError q = EdgeQuadrics[eid].q;
+                large = error_estimate(ref q, position) > stepBackLimit;
+            } else {
+                QuadricError q = new QuadricError(ref vertQuadrics[keep], ref vertQuadrics[gone]), q2 = new QuadricError(ref vertQuadrics[keep2], ref vertQuadrics[gone2]);
+                large = error_estimate(ref q, position) > stepBackLimit || error_estimate(ref q2, position) > stepBackLimit;
+            }
+            if (large == false)
                 return;
             stepBackMesh = new DMesh3(mesh);
             stepBackConstraints = constraints == null ? null : constraints.Copy();
@@ -87,7 +94,13 @@ namespace g3
                     LargestErrorEstimate = stepBackEstimate;
                 }
             }
+        }
+
+        // (also after a cancel: the copy must not stay for the next run)
+        void end_step_back()
+        {
             stepBackMesh = null; stepBackConstraints = null; stepBackLog = null;
+            stepBackLimit = double.PositiveInfinity;
         }
 
         // a collapse that was done on the same mesh before, as at the end of CollapseEdge (no edge or vertex is added in a reduction, so the ids are the same)
