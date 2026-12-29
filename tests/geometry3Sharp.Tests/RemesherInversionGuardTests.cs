@@ -57,7 +57,8 @@ namespace geometry3Sharp.Tests
         static Remesher Remesh(DMesh3 mesh, DMesh3 input, double edge, double minQuality, bool guard, bool pro,
             int passes = 20, bool parallel = true, bool separateSweeps = false, bool keepNarrowGaps = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0, SeparateSweeps = separateSweeps, KeepNarrowGaps = keepNarrowGaps };
+            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            r.SeparateSweeps = separateSweeps; r.KeepNarrowGaps = keepNarrowGaps;      // (off: with them these tubes do not turn inside out, and the guard has nothing to do)
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.RejectInvertingPasses = guard;
