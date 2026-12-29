@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -111,13 +112,81 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
         }
 
-        // the triangles of m as loose ones, every n-th stored twice
+        // A thin plate of loose triangles without one of them. Where a side triangle was missing, the top and the bottom were welded to each other: the corner that stood for its place knew only the long edges of its own triangle
+        [Theory]
+        [InlineData(0.004)]
+        [InlineData(0.02)]
+        public void AThinPlateWithoutOneTriangle_KeepsItsThickness(double half)
+        {
+            DMesh3 plate = Box(Vector3d.Zero, new Vector3d(4, 4, 2 * half), false);
+            for (int missing = 0; missing < 12; ++missing) {
+                MeshRobustRepair repair = Repaired(WithCopies(plate, 0, 0, -1, missing));
+                Assert.Equal(32 * half, Math.Abs(Invariance.Volume(repair.Mesh)), 6);
+                Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+            }
+        }
+
+        // Loose triangles stored twice, whose corners lie farther from those of their neighbours than from their copies: a triangle and its copy did not count as an open edge, and nothing was welded to its neighbours
+        [Theory]
+        [InlineData(0.12)]
+        [InlineData(5)]
+        public void EveryTriangleStoredTwice_AndNoiseAtTheCorners(double wall)
+        {
+            DMesh3 body = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            if (wall < 5) MeshEditor.Append(body, Box(wall * Vector3d.One, (10 - wall) * Vector3d.One, true));
+            double want = Invariance.Volume(body);
+            foreach (double noise in new[] { 1e-6, 3e-5, 1e-3 }) {
+                MeshRobustRepair repair = Repaired(Doubled(body, t => true, 1e-9, noise, t => false, false));
+                Assert.InRange(Math.Abs(Invariance.Volume(repair.Mesh)), 0.99 * want, 1.01 * want);
+                Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+            }
+        }
+
+        // Copies farther from the originals than the first step of the weld: the originals were closed by then, and the copies stayed as loose sheets. The reading is that of the file without them. Those that run the other way are known up to a millionth of the edge
+        [Theory]
+        [InlineData(1e-6, false)]
+        [InlineData(3.5e-3, false)]
+        [InlineData(1e-2, false)]
+        [InlineData(5e-6, true)]
+        public void CopiesFartherAway_AreLeftOut(double apart, bool turned)
+        {
+            DMesh3 body = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            for (int one = 0; one < 12; ++one)
+                for (int other = one; other < 12; ++other) {
+                    Func<int, bool> gone = t => t == one || t == other;
+                    DMesh3 with = MeshRobustRepair.OrientedReference(Doubled(body, t => t % 5 < 2, apart, 0, gone, turned)), without = MeshRobustRepair.OrientedReference(Doubled(body, t => false, 0, 0, gone, false));
+                    Assert.Equal((without.TriangleCount, without.BoundaryEdgeIndices().Count()), (with.TriangleCount, with.BoundaryEdgeIndices().Count()));
+                    Assert.InRange(Invariance.Volume(with), Invariance.Volume(without) - 0.1, Invariance.Volume(without) + 0.1);
+                }
+            MeshRobustRepair repair = Repaired(Doubled(body, t => t % 5 < 2, apart, 0, t => t == 0, turned));
+            Assert.InRange(Math.Abs(Invariance.Volume(repair.Mesh)), 999, 1001);
+            Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+        }
+
+        // the triangles of m as loose ones, those of twice a second time, apart from the first
+        static DMesh3 Doubled(DMesh3 m, Func<int, bool> twice, double apart, double noise, Func<int, bool> missing, bool turned)
+        {
+            var random = new Random(3);
+            Vector3d move() => new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+            var loose = new DMesh3();
+            foreach (int t in m.TriangleIndices()) {
+                if (missing(t)) continue;
+                Vector3d a = m.GetTriVertex(t, 0) + noise * move(), b = m.GetTriVertex(t, 1) + noise * move(), c = m.GetTriVertex(t, 2) + noise * move(), by = apart * move().Normalized;
+                loose.AppendTriangle(loose.AppendVertex(a), loose.AppendVertex(b), loose.AppendVertex(c));
+                if (twice(t) == false) continue;
+                if (turned) loose.AppendTriangle(loose.AppendVertex(b + by), loose.AppendVertex(a + by), loose.AppendVertex(c + by));
+                else loose.AppendTriangle(loose.AppendVertex(a + by), loose.AppendVertex(b + by), loose.AppendVertex(c + by));
+            }
+            return loose;
+        }
+
+        // the triangles of m as loose ones, every n-th stored twice (0: none)
         static DMesh3 WithCopies(DMesh3 m, int every, double apart, int turned, int missing)
         {
             var loose = new DMesh3();
             foreach (int t in m.TriangleIndices()) {
                 if (t == missing) continue;
-                for (int copy = 0; copy < (t % every == 0 ? 2 : 1); ++copy) {
+                for (int copy = 0; copy < (every > 0 && t % every == 0 ? 2 : 1); ++copy) {
                     Vector3d p(int j) => m.GetTriVertex(t, j) + copy * apart * Vector3d.One;
                     int a = loose.AppendVertex(p(0)), b = loose.AppendVertex(p(1)), c = loose.AppendVertex(p(2));
                     if (t == turned && copy == 0) loose.AppendTriangle(a, c, b); else loose.AppendTriangle(a, b, c);
