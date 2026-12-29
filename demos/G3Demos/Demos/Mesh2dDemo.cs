@@ -86,7 +86,7 @@ namespace G3Demos.Demos
             double minAngleFound = double.NaN;
             int tris = 0, verts = 0, inputAngleExempted = 0, unexplainedBelow = 0;
             DMesh3 m3 = null;
-            if (qr.Status == Triangulation2Status.Success && qr.Mesh != null) {
+            if (qr.Mesh != null && qr.Status != Triangulation2Status.Empty) {
                 m3 = qr.Mesh.ToDMesh3(labelsAsGroups: true);
                 tris = m3.TriangleCount;
                 verts = m3.VertexCount;
@@ -110,7 +110,8 @@ namespace G3Demos.Demos
             if (constraintSegs.Count > 0)
                 res.Meshes.Add(RenderMesh.Segments(constraintSegs, "#e11d48"));
 
-            RowState angleState = qr.Status != Triangulation2Status.Success ? RowState.Bad
+            bool meshed = qr.Status == Triangulation2Status.Success || qr.Status == Triangulation2Status.PointLimit;
+            RowState angleState = !meshed ? RowState.Bad
                 : double.IsNaN(minAngleFound) || minAngleFound >= p.MinAngle - 0.5 ? RowState.Good
                 : qr.Mesh.SteinerLimitReached || unexplainedBelow > 0 ? RowState.Bad : RowState.Warn;
             res.Groups.Add(new StatusGroup($"QualityMesh2 ({desc})")
@@ -127,10 +128,10 @@ namespace G3Demos.Demos
 
             res.InputHash = $"m2d:{p.Mode}:{p.MinAngle:F1}:{p.MaxArea:F3}";
             res.OutputHash = $"{qr.Status}:{tris}:{verts}:{(double.IsNaN(minAngleFound) ? "none" : minAngleFound.ToString("F2"))}";
-            res.Headline = qr.Status == Triangulation2Status.Success
-                ? $"QualityMesh2: {tris} tris, {verts} verts, min angle {minAngleFound:F1} deg, {qms} ms"
+            res.Headline = meshed
+                ? $"QualityMesh2 {qr.Status}: {tris} tris, {verts} verts, min angle {minAngleFound:F1} deg, {qms} ms"
                 : $"QualityMesh2 failed: {qr.Status}";
-            res.HeadlineState = qr.Status == Triangulation2Status.Success ? angleState : RowState.Bad;
+            res.HeadlineState = meshed ? angleState : RowState.Bad;
             return res;
         }
 
