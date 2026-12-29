@@ -62,6 +62,7 @@ If that result is closed, oriented and has the right volume (`IndependentChecks.
 | Symptom | Phase it points to | First diagnostic |
 |---|---|---|
 | `InvalidInput`, `OpenInput`, `InconsistentOrientation`, `SelfIntersectingInconsistent`, `SheetRefused` | P0 (`OpenInput`, `SheetRefused` can also come from P5) | `Status`, `Error`, `ReorientedTriangles`, `ExactWinding` |
+| `InsideOutInput` | P5 (`ExactMeshBoolean.InsideOut.cs`: the pieces whose decision changes with the absolute values of the negative winding numbers, then the parts of negative volume they belong to) | `Error`; the same run with `RefuseInsideOutInputs = false` and `CountInsideOutCells = true` |
 | `BudgetExceeded`, or a huge piece count | P2 or P3 | `Counts["predicted_pieces"]`, `["piece_lower_bound"]`, `["pieces"]`; `PhaseMilliseconds["merge.*"]` |
 | Time in `intersections` | P2 | `Counts["candidate_pairs"]`, `["intersecting_pairs"]`, `["coplanar_tests"]`, `["used_linear_coplanar_pairs"]`, `["path_choice_*"]` |
 | Time in `merge.points2` or memory growth | P3 | `Counts["merged_points"]`, `["points"]` (many equal implicit points) |
