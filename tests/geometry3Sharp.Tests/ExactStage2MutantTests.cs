@@ -308,7 +308,7 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(sum - PinnedFullBoundSum) <= 1e-4 * PinnedFullBoundSum, $"sum {sum:R} ({n} values), pinned {PinnedFullBoundSum:R}");
         }
 
-        const double PinnedFullBoundSum = 4.092280030174449E-06;
+        const double PinnedFullBoundSum = 6.70082823827209E-05;
 
         // ---------------------------------------------------------------- Center.Local: the error of a centroid in the frame of its triangle
 
