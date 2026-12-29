@@ -166,14 +166,8 @@ namespace g3 {
                         vNewPos = vB;
                     }
                     // (the border may be cut short across a corner, but not through another piece of border there)
-                    if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep)) {
-                        if (borderA != borderB || collapse_to == a || collapse_to == b || border_would_cross(iKeep, iCollapse))
-                            goto abort_collapse;
-                        int other = iKeep;
-                        iKeep = iCollapse; iCollapse = other;
-                        vNewPos = iKeep == a ? vA : vB;
-                        nearTested = false;
-                    }
+                    if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
+                        goto abort_collapse;
                 }
 
                 if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
