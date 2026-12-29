@@ -34,6 +34,18 @@ namespace g3
             return (float)(err * PriorityScale);
         }
 
+        // An error is a sum of squares: below zero it is only rounding, and means 0. In a flat area nearly all errors are such rounding, because the best point is the
+        // minimum of the rounded sum, and the vertex that has swallowed the most has the largest sums and so the lowest values. Taken by those values it is chosen again
+        // and again, up to a star of 26,000 edges, and each collapse there walks through all of them: minutes instead of seconds (#4644). So errors of 0 or less are
+        // one and the same, before all others, and among them the edge whose vertices have the fewest edges goes first; that spreads the collapses over the flat area
+        float queue_priority(int eid, double err)
+        {
+            if (!(err <= 0))
+                return priority(err);
+            Index2i ev = mesh.GetEdgeV(eid);
+            return -1.0f / (mesh.GetVtxEdgeCount(ev.a) + mesh.GetVtxEdgeCount(ev.b));
+        }
+
         // 2^-e for the median of the positive finite errors in [2^e, 2^(e+1)); 1 if there is none
         static double priority_scale_for(double[] errors)
         {
@@ -89,7 +101,7 @@ namespace g3
             PriorityScale = priority_scale_for(errors);
             float[] edgeErrors = new float[MaxEID];
             for (int i = 0; i < MaxEID; ++i)
-                edgeErrors[i] = priority(errors[i]);
+                edgeErrors[i] = is_queued(i) ? queue_priority(i, errors[i]) : 0;
 
             // sorted pq insert is faster, so sort edge errors array and index map
             int[] indices = new int[MaxEID];
@@ -222,9 +234,9 @@ namespace g3
 				double err = evaluate(ref Q, opt);
                 EdgeQuadrics[eid] = new QEdge(eid, ref Q, ref opt);
 				if ( EdgeQueue.Contains(eid) ) {
-					EdgeQueue.Update(eid, priority(err));
+					EdgeQueue.Update(eid, queue_priority(eid, err));
 				} else {
-					EdgeQueue.Insert(eid, priority(err));
+					EdgeQueue.Insert(eid, queue_priority(eid, err));
 				}
 			}			
 		}
