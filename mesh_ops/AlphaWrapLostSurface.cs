@@ -7,9 +7,10 @@ namespace gs
     public partial class MeshAlphaWrap
     {
         /// <summary>
-        /// How much of the input's shape the wrap closed over: the share of the input's surface that one can see from outside and that lies deeper under Result than the offset explains, by more than LostSurfaceDepth
-        /// times the diagonal of the input. Eg the walls of a slot narrower than about 2 * UsedAlpha, or a corner that a large alpha rounds. 0: all of it is there. Surface that is hidden inside the input counts on
-        /// neither side of the share. A sampled value, good to about a tenth of itself where it is above 1 %; it changes neither Result nor Status. NaN if it was not measured: no Result, no triangles with an area (eg a point
+        /// How much of the input's shape the wrap closed over: the share of the input's surface that one can see from outside and that Result does not follow: it is not within the offset plus LostSurfaceDepth
+        /// times the diagonal of the input, or only on the far side of a wall. Eg the walls of a slot narrower than about 2 * UsedAlpha, or a corner that a large alpha rounds. 0: none of that was found; a loss that is less deep than that is not seen. Surface that is hidden inside the input counts on
+        /// neither side of the share, and so does surface deep in a hole that is narrow for its depth (more than about 10 times), which few ways out lead to. A sampled value: good to about a tenth of itself where it is above 1 % and
+        /// at least a tenth of the input's surface can be seen, rougher elsewhere. It changes neither Result nor Status. NaN if it was not measured: no Result, no triangles with an area (eg a point
         /// cloud), or a cancel (CancelF) after the wrap was finished, which ends the measure only. NaN too for a wrap that another operation of the library made as a step (MeshRobustRepair, MeshTetrahedralization).
         /// It does not say that the wrap failed: closing what is narrower than alpha is what a wrap is for. If the shape matters, set a smaller Alpha
         /// </summary>
