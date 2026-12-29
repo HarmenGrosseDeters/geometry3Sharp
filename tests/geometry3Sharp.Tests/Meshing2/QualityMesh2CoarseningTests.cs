@@ -565,12 +565,13 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The opt-in's marks, pinned on a 16 x 16 square with random points and segments (updated 2026-12-06 for push + pocket):
-        /// a smoothing move marks the removal and the (2,1) move around it (seed 9: 424 triangles; 426 if it marks nothing,
+        /// a smoothing move marks the removal and the (2,1) move around it (seed 9: 408 triangles, updated from 424 for the PairOf exact
+        /// shared-endpoint apex fix; 410 if it marks nothing,
         /// <c>bits = moved &gt;= 0 ? (byte)0 : DirtyAll</c>), and a removal marks its neighbourhood at once (seed 2: 270 triangles;
         /// 268 if the marks wait for the next pass). Valid (the oracle).
         /// </summary>
         [Theory]
-        [InlineData(9, 20.0, true, 1.5, 4, false, 424)]
+        [InlineData(9, 20.0, true, 1.5, 4, false, 408)]
         [InlineData(2, 30.0, false, 2.5, 5, true, 270)]
         public void LocalSmoothing_Marks_Pinned(int seed, double degrees, bool conforming, double area, int segments, bool locked, int triangles)
         {

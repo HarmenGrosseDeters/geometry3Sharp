@@ -215,7 +215,7 @@ namespace g3
                     for (int i = blocks[b]; i < blocks[b + 1]; ++i)
                         loc[i] = sizes[c]++;
             tracedClusters = clusters.Length;
-            // (the largest clusters first: one is traced serially, so a large one started last would run alone)
+            // (the largest clusters first: one is traced serially, so a large one started last would run alone; handed out one at a time, ForRangeLargestFirst)
             var order = new int[clusters.Length];
             for (int c = 0; c < order.Length; ++c) {
                 order[c] = c;
@@ -233,7 +233,7 @@ namespace g3
                     if (TracedAcrossEdges)
                         prepare_projections(openMeshes[j]);
                 }
-            gParallel.ForRange(order.Length, (oc) => {
+            gParallel.ForRangeLargestFirst(order.Length, (oc) => {
                 List<int> cb = clusters[order[oc]];
                 int len = -sizes[oc];
                 if (len < 2 || Cancellation.IsCancellationRequested)

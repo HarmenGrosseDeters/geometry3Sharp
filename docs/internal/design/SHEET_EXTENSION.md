@@ -209,10 +209,10 @@ missing face and for sheets with non-manifold edges.
 Decided for the pipeline option C (owner, 2026-11-27; built as `SolidBooleanPipeline.SheetExtension`,
 [guide](../../guides/booleans-cutting.md#a-short-sheet-in-the-pipeline-sheetextension)):
 
-- Opt-in, an enum `SheetExtensionModes` on the pipeline: `Off` (default: bit for bit the run without the option),
-  `StatedSheets` (only a sheet the caller stated in `InputRoles`), `AlsoAutoRoutedTools` (also an open tool that the
-  pipeline routed to the sheet role itself). This answers open point 2: stated sheets are the proposal of section 6; auto-routed
-  tools are a second, explicit step, because such a tool may be a body with a missing face (section 7).
+- Opt-in, an enum `SheetExtensionModes` on the pipeline: `Off` (default: bit for bit the run without the option) and
+  `StatedSheets` (only a sheet the caller stated in `InputRoles`). This answers open point 2 with the proposal of section 6.
+  A third value that also extended auto-routed tools was built and removed again: such a tool may be a body with a missing
+  face (section 7), which was then cut as an open surface with `Success`, and no check of shape can tell the two apart.
 - The limit is the helper's default, 5 % of the sheet's diagonal; the option adds no limit of its own.
 - The order is that of section 6: the direct cut, the grid retry, the extension (on the inputs as given), then the
   fallback. Several sheets: one refused sheet at a time, each at most once.
@@ -231,7 +231,7 @@ Decided for the pipeline option C (owner, 2026-11-27; built as `SolidBooleanPipe
 Open:
 
 1. Is the diagnosis (A) plus the helper (B) enough, or is the pipeline option (C) wanted? Decided: C is built, opt-in.
-2. The extension only for stated sheets (proposed), or also for auto-routed open tools. Decided: both, as two modes.
+2. The extension only for stated sheets (proposed), or also for auto-routed open tools. Decided: stated sheets only (both at first, then the auto-routed mode was removed).
 3. The limits: the depth (5 % decided), `delta_min`, the margin on the exit angle, the overshoot cap and the limit on
    `U` relative to the smaller part; after the spike.
 4. A bowtie rim vertex: per-wedge points or a refusal.
