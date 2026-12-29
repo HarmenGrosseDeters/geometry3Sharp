@@ -104,7 +104,7 @@ namespace gs
                     if (far[asked[k].Value]) lost += farStride;
                     else there += NearStride;
                 }
-            return lost + there > 0 ? (double)lost / (lost + there) : double.NaN;
+            return (double)lost / (lost + there);      // (0 / 0 is NaN)
         }
 
         // the place of p along a curve through the box that keeps near points together (Morton order): the points are asked in this order, as neighbours are mostly blocked by the same triangles

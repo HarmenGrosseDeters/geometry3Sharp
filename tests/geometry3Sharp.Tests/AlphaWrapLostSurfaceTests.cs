@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
             return w;
         }
 
-        static double Reach(MeshAlphaWrap w) { return w.UsedOffset + MeshAlphaWrap.LostSurfaceDepth * w.Mesh.GetBounds().DiagonalLength; }
+        static double Reach(MeshAlphaWrap w) { return w.UsedOffset + 0.005 * w.Mesh.GetBounds().DiagonalLength; }
 
         [Fact]
         public void SlotThatTheWrapCloses_IsItsShareOfTheSurface()
@@ -102,8 +102,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void HiddenSurface_DoesNotDiluteTheShareOfWhatOneSees()
         {
-            // most of the area is hidden: walls inside each half of the block. The samples that are asked stand for the others
+            // most of the area is hidden: walls inside each half of the block. The samples that are asked stand for the others. Then two plates so close below the bottom that they are within reach of the wrap
             DMesh3 block = Slotted(0.5);
+            MeshAlphaWrap plates = Wrap(Together(block, Box(1, 0.05, 1, 39, 0.1, 19), Box(1, 0.15, 1, 39, 0.2, 19)));
+            Assert.InRange(plates.LostSurfaceShare, 0.85 * SlotShare(0.5, Reach(plates)), 1.15 * SlotShare(0.5, Reach(plates)));
             DMesh3 input = Together(new[] { block }.Concat(Enumerable.Range(0, 7).SelectMany(i => new[] { Box(2 + 2 * i, 2, 2, 3 + 2 * i, 18, 18), Box(24 + 2 * i, 2, 2, 25 + 2 * i, 18, 18) })).ToArray());
             Assert.True(MeshMeasurements.AreaT(input, input.TriangleIndices()) > 2.5 * MeshMeasurements.AreaT(block, block.TriangleIndices()));
             MeshAlphaWrap w = Wrap(input);
@@ -131,6 +133,17 @@ namespace geometry3Sharp.Tests
             Assert.False(fitted.FitReport.KeptPlainWrap);
             Assert.True(plain.LostSurfaceShare > 0.003, "" + plain.LostSurfaceShare);
             Assert.InRange(fitted.LostSurfaceShare, 0.7 * plain.LostSurfaceShare, 1.1 * plain.LostSurfaceShare);
+        }
+
+        [Theory]
+        [InlineData(0.15, false)]
+        [InlineData(0.35, true)]
+        public void LostFromHalfAPercentOfTheDiagonalOn(double depth, bool lost)
+        {
+            // the diagonal is 49, so surface is lost from 0.245 on. The floor of the groove is 1.4 % of the surface
+            MeshAlphaWrap w = Wrap(Slotted(4, depth), x => { x.RelativeAlpha = 5; x.RelativeOffset = 4000; });
+            Assert.Equal(lost, w.LostSurface);
+            Assert.InRange(w.LostSurfaceShare, lost ? 0.008 : 0, lost ? 0.016 : 0);
         }
 
         [Fact]
@@ -232,6 +245,16 @@ namespace geometry3Sharp.Tests
             Assert.False(w.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, w.Status);
             Assert.True(w.LostSurface);
+        }
+
+        [Fact]
+        public void WrapInsideAnotherOperation_IsNotMeasured()
+        {
+            var tets = new MeshTetrahedralization(Box(0, 0, 0, 20, 20, 20)) { RelativeAlpha = 10, RelativeOffset = 200, FidelityRetries = 0 };
+            tets.Compute();
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Success, tets.Wrap.Status);
+            Assert.True(double.IsNaN(tets.Wrap.LostSurfaceShare));
+            Assert.False(tets.Wrap.PhaseMilliseconds.ContainsKey("lost_surface"));
         }
     }
 }

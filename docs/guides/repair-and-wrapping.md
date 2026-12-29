@@ -461,6 +461,26 @@ if (wrap.Compute()) {
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
 
+### How much shape the wrap closed over (`LostSurfaceShare`)
+
+A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. That is its purpose, so `Compute()` still returns `true`. `LostSurfaceShare` says how much of the shape it cost.
+
+- **The value:** the share of the input's surface, of what one can see from outside, that lies deeper under `Result` than the offset explains, by more than 0.5 % of the diagonal (`LostSurfaceDepth`). `0`: everything is there. `0.08`: 8 % of the visible surface is closed over, eg the walls of a slot. `NaN`: not measured (a point cloud, or cancelled after the wrap was finished).
+- **The mark:** `LostSurface` is `true` above 0.15 % (`LostSurfaceMarkShare`).
+- **What to do:** if the shape matters, set a smaller `Alpha` and read the value again. `FitToInput` brings back rounded corners, but not a slot that was closed.
+- **Hidden surface does not count,** eg a closed hollow or parts inside a housing. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
+- **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
+- **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
+- **Cost:** a few percent of the wrap's time at a fine alpha; about a second on one thread where much surface is hidden. A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
+
+```csharp
+var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 100 };
+if (wrap.Compute() && wrap.LostSurface)
+    Console.WriteLine($"{wrap.LostSurfaceShare:P1} of the visible surface is closed over: try a smaller alpha");
+```
+
+NUMBERS
+
 ### Narrow gaps (`GuardNarrowPassages`, default `true`)
 
 The wrap enters an opening only if a ball of radius `Alpha` fits through it. Without this guard the carving can slip through a narrower gap that carries no wrap vertex yet, and the size of the wrap can jump by up to 2.4 times with the last bit of `Alpha`.
