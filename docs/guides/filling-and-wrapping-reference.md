@@ -138,7 +138,7 @@ A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. 
 - **Hidden surface does not count,** eg a closed hollow, parts inside a housing, or the bottom of a hole more than about ten times as deep as wide. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
 - **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
 - **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
-- **Cost:** a tenth of a second on most files, up to 6 seconds where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column). A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
+- **Cost:** 0.1 to 0.6 s on the median file, up to 6 s where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column). A step inside another operation (`MeshRobustRepair`, `MeshTetrahedralization`, `PassageWrap`) does not measure it.
 
 ```csharp
 var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 100 };
