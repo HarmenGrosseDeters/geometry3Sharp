@@ -176,6 +176,23 @@ static class Program
     }
 
     // known: a cube with flat faces and fixed vertices inside them is damaged by the old rule and kept by the new one; without them both give the same; a planted far vertex is measured
+    static void Lengths(DMesh3 m, string id)
+    {
+        var tree = new DMeshAABBTree3(m, true);
+        double mean = m.EdgeIndices().Average(e => { Index2i v = m.GetEdgeV(e); return m.GetVertex(v.a).Distance(m.GetVertex(v.b)); }), D = m.GetBounds().DiagonalLength;
+        foreach (string kind in Kinds) foreach (double f in new[] { 1.0, 2.0, 4.0 }) {
+            Pins(m, kind, out int count); if (count == 0 && kind != "none") continue;
+            var o = new string[2]; var c = new DMesh3[2];
+            for (int arm = 0; arm < 2; ++arm) {
+                c[arm] = new DMesh3(m); var r = new Reducer(c[arm]) { CostConstrainedPoint = !Arms[arm].old }; var p = Pins(m, kind, out _); if (p != null) r.SetExternalConstraints(p);
+                r.ReduceToEdgeLength(f * mean);
+                double d = c[arm].TriangleCount == 0 ? -1 : Farthest(m, tree, c[arm], new DMeshAABBTree3(c[arm], true)) / D;
+                o[arm] = $"\"{Arms[arm].name}\":[{c[arm].TriangleCount},{F(d)},{F(Sampled(m, c[arm]))},{MeshRepairMetrics.SelfIntersections(c[arm])}]";
+            }
+            Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"length\",\"pins\":\"{kind}\",\"f\":{F(f)},\"tris\":{m.TriangleCount},\"same\":{(Same(c[0], c[1]) ? 1 : 0)},{o[0]},{o[1]}}}");
+        }
+    }
+
     static int Canary()
     {
         var bad = new List<string>();
@@ -197,6 +214,7 @@ static class Program
     static int Main(string[] a)
     {
         if (a[0] == "canary") return Canary();
+        if (a[0] == "lengths") { Lengths(Load(a[1]), a[2]); return 0; }
         Run(Load(a[1]), a[2], int.Parse(a[3]));
         return 0;
     }
