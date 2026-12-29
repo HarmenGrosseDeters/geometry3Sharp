@@ -559,7 +559,7 @@ namespace g3
                 const double DownwardTolerance = 1e-12;
                 const double TieTolerance = 1e-12;
                 const double ThinFaceRatio = 1e-3;
-                const double ThinCosTolerance = 1e-12;
+                const double ThinCosTolerance = 1e-3;
                 double[] plateauAreaS = new double[plateauLists.Count];
                 int[] plateauTriCount = new int[plateauLists.Count];
                 bool[] plateauHasDownInterior = new bool[plateauLists.Count];
