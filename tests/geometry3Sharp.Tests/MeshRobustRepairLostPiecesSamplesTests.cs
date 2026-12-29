@@ -24,6 +24,21 @@ namespace geometry3Sharp.Tests
             return One(c[first % 3], c[(first + 1) % 3], c[(first + 2) % 3]);
         }
 
+        // all samples of all triangles
+        static double Samples(DMesh3 m, double diagonal, List<Vector3d> points, List<double> areas)
+        {
+            double spacing = MeshRobustRepairLostPieces.spacing_of(m, new bool[m.MaxTriangleID], diagonal);
+            foreach (int t in m.TriangleIndices()) {
+                MeshRobustRepairLostPieces.Rows r = MeshRobustRepairLostPieces.rows_of(m, t, MeshRobustRepairLostPieces.Pitch * spacing);
+                for (int i = 0; i < r.Strips; ++i)
+                    for (int k = r.First[i]; k < r.First[i + 1]; ++k) {
+                        points.Add(r.Sample(i, k));
+                        areas.Add(r.AreaIn(i));
+                    }
+            }
+            return spacing;
+        }
+
         public static IEnumerable<object[]> Shapes()
         {
             foreach (double foot in new[] { 0, 0.001, 0.3, 0.5, 1 })
@@ -40,11 +55,9 @@ namespace geometry3Sharp.Tests
                     DMesh3 m = Invariance.Transformed(Triangle(foot, height, first), s);
                     double diagonal = m.CachedBounds.DiagonalLength;
                     var points = new List<Vector3d>();
-                    var normals = new List<Vector3d>();
                     var areas = new List<double>();
-                    double spacing = MeshRobustRepairLostPieces.sample(m, new bool[m.MaxTriangleID], diagonal, points, normals, areas);
+                    double spacing = Samples(m, diagonal, points, areas);
                     Assert.Equal(MeshRobustRepairLostPieces.Spacing * diagonal, spacing);
-                    Assert.Equal(points.Count, normals.Count);
                     Assert.Equal(points.Count, areas.Count);
                     double area = m.GetTriArea(0), length = m.TriangleEdgesLongest();
                     Assert.InRange(points.Count, 1, 1 + 14 * (area / (spacing * spacing) + length / spacing));
@@ -68,7 +81,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = Triangle(0.3, 0.07, 1);
                 MeshTransforms.Scale(m, scale);
                 var points = new List<Vector3d>();
-                MeshRobustRepairLostPieces.sample(m, new bool[m.MaxTriangleID], m.CachedBounds.DiagonalLength, points, new List<Vector3d>(), new List<double>());
+                Samples(m, m.CachedBounds.DiagonalLength, points, new List<double>());
                 list.Add(points.Select(p => p / scale).ToList());
             }
             Assert.Equal(list[0], list[1]);
@@ -84,7 +97,7 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(m.AppendVertex(new Vector3d(0, 0, z)), m.AppendVertex(new Vector3d(1, 0, z)), m.AppendVertex(new Vector3d(1, 1e-6, z)));
             }
             var points = new List<Vector3d>();
-            MeshRobustRepairLostPieces.sample(m, new bool[m.MaxTriangleID], m.CachedBounds.DiagonalLength, points, new List<Vector3d>(), new List<double>());
+            Samples(m, m.CachedBounds.DiagonalLength, points, new List<double>());
             Assert.InRange(points.Count, 6000 * 100, 2 * MeshRobustRepairLostPieces.MaxSamples);
         }
     }

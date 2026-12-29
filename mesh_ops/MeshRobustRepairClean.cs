@@ -18,7 +18,7 @@ namespace gs
         /// the outer side and none on the inner (OrientedCopy guesses a cavity or an inverted part from the
         /// nesting alone, eg makes a part nested in another one a cavity), and turned outwards if the
         /// reference is solid on both sides (an inner shell of a solid, not a cavity). Where neither side is solid 1 % of the
-        /// triangle size away, the sides nearer to the surface count (a wall thinner than that, down to 0.01 %), if the surface is that of the reference there.
+        /// triangle size away, or the component is not much thicker than that, the sides nearer to the surface count (down to 0.01 %), if the surface is that of the reference there.
         /// </summary>
         public static DMesh3 OrientedByReference(DMesh3 mesh, DMesh3 reference)
         {
@@ -75,6 +75,9 @@ namespace gs
                 // area of the sampled triangles with the reference solid only on the inner side, only on the
                 // outer side, on both
                 double inner = 0, outer = 0, both = 0, total = 0;
+                // (a sample further inside than the body is thick is beyond it, eg in the solid that a thin plate lies on or in the empty space behind the plate. Of a slab this is the thickness)
+                Vector2d volumeArea = MeshMeasurements.VolumeArea(m, tris, m.GetVertex);
+                double thickness = 2 * Math.Abs(volumeArea.x) / volumeArea.y;
                 int samples = Math.Min(perComp, tris.Length);
                 for (int k = 0; k < samples; ++k) {
                     int tid = tris[(int)((long)k * tris.Length / samples)];
@@ -85,7 +88,17 @@ namespace gs
                         continue;
                     bool sIn = false, sOut = false;
                     double fromReference = -1;
-                    for (double eps = 0.01; eps > 5e-5 && !sIn && !sOut; eps *= 0.1) {
+                    double first = 0.01;
+                    while (first > 5e-4 && first * Math.Sqrt(area) > 0.25 * thickness)
+                        first *= 0.1;
+                    if (first < 0.01) {
+                        // (so near only where the surface is that of the reference)
+                        tree.FindNearestTriangle(c, out double distSqr);
+                        fromReference = Math.Sqrt(distSqr);
+                        if (!(fromReference < 0.1 * first * Math.Sqrt(area)))
+                            first = 0.01;
+                    }
+                    for (double eps = first; eps > 5e-5 && !sIn && !sOut; eps *= 0.1) {
                         double far = eps * Math.Sqrt(area);
                         if (eps < 0.01) {
                             // beside or inside the thin wall of the reference its sides say nothing about this surface
@@ -106,7 +119,7 @@ namespace gs
                 if (outer > inner && outer > 0.5 * total)
                     flip[ci] = true;
                 else if (both > 0.5 * total && inner < 0.25 * total && outer < 0.25 * total)
-                    flip[ci] = MeshMeasurements.VolumeArea(m, tris, m.GetVertex).x < 0;
+                    flip[ci] = volumeArea.x < 0;
             });
             var turned = new HashSet<int>();        // vertices of turned parts: their normals turn with them
             for (int ci = 0; ci < closedComps.Count; ++ci) {

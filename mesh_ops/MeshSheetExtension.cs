@@ -1660,7 +1660,7 @@ namespace gs
             void Unite()
             {
                 // (only its volume is used: no safe rounding is needed)
-                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, SafeRounding = false };
+                var union = new ExactMeshBoolean(new List<DMesh3> { W }, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, SafeRounding = false };
                 union.Compute();
                 solidVolume = union.Status == ExactMeshBoolean.BooleanStatus.Success && union.Result != null ? Math.Abs(Volume(union.Result)) : double.NaN;
                 hasSolidVolume = united = true;
@@ -1730,7 +1730,7 @@ namespace gs
                         roles.Add(O.OtherRoles != null && i < O.OtherRoles.Count ? O.OtherRoles[i] : ExactMeshBoolean.InputRole.Solid);
                     }
                 Lap();
-                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false,
+                var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     AllowOpenMeshes = true, Roles = roles, SheetUncutSide = O.UncutSide, RoundingConflictSearch = false     // (a check of the strip: decided as before)
                 };
                 op.Compute();

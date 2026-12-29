@@ -47,7 +47,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Run(List<DMesh3> meshes, Action<ExactMeshBoolean> configure = null, bool record = false)
         {
-            var op = new ExactMeshBoolean(meshes, U) { CountInsideOutCells = true, StrictRounding = true, AllowOpenMeshes = false };
+            var op = new ExactMeshBoolean(meshes, U) { CountInsideOutCells = true, RefuseInsideOutInputs = false, StrictRounding = true, AllowOpenMeshes = false };
             if (configure != null)
                 configure(op);
             MeshRoundingRepair.RecordComponentsOfNewRepairs = record;
