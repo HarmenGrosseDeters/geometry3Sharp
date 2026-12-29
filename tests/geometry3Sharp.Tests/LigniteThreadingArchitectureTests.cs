@@ -482,8 +482,8 @@ namespace g3.Tests
             for (int step = 0; step < steps; ++step) {
                 coordSerial.Step(24.0f, 0.05f, storeSerial, netSerial, out _);
                 coordPar.Step(24.0f, 0.05f, storePar, netPar, out _);
+                coordPar.BackgroundPlanner.WaitAll();   // a route job started in this step is ready for the next: how many are committed does not depend on the machine's speed
             }
-            coordPar.BackgroundPlanner.WaitAll();
 
             Assert.Equal(HashTiles(storeSerial), HashTiles(storePar));
             Assert.Equal(BitConverter.DoubleToInt64Bits(storeSerial.ExcavatedM3), BitConverter.DoubleToInt64Bits(storePar.ExcavatedM3));
@@ -516,7 +516,7 @@ namespace g3.Tests
         [Fact]
         public void ParallelBackgroundCoordinator_UsesBackgroundRoutes_AndStaysBitIdentical()
         {
-            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. The run also refuses a few routes as out of date (3 seen), without asserting it; the stale path is pinned by the unit tests above
+            // review of #3016 (2): a coordinator that discards every background route would still pass the bit-identity check; the counters show that jobs were submitted and some committed. The run also refuses 3 routes as out of date, without asserting it; the stale path is pinned by the unit tests above
             var c = SerialVersusParallelRun(500, excavationNorthEdge: 500f);
             Assert.True(c.ParallelCutBatches > 0);
             Assert.True(c.BackgroundPlanner.JobsSubmitted > 0, "the background planner must have been used");
