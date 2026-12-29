@@ -203,5 +203,6 @@ Compiled example: [MeshBuffersExample.cs](../examples/MeshBuffersExample.cs).
 ## Next Steps
 
 - [File Formats & Precision](file-formats.md) — reading/writing meshes, point clouds, height grids, quad meshes, and tet meshes.
+- [Which Class to Take](choosing.md) — the class to start with per core operation, and the options most callers set.
 - [Operations Index](../OPERATIONS.md) — full task-to-class matrix with compiled examples.
 - [Changes vs. Upstream 1.0.324](../UPSTREAM_CHANGES.md) — behavioral improvements and bug fixes if migrating from upstream.

@@ -288,6 +288,41 @@ namespace gs
         /// (see <see cref="SmoothedHoleFill.SmoothingFailed"/>), also those that a later step changed or removed. 0 as a rule. Apply() does not fail for them
         /// </summary>
         public int UnsmoothedFillCount { get; private set; }
+        /// <summary> output: the number of hole fills the last Apply() made. A hole that is filled again after erosion counts again; 3-sided fills count too </summary>
+        public int HoleFillCount { get; private set; }
+        /// <summary>
+        /// output: the area of the largest of these fills (mesh units squared; 0 if there was none), measured when the filling pass that made it ended, after a fill that
+        /// meets the mesh or covers an opening twice was replaced; later steps do not change it. A wide hole that was closed with a guess shows here
+        /// </summary>
+        public double LargestHoleFillArea { get; private set; }
+
+        // the triangles of each fill of the running pass; a fill that is replaced changes its entry, and end_fill_pass() measures what the pass left
+        readonly List<int[]> passFills = new List<int[]>();
+
+        void note_fill(int[] triangles)
+        {
+            if (triangles != null)
+                passFills.Add(triangles);
+        }
+
+        // the entry of the fill with these triangles (the ids of one fill are its own, so its first one names it); -1: none
+        int pass_fill_of(int[] triangles)
+        {
+            return triangles.Length == 0 ? -1 : passFills.FindIndex(f => f.Length > 0 && f[0] == triangles[0]);
+        }
+
+        void end_fill_pass()
+        {
+            foreach (int[] fill in passFills) {
+                double area = 0;
+                foreach (int tid in fill)
+                    if (Mesh.IsTriangle(tid))
+                        area += Mesh.GetTriArea(tid);
+                ++HoleFillCount;
+                LargestHoleFillArea = Math.Max(LargestHoleFillArea, area);
+            }
+            passFills.Clear();
+        }
 
         /// <summary>
         /// The last step turns every component outward, so the wall of a hollow space would become a second solid inside the first and the space would be filled. true (default): a wall that runs against
@@ -411,6 +446,9 @@ namespace gs
 			bool do_checks = false;
 			errors.Clear();
             UnsmoothedFillCount = 0;
+            HoleFillCount = 0;
+            LargestHoleFillArea = 0;
+            passFills.Clear();
 
 			if ( do_checks ) Mesh.CheckValidity();
                 if (Cancelled()) return false;
@@ -674,17 +712,22 @@ namespace gs
 				if (loop.VertexCount == 3) {
 					SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, loop);
 					filled = filler.Fill();
+					if (filled) note_fill(filler.NewTriangles);
 				} else if ( loop.VertexCount == 4 ) {
-					if (HoleFillMode == HoleFillModes.Liepa)
-						filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
+					if (HoleFillMode == HoleFillModes.Liepa) {
+						var liepa = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true };   // (unchanged behaviour, #3789)
+						filled = liepa.Apply();
+						if (filled) note_fill(liepa.FillTriangles);
+					}
 					if (filled == false) {
 						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
 						filled = filler.Apply();
-						if (filled) minimalFills.Add((loop, filler));
+						if (filled) { minimalFills.Add((loop, filler)); note_fill(filler.FillTriangles); }
 					}
 					if (filled == false) {
 						SimpleHoleFiller fallback = new SimpleHoleFiller(Mesh, loop);
 						filled = fallback.Fill();
+						if (filled) note_fill(fallback.NewTriangles);
 					}
 				}
 
@@ -692,6 +735,7 @@ namespace gs
 					++nRemaining;
 			}
 			replace_intersecting_fills();
+            end_fill_pass();
 		}
 
 
@@ -717,20 +761,26 @@ namespace gs
                 bool filled = false;
                 if (HoleFillMode == HoleFillModes.Smoothed && loop.VertexCount > 4)
                     filled = smoothed_fill(loop);
-                else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4)
-                    filled = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true }.Apply();   // (unchanged behaviour, #3789)
+                else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4) {
+                    var liepa = new LiepaHoleFill(Mesh, loop) { AllowDegenerate = true };   // (unchanged behaviour, #3789)
+                    filled = liepa.Apply();
+                    if (filled) note_fill(liepa.FillTriangles);
+                }
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
                     if (filled && loop.VertexCount >= 4) minimalFills.Add((loop, filler));
+                    if (filled) note_fill(filler.FillTriangles);
                 }
 				if (filled == false) {
                     if (Cancelled()) break;
                     SimpleHoleFiller fallback = new SimpleHoleFiller(Mesh, loop);
 					filled = fallback.Fill();
+					if (filled) note_fill(fallback.NewTriangles);
 				}
 			}
 			replace_folded_fills(replace_intersecting_fills());
+            end_fill_pass();
 		}
 
 
@@ -764,6 +814,7 @@ namespace gs
                     continue;
                 }
                 var removed = new List<(int tid, Index3i tv, int gid)>();
+                int entry = pass_fill_of(old);
                 foreach (int tid in old) {
                     removed.Add((tid, Mesh.GetTriangle(tid), Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(tid) : -1));
                     Mesh.RemoveTriangle(tid, false, false);
@@ -772,8 +823,11 @@ namespace gs
                 bool ok = fill != null;
                 if (ok) {
                     int gid = Mesh.AllocateTriangleGroup();
-                    foreach (Index3i t in fill)
-                        add(Mesh.AppendTriangle(t, gid));
+                    var made = new int[fill.Length];
+                    for (int i = 0; i < fill.Length; ++i)
+                        add(made[i] = Mesh.AppendTriangle(fill[i], gid));
+                    if (entry >= 0)
+                        passFills[entry] = made;
                     // (a vertex that the old fill had added is not used any more)
                     foreach (int v in filler.FillVertices)
                         if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) == 0)
@@ -938,6 +992,7 @@ namespace gs
                 StageHook?.Invoke();
                 bool ok = fill.Apply();
                 if (fill.SmoothingFailed) ++UnsmoothedFillCount;
+                if (ok) note_fill(fill.FillTriangles);
                 return ok;
             } catch (Exception e) {
                 errors.Add(e);

@@ -44,6 +44,37 @@ namespace geometry3Sharp.Tests
             Assert.All(box.TriangleIndices(), t => Assert.InRange(MeshQueries.NearestPointDistance(r.Mesh, tree, box.GetTriCentroid(t)), 0, 1e-9));
         }
 
+        // (the minimal fill that was given up has another area, so its numbers would show)
+        [Fact]
+        public void TheReportedFill_IsTheOneOfTheResult()
+        {
+            DMesh3 box = Notched();
+            double given = MeshMeasurements.AreaT(box, box.TriangleIndices());
+            MeshRobustRepair r = Repaired(box);
+            double added = MeshMeasurements.AreaT(r.Mesh, r.Mesh.TriangleIndices()) - given;
+            var minimal = new MeshAutoRepair(Notched()) { KeepIntersectingFills = true };
+            minimal.Apply();
+            Assert.False(System.Math.Abs(minimal.LargestHoleFillArea - added) < 0.01 * added, minimal.LargestHoleFillArea + " " + added);
+            Assert.Equal(1, r.HoleFillCount);
+            Assert.InRange(r.LargestHoleFillShare, 0.999 * added / given, 1.001 * added / given);
+        }
+
+        // (the exact step runs on the first fills, and the report is theirs)
+        [Fact]
+        public void WhereTheOtherFillsAreNotTaken_TheReportIsOfTheFirstOnes()
+        {
+            DMesh3 m = Notched(10);
+            foreach (int v in new[] { 10, 13 })
+                m.SetVertex(v, m.GetVertex(v) - new Vector3d(0, 0, 1));
+            MeshRobustRepair r = Repaired(m);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+            double[] areas = new[] { true, false }.Select(keep => { var a = new MeshAutoRepair(new DMesh3(m)) { KeepIntersectingFills = keep }; a.Apply(); return a.LargestHoleFillArea; }).ToArray();
+            Assert.True(System.Math.Abs(areas[0] - areas[1]) > 0.01 * areas[0]);
+            double given = MeshMeasurements.AreaT(m, m.TriangleIndices());
+            Assert.Equal(1, r.HoleFillCount);
+            Assert.InRange(r.LargestHoleFillShare, 0.999 * areas[0] / given, 1.001 * areas[0] / given);
+        }
+
         public static IEnumerable<object[]> Frames() { return Similarity.All().Select(s => new object[] { s }); }
 
         [Theory]

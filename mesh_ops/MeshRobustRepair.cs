@@ -617,7 +617,7 @@ namespace gs
             /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
             /// </summary>
             NarrowSpace = 32,
-            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
+            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
             Body = 64,
             /// <summary>
             /// space that the input leaves open may be filled: more than OpenSpaceMarkShare of the result's solid lies where the input's winding number decides nothing (between -1/2 and 1/2), away from its surface, and the
@@ -677,6 +677,50 @@ namespace gs
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;
+        // the hole fills of the repair stage of the attempt behind the result (area: of the largest, in the caller's units; NaN: the stage did not run, or a RepairF), whether
+        // the result was made from that stage's mesh, the lids of CapCurvedSheets, and the surface area of the input as given (the caller's units)
+        int stageFillCount, capFillCount;
+        double stageFillArea = double.NaN, capFillArea, givenSurfaceArea;
+        bool fillsInResult, resultIsInput;      // (resultIsInput: the input as given or its exact resolve, with no fill of the repair stage)
+        DMesh3 repairedMesh;
+
+        // the fills behind the result; false: not known for all of it (area NaN then, count: those that are known)
+        bool fill_numbers(out int count, out double area)
+        {
+            count = 0;
+            area = double.NaN;
+            if (ResultPath == ResultPaths.None && stoppedBeforeNewSurface == false)
+                return false;
+            if (ResultPath == ResultPaths.PassThrough) {
+                area = 0;
+                return true;
+            }
+            count = capFillCount;
+            if (fillsInResult) {
+                count += stageFillCount;
+                if (double.IsNaN(stageFillArea))
+                    return false;
+                area = Math.Max(capFillArea, stageFillArea);
+                return true;
+            }
+            if (resultIsInput) {
+                area = capFillArea;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// the number of openings that were closed with added surface which the result was made with: the hole fills of the repair step (MeshAutoRepair.HoleFillCount), where the
+        /// result comes from that step's mesh, and the lids put on curved open sheets before it. What the solidify and the alpha wrap close by themselves is not counted;
+        /// LargestHoleFillShare is NaN where the result was made that way from the input, so that 0 then means "not known"
+        /// </summary>
+        public int HoleFillCount { get { fill_numbers(out int count, out _); return count; } }
+        /// <summary>
+        /// the area of the largest of these fills or lids as a share of the surface area of the input (can be above 1). A caller can read from it that a wide hole was closed with
+        /// a guess, eg 0.001 is a tenth of a percent of the surface. 0: nothing was closed. NaN: not known (no result, or a solidify or alpha wrap made from the input; with RepairF)
+        /// </summary>
+        public double LargestHoleFillShare { get { return fill_numbers(out _, out double area) && givenSurfaceArea > 0 ? area / givenSurfaceArea : double.NaN; } }
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -799,7 +843,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface", "lost_pieces" and "shrunk_parts" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
@@ -867,6 +911,7 @@ namespace gs
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
+                repairedMesh = null;
                 resultTree = null;
                 readCopy = readCopyOf = null;
             }
@@ -901,6 +946,9 @@ namespace gs
             // unused vertices are no part of the solid, but far away they would make every threshold relative to the
             // diagonal (degenerate area, solidify cell size, wrap alpha) meaningless
             MeshEditor.RemoveUnusedVertices(Mesh);
+            givenSurfaceArea = 0;
+            foreach (int tid in Mesh.TriangleIndices())
+                givenSurfaceArea += Mesh.GetTriArea(tid);
             // a diagonal that is not finite (an extent above about 1e154, or coordinates that are not finite): every
             // threshold relative to it would be infinite (the repair collapsed whole components); not repaired, Mesh not
             // replaced
@@ -1155,6 +1203,10 @@ namespace gs
             ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
+            stageFillCount = capFillCount = 0;
+            stageFillArea = double.NaN;
+            capFillArea = 0;
+            fillsInResult = resultIsInput = false;
             PassedThroughTriangles = 0;
             LooseTrianglesLeftOut = 0;
             PassThroughFellBack = false;
@@ -1597,7 +1649,10 @@ namespace gs
             var partKind = new MeshRobustRepairLostPartKind(partsInput);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
-            CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
+            double capArea = 0;
+            CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps, out capArea) : 0;
+            capFillCount = CurvedSheetsCapped;
+            capFillArea = capArea * frameAreaBack();
             CurvedSheetCapsRefused = refusedCaps;
             inputStamp = Mesh.ShapeTimestamp;
             end_phase("pre_cap_sheets");
@@ -1799,9 +1854,9 @@ namespace gs
             UsedSurfaceThickness = 0;
             InputWrapReason = "";
             NextStep = "";
-            ThinPartsChanged = -1;
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
+            PartsChanged = -1;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
         }
