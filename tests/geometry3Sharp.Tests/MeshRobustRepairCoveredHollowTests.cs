@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRobustRepairHollows.Count(scene, scene, right).Filled);
         }
 
-        // the box with thin walls, and a turned cube over all of it but one long edge. One triangle less: 1 of the wall of the hollow space, 2 of the cube
+        // the box with thin walls, and a turned cube over all of it but one long edge. One triangle less: 1 of the wall of the hollow space, 2 of the cube, 3 of the outside of the box
         static DMesh3 EdgeScene(double t, int open, out double expected, out double free, double turn = 45, double reach = 0.65, bool toTheFace = false)
         {
             Vector3d wall = new Vector3d(t, t, t), side = Side / 2 * Vector3d.One;
@@ -125,6 +125,8 @@ namespace geometry3Sharp.Tests
             if (open == 2)
                 cube.RemoveTriangle(5);
             DMesh3 m = Box(-Half, Half);
+            if (open == 3)
+                m.RemoveTriangle(3);
             MeshEditor.Append(m, space);
             MeshEditor.Append(m, cube);
             return m;
@@ -151,7 +153,7 @@ namespace geometry3Sharp.Tests
         public void WhereAllButAnEdgeIsCovered_TheCoveredPart_StaysSolid(double t)
         {
             // (the centres of all triangles of the wall lie in the cube: the wall was put back whole, and cut its space out of the cube)
-            for (int open = 0; open < 3; ++open) {
+            for (int open = 0; open < 4; ++open) {
                 DMesh3 scene = EdgeScene(t, open, out double expected, out double free);
                 AssertOnlyTheEdgeIsHollow(scene, expected, free, Similarity.Identity);
             }

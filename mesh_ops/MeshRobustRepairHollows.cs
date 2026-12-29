@@ -892,7 +892,8 @@ namespace gs
                 Vector3d p = common.Min + new Vector3d(rnd.NextDouble() * common.Width, rnd.NextDouble() * common.Height, rnd.NextDouble() * common.Depth);
                 if (space.FastWindingNumber(p) < 0.75 || file.Number(i, p) < 0.75)
                     continue;
-                if (whole.FastWindingNumber(p) < 0.75)
+                // (halfway: where the space is hollow in i the file reads 0, in its solid 1; beside a hole somewhat less)
+                if (whole.FastWindingNumber(p) < 0.5)
                     return new List<Vector3d>();
                 covered.Add(p);
             }
