@@ -61,6 +61,9 @@ The comparison of parts and hollow spaces leaves out what is smaller than 1 % of
 - **Sharp edges of the input.** Tets at an edge of 2 degrees are as flat as that edge. The mesh is refined there in vain, for a minute or more, and refused (`TetsTooFlat`).
 - **Walls about as thin as the tolerance.** The tets there have to be as small as the wall is thick. A fin of 0.6 tolerances took 70 s, a disc of 1.2 tolerances 3 minutes and was refused; from about 2 tolerances on such parts take seconds.
 - **Gaps narrower than `eps`** that keep tets flat are closed after 20 rounds. If that joins parts or closes a hole, the check refuses the result.
+- **Long thin triangles on faces that are nearly, but not exactly, flat.** The simplified surface of such a model has needles about 100 times longer than high. The points of neighbouring ones lie almost in one plane, so the tets between them are very thin, and the plane of every needle cuts them again: up to 3,500 tets for one triangle, 75 to 84 per triangle on two of the slowest models (usual: 7). Nearly all of them are removed again, and that is where the time goes (62 and 162 s on 4 cores, the wrap 7 and 15 s).
+
+  Tried without success: other edge lengths (the number stays the same), swapping the edges towards Delaunay (16 % fewer tets on one, more than 5 million on the other), and a larger distance for "on the plane" (half the tets or fewer, but later steps take longer: 130 and 175 s). Numbers: [issue 2964](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964).
 
 ## Measured
 
