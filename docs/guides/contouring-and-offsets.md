@@ -12,6 +12,7 @@ The samples assume `using g3; using gs;` and a closed `DMesh3 mesh` of your own.
 | I want to | Go to |
 |---|---|
 | Make a shell or inset at a fixed distance | [Offset a solid](#offset-a-solid) |
+| Hollow a closed solid | [Hollow a part](#hollow-a-part) |
 | Offset and keep flat faces and sharp corners, or thicken a sheet | [Mitered offset](#mitered-offset-and-thickening) |
 | Turn a distance function into a mesh | [Iso-surface](#mesh-a-distance-function) |
 | Fill a part with a gyroid or another lattice | [Lattice](#lattice) |
@@ -26,9 +27,36 @@ A positive distance grows the solid, a negative one shrinks it.
 var offset = new MeshOffset(mesh, 0.1) { RelativeCellSize = 0.35 };
 if (offset.Compute())
     Console.WriteLine($"{offset.Result.TriangleCount} triangles");
+else
+    Console.WriteLine($"offset failed: {offset.ResultStatus}");
 ```
 
-More: [certified mesh offset](#certified-mesh-offset-meshoffset).
+`MeshOffset` reports failures through `ResultStatus` (`MeshOffset.Status`); it has no `Error` property. On `NotClosed` or `InvalidInput`, repair the mesh first ([Repair a broken file](repair-and-wrapping.md#repair-a-broken-file)). More: [certified mesh offset](#certified-mesh-offset-meshoffset).
+
+### Hollow a part
+
+Subtract a certified inward offset from the closed solid. Check `Compute()` and `BandCertified` separately before taking the difference (and check `ExactMeshBoolean.Error` if the boolean refuses):
+
+```csharp
+double w = 0.1;   // wall thickness
+var inner = new MeshOffset(mesh, -w) { RelativeCellSize = 0.35 };
+if (!inner.Compute()) {
+    Console.WriteLine($"offset failed: {inner.ResultStatus}");
+} else if (!inner.BandCertified) {
+    Console.WriteLine($"inner wall is not certified (deviation {inner.BandDeviation}); try a smaller RelativeCellSize");
+} else {
+    var hollow = new ExactMeshBoolean(mesh, inner.Result, ExactMeshBoolean.Operations.Difference);
+    if (!hollow.Compute()) {
+        Console.WriteLine($"difference failed: {hollow.Status}: {hollow.Error}");
+    } else if (!hollow.RoundingClean) {
+        Console.WriteLine("not clean after rounding");
+    } else {
+        Console.WriteLine($"{hollow.Result.TriangleCount} triangles");
+    }
+}
+```
+
+For flat faces and sharp corners, see [Mitered offset](#mitered-offset-and-thickening) and use `Mode = MeshMiteredOffset.OffsetModes.Inward` with a positive `Distance`.
 
 ### Mitered offset and thickening
 

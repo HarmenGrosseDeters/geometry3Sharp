@@ -64,12 +64,14 @@ More: [straight skeleton and roofs](#2d-straight-skeleton-and-roof-generation-st
 ### Tetrahedra in a solid
 
 ```csharp
-var tet = new MeshTetrahedralization(mesh) { RelativeAlpha = 10, RelativeOffset = 200 };
+var tet = new MeshTetrahedralization(mesh);   // Automatic: closed meshes are meshed directly, others are wrapped
 if (!tet.Compute())
-    Console.WriteLine(tet.Error);   // eg the result does not follow the input closely enough
+    Console.WriteLine($"{tet.Status}: {tet.Error}");
+else
+    Console.WriteLine($"{tet.Result.Tets.Count} tets");
 ```
 
-More: [tetrahedral meshing](#3d-tetrahedral-meshing-meshtetrahedralization).
+Setting `RelativeAlpha` or `RelativeOffset` overrides `Automatic` and forces the alpha wrap (see [method selection](tet-and-volume-meshing-reference.md#3d-tetrahedral-meshing-meshtetrahedralization)). More: [tetrahedral meshing](#3d-tetrahedral-meshing-meshtetrahedralization).
 
 
 ---
