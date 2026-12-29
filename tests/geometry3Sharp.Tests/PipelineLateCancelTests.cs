@@ -17,6 +17,27 @@ namespace geometry3Sharp.Tests
             return a;
         }
 
+        // both places where the pipeline repairs an input hand the repair its token
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ThePipeline_GivesItsRepairTheToken(bool onRefusal)
+        {
+            DMesh3 open = new GridBox3Generator { EdgeVertices = 5 }.Generate().MakeDMesh();
+            open.RemoveTriangle(0);
+            DMesh3 tool = new TrivialBox3Generator { Box = new Box3d(new Vector3d(1, 1, 1), new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            using var source = new CancellationTokenSource();
+            int repairs = 0;
+            var p = new SolidBooleanPipeline(open, tool, ExactMeshBoolean.Operations.Difference) {
+                Cancellation = source.Token, RepairOnRefusal = onRefusal, SkipAutoRepairForTests = !onRefusal,
+                RobustRepairSetupForTests = r => { ++repairs; Assert.True(r.Cancellation == source.Token); }
+            };
+            if (!onRefusal)
+                p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
+            p.Compute();
+            Assert.True(repairs > 0, p.Error);
+        }
+
         // (CancelF stays false here, so that only the token can stop a resolve)
         [Fact]
         public void OneExactResolve_StopsForTheToken()
@@ -33,7 +54,8 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.Apply(), plain.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, plain.ResultPath);
             var cancelled = new MeshRobustRepair(TwoSpheres()) { Cancellation = new CancellationToken(true) };
-            cancelled.Apply();
+            // (the token alone also ends the call: CancelF is not set)
+            Assert.False(cancelled.Apply());
             Assert.NotEqual(MeshRobustRepair.ResultPaths.ExactResolve, cancelled.ResultPath);
         }
     }

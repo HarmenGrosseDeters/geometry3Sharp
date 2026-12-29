@@ -209,8 +209,11 @@ namespace gs
         public Func<DMesh3, DMesh3> RepairF = null;
         /// <summary> return true to cancel (checked after the repair stage, during solidify, the alpha wrap and its simplification) </summary>
         public Func<bool> CancelF = () => { return false; };
-        // (set by a caller that has a token, eg SolidBooleanPipeline: the exact resolves then stop inside their run, not only between the stages)
-        internal System.Threading.CancellationToken Cancellation;
+        /// <summary>
+        /// a token that ends Apply() as CancelF does, and sooner: the exact resolves also stop inside their run (not yet those that put hollow spaces back). CancelF is asked only between the stages, so it can lag
+        /// by the length of one exact resolve (3 to 4 s on a damaged mesh of 45,000 triangles, about 35 s reported on a slower build). Either one cancels.
+        /// </summary>
+        public System.Threading.CancellationToken Cancellation;
         /// <summary>
         /// before solidifying: resolve the self-intersections exactly (the solid where the winding number is
         /// positive, ExactMeshBoolean.Resolve); used if the result is clean and its volume agrees with the input.
@@ -944,7 +947,22 @@ namespace gs
         /// <summary> true if the last Apply() reversed its input as a whole (CheckInsideOut and the input was inside out); false for a failed Apply() that left the input in Mesh </summary>
         public bool InputReversedAsAWhole { get; private set; }
 
+        // Cancellation counts as a cancel also in the stages that only ask CancelF
         bool apply_unreversed()
+        {
+            if (!Cancellation.CanBeCanceled)
+                return apply_unreversed_stages();
+            Func<bool> asked = CancelF;
+            System.Threading.CancellationToken token = Cancellation;
+            CancelF = () => token.IsCancellationRequested || (asked != null && asked());
+            try {
+                return apply_unreversed_stages();
+            } finally {
+                CancelF = asked;
+            }
+        }
+
+        bool apply_unreversed_stages()
         {
             reset_apply_state();
             frameScale = 1;
