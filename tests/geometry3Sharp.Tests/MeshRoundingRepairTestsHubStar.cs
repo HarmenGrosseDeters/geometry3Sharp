@@ -170,12 +170,10 @@ namespace geometry3Sharp.Tests
 
                         gotR = new MeshRoundingRepair(new DMesh3(m)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = sharedTouch };
                         gotR.Apply();
-                        Assert.True(gotR.LastFullSearchHubs >= 2);
+                        // (without the axes the plain search of all box pairs runs, the reference)
+                        Assert.True(noAxes ? gotR.LastFullSearchHubs == 0 : gotR.LastFullSearchHubs >= 2);
                         Assert.Equal(refR.InitialIntersections, gotR.InitialIntersections);
-                        if (noAxes)
-                            Assert.Equal(0, gotR.AxisApartPairs);
-                        else
-                            Assert.True(gotR.AxisApartPairs > 0);
+                        Assert.Equal(0, gotR.AxisApartPairs);       // (counted only where ExactVertexF is given)
                     } finally {
                         MeshRoundingRepair.NoSeparatingAxesOnThisThread = false;
                     }

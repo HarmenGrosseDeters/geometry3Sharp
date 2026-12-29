@@ -274,7 +274,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(before + (axes ? 1 : 2), found);
         }
 
-        // the check mode of the rounding repair tests also the pairs that the search left out
+        // the check mode of the rounding repair tests also the pairs that the search left out (the search where only triangles that are not exact ask; without
+        // exact triangles the check compares with the search of all box pairs)
         [Fact]
         public void TheCheckOfTheRoundingRepair_CountsThePairsLeftOut()
         {
@@ -282,7 +283,7 @@ namespace geometry3Sharp.Tests
             Func<bool, long> apart = check => {
                 try {
                     MeshRoundingRepair.CheckOnThisThread = check;
-                    var r = new MeshRoundingRepair(StraightRimFanTests.Bar(300, 30)) { MaxPasses = 0, RemoveTinyComponents = false };
+                    var r = new MeshRoundingRepair(StraightRimFanTests.Bar(300, 30)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = v => false };
                     r.Apply();
                     return r.AxisApartPairs;
                 } finally { MeshRoundingRepair.CheckOnThisThread = false; }

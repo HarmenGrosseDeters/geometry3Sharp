@@ -144,7 +144,8 @@ namespace geometry3Sharp.Tests
         public void ApartPairs_AreExactlyTheBoxPairsApartByTheAxesOfEitherTriangle(Ops op)
         {
             // the rounded, unrepaired result of a boolean, repaired directly (no exact vertices: every box pair of two
-            // triangles is a candidate once, from the triangle with the smaller id)
+            // triangles is a candidate once, from the triangle with the smaller id). ExactVertexF says no for every vertex: without it the
+            // search of MeshRepairMetrics runs, which counts no pairs that the axes took
             var (a, b) = Gears(20);
             var boolean = new ExactMeshBoolean(a, b, op) { SafeRounding = false };
             Assert.True(boolean.Compute(), boolean.Error);
@@ -176,7 +177,7 @@ namespace geometry3Sharp.Tests
             }
             // (both triangles' axes are needed: each drops pairs the other does not)
             Assert.True(byOwnOnly > 100 && byOtherOnly > 100, $"{byOwnOnly} pairs apart by the first triangle's axes only, {byOtherOnly} by the second's");
-            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true };
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, ExactVertexF = v => false };
             r.Apply();
             Assert.Equal(1, r.FullPairSearches);
             Assert.Equal(expected, r.AxisApartPairs);
@@ -188,30 +189,40 @@ namespace geometry3Sharp.Tests
             Assert.Equal(6710886, MeshRoundingRepair.DefaultMaxAxesTriangles);
             // (an array of at most 1 GiB: below the 2 GB of one object on .NET Framework and Array.MaxLength on .NET Core)
             Assert.True((long)MeshRoundingRepair.DefaultMaxAxesTriangles * TriangleSeparatingAxes.Stride * sizeof(double) <= 1L << 30);
-            Assert.Equal(MeshRoundingRepair.DefaultMaxAxesTriangles, MeshRoundingRepair.MaxAxesTriangles);
+            Assert.Equal(0, MeshRoundingRepair.MaxAxesTrianglesOnThisThread);
             Func<Ops, DMesh3> rounded = (op) => {
                 var (a, b) = Gears(20);
                 var boolean = new ExactMeshBoolean(a, b, op) { SafeRounding = false };
                 Assert.True(boolean.Compute(), boolean.Error);
                 return boolean.Result;
             };
-            DMesh3 with = rounded(Ops.Union), atLimit = new DMesh3(with), above = new DMesh3(with);
+            DMesh3 with = rounded(Ops.Union), start = new DMesh3(with), atLimit = new DMesh3(with), above = new DMesh3(with);
             int n = with.TriangleCount;
-            var r0 = new MeshRoundingRepair(with) { SharedPositionsTouch = true };
+            var r0 = new MeshRoundingRepair(with) { SharedPositionsTouch = true, ExactVertexF = v => false };
             r0.Apply();
             Assert.True(r0.AxisApartPairs > 0);
             try {
                 // (the limit is the largest count that still takes the axes)
-                MeshRoundingRepair.MaxAxesTriangles = n;
-                var r1 = new MeshRoundingRepair(atLimit) { SharedPositionsTouch = true };
+                MeshRoundingRepair.MaxAxesTrianglesOnThisThread = n;
+                var r1 = new MeshRoundingRepair(atLimit) { SharedPositionsTouch = true, ExactVertexF = v => false };
                 r1.Apply();
                 Assert.Equal(r0.AxisApartPairs, r1.AxisApartPairs);
-                MeshRoundingRepair.MaxAxesTriangles = n - 1;
-                var r2 = new MeshRoundingRepair(above) { SharedPositionsTouch = true };
+                MeshRoundingRepair.MaxAxesTrianglesOnThisThread = n - 1;
+                var r2 = new MeshRoundingRepair(above) { SharedPositionsTouch = true, ExactVertexF = v => false };
                 r2.Apply();
                 Assert.Equal(0, r2.AxisApartPairs);
+                // (the limit holds for this thread only: a lower one for all made tests beside this one count no pairs)
+                long beside = -1;
+                var other = new System.Threading.Thread(() => {
+                    var r3 = new MeshRoundingRepair(new DMesh3(start)) { SharedPositionsTouch = true, ExactVertexF = v => false };
+                    r3.Apply();
+                    beside = r3.AxisApartPairs;
+                });
+                other.Start();
+                other.Join();
+                Assert.Equal(r0.AxisApartPairs, beside);
             } finally {
-                MeshRoundingRepair.MaxAxesTriangles = MeshRoundingRepair.DefaultMaxAxesTriangles;
+                MeshRoundingRepair.MaxAxesTrianglesOnThisThread = 0;
             }
             Assert.Equal(Print(with), Print(atLimit));
             Assert.Equal(Print(with), Print(above));
@@ -242,18 +253,19 @@ namespace geometry3Sharp.Tests
                 return boolean.Result;
             };
             DMesh3 first = rounded(Ops.Union), second = rounded(Ops.Difference), fresh = new DMesh3(second);
-            var r = new MeshRoundingRepair(first) { SharedPositionsTouch = true };
+            var r = new MeshRoundingRepair(first) { SharedPositionsTouch = true, ExactVertexF = v => false };
             r.Apply();
             long apartFirst = r.AxisApartPairs;
             Assert.True(apartFirst > 0);
             MeshRoundingRepair.CheckOnThisThread = true;
             try {
                 r.Mesh = second;
+                r.ExactVertexF = v => false;
                 r.Apply();
             } finally {
                 MeshRoundingRepair.CheckOnThisThread = false;
             }
-            var f = new MeshRoundingRepair(fresh) { SharedPositionsTouch = true };
+            var f = new MeshRoundingRepair(fresh) { SharedPositionsTouch = true, ExactVertexF = v => false };
             f.Apply();
             Assert.Equal(f.AxisApartPairs, r.AxisApartPairs);
             Assert.True(r.AxisApartPairs > 0 && r.AxisApartPairs != apartFirst, "the count is that of the second Apply");

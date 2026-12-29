@@ -33,13 +33,7 @@ namespace g3
                 int j;
                 int chi = front_crossings(-(ti + 2), mesh, arr.Trees[mesh], null, null, center, false, far, out j, 200 * attempt, sourceTriangle: ti);
                 Vector3d x1 = -(far.Scaled[j] - p).Normalized;
-                if (far.Tree != null) {
-                    double wh, bh, fb;
-                    if (antipodal_tree_value(p, pm, x1, chi, far.Segments, far.Tree, AntipodalTheta, 0, 0, out wh, out bh, out fb) == 0 && tree_decides(wh, bh, fb)) {
-                        usedBound = bh;
-                        return wh;
-                    }
-                }
+                // (never by the tree: its bound is wider, the caller drops triangles up to a distance that depends on the bound, and what is dropped changes how the result is triangulated, #4548)
                 double w, bound;
                 int status = antipodal_value(p, pm, x1, chi, segments, out w, out bound);
                 if (status == 1)
@@ -51,7 +45,7 @@ namespace g3
                     usedBound = bound;
                     return w;
                 }
-                if (attempt == 0 && AntipodalEarlyExit && far.Tree == null) {
+                if (attempt == 0 && AntipodalEarlyExit) {
                     bool wideImpossible;
                     double minBound = antipodal_min_bound(p, pm, segments, out wideImpossible);
                     if (wideImpossible || minBound > 1e-6)
