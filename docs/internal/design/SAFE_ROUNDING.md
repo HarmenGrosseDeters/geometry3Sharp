@@ -1748,7 +1748,7 @@ stays, and so does a hard-fixed one. Two sheets that lie at one position by roun
   gets one copy per fan with the same point id, as the assembly stores it. All of them go at once; if two neighbours can't be joined (their ends share a third neighbour), the mesh
   is restored and each group that shares vertices is tried alone. So no edge gets open that was not.
 
-**When it runs in a Boolean (#4491).** Last, in the same repair, on what every other stage left; a crossing or a contact first gets the searches of 9.2 and 9.5, where they were off. Only what
+**When it runs in a Boolean (#4491).** Last, in the same repair, on what every other stage left. Where the points leave ten defects or fewer, the searches of 9.2 and 9.5 for single vertices follow, if they were off. (Before, these searches came first. On web models they took most of the time of the cure and repaired nothing that the points did not; a few made results need them.) Only what
 `RoundingRetryOrders`, `RoundingLastOrders` or the cure of crossed contacts (9.3) can answer (few degenerate triangles and nothing else, or sheets crossed in an edge and no crossing or contact;
 `left_to_others`) stays as it is for them. What they leave is repaired once more from the exact result with the points at open edges free, and that result is taken if it is clean, or if it has
 fewer defects and no kind of them more. In the first repair as well: where the stage leaves more defects of some kind than there were before it, the repair without it is made and compared. (Before, every result that touches itself was repaired again from the start: on slow web models that alone added 5 to 15 s.)

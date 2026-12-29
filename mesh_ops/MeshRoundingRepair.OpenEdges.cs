@@ -96,8 +96,6 @@ namespace g3
                 conflict_stage(ref pairs, ref bad);
                 if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
                     joint_sample_stage(ref pairs, ref bad);
-                if (stopped == false && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
-                    open_edge_stage(ref pairs, ref bad, false);
             }
             smallest_moves(from, ref pairs, ref bad);
         }

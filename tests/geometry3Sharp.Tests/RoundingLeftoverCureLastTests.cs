@@ -554,6 +554,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, calls);
             Assert.Equal("", BooleanFuzzCheck.SameBits(given, start, 1));
             Assert.NotEqual("", BooleanFuzzCheck.SameBits(given, flat, 1));
+            // coarse coordinates can lead to an edit without a defect
+            DMesh3 far = Moved(box, p => p + new Vector3d(1e12, 0, 0));
+            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++, OpenEdgeLastSearches = 5 };
+            repair.Apply();
+            Assert.Equal(2, calls);
+            Assert.Equal(0, repair.OpenEdgeLastSearches);
         }
 
         static void EveryTime(ExactMeshBoolean b)
