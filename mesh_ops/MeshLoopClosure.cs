@@ -233,7 +233,7 @@ namespace g3
              *     - the outline of the cap stays as it is: the cap keeps the size and shape of the opening
              */
 
-            RegionRemesher r = new RegionRemesher(Mesh, new_roi.ToArray());
+            RegionRemesher r = new RegionRemesher(Mesh, new_roi.ToArray()) { SeparateSweeps = false, KeepNarrowGaps = false };
 
             int[] top_loop = (int[])top.Vertices.Clone();
             r.Region.MapVerticesToSubmesh(top_loop);

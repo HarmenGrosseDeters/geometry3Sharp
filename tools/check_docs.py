@@ -40,7 +40,6 @@ PARAGRAPH_CHAR_LIMIT = 700
 PARAGRAPH_LENGTH_BASELINE = {
     "docs/UPSTREAM_CHANGES.md": 5,
     "docs/guides/analysis-and-queries.md": 2,
-    "docs/guides/booleans-and-imprint.md": 61,
     "docs/guides/contouring-and-offsets.md": 11,
     "docs/guides/file-formats.md": 2,
     "docs/guides/geodesics-and-uv.md": 3,

@@ -79,11 +79,6 @@ namespace gs
             lastBoundary = "no_star";
             if (worst < 0) return false;
             Vector3d p0 = pos[v];
-            Vector3d n = Vector3d.Zero;
-            foreach (int f in vfaces[v]) { Index3i t = bfaces[f]; n += (pos[t.b] - pos[t.a]).Cross(pos[t.c] - pos[t.a]); }
-            double nl = n.Length;
-            if (TangentOnly && !(nl > 0)) return false;
-            if (nl > 0) n /= nl;
             double h = 0; int ne = 0;
             foreach (int id in star) { Index4i t = tets[id]; for (int i = 0; i < 4; ++i) if (t[i] != v) { h += p0.Distance(pos[t[i]]); ne++; } }
             h /= ne;
@@ -96,7 +91,6 @@ namespace gs
                 g[axis] = qp - qm;
             }
             pos[v] = p0;
-            if (TangentOnly) g -= g.Dot(n) * n;           // in the tangent plane
             double gl = g.Length;
             lastBoundary = "no_gradient";
             if (!(gl > 0)) return false;

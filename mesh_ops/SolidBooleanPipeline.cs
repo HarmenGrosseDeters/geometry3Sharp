@@ -93,7 +93,7 @@ namespace gs
         public double VolumeBefore = double.NaN, VolumeAfter = double.NaN, AreaBefore = double.NaN, AreaAfter = double.NaN;
         /// <summary> with RepairOnRefusal: MeshRobustRepair.ResultVolumeIoU, the volume that the input's winding number solid and the repaired copy share relative to their union (an estimate); NaN for a repair by InputRepair and where the input encloses no volume </summary>
         public double VolumeIoU = double.NaN;
-        /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above RepairOnRefusalMarkOpenShare) and was closed into a solid because the run with it as it is was refused </summary>
+        /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above 0.25) and was closed into a solid because the run with it as it is was refused </summary>
         public bool ClosedSurface;
         /// <summary> with RepairOnRefusal: SolidBooleanPipeline.OpenShare of the input (NaN for a repair by InputRepair). VolumeIoU compares the copy with what the winding number makes of the open input, so it does not show a large missing part; this does </summary>
         public double OpenShare = double.NaN;
@@ -436,8 +436,8 @@ namespace gs
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
-        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
-        /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
+        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError above 1 %) or lost a part of them (RepairLostParts),
+        /// or an input was open so wide that nobody can know the missing part (OpenShare above 0.25), or the step
         /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for a shell with the other sign of the winding number than around it (SolidBooleanInputRepair.UnclearShellsFilled) or thickened a surface that encloses one (ThickenOpenSheet), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
@@ -467,12 +467,12 @@ namespace gs
         /// <summary>
         /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), or the space that a piece shuts off if that is more (a lid over a pit, found by rays), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
         /// RepairResultError has seen it, nor does a wall without a repair that ends at other walls all around, eg between two hollow cells. An upper bound, not
-        /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// an estimate; PositiveInfinity where the result is empty. Above 1 % the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public double LeftOutVolumeShare;
         /// <summary>
         /// for a result made from repaired copies: how much of it is wrong at least because a repair divided a space that an input closes on all sides without saying whether it is solid
-        /// (MeshRobustRepair.Losses.DividedSpace), relative to the volume of the result. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// (MeshRobustRepair.Losses.DividedSpace), relative to the volume of the result. Above 1 % the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public double DividedSpaceVolumeShare;
         /// <summary>
@@ -481,7 +481,7 @@ namespace gs
         /// </summary>
         public double ClosedOpeningVolumeShare;
         /// <summary>
-        /// ClosedOpeningVolumeShare is above SolidBooleanPipeline.RepairOnRefusalMaxResultError: the solid depends on how the repair closed an opening. A mark, never a refusal, also with RepairOnRefusalRefuseNotConfirmed
+        /// ClosedOpeningVolumeShare is above 1 %: the solid depends on how the repair closed an opening. A mark, never a refusal, also with RepairOnRefusalRefuseNotConfirmed
         /// </summary>
         public bool ClosedOpeningNotConfirmed;
         /// <summary>
@@ -753,7 +753,7 @@ namespace gs
             /// its opening) still gives a closed copy that encloses the wrong solid, with Status Success. Use it only for
             /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns the walls of
             /// hollow spaces back as the input as given has them, and counts those of which too little is left to say what they were (SolidBooleanInputRepair.UnclearHollowSpaces). Each copy is compared with the input
-            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is used only if no wider weld gives a better one. The result is compared so with the inputs as given: OpenInput where it is clearly wrong (#3414)
+            /// by sample points: one that clearly lost or added more than 1 % of the solid is used only if no wider weld gives a better one. The result is compared so with the inputs as given: OpenInput where it is clearly wrong (#3414)
             /// </summary>
             AutoRepair = 1,
             /// <summary>

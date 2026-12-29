@@ -106,7 +106,7 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 - **Phase 1 — Foundation** (targets `net10.0`/`netstandard2.0`, CI, PLY/3MF/glTF I/O, compiled examples). [history.md](roadmap/history.md#phase-1-foundation)
 - **Takeover of abandoned work, stages 0–3 (2026-10-31).** [history.md](roadmap/history.md#stages-0-to-3)
 - **Exact Boolean 1.0 (2026-11-01), 2.0/2.1 (2026-11-11), and 3.0 (2026-11-18).** [exact-boolean.md](roadmap/exact-boolean.md)
-- **Alpha Wrap 2.0 (2026-11-09), 3.0 (2026-11-18), `SnapToInput` (`#1988`), and feature-pass K corners (`#2105`).** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
+- **Alpha Wrap 2.0 (2026-11-09), 3.0 (2026-11-18), `FitToInput` (`#4485`; its first step is the snap of `#1988`), and feature-pass K corners (`#2105`).** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
 - **Reducer / Remesher 2.0 (2026-11-09), Phase 2 safe preset (`#1085`), `RemeshQualityPass`, `CertifiedRemesher`, and `QuadRemesher` stages 1–5.** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md), [QUAD_REMESHING.md](design/QUAD_REMESHING.md)
 - **Phase 3 — Parameterization & Geodesics** (UV atlas, BFF/ARAP/SLIM/Spectral/FoldoverFree, `IntrinsicTriangulation` + integer coordinates `#1311`, heat/exact polyhedral geodesics, FlipOut paths & Bezier curves). [parameterization-geodesics.md](roadmap/parameterization-geodesics.md#done--history)
 - **Phase 4 — CLI / MCP (`g3cli`), analysis metrics, Clipper2 vendored 2.0 (`#851`), browser demos (`demos/G3Demos`).** [platform.md](roadmap/platform.md)

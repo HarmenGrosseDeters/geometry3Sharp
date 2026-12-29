@@ -118,14 +118,14 @@ namespace geometry3Sharp.Tests
         }
 
         // Guide claim: remeshing-and-deformation#reducer (PreserveBoundaryShape and PreventFoldOver on by default; the bounds and
-        // guards are opt-in)
+        // guards are opt-in; MaxDeviationTwoSided is on and acts only with MaxDeviation)
         [Fact]
         public void Guide_Reducer_Defaults()
         {
             var r = new Reducer(Sphere());
             Assert.True(r.PreserveBoundaryShape);
             Assert.True(r.PreventFoldOver);
-            Assert.False(r.MaxDeviationTwoSided);
+            Assert.True(r.MaxDeviationTwoSided);
             Assert.False(r.FastCollapseEndpointFallback);
             Assert.False(r.PreventSelfIntersections);
         }
