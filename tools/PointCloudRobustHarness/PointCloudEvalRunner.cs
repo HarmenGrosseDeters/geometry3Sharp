@@ -247,19 +247,24 @@ namespace PcHarness
             return m;
         }
 
-        public static Dictionary<string, object> EvalOne(RawMesh truth, string id, int trisIn, int density, string pattern, double noise, bool useScanners, int seed)
+        public static Dictionary<string, object> EvalOne(RawMesh truth, string id, int trisIn, int density, string pattern, double noise, bool useScanners, int seed, bool allowWrapBypass = true)
         {
             bool passScanners = (pattern == "scan-line" && useScanners);
             string optionsSet = passScanners
-                ? "defaults (PointCloudSurface(points) + ScannerPositions)"
+                ? (allowWrapBypass ? "defaults (PointCloudSurface(points) + ScannerPositions)" : "master (AllowWrapBypass=false + ScannerPositions)")
                 : "defaults (PointCloudSurface(points))";
-            string variant = string.Format(ci, "{0}_{1}_{2}_n{3}", pattern, passScanners ? "sc" : "nosc", density, noise == 0.0 ? "0" : "025");
+            string variant = string.Format(ci, "{0}_{1}_{2}_n{3}{4}", pattern, passScanners ? "sc" : "nosc", density, noise == 0.0 ? "0" : "025", allowWrapBypass ? "" : "_nowrapbypass");
 
             var sw = Stopwatch.StartNew();
             var cloud = Samplers.Sample(truth, density, pattern, noise, seed);
             var pcs = new PointCloudSurface(cloud.Points) {
                 ScannerPositions = passScanners ? cloud.ScannerPositions : null
             };
+            if (!allowWrapBypass) {
+                typeof(PointCloudSurface)
+                    .GetField("AllowWrapBypass", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                    .SetValue(pcs, false);
+            }
             pcs.Compute();
             sw.Stop();
 
@@ -344,22 +349,42 @@ namespace PcHarness
                 ["open_edges"] = sv.OpenEdges,
                 ["uncovered_frac"] = Math.Round(pcs.UncoveredFraction, 5),
                 ["wrap_area_frac"] = Math.Round(pcs.WrapAreaFraction, 5),
+                ["wrap_bypassed"] = pcs.WrapBypassed,
                 ["crossing_pairs"] = sv.CrossingPairs,
                 ["coplanar_pairs"] = sv.CoplanarPairs,
                 ["verdict"] = verdict
             };
         }
 
+        static readonly HashSet<string> FreshIds = new HashSet<string> {
+            "37888","39344","40584","40987","41984","42822","45370","48338","49549","51015",
+            "55353","55506","56498","60918","63245","63422","67856","67991","69403","69696",
+            "70840","71260","71382","73736","73866","76581","77185","78738","78976","81308",
+            "84641","85886","91023","91611","94018","94146","95797","104402","104929","106884",
+            "108619","110907","111021","111400","113134","118304","118307","118317","126820","130961",
+            "132430","135217","178199","186559","206494","208547","225957","238420","239191","240292",
+            "255495","263225","267666","289677","314969","375277","375280","387872","449998","462519",
+            "472078","472145","479930","498714","593383","593387","619569","622000","650184","682292",
+            "702423","702424","777040","821369","827640","842651","849721","894832","996797","1036318",
+            "1066898","1120773","1146169","1233195","1341742","1417962","1535139","1628448","1628455","1743321"
+        };
+
         public static void EmitEvalMatrix(DMesh3 mesh, string id)
         {
             var truth = RawMesh.FromDMesh(mesh);
             int trisIn = mesh.TriangleCount;
+            bool isFresh = FreshIds.Contains(id);
             foreach (int density in Densities) {
                 foreach (var (pattern, useSc) in PatternArms) {
                     foreach (double noise in NoiseLevels) {
                         var row = EvalOne(truth, id, trisIn, density, pattern, noise, useSc, 101);
                         Console.WriteLine(JsonSerializer.Serialize(row));
                         Console.Out.Flush();
+                        if (isFresh && pattern == "scan-line" && useSc) {
+                            var baseRow = EvalOne(truth, id, trisIn, density, pattern, noise, useSc, 101, allowWrapBypass: false);
+                            Console.WriteLine(JsonSerializer.Serialize(baseRow));
+                            Console.Out.Flush();
+                        }
                     }
                 }
             }
