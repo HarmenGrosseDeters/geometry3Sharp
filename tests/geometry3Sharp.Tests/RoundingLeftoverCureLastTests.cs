@@ -556,10 +556,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, some.SearchesGivenUp);
             Assert.Equal("", BooleanFuzzCheck.SameBits(patient.Mesh, some.Mesh, 1));
             Assert.True(little.SearchesGivenUp > 0 && little.ConflictMoves == 0);
-            run = GivingUp(InARow("near", 3555, 14));
-            some = run(0, 100000);
+            // (the search of several vertices together)
+            run = GivingUp(InARow("near", 3938, 6));
+            some = run(0, 75000);
             Assert.True(some.IsClean, some.NotCleanReason);
-            Assert.False(run(0, 50000).IsClean);
+            Assert.True(some.SearchesGivenUp == 0 && some.JointSampleRepairs > 1);
         }
 
         /// <summary> a search that repairs nothing more ends early: the same number of defects for less than half of the work </summary>
