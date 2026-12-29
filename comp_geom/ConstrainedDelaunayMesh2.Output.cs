@@ -694,7 +694,8 @@ namespace g3
                     before[i] = PreloadedBeforeRefinement != null && i < PreloadedBeforeRefinement.Length ? PreloadedBeforeRefinement[i] : true;
                 for (int j = 0; j < extraKernel.Count; ++j) before[n + j] = extraKernel[j] < RefinementStart;
                 mesh.ExistedBeforeRefinement = before;
-                var status = count == 0 ? Triangulation2Status.Empty : Triangulation2Status.Success;
+                var status = count == 0 ? Triangulation2Status.Empty
+                    : SteinerLimitReached ? Triangulation2Status.PointLimit : Triangulation2Status.Success;
                 // an empty domain although the input is not on one line: either its holes remove it, or it is no wider than the automatic
                 // tolerance, whose merges of points and of points onto segments (O11) collapsed it (#986: a pentagon at an aspect ratio of
                 // 2^41 or more relative to its largest coordinate); on the snap grid the snap lines report collapsed parts instead
