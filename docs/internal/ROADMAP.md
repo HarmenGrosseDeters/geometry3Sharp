@@ -68,14 +68,10 @@ Status of the bullets below: they were last rewritten on 2026-12-08, and later m
 
 ## Open decisions (owner)
 
-Checked on **2026-12-28**. None of the decisions listed here on 2026-12-08 is still open: the merged branches were deleted on 2026-12-25 (the experiment branches were not approved for deletion and stay), `#1774`, `#2153`, `#2226`, `#2409` and `#2426` are closed, R65 is merged (`#2455`, `#2463`), and `#1047` stays a documented tail (owner 2026-11-19; the issue is open). Decided on 2026-12-28: the mesh repair bar of the beta is holes up to 0.1 % of the surface; PR 4372 (experimental marks) may merge; tetrahedra without a wrap are "Usable with stated limits, closed inputs only"; `#3379` is cured before the beta and blocks it; `Remesher` and `Reducer` count as robust, with the time on large models as a named limit (`#4171`); mesh data moves to one array per `DVector` (`#4351`), left are its review and merge. The week plan is [plans/week-2026-12-28.md](plans/week-2026-12-28.md).
-
-- **Repair of thin plates (PRs 4357, 4419):** approved at 06:30 on 12-28, will be asked again with pictures: some right results on made files get a thin gap partly filled (27 of 1,500).
-- **Booleans (PR 4203):** take the narrower hollow mark? Asked after its run on web pairs.
-- **`MeshAutoRepair`:** what success rate or behaviour does "robust" ask of it?
-- **Alpha wrap (`#3494`):** is the mark on wraps that may have lost solid enough for "robust"?
-- **Do `#4386` (repair) and `#4397` (partition) block the beta?**
-- **Multi-material partition:** end its experimental status? Not needed for the beta.
+Open decisions are on the one list of open work, which is kept in the project (checked 2026-12-28). Decided on
+2026-12-28: the mesh repair bar of the beta is holes up to 0.1 % of the surface; tetrahedra without a wrap are "Usable
+with stated limits, closed inputs only"; `#3379` is cured before the beta; `Remesher` and `Reducer` count as robust, with
+the time on large models as a named limit (`#4171`). The week plan is [plans/week-2026-12-28.md](plans/week-2026-12-28.md).
 
 Standing rules (not pending): a Phase 5 item that is not small goes to the owner first (owner 2026-11-03); each port from Geogram (BSD-3, may be read and ported, owner 2026-11-03) or another permissive library is a decision with an A/B ([sources-surveys.md](roadmap/sources-surveys.md#open)). Earlier recorded decision logs (2026-11-17, 2026-11-22) live in the topic subpages and [history.md](roadmap/history.md).
 
@@ -110,7 +106,7 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 - **Phase 1 — Foundation** (targets `net10.0`/`netstandard2.0`, CI, PLY/3MF/glTF I/O, compiled examples). [history.md](roadmap/history.md#phase-1-foundation)
 - **Takeover of abandoned work, stages 0–3 (2026-10-31).** [history.md](roadmap/history.md#stages-0-to-3)
 - **Exact Boolean 1.0 (2026-11-01), 2.0/2.1 (2026-11-11), and 3.0 (2026-11-18).** [exact-boolean.md](roadmap/exact-boolean.md)
-- **Alpha Wrap 2.0 (2026-11-09), 3.0 (2026-11-18), `SnapToInput` (`#1988`), and feature-pass K corners (`#2105`).** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
+- **Alpha Wrap 2.0 (2026-11-09), 3.0 (2026-11-18), `FitToInput` (`#4485`; its first step is the snap of `#1988`), and feature-pass K corners (`#2105`).** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
 - **Reducer / Remesher 2.0 (2026-11-09), Phase 2 safe preset (`#1085`), `RemeshQualityPass`, `CertifiedRemesher`, and `QuadRemesher` stages 1–5.** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md), [QUAD_REMESHING.md](design/QUAD_REMESHING.md)
 - **Phase 3 — Parameterization & Geodesics** (UV atlas, BFF/ARAP/SLIM/Spectral/FoldoverFree, `IntrinsicTriangulation` + integer coordinates `#1311`, heat/exact polyhedral geodesics, FlipOut paths & Bezier curves). [parameterization-geodesics.md](roadmap/parameterization-geodesics.md#done--history)
 - **Phase 4 — CLI / MCP (`g3cli`), analysis metrics, Clipper2 vendored 2.0 (`#851`), browser demos (`demos/G3Demos`).** [platform.md](roadmap/platform.md)

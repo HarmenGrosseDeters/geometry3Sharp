@@ -8,7 +8,7 @@ Tracking issue and pre-registration: [#3423](https://github.com/HarmenGrosseDete
 
 ## 1. Fillers Under Test & Verdicts
 
-Each filler runs in its own subprocess on a fresh `DMesh3` copy of the holed mesh (`TargetEdgeLength = meanLoopEdge` for `SmoothedHoleFill` and `AutoHoleFill`, since their `2.5` default is arbitrary model units; `BiharmonicHoleFill` defaults `TargetEdgeLength = 0` = mean loop edge):
+Each filler runs in its own subprocess on a fresh `DMesh3` copy of the holed mesh (`TargetEdgeLength = meanLoopEdge` for `SmoothedHoleFill` and `AutoHoleFill`, the same length as their default 0; `BiharmonicHoleFill` defaults `TargetEdgeLength = 0` = mean loop edge):
 
 1. **`minimal`**: `MinimalHoleFill` (`CheckFill = true`, defaults)
 2. **`liepa`**: `LiepaHoleFill` (`CheckFill = true`, `AvoidMeshIntersections = true`, `MaxLoopVertices = 500`, defaults)

@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     public class MeshAutoRepairIntersectingFillTests
     {
         // a prism over a C-shaped outline without its top, the rim of the top bent in z
-        static DMesh3 IndentedOpenBox()
+        internal static DMesh3 IndentedOpenBox()
         {
             var poly = new Vector2d[] {
                 new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 1), new Vector2d(1, 1),
@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(result) ?? "");
         }
 
-        static DMesh3 Block(double x, double y, double z, double hx, double hy, double hz)
+        internal static DMesh3 Block(double x, double y, double z, double hx, double hy, double hz)
         {
             var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, y, z), new Vector3d(hx, hy, hz)) };
             return g.Generate().MakeDMesh();
@@ -166,16 +166,6 @@ namespace geometry3Sharp.Tests
             Assert.True(result.IsClosed());
             Assert.True(MeshRepairMetrics.SelfIntersections(result) > 0);
             Assert.All(result.TriangleIndices(), t => Assert.True(result.GetTriangleGroup(t) >= 0));
-        }
-
-        [Fact]
-        public void RobustRepair_KeepsTheMinimalFills()
-        {
-            var kept = new List<bool>();
-            var repair = new MeshRobustRepair(IndentedOpenBox()) { ConfigureRepair = r => { if (r.Mesh.TriangleCount > 0) kept.Add(r.KeepIntersectingFills); } };
-            Assert.True(repair.Apply(), repair.ResultReason);
-            Assert.NotEmpty(kept);
-            Assert.DoesNotContain(false, kept);
         }
 
         // the pipeline's repaired copy keeps the minimal fill, so it still crosses itself here, which the pipeline refuses

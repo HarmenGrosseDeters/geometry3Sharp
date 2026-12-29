@@ -49,9 +49,9 @@ namespace gs
         /// Count &gt; limit, not the full set): when Count &lt;= limit, the returned sorted list is the complete set
         /// of self-intersecting non-degenerate triangle pairs of mesh.
         /// </summary>
-        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit)
+        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
-            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1);
+            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel);
         }
 
         /// <summary>
@@ -254,7 +254,7 @@ namespace gs
         // without a hub). So every pair of triangles is decided once, by the test that decides it everywhere else, and the set of
         // pairs is the one of the plain join. Pairs that meet at distinct vertices with the same position share no vertex id, so
         // they are never left to a star.
-        static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        internal static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
             var tids = new List<int>(mesh.TriangleCount);
             var boxes = new List<AxisAlignedBox3d>(mesh.TriangleCount);
@@ -296,9 +296,10 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
+                align_outliers(part, getTri);
                 if (part == null) {
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
-                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _) ?? boxes;
+                    List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _, alongEdges: true) ?? boxes;
                     var tree = new TriangleBoxTree(joinBoxes);
                     // (#4050) many layers close together: without the pairs that are apart along a normal
                     CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, joinBoxes, getTri);
@@ -336,6 +337,34 @@ namespace gs
                 LastJoinUnsorted = new List<Index2i>(pairs);
             pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
             return pairs;
+        }
+
+        // the sampled boxes of align_outliers
+        const int AlignSample = 512;
+
+        // Gives the partition's outliers a tree in their own aligned frame (OutlierBoxPartition.AlignedOutTree) where that is far better than the
+        // slabs on the world axes: at most 1/16 of the sampled overlapping box pairs of their whole boxes, as many as the slabs can save at best (#2230)
+        static void align_outliers(OutlierBoxPartition part, OutlierBoxPartition.GetTriangleDelegate getTri)
+        {
+            if (part == null)
+                return;
+            int[] outliers = part.OutlierIndices;
+            OutlierBoxPartition.GetTriangleDelegate getOutlier = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => getTri(outliers[idx], out v0, out v1, out v2);
+            List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(part.OutlierBoxes, getOutlier, out _, alongEdges: true);
+            if (aligned == null)
+                return;
+            int count = outliers.Length, n = Math.Min(AlignSample, count);
+            long world = 0, turned = 0;
+            for (int i = 0; i < n; ++i) {
+                int a = ExactMeshAlignedBoxes.sample_index(i, n, count);
+                for (int j = i + 1; j < n; ++j) {
+                    int b = ExactMeshAlignedBoxes.sample_index(j, n, count);
+                    if (part.OutlierBoxes[a].Intersects(part.OutlierBoxes[b])) world++;
+                    if (aligned[a].Intersects(aligned[b])) turned++;
+                }
+            }
+            if (turned <= world / 16)
+                part.AlignedOutTree = new TriangleBoxTree(aligned);
         }
 
         // (#2359 Stage 1) partitioned self-join when hubList == null: disjoint (N,N), (O,N), (O,O) items in fixed order
@@ -473,6 +502,7 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
+                align_outliers(partN, getNoHubTri);
                 if (partN != null) {
                     if (cancel.IsCancellationRequested)
                         return new List<Index2i>[0];
@@ -487,7 +517,7 @@ namespace gs
                 boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
-                }, out frame) ?? boxes;
+                }, out frame, alongEdges: true) ?? boxes;
                 if (withoutHub.Count > 0) {
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);

@@ -38,10 +38,11 @@ namespace gs
         /// <summary> the run ends with WorkLimitReached at more tets than this while the surface is cut in, or a fifth of it while they are improved. 230 real models had at most 4.4 million </summary>
         public int MaxTets = 5000000;
         /// <summary>
-        /// the run ends with WorkLimitReached after so much work in one try, counted in tets looked at and not in seconds, so the answer is the same on every machine: this, and MaxWorkPerTriangle for every triangle of the
+        /// the run ends with WorkLimitReached after so much work in one try, counted in tets looked at and not in seconds, so the answer is the same on every machine: this, and 20000 for every triangle of the
         /// input. 0 or less: no limit. The defaults are at least five times what each of 270 real models needed
         /// </summary>
-        public long MaxWork = 1500000000, MaxWorkPerTriangle = 20000;
+        public long MaxWork = 1500000000;
+        internal long MaxWorkPerTriangle = 20000;
         /// <summary> threads of the parallel steps: 0 = all cores, 1 = one thread; the result is the same bit for bit </summary>
         public int MaxThreads = 0;
 

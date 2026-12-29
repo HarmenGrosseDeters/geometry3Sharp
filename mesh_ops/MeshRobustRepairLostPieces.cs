@@ -74,18 +74,14 @@ namespace gs
             var points = new List<Vector3d>();
             var normals = new List<Vector3d>();
             var areas = new List<double>();
-            var rows = new List<Rows>();
-            double spacing = sample(given, new MeshRobustRepairLostArea.Unchanged(given, result).Of(given), diagonal, points, normals, areas, rows);
-            if (points.Count == 0)
+            // (a triangle that the result has too is not lost)
+            bool[] unchanged = new MeshRobustRepairLostArea.Unchanged(given, result).Of(given);
+            double spacing = spacing_of(given, unchanged, diagonal);
+            int[] asked = given.TriangleIndices().Where(t => unchanged[t] == false && given.GetTriArea(t) > 0).ToArray();
+            if (asked.Length == 0)
                 return cancelF() == false;
             var made = new DMeshAABBTree3(result, true);
-            var tree = new DMeshAABBTree3(given, true);
-            // (their caches, before the parallel queries)
-            made.FastWindingNumber(points[0]);
-            tree.FastWindingNumber(points[0]);
             Vector3d[] rays = MeshRobustRepairWrapVolume.directions();
-            var lost = new sbyte[points.Count];     // 1 gone, 2 filled
-            var deep = new bool[points.Count];
             Func<int, Action<int>, bool> all = (n, f) => {
                 Action<int> one = (i) => {
                     if ((i & 255) != 0 || cancelF() == false)       // (mark_far asks more often, for a large triangle)
@@ -98,21 +94,47 @@ namespace gs
                         one(i);
                 return cancelF() == false;
             };
-            // (those of a large triangle together: most of them need no question of their own)
-            foreach (Rows r in rows)
-                for (int i = r.First[0]; i < r.First[r.First.Length - 1]; ++i)
-                    lost[i] = -1;
-            var alone = new List<int>();
-            for (int i = 0; i < points.Count; ++i)
-                if (lost[i] == 0)
-                    alone.Add(i);
-            if (all(alone.Count, k => {
-                int i = alone[k];
-                if (made.FindNearestTriangle(points[i], out _, Far * diagonal) == DMesh3.InvalidID)
-                    lost[i] = 1;
-            }) == false || all(rows.Count, k => mark_far(rows[k], points, made, Far * diagonal, lost, cancelF, shortcuts == false)) == false)
+            // (a lost sample has no surface of the result within Far: another one closer to it than that lies on the same side of a closed result, and so does all of a patch that is lost at once)
+            bool closed = shortcuts && result.IsClosed();
+            double sameSide = Far * diagonal * (1 - 1e-6);
+            // (only the lost samples are kept: most triangles of most files have none, and a few large ones have hundreds of thousands)
+            var lostOf = new LostSamples[asked.Length];
+            var buffers = new System.Threading.ThreadLocal<Buffers>(() => new Buffers());
+            if (all(asked.Length, k => lostOf[k] = lost_samples(given, asked[k], Pitch * spacing, made, Far * diagonal, buffers.Value, cancelF, shortcuts == false)) == false)
                 return false;
-            Func<int, bool> outside = (i) => Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding;
+            var patchOf = new List<int>();      // the first sample of its patch, -1 for a sample that was asked itself
+            foreach (LostSamples l in lostOf) {
+                if (l.Points == null)
+                    continue;
+                foreach (int p in l.Patch)
+                    patchOf.Add(p < 0 ? p : points.Count + p);
+                points.AddRange(l.Points);
+                areas.AddRange(l.Areas);
+                for (int i = 0; i < l.Points.Count; ++i)
+                    normals.Add(l.Normal);
+            }
+            lostOf = null;
+            if (points.Count == 0)
+                return cancelF() == false;
+            var lost = new sbyte[points.Count];     // 1 gone, 2 filled
+            for (int i = 0; i < lost.Length; ++i)
+                lost[i] = 1;
+            var deep = new bool[points.Count];
+            var sideOfPatch = new sbyte[points.Count];      // for the first sample of a patch: 1 outside of the result, 2 inside, 0 not asked
+            var tree = new DMeshAABBTree3(given, true);
+            // (their caches, before the parallel queries)
+            made.FastWindingNumber(points[0]);
+            tree.FastWindingNumber(points[0]);
+            Func<int, bool> is_outside = (i) => Math.Abs(made.FastWindingNumber(points[i])) <= MeshRobustRepairLostArea.SolidWinding;
+            // (always asked at the first sample, so that the answer does not depend on which thread asks first)
+            Func<int, bool> outside = (i) => {
+                int first = patchOf[i];
+                if (closed == false || first < 0)
+                    return is_outside(i);
+                if (sideOfPatch[first] == 0)
+                    sideOfPatch[first] = (sbyte)(is_outside(first) ? 1 : 2);
+                return sideOfPatch[first] == 1;
+            };
             Func<int, bool, sbyte> kind_at = (i, isOutside) => {
                 if (isOutside)
                     return 1;
@@ -120,9 +142,15 @@ namespace gs
                 return (sbyte)(askFilled && solid_beside(tree, points[i], normals[i], diagonal) == 1 ? 2 : 0);
             };
             Func<int, sbyte> kind = (i) => kind_at(i, outside(i));
-            // (a lost sample has no surface of the result within Far: another one closer to it than that lies on the same side of a closed result)
-            bool closed = shortcuts && result.IsClosed();
-            double sameSide = Far * diagonal * (1 - 1e-6);
+            Func<List<int>, bool> all_in_inner_patches = (cell) => {
+                int last = -1;
+                foreach (int i in cell) {
+                    if (closed == false || patchOf[i] < 0 || (patchOf[i] != last && outside(i)))
+                        return false;
+                    last = patchOf[i];
+                }
+                return true;
+            };
             // (winding numbers and rays are most of the cost, and nearly all of these samples lie inside other bodies: a first look at a few samples of each larger cell leaves out what has nothing to name around it)
             List<List<int>> cells = cells_of(points, lost, 4 * spacing);
             var found = new bool[cells.Count];
@@ -130,7 +158,7 @@ namespace gs
                 for (int a = 0; a < Asked && a < cells[k].Count && found[k] == false; ++a)
                     found[k] = kind(one_of(cells[k], a)) != 0;
                 // (a piece close above many hidden surfaces has only a few samples of the cell)
-                if (found[k] == false && cells[k].Count > Asked)
+                if (found[k] == false && cells[k].Count > Asked && all_in_inner_patches(cells[k]) == false)
                     foreach (int i in one_per_place(points, cells[k], spacing))
                         if (outside(i)) {
                             found[k] = true;
@@ -161,6 +189,8 @@ namespace gs
                 int[] stoppedBy = shortcuts ? stopped.Value : null;
                 var side = new sbyte[cell.Count];       // 1 outside of the result, 2 inside, 0 not asked
                 Func<int, bool> outside_at = (a) => {
+                    if (closed && patchOf[cell[a]] >= 0)
+                        return outside(cell[a]);
                     for (int b = a - 1; b >= 0 && b >= a - Neighbours && side[a] == 0 && closed; --b)
                         if (side[b] != 0 && points[cell[a]].DistanceSquared(points[cell[b]]) < sameSide * sameSide)
                             side[a] = side[b];
@@ -249,9 +279,9 @@ namespace gs
         }
 
         // Cuts each triangle across its longest edge into strips at most Pitch * spacing wide, and each strip into pieces at most that long, and takes their centres: a long thin triangle has a row of samples without gaps, and the
-        // count stays near the one that MaxSamples is compared with (at most about four times it, as with halved triangles that are no needles). (Halving at the longest edge takes 3^k samples for a needle that is 2^k spacings long: 8 million for a file of 6,236 triangles.) A triangle that the result has too is not lost
-        const double Pitch = 0.35;
-        internal static double sample(DMesh3 given, bool[] unchanged, double diagonal, List<Vector3d> points, List<Vector3d> normals, List<double> areas, List<Rows> rowsOf = null)
+        // count stays near the one that MaxSamples is compared with (at most about four times it, as with halved triangles that are no needles). (Halving at the longest edge takes 3^k samples for a needle that is 2^k spacings long: 8 million for a file of 6,236 triangles.)
+        internal const double Pitch = 0.35;
+        internal static double spacing_of(DMesh3 given, bool[] unchanged, double diagonal)
         {
             double spacing = Spacing * diagonal, area2 = 0, length2 = 0;
             foreach (int t in given.TriangleIndices()) {
@@ -264,65 +294,108 @@ namespace gs
             }
             while ((area2 / spacing + length2) / spacing > MaxSamples)
                 spacing *= 1.5;
-            double pitch = Pitch * spacing;
-            var first = new List<int>();
-            foreach (int t in given.TriangleIndices()) {
-                if (!(given.GetTriArea(t) > 0) || unchanged[t])
-                    continue;
-                Vector3d n = given.GetTriNormal(t);
-                Vector3d a = Vector3d.Zero, b = a, c = a;
-                given.GetTriVertices(t, ref a, ref b, ref c);
-                double ab = a.DistanceSquared(b), bc = b.DistanceSquared(c), ca = c.DistanceSquared(a);
-                // (the longest edge first)
-                if (bc > ab && bc >= ca) {
-                    Vector3d start = a;
-                    a = b;
-                    b = c;
-                    c = start;
-                } else if (ca > ab && ca > bc) {
-                    Vector3d last = b;
-                    b = a;
-                    a = c;
-                    c = last;
-                }
-                double length = a.Distance(b);
-                Vector3d along = b - a;
-                // (where the corner across lies beside that edge, as a share of it)
-                double foot = Math.Min(1, Math.Max(0, (c - a).Dot(along) / along.LengthSquared));
-                int strips = Math.Max(1, (int)Math.Ceiling(length / pitch));
-                var made = new Rows() { A = a, B = b, C = c, Foot = foot, Pitch = pitch };
-                int firstOfAll = points.Count;
-                first.Clear();
-                for (int i = 0; i < strips; ++i) {
-                    double u = (i + 0.5) / strips;
-                    // (from the longest edge to one of the two others)
-                    Vector3d low = made.Low(u), high = made.High(u);
-                    double height = low.Distance(high);
-                    int rows = Math.Max(1, (int)Math.Ceiling(height / pitch));
-                    for (int j = 0; j < rows; ++j) {
-                        points.Add(low + ((j + 0.5) / rows) * (high - low));
-                        normals.Add(n);
-                        areas.Add(length / strips * (height / rows));
-                    }
-                    first.Add(points.Count);
-                }
-                if (rowsOf != null && points.Count - firstOfAll > SmallTriangle) {
-                    first.Insert(0, firstOfAll);
-                    made.First = first.ToArray();
-                    rowsOf.Add(made);
-                }
-            }
             return spacing;
         }
 
-        /// <summary> the samples of one triangle: strips across its longest edge AB, sample First[i] to First[i + 1] in strip i, from AB to one of the other edges </summary>
+        // first: a buffer that is used if it is long enough
+        internal static Rows rows_of(DMesh3 given, int t, double pitch, int[] first = null)
+        {
+            Vector3d a = Vector3d.Zero, b = a, c = a;
+            given.GetTriVertices(t, ref a, ref b, ref c);
+            double ab = a.DistanceSquared(b), bc = b.DistanceSquared(c), ca = c.DistanceSquared(a);
+            // (the longest edge first)
+            if (bc > ab && bc >= ca) {
+                Vector3d start = a;
+                a = b;
+                b = c;
+                c = start;
+            } else if (ca > ab && ca > bc) {
+                Vector3d last = b;
+                b = a;
+                a = c;
+                c = last;
+            }
+            Vector3d along = b - a;
+            // (where the corner across lies beside that edge, as a share of it)
+            double foot = Math.Min(1, Math.Max(0, (c - a).Dot(along) / along.LengthSquared));
+            int strips = Math.Max(1, (int)Math.Ceiling(a.Distance(b) / pitch));
+            var made = new Rows() { A = a, B = b, C = c, Foot = foot, Pitch = pitch, Strips = strips };
+            made.First = first != null && first.Length > strips ? first : new int[strips + 1];
+            made.First[0] = 0;
+            for (int i = 0; i < strips; ++i) {
+                double u = (i + 0.5) / strips;
+                made.First[i + 1] = made.First[i] + Math.Max(1, (int)Math.Ceiling(made.Low(u).Distance(made.High(u)) / pitch));
+            }
+            return made;
+        }
+
+        // the lost samples of one triangle, in the order of its strips
+        internal struct LostSamples
+        {
+            /// <summary> null: none </summary>
+            public List<Vector3d> Points;
+            public List<double> Areas;
+            /// <summary> the first sample of the patch that was lost at once, as an index into Points; -1 for one that was asked itself </summary>
+            public List<int> Patch;
+            public Vector3d Normal;
+        }
+        // of one thread, for one triangle after the other
+        internal class Buffers
+        {
+            public int[] First = new int[64], Patch = new int[64];
+            public sbyte[] Lost = new sbyte[64];
+        }
+
+        internal static LostSamples lost_samples(DMesh3 given, int t, double pitch, DMeshAABBTree3 made, double far, Buffers buffers, Func<bool> cancelF, bool eachSample)
+        {
+            Rows r = rows_of(given, t, pitch, buffers.First);
+            buffers.First = r.First;
+            if (buffers.Lost.Length < r.Count) {
+                buffers.Lost = new sbyte[Math.Max(r.Count, 2 * buffers.Lost.Length)];
+                buffers.Patch = new int[buffers.Lost.Length];
+            }
+            sbyte[] lost = buffers.Lost;
+            int[] patch = buffers.Patch;
+            // (a triangle with few samples is not worth the questions for its corners)
+            mark_far(r, made, far, lost, cancelF, eachSample || r.Count <= SmallTriangle, patch);
+            var of = new LostSamples();
+            for (int i = 0; i < r.Strips; ++i) {
+                Vector3d low = Vector3d.Zero, across = low;
+                double area = 0;
+                bool any = false;
+                for (int k = r.First[i]; k < r.First[i + 1]; ++k) {
+                    if (lost[k] == 0)
+                        continue;
+                    if (any == false) {
+                        any = true;
+                        r.strip(i, out low, out across);
+                        area = r.AreaIn(i);
+                    }
+                    if (of.Points == null)
+                        of = new LostSamples() { Points = new List<Vector3d>(), Areas = new List<double>(), Patch = new List<int>(), Normal = given.GetTriNormal(t) };
+                    // (the first sample of a patch comes before the others: from then on its entry holds its index among the lost ones)
+                    if (patch[k] == k)
+                        patch[k] = of.Points.Count;
+                    else if (patch[k] >= 0)
+                        patch[k] = patch[patch[k]];
+                    of.Patch.Add(patch[k]);
+                    of.Points.Add(low + ((k - r.First[i] + 0.5) / (r.First[i + 1] - r.First[i])) * across);
+                    of.Areas.Add(area);
+                }
+            }
+            return of;
+        }
+
+        /// <summary> the samples of one triangle: strips across its longest edge AB, sample First[i] to First[i + 1] in strip i, from AB to one of the other edges. First can be longer than that </summary>
         internal struct Rows
         {
             public Vector3d A, B, C;
             /// <summary> where C lies beside AB, as a share of it </summary>
             public double Foot;
             public int[] First;
+            public int Strips;
             public double Pitch;
+            public int Count { get { return First[Strips]; } }
 
             // on AB, and across from it on the other edges
             public Vector3d Low(double u) { return A + u * (B - A); }
@@ -332,18 +405,35 @@ namespace gs
                 Vector3d low = Low(u);
                 return low + v * (High(u) - low);
             }
+            // the middle line of strip i: from AB, and across to the other edge
+            public void strip(int i, out Vector3d low, out Vector3d across)
+            {
+                double u = (i + 0.5) / Strips;
+                low = Low(u);
+                across = High(u) - low;
+            }
+            // of each sample of strip i
+            public double AreaIn(int i) { return A.Distance(B) / Strips * (Low((i + 0.5) / Strips).Distance(High((i + 0.5) / Strips)) / (First[i + 1] - First[i])); }
+            // sample k, of strip i
+            public Vector3d Sample(int i, int k)
+            {
+                Vector3d low, across;
+                strip(i, out low, out across);
+                return low + ((k - First[i] + 0.5) / (First[i + 1] - First[i])) * across;
+            }
             // the first sample of strip i at v or after it
             public int From(int i, double v) { return First[i] + (int)Math.Ceiling(v * (First[i + 1] - First[i]) - 0.5); }
         }
 
         // lost = 1 for each sample farther than far from the result, 0 for the others. The distance to a triangle is a convex function: where the corners of a patch are all near the same triangle of the
         // result, so is all of the patch. And where its centre is farther away than the patch is wide and far together, all of it is lost. Else it is halved, down to a few samples, which are asked themselves
-        internal static void mark_far(Rows r, List<Vector3d> points, DMeshAABBTree3 made, double far, sbyte[] lost, Func<bool> cancelF, bool eachSample = false)
+        // patch (may be null): for each lost sample the first one of its patch, where that was lost at once: no surface of the result lies between them. -1 for one that was asked itself
+        internal static void mark_far(Rows r, DMeshAABBTree3 made, double far, sbyte[] lost, Func<bool> cancelF, bool eachSample = false, int[] patch = null)
         {
             // (the points of the samples and the corners are rounded: a hair less than far for the corners)
             double near = far * (1 - 1e-6), nearSquared = near * near;
-            int strips = r.First.Length - 1;
-            for (int i = r.First[0]; i < r.First[strips]; ++i)
+            int strips = r.Strips;
+            for (int i = 0; i < r.Count; ++i)
                 lost[i] = 0;
             double width = r.A.Distance(r.B) / strips, height = r.High(r.Foot).Distance(r.Low(r.Foot));
             var next = new Stack<Patch>();
@@ -356,8 +446,11 @@ namespace gs
                 double acrossStrips = (p.I1 - p.I0) * width, alongStrips = (p.V1 - p.V0) * height;
                 if (eachSample || (acrossStrips <= SmallPatch * r.Pitch && alongStrips <= SmallPatch * r.Pitch)) {
                     for (int i = p.I0; i < p.I1; ++i)
-                        for (int k = r.From(i, p.V0), end = r.From(i, p.V1); k < end; ++k)
-                            lost[k] = (sbyte)(made.FindNearestTriangle(points[k], out _, far) == DMesh3.InvalidID ? 1 : 0);
+                        for (int k = r.From(i, p.V0), end = r.From(i, p.V1); k < end; ++k) {
+                            lost[k] = (sbyte)(made.FindNearestTriangle(r.Sample(i, k), out _, far) == DMesh3.InvalidID ? 1 : 0);
+                            if (patch != null)
+                                patch[k] = -1;
+                        }
                     continue;
                 }
                 double u0 = (double)p.I0 / strips, u1 = (double)p.I1 / strips;
@@ -369,9 +462,13 @@ namespace gs
                 double fromResult;
                 int tid = made.FindNearestTriangle(center, out fromResult, radius + far * (1 + 1e-6));
                 if (tid == DMesh3.InvalidID) {
+                    int first = -1;
                     for (int i = p.I0; i < p.I1; ++i)
-                        for (int k = r.From(i, p.V0), end = r.From(i, p.V1); k < end; ++k)
+                        for (int k = r.From(i, p.V0), end = r.From(i, p.V1); k < end; ++k) {
                             lost[k] = 1;
+                            if (patch != null)
+                                patch[k] = first = first < 0 ? k : first;
+                        }
                     continue;
                 }
                 bool isNear = fromResult <= nearSquared;

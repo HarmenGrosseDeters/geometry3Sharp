@@ -93,7 +93,7 @@ namespace gs
         public double VolumeBefore = double.NaN, VolumeAfter = double.NaN, AreaBefore = double.NaN, AreaAfter = double.NaN;
         /// <summary> with RepairOnRefusal: MeshRobustRepair.ResultVolumeIoU, the volume that the input's winding number solid and the repaired copy share relative to their union (an estimate); NaN for a repair by InputRepair and where the input encloses no volume </summary>
         public double VolumeIoU = double.NaN;
-        /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above RepairOnRefusalMarkOpenShare) and was closed into a solid because the run with it as it is was refused </summary>
+        /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above 0.25) and was closed into a solid because the run with it as it is was refused </summary>
         public bool ClosedSurface;
         /// <summary> with RepairOnRefusal: SolidBooleanPipeline.OpenShare of the input (NaN for a repair by InputRepair). VolumeIoU compares the copy with what the winding number makes of the open input, so it does not show a large missing part; this does </summary>
         public double OpenShare = double.NaN;
@@ -198,6 +198,8 @@ namespace gs
         public string Reason;
         /// <summary> what the step changed </summary>
         public string Change;
+        // RepairOnRefusal without an answer: the sentences for SolidBooleanPipeline.Error
+        internal string Note;
         /// <summary> Fallback, and Grid after a refused sheet: the reason the sheet role refused (the witness is in Reason), else None </summary>
         public ExactMeshBoolean.SheetRefusal SheetReason = ExactMeshBoolean.SheetRefusal.None;
         /// <summary> for the step Grid: the cell the inputs were snapped to (a power of two); 0 otherwise </summary>
@@ -213,8 +215,6 @@ namespace gs
     {
         /// <summary> the index of the sheet in Inputs </summary>
         public int Input;
-        /// <summary> true: the caller stated the sheet in InputRoles; false: the pipeline routed the open tool to the sheet role by itself </summary>
-        public bool Stated;
         /// <summary> the helper's status: Success (the strip was built, or nothing was to add: see Applied) or its refusal </summary>
         public MeshSheetExtension.ExtensionStatus Status;
         /// <summary> the helper's witness where it refused, else empty </summary>
@@ -438,8 +438,8 @@ namespace gs
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
-        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
-        /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
+        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError above 1 %) or lost a part of them (RepairLostParts),
+        /// or an input was open so wide that nobody can know the missing part (OpenShare above 0.25), or the step
         /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair), or a side of a part stored with both sides is a guess (SolidBooleanDoubledInput.UnclearSides, also without RepairOnRefusal), or InputRepair filled what may be a hollow space (SolidBooleanInputRepair.UnclearHollowSpaces) or RepairOnRefusal did so for a shell with the other sign of the winding number than around it (SolidBooleanInputRepair.UnclearShellsFilled) or thickened a surface that encloses one (ThickenOpenSheet), or copies of the surface around a hollow space fill it (InputsWithFilledHollows, also without a repair), or the result with its copy may differ from the operation on the inputs as given: look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
@@ -469,12 +469,12 @@ namespace gs
         /// <summary>
         /// the most that LeftOutParts can be worth: the volume of their convex hulls (one for pieces that lie together), or their area times their distance from the used mesh if that is less (a layer on its surface), or the space that a piece shuts off if that is more (a lid over a pit, found by rays), where the operation can show them, relative to the volume of the result. What bounds a solid of the file does not count here, because
         /// RepairResultError has seen it, nor does a wall without a repair that ends at other walls all around, eg between two hollow cells. An upper bound, not
-        /// an estimate; PositiveInfinity where the result is empty. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// an estimate; PositiveInfinity where the result is empty. Above 1 % the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public double LeftOutVolumeShare;
         /// <summary>
         /// for a result made from repaired copies: how much of it is wrong at least because a repair divided a space that an input closes on all sides without saying whether it is solid
-        /// (MeshRobustRepair.Losses.DividedSpace), relative to the volume of the result. Above SolidBooleanPipeline.RepairOnRefusalMaxResultError the result is marked (RepairVolumeNotConfirmed)
+        /// (MeshRobustRepair.Losses.DividedSpace), relative to the volume of the result. Above 1 % the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public double DividedSpaceVolumeShare;
         /// <summary>
@@ -483,7 +483,7 @@ namespace gs
         /// </summary>
         public double ClosedOpeningVolumeShare;
         /// <summary>
-        /// ClosedOpeningVolumeShare is above SolidBooleanPipeline.RepairOnRefusalMaxResultError: the solid depends on how the repair closed an opening. A mark, never a refusal, also with RepairOnRefusalRefuseNotConfirmed
+        /// ClosedOpeningVolumeShare is above 1 %: the solid depends on how the repair closed an opening. A mark, never a refusal, also with RepairOnRefusalRefuseNotConfirmed
         /// </summary>
         public bool ClosedOpeningNotConfirmed;
         /// <summary>
@@ -755,7 +755,7 @@ namespace gs
             /// its opening) still gives a closed copy that encloses the wrong solid, with Status Success. Use it only for
             /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns the walls of
             /// hollow spaces back as the input as given has them, and counts those of which too little is left to say what they were (SolidBooleanInputRepair.UnclearHollowSpaces). Each copy is compared with the input
-            /// by sample points: one that clearly lost or added more than RepairOnRefusalMaxResultError of the solid is used only if no wider weld gives a better one. The result is compared so with the inputs as given: OpenInput where it is clearly wrong (#3414)
+            /// by sample points: one that clearly lost or added more than 1 % of the solid is used only if no wider weld gives a better one. The result is compared so with the inputs as given: OpenInput where it is clearly wrong (#3414)
             /// </summary>
             AutoRepair = 1,
             /// <summary>
@@ -1046,21 +1046,13 @@ namespace gs
             /// <summary> no extension: the run is the run without this option, bit for bit (the default) </summary>
             Off = 0,
             /// <summary> only a sheet the caller stated in InputRoles (the caller's word that the tool is a cutting surface) </summary>
-            StatedSheets = 1,
-            /// <summary>
-            /// also an open tool that the pipeline routed to the sheet role by itself (no entry in InputRoles). Such a tool may be a closed body that lost a face near
-            /// the surface, which shape cannot tell from a sheet, and it is then continued and cut as an open surface, with Success, instead of being repaired by InputRepair
-            /// (eg a box tool [3,7]^2 x [2,9.95] without its lid in the cube [0,10]^3: AutoRepair without the option gives a closed cavity of volume 872.8; with this mode the
-            /// walls are continued to the surface and the cut is an open pocket of volume 872.0, a clean Solid, and nothing in Status or ResultKind says so). The only signals are
-            /// Report.SheetExtensions: Stated == false and AddedArea. Use StatedSheets where a tool may be such a body
-            /// </summary>
-            AlsoAutoRoutedTools = 2
+            StatedSheets = 1
         }
 
         /// <summary>
         /// Experimental, as <see cref="MeshSheetExtension"/>. Default Off (nothing changes, nothing extra is computed: bit for bit the run without this option). A sheet meant as a through cut can end a
         /// little short of the workpiece's surface (by about 0.1 % to 1 % of its size): the sheet role then refuses it with RimInsideWorkpiece. With
-        /// StatedSheets (or AlsoAutoRoutedTools) the pipeline continues the rim of the refused sheet straight up to the first input's surface with
+        /// StatedSheets the pipeline continues the rim of the refused sheet straight up to the first input's surface with
         /// <see cref="MeshSheetExtension"/> (limit: 5 % of the sheet's bounding box diagonal, the helper's default; its refusals are respected, among them a strip
         /// that meets another tool, CutNotClean and GapBelowResolution) and cuts again. The order of a run: the direct sheet cut, the grid retry
         /// (AutomaticSteps; it answers a rim that is meant to lie in a face, exactly and without a convention), then the extension, then the fallback
@@ -1305,7 +1297,7 @@ namespace gs
         public DMesh3 Result;
         /// <summary> the code of the last Compute() </summary>
         public PipelineStatus Status = PipelineStatus.NotComputed;
-        /// <summary> the reason of a Status that is not Success </summary>
+        /// <summary> the reason of a Status that is not Success: the first refusal, and behind it what RepairOnRefusal did and which setting returns its result, if there is one </summary>
         public string Error;
         /// <summary> if Status is BooleanFailed: the boolean's status </summary>
         public ExactMeshBoolean.BooleanStatus BooleanStatus = ExactMeshBoolean.BooleanStatus.NotComputed;
@@ -1507,6 +1499,8 @@ namespace gs
                 Sources = null;
             Report.ResultKind = KindOf(Status, Result, Report, ThinInputs, Operation);
             populateRemediations();
+            if (done == false)
+                addRepairNote();
             return done;
         }
 
@@ -1663,7 +1657,7 @@ namespace gs
                     droppedAsThin = new bool[n];
                 int activeCount = n;
                 for (int i = 0; i < n; ++i) {
-                    if (statedSheet(i))
+                    if (statedSheet(i) || Inputs[i].TriangleCount == 0)
                         continue;
                     SolidBooleanInputDiagnosis diag = Report.InputDiagnostics[i];
                     double t = diag.VolumeThickness;
