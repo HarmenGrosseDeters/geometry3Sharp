@@ -428,5 +428,30 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(checkerLoops[i].BowtieVertices, checkerLoops2[i].BowtieVertices);
             }
         }
+
+        // a walk that passes vertex 0 three times and vertex 1 twice: the loops, their order and their first vertices, which MeshBoundaryLoops and
+        // MeshRegionBoundaryLoops both take from here (#4018)
+        [Fact]
+        public void Subloops_VertexPassedThreeTimes_ShortestFirst()
+        {
+            // 0 [1 2 3 9 1 4] 0 [5 6] 0 [7 8]: the first part of 0 holds both passes of 1, so the search must go on to its next parts, and
+            // those are shorter than the part of 1, which is listed first
+            var walk = new List<int> { 0, 1, 2, 3, 9, 1, 4, 0, 5, 6, 0, 7, 8 };
+            var mesh = new DMesh3();
+            for (int i = 0; i < 10; ++i) mesh.AppendVertex(new Vector3d(i, i * i, 0));
+            var edges = new List<int>();
+            for (int i = 0; i < walk.Count; ++i) {
+                int a = walk[i], b = walk[(i + 1) % walk.Count];
+                mesh.AppendTriangle(a, b, mesh.AppendVertex(new Vector3d(i, 0, 1)));
+                edges.Add(mesh.FindEdge(a, b));
+            }
+            List<EdgeLoop> loops = BoundarySubloops.Extract(mesh, walk, edges, new List<int> { 1, 0 });
+            Assert.Equal(new[] { "0 5 6", "0 7 8", "1 2 3 9", "0 1 4" }, loops.Select(l => string.Join(" ", l.Vertices)));
+            foreach (EdgeLoop l in loops) {
+                Assert.Equal(new[] { 1, 0 }, l.BowtieVertices);
+                for (int i = 0; i < l.Vertices.Length; ++i)
+                    Assert.Equal(mesh.FindEdge(l.Vertices[i], l.Vertices[(i + 1) % l.Vertices.Length]), l.Edges[i]);
+            }
+        }
     }
 }
