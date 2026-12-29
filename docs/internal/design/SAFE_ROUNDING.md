@@ -1735,7 +1735,7 @@ seam between sheets counts as open too. The distance limit is not what blocks: t
 **The unit is the point.** All vertices at one position with one exact point id (the copies) move together, so no seam opens. A vertex without a known id that shares its position
 stays, and so does a hard-fixed one. Two sheets that lie at one position by rounding only (different ids) are a contact, and can part.
 
-**The rule** (`MeshRoundingRepair.OpenEdges.cs`, `MovePointsAtOpenEdges`; `ExactMeshBoolean.RoundingLeftoverCure`; off by default). After every stage above, if a defect is left:
+**The rule** (`MeshRoundingRepair.OpenEdges.cs`, `MovePointsAtOpenEdges`; `ExactMeshBoolean.RoundingLeftoverCure`: on by default since #4491, except with `RoundingConflictSearch = false`; the repair used directly: off by default). After every stage above, if a defect is left:
 - *The joint sample again* (9.5), with whole points. The room of a point is the intersection of the balls around the anchors of all its corners, in triangles and ghosts, each
   with the maximum displacement less the carried bound; a proposal outside is pulled in, a few times. 512, then 8,192 proposals per defect.
 - *A walk of points* (`MeshRoundingRepair.PointWalk.cs`) for each group of defects that the sample leaves: one to three points of a random defect, or neighbours, move at a time.
@@ -1777,8 +1777,10 @@ model, both registered before the run (#3913):
 
 A separate exact check (another program: crossings, areas, contacts, seams, distance to the unrepaired surface, turned triangles, parts) passed all 107. Six more have no defect left and stay marked for
 removed parts. Of the 56 not clean 43 have fewer defects and none has more. The registered hypothesis was 60 %; the first draw missed it (44 of 75 before refused proposals counted). At first the check
-refused one of the 64: it had overlooked an old rim at a triangle with two corners at one point (the cure had only moved points there, by at most 0.7 of the bound), and was corrected. If the option were on for every Boolean, the time would rise by about 5 % (estimated from the
-first draw), most of it for cures that fail.
+refused one of the 64: it had overlooked an old rim at a triangle with two corners at one point (the cure had only moved points there, by at most 0.7 of the bound), and was corrected.
+
+**The default (#4491).** A run on 44 web models not used before (299 Booleans, 1 million pair tests): 80 of 106 leftovers clean, one per model 20 of 28, 0 of 180 clean results changed, none
+worse, all 72 checked results right. The time rose by 5.6 % (range by model draw 2.7 to 12 %), so the registered bar of 5 % was missed; the longest single cure took 1.6 s.
 
 **What it does not promise.** The cured surface is not nearer to the exact one than before; it is as near, within the bound, and free of defects. Rims of an open mesh move
 by up to the bound, and walls that only touched can part. What it gives is a clean mark, and a next cut that starts from a clean mesh: without the cure, 12 of 42 such results left

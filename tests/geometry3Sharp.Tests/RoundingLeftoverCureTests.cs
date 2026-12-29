@@ -292,18 +292,25 @@ namespace geometry3Sharp.Tests
             Assert.True(clean >= 25 && left >= 5, clean + " " + left);
         }
 
-        /// <summary> the option is off by default, and switches the conflict search on </summary>
+        /// <summary> on by default (#4491), with the conflict search; off where the cure or the conflict search is switched off, and in the repair used directly </summary>
         [Fact]
-        public void OffByDefault()
+        public void OnByDefault_OffWithoutTheConflictSearch()
         {
             DMesh3[] ab = Sheets(Cases["rim"]);
             var op = new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true };
-            Assert.False(op.RoundingLeftoverCure || new MeshRoundingRepair(ab[0]).MovePointsAtOpenEdges);
-            Assert.True(op.Compute());
-            Assert.False(op.RoundingClean || op.Rounding.ConflictSearch || op.Rounding.MovePointsAtOpenEdges);
-            op.RoundingLeftoverCure = true;
+            Assert.True(op.RoundingLeftoverCure == null && op.RoundingConflictSearch == null);
+            Assert.False(new MeshRoundingRepair(ab[0]).MovePointsAtOpenEdges);
             Assert.True(op.Compute());
             Assert.True(op.RoundingClean && op.Rounding.MovePointsAtOpenEdges);
+            var first = new DMesh3(op.Result);
+            foreach ((bool? cure, bool? search, bool on) in new (bool?, bool?, bool)[] { (false, null, false), (null, false, false), (false, true, false), (true, null, true), (null, true, true), (null, null, true) }) {
+                op.RoundingLeftoverCure = cure;
+                op.RoundingConflictSearch = search;
+                Assert.True(op.Compute());
+                Assert.True(on == op.RoundingClean && on == op.Rounding.MovePointsAtOpenEdges && on == op.Counts.ContainsKey("rounding_leftover_pair_tests"), cure + " " + search);
+                if (on)
+                    Assert.Equal("", Invariance.Difference(first, op.Result));
+            }
         }
 
         /// <summary> what the cure leaves is not repaired from the start again, by the orders for crossed sheets either, and its many small repairs share one search tree </summary>
