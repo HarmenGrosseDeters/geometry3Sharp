@@ -16,8 +16,16 @@ namespace geometry3Sharp.Tests
             return g.MakeDMesh();
         }
 
+        static DMesh3 OpenInsideOut(Vector3d center, double half, int missing)
+        {
+            DMesh3 open = Box(center, half);
+            open.RemoveTriangle(missing, true, false);
+            open.ReverseOrientation();
+            return open;
+        }
+
         // a box of side 1, with or without a hollow space of side 0.4, beside an inside-out box of side 3 that lacks a triangle
-        static DMesh3 Scene(int missing, bool hollow)
+        static DMesh3 Scene(int missing, bool hollow, double bigAt = 5)
         {
             DMesh3 mesh = Box(Vector3d.Zero, 0.5);
             if (hollow) {
@@ -25,10 +33,7 @@ namespace geometry3Sharp.Tests
                 space.ReverseOrientation();
                 MeshEditor.Append(mesh, space);
             }
-            DMesh3 open = Box(new Vector3d(5, 0, 0), 1.5);
-            open.RemoveTriangle(missing, true, false);
-            open.ReverseOrientation();
-            MeshEditor.Append(mesh, open);
+            MeshEditor.Append(mesh, OpenInsideOut(new Vector3d(bigAt, 0, 0), 1.5, missing));
             return mesh;
         }
 
@@ -48,6 +53,51 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(hollow ? 0 : 1, tree.WindingNumber(sim.Apply(Middle)), 0.1);
                 Assert.True(tree.WindingNumber(sim.Apply(InBig)) > 0.5, sim.Name);
             }
+        }
+
+        // a gap of 0.5: turned, the boxes around the two parts overlap
+        [Fact]
+        public void OrientedCopy_KeepsTheClosedPartCloseBy_InEveryFrame()
+        {
+            DMesh3 input = Scene(3, false, 2.5);
+            var inBig = new Vector3d(2.6, 0.2, 0.1);
+            foreach (double degrees in new[] { 20.0, 45.0 }) {
+                var turned = new DMesh3(input);
+                Quaterniond q = Quaterniond.AxisAngleD(Vector3d.AxisZ, degrees);
+                MeshTransforms.Rotate(turned, Vector3d.Zero, q);
+                var tree = new DMeshAABBTree3(WindingContouring.OrientedCopy(turned), true);
+                Assert.True(tree.WindingNumber(q * InWall) > 0.9, "turned " + degrees);
+                Assert.True(tree.WindingNumber(q * inBig) > 0.5, "turned " + degrees);
+            }
+            foreach (Similarity sim in Similarity.All())
+                Assert.True(new DMeshAABBTree3(WindingContouring.OrientedCopy(Invariance.Transformed(input, sim)), true)
+                    .WindingNumber(sim.Apply(InWall)) > 0.9, sim.Name);
+        }
+
+        [Fact]
+        public void OrientedCopy_KeepsAClosedPartBetweenTwoOpenOnes()
+        {
+            DMesh3 input = Scene(3, false);
+            MeshEditor.Append(input, OpenInsideOut(new Vector3d(-5, 0, 0), 1.5, 2));
+
+            var tree = new DMeshAABBTree3(WindingContouring.OrientedCopy(input), true);
+
+            Assert.True(tree.WindingNumber(Middle) > 0.9);
+            Assert.True(tree.WindingNumber(InBig) > 0.5);
+            Assert.True(tree.WindingNumber(new Vector3d(-5.1, 0.2, 0.1)) > 0.5);
+        }
+
+        // an inside-out file: the open box runs inward, and the hollow space in it outward
+        [Fact]
+        public void OrientedCopy_AHollowInTheOpenPart_StaysHollow()
+        {
+            DMesh3 input = OpenInsideOut(Vector3d.Zero, 1.5, 3);
+            MeshEditor.Append(input, Box(Vector3d.Zero, 0.5));
+
+            var tree = new DMeshAABBTree3(WindingContouring.OrientedCopy(input), true);
+
+            Assert.Equal(0, tree.WindingNumber(Middle), 0.2);
+            Assert.True(tree.WindingNumber(new Vector3d(1.0, 0.1, 0.05)) > 0.5);
         }
 
         [Fact]
