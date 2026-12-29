@@ -31,7 +31,7 @@ else
     Console.WriteLine($"offset failed: {offset.Error}");
 ```
 
-After a false `Compute()`, `Error` says why, and `ResultStatus` (`MeshOffset.Status`) is the same as a value. On `NotClosed` or `InvalidInput`, repair the mesh first ([Repair a broken file](repair-and-wrapping.md#repair-a-broken-file)). More: [certified mesh offset](#certified-mesh-offset-meshoffset).
+After a false `Compute()`, `Error` says why, and `ResultStatus` (`MeshOffset.Status`) is the same as a value. On `NotClosed`, or an `InvalidInput` for an overlap, repair the mesh first ([Repair a broken file](repair-and-wrapping.md#repair-a-broken-file)). Repair changes nothing for a shell inside another of the same orientation: remove the inner shell, or reverse it (`ReverseOrientation`) if it is meant as a hollow space. More: [certified mesh offset](#certified-mesh-offset-meshoffset).
 
 ### Hollow a part
 
