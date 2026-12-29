@@ -650,7 +650,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -2580,7 +2580,8 @@ namespace gs
         // these shells, for the check of SolidBooleanPipeline
         internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints, OtherFilledShellPoints;
         /// <summary>
-        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch. Each is that of a
+        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch, or in one
+        /// of them alone while another one, whose surface runs through the wall, has more than half of it. Each is that of a
         /// hollow space or a body stored inside out; the input does not say which, and Mesh has the one or the other. 0 without a result. Above 0 ResultLosses has UnclearHollowSpace
         /// </summary>
         public int WallsAcrossBodies { get; private set; }
