@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
             var mesher = new QualityMesh2 { MinAngle = 25, Conforming = false, SteinerLimit = 1500 };
             var a = mesher.Compute(c); var b = mesher.Compute(c);
             var fresh = new QualityMesh2 { MinAngle = 25, Conforming = false, SteinerLimit = 1500 }.Compute(c);
-            Assert.Equal(Triangulation2Status.Success, a.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, a.Status);
             Assert.True(a.Mesh.SteinerLimitReached, "the Steiner limit was not reported");
             Assert.Equal(a.Mesh.Vertices, b.Mesh.Vertices);
             Assert.Equal(a.Mesh.Triangles, b.Mesh.Triangles);

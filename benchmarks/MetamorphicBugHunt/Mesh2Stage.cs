@@ -110,7 +110,7 @@ namespace MetamorphicBugHunt
                     ConstrainedMesh2Input input = Input(d, p => p);
                     ConstrainedTriangulation2Result r = Mesh(tag, input, angle, maxArea);
                     if (r == null) continue;
-                    if (r.Status != Triangulation2Status.Success) { Program.Info(S, tag, $"status {r.Status} {r.FailureKind} {r.FailureDetail}"); continue; }
+                    if (r.Status != Triangulation2Status.Success && r.Status != Triangulation2Status.PointLimit) { Program.Info(S, tag, $"status {r.Status} {r.FailureKind} {r.FailureDetail}"); continue; }
                     string c = Check(r.Mesh, input, area, angle, out double meshArea, out double worst);
                     Program.Report(S, tag + " valid", c);
                     Program.Report(S, tag + " angle bound", worst >= angle - 1e-9 || r.Mesh.SteinerLimitReached ? "" : $"a triangle outside BadTriangles has a min angle of {worst:R} degrees (bound {angle})");
@@ -134,7 +134,7 @@ namespace MetamorphicBugHunt
                     foreach (var (vn, vi, af, exact) in variants) {
                         ConstrainedTriangulation2Result v = Mesh(tag + " " + vn, vi, angle, maxArea * af);
                         if (v == null) continue;
-                        if (v.Status != Triangulation2Status.Success) { Program.Report(S, tag + " " + vn + " status", $"{v.Status} {v.FailureKind} {v.FailureDetail} where the identity run succeeds"); continue; }
+                        if (v.Status != Triangulation2Status.Success && v.Status != Triangulation2Status.PointLimit) { Program.Report(S, tag + " " + vn + " status", $"{v.Status} {v.FailureKind} {v.FailureDetail} where the identity run succeeds"); continue; }
                         // (the tolerance of the area far from the origin: the input points are rounded there)
                         string cv = Check(v.Mesh, vi, area * af, angle, out double va, out double vw);
                         if (vn == "utm" && cv.StartsWith("area")) cv = Math.Abs(va - area) <= 1e-6 * area ? "" : cv;
