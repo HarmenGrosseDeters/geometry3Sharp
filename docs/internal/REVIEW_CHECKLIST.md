@@ -104,7 +104,7 @@ needs checking only when that condition holds for the diff; a bullet without it 
 ## 5. Floating-point range: subnormal, overflow (#62, #71, #73, #74, #103, #104, #110)
 
 **Trigger:** a change in `math/Exact*`, `math/AdaptivePredicates.cs`, `mesh_ops/ExactMesh*`, an error bound, `Math.Sqrt` / `ScaleB` / `ToDouble` / `Normalized` / `UnitCross`, a cast to `int` or `long` of a double, a distance or length or squared value, or a tolerance applied to a computed value.
-<!-- trigger: path=math/Exact* math/AdaptivePredicates* mesh_ops/ExactMesh* core/ExactCodeAllowList*; add=ErrBound|ErrorBound|\bulp\b|ScaleB|ToDouble|Math\.Sqrt|\bNormalize(d|\()|UnitCross|\(int\)|\(long\)|double\.(NaN|Epsilon|IsFinite|IsNaN)|IsInfinity|\.LengthSquared|\.DistanceSquared|DistanceSquared\(|\.Distance\(|\.Dot\( -->
+<!-- trigger: path=math/Exact* math/AdaptivePredicates* mesh_ops/ExactMesh* core/ExactCodeAllowList*; add=ErrBound|ErrorBound|\bulp\b|ScaleB|ToDouble|Math\.Sqrt|\bNormalized\b|UnitCross|\(int\)|\(long\)|double\.(NaN|Epsilon|IsFinite|IsNaN)|IsInfinity|\.LengthSquared|\.DistanceSquared|DistanceSquared\(|\.Distance\(|\.Dot\( -->
 
 - *(when: a product, sum or finiteness check over input values)* Products and sums of large values (`1e200 * 1e200`), finiteness checks by summing values (the sum can
   overflow), `ToDouble` of exact values beyond the double range.

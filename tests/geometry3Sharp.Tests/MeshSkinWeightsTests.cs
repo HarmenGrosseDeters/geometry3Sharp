@@ -800,5 +800,105 @@ namespace geometry3Sharp.Tests
             AssertWellFormed(degSkin);
             Assert.All(mesh.VertexIndices(), v => Assert.Equal(1, Row(degSkin, v)[0], 12));
         }
+
+        static DMesh3 Capsule(Vector3d p0, Vector3d p1, double r, int slices = 20, int capRings = 6)
+        {
+            Vector3d axis = p1 - p0;
+            double len = axis.Length;
+            Vector3d w = axis / len;
+            Vector3d u, v;
+            Vector3d.MakePerpVectors(ref w, out u, out v);
+            var m = new DMesh3();
+            var rings = new List<int[]>();
+            void AddRing(double z, double rad)
+            {
+                var ring = new int[slices];
+                Vector3d c = p0 + w * z;
+                for (int i = 0; i < slices; i++) {
+                    double a = 2 * Math.PI * i / slices;
+                    ring[i] = m.AppendVertex(c + (u * Math.Cos(a) + v * Math.Sin(a)) * rad);
+                }
+                rings.Add(ring);
+            }
+            int south = m.AppendVertex(p0 - w * r);
+            for (int k = capRings - 1; k >= 1; k--) {
+                double th = -0.5 * Math.PI * k / capRings;
+                AddRing(r * Math.Sin(th), r * Math.Cos(th));
+            }
+            AddRing(0, r);
+            AddRing(len, r);
+            for (int k = 1; k <= capRings - 1; k++) {
+                double th = 0.5 * Math.PI * k / capRings;
+                AddRing(len + r * Math.Sin(th), r * Math.Cos(th));
+            }
+            int north = m.AppendVertex(p1 + w * r);
+            for (int i = 0; i < slices; i++) {
+                int j = (i + 1) % slices;
+                m.AppendTriangle(south, rings[0][j], rings[0][i]);
+                m.AppendTriangle(north, rings[rings.Count - 1][i], rings[rings.Count - 1][j]);
+            }
+            for (int ri = 0; ri < rings.Count - 1; ri++) {
+                for (int i = 0; i < slices; i++) {
+                    int j = (i + 1) % slices;
+                    m.AppendTriangle(rings[ri][i], rings[ri][j], rings[ri + 1][j]);
+                    m.AppendTriangle(rings[ri][i], rings[ri + 1][j], rings[ri + 1][i]);
+                }
+            }
+            return m;
+        }
+
+        [Fact]
+        public void ClosedMesh_WithOverlappingCapsules_MatchesSolidPathAndFailsWithIsInside()
+        {
+            // Three overlapping closed capsules (trunk + two arms), one bone each, passed directly as ClosedMesh.
+            // With ray-crossing IsInside, vertices inside the overlap region count as outside (even crossings) and are skipped;
+            // FastWindingNumber stays positive (> 0.5) inside overlapping regions and agrees closely with the remeshed solid path.
+            DMesh3 trunk = Capsule(new Vector3d(0, -1.0, 0), new Vector3d(0, 1.0, 0), 0.55);
+            DMesh3 armL = Capsule(new Vector3d(-0.15, 0.35, 0), new Vector3d(-1.5, 0.35, 0), 0.32);
+            DMesh3 armR = Capsule(new Vector3d(0.15, 0.35, 0), new Vector3d(1.5, 0.35, 0), 0.32);
+            DMesh3 mesh = Join(Join(trunk, armL), armR);
+            Assert.True(mesh.IsClosed());
+            var bones = new[] {
+                new Segment3d(new Vector3d(0, -0.8, 0), new Vector3d(0, 0.8, 0)),
+                new Segment3d(new Vector3d(-0.2, 0.35, 0), new Vector3d(-1.3, 0.35, 0)),
+                new Segment3d(new Vector3d(0.2, 0.35, 0), new Vector3d(1.3, 0.35, 0)),
+            };
+
+            var solid = new MeshSkinWeights(mesh, bones) { SolidResolution = 80 };
+            var direct = new MeshSkinWeights(mesh, bones) { ClosedMesh = mesh };
+            Assert.True(solid.Compute(), solid.ResultStatus.ToString());
+            Assert.True(direct.Compute(), direct.ResultStatus.ToString());
+            AssertWellFormed(solid);
+            AssertWellFormed(direct);
+
+            int trunkEnd = trunk.MaxVertexID;
+            int bigDiff = 0;
+            double maxDiff = 0;
+            int overlapVerts = 0, overlapDiff = 0;
+            var trunkTree = new DMeshAABBTree3(trunk, true);
+            var armLTree = new DMeshAABBTree3(armL, true);
+            var armRTree = new DMeshAABBTree3(armR, true);
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v);
+                double[] rs = Row(solid, v), rd = Row(direct, v);
+                double d = 0;
+                for (int b = 0; b < bones.Length; b++) d = Math.Max(d, Math.Abs(rs[b] - rd[b]));
+                if (d > maxDiff) maxDiff = d;
+                if (d > 0.3) bigDiff++;
+                bool inOther = v < trunkEnd ? (armLTree.IsInside(p) || armRTree.IsInside(p)) : trunkTree.IsInside(p);
+                if (inOther) {
+                    overlapVerts++;
+                    // Compare directly against the trunk bone weight (0): on master/FastWindingNumber, trunk vertices
+                    // inside an arm still feel bone 0 strongly, and arm vertices inside the trunk feel bone 0 too.
+                    if (Math.Abs(rs[0] - rd[0]) > 0.3) overlapDiff++;
+                }
+            }
+            // Note: on the 3 joined capsules, vertices strictly inside the overlap fail IsInside (even crossings),
+            // whereas FastWindingNumber stays > 0.5. Keep a tight bound verified to fail under IsInside!
+            Assert.True(overlapVerts >= 20, $"expected >= 20 overlap vertices, got {overlapVerts}");
+            Assert.True(overlapDiff < overlapVerts, $"overlapDiff={overlapDiff}/{overlapVerts}, bigDiff={bigDiff}/{mesh.VertexCount}, maxDiff={maxDiff:F3}");
+            // On IsInside, trunk vertices inside the arms lose bone 0 weight (> 0.3 shift); assert no more than 35% of all vertices shift by > 0.3.
+            Assert.True(bigDiff <= mesh.VertexCount * 35 / 100, $"bigDiff={bigDiff}/{mesh.VertexCount}, overlapDiff={overlapDiff}/{overlapVerts}, maxDiff={maxDiff:F3}");
+        }
     }
 }

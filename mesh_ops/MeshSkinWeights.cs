@@ -210,14 +210,12 @@ namespace g3
                         var tri = body.GetTriangle(hit);
                         if (tri.a == v || tri.b == v || tri.c == v) continue;
                         double t = MeshQueries.TriangleIntersection(body, hit, backRay).RayParameter;
-                        if (t < dist && t > lastT) lastT = t;
+                        if (t > lastT) lastT = t;
                     }
-                    if (lastT >= 0) {
+                    if (lastT >= 0)
                         inside = p - back * (0.5 * (dist - lastT));
-                        if (inside == p) return;
-                    }
                 }
-                if (!tree.IsInside(inside)) return;
+                if (!(Math.Abs(tree.FastWindingNumber(inside)) > 0.5)) return;
                 near[v] = double.MaxValue;
                 var at = new Vector3d[m]; var far = new double[m]; var order = new int[m];
                 Nearest(p, at, far);
