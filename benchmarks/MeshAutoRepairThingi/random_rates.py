@@ -54,7 +54,7 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["6e240367b8bd49d1a69e2eefe93761d4"]     # (run branch, #4098: which hollow space does the repair of an undamaged file fill?)
+PILOT = ["6e240367b8bd49d1a69e2eefe93761d4", "edbbe38fa8574fb781ca895ee5448aad"]     # (run branch, #4098: which hollow space does the repair of an undamaged file fill?)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
