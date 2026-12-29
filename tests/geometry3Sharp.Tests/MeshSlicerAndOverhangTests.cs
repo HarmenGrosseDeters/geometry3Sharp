@@ -741,6 +741,184 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OverhangAnalysis_AcuteCavities_TurnedHangingTip_AndVerticalWall()
+        {
+            // Helper: build a closed prism by extruding a CCW 2D (y, z) profile along X in [x0, x1].
+            static DMesh3 ExtrudeYZ(double x0, double x1, Vector2d[] profile, int[][] capTris)
+            {
+                int n = profile.Length;
+                var m = new DMesh3();
+                int[] a = new int[n];
+                int[] b = new int[n];
+                for (int i = 0; i < n; ++i) {
+                    a[i] = m.AppendVertex(new Vector3d(x0, profile[i].x, profile[i].y));
+                    b[i] = m.AppendVertex(new Vector3d(x1, profile[i].x, profile[i].y));
+                }
+                // Side quads: tangent along profile is t = (0, dy, dz), extrusion is (+1, 0, 0).
+                // For a CCW profile in (y, z), (a[i], a[j], b[j]) has normal (0, dy, dz) x (1, 0, 0) = (0, dz, -dy), outward.
+                for (int i = 0; i < n; ++i) {
+                    int j = (i + 1) % n;
+                    m.AppendTriangle(a[i], a[j], b[j]);
+                    m.AppendTriangle(a[i], b[j], b[i]);
+                }
+                foreach (int[] t in capTris) {
+                    // x = x0 cap faces -X; x = x1 cap faces +X.
+                    m.AppendTriangle(a[t[0]], a[t[2]], a[t[1]]);
+                    m.AppendTriangle(b[t[0]], b[t[1]], b[t[2]]);
+                }
+                return m;
+            }
+
+            // 1. Acute ridge cavity (solid directly below the ridge, while one incident cavity wall overhangs >45 deg past vertical).
+            // Profile CCW in (y, z): notch floor goes from (2, 2) up to (8, 3.06) (~+10 deg, faces up: triDownDot < 0);
+            // overhanging notch wall goes from (2, 2) up to (6.5, 6) (~48.4 deg from vertical, leans over floor, faces down: triDownDot > 0).
+            var ridgeCavityProfile = new[] {
+                new Vector2d(0, 0),
+                new Vector2d(10, 0),
+                new Vector2d(10, 6),
+                new Vector2d(8, 3.06),
+                new Vector2d(2, 2),
+                new Vector2d(6.5, 6),
+                new Vector2d(0, 6)
+            };
+            var ridgeCapTris = new[] {
+                new[] { 0, 1, 3 },
+                new[] { 1, 2, 3 },
+                new[] { 0, 3, 4 },
+                new[] { 0, 4, 6 },
+                new[] { 4, 5, 6 }
+            };
+            DMesh3 ridgeCavity = ExtrudeYZ(0, 4, ridgeCavityProfile, ridgeCapTris);
+            Assert.True(ridgeCavity.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.True(new MeshBoundaryLoops(ridgeCavity).Count == 0);
+            Assert.Equal(4.0 * 45.24, MeshMeasurements.VolumeArea(ridgeCavity, ridgeCavity.TriangleIndices(), ridgeCavity.GetVertex).x, 9);
+            // Confirm at least one triangle touching the ridge at (y=2, z=2) genuinely faces downward (kills old incident-face rule).
+            Assert.Contains(ridgeCavity.TriangleIndices(), tid => {
+                Vector3d v0 = default, v1 = default, v2 = default;
+                ridgeCavity.GetTriVertices(tid, ref v0, ref v1, ref v2);
+                bool touchesRidge = Math.Abs(v0.z - 2.0) < 1e-9 || Math.Abs(v1.z - 2.0) < 1e-9 || Math.Abs(v2.z - 2.0) < 1e-9;
+                return touchesRidge && ridgeCavity.GetTriNormal(tid).Dot(-Vector3d.AxisZ) > 1e-6;
+            });
+            var ridgeOa = new OverhangAnalysis(ridgeCavity) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, ridgeOa.Compute());
+            Assert.Empty(ridgeOa.UnsupportedMinima);
+            Assert.Empty(ridgeOa.UnsupportedMinimumVertexIds);
+            Assert.NotEmpty(ridgeOa.OverhangTriangleIds); // overhanging notch wall is still flagged as overhang area
+
+            // 2. Single-vertex acute cavity: pit cut into top of block whose apex is at (5, 5, 2) with one wall leaning >45 deg past vertical.
+            // Base of the pit at z=5.5 shifts in +Y (8.8..9.8) so the y-low wall leans 47.4 deg from vertical -> normal has -Z and exceeds 45 deg.
+            var acutePit = new DMesh3();
+            int pApex = acutePit.AppendVertex(new Vector3d(5.0, 5.0, 2.0));
+            int p0 = acutePit.AppendVertex(new Vector3d(3.5, 8.8, 5.5));
+            int p1 = acutePit.AppendVertex(new Vector3d(6.5, 8.8, 5.5));
+            int p2 = acutePit.AppendVertex(new Vector3d(6.5, 9.8, 5.5));
+            int p3 = acutePit.AppendVertex(new Vector3d(3.5, 9.8, 5.5));
+            // Outward normals on the pit solid (subtracted from block, so pit walls flip inward).
+            acutePit.AppendTriangle(p1, p0, pApex);
+            acutePit.AppendTriangle(p2, p1, pApex);
+            acutePit.AppendTriangle(p3, p2, pApex);
+            acutePit.AppendTriangle(p0, p3, pApex);
+            acutePit.AppendTriangle(p0, p1, p2);
+            acutePit.AppendTriangle(p0, p2, p3);
+            DMesh3 singleVtxCavity = SolidOps.Difference(MakeNoSharedBox(0, 0, 0, 10, 10, 5), acutePit).Value;
+            // Verify an incident triangle at the cavity apex faces strictly downward (normal · -Z > 0).
+            Assert.Contains(singleVtxCavity.TriangleIndices(), tid => {
+                Vector3d v0 = default, v1 = default, v2 = default;
+                singleVtxCavity.GetTriVertices(tid, ref v0, ref v1, ref v2);
+                bool touchesApex = v0.Distance(new Vector3d(5, 5, 2)) < 1e-6 ||
+                                   v1.Distance(new Vector3d(5, 5, 2)) < 1e-6 ||
+                                   v2.Distance(new Vector3d(5, 5, 2)) < 1e-6;
+                return touchesApex && singleVtxCavity.GetTriNormal(tid).Dot(-Vector3d.AxisZ) > 1e-6;
+            });
+            var singleVtxOa = new OverhangAnalysis(singleVtxCavity) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, singleVtxOa.Compute());
+            Assert.Empty(singleVtxOa.UnsupportedMinima);
+            Assert.Empty(singleVtxOa.UnsupportedMinimumVertexIds);
+            Assert.NotEmpty(singleVtxOa.OverhangTriangleIds);
+
+            // 3. Turned acute cavity: Similarity.All() with matching BuildDirection stays 0,
+            // and a modest fixed-+Z rotation (keeping the block resting along its low edge and the notch interior still supported) stays 0.
+            foreach (Similarity s in Similarity.All()) {
+                Vector3d dir = s.ApplyDirection(Vector3d.AxisZ);
+                var sOa = new OverhangAnalysis(Invariance.Transformed(singleVtxCavity, s)) {
+                    BuildDirection = dir,
+                    BuildPlateHeight = s.Translation.Dot(dir)
+                };
+                Assert.Equal(OverhangAnalysisStatus.Success, sOa.Compute());
+                Assert.Empty(sOa.UnsupportedMinima);
+                Assert.Empty(sOa.UnsupportedMinimumVertexIds);
+            }
+            // Rotate the single-vertex cavity 5 deg about Y (tilts the cavity so no ridge is horizontal) and anchor plate at min Z.
+            Matrix3d cavTilt = Matrix3d.AxisAngleD(Vector3d.AxisY, 5.0);
+            DMesh3 tiltedCavity = MakeRotatedCopy(singleVtxCavity, cavTilt);
+            // Note: tilting the whole box raises the higher bottom edge; check specifically that the apex vertex is NOT flagged.
+            Vector3d tiltedApex = cavTilt * new Vector3d(5, 5, 2);
+            var tiltedCavOa = new OverhangAnalysis(tiltedCavity) { BuildPlateHeight = tiltedCavity.CachedBounds.Min.z };
+            Assert.Equal(OverhangAnalysisStatus.Success, tiltedCavOa.Compute());
+            Assert.DoesNotContain(tiltedCavOa.UnsupportedMinima, m => m.Position.Distance(tiltedApex) < 1e-6);
+
+            // Also rotate the entire block with ridge cavity so its entire bottom stays below the notch, confirming 0 unsupported minima
+            // when the cavity sits strictly inside the upright frame rotated in both X and Y.
+            Matrix3d cavRotXY = Matrix3d.AxisAngleD(Vector3d.AxisY, 8.0) * Matrix3d.AxisAngleD(Vector3d.AxisX, -4.0);
+            DMesh3 rotSingleVtx = MakeRotatedCopy(singleVtxCavity, cavRotXY);
+            Vector3d rotApex = cavRotXY * new Vector3d(5, 5, 2);
+            var rotCavOa = new OverhangAnalysis(rotSingleVtx) { BuildPlateHeight = rotSingleVtx.CachedBounds.Min.z };
+            Assert.Equal(OverhangAnalysisStatus.Success, rotCavOa.Compute());
+            Assert.DoesNotContain(rotCavOa.UnsupportedMinima, m => m.Position.Distance(rotApex) < 1e-6);
+
+            // 4. Hanging tip (upright and turned): 1 unsupported minimum with PlateauArea == 0 at the tip.
+            DMesh3 frame = SolidOps.Union(MakeNoSharedBox(0, 0, 0, 2, 10, 6), MakeNoSharedBox(0, 0, 4, 10, 10, 6)).Value;
+            DMesh3 tip = MakeClosedPyramid(halfBase: 1.5, zBase: 4.5, zApex: 2.0, upwardApex: false);
+            MeshTransforms.Translate(tip, new Vector3d(6, 5, 0));
+            DMesh3 tipPart = SolidOps.Union(frame, tip).Value;
+            Vector3d tipPos = new Vector3d(6, 5, 2);
+            foreach (Similarity s in Similarity.All()) {
+                Vector3d dir = s.ApplyDirection(Vector3d.AxisZ);
+                var sTipOa = new OverhangAnalysis(Invariance.Transformed(tipPart, s)) {
+                    BuildDirection = dir,
+                    BuildPlateHeight = s.Translation.Dot(dir)
+                };
+                Assert.Equal(OverhangAnalysisStatus.Success, sTipOa.Compute());
+                Assert.Single(sTipOa.UnsupportedMinima);
+                Assert.Equal(0.0, sTipOa.UnsupportedMinima[0].PlateauArea, 12);
+                Assert.True(sTipOa.UnsupportedMinima[0].Position.Distance(s.Apply(tipPos)) < Math.Max(1e-9 * s.Scale, s.Resolution(12.0)));
+            }
+            // Fixed BuildDirection = +Z rotation where the pyramid tip remains strictly lower than its base and stays a sharp single-point minimum.
+            Matrix3d tipRot = Matrix3d.AxisAngleD(Vector3d.AxisY, -12.0) * Matrix3d.AxisAngleD(Vector3d.AxisX, 10.0);
+            DMesh3 rotTipPart = MakeRotatedCopy(tipPart, tipRot);
+            var rotTipOa = new OverhangAnalysis(rotTipPart) { BuildPlateHeight = rotTipPart.CachedBounds.Min.z };
+            Assert.Equal(OverhangAnalysisStatus.Success, rotTipOa.Compute());
+            Assert.Contains(rotTipOa.UnsupportedMinima,
+                m => m.PlateauArea == 0.0 && m.Position.Distance(tipRot * tipPos) < 1e-9);
+
+            // 5. Acute floating solid wedge (bottom slopes up at +10 deg -> faces down, top slopes up at +20 deg -> faces up): 1 minimum.
+            var wedgeProfile = new[] {
+                new Vector2d(2, 3),
+                new Vector2d(6, 3 + 4 * Math.Tan(10.0 * MathUtil.Deg2Rad)),
+                new Vector2d(6, 3 + 4 * Math.Tan(20.0 * MathUtil.Deg2Rad))
+            };
+            DMesh3 wedge = ExtrudeYZ(0, 4, wedgeProfile, new[] { new[] { 0, 1, 2 } });
+            Assert.True(MeshMeasurements.VolumeArea(wedge, wedge.TriangleIndices(), wedge.GetVertex).x > 0);
+            var wedgeOa = new OverhangAnalysis(wedge) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, wedgeOa.Compute());
+            Assert.Single(wedgeOa.UnsupportedMinima);
+            Assert.Equal(3.0, wedgeOa.UnsupportedMinima[0].Height, 12);
+
+            // 6. Open vertical wall strictly parallel to BuildDirection (|triDownDot| <= 1e-12): intentionally NOT reported as unsupported.
+            var wall = new DMesh3();
+            int w0 = wall.AppendVertex(new Vector3d(0, 0, 2));
+            int w1 = wall.AppendVertex(new Vector3d(2, 0, 2));
+            int w2 = wall.AppendVertex(new Vector3d(2, 0, 4));
+            int w3 = wall.AppendVertex(new Vector3d(0, 0, 4));
+            wall.AppendTriangle(w0, w1, w2);
+            wall.AppendTriangle(w0, w2, w3);
+            var wallOa = new OverhangAnalysis(wall) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, wallOa.Compute());
+            Assert.Empty(wallOa.UnsupportedMinima);
+            Assert.Empty(wallOa.UnsupportedMinimumVertexIds);
+        }
+
+        [Fact]
         public void MeshSlicer_ReviewRegressions_AreaParity_Modes_EdgeCases_AndParallelCancel()
         {
             // Pinned shipped defaults.
