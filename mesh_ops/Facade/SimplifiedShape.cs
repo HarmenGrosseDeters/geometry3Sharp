@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using gs;
 
 namespace g3
 {
@@ -19,11 +20,12 @@ namespace g3
         /// <summary> the hint, or null </summary>
         internal static string? Warning(DMesh3 input, DMesh3 result)
         {
-            double share = DistanceFound(input, result) / input.GetBounds().DiagonalLength;
+            // (of the triangles: a vertex that none uses may lie anywhere)
+            double share = DistanceFound(input, result) / MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
             if (!(share > WarnAbove))
                 return null;
             return "Parts of the mesh have lost their shape: the result is at least " + (100 * share).ToString("F1", CultureInfo.InvariantCulture) +
-                " % of the model's size away from the input at one place. Ask for more triangles, or set a largest deviation.";
+                " % of the model's size away from the input at one place. Reduce it less to keep the shape.";
         }
 
         /// <summary> the largest distance from the measured points of each mesh to the other mesh, at most the Hausdorff distance </summary>
@@ -48,24 +50,30 @@ namespace g3
             }
         }
 
-        // evenly by id
+        // one of each block of ids, at a scattered but fixed place in it: every n-th id would run in step with equal parts, and hit the same corner of each
         static IEnumerable<Vector3d> points(DMesh3 mesh)
         {
             int i = 0, step = step_for(mesh.VertexCount);
             foreach (int vid in mesh.VertexIndices()) {
-                if (i++ % step == 0 && mesh.GetVtxEdgeCount(vid) > 0)
+                if (taken(i++, step) && mesh.GetVtxEdgeCount(vid) > 0)
                     yield return mesh.GetVertex(vid);
             }
             i = 0; step = step_for(mesh.TriangleCount);
             foreach (int tid in mesh.TriangleIndices()) {
-                if (i++ % step == 0)
+                if (taken(i++, step))
                     yield return mesh.GetTriCentroid(tid);
             }
             i = 0; step = step_for(mesh.EdgeCount);
             foreach (int eid in mesh.EdgeIndices()) {
-                if (i++ % step == 0)
+                if (taken(i++, step))
                     yield return mesh.GetEdgePoint(eid, 0.5);
             }
+        }
+
+        static bool taken(int i, int step)
+        {
+            uint scattered = unchecked((uint)(i / step) * 2654435769u);
+            return i % step == (int)(((ulong)scattered * (ulong)step) >> 32);
         }
 
         static int step_for(int count) { return Math.Max(1, (count + MostPoints - 1) / MostPoints); }

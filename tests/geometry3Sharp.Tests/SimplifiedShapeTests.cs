@@ -122,12 +122,53 @@ namespace geometry3Sharp.Tests
                     bent.SetVertex(v, bent.GetVertex(v) + 3 * grid.GetTriNormal(0));
                 Assert.InRange(SimplifiedShape.DistanceFound(bent, grid), 2.5, 3.0001);
             }
-            // (one of the last vertices alone: only the vertex itself is so far away)
-            int step = (grid.VertexCount + SimplifiedShape.MostPoints - 1) / SimplifiedShape.MostPoints, last = (n - 1) / step * step;
-            var spike = new DMesh3(grid);
-            spike.SetVertex(last, spike.GetVertex(last) + 3 * grid.GetTriNormal(0));
-            Assert.Equal(3, SimplifiedShape.DistanceFound(spike, grid), 6);
             Assert.Equal(0, SimplifiedShape.DistanceFound(grid, new DMesh3()));
+        }
+
+        // Equal parts of which each lost the same corner (only in the second half): every n-th vertex would be the same corner of each part, and see none or all of them
+        [Theory]
+        [InlineData(800)]
+        [InlineData(3000)]
+        public void EqualParts_NoCornerIsLeftOut(int parts)
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, 0.5 * Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh(), all = new DMesh3(false);
+            Assert.Equal(8, box.VertexCount);
+            var editor = new MeshEditor(all);
+            for (int k = 0; k < parts; ++k) {
+                var b = new DMesh3(box);
+                MeshTransforms.Translate(b, new Vector3d(4 * (k % 50), 4 * (k / 50), 0));
+                editor.AppendMesh(b);
+            }
+            for (int corner = 0; corner < 8; ++corner) {
+                var pulled = new DMesh3(all);
+                for (int k = parts / 2; k < parts; ++k)
+                    pulled.SetVertex(8 * k + corner, pulled.GetVertex(8 * k + corner) + box.GetVertex(corner) * 2);
+                Assert.Equal(Math.Sqrt(3), SimplifiedShape.DistanceFound(all, pulled), 9);
+            }
+        }
+
+        // a vertex that no triangle uses may lie anywhere: it neither hides the hint nor raises one
+        [Fact]
+        public void UnusedVertexFarAway_ChangesNothing()
+        {
+            foreach (int count in new[] { 8, 400 }) {
+                DMesh3 ball = Ball(), more = Ball();
+                more.AppendVertex(new Vector3d(1000, 0, 0));
+                var options = new SolidSimplifyFacadeOptions { TargetTriangleCount = count };
+                Assert.Equal(count == 8, Lost(MeshOps.Simplify(more, options)) != null);
+                Assert.Equal(Lost(MeshOps.Simplify(ball, options)), SimplifiedShape.Warning(more, MeshOps.Simplify(ball, options).Value));
+            }
+        }
+
+        // distances that grow slowly from one point to the next: the search goes on to the largest
+        [Fact]
+        public void LargestDistance_IsFoundAmongSimilarOnes()
+        {
+            DMesh3 grid = new GriddedRectGenerator { Width = 10, Height = 10, EdgeVertices = 20, Normal = Vector3f.AxisZ }.Generate().MakeDMesh(), raised = new DMesh3(grid);
+            int n = grid.MaxVertexID;
+            for (int v = 0; v < n; ++v)
+                raised.SetVertex(v, raised.GetVertex(v) + (1 + 0.9 * v / (n - 1)) * grid.GetTriNormal(0));
+            Assert.Equal(1.9, SimplifiedShape.DistanceFound(raised, grid), 6);
         }
 
         [Fact]
