@@ -1,0 +1,62 @@
+[
+ {
+  "arm": "before",
+  "ratio": 0.5,
+  "out": 1021,
+  "estimate": 0.00098062,
+  "largest": 0.0026251,
+  "check": "CrossingsLeft",
+  "crossings": 360,
+  "defects": "NotClosed"
+ },
+ {
+  "arm": "flat",
+  "ratio": 0.5,
+  "out": 1021,
+  "estimate": 0.00098062,
+  "largest": 0.0033306,
+  "check": "CrossingsLeft",
+  "crossings": 359,
+  "defects": "NotClosed"
+ },
+ {
+  "arm": "before",
+  "ratio": 0.25,
+  "out": 511,
+  "estimate": 0.0050764,
+  "largest": 0.0072894,
+  "check": "CrossingsLeft",
+  "crossings": 271,
+  "defects": "NotClosed"
+ },
+ {
+  "arm": "flat",
+  "ratio": 0.25,
+  "out": 511,
+  "estimate": 0.0048785,
+  "largest": 0.0084887,
+  "check": "CrossingsLeft",
+  "crossings": 276,
+  "defects": "NotClosed"
+ },
+ {
+  "arm": "before",
+  "ratio": 0.1,
+  "out": 204,
+  "estimate": 0.01595,
+  "largest": 0.024282,
+  "check": "CrossingsLeft",
+  "crossings": 48,
+  "defects": "NotClosed"
+ },
+ {
+  "arm": "flat",
+  "ratio": 0.1,
+  "out": 204,
+  "estimate": 0.015791,
+  "largest": 0.024517,
+  "check": "CrossingsLeft",
+  "crossings": 26,
+  "defects": "NotClosed"
+ }
+]
