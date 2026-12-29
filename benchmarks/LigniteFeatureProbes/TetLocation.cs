@@ -128,7 +128,7 @@ static partial class Program
     /// <summary> mode tet-limits: the smallest defect of each kind the location check catches, on 64 m procedural blocks (the size of the real default blocks) </summary>
     static void TetLimits(Ground g)
     {
-        var op = new MeshTetrahedralization(new DMesh3(g.Mesh)); var sw = System.Diagnostics.Stopwatch.StartNew(); op.CancelF = () => sw.Elapsed.TotalSeconds > 400;
+        var op = new MeshTetrahedralization(new DMesh3(g.Mesh)) { Method = MeshTetrahedralization.TetMethod.AlphaWrap }; var sw = System.Diagnostics.Stopwatch.StartNew(); op.CancelF = () => sw.Elapsed.TotalSeconds > 400;
         if (!op.Compute()) { Row(new { kind = "tet-limits", ground = g.Kind, status = op.Status.ToString() }); return; }
         var s = new TetPlace(g.Mesh, op.UsedOffset, op.UsedAlpha); var wrap = op.Wrap.Result; var tets = BoundaryMesh(new Tets(op.Result));
         var m = new TetMeasure(); string clean = TetLocationOff(s, wrap, tets, m, false);

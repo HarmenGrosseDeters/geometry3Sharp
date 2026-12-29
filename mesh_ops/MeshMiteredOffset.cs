@@ -119,6 +119,8 @@ namespace gs
         /// <summary>
         /// Maximum miter extrusion ratio relative to <see cref="Distance"/> (must be in [1, 1e4], default 4.0).
         /// Acute convex creases and corners whose exact miter distance exceeds MiterLimit * Distance are bevel-clamped.
+        /// Triangles that a damaged mesh folds back onto their neighbours are such creases: they get a tip up to MiterLimit * Distance long that looks like a spike. Repair the mesh first
+        /// (<see cref="MeshRobustRepair"/>), that removes them.
         /// </summary>
         public double MiterLimit = 4.0;
         /// <summary> Strict safe rounding and world-coordinate cleanliness verification (default true). </summary>
@@ -398,6 +400,12 @@ namespace gs
         public int Contacts { get; private set; }
         /// <summary> Number of clipped corners in the last Compute() that had grown to the clipping box and were cut back by tighter edge planes. </summary>
         internal int CutBackCornerCount { get; private set; }
+
+        /// <summary> the number of corners of the last run that stood out past the offset of the faces below them and were cut </summary>
+        internal int SpikeCutCornerCount { get; private set; }
+
+        /// <summary> test switch: false builds the corners without that cut </summary>
+        internal bool SpikeCutsEnabled = true;
         /// <summary> True when <see cref="SafeRounding"/> verified the result free of rounding defects. </summary>
         public bool RoundingClean { get; private set; }
 
@@ -1007,6 +1015,7 @@ namespace gs
             BisectorBorderWedgeCount = 0;
             ConvexC1CornerCount = 0;
             CutBackCornerCount = 0;
+            SpikeCutCornerCount = 0;
             FlatVertexCellCount = 0;
             FlatVertexCellReach = 0;
             ConvexC1FallbackCount = 0;
