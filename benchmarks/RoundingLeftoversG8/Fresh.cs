@@ -23,13 +23,13 @@ namespace RoundingLeftoversG8
                 }
             foreach (CaseSpec spec in Step2Collect.Specs(id, other == "-" ? null : other, false)) {
                 RunOutcome off = run(spec, 0, false);
-                if (off.Repair == null) { Say(spec, "none", off, off, off, "", off.BoolOp == null ? off.Note : off.BoolOp.Status.ToString()); continue; }
-                RunOutcome low = run(spec, 3, false), high = off.IsClean ? low : run(spec, 12.5, false);
-                string note = low.Repair == null || high.Repair == null ? "NO RESULT WITH THE OPTION" : off.IsClean ? (Same(off.BoolOp.Result, low.BoolOp.Result) ? "same" : "CHANGED") : "";
-                Say(spec, off.IsClean ? "clean" : off.HasGeometricDefect ? "leftover" : "marked", off, low, high, note, off.BoolOp.Status.ToString());
+                if (off.Repair == null) { Say(spec, "none", off, off, off, off, "", off.BoolOp == null ? off.Note : off.BoolOp.Status.ToString()); continue; }
+                RunOutcome low = run(spec, 3, false), high = off.IsClean ? low : run(spec, 12.5, false), one = off.IsClean ? low : run(spec, 1, false);   // (1 million: an extra arm of the second half)
+                string note = low.Repair == null || high.Repair == null || one.Repair == null ? "NO RESULT WITH THE OPTION" : off.IsClean ? (Same(off.BoolOp.Result, low.BoolOp.Result) ? "same" : "CHANGED") : "";
+                Say(spec, off.IsClean ? "clean" : off.HasGeometricDefect ? "leftover" : "marked", off, low, high, one, note, off.BoolOp.Status.ToString());
                 if (off.IsClean) continue;
                 RunOutcome b = null;
-                foreach (var (tag, on) in new[] { ("3", low), ("12.5", high) })
+                foreach (var (tag, on) in new[] { ("3", low), ("12.5", high), ("1", one) })
                     if (on.Repair != null && on.IsClean && (tag == "3" || low.IsClean == false || Same(low.BoolOp.Result, on.BoolOp.Result) == false)) {     // (the same mesh is audited once)
                         b = b ?? run(spec, 0, true); var s = RepairSnapshot.Extract(on.Repair);
                         HybridCurePrototype.SaveForAudit(Path.Combine(save, spec.Id + "_" + tag + ".txt"), RepairSnapshot.Extract(b.Repair), on.Repair.Mesh, b.RawBeforeRepair, v => 1000000000 + s.PointIdF(v));
@@ -43,10 +43,10 @@ namespace RoundingLeftoversG8
 
         static string D(RunOutcome o) { return o.Repair == null ? "-" : $"{o.Intersections},{o.Degenerate},{o.FalseContacts},{o.CrossedContacts},{o.RemovedResolvable},{o.ScaleDisparity}"; }
 
-        static void Say(CaseSpec spec, string state, RunOutcome off, RunOutcome low, RunOutcome high, string note, string status)
+        static void Say(CaseSpec spec, string state, RunOutcome off, RunOutcome low, RunOutcome high, RunOutcome mini, string note, string status)
         {
             Func<RunOutcome, string> one = o => $"{(o.IsClean ? 1 : 0)}\t{D(o)}\t{o.BooleanWithRepairMs:F0}\t{Tests(o)}";
-            Console.WriteLine($"FRESH\t{spec.Id}\t{state}\t{off.FullTriangles}\t{(off.Repair != null && off.Repair.Mesh.IsClosed() ? 1 : 0)}\t{one(off)}\t{one(low)}\t{one(high)}\t{note}\t{status}"); Console.Out.Flush();
+            Console.WriteLine($"FRESH\t{spec.Id}\t{state}\t{off.FullTriangles}\t{(off.Repair != null && off.Repair.Mesh.IsClosed() ? 1 : 0)}\t{one(off)}\t{one(low)}\t{one(high)}\t{note}\t{status}\t{one(mini)}"); Console.Out.Flush();
         }
 
         static bool Same(DMesh3 x, DMesh3 y)

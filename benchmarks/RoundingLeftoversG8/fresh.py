@@ -79,7 +79,10 @@ def total(a):
     print("clean ones changed:", sum(f[17] != "same" for f in by["clean"]))
     L = by["leftover"]; one = {}
     for f in L: one.setdefault(f[1].split("_")[0], f)
-    for name, c in (("3 million", 9), ("12.5 million", 13)):
+    allL, allF, allM = L, F, by["marked"]
+    for name, c in (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19)):
+        L = [f for f in allL if len(f) > c]; F = [f for f in allF if len(f) > c]; by["marked"] = [f for f in allM if len(f) > c]; one = {}
+        for f in L: one.setdefault(f[1].split("_")[0], f)
         for what, X in (("all leftovers", L), ("one per model", list(one.values())), ("open", [f for f in L if f[4] == "0"]), ("closed", [f for f in L if f[4] == "1"])):
             k = sum(f[c] == "1" for f in X); lo, hi = wilson(k, len(X)); print("%s, %s: %d of %d clean (%.0f %%, 95 %% range %.0f to %.0f)" % (name, what, k, len(X), 100 * k / max(1, len(X)), 100 * lo, 100 * hi))
         def worse(f):
