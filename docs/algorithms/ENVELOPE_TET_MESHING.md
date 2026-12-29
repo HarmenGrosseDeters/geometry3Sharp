@@ -4,7 +4,7 @@ A short paper on tetrahedra directly inside a closed surface, without an alpha w
 
 ## The problem
 
-`MeshTetrahedralization` wraps the input first and fills the wrap. That works on almost any input, but the wrap costs tets: it follows the input with small triangles everywhere, and the tets behind them are as small. It also closes narrow gaps. The classical route without a wrap keeps every input triangle as it is and fails on dirty input, or makes tets as flat as the thinnest input triangle.
+`MeshTetrahedralization` used to wrap every input first and fill the wrap (`Method = AlphaWrap`). That works on almost any input, but the wrap costs tets: it follows the input with small triangles everywhere, and the tets behind them are as small. It also closes narrow gaps. The classical route without a wrap keeps every input triangle as it is and fails on dirty input, or makes tets as flat as the thinnest input triangle.
 
 ## The idea
 
@@ -30,6 +30,10 @@ check        the same limits on volume, parts, holes and distance as the default
 **3. Label.** Tets clearly off the surface are asked for their winding number and are inside if it is at least 1/2 in size, so a body stored inside out counts as a body and crossing parts as one solid. Slivers at the surface take the side of a neighbour, across the largest face that no input triangle covers first, so a pinhole does not let the inside leak out. Where the border is no surface, eg where parts touch in an edge, a tube of 0.2 `eps` around the place becomes inside.
 
 **4. Improve.** The AMIPS energy of a tet is 3 if it is regular and grows without limit as it gets flat. Passes of splits, collapses, swaps and Newton smoothing lower it, for at most 80 rounds. A step at the border is done only if the new border faces are *certified* within `eps` (`TriangleDeviationBounds`: a bound, not samples) and the border keeps its topology. Tets outside only have to exist.
+
+The steps are those of one thread, whatever the number of threads. Nearly all collapses are refused, so several threads ask about those of a block ahead. They are then taken in order, and an answer is asked again if a step before it changed something at its two points. A vertex moves as soon as its neighbours with smaller numbers have moved.
+
+What depends on the input alone (its exact solid, its thin places) and the exact volumes of step 6 are found beside the rest on other threads. With `MaxThreads = 1` everything runs on the calling thread.
 
 **5. Thin walls.** The envelope is asked from the border to the input. In a wall thinner than about 2 `eps` every point is close to the input, so its rim could move inwards without leaving the envelope. Points on the creases of thin places are therefore attached to border faces, and a step that takes the border away from one is refused.
 
@@ -57,12 +61,15 @@ The comparison of parts and hollow spaces leaves out what is smaller than 1 % of
 - **Sharp edges of the input.** Tets at an edge of 2 degrees are as flat as that edge. The mesh is refined there in vain, for a minute or more, and refused (`TetsTooFlat`).
 - **Walls about as thin as the tolerance.** The tets there have to be as small as the wall is thick. A fin of 0.6 tolerances took 70 s, a disc of 1.2 tolerances 3 minutes and was refused; from about 2 tolerances on such parts take seconds.
 - **Gaps narrower than `eps`** that keep tets flat are closed after 20 rounds. If that joins parts or closes a hole, the check refuses the result.
+- **Long thin triangles on faces that are nearly, but not exactly, flat.** The simplified surface of such a model has needles about 100 times longer than high. The points of neighbouring ones lie almost in one plane, so the tets between them are very thin, and the plane of every needle cuts them again: up to 3,500 tets for one triangle, 75 to 84 per triangle on two of the slowest models (usual: 7). Nearly all of them are removed again, and that is where the time goes (62 and 162 s on 4 cores, the wrap 7 and 15 s).
+
+  Tried without success: other edge lengths (the number stays the same), swapping the edges towards Delaunay (16 % fewer tets on one, more than 5 million on the other), and a larger distance for "on the plane" (half the tets or fewer, but later steps take longer: 130 and 175 s). Numbers: [issue 2964](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964).
 
 ## Measured
 
-The 212 closed inputs among 240 random Thingi10K models that no tet run had used before, drawn and with their bars registered before the run. **Right** means: the method says `Success`, and two checks agree. The first uses the library's exact volumes and counts of parts, the second (inside and outside at 120,000 places) shares nothing with the library. The default got the first one only. `SurfaceTolerance` is 0.001 with `FinishSurfaceTolerance`.
+The 212 closed inputs among 240 random Thingi10K models that no tet run had used before, drawn and with their bars registered before the run. **Right** means: the method says `Success`, and two checks agree. The first uses the library's exact volumes and counts of parts, the second (inside and outside at 120,000 places) shares nothing with the library. "Wrap" is `MeshTetrahedralization` with `Method = AlphaWrap`, its default until 29 December 2026, here and in the text below; it got the first check only. `SurfaceTolerance` is 0.001 with `FinishSurfaceTolerance`.
 
-| | the class | `SurfaceTolerance` | default |
+| | the class | `SurfaceTolerance` | wrap |
 |---|---|---|---|
 | Right | 206 (97 %, 94 to 99) | 182 (86 %, 81 to 90) | 171 (81 %, 75 to 85) |
 | Says `Success`, a check disagrees | 0 | 13 | 0 |
@@ -76,11 +83,25 @@ The 212 closed inputs among 240 random Thingi10K models that no tet run had used
 - **Small inputs** gain least: in the smallest third the two solve about the same share.
 - **What this does not say:** the models are mostly made for 3D printing. CAD parts and web models are below. Nothing is measured for scans yet.
 
-On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 and the default 215. Sources: #2964 (registration 8119734611, run 52130321715).
+On 275 closed models known before, the class solved 270, `SurfaceTolerance` 248 and the wrap 215. Sources: #2964 (registration 8119734611, run 52130321715).
 
-**CAD parts** (100 closed ones among 133 random files of the FreeCAD parts library, same method, registration 8128954882, run 52209044031): 94 right (95 % interval 88 to 97 %), `SurfaceTolerance` 85, default 75. No wrong success (2 for `SurfaceTolerance`), 0.7 times its time, 1st percentile of the angles 19.2 against 10.0 degrees. The six refusals cross themselves. It is one library of hobby parts, no sample of industrial CAD.
+**As the default of `MeshTetrahedralization`** (176 closed ones among 200 further random Thingi10K models, both checks for each method, #4466, registration 8151096494, run 52399706210):
 
-**Web models** (random Objaverse files, same method, two samples of 102 closed ones among 425 and 394 files, registrations 8127436137 and 8137660394, runs 52159696252 and 52215463719): 79 and 80 right, together 78 % (72 to 83 %); `SurfaceTolerance` 70 and 67, together 67 %; default 57 of the first 102. `Success` although a check disagrees: 3 (one of them flush inserts that can be read both ways), `SurfaceTolerance` 11. The time is 1.9 times that of `SurfaceTolerance`. Of the 130 models that cross themselves 88 are right, of the 74 others 71:
+| | class, the wrap where it refuses | the class alone | wrap |
+|---|---|---|---|
+| Right | 169 (96 %, 92 to 98) | 166 (94 %, 90 to 97) | 129 (73 %, 66 to 79) |
+| Says `Success`, a check disagrees | 2 | 0 | 12 |
+| Volumes of the tets and the input differ, median (129 right by both) | 0.17 % | | 2.50 % |
+| Time against the wrap, median and sum | 2.0, 3.4 | 1.9, 3.3 | 1 |
+
+- **None is lost:** every model that is right with the wrap is right with the first column. The wrap steps in for ten models and is right on three.
+- **Time:** seven models take more than two minutes, 399 s at most; the wrap needs 15 s for that one.
+- **Volume:** more than 1 % off on ten of the 169.
+- **The built call** on 49 closed models of a further sample, with several cores used better: right on 48, the wrap on 37, none lost; 1.4 times the time of the wrap at the median, 2.7 times in total ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8177553576)).
+
+**CAD parts** (100 closed ones among 133 random files of the FreeCAD parts library, same method, registration 8128954882, run 52209044031): 94 right (95 % interval 88 to 97 %), `SurfaceTolerance` 85, the wrap 75. No wrong success (2 for `SurfaceTolerance`), 0.7 times its time, 1st percentile of the angles 19.2 against 10.0 degrees. The six refusals cross themselves. It is one library of hobby parts, no sample of industrial CAD.
+
+**Web models** (random Objaverse files, same method, two samples of 102 closed ones among 425 and 394 files, registrations 8127436137 and 8137660394, runs 52159696252 and 52215463719): 79 and 80 right, together 78 % (72 to 83 %); `SurfaceTolerance` 70 and 67, together 67 %; the wrap 57 of the first 102. `Success` although a check disagrees: 3 (one of them flush inserts that can be read both ways), `SurfaceTolerance` 11. The time is 1.9 times that of `SurfaceTolerance`. Of the 130 models that cross themselves 88 are right, of the 74 others 71:
 
 - **Causes:** the planes of surfaces inside the solid, and of layers closer than the tolerance that cross each other, cut each other's tets again and again, up to `MaxTets`. Points that rounding put beside the plane of their flat face make tets that are flat up to rounding and cannot be cut.
 - **Tried and left out:** a last try from the boundary of the exact solid. On the second sample it lost nothing and solved 4 of 20 refused models that cross themselves; a quarter was the registered bar. Most of the others have a solid whose boundary touches itself in many edges and points, where that start does not help.

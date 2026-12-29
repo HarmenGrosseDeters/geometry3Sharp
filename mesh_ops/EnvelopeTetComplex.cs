@@ -71,8 +71,10 @@ namespace gs
         public void Add(long tets, string where)
         {
             Done += tets; if (Done < nextAsk) return;
-            nextAsk = Done + AskEvery; Ask();
-            if (Done > most) throw new EnvelopeStop(false, "more work than MaxWork allows while " + where);
+            nextAsk = (Done / AskEvery + 1) * AskEvery; Ask();
+            // (whatever pieces the work comes in, one vertex or a whole pass, it stops at the same amount)
+            if (Done / AskEvery * AskEvery <= most) return;
+            Done = (most / AskEvery + 1) * AskEvery; throw new EnvelopeStop(false, "more work than MaxWork allows while " + where);
         }
     }
 
