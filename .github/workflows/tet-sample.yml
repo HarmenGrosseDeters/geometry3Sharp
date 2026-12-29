@@ -23,7 +23,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: tet-sample
+  group: tet-sample-better-end
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Dispatch guard (question, pilot, queue; docs/qa/benchmark-rules.md)
+      - name: Dispatch guard (question, pilot, queue; docs/internal/qa/benchmark-rules.md)
         env:
           G_WORKFLOW: tet-sample
           G_QUESTION: ${{ inputs.question }}
@@ -56,7 +56,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 2
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
@@ -69,7 +69,7 @@ jobs:
       - name: Canary, then old and new rule on the 137 known and 80 unseen models (#2229)
         env:
           PART: ${{ matrix.part }}
-          RR_ARMS: '^remesh_(def|guide|guarded)(new|eq)?$'
+          RR_ARMS: '^remesh_(def|guide|guarded|twice|four)(new|eq)?$'
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/ReleaseRemeshReduce -c Release -p:RunAnalyzers=false

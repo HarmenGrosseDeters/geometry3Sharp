@@ -135,7 +135,7 @@ namespace geometry3Sharp.Tests
 
         // narrow holes with corners on straight stretches of the rim: the first way of the refinement gives flat triangles there; another one is taken if it has none, or else the coarse fill (found by the review)
         [Theory]
-        [InlineData(5, 1, 3, 5, 0.1, 0.5, true)] [InlineData(5, 3, 3, 5, 0.05, 0.15, true)] [InlineData(5, 1, 2, 5, 0.05, 0.25, false)] [InlineData(6, 1, 3, 1, 0.05, 0.25, true)]
+        [InlineData(5, 1, 3, 5, 0.1, 0.5, true)] [InlineData(5, 3, 3, 5, 0.05, 0.15, true)] [InlineData(5, 1, 2, 5, 0.05, 0.25, true)] [InlineData(5, 1, 3, 5, 0.05, 0.25, false)] [InlineData(6, 1, 3, 1, 0.05, 0.25, true)]
         public void ANarrowHole_GetsNoFlatTriangles(int corners, int nx, int ny, double sx, double sy, double factor, bool reached)
         {
             var g = new GridBox3Generator { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = corners, NoSharedVertices = false };

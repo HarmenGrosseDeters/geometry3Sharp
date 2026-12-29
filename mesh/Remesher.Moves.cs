@@ -397,6 +397,9 @@ namespace g3 {
             VertexControl vControl = (VertexControlF == null) ? VertexControl.AllowAll : VertexControlF(vID);
             if ( (vControl & VertexControl.NoSmooth) != 0 )
                 return Mesh.GetVertex(vID);
+            // (all neighbours of an open border lie on its inner side: smoothing would move the border inwards in every pass)
+            if (KeepOpenBorders && CustomSmoothF == null && MeshIsClosed == false && border_rank(vID) > 0)
+                return Mesh.GetVertex(vID);
 
             Vector3d vSmoothed;
             int nCurve = 0;

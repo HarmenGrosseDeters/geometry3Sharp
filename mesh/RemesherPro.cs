@@ -340,6 +340,8 @@ namespace gs
             // some new edges. Can't see how we could efficiently prevent this.
             //
             begin_ops();
+            forget_folds_back();
+            borderVertices = null;
 
             IEnumerable<int> edgesItr = EdgesIterator();
             int totalEdges;
@@ -472,6 +474,8 @@ namespace gs
             // some new edges. Can't see how we could efficiently prevent this.
             //
             begin_ops();
+            forget_folds_back();
+            borderVertices = null;
 
             IEnumerable<int> edgesItr = EdgesIterator();
             int totalEdges;
@@ -660,6 +664,8 @@ namespace gs
                 Vector3d vCur = Mesh.GetVertex(vID);
                 bool bModified = false;
                 Vector3d vProjected = ComputeProjectedVertexPos(vID, out bModified);
+                if (bModified)
+                    vProjected = projected_border_place(vID, vProjected);
                 if (vCur.EpsilonEqual(vProjected, moved_tolerance(vCur)))
                     bModified = false;
                 // MinTriangleQuality: no moves that flip an incident triangle (against the positions before the pass,
@@ -842,7 +848,7 @@ namespace gs
                 }
 
                 Vector3d curpos = mesh.GetVertex(vID);
-                Vector3d projPos = vBufferV[vID] / vBufferVWeights[vID];
+                Vector3d projPos = projected_border_place(vID, vBufferV[vID] / vBufferVWeights[vID]);
                 if (curpos.EpsilonEqual(projPos, moved_tolerance(curpos)))
                     return;
 

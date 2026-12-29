@@ -152,11 +152,12 @@ namespace g3 {
                     bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
                     if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
-                    bool keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
+                    bool keepA = false;
                     if (GapRulesAtBends) {
+                        keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
                         // a corner stays before a crease, a crease before the faces beside it. (The turn of
                         // the triangles does not see it all: a tall triangle turns little when its short side moves off the crease)
-                        int creasesA = (Off & 1) != 0 ? 0 : creases_at(mesh, a), creasesB = (Off & 1) != 0 ? 0 : creases_at(mesh, b);
+                        int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
                         if (creasesA != creasesB)
                             keepA = creasesA > creasesB;
                     }
@@ -168,6 +169,29 @@ namespace g3 {
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
                 end_chosen:
+
+                // a vertex on an open border stays before one inside, and a corner of the border before the rest of it
+                if (KeepOpenBorders && MeshIsClosed == false) {
+                    int borderA = border_rank(a), borderB = border_rank(b);
+                    if (collapse_to == a || collapse_to == b) {
+                        // (a constraint chose the end: it must not take the border away)
+                        if ((iCollapse == a ? borderA : borderB) > (mesh.IsBoundaryVertex(iKeep) ? 1 : 0))
+                            goto abort_collapse;
+                    } else if (borderA > borderB) {
+                        if (iKeep != a)
+                            nearTested = false;
+                        iKeep = a; iCollapse = b;
+                        vNewPos = vA;
+                    } else if (borderB > 0 && (borderB > borderA || KeepNarrowGaps == false)) {
+                        if (iKeep != b)
+                            nearTested = false;
+                        iKeep = b; iCollapse = a;
+                        vNewPos = vB;
+                    }
+                    // (the border may be cut short across a corner, but not through another piece of border there)
+                    if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
+                        goto abort_collapse;
+                }
 
                 if (nearTested == false && collapse_stays_near(iCollapse, iKeep, ref vNewPos, maxEdgeLen) == false)
                     goto abort_collapse;
@@ -196,7 +220,7 @@ namespace g3 {
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
                     goto abort_collapse;
 
-                if (FixedEnd == false && (Off & 2) == 0 && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
+                if (FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
                     goto abort_collapse;
 
                 if (PreventSelfIntersections && collapse_creates_intersection(a, b, iKeep, vNewPos)) {
@@ -301,7 +325,7 @@ namespace g3 {
                 if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && flip_turns_triangle(a, b, c, d))
                     bTryFlip = false;
 
-                if (bTryFlip && (Off & 4) == 0 && FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && flip_folds_over_neighbours(a, b, c, d, t0, t1))
+                if (bTryFlip && FixedEnd == false && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && flip_folds_over_neighbours(a, b, c, d, t0, t1))
                     bTryFlip = false;
 
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
@@ -364,6 +388,8 @@ namespace g3 {
                         check_split_vertex(splitInfo.vNew, vMid);
                     if (MaxDeviation > 0)
                         check_split_vertex_band(splitInfo.vNew, vMid);
+                    if (bIsBoundaryEdge)
+                        add_border_vertex(splitInfo.vNew);
                     OnEdgeSplit(edgeID, a, b, splitInfo);
                     DoDebugChecks();
 					return ProcessResult.Ok_Split;
@@ -416,7 +442,7 @@ namespace g3 {
         const int GradeDepth = 32;
 
         // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
-        public static bool FixedEnd; public static int Off = int.Parse(Environment.GetEnvironmentVariable("OFF") ?? "0");
+        public static bool FixedEnd;
         double longest_edge_after(int v, int other, ref Vector3d p)
         {
             double longest = 0;

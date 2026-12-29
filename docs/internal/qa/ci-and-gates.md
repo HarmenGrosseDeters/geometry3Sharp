@@ -244,6 +244,12 @@ commit ran the test step of all seven `linux` jobs and of `windows-net10`. Then 
 green at once) and `time-rule` reads the trx of that run, which is why a PR run uploads them too. Everything else still runs:
 `linux-packages`, `linux-harnesses`, `linux-tools`, `netstandard`, `isolated`, `time-rule` and `net11`.
 
+**The time rule's re-run is spread over runs** (owner 2026-12-28). The tests that `time-rule` runs again alone did not fit into its
+45 minutes. `tools/time_rule_rerun.py` runs them in chunks, starts none after 38 minutes and keeps the rest as the artifact
+`time-rule-pending`. The next master run takes the longest waiting first. A test not started yet is listed as not judged, so a new
+violation can be reported a run or two late. A test started without a result (failed or cut off), and every test when the re-run
+step itself fails, stays judged on its full-run time.
+
 **Starting the batch** (owner 2026-12-22). GitHub drops most scheduled runs of this repository (1 to 4 created a day instead of
 12), so a scheduled task starts `ci.yml` on master every 3 hours with `batch: true`
 (`gh workflow run ci.yml --ref master -f batch=true`). A batch dispatch decides like the scheduled run and posts no status; the

@@ -84,6 +84,7 @@ static class Program
         public Func<DMesh3, Scale, Outcome> Apply;
         public Func<DMesh3, double> Limit;   // distance limit of the input mesh, 0: none promised
         public bool VolumeRule;
+        public double Longer = 1;
     }
 
     struct Scale { public double H, Dev; public int Target; public Dictionary<string, object> Row; }
@@ -209,11 +210,13 @@ static class Program
                 } });
             }
         foreach (string end in new[] { "", "new", "eq" })
-        foreach (string arm in new[] { "def", "guide", "guarded" }) {
-            string how = arm; string which = end;
-            list.Add(new Op { Name = "remesh_" + arm + end, VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => {
+        foreach (string arm in new[] { "def", "guide", "guarded", "twice", "four" }) {
+            string how = arm; string which = end; double longer = arm == "twice" ? 2 : arm == "four" ? 4 : 1;     // the defaults at coarser lengths
+            if (end == "eq" && longer > 1) continue;
+            list.Add(new Op { Name = "remesh_" + arm + end, Longer = longer, VolumeRule = true, Limit = m => longer * ScaleOf(m).H, Apply = (input, s) => {
                 Remesher.FixedEnd = which == "";
                 if (which == "eq") s.H *= 0.945;
+                s.H *= longer;
                 if (how == "guarded") return Ops[0].Apply(input, s);
                 var m = new DMesh3(input);
                 var r = new Remesher(m);
@@ -342,7 +345,7 @@ static class Program
 
     static void RunDefault(DMesh3 input, string id, Op op)
     {
-        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op.Name, ["tris_in"] = input.TriangleCount };
+        var row = new Dictionary<string, object> { ["id"] = id, ["op"] = op.Name, ["tris_in"] = input.TriangleCount, ["closed"] = input.IsClosed() };
         Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["start"] = id, ["op"] = op.Name }));
         Console.Out.Flush();
         try {
@@ -376,7 +379,7 @@ static class Program
             if (SideChanged(input, a.Mesh)) faults.Add("side");
             row["faults"] = faults;
             row["verdict"] = faults.Count == 0 ? "good" : a.Flag != "" ? "flagged" : "silent_wrong";
-            if (a.Mesh.TriangleCount > 0 && !faults.Contains("not_finite")) Measures(input, a.Mesh, s.H, row);
+            if (a.Mesh.TriangleCount > 0 && !faults.Contains("not_finite")) Measures(input, a.Mesh, op.Longer * s.H, row);
             row["judge_s"] = Math.Round(sw.Elapsed.TotalSeconds, 3);
         } catch (Exception e) {
             string msg = e.GetType().Name + ": " + e.Message.Split('\n')[0];

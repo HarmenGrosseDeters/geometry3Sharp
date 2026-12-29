@@ -37,6 +37,8 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        static DMesh3 Box() => new GridBox3Generator { Box = Box3d.UnitZeroCentered, EdgeVertices = 12, NoSharedVertices = false }.Generate().MakeDMesh();
+
         static double Length(DMesh3 m, int eid) { Index2i ev = m.GetEdgeV(eid); return m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
 
         static DMesh3 Remeshed(DMesh3 input, double edge)
@@ -62,15 +64,63 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
-        // without the check of the neighbours, 4 pairs of triangles cross here
+        // a corner stays before a point of an edge, and that before a point of a face: else the box loses 2 % of its volume at its edges
         [Fact]
-        public void SmallFoldsDoNotCross()
+        public void ABoxKeepsItsEdges()
         {
-            DMesh3 input = Leaning(48, 1, 40, 0.09, 2);
+            DMesh3 input = Box(), m = Remeshed(input, 3 * 2.0 / 11);
+            double volume = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+            Assert.InRange(volume / MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).x, 0.999, 1.001);
+        }
+
+        public static IEnumerable<object[]> Frames => Similarity.Names();
+
+        // on a regular mesh both ends of an edge are often equally good: the last digits, which are others at another size, must not choose. (Turned or moved far away, the other
+        // rules of the Remesher meet such ties too: there the result is only much the same)
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void EqualEndsAreChosenAlikeInEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (DMesh3 input in new[] { Box(), Leaning(24, 0, 0, 1, 0) }) {
+                double edge = 2.05 * input.EdgeIndices().Average(e => Length(input, e));
+                DMesh3 plain = Remeshed(input, edge), moved = Remeshed(Invariance.Transformed(input, s), edge * s.Scale);
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
+                    Assert.Equal("", Invariance.Difference(plain, Invariance.MappedBack(moved, s)));
+                else if (s == Similarity.Millimetre || s == Similarity.Kilometre)
+                    Assert.Equal(plain.TriangleIndices().Select(t => plain.GetTriangle(t)), moved.TriangleIndices().Select(t => moved.GetTriangle(t)));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(moved, true));
+                Assert.InRange(moved.TriangleCount / (double)plain.TriangleCount, 0.94, 1.06);
+                Assert.InRange(Invariance.Volume(moved) / (Invariance.Volume(plain) * s.Scale * s.Scale * s.Scale), 0.995, 1.005);
+            }
+        }
+
+        // without the check of the neighbours 4 to 13 pairs of triangles cross here; in the last three also if only the collapses, or only the flips, are not checked
+        [Theory]
+        [InlineData(1, 0.09, 2, 3)]
+        [InlineData(6, 0.14, 2, 2)]
+        [InlineData(6, 0.14, 2, 3)]
+        [InlineData(2, 0.14, 2.6, 3)]
+        public void SmallFoldsDoNotCross(int seed, double size, double push, double coarser)
+        {
+            DMesh3 input = Leaning(48, seed, 40, size, push);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(input));
-            DMesh3 m = Remeshed(input, 3 * input.EdgeIndices().Average(e => Length(input, e)));
+            DMesh3 m = Remeshed(input, coarser * input.EdgeIndices().Average(e => Length(input, e)));
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+        }
+
+        // Where the input crosses itself, a collapse may remove the crossing: 79 pairs are left of 342. When the check refused every triangle that crosses, 162 were
+        [Fact]
+        public void CrossingsOfTheInputCanGo()
+        {
+            int before = 0, after = 0;
+            foreach (double push in new[] { 2.6, 3.2, 4 }) {
+                DMesh3 input = Leaning(48, 1, 40, 0.14, push);
+                before += MeshRepairMetrics.SelfIntersections(input);
+                after += MeshRepairMetrics.SelfIntersections(Remeshed(input, 4 * input.EdgeIndices().Average(e => Length(input, e))));
+            }
+            Assert.True(before > 300 && after < 110, $"{before} pairs before, {after} after");
         }
 
         static bool Has(Index3i t, int v) => t.a == v || t.b == v || t.c == v;
@@ -113,6 +163,81 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.True(refused > 5 && refusedFlips > 5 && done > 500, $"{refused} collapses and {refusedFlips} flips of {done}");
+        }
+
+        // the check answers most pairs from signs before it asks the exact test: each of these answers must be right, also for corners on a line or in a plane of the other triangle
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TheQuickAnswersAreThoseOfTheExactTest(bool onAGrid)
+        {
+            var random = new Random(7);
+            var r = new Remesher(new DMesh3());
+            double next() => onAGrid ? random.Next(-3, 4) : 2 * random.NextDouble() - 1;
+            int crossing = 0, tested = 0;
+            for (int k = 0; k < 40000; ++k) {
+                Vector3d s = new Vector3d(next(), next(), next());
+                Triangle3d a = new Triangle3d(s, new Vector3d(next(), next(), next()), new Vector3d(next(), next(), next()));
+                Triangle3d b = new Triangle3d(s, new Vector3d(next(), next(), next()), new Vector3d(next(), next(), next()));
+                if (ExactTriangleIntersection.IsDegenerate(ref a) || ExactTriangleIntersection.IsDegenerate(ref b))
+                    continue;
+                bool exact = Remesher.pair_intersects(new Index3i(0, 1, 2), ref a, new Index3i(0, 3, 4), ref b);
+                Assert.True(exact == r.corners_cross(ref a, ref b), $"{a.V0} {a.V1} {a.V2} and {b.V1} {b.V2}: {exact}");
+                tested++;
+                if (exact) crossing++;
+            }
+            Assert.True(tested > 30000 && crossing > 1000, $"{crossing} of {tested}");
+        }
+
+        // two triangles that the collapse moves can cross each other, and nothing else: here the mesh is only the triangles around the vertex that goes
+        [Fact]
+        public void MovedTrianglesAreTestedAgainstEachOther()
+        {
+            var random = new Random(3);
+            int refused = 0, done = 0;
+            for (int k = 0; k < 6000; ++k) {
+                const int n = 7;
+                var m = new DMesh3();
+                m.AppendVertex(new Vector3d(0, 0, 0.3 * random.NextDouble()));
+                for (int i = 0; i < n; ++i) {
+                    double phi = 2 * Math.PI * (i + 1.6 * random.NextDouble()) / n, size = 0.3 + random.NextDouble();
+                    m.AppendVertex(new Vector3d(size * PortableMath.Cos(phi), size * PortableMath.Sin(phi), 1.4 * random.NextDouble()));
+                }
+                for (int i = 0; i < n; ++i)
+                    m.AppendTriangle(0, 1 + i, 1 + (i + 1) % n);
+                var r = new Remesher(m);
+                if (MeshRepairMetrics.HasSelfIntersections(m) || m.VtxVerticesItr(0).Any(r.folds_back) == false)
+                    continue;
+                Vector3d p = m.GetVertex(1);
+                bool folds = r.collapse_folds_over_neighbours(0, 1, ref p);
+                var c = new DMesh3(m);
+                if (c.CollapseEdge(1, 0, out _) != MeshResult.Ok)
+                    continue;
+                bool crosses = MeshRepairMetrics.SelfIntersectionPairs(c).Any(x => Shared(c.GetTriangle(x.a), c.GetTriangle(x.b)) == 1);
+                Assert.True(folds == crosses, $"{k}: {folds}, but {crosses}");
+                done++;
+                if (folds) refused++;
+            }
+            Assert.True(refused > 20 && done > 200, $"{refused} of {done}");
+        }
+
+        // where the surface folds back is remembered for one pass over the edges only: smoothing moves the vertices after it
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void RemesherProLooksForFoldsAgainInEachPass(bool fastSplit)
+        {
+            DMesh3 m = Box();
+            int v = m.VertexIndices().First(x => m.VtxTrianglesItr(x).All(t => m.GetTriNormal(t).Dot(m.GetTriNormal(m.VtxTrianglesItr(x).First())) > 0.999999));
+            var r = new RemesherPro(m) { KeepNarrowGaps = true, EnableCollapses = false, EnableFlips = false, EnableSplits = fastSplit, EnableSmoothing = false };
+            r.SetTargetEdgeLength(100);
+            r.forget_folds_back();
+            Vector3d p = m.GetVertex(v), beside = m.VtxVerticesItr(v).Select(m.GetVertex).First();
+            Assert.False(r.folds_back(v));
+            m.SetVertex(v, p + 1.6 * (beside - p));
+            Assert.False(r.folds_back(v));      // (remembered)
+            if (fastSplit) r.FastSplitIteration(); else r.RemeshIteration();
+            Assert.True(r.folds_back(v));
         }
     }
 }

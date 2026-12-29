@@ -168,7 +168,8 @@ namespace g3
         // the collapse of v onto its neighbour other, at p, would push a triangle of v through one that shares a vertex with it: at detail much smaller than the
         // edge length asked for, a collapse that turns every triangle little can still fold one over its neighbours. (PreventSelfIntersections looks at the whole mesh.)
         // It only happens where the surface already folds back near the edge (on five web models all of 20 refused collapses had two triangles more than 160
-        // degrees apart at a vertex they touch, and 99 % of the collapses have none), so the neighbours are read there only
+        // degrees apart at a vertex they touch, and 99 % of the collapses have none), so the neighbours are read there only.
+        // Where the triangles cross already, as the input may, nothing is refused: the collapse may well remove the crossing
         internal bool collapse_folds_over_neighbours(int v, int other, ref Vector3d p)
         {
             bool folded = folds_back(other);
@@ -183,7 +184,7 @@ namespace g3
             if (folded == false)
                 return false;
             Vector3d now = mesh.GetVertex(v);
-            return moved_fan_crosses(v, other, ref p) && ((Off & 8) != 0 || moved_fan_crosses(v, v, ref now) == false);
+            return moved_fan_crosses(v, other, ref p) && moved_fan_crosses(v, v, ref now) == false;
         }
 
         // the triangles of v without those of vertex to, with v moved to p and called to, cross each other or a triangle that shares a vertex with them
@@ -215,7 +216,6 @@ namespace g3
             add_moved_triangle(c, d, b, ref vC, ref vD, ref vB);
             if (moved_triangles_cross(-1, t0, t1) == false)
                 return false;
-            if ((Off & 8) != 0) return true;
             movedCorners.Clear();
             add_moved_triangle(a, b, c, ref vA, ref vB, ref vC);
             add_moved_triangle(a, b, d, ref vA, ref vB, ref vD);
@@ -262,7 +262,7 @@ namespace g3
 
         sbyte[] foldsBack = new sbyte[0];     // 0: not known
 
-        void forget_folds_back()
+        internal void forget_folds_back()
         {
             if (KeepNarrowGaps == false || PreventSelfIntersections)
                 return;
@@ -324,6 +324,14 @@ namespace g3
                     return true;
             }
             return false;
+        }
+
+        // (tests) triangles a and b, which have their first corner in common, cross there
+        internal bool corners_cross(ref Triangle3d a, ref Triangle3d b)
+        {
+            movedCorners.Clear();
+            add_moved_triangle(0, 1, 2, ref a.V0, ref a.V1, ref a.V2);
+            return moved_corner_crossed(0, 3, 4, ref b.V0, ref b.V1, ref b.V2);
         }
 
         // corner s of a triangle s, q, r as an operation would leave it
