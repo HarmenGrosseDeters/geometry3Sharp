@@ -53,11 +53,11 @@ A *quadric* measures, for a point, the sum of squared distances to a set of plan
 ```
 for each triangle t:      Q_t = plane quadric of t;  add area(t) * Q_t to its three vertices
 for each boundary edge:   add a plane through the edge, perpendicular to its triangle, with a large weight
-for each rim edge:        the same (its two triangles lie back to back: the normals' dot product is below -0.99)
+for each rim edge:        the same
 if FeatureAngle > 0:      at edges sharper than it, add the planes of both triangles with a large weight
 ```
 
-`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
+`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A *rim* is the edge where the two sides of a sheet meet: its two triangles lie back to back (the normals' dot product is below -0.99), and they have the same third vertex, or another vertex lies at the place of one of the third vertices. A fold in a closed mesh and the thin edge of a solid are no rims: there no vertex has a double. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
 
 **Names**: `InitializeVertexQuadrics`, `AreaWeightedQuadrics`, `BoundaryQuadricWeight`, `FeatureAngle`, `FeatureQuadricWeight`, `QuadricError`.
 

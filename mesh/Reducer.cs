@@ -58,7 +58,7 @@ namespace g3
         /// </summary>
         internal double BoundaryQuadricWeight = 100;
 
-        /// <summary> an edge counts as the rim of a sheet with two sides if the normals of its triangles have a smaller dot product than this (-1: none do) </summary>
+        /// <summary> an edge can be the rim of a sheet with two sides if the normals of its triangles have a smaller dot product than this (-1: none is), see find_rims </summary>
         internal double RimDot = -0.99;
 
         /// <summary> the planes of BoundaryQuadricWeight without PreserveBoundaryShape: boundary vertices can move and go, but the boundary stays about where it is </summary>

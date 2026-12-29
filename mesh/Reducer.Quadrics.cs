@@ -210,6 +210,49 @@ namespace g3
             return n0.Dot(n1) < 0 && tri_normal(t0).Dot(tri_normal(t1)) < RimDot;
         }
 
+        // The rims of sheets with two sides: edges whose triangles lie back to back and belong to two sides of the same sheet. That a triangle has a double is
+        // seen at its third vertex: the other triangle has the same one, or another vertex lies at its place (the sides may be cut into triangles differently).
+        // Without this, folds in closed meshes (noise, scans) and thin edges of solids would be held as well, and the surface around them would give way instead
+        List<int> find_rims()
+        {
+            var rims = new List<int>();
+            var count = new Dictionary<Vector3d, int>();        // the vertices at the places of the third vertices
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i et = mesh.GetEdgeT(eid);
+                if (et.b == DMesh3.InvalidID || is_rim(et.a, et.b) == false)
+                    continue;
+                rims.Add(eid);
+                Index2i other = mesh.GetEdgeOpposingV(eid);
+                if (other.a != other.b)
+                    count[place(other.a)] = count[place(other.b)] = 0;
+            }
+            if (count.Count > 0) {
+                foreach (int vid in mesh.VertexIndices()) {
+                    Vector3d p = place(vid);
+                    if (count.TryGetValue(p, out int n))
+                        count[p] = n + 1;
+                }
+            }
+            rims.RemoveAll(eid => { Index2i other = mesh.GetEdgeOpposingV(eid); return other.a != other.b && count[place(other.a)] < 2 && count[place(other.b)] < 2; });
+            return rims;
+
+            Vector3d place(int vid) => mesh.GetVertex(vid) + Vector3d.Zero;        // (-0 and 0 are the same place, with different hash codes)
+        }
+
+        // the plane through an edge, perpendicular to its triangle t, at both ends
+        void add_edge_plane(int eid, int t)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            Vector3d a = mesh.GetVertex(ev.a), fe = (mesh.GetVertex(ev.b) - a) * quadricScale;     // (in the frame: an edge length above 1e154 or below 1e-154 over- or underflows in Length)
+            Vector3d m = fe.Cross(tri_normal(t));
+            if (unit_direction(ref m, MathUtil.Epsilon * fe.Length) == 0)
+                return;
+            QuadricError q = plane_quadric(m, a);
+            double w = BoundaryQuadricWeight * (AreaWeightedQuadrics ? fe.LengthSquared : 1.0);
+            vertQuadrics[ev.a].Add(w, ref q);
+            vertQuadrics[ev.b].Add(w, ref q);
+        }
+
         // see BoundaryQuadricWeight and FeatureAngle
         protected virtual void add_boundary_and_feature_quadrics(double[] triAreas)
         {
@@ -218,7 +261,11 @@ namespace g3
             // (the rim of a sheet that has the same triangles on both sides has no boundary edge, but the planes of the triangles leave it as free as a
             // boundary. It is held whatever PreserveBoundaryShape says: it is no boundary, and its vertices can still move)
             bool doRims = BoundaryQuadricWeight > 0 && RimDot > -1;
-            if (doBoundary == false && doFeatures == false && doRims == false)
+            if (doRims) {
+                foreach (int eid in find_rims())
+                    add_edge_plane(eid, mesh.GetEdgeT(eid).a);
+            }
+            if (doBoundary == false && doFeatures == false)
                 return;
             double featureDot = Math.Cos(FeatureAngle * MathUtil.Deg2Rad);
             foreach (int eid in mesh.EdgeIndices()) {
@@ -228,16 +275,8 @@ namespace g3
                 // weight comparable to a triangle plane: area-like (edge length^2) or 1
                 double w = AreaWeightedQuadrics ? ((b - a) * quadricScale).LengthSquared : 1.0;
 
-                if (et.b == DMesh3.InvalidID ? doBoundary : doRims && is_rim(et.a, et.b)) {
-                    Vector3d n = tri_normal(et.a);
-                    Vector3d fe = (b - a) * quadricScale;       // (in the frame: an edge length above 1e154 or below 1e-154 over- or underflows in Length)
-                    Vector3d m = fe.Cross(n);
-                    if (unit_direction(ref m, MathUtil.Epsilon * fe.Length) == 0)
-                        continue;
-                    QuadricError q = plane_quadric(m, a);
-                    vertQuadrics[ev.a].Add(BoundaryQuadricWeight * w, ref q);
-                    vertQuadrics[ev.b].Add(BoundaryQuadricWeight * w, ref q);
-                }
+                if (doBoundary && et.b == DMesh3.InvalidID)
+                    add_edge_plane(eid, et.a);
                 if (doFeatures && et.b != DMesh3.InvalidID) {
                     Vector3d n0 = tri_normal(et.a), n1 = tri_normal(et.b);
                     if (n0.Dot(n1) >= featureDot)
