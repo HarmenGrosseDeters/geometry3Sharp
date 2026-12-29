@@ -94,19 +94,19 @@ namespace g3
         /// <summary> Optional emissive texture URI (external relative path). </summary>
         public string? EmissiveTextureUri { get; set; }
 
-        /// <summary> Optional embedded raw base-color image bytes (takes precedence over <see cref="BaseColorTextureUri"/> when writing). </summary>
+        /// <summary> Optional embedded raw base-color image bytes (do not set together with <see cref="BaseColorTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
         public PbrImageData? BaseColorImage { get; set; }
 
-        /// <summary> Optional embedded raw metallic-roughness image bytes (takes precedence over <see cref="MetallicRoughnessTextureUri"/> when writing). </summary>
+        /// <summary> Optional embedded raw metallic-roughness image bytes (do not set together with <see cref="MetallicRoughnessTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
         public PbrImageData? MetallicRoughnessImage { get; set; }
 
-        /// <summary> Optional embedded raw tangent-space normal image bytes (takes precedence over <see cref="NormalTextureUri"/> when writing). </summary>
+        /// <summary> Optional embedded raw tangent-space normal image bytes (do not set together with <see cref="NormalTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
         public PbrImageData? NormalImage { get; set; }
 
-        /// <summary> Optional embedded raw ambient occlusion image bytes (takes precedence over <see cref="OcclusionTextureUri"/> when writing). </summary>
+        /// <summary> Optional embedded raw ambient occlusion image bytes (do not set together with <see cref="OcclusionTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
         public PbrImageData? OcclusionImage { get; set; }
 
-        /// <summary> Optional embedded raw emissive image bytes (takes precedence over <see cref="EmissiveTextureUri"/> when writing). </summary>
+        /// <summary> Optional embedded raw emissive image bytes (do not set together with <see cref="EmissiveTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
         public PbrImageData? EmissiveImage { get; set; }
 
         /// <summary>

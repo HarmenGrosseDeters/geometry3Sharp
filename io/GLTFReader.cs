@@ -1264,6 +1264,13 @@ namespace g3
             List<object> images = get_optional_array_with_warning(root, "images");
             List<object> bufferViews = get_optional_array_with_warning(root, "bufferViews");
             Dictionary<int, PbrImageData> parsedImages = new Dictionary<int, PbrImageData>();
+            Dictionary<(int bufferIdx, int byteOffset, int byteLength), byte[]> bufferViewBytes = new Dictionary<(int, int, int), byte[]>();
+            long maxCopiedImageBytes = 0;
+            for (int bi = 0; bi < buffers.Count; ++bi) {
+                if (buffers[bi] != null)
+                    maxCopiedImageBytes += buffers[bi].Length;
+            }
+            long copiedImageBytes = 0;
             for (int mi = 0; mi < mats.Count; ++mi) {
                 Dictionary<string, object> mObj = mats[mi] as Dictionary<string, object>;
                 if (mObj == null) {
@@ -1322,21 +1329,21 @@ namespace g3
                             if (try_read_unit_float(rfRaw, "material " + mi + " roughnessFactor", out float rf))
                                 mat.RoughnessFactor = rf;
                         }
-                        read_texture_ref(pbr, "baseColorTexture", textures, images, bufferViews, parsedImages, mi, out string bcUri, out PbrImageData bcImg);
+                        read_texture_ref(pbr, "baseColorTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string bcUri, out PbrImageData bcImg);
                         mat.BaseColorTextureUri = bcUri;
                         mat.BaseColorImage = bcImg;
-                        read_texture_ref(pbr, "metallicRoughnessTexture", textures, images, bufferViews, parsedImages, mi, out string mrUri, out PbrImageData mrImg);
+                        read_texture_ref(pbr, "metallicRoughnessTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string mrUri, out PbrImageData mrImg);
                         mat.MetallicRoughnessTextureUri = mrUri;
                         mat.MetallicRoughnessImage = mrImg;
                     }
                 }
-                read_texture_ref(mObj, "normalTexture", textures, images, bufferViews, parsedImages, mi, out string nUri, out PbrImageData nImg);
+                read_texture_ref(mObj, "normalTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string nUri, out PbrImageData nImg);
                 mat.NormalTextureUri = nUri;
                 mat.NormalImage = nImg;
-                read_texture_ref(mObj, "occlusionTexture", textures, images, bufferViews, parsedImages, mi, out string oUri, out PbrImageData oImg);
+                read_texture_ref(mObj, "occlusionTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string oUri, out PbrImageData oImg);
                 mat.OcclusionTextureUri = oUri;
                 mat.OcclusionImage = oImg;
-                read_texture_ref(mObj, "emissiveTexture", textures, images, bufferViews, parsedImages, mi, out string eUri, out PbrImageData eImg);
+                read_texture_ref(mObj, "emissiveTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string eUri, out PbrImageData eImg);
                 mat.EmissiveTextureUri = eUri;
                 mat.EmissiveImage = eImg;
                 result.Add(mat);
@@ -1414,6 +1421,9 @@ namespace g3
             List<object> images,
             List<object> bufferViews,
             Dictionary<int, PbrImageData> parsedImages,
+            Dictionary<(int bufferIdx, int byteOffset, int byteLength), byte[]> bufferViewBytes,
+            long maxCopiedImageBytes,
+            ref long copiedImageBytes,
             int matIndex,
             out string uri,
             out PbrImageData image)
@@ -1479,7 +1489,7 @@ namespace g3
                 return;
             }
             if (imgObj.ContainsKey("bufferView")) {
-                image = read_buffer_view_image(imgObj, imgIdx, imgName, bufferViews);
+                image = read_buffer_view_image(imgObj, imgIdx, imgName, bufferViews, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes);
                 parsedImages[imgIdx] = image;
                 return;
             }
@@ -1487,7 +1497,14 @@ namespace g3
             parsedImages[imgIdx] = null;
         }
 
-        PbrImageData read_buffer_view_image(Dictionary<string, object> imgObj, int imgIdx, string imgName, List<object> bufferViews)
+        PbrImageData read_buffer_view_image(
+            Dictionary<string, object> imgObj,
+            int imgIdx,
+            string imgName,
+            List<object> bufferViews,
+            Dictionary<(int bufferIdx, int byteOffset, int byteLength), byte[]> bufferViewBytes,
+            long maxCopiedImageBytes,
+            ref long copiedImageBytes)
         {
             check_cancel();
             string mimeType = get_string(imgObj, "mimeType", null);
@@ -1524,8 +1541,17 @@ namespace g3
                 emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " extends past buffer " + bufIdx + "; skipping texture");
                 return null;
             }
-            byte[] bytes = new byte[byteLength];
-            Buffer.BlockCopy(buf, byteOffset, bytes, 0, byteLength);
+            var rangeKey = (bufIdx, byteOffset, byteLength);
+            if (!bufferViewBytes.TryGetValue(rangeKey, out byte[] bytes)) {
+                if (copiedImageBytes + (long)byteLength > maxCopiedImageBytes) {
+                    emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " exceeds total buffer bytes budget (" + (copiedImageBytes + byteLength) + " > " + maxCopiedImageBytes + "); skipping texture");
+                    return null;
+                }
+                bytes = new byte[byteLength];
+                Buffer.BlockCopy(buf, byteOffset, bytes, 0, byteLength);
+                bufferViewBytes[rangeKey] = bytes;
+                copiedImageBytes += byteLength;
+            }
             return new PbrImageData(bytes, mimeType.Trim(), imgName);
         }
 

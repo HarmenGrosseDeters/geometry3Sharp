@@ -107,11 +107,15 @@ namespace g3
         }
 
 
-        static bool ValidateImageData(PbrImageData img, string slot, int meshIdx, int matIdx, out IOWriteResult error)
+        static bool ValidateImageData(string uri, PbrImageData img, string slot, int meshIdx, int matIdx, out IOWriteResult error)
         {
             error = IOWriteResult.Ok;
             if (img == null)
                 return true;
+            if (!string.IsNullOrEmpty(uri)) {
+                error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " sets both a texture URI and an embedded image (mesh " + meshIdx + ", material " + matIdx + "); clear one before writing");
+                return false;
+            }
             if (img.Bytes == null || img.Bytes.Length == 0) {
                 error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " image Bytes must be non-empty (mesh " + meshIdx + ", material " + matIdx + ")");
                 return false;
@@ -119,6 +123,13 @@ namespace g3
             if (string.IsNullOrWhiteSpace(img.MimeType)) {
                 error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " image MimeType must be non-empty (mesh " + meshIdx + ", material " + matIdx + ")");
                 return false;
+            }
+            for (int k = 0; k < img.MimeType.Length; ++k) {
+                char c = img.MimeType[k];
+                if (c == ',' || c == ';' || char.IsWhiteSpace(c)) {
+                    error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " image MimeType must not contain ',', ';', or whitespace (mesh " + meshIdx + ", material " + matIdx + ")");
+                    return false;
+                }
             }
             return true;
         }
@@ -164,11 +175,11 @@ namespace g3
                             error = new IOWriteResult(IOCode.WriterError, "PbrMaterial AlphaCutoff must be finite and non-negative (mesh " + mi + ", material " + i + ")");
                             return false;
                         }
-                        if (!ValidateImageData(pm.BaseColorImage, "BaseColorImage", mi, i, out error)
-                            || !ValidateImageData(pm.MetallicRoughnessImage, "MetallicRoughnessImage", mi, i, out error)
-                            || !ValidateImageData(pm.NormalImage, "NormalImage", mi, i, out error)
-                            || !ValidateImageData(pm.OcclusionImage, "OcclusionImage", mi, i, out error)
-                            || !ValidateImageData(pm.EmissiveImage, "EmissiveImage", mi, i, out error))
+                        if (!ValidateImageData(pm.BaseColorTextureUri, pm.BaseColorImage, "BaseColorImage", mi, i, out error)
+                            || !ValidateImageData(pm.MetallicRoughnessTextureUri, pm.MetallicRoughnessImage, "MetallicRoughnessImage", mi, i, out error)
+                            || !ValidateImageData(pm.NormalTextureUri, pm.NormalImage, "NormalImage", mi, i, out error)
+                            || !ValidateImageData(pm.OcclusionTextureUri, pm.OcclusionImage, "OcclusionImage", mi, i, out error)
+                            || !ValidateImageData(pm.EmissiveTextureUri, pm.EmissiveImage, "EmissiveImage", mi, i, out error))
                             return false;
                     }
                 }
@@ -283,6 +294,14 @@ namespace g3
         }
 
 
+        sealed class RefEq<T> : IEqualityComparer<T> where T : class
+        {
+            public static readonly RefEq<T> Instance = new RefEq<T>();
+            public bool Equals(T x, T y) { return ReferenceEquals(x, y); }
+            public int GetHashCode(T obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+        }
+
+
         string build(List<WriteMesh> vMeshes, WriteOptions options, bool bEmbedBuffer, bool writeMats, out byte[] bin, out int skippedNonPbr)
         {
             CultureInfo ci = CultureInfo.InvariantCulture;
@@ -294,6 +313,8 @@ namespace g3
             JsonList images = writeMats ? new JsonList() : null;
             Dictionary<PbrMaterial, int> matMap = writeMats ? new Dictionary<PbrMaterial, int>() : null;
             Dictionary<string, int> texUriMap = writeMats ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
+            Dictionary<PbrImageData, int> imageObjMap = writeMats ? new Dictionary<PbrImageData, int>(RefEq<PbrImageData>.Instance) : null;
+            Dictionary<byte[], List<KeyValuePair<string, int>>> imageBytesRefMap = writeMats ? new Dictionary<byte[], List<KeyValuePair<string, int>>>(RefEq<byte[]>.Instance) : null;
             Dictionary<EmbeddedImageKey, int> texImageMap = writeMats ? new Dictionary<EmbeddedImageKey, int>() : null;
             HashSet<GenericMaterial> skippedMaterials = writeMats ? new HashSet<GenericMaterial>() : null;
 
@@ -302,26 +323,43 @@ namespace g3
 
             Func<string, PbrImageData, int> registerTexture = (uri, image) => {
                 if (image != null) {
-                    string mime = image.MimeType.Trim();
-                    EmbeddedImageKey key = new EmbeddedImageKey(mime, image.Bytes);
-                    int existingImg;
-                    if (texImageMap.TryGetValue(key, out existingImg))
-                        return existingImg;
-                    string nameField = string.IsNullOrEmpty(image.Name) ? "" : ",\"name\":" + MiniJson.Quote(image.Name);
-                    int imgIdx;
-                    if (!bEmbedBuffer) {
-                        align4(bw, data);
-                        int imgOffset = (int)data.Length;
-                        bw.Write(image.Bytes);
-                        string imgView = addView(imgOffset, image.Bytes.Length);
-                        align4(bw, data);
-                        imgIdx = images.Add("{\"bufferView\":" + imgView + ",\"mimeType\":" + MiniJson.Quote(mime) + nameField + "}");
-                    } else {
-                        string dataUri = "data:" + mime + ";base64," + Convert.ToBase64String(image.Bytes);
-                        imgIdx = images.Add("{\"uri\":" + MiniJson.Quote(dataUri) + ",\"mimeType\":" + MiniJson.Quote(mime) + nameField + "}");
+                    if (imageObjMap.TryGetValue(image, out int refTexIdx))
+                        return refTexIdx;
+                    string mime = image.MimeType;
+                    if (imageBytesRefMap.TryGetValue(image.Bytes, out List<KeyValuePair<string, int>> refList)) {
+                        for (int ri = 0; ri < refList.Count; ++ri) {
+                            if (string.Equals(refList[ri].Key, mime, StringComparison.Ordinal)) {
+                                int cachedByBytes = refList[ri].Value;
+                                imageObjMap[image] = cachedByBytes;
+                                return cachedByBytes;
+                            }
+                        }
                     }
-                    int texIdx = textures.Add("{\"source\":" + imgIdx.ToString(ci) + "}");
-                    texImageMap[key] = texIdx;
+                    EmbeddedImageKey key = new EmbeddedImageKey(mime, image.Bytes);
+                    int texIdx;
+                    if (!texImageMap.TryGetValue(key, out texIdx)) {
+                        string nameField = string.IsNullOrEmpty(image.Name) ? "" : ",\"name\":" + MiniJson.Quote(image.Name);
+                        int imgIdx;
+                        if (!bEmbedBuffer) {
+                            align4(bw, data);
+                            int imgOffset = (int)data.Length;
+                            bw.Write(image.Bytes);
+                            string imgView = addView(imgOffset, image.Bytes.Length);
+                            align4(bw, data);
+                            imgIdx = images.Add("{\"bufferView\":" + imgView + ",\"mimeType\":" + MiniJson.Quote(mime) + nameField + "}");
+                        } else {
+                            string dataUri = "data:" + mime + ";base64," + Convert.ToBase64String(image.Bytes);
+                            imgIdx = images.Add("{\"uri\":" + MiniJson.Quote(dataUri) + ",\"mimeType\":" + MiniJson.Quote(mime) + nameField + "}");
+                        }
+                        texIdx = textures.Add("{\"source\":" + imgIdx.ToString(ci) + "}");
+                        texImageMap[key] = texIdx;
+                    }
+                    imageObjMap[image] = texIdx;
+                    if (refList == null) {
+                        refList = new List<KeyValuePair<string, int>>(1);
+                        imageBytesRefMap[image.Bytes] = refList;
+                    }
+                    refList.Add(new KeyValuePair<string, int>(mime, texIdx));
                     return texIdx;
                 }
                 if (string.IsNullOrEmpty(uri))

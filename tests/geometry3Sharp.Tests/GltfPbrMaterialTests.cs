@@ -895,5 +895,223 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, ms.Length);
             }
         }
+
+        [Fact]
+        public void GLTFReader_RepeatedBufferViewImages_ShareOneByteArray()
+        {
+            byte[] buf = new byte[TriPositions.Length * 4 + 32];
+            Buffer.BlockCopy(TriPositions, 0, buf, 0, TriPositions.Length * 4);
+            byte[] imgPayload = MakeBytes(32, 42);
+            Buffer.BlockCopy(imgPayload, 0, buf, TriPositions.Length * 4, 32);
+            string uri = "data:application/octet-stream;base64," + Convert.ToBase64String(buf);
+
+            int imgCount = 12;
+            StringBuilder texSb = new StringBuilder();
+            StringBuilder imgSb = new StringBuilder();
+            StringBuilder matSb = new StringBuilder();
+            for (int i = 0; i < imgCount; ++i)
+            {
+                if (i > 0) { texSb.Append(','); imgSb.Append(','); matSb.Append(','); }
+                texSb.Append("{\"source\":").Append(i).Append('}');
+                imgSb.Append("{\"bufferView\":1,\"mimeType\":\"image/png\",\"name\":\"img").Append(i).Append("\"}");
+                matSb.Append("{\"name\":\"m").Append(i).Append("\",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":").Append(i).Append("}}}");
+            }
+            string json = "{\"asset\":{\"version\":\"2.0\"},"
+                + "\"buffers\":[{\"byteLength\":" + buf.Length + ",\"uri\":\"" + uri + "\"}],"
+                + "\"bufferViews\":[{\"buffer\":0,\"byteLength\":" + (TriPositions.Length * 4) + "},"
+                + "{\"buffer\":0,\"byteOffset\":" + (TriPositions.Length * 4) + ",\"byteLength\":32}],"
+                + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+                + "\"nodes\":[{\"mesh\":0}],"
+                + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],"
+                + "\"textures\":[" + texSb + "],"
+                + "\"images\":[" + imgSb + "],"
+                + "\"materials\":[" + matSb + "]}";
+
+            List<string> warnings = new List<string>();
+            GLTFReader reader = new GLTFReader { ReadMaterials = true };
+            reader.warningEvent += (msg, _) => warnings.Add(msg);
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult res = reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, res.code);
+            Assert.Empty(warnings);
+            Assert.Equal(imgCount, builder.Materials.Count);
+            PbrMaterial first = Assert.IsType<PbrMaterial>(builder.Materials[0]);
+            Assert.Equal(imgPayload, first.BaseColorImage.Bytes);
+            for (int i = 1; i < imgCount; ++i)
+            {
+                PbrMaterial m = Assert.IsType<PbrMaterial>(builder.Materials[i]);
+                Assert.NotNull(m.BaseColorImage);
+                Assert.Same(first.BaseColorImage.Bytes, m.BaseColorImage.Bytes);
+            }
+        }
+
+        [Fact]
+        public void GLTFReader_OverlappingShiftedBufferViewImages_EnforceTotalBufferBudget()
+        {
+            // Total buffer length is 36 + 64 = 100 bytes. Five shifted 40-byte views fit at most two copies (80 <= 100; third would be 120).
+            byte[] buf = new byte[TriPositions.Length * 4 + 64];
+            Buffer.BlockCopy(TriPositions, 0, buf, 0, TriPositions.Length * 4);
+            byte[] tail = MakeBytes(64, 17);
+            Buffer.BlockCopy(tail, 0, buf, TriPositions.Length * 4, 64);
+            string uri = "data:application/octet-stream;base64," + Convert.ToBase64String(buf);
+
+            int imgCount = 5;
+            StringBuilder bvSb = new StringBuilder();
+            bvSb.Append("{\"buffer\":0,\"byteLength\":").Append(TriPositions.Length * 4).Append('}');
+            StringBuilder texSb = new StringBuilder();
+            StringBuilder imgSb = new StringBuilder();
+            StringBuilder matSb = new StringBuilder();
+            for (int i = 0; i < imgCount; ++i)
+            {
+                bvSb.Append(",{\"buffer\":0,\"byteOffset\":").Append(TriPositions.Length * 4 + i).Append(",\"byteLength\":40}");
+                if (i > 0) { texSb.Append(','); imgSb.Append(','); matSb.Append(','); }
+                texSb.Append("{\"source\":").Append(i).Append('}');
+                imgSb.Append("{\"bufferView\":").Append(i + 1).Append(",\"mimeType\":\"image/png\"}");
+                matSb.Append("{\"name\":\"m").Append(i).Append("\",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":").Append(i).Append("}}}");
+            }
+            string json = "{\"asset\":{\"version\":\"2.0\"},"
+                + "\"buffers\":[{\"byteLength\":" + buf.Length + ",\"uri\":\"" + uri + "\"}],"
+                + "\"bufferViews\":[" + bvSb + "],"
+                + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
+                + "\"nodes\":[{\"mesh\":0}],"
+                + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":0}]}],"
+                + "\"textures\":[" + texSb + "],"
+                + "\"images\":[" + imgSb + "],"
+                + "\"materials\":[" + matSb + "]}";
+
+            List<string> warnings = new List<string>();
+            GLTFReader reader = new GLTFReader { ReadMaterials = true };
+            reader.warningEvent += (msg, _) => warnings.Add(msg);
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult res = reader.Read(new MemoryStream(Encoding.UTF8.GetBytes(json)), ReadOptions.Defaults, builder);
+            Assert.Equal(IOCode.Ok, res.code);
+            Assert.Single(builder.Meshes);
+            int kept = 0, skipped = 0;
+            for (int i = 0; i < imgCount; ++i)
+            {
+                PbrMaterial m = Assert.IsType<PbrMaterial>(builder.Materials[i]);
+                if (m.BaseColorImage != null) kept++;
+                else skipped++;
+            }
+            Assert.Equal(2, kept);
+            Assert.Equal(3, skipped);
+            Assert.Equal(3, warnings.Count(w => w.Contains("budget")));
+        }
+
+        [Fact]
+        public void GLTFWriter_SlotWithBothUriAndImage_ReturnsWriterError()
+        {
+            DMesh3 mesh = AttributeSphere(Vector3d.Zero);
+            byte[] png = MakeBytes(16, 5);
+            byte[] glb;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                PbrMaterial orig = new PbrMaterial { BaseColorImage = new PbrImageData(png, "image/png", "orig") };
+                Assert.Equal(IOCode.Ok, new GLTFWriter { WriteMaterials = true }.WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(mesh) { Materials = new List<GenericMaterial> { orig } }
+                }, AllAttributes(true)).code);
+                glb = ms.ToArray();
+            }
+
+            DMesh3Builder builder = new DMesh3Builder();
+            Assert.Equal(IOCode.Ok, new GLTFReader { ReadMaterials = true }.Read(new MemoryStream(glb), ReadOptions.Defaults, builder).code);
+            PbrMaterial loaded = Assert.IsType<PbrMaterial>(Assert.Single(builder.Materials));
+            loaded.BaseColorTextureUri = "new.png";
+
+            using (MemoryStream ms = new MemoryStream())
+            {
+                IOWriteResult res = new GLTFWriter { WriteMaterials = true }.WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(builder.Meshes[0]) { Materials = new List<GenericMaterial> { loaded } }
+                }, AllAttributes(true));
+                Assert.Equal(IOCode.WriterError, res.code);
+                Assert.Equal(0, ms.Length);
+            }
+            StringWriter sw = new StringWriter();
+            IOWriteResult txtRes = new GLTFWriter { WriteMaterials = true }.WriteGLTF(sw, new List<WriteMesh> {
+                new WriteMesh(builder.Meshes[0]) { Materials = new List<GenericMaterial> { loaded } }
+            }, AllAttributes(false));
+            Assert.Equal(IOCode.WriterError, txtRes.code);
+            Assert.Equal(0, sw.GetStringBuilder().Length);
+
+            // Clearing BaseColorImage writes the new URI cleanly.
+            loaded.BaseColorImage = null;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                Assert.Equal(IOCode.Ok, new GLTFWriter { WriteMaterials = true }.WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(builder.Meshes[0]) { Materials = new List<GenericMaterial> { loaded } }
+                }, AllAttributes(true)).code);
+                Assert.Contains("\"new.png\"", ExtractGlbJson(ms.ToArray()));
+            }
+        }
+
+        [Fact]
+        public void GLTFWriter_SharedImageBytesAndMimeSeparation_DeduplicatedProperly()
+        {
+            byte[] shared = MakeBytes(64, 3);
+            PbrImageData a = new PbrImageData(shared, "image/png", "first");
+            PbrImageData bSameBytes = new PbrImageData(shared, "image/png", "second");
+            PbrImageData cDiffMime = new PbrImageData(shared, "image/jpeg", "third");
+            DMesh3 mesh = AttributeSphere(Vector3d.Zero);
+            List<GenericMaterial> mats = new List<GenericMaterial>
+            {
+                new PbrMaterial { BaseColorImage = a },
+                new PbrMaterial { BaseColorImage = bSameBytes },
+                new PbrMaterial { BaseColorImage = cDiffMime }
+            };
+            byte[] glb;
+            using (MemoryStream ms = new MemoryStream())
+            {
+                Assert.Equal(IOCode.Ok, new GLTFWriter { WriteMaterials = true }.WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(mesh, "m0") { Materials = new List<GenericMaterial> { mats[0] } },
+                    new WriteMesh(mesh, "m1") { Materials = new List<GenericMaterial> { mats[1] } },
+                    new WriteMesh(mesh, "m2") { Materials = new List<GenericMaterial> { mats[2] } }
+                }, AllAttributes(true)).code);
+                glb = ms.ToArray();
+            }
+            Dictionary<string, object> root = (Dictionary<string, object>)MiniJson.Parse(ExtractGlbJson(glb));
+            Assert.Equal(2, ((List<object>)root["images"]).Count);
+            Assert.Equal(2, ((List<object>)root["textures"]).Count);
+        }
+
+        [Theory]
+        [InlineData("image/png,x")]
+        [InlineData("image/png;x")]
+        [InlineData("image/ png")]
+        [InlineData(" image/png")]
+        public void GLTFWriter_InvalidMimeTypeDelimiters_ReturnsWriterError(string badMime)
+        {
+            DMesh3 mesh = AttributeSphere(Vector3d.Zero);
+            PbrMaterial bad = new PbrMaterial { BaseColorImage = new PbrImageData(new byte[] { 1, 2, 3, 4 }, badMime) };
+            using (MemoryStream ms = new MemoryStream())
+            {
+                IOWriteResult res = new GLTFWriter { WriteMaterials = true }.WriteGLB(ms, new List<WriteMesh> {
+                    new WriteMesh(mesh) { Materials = new List<GenericMaterial> { bad } }
+                }, AllAttributes(true));
+                Assert.Equal(IOCode.WriterError, res.code);
+                Assert.Equal(0, ms.Length);
+            }
+            StringWriter sw = new StringWriter();
+            IOWriteResult txtRes = new GLTFWriter { WriteMaterials = true }.WriteGLTF(sw, new List<WriteMesh> {
+                new WriteMesh(mesh) { Materials = new List<GenericMaterial> { bad } }
+            }, AllAttributes(false));
+            Assert.Equal(IOCode.WriterError, txtRes.code);
+            Assert.Equal(0, sw.GetStringBuilder().Length);
+        }
+
+        [Fact]
+        public void GLTFWriter_TexturedMaterialWithDefaults_ReturnsWriterError()
+        {
+            DMesh3 meshWithUv = AttributeSphere(Vector3d.Zero);
+            PbrMaterial mat = new PbrMaterial { BaseColorImage = new PbrImageData(new byte[] { 1, 2, 3, 4 }, "image/png") };
+            WriteOptions defaults = WriteOptions.Defaults;
+            defaults.bWriteMaterials = true;
+            using MemoryStream ms = new MemoryStream();
+            IOWriteResult res = new GLTFWriter().WriteGLB(ms, new List<WriteMesh> {
+                new WriteMesh(meshWithUv) { Materials = new List<GenericMaterial> { mat } }
+            }, defaults);
+            Assert.Equal(IOCode.WriterError, res.code);
+            Assert.Contains("bPerVertexUVs", res.message);
+            Assert.Equal(0, ms.Length);
+        }
     }
 }
