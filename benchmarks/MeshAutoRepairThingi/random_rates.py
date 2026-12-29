@@ -104,6 +104,10 @@ def plan(out, source, first, count, shard=0, shards=1, ids=()):
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
     if ids:
         by_id = {r["id"]: r for r in rows}
+        if source == "web":     # (run branch: also the 400 web files of the earlier comparisons)
+            with open(os.path.join(ra.REPO_ROOT, "benchmarks", "RealDataModulesThingi", "objaverse_all_shards.csv"), newline="", encoding="utf-8") as f:
+                for i, r in enumerate(csv.DictReader(f)):
+                    by_id.setdefault(r["uid"], {"idx": 100000 + i, "source": source, "id": r["uid"], "path": f"glbs/{r['shard']}/{r['uid']}.glb"})
         unknown = [i for i in ids if i not in by_id]
         if unknown:
             sys.exit(f"not in {LISTS[source]}: {unknown[:5]}")
