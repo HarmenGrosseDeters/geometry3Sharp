@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Linq;
 // MeshOffset (signed distance field + dual contouring) on real solids (Thingi10K). One process = one case (mesh, mode, distance as a fraction
 // of the bounding box diagonal); the case prints exactly one JSON row. The row holds ids, sizes, verdicts, counts and times, never a coordinate
 // or a mesh. The driver is thingi_sdf_offset.py (README.md), which reuses the planning, fetching and running of ../MeshMiteredOffsetThingi.
@@ -156,6 +158,29 @@ static class Program
         return 0;
     }
 
+    // the result written for the black-box checker must be the one of the library defaults (#4466): every public settable field and property of the object used is compared
+    // with a freshly constructed one, each difference is printed, and one that is not registered stops the run
+    static readonly string[] RegisteredDifferences = { };
+    static void StopUnlessDefaults(object used, object fresh)
+    {
+        const BindingFlags all = BindingFlags.Public | BindingFlags.Instance;
+        var settings = used.GetType().GetFields(all).Where(f => !f.IsInitOnly).Select(f => (f.Name, Get: (Func<object, object>)f.GetValue))
+            .Concat(used.GetType().GetProperties(all).Where(q => q.CanWrite && q.CanRead && q.GetSetMethod() != null && q.GetIndexParameters().Length == 0)
+                .Select(q => (q.Name, Get: (Func<object, object>)q.GetValue))).ToList();
+        if (settings.Count == 0) throw new InvalidOperationException("no settings found to compare");
+        int unregistered = 0;
+        foreach (var (name, get) in settings) {
+            object a = get(used), b = get(fresh);
+            bool same = a is DMesh3 && b is DMesh3 || Equals(a, b)
+                || a is System.Collections.IEnumerable x && a is not string && b is System.Collections.IEnumerable y && x.Cast<object>().SequenceEqual(y.Cast<object>());
+            if (same) continue;
+            Console.Error.WriteLine($"setting differs from the default: {name} = {a ?? "null"}, default {b ?? "null"}");
+            if (!RegisteredDifferences.Contains(name)) ++unregistered;
+        }
+        Console.Error.WriteLine($"settings compared with a fresh {used.GetType().Name}: {settings.Count}, unregistered differences: {unregistered}");
+        if (unregistered > 0) Environment.Exit(3);
+    }
+
     // MeshOffset on a copy; fills the row (prefix p) and the raw verdict
     static MeshOffset RunOffset(DMesh3 input, double signedDistance, Dictionary<string, object> row, string p)
     {
@@ -164,6 +189,7 @@ static class Program
         if (!plainDefaults || p != "") op.RefineMissingSurface = false;      // (RefineMissing below runs the default)
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         if (p == "") { op.RefineUncertified = optRefine; op.FallbackToFinerCell = optFallback; op.AllowCoarserCell = optCoarser; }
+        if (p == "" && dumpPath != null) StopUnlessDefaults(op, new MeshOffset(new DMesh3(input), signedDistance));
         bool ok = op.Compute();
         row[p + "ms"] = sw.ElapsedMilliseconds;
         var st = op.ResultStatus;
