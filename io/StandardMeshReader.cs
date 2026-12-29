@@ -679,17 +679,17 @@ namespace g3
             return StandardMeshReader.ReadFileStream(sFilename, FileShare.Read, options, (stream) => ReadFile(stream, builder, options, messages));
         }
 
-        // Is position start inside an STL file that begins at position 0? A binary one that fills the stream exactly, or a text one with a
+        // Is position start inside an STL file that begins at position 0? A binary one that reaches past start, or a text one with a
         // corner of a facet before start and no "solid" at start (so not a second file behind the first). Leaves the stream at start
         static bool stands_inside_stl(Stream stream, long start)
         {
             try {
-                byte[] count = new byte[4];
-                if (stream.Length >= 84) {
-                    stream.Seek(80, SeekOrigin.Begin);
-                    if (stream.Read(count, 0, 4) == 4 && stream.Length == 84 + 50L * (uint)(count[0] | (count[1] << 8) | (count[2] << 16) | (count[3] << 24)))
-                        return true;
-                }
+                // (a whole binary file from start to the end: eg behind another file, where a binary header seldom says "solid")
+                if (binary_length(stream, start) == stream.Length - start)
+                    return false;
+                long first = binary_length(stream, 0);
+                if (start < first && first <= stream.Length)
+                    return true;
                 stream.Seek(start, SeekOrigin.Begin);
                 if (next_word_is(stream, "solid"))
                     return false;
@@ -713,6 +713,18 @@ namespace g3
             } finally {
                 stream.Seek(start, SeekOrigin.Begin);
             }
+        }
+
+        // the length of a binary STL that begins at position at, by its triangle count; -1 if no header fits there
+        static long binary_length(Stream stream, long at)
+        {
+            if (stream.Length - at < 84)
+                return -1;
+            byte[] count = new byte[4];
+            stream.Seek(at + 80, SeekOrigin.Begin);
+            if (stream.Read(count, 0, 4) != 4)
+                return -1;
+            return 84 + 50L * (uint)(count[0] | (count[1] << 8) | (count[2] << 16) | (count[3] << 24));
         }
 
         // after white space and a byte order mark
