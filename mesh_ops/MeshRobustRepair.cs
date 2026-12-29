@@ -650,7 +650,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or an inner space of the result was open to the outside in the input, and the repair closed the opening (with MarkLostSurface, ClosedOpenings). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -1202,7 +1202,7 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = ClosedOpenings = 0;
             UnclearShellPoints = OtherFilledShellPoints = null;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
