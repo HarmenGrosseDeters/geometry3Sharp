@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 
 namespace gs
@@ -11,8 +12,9 @@ namespace gs
     /// </summary>
     internal static class MeshRobustRepairTouchingWalls
     {
-        /// <summary> the triangles of m with the walls at such edges taken apart (compact, in m's order), or null if m has no such edge </summary>
-        public static DMesh3 Separated(DMesh3 m)
+        /// <summary> welded with the closed walls that touch at such edges as shells of their own (compact), or null if there is no such edge or welded shows all closed walls that face a space.
+        /// m: the same triangles as welded, and those that welded leaves out </summary>
+        public static DMesh3 Separated(DMesh3 m, DMesh3 welded)
         {
             // (the reading keeps corners of its own for a triangle that fits nowhere: by position)
             var at = new Dictionary<Vector3d, int>();
@@ -64,31 +66,41 @@ namespace gs
                 return DoubledPartChambers.Around(m.GetVertex(e.a), m.GetVertex(e.b), walls);
             }
 
-            // are there two sides that lie on each other and run against each other, and beside such pairs only two more that run against each other?
-            bool sheets(Index2i e, List<int> sides)
+            // the order around the edge where sides lie on each other: pairs that run against each other (a wall without a thickness), and beside them only two more, or null. The two of a pair stand in
+            // the order that gives solid and empty in turn
+            int[] with_sheets(Index2i e, List<int> sides)
             {
-                var rest = new List<int>(sides);
-                for (int i = 0; i < rest.Count; ++i) {
-                    int k = rest.FindIndex(i + 1, s => along(s, e) != along(rest[i], e) && around(e, new List<int> { rest[i], s }) == null);
-                    if (k < 0)
-                        continue;
-                    rest.RemoveAt(k);
-                    rest.RemoveAt(i--);
+                var rest = new List<int>();         // (indices in sides)
+                var partner = new Dictionary<int, int>();
+                for (int i = 0; i < sides.Count; ++i) {
+                    int k = rest.FindIndex(r => partner.ContainsKey(r) == false && along(sides[r], e) != along(sides[i], e) && around(e, new List<int> { sides[r], sides[i] }) == null);
+                    if (k >= 0) partner[rest[k]] = i;
+                    else rest.Add(i);
                 }
-                return rest.Count < sides.Count && (rest.Count == 0 || (rest.Count == 2 && along(rest[0], e) != along(rest[1], e)));
+                if (partner.Count == 0 || rest.Count != partner.Count + 2)
+                    return null;
+                int[] order = around(e, rest.ConvertAll(r => sides[r]));
+                if (order == null)
+                    return null;
+                int start = Array.FindIndex(order, o => partner.ContainsKey(rest[o]) == false);
+                var all = new List<int>(sides.Count);
+                for (int i = 0; i < order.Length; ++i) {
+                    int one = rest[order[(start + i) % order.Length]];
+                    if (partner.TryGetValue(one, out int two) == false)
+                        all.Add(one);
+                    else if (along(sides[one], e) != along(sides[all[all.Count - 1]], e))
+                        all.AddRange(new[] { one, two });
+                    else
+                        all.AddRange(new[] { two, one });
+                }
+                return all.ToArray();
             }
 
             bool apartAnywhere = false;
             foreach (KeyValuePair<Index2i, List<int>> edge in on) {
                 List<int> sides = edge.Value;
-                int[] order = sides.Count < 4 ? null : around(edge.Key, sides);
-                // (a wall without a thickness, two sides that lie on each other and run against each other, eg with a space on either side of it, and else at most two: they stay apart, and hang
-                // together over their other edges)
-                if (order == null && sides.Count >= 4 && sheets(edge.Key, sides)) {
-                    apartAnywhere = true;
-                    continue;
-                }
-                // (solid and empty in turn. Else walls of parts that cross each other, or a loose triangle, meet there: as m has them)
+                int[] order = sides.Count < 4 ? null : around(edge.Key, sides) ?? with_sheets(edge.Key, sides);
+                // (solid and empty in turn? Else walls of parts that cross each other, or a loose triangle, meet there: as m has them)
                 bool inTurn = order != null;
                 for (int i = 0; inTurn && i < order.Length; ++i)
                     inTurn = along(sides[order[i]], edge.Key) != along(sides[order[(i + 1) % order.Length]], edge.Key);
@@ -108,22 +120,150 @@ namespace gs
             if (apartAnywhere == false)
                 return null;
 
+            int[] wall = closed_walls(m, ids, place, find, out List<int> walls, out double[] volume);
+            return with_walls(m, welded, ids, place, find, wall, walls, volume);
+        }
+
+        // welded, with the closed walls of m that are no component of it in place of their triangles; null if none of them faces the space in it. (The rest stays as welded has it, eg a torn wall with
+        // loose triangles at its edges: apart from each other its pieces would look like spaces of their own)
+        static DMesh3 with_walls(DMesh3 m, DMesh3 welded, List<int> ids, int[] place, Func<int, int> find, int[] wall, List<int> walls, double[] volume)
+        {
+            var comps = new MeshConnectedComponents(welded);
+            comps.FindConnectedT();
+            // (by position, turned to start at the first corner: two sides that lie on each other are two entries)
+            var at = new Dictionary<Vector3d, int>();
+            foreach (int v in m.VertexIndices())
+                at[m.GetVertex(v)] = place[v];
+            var known = new Dictionary<Index3i, Queue<(int Triangle, int Part)>>();
+            for (int c = 0; c < comps.Count; ++c)
+                foreach (int t in comps[c].Indices) {
+                    Index3i n = welded.GetTriangle(t);
+                    if (at.TryGetValue(welded.GetVertex(n.a), out int x) == false || at.TryGetValue(welded.GetVertex(n.b), out int y) == false || at.TryGetValue(welded.GetVertex(n.c), out int z) == false)
+                        continue;
+                    Index3i key = from_first(new Index3i(x, y, z));
+                    if (known.TryGetValue(key, out Queue<(int, int)> list) == false)
+                        known[key] = list = new Queue<(int, int)>();
+                    list.Enqueue((t, c));
+                }
+            var trianglesOf = new Dictionary<int, List<int>>();
+            for (int i = 0; i < ids.Count; ++i)
+                if (wall[i] >= 0) {
+                    if (trianglesOf.TryGetValue(wall[i], out List<int> list) == false)
+                        trianglesOf[wall[i]] = list = new List<int>();
+                    list.Add(i);
+                }
+            var replaced = new HashSet<int>();
+            var added = new List<int>();
+            bool inward = false;
+            foreach (int w in walls) {
+                var found = new List<(int Triangle, int Part)>();
+                foreach (int i in trianglesOf[w]) {
+                    Index3i t = m.GetTriangle(ids[i]), key = from_first(new Index3i(place[t.a], place[t.b], place[t.c]));
+                    // (welded may run the other way round there)
+                    if ((known.TryGetValue(key, out Queue<(int, int)> list) && list.Count > 0) || (known.TryGetValue(from_first(new Index3i(key.a, key.c, key.b)), out list) && list.Count > 0))
+                        found.Add(list.Dequeue());
+                }
+                if (found.Count == trianglesOf[w].Count && found.TrueForAll(f => f.Part == found[0].Part) && comps[found[0].Part].Indices.Length == found.Count)
+                    continue;
+                // (one that runs outward, eg a body with the space in it and a strip between the two, must not take a space away that welded shows)
+                if (volume[w] >= 0 && found.Select(f => f.Part).GroupBy(part => part).Any(g => g.Count() == comps[g.Key].Indices.Length && closed_inward(welded, comps[g.Key].Indices)))
+                    continue;
+                inward |= volume[w] < 0;
+                foreach ((int t, int _) in found)
+                    replaced.Add(t);
+                added.AddRange(trianglesOf[w]);
+            }
+            if (inward == false)
+                return null;
+
             var apart = new DMesh3(false, false, false, false);
-            var vertex = new int[root.Length];
-            for (int i = 0; i < vertex.Length; ++i)
-                vertex[i] = -1;
-            for (int i = 0; i < ids.Count; ++i) {
-                Index3i t = m.GetTriangle(ids[i]), n = Index3i.Zero;
+            var ofVertex = new int[welded.MaxVertexID];
+            var ofCorner = new int[3 * ids.Count];
+            Array.Fill(ofVertex, -1);
+            Array.Fill(ofCorner, -1);
+            foreach (int t in welded.TriangleIndices())
+                if (replaced.Contains(t) == false) {
+                    Index3i n = welded.GetTriangle(t);
+                    append(apart, welded, n, ref ofVertex[n.a], ref ofVertex[n.b], ref ofVertex[n.c]);
+                }
+            added.Sort();
+            foreach (int i in added)
+                append(apart, m, m.GetTriangle(ids[i]), ref ofCorner[find(3 * i)], ref ofCorner[find(3 * i + 1)], ref ofCorner[find(3 * i + 2)]);
+            return apart;
+        }
+        static bool closed_inward(DMesh3 m, int[] triangles)
+        {
+            double volume = 0;
+            Vector3d origin = m.GetVertex(m.GetTriangle(triangles[0]).a);
+            foreach (int t in triangles) {
+                Index3i n = m.GetTriangle(t), e = m.GetTriEdges(t);
+                if (m.IsBoundaryEdge(e.a) || m.IsBoundaryEdge(e.b) || m.IsBoundaryEdge(e.c))
+                    return false;
+                volume += (m.GetVertex(n.a) - origin).Dot((m.GetVertex(n.b) - origin).Cross(m.GetVertex(n.c) - origin));
+            }
+            return volume < 0;
+        }
+        static Index3i from_first(Index3i t)
+        {
+            return t.a < t.b && t.a < t.c ? t : t.b < t.c ? new Index3i(t.b, t.c, t.a) : new Index3i(t.c, t.a, t.b);
+        }
+        // the triangle t of from, with the vertices a, b, c of to (-1: not there yet), or with corners of its own where it does not fit
+        static void append(DMesh3 to, DMesh3 from, Index3i t, ref int a, ref int b, ref int c)
+        {
+            if (a < 0) a = to.AppendVertex(from.GetVertex(t.a));
+            if (b < 0) b = to.AppendVertex(from.GetVertex(t.b));
+            if (c < 0) c = to.AppendVertex(from.GetVertex(t.c));
+            if (a == b || b == c || c == a || to.AppendTriangle(a, b, c) < 0)
+                to.AppendTriangle(to.AppendVertex(from.GetVertex(t.a)), to.AppendVertex(from.GetVertex(t.b)), to.AppendVertex(from.GetVertex(t.c)));
+        }
+
+        // per triangle of ids the wall it belongs to (joined over corners of the same root), if that is closed, so that every edge has as many sides of it one way as the other, else -1.
+        // walls: these; volume: per wall (6 times what it encloses), below 0 if it faces the space in it
+        static int[] closed_walls(DMesh3 m, List<int> ids, int[] place, Func<int, int> find, out List<int> walls, out double[] volume)
+        {
+            var wall = new int[ids.Count];
+            var ofRoot = new Dictionary<int, int>();
+            for (int i = 0; i < wall.Length; ++i)
+                wall[i] = i;
+            int first(int i) { while (wall[i] != i) i = wall[i] = wall[wall[i]]; return i; }
+            for (int i = 0; i < ids.Count; ++i)
                 for (int k = 0; k < 3; ++k) {
                     int r = find(3 * i + k);
-                    if (vertex[r] < 0)
-                        vertex[r] = apart.AppendVertex(m.GetVertex(t[k]));
-                    n[k] = vertex[r];
+                    if (ofRoot.TryGetValue(r, out int other) == false) {
+                        ofRoot[r] = i;
+                        continue;
+                    }
+                    int a = first(i), b = first(other);
+                    wall[Math.Max(a, b)] = Math.Min(a, b);
                 }
-                if (n.a == n.b || n.b == n.c || n.c == n.a || apart.AppendTriangle(n) < 0)
-                    apart.AppendTriangle(apart.AppendVertex(m.GetVertex(t.a)), apart.AppendVertex(m.GetVertex(t.b)), apart.AppendVertex(m.GetVertex(t.c)));
+            var balance = new Dictionary<Index3i, int>();
+            volume = new double[ids.Count];
+            Vector3d origin = m.GetVertex(m.GetTriangle(ids[0]).a);
+            for (int i = 0; i < ids.Count; ++i) {
+                Index3i t = m.GetTriangle(ids[i]);
+                int w = first(i);
+                for (int j = 0; j < 3; ++j) {
+                    int a = place[t[j]], b = place[t[(j + 1) % 3]];
+                    if (a == b)
+                        continue;
+                    var e = new Index3i(w, Math.Min(a, b), Math.Max(a, b));
+                    balance.TryGetValue(e, out int n);
+                    balance[e] = n + (a < b ? 1 : -1);
+                }
+                volume[w] += (m.GetVertex(t.a) - origin).Dot((m.GetVertex(t.b) - origin).Cross(m.GetVertex(t.c) - origin));
             }
-            return apart;
+            var open = new bool[ids.Count];
+            foreach (KeyValuePair<Index3i, int> e in balance)
+                if (e.Value != 0)
+                    open[e.Key.a] = true;
+            walls = new List<int>();
+            var of = new int[ids.Count];
+            for (int i = 0; i < ids.Count; ++i) {
+                of[i] = open[first(i)] ? -1 : first(i);
+                if (of[i] == i)
+                    walls.Add(i);
+            }
+            return of;
         }
     }
 }

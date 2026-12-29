@@ -1517,8 +1517,38 @@ namespace gs
         DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
         {
             DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _);
-            DMesh3 apart = full == null ? null : MeshRobustRepairTouchingWalls.Separated(full);
+            DMesh3 apart = full == null || welded == null ? null : MeshRobustRepairTouchingWalls.Separated(full, welded);
             return apart != null && MeshRobustRepairHollows.HasInnerShell(apart) ? apart : null;
+        }
+
+        // the hollow spaces of result by the reading for them. Where that is givenHollows, givenWelded has a say too: walls can hang together there otherwise, and what one of the two shows as filled is
+        MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
+        {
+            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result);
+            if (givenHollows == null || counts.Filled > counts.Thin)
+                return counts;
+            MeshRobustRepairHollows.Counts welded = MeshRobustRepairHollows.Count(givenWelded, input, result);
+            return welded.Filled > welded.Thin ? welded : counts;
+        }
+
+        // result with the walls of the hollow spaces that it fills, null if none is put back; before: the hollow spaces of result (null: ask for them again)
+        DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? before)
+        {
+            DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly); }
+            before = null;
+            if (givenHollows == null) {
+                DMesh3 one = with(reading, result, false, out MeshRobustRepairHollows.Counts filled);
+                before = filled;
+                return one;
+            }
+            DMesh3 walled = with(givenHollows, result, true, out _);
+            walled = with(givenWelded, walled ?? result, false, out _) ?? walled;
+            if (walled == null || hollow_counts(reading, input, walled).Filled == 0)
+                return walled;
+            // (a loose piece that is a closed wall in givenHollows, eg a strip between two torn walls, can keep one of those from fitting: then the other way round)
+            DMesh3 byWelded = with(givenWelded, result, false, out _);
+            DMesh3 other = byWelded == null ? null : with(givenHollows, byWelded, true, out _) ?? byWelded;
+            return other != null && hollow_counts(reading, input, other).Filled < hollow_counts(reading, input, walled).Filled ? other : walled;
         }
 
         // the same bit for bit, with its ids and edges
@@ -1722,7 +1752,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
+                DMesh3 withWalls = with_hollow_walls(hollowReading, hollowGiven, Mesh, RepairsAWall, out MeshRobustRepairHollows.Counts? before);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1765,8 +1795,8 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
-                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? hollow_counts(hollowReading, hollowGiven, Mesh);
+                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null && givenHollows == null;
                 thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;

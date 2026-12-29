@@ -117,5 +117,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.HollowSpacesFilled);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
         }
+
+        // (#4098: a strip between two walls is closed by itself, and touches a torn wall along an edge. The torn walls that are put back without it are put back with it, too)
+        [Theory]
+        [InlineData(2)]
+        [InlineData(6)]
+        [InlineData(21)]
+        public void StripsBetweenTornWalls_DoNotRefuseTheResult(int seed)
+        {
+            var r = new MeshRobustRepair(new Scene(seed).Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
     }
 }

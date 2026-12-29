@@ -196,12 +196,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(a.Mesh, b.Mesh));
         }
 
+        static DMesh3 Separated(DMesh3 m)
+        {
+            return MeshRobustRepairTouchingWalls.Separated(MeshRobustRepair.OrientedReference(m, true) ?? m, MeshRobustRepair.OrientedReference(m, false) ?? m);
+        }
+
         [Fact]
         public void Separated_GivesEverySpaceItsOwnWall()
         {
             foreach (string stored in new[] { "loose", "mixed" })
                 for (int turned = 0; turned < 3; ++turned) {
-                    DMesh3 apart = MeshRobustRepairTouchingWalls.Separated(MeshRobustRepair.OrientedReference(Make("chain round a corner", turned).Mesh(stored), true));
+                    DMesh3 apart = Separated(Make("chain round a corner", turned).Mesh(stored));
                     Assert.True(apart.IsClosed());
                     var parts = new MeshConnectedComponents(apart);
                     parts.FindConnectedT();
@@ -213,19 +218,19 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Separated_LeavesCrossingBodies_AndLooseTriangles_AsTheyAre()
         {
-            Assert.Null(MeshRobustRepairTouchingWalls.Separated(Make("point, outside", 0).Mesh("joined")));
+            Assert.Null(Separated(Make("point, outside", 0).Mesh("joined")));
             // (a fin on an edge: three triangles)
             DMesh3 box = Make("point, outside", 0).Mesh("joined");
             int e = box.EdgeIndices().First(), a = box.GetEdgeV(e).a, b = box.GetEdgeV(e).b;
             box.AppendTriangle(box.AppendVertex(box.GetVertex(a)), box.AppendVertex(box.GetVertex(b)), box.AppendVertex(new Vector3d(-3, -4, -5)));
-            Assert.Null(MeshRobustRepairTouchingWalls.Separated(box));
+            Assert.Null(Separated(box));
             // (two boxes in each other with an edge and two planes in common: walls that lie on each other and run the same way)
             var two = new DMesh3();
             foreach (double size in new[] { 1.0, 2.0 }) {
                 DMesh3 part = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.5 * size, 0.5 * size, 0.5), new Vector3d(0.5 * size, 0.5 * size, 0.5)), NoSharedVertices = false }.Generate().MakeDMesh();
                 MeshEditor.Append(two, part);
             }
-            Assert.Null(MeshRobustRepairTouchingWalls.Separated(two));
+            Assert.Null(Separated(two));
         }
     }
 }

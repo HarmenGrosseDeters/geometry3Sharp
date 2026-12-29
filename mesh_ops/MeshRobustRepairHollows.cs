@@ -568,19 +568,26 @@ namespace gs
         {
             return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _, keep: keep);
         }
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null, bool closedOnly = false)
         {
             Shell[] shells = judge(reading, given, result, true);
             counts = count(shells);
             var filled = new List<Shell>();
             foreach (Shell s in shells)
-                if (s.Kind == Kinds.HollowFilled)
+                if (s.Kind == Kinds.HollowFilled && (closedOnly == false || is_closed(reading, s.Triangles)))
                     filled.Add(s);
             if (filled.Count == 0)
                 return null;
             // (KeepExactOnLoss asks for the walls of the fallback's result once per refused result, and the end of the repair for those of the one that stands)
-            return keep == null || keep.KeepsPutBack == false ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep)
+            return keep == null || keep.KeepsPutBack == false || closedOnly ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep)
                 : keep.PutBack(new[] { reading, given, result }, checkSelfIntersections, ofAWall, cancelF, () => put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep));
+        }
+        static bool is_closed(DMesh3 m, int[] triangles)
+        {
+            return Array.TrueForAll(triangles, t => {
+                Index3i e = m.GetTriEdges(t);
+                return m.IsBoundaryEdge(e.a) == false && m.IsBoundaryEdge(e.b) == false && m.IsBoundaryEdge(e.c) == false;
+            });
         }
         // the result with the walls of the filled spaces, those that fit; null: none does
         static DMesh3 put_walls_back(DMesh3 reading, DMesh3 result, Shell[] shells, List<Shell> filled, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
@@ -633,14 +640,13 @@ namespace gs
                     meets.Add(pair.a);
                     meets.Add(pair.b);
                 }
-                var touching = new HashSet<DMesh3>(touching_walls(reading, plain, wallOf));
-                List<DMesh3> meeting = plain.FindAll(wall => touching.Contains(wall) || Array.Exists(wallOf[wall], meets.Contains));
+                List<DMesh3> meeting = plain.FindAll(wall => Array.Exists(wallOf[wall], meets.Contains));
                 if (meeting.Count == 0 && plain.Count > 1) {
                     put(plain.GetRange(0, plain.Count / 2), fitted);
                     put(plain.GetRange(plain.Count / 2, plain.Count - plain.Count / 2), fitted);
                 } else if (meeting.Count > 0) {
                     put(plain.FindAll(wall => meeting.Contains(wall) == false), fitted);
-                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall, keep, group.Exists(touching.Contains)));
+                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall, keep));
                     // (it may meet only what is not in the result)
                     if (plain.Count > 1)
                         put(meeting.FindAll(wall => done.Contains(wall) == false), fitted);
@@ -655,6 +661,10 @@ namespace gs
                 return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, cancelF, ofAWall, keep) == null ? null
                     : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, cancelF, ofAWall, keep);
             });
+            // (those left that touch another part of the input at a point or along edges. Not a torn wall: what closes it can be another shape than the space)
+            List<DMesh3> left = cancelF() ? new List<DMesh3>() : plain.FindAll(wall => done.Contains(wall) == false && is_closed(reading, wallOf[wall]));
+            if (left.Count > 0)
+                put(touching_walls(reading, left, wallOf), (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall, keep, true));
             return cancelF() ? null : all;
         }
         const int MaxTries = 128;
