@@ -262,7 +262,7 @@ namespace g3
 
         sbyte[] foldsBack = new sbyte[0];     // 0: not known
 
-        void forget_folds_back()
+        internal void forget_folds_back()
         {
             if (KeepNarrowGaps == false || PreventSelfIntersections)
                 return;
@@ -324,6 +324,14 @@ namespace g3
                     return true;
             }
             return false;
+        }
+
+        // (tests) triangles a and b, which have their first corner in common, cross there
+        internal bool corners_cross(ref Triangle3d a, ref Triangle3d b)
+        {
+            movedCorners.Clear();
+            add_moved_triangle(0, 1, 2, ref a.V0, ref a.V1, ref a.V2);
+            return moved_corner_crossed(0, 3, 4, ref b.V0, ref b.V1, ref b.V2);
         }
 
         // corner s of a triangle s, q, r as an operation would leave it

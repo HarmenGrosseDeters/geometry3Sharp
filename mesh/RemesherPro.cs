@@ -340,6 +340,7 @@ namespace gs
             // some new edges. Can't see how we could efficiently prevent this.
             //
             begin_ops();
+            forget_folds_back();
 
             IEnumerable<int> edgesItr = EdgesIterator();
             int totalEdges;
@@ -472,6 +473,7 @@ namespace gs
             // some new edges. Can't see how we could efficiently prevent this.
             //
             begin_ops();
+            forget_folds_back();
 
             IEnumerable<int> edgesItr = EdgesIterator();
             int totalEdges;

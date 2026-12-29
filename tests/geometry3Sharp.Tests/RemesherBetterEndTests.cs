@@ -164,5 +164,80 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(refused > 5 && refusedFlips > 5 && done > 500, $"{refused} collapses and {refusedFlips} flips of {done}");
         }
+
+        // the check answers most pairs from signs before it asks the exact test: each of these answers must be right, also for corners on a line or in a plane of the other triangle
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TheQuickAnswersAreThoseOfTheExactTest(bool onAGrid)
+        {
+            var random = new Random(7);
+            var r = new Remesher(new DMesh3());
+            double next() => onAGrid ? random.Next(-3, 4) : 2 * random.NextDouble() - 1;
+            int crossing = 0, tested = 0;
+            for (int k = 0; k < 40000; ++k) {
+                Vector3d s = new Vector3d(next(), next(), next());
+                Triangle3d a = new Triangle3d(s, new Vector3d(next(), next(), next()), new Vector3d(next(), next(), next()));
+                Triangle3d b = new Triangle3d(s, new Vector3d(next(), next(), next()), new Vector3d(next(), next(), next()));
+                if (ExactTriangleIntersection.IsDegenerate(ref a) || ExactTriangleIntersection.IsDegenerate(ref b))
+                    continue;
+                bool exact = Remesher.pair_intersects(new Index3i(0, 1, 2), ref a, new Index3i(0, 3, 4), ref b);
+                Assert.True(exact == r.corners_cross(ref a, ref b), $"{a.V0} {a.V1} {a.V2} and {b.V1} {b.V2}: {exact}");
+                tested++;
+                if (exact) crossing++;
+            }
+            Assert.True(tested > 30000 && crossing > 1000, $"{crossing} of {tested}");
+        }
+
+        // two triangles that the collapse moves can cross each other, and nothing else: here the mesh is only the triangles around the vertex that goes
+        [Fact]
+        public void MovedTrianglesAreTestedAgainstEachOther()
+        {
+            var random = new Random(3);
+            int refused = 0, done = 0;
+            for (int k = 0; k < 6000; ++k) {
+                const int n = 7;
+                var m = new DMesh3();
+                m.AppendVertex(new Vector3d(0, 0, 0.3 * random.NextDouble()));
+                for (int i = 0; i < n; ++i) {
+                    double phi = 2 * Math.PI * (i + 1.6 * random.NextDouble()) / n, size = 0.3 + random.NextDouble();
+                    m.AppendVertex(new Vector3d(size * PortableMath.Cos(phi), size * PortableMath.Sin(phi), 1.4 * random.NextDouble()));
+                }
+                for (int i = 0; i < n; ++i)
+                    m.AppendTriangle(0, 1 + i, 1 + (i + 1) % n);
+                var r = new Remesher(m);
+                if (MeshRepairMetrics.HasSelfIntersections(m) || m.VtxVerticesItr(0).Any(r.folds_back) == false)
+                    continue;
+                Vector3d p = m.GetVertex(1);
+                bool folds = r.collapse_folds_over_neighbours(0, 1, ref p);
+                var c = new DMesh3(m);
+                if (c.CollapseEdge(1, 0, out _) != MeshResult.Ok)
+                    continue;
+                bool crosses = MeshRepairMetrics.SelfIntersectionPairs(c).Any(x => Shared(c.GetTriangle(x.a), c.GetTriangle(x.b)) == 1);
+                Assert.True(folds == crosses, $"{k}: {folds}, but {crosses}");
+                done++;
+                if (folds) refused++;
+            }
+            Assert.True(refused > 20 && done > 200, $"{refused} of {done}");
+        }
+
+        // where the surface folds back is remembered for one pass over the edges only: smoothing moves the vertices after it
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void RemesherProLooksForFoldsAgainInEachPass(bool fastSplit)
+        {
+            DMesh3 m = Box();
+            int v = m.VertexIndices().First(x => m.VtxTrianglesItr(x).All(t => m.GetTriNormal(t).Dot(m.GetTriNormal(m.VtxTrianglesItr(x).First())) > 0.999999));
+            var r = new RemesherPro(m) { KeepNarrowGaps = true, EnableCollapses = false, EnableFlips = false, EnableSplits = fastSplit, EnableSmoothing = false };
+            r.SetTargetEdgeLength(100);
+            r.forget_folds_back();
+            Vector3d p = m.GetVertex(v), beside = m.VtxVerticesItr(v).Select(m.GetVertex).First();
+            Assert.False(r.folds_back(v));
+            m.SetVertex(v, p + 1.6 * (beside - p));
+            Assert.False(r.folds_back(v));      // (remembered)
+            if (fastSplit) r.FastSplitIteration(); else r.RemeshIteration();
+            Assert.True(r.folds_back(v));
+        }
     }
 }
