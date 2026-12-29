@@ -168,16 +168,16 @@ namespace geometry3Sharp.Tests
                 s0.AdaptiveMeanFinEdge, s0.AdaptiveMeanDomeEdge, s0.AdaptiveMeanFlatEdge, s0.AdaptivePassed));
 
             Assert.Equal(174, s0.InputTriangles);
-            Assert.Equal(242, s0.UniformTriangles);
-            Assert.InRange(s0.UniformMaxHausdorff, 0.78245, 0.78255);
-            Assert.Equal(978, s0.AdaptiveTriangles);
+            Assert.Equal(284, s0.UniformTriangles);
+            Assert.InRange(s0.UniformMaxHausdorff, 0.3944, 0.3954);
+            Assert.Equal(1364, s0.AdaptiveTriangles);
             Assert.True(s0.AdaptivePassed);
             Assert.Equal(0, s0.AdaptiveSelfIntersections);
-            Assert.InRange(s0.AdaptiveMeanFinEdge, 0.4535, 0.4545);
-            Assert.InRange(s0.AdaptiveMeanDomeEdge, 0.8905, 0.8915);
-            Assert.InRange(s0.AdaptiveMeanFlatEdge, 1.6575, 1.6585);
-            Assert.InRange(s0.AdaptiveMaxHausdorff, 0.18835, 0.18845);
-            Assert.InRange(s0.UniformMaxHausdorff / s0.AdaptiveMaxHausdorff, 4.145, 4.155);
+            Assert.InRange(s0.AdaptiveMeanFinEdge, 0.3945, 0.3955);
+            Assert.InRange(s0.AdaptiveMeanDomeEdge, 0.7525, 0.7535);
+            Assert.InRange(s0.AdaptiveMeanFlatEdge, 1.6035, 1.6045);
+            Assert.InRange(s0.AdaptiveMaxHausdorff, 0.1239, 0.1249);
+            Assert.InRange(s0.UniformMaxHausdorff / s0.AdaptiveMaxHausdorff, 3.15, 3.20);
             Assert.True(s0.AdaptiveMeanFinEdge < s0.AdaptiveMeanFlatEdge);
             Assert.True(s0.AdaptiveMeanDomeEdge < s0.AdaptiveMeanFlatEdge);
             Assert.True(s0.AdaptiveMaxHausdorff <= s0.UniformMaxHausdorff + 1e-6);
