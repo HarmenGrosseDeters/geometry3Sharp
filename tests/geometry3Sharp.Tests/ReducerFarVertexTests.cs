@@ -265,6 +265,7 @@ namespace geometry3Sharp.Tests
 
         class Watch : Reducer
         {
+            public int Triangles => mesh.TriangleCount;
             public double Farthest;     // outside the box, as a share of its diagonal
             readonly AxisAlignedBox3d box;
             public Watch(DMesh3 m) : base(m) { CheckSelfIntersections = false; box = m.GetBounds(); }
@@ -292,7 +293,22 @@ namespace geometry3Sharp.Tests
         [InlineData(0.0, 1 / 1099511627776.0, 0.08 * 3)]
         public void NewVertex_StaysInsideTheBoxOrNearIt(double turn, double scale, double tipAboveBox)
         {
-            const int n = 8;
+            DMesh3 m = Pyramid(8, turn, scale, tipAboveBox);
+            Watch now = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false, LimitOptimalPoint = false };
+            now.ReduceToTriangleCount(8);
+            old.ReduceToTriangleCount(8);
+            double tip = tipAboveBox * scale / m.GetBounds().DiagonalLength;
+            Assert.InRange(old.Farthest, 0.9 * tip, 1.1 * tip);
+            if (tip < 0.1)
+                Assert.Equal(old.Farthest, now.Farthest);
+            else
+                Assert.True(now.Farthest <= 0.1 + 1e-9, $"{now.Farthest}");
+            // (an edge whose best point is refused is collapsed onto itself instead of staying)
+            Assert.True(now.Triangles <= 8, $"{now.Triangles}");
+        }
+
+        static DMesh3 Pyramid(int n, double turn, double scale, double tipAboveBox)
+        {
             var m = new DMesh3(false);
             for (int j = 0; j <= n; ++j)
                 for (int i = 0; i < 4 * n; ++i) {
@@ -306,15 +322,74 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(a, b, b + 4 * n);
                     m.AppendTriangle(a, b + 4 * n, a + 4 * n);
                 }
-            Watch now = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false }, old = new Watch(new DMesh3(m)) { PreserveBoundaryShape = false, LimitOptimalPoint = false };
-            now.ReduceToTriangleCount(8);
-            old.ReduceToTriangleCount(8);
-            double tip = tipAboveBox * scale / m.GetBounds().DiagonalLength;
-            Assert.InRange(old.Farthest, 0.9 * tip, 1.1 * tip);
-            if (tip < 0.1)
-                Assert.Equal(old.Farthest, now.Farthest);
-            else
-                Assert.True(now.Farthest <= 0.1 + 1e-9, $"{now.Farthest}");
+            return m;
+        }
+
+        // the last step of the partitioned reduction works on a mesh of its own, whose box counts there
+        [Fact]
+        public void PartitionedReducer_HasTheLimitToo()
+        {
+            DMesh3 m = Pyramid(40, 0, 1, 24);
+            var pr = new PartitionedReducer { MinTriangles = 0, Configure = r => { r.AreaWeightedQuadrics = false; r.BoundaryQuadricWeight = 0; } };
+            DMesh3 c = pr.Reduce(m, 1e-4);
+            Assert.True(pr.UsedPartition);
+            AxisAlignedBox3d box = m.GetBounds();
+            double d = c.Vertices().Max(p => box.Distance(p)) / box.DiagonalLength;
+            Assert.True(d < 0.25, $"{d}, {c.TriangleCount} triangles");
+        }
+
+        // the target of a constraint takes the middle row of a sheet far out of its box: the edges between such vertices are never too far outside (they would come
+        // back into the queue forever)
+        [Fact]
+        public void RowOnATargetFarAway_IsReduced()
+        {
+            const int n = 12;
+            var m = new DMesh3(false);
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i)
+                    m.AppendVertex(new Vector3d(i, j, 0) / n);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int a = j * (n + 1) + i;
+                    m.AppendTriangle(a, a + 1, a + n + 2);
+                    m.AppendTriangle(a, a + n + 2, a + n + 1);
+                }
+            var constraints = new MeshConstraints();
+            var plane = new FarPlane();
+            for (int i = 1; i < n; ++i) {
+                int v = n / 2 * (n + 1) + i;
+                constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(plane));
+                if (i > 1)
+                    constraints.SetOrUpdateEdgeConstraint(m.FindEdge(v - 1, v), new EdgeConstraint(EdgeRefineFlags.NoConstraint, plane));
+            }
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var r = new Reducer(m) { MinimizeQuadricPositionError = false, CheckSelfIntersections = false, Progress = new ProgressCancel(() => watch.Elapsed.TotalSeconds > 3) };
+            r.SetExternalConstraints(constraints);
+            r.ReduceToTriangleCount(4);
+            Assert.True(watch.Elapsed.TotalSeconds < 3, $"{m.TriangleCount} left");
+            Assert.True(m.Vertices().Count(p => p.z == 5) is > 0 and < 3, $"{m.Vertices().Count(p => p.z == 5)} on the target");
+        }
+
+        class FarPlane : IProjectionTarget
+        {
+            public Vector3d Project(Vector3d p, int id = -1) => new Vector3d(p.x, p.y, 5);
+        }
+
+        // a projection target decides where the vertices lie, also far outside the box
+        [Fact]
+        public void PointsProjectedOnATarget_AreNotLimited()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 10 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            m = new DMesh3(m, true);
+            DMesh3 now = new DMesh3(m), old = new DMesh3(m);
+            foreach (DMesh3 c in new[] { now, old }) {
+                var r = new Reducer(c) { ProjectionMode = Reducer.TargetProjectionMode.Inline, CheckSelfIntersections = false, LimitOptimalPoint = c == now };
+                r.SetProjectionTarget(new FarPlane());
+                r.ReduceToTriangleCount(m.TriangleCount - 40);
+            }
+            Assert.Contains(now.Vertices(), p => p.z == 5);
+            Assert.Equal("", Invariance.Difference(old, now));
         }
 
         [Fact]
@@ -435,6 +510,58 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(c.BoundaryEdgeIndices().Count(), 4, 2 * n);
                 Assert.Equal("", Invariance.Difference(first = first ?? c, c));
             }
+        }
+
+        // the target of a constraint takes a line of vertices out of the box: an edge between two of them must not go back into the queue again and again
+        [Theory]
+        [InlineData(810)]
+        [InlineData(1939)]
+        [InlineData(2598)]
+        public void EdgesThatATargetTookOutOfTheBox_AreNotPutBackForEver(int seed)
+        {
+            var r = new Random(seed);
+            var gen = new Sphere3Generator_NormalizedCube() { EdgeVertices = 4 };
+            gen.Generate();
+            DMesh3 m = gen.MakeDMesh();
+            var target = new WavyPlane() { Height = 1.4 + 0.5 * r.NextDouble(), Wave = 0.05 * r.NextDouble() };
+            var c = new MeshConstraints();
+            int cur = 0;
+            foreach (int v in m.VertexIndices())
+                if (r.Next(m.VertexCount) == 0)
+                    cur = v;
+            var line = new HashSet<int> { cur };
+            var dir = new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5);
+            c.SetOrUpdateVertexConstraint(cur, new VertexConstraint(target));
+            for (int k = 0; k < 14; ++k) {
+                int best = -1;
+                double bestDot = -9;
+                foreach (int n in m.VtxVerticesItr(cur)) {
+                    double d = (m.GetVertex(n) - m.GetVertex(cur)).Normalized.Dot(dir);
+                    if (line.Contains(n) == false && m.VtxVerticesItr(n).Count(line.Contains) == 1 && d > bestDot) {
+                        bestDot = d;
+                        best = n;
+                    }
+                }
+                if (best < 0)
+                    break;
+                dir = (m.GetVertex(best) - m.GetVertex(cur)).Normalized;
+                c.SetOrUpdateVertexConstraint(best, new VertexConstraint(target));
+                c.SetOrUpdateEdgeConstraint(m.FindEdge(cur, best), new EdgeConstraint(EdgeRefineFlags.NoConstraint, target));
+                line.Add(best);
+                cur = best;
+            }
+            int polls = 0;
+            var reducer = new Reducer(m) { PreventFoldOver = false, Progress = new ProgressCancel(() => ++polls > 100000) };
+            reducer.SetExternalConstraints(c);
+            reducer.ReduceToTriangleCount(4 + r.Next(20));
+            Assert.True(polls < 10000, $"{polls} polls");
+            Assert.True(m.CachedBounds.Max.z > 1.35, "no vertex left the box: the test checks nothing");
+        }
+
+        class WavyPlane : IProjectionTarget
+        {
+            public double Height, Wave;
+            public Vector3d Project(Vector3d p, int id = -1) => new Vector3d(0.9 * p.x, 0.9 * p.y, Height + Wave * Math.Sin(5 * p.x + 7 * p.y));
         }
     }
 }
