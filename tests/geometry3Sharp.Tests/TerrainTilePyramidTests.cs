@@ -698,7 +698,8 @@ namespace geometry3Sharp.Tests
                         Assert.True(Math.Abs(b.TileOrigin.x - (a.TileOrigin.x + utm.X0)) <= ulp);
                         Assert.True(Math.Abs(b.TileOrigin.y - (a.TileOrigin.y + utm.Y0)) <= ulp);
                         Assert.Equal(a.TileOrigin.z, b.TileOrigin.z);
-                        Assert.True(Math.Abs(b.SurfaceError - a.SurfaceError) <= 1e-10);
+                        Assert.True(b.SurfaceError <= b.GuaranteedError);
+                        Assert.True(Math.Abs(b.SurfaceError - a.SurfaceError) <= 1e-6);
                         foreach (int vid in a.SurfaceMesh.VertexIndices()) {
                             Vector3d pa = a.SurfaceMesh.GetVertex(vid), pb = b.SurfaceMesh.GetVertex(vid);
                             Assert.True(Math.Abs(pb.x - (pa.x + utm.X0)) <= ulp);

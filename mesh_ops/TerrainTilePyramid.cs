@@ -352,6 +352,8 @@ namespace gs
             for (int idx = 0; idx < seamJobs.Count; ++idx) {
                 if (seamStatus[idx] == TerrainGridTinStatus.Cancelled)
                     return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
+                if (seamStatus[idx] == TerrainGridTinStatus.InvalidInput)
+                    return Fail(TerrainTilePyramidStatus.InvalidInput, "Seam input invalid: " + seamFail[idx]);
                 if (seamStatus[idx] != TerrainGridTinStatus.Ok && seamStatus[idx] != TerrainGridTinStatus.NoData)
                     return Fail(TerrainTilePyramidStatus.Failed, "Seam computation failed: " + seamFail[idx]);
                 var job = seamJobs[idx];
@@ -408,6 +410,8 @@ namespace gs
                             failing.Add(idx);
                             continue;
                         }
+                        if (rt.Status == TerrainGridTinStatus.InvalidInput)
+                            return Fail(TerrainTilePyramidStatus.InvalidInput, $"Tile ({tx},{ty}) level {l} input invalid: {rt.Message}");
                         if (rt.Status != TerrainGridTinStatus.Ok && rt.Status != TerrainGridTinStatus.NoData)
                             return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} failed ({rt.Status}): {rt.Message}");
                         if (rt.HasData && (!IsFinite(rt.SurfaceError) || !IsFinite(rt.NodeError) || rt.SurfaceError > eps))
@@ -836,7 +840,7 @@ namespace gs
             if (!hasData)
                 return new RawTile { HasData = false, Status = TerrainGridTinStatus.NoData };
 
-            var hook = new TerrainGridTinSeamHook {
+            TerrainGridTinSeamHook hook = (tilesX == 1 && tilesY == 1) ? null : new TerrainGridTinSeamHook {
                 GlobalX0 = g.X0,
                 GlobalY0 = g.Y0,
                 GlobalNX = g.NX,
