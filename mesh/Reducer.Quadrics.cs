@@ -145,6 +145,8 @@ namespace g3
 		{
             quadricOrigin = mesh.CachedBounds.Center;
             quadricScale = frame_scale_for(mesh.CachedBounds);
+            Vector3d size = mesh.CachedBounds.Diagonal * quadricScale;
+            farthestPoint = 0.5 * size + 0.05 * size.Length * Vector3d.One;
 
 			int NT = mesh.MaxTriangleID;
 			int NV = mesh.MaxVertexID;
@@ -210,33 +212,91 @@ namespace g3
             return n0.Dot(n1) < 0 && tri_normal(t0).Dot(tri_normal(t1)) < RimDot;
         }
 
+        // Two vertices count as the two sides of one place of a sheet if they are nearer to each other than this share of their distance from the rim (the
+        // sides meet at less than 0.6 degrees)
+        const double RimGap = 0.01;
+
         // The rims of sheets with two sides: edges whose triangles lie back to back and belong to two sides of the same sheet. That a triangle has a double is
-        // seen at its third vertex: the other triangle has the same one, or another vertex lies at its place (the sides may be cut into triangles differently).
-        // Without this, folds in closed meshes (noise, scans) and thin edges of solids would be held as well, and the surface around them would give way instead
-        List<int> find_rims()
+        // seen at its third vertex: another vertex, not joined to it by an edge, lies at its place (the sides may be cut into triangles differently; a third vertex
+        // that is on the rim itself has none, so the one of the other triangle counts as well). Without this, folds in closed meshes (noise, scans) and thin edges of solids would be held as well, and the surface around
+        // them would give way instead
+        internal List<int> find_rims()
         {
             var rims = new List<int>();
-            var count = new Dictionary<Vector3d, int>();        // the vertices at the places of the third vertices
+            // the third vertices whose double is looked for: in cells of a power of two about as large as the search distance, listed in each cell that they reach
+            var searched = new List<(int v, double r, int rim)>();
+            var cells = new Dictionary<(double size, double x, double y, double z), List<int>>();
+            var sizes = new List<double>();
+            var held = new List<bool>();
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID || is_rim(et.a, et.b) == false)
                     continue;
                 rims.Add(eid);
                 Index2i other = mesh.GetEdgeOpposingV(eid);
-                if (other.a != other.b)
-                    count[place(other.a)] = count[place(other.b)] = 0;
-            }
-            if (count.Count > 0) {
-                foreach (int vid in mesh.VertexIndices()) {
-                    Vector3d p = place(vid);
-                    if (count.TryGetValue(p, out int n))
-                        count[p] = n + 1;
+                held.Add(false);
+                Index2i ev = mesh.GetEdgeV(eid);
+                Vector3d a = in_frame(ev.a), along = in_frame(ev.b) - a;
+                double length = along.Length;
+                foreach (int v in new[] { other.a, other.b }) {
+                    double r = RimGap * (along.Cross(in_frame(v) - a).Length / length);
+                    if (MathUtil.IsFinite(r))
+                        search(v, r, rims.Count - 1);
                 }
             }
-            rims.RemoveAll(eid => { Index2i other = mesh.GetEdgeOpposingV(eid); return other.a != other.b && count[place(other.a)] < 2 && count[place(other.b)] < 2; });
-            return rims;
+            if (searched.Count > 0) {
+                foreach (int vid in mesh.VertexIndices()) {
+                    if (mesh.GetVtxEdgeCount(vid) == 0)
+                        continue;
+                    Vector3d p = in_frame(vid);
+                    foreach (double size in sizes) {
+                        if (cells.TryGetValue((size, cell(p.x, size), cell(p.y, size), cell(p.z, size)), out List<int> near) == false)
+                            continue;
+                        for (int k = near.Count - 1; k >= 0; --k) {
+                            var (v, r, rim) = searched[near[k]];
+                            if (held[rim])
+                                near.RemoveAt(k);       // (many copies of a sheet at one place: each is asked for once)
+                            else if (v != vid && p.DistanceSquared(in_frame(v)) <= r * r && mesh.FindEdge(v, vid) == DMesh3.InvalidID)
+                                held[rim] = true;
+                        }
+                    }
+                }
+            }
+            var result = new List<int>();
+            for (int i = 0; i < rims.Count; ++i) {
+                if (held[i])
+                    result.Add(rims[i]);
+            }
+            return result;
 
-            Vector3d place(int vid) => mesh.GetVertex(vid) + Vector3d.Zero;        // (-0 and 0 are the same place, with different hash codes)
+            Vector3d in_frame(int vid) => (mesh.GetVertex(vid) - quadricOrigin) * quadricScale;
+            double cell(double x, double size) => Math.Floor(x / size) + 0.0;        // (+ 0.0: no -0, which has another hash code)
+
+            void search(int v, double r, int rim)
+            {
+                double size = 1;
+                while (size < 2 * r) size *= 2;
+                while (size > 4 * r && size > 1e-300) size *= 0.5;
+                if (sizes.Contains(size) == false)
+                    sizes.Add(size);
+                searched.Add((v, r, rim));
+                Vector3d p = in_frame(v);
+                Vector3d lo = new Vector3d(cell(p.x - r, size), cell(p.y - r, size), cell(p.z - r, size)), hi = new Vector3d(cell(p.x + r, size), cell(p.y + r, size), cell(p.z + r, size));
+                foreach (double x in ends(lo.x, hi.x))
+                    foreach (double y in ends(lo.y, hi.y))
+                        foreach (double z in ends(lo.z, hi.z)) {
+                            if (cells.TryGetValue((size, x, y, z), out List<int> list) == false)
+                                cells[(size, x, y, z)] = list = new List<int>();
+                            list.Add(searched.Count - 1);
+                        }
+            }
+
+            // (a cell is at least twice the search distance wide, so the search reaches at most two)
+            IEnumerable<double> ends(double lo, double hi)
+            {
+                yield return lo;
+                if (hi != lo) yield return hi;
+            }
         }
 
         // the plane through an edge, perpendicular to its triangle t, at both ends
