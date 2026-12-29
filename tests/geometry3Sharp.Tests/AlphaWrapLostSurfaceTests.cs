@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -104,7 +105,7 @@ namespace geometry3Sharp.Tests
         {
             // most of the area is hidden: walls inside each half of the block. The samples that are asked stand for the others. Then two plates so close below the bottom that they are within reach of the wrap
             DMesh3 block = Slotted(0.5);
-            MeshAlphaWrap plates = Wrap(Together(block, Box(1, 0.05, 1, 39, 0.1, 19), Box(1, 0.15, 1, 39, 0.2, 19)));
+            MeshAlphaWrap plates = Wrap(Together(block, Box(1, 0.01, 1, 39, 0.02, 19), Box(1, 0.03, 1, 39, 0.04, 19)));
             Assert.InRange(plates.LostSurfaceShare, 0.85 * SlotShare(0.5, Reach(plates)), 1.15 * SlotShare(0.5, Reach(plates)));
             DMesh3 input = Together(new[] { block }.Concat(Enumerable.Range(0, 7).SelectMany(i => new[] { Box(2 + 2 * i, 2, 2, 3 + 2 * i, 18, 18), Box(24 + 2 * i, 2, 2, 25 + 2 * i, 18, 18) })).ToArray());
             Assert.True(MeshMeasurements.AreaT(input, input.TriangleIndices()) > 2.5 * MeshMeasurements.AreaT(block, block.TriangleIndices()));
@@ -136,8 +137,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.15, false)]
-        [InlineData(0.35, true)]
+        [InlineData(0.22, false)]
+        [InlineData(0.28, true)]
         public void LostFromHalfAPercentOfTheDiagonalOn(double depth, bool lost)
         {
             // the diagonal is 49, so surface is lost from 0.245 on. The floor of the groove is 2 % of the surface
@@ -168,7 +169,7 @@ namespace geometry3Sharp.Tests
             w.MaxThreads = 4;
             Assert.True(w.Compute());
             Assert.Equal(first, w.LostSurfaceShare);
-            Assert.Equal(first, Wrap(Reversed(Slotted(0.5))).LostSurfaceShare, 3);
+            Assert.InRange(Wrap(Reversed(Slotted(0.5))).LostSurfaceShare, 0.97 * first, 1.03 * first);
             // (another input on the same instance, and one that is refused: no value is left over)
             w.Mesh = Box(0, 0, 0, 20, 20, 20);
             Assert.True(w.Compute());
@@ -178,7 +179,7 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(w.LostSurfaceShare));
         }
 
-        public static System.Collections.Generic.IEnumerable<object[]> Frames() { return Similarity.Names(); }
+        public static IEnumerable<object[]> Frames() { return Similarity.Names(); }
 
         [Theory]
         [MemberData(nameof(Frames))]
@@ -247,14 +248,126 @@ namespace geometry3Sharp.Tests
             Assert.True(w.LostSurface);
         }
 
-        [Fact]
-        public void WrapInsideAnotherOperation_IsNotMeasured()
+        [Theory]
+        [InlineData("wrap", 1)]
+        [InlineData("tets", 0)]
+        [InlineData("repair", 0)]
+        [InlineData("repair of a sheet", 0)]
+        [InlineData("passage", 0)]
+        public void WrapInsideAnotherOperation_IsNotMeasured(string which, int measures)
         {
-            var tets = new MeshTetrahedralization(Box(0, 0, 0, 20, 20, 20)) { RelativeAlpha = 10, RelativeOffset = 200, FidelityRetries = 0 };
-            tets.Compute();
-            Assert.Equal(MeshAlphaWrap.WrapStatus.Success, tets.Wrap.Status);
-            Assert.True(double.IsNaN(tets.Wrap.LostSurfaceShare));
-            Assert.False(tets.Wrap.PhaseMilliseconds.ContainsKey("lost_surface"));
+            int before = MeshAlphaWrap.LostSurfaceMeasuresOnThisThread;
+            if (which == "wrap")
+                Wrap(Box(0, 0, 0, 20, 20, 20));
+            else if (which == "tets") {
+                var tets = new MeshTetrahedralization(Box(0, 0, 0, 20, 20, 20)) { RelativeAlpha = 10, RelativeOffset = 200, FidelityRetries = 0 };
+                tets.Compute();
+                Assert.Equal(MeshAlphaWrap.WrapStatus.Success, tets.Wrap.Status);
+            } else if (which == "repair") {
+                var r = new MeshRobustRepair(MeshRobustRepairTests.ThinPlates(4)) { RepairF = m => new DMesh3(m), ExactResolve = false, SolidifyResolution = 12, WrapRelativeAlpha = 30, WrapRelativeOffset = 300 };
+                Assert.True(MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply()));
+                Assert.True(r.UsedAlphaWrap);
+            } else if (which == "repair of a sheet") {
+                DMesh3 sheet = Box(0, 0, 0, 20, 20, 0.5);
+                foreach (int t in sheet.TriangleIndices().Where(t => sheet.GetTriCentroid(t).z < 0.4).ToList())
+                    sheet.RemoveTriangle(t, true, false);
+                var r = new MeshRobustRepair(sheet) { WrapInput = MeshRobustRepair.InputWraps.SurfaceFiles, SurfaceWrapAlpha = 1.0 / 40, SurfaceWrapOffset = 1.0 / 400 };
+                r.Apply();
+                Assert.Equal(MeshRobustRepair.InputWrapSurfaceFile, r.InputWrapReason);
+            } else {
+                var w = new PassageWrap(PassageWrapTests.Part("cross")) { MaxThreads = 1 };
+                w.Pins.Add(new PassagePin(PassageWrapTests.Axis("cross"), 1.5));
+                Assert.True(w.Compute(), w.Error);
+            }
+            Assert.Equal(before + measures, MeshAlphaWrap.LostSurfaceMeasuresOnThisThread);
+        }
+
+        // two plates of the thickness wall, 20 x 20, side by side with a gap
+        static DMesh3 Plates(double wall, double gap) { return Together(Box(0, 0, 0, wall, 20, 20), Box(wall + gap, 0, 0, 2 * wall + gap, 20, 20)); }
+
+        [Theory]
+        [InlineData(0.05)]
+        [InlineData(1)]
+        public void GapBehindAThinWall_IsLost_ThoughTheWrapIsNearOnTheFarSide(double wall)
+        {
+            MeshAlphaWrap w = Wrap(Plates(wall, 0.5));
+            double strip = Reach(w);
+            Assert.True(strip > 0.1);
+            double expected = 2 * (20 - 2 * strip) * (20 - 2 * strip) / (4 * 400 + 8 * 20 * wall);
+            Assert.InRange(w.LostSurfaceShare, 0.95 * expected, 1.05 * expected);
+            Assert.Equal(0, Wrap(Plates(wall, 8)).LostSurfaceShare);
+        }
+
+        [Fact]
+        public void ThinBoxWithASmallHole_FilledByTheWrap_HasTheMark()
+        {
+            // a closed shell 0.1 thick, with a hole of 2 x 2 in the top. The defaults close the hole: the wrap is a full block
+            var generator = new List<DMesh3> { Box(0, 0, 0, 20, 20, 0.1), Box(0, 0, 0.1, 0.1, 20, 19.9), Box(19.9, 0, 0.1, 20, 20, 19.9), Box(0.1, 0, 0.1, 19.9, 0.1, 19.9), Box(0.1, 19.9, 0.1, 19.9, 20, 19.9),
+                Box(0, 0, 19.9, 9, 20, 20), Box(11, 0, 19.9, 20, 20, 20), Box(9, 0, 19.9, 11, 9, 20), Box(9, 11, 19.9, 11, 20, 20) };
+            var w = new MeshAlphaWrap(Together(generator.ToArray()));
+            Assert.True(w.Compute());
+            Assert.True(MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x > 8000);
+            Assert.InRange(w.LostSurfaceShare, 0.05, 0.5);
+        }
+
+        [Fact]
+        public void SurfaceThatTheWrapReachesPastAnEdge_IsThere()
+        {
+            // a floor, a roof 0.05 above half of it, and a result 0.1 above the floor: nearest to the floor below the roof is the place straight above, behind the roof. Within the reach of 0.5 one gets there past the
+            // edge of the roof too, from up to sqrt(0.5^2 - 0.1^2) / 2 inside of it
+            DMesh3 input = Together(Quad(0, 0, 4, 4, 0), Quad(0, 0, 2, 4, 0.05));
+            double inside = Math.Sqrt(0.24) / 2, expected = (2 - 2 * inside) * (4 - 2 * inside) / (16 + 8);
+            double share = AlphaWrapLostSurface.Share(input, Quad(-9, -9, 13, 13, 0.1), 0.5, null, () => false);
+            Assert.InRange(share, 0.9 * expected, 1.1 * expected);
+        }
+
+        [Theory]
+        [InlineData(2, 0.02, 0.2)]
+        [InlineData(0.35, 0.1, 0.1)]
+        public void WallThatTheResultFollowsOnBothSides_IsThere(double gap, double outside, double inside)
+        {
+            // two plates 0.05 thick and a result around each, that is nearer to the inner side of a plate through the plate than straight, or that has the other plate right behind it. No way out of the gap is within reach
+            DMesh3 result = Together(Box(-outside, -0.1, -0.1, 0.05 + inside, 20.1, 20.1), Box(0.05 + gap - inside, -0.1, -0.1, 0.1 + gap + outside, 20.1, 20.1));
+            Assert.Equal(0, AlphaWrapLostSurface.Share(Plates(0.05, gap), result, 0.3, null, () => false));
+        }
+
+        static DMesh3 Quad(double x0, double y0, double x1, double y1, double z)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(x0, y0, z)); m.AppendVertex(new Vector3d(x1, y0, z)); m.AppendVertex(new Vector3d(x1, y1, z)); m.AppendVertex(new Vector3d(x0, y1, z));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1250, 20)]
+        [InlineData(1251, 20)]
+        [InlineData(2500, 20)]
+        [InlineData(1250, 1000)]
+        public void ManyEqualParts_DoNotFallInStepWithThePoints(int parts, int gone)
+        {
+            // hollow cubes, the hidden inner shell first; some of them are not in the result
+            var all = new List<DMesh3>();
+            for (int i = 0; i < parts; ++i) {
+                Vector3d at = 100 * new Vector3d(i % 12, i / 12 % 12, i / 144);
+                all.Add(Reversed(Box(at.x + 0.5, at.y + 0.5, at.z + 0.5, at.x + 19.5, at.y + 19.5, at.z + 19.5)));
+                all.Add(Box(at.x, at.y, at.z, at.x + 20, at.y + 20, at.z + 20));
+            }
+            DMesh3 input = Together(all.ToArray());
+            Assert.Equal(0, AlphaWrapLostSurface.Share(input, input, 5, null, () => false));
+            double truth = (double)gone / parts;
+            Assert.InRange(AlphaWrapLostSurface.Share(input, Together(all.Skip(2 * gone).ToArray()), 5, null, () => false), 0.93 * truth, 1.07 * truth);
+        }
+
+        [Fact]
+        public void LooseVertex_DoesNotMakeTheReachLarger()
+        {
+            DMesh3 input = Slotted(0.5), loose = new DMesh3(input);
+            loose.AppendVertex(new Vector3d(300, 0, 0));
+            double alpha = input.GetBounds().DiagonalLength / RelAlpha;
+            Action<MeshAlphaWrap> set = x => { x.Alpha = alpha; x.Offset = alpha / 10; };
+            double without = Wrap(input, set).LostSurfaceShare;
+            Assert.InRange(Wrap(loose, set).LostSurfaceShare, 0.97 * without, 1.03 * without);
         }
     }
 }

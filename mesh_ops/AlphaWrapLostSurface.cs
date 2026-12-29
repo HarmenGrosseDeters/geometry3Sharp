@@ -23,12 +23,14 @@ namespace gs
 
         // (a stage of another operation has its own measures, or none that needs this one)
         internal bool MeasureLostSurface = true;
+        [ThreadStatic] internal static int LostSurfaceMeasuresOnThisThread;     // for the tests
 
         // on the final Result, in the coordinates of the input
         void measure_lost_surface()
         {
             if (MeasureLostSurface == false || Result == null || Mesh == null || (Status != WrapStatus.Success && Status != WrapStatus.PointLimitReached))
                 return;
+            ++LostSurfaceMeasuresOnThisThread;
             phaseTimer.Restart();
             // (a fitted surface lies on the input)
             double explained = FitReport != null && FitReport.KeptPlainWrap == false ? 0 : UsedOffset;
@@ -140,12 +142,13 @@ namespace gs
         {
             Vector3d a = result.GetTriVertex(t, 0), b = result.GetTriVertex(t, 1), c = result.GetTriVertex(t, 2);
             var q = new DistPoint3Triangle3(p, new Triangle3d(a, b, c));
-            double distance = Math.Sqrt(q.GetSquared());
-            if (distance > reach)
+            if (q.GetSquared() > reach * reach)
                 return false;
+            // (the length of the way itself, not of the squared distance: far from the origin the two round differently, and the ray needs a unit direction)
             Vector3d way = q.TriangleClosest - p;
+            double distance = way.Length;
             // (p lies on the input up to rounding, and a fitted result does too)
-            return distance <= 2 * step || input.FindNearestHitTriangle(new Ray3d(p + (step / distance) * way, way / distance, true), distance - 2 * step) == DMesh3.InvalidID;
+            return distance <= 2 * step || input.FindNearestHitTriangle(new Ray3d(p + (step / distance) * way, way / distance), distance - 2 * step) == DMesh3.InvalidID;
         }
 
         // the place of p along a curve through the box that keeps near points together (Morton order): the points are asked in this order, as neighbours are mostly blocked by the same triangles
