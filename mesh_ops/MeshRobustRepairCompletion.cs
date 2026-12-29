@@ -83,7 +83,7 @@ namespace gs
             InputWraps wrapInput = WrapInput;
             bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
-            inputWrapFailed = false;
+            inputWrapFailed = wrapOfFileFailed = false;
             bool wrapsFilled = wrapInput != InputWraps.None && AlphaWrapFallback, wrapsSurfaces = wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? copy_to_read() : null;
             if (given == null && markLostSurface)
@@ -130,6 +130,9 @@ namespace gs
             lossesOfAll = ResultLosses;
             if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
                 mark_lost_pieces(given);
+            // (the grid and the wrap move all surface: there a very thin part has other places)
+            if (ok && markLostSurface && (ResultPath == ResultPaths.Repair || ResultPath == ResultPaths.ExactResolve) && CancelF() == false)
+                mark_thin_parts(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
                 && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;
@@ -143,11 +146,15 @@ namespace gs
             // (with RefuseOpenSurfaces its reasons come first)
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
                 ok = false;
+            // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
+            if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
+                mark_lost_solid(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;
             if (WallsAcrossBodies > 0 || WallsUnderAHole > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
+            NextStep = next_step(given, ok, lossesOfAll);
             resultTree = null;
             check_read_copy();
             return ok;
@@ -266,7 +273,7 @@ namespace gs
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
-            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,

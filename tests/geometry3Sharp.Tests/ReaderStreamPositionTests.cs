@@ -108,6 +108,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, builder.Meshes.Sum(m => m.TriangleCount));
         }
 
+        [Fact]
+        public void TextStlDirectlyBehindABinaryOne_IsRead()
+        {
+            var box = new TrivialBox3Generator();
+            box.Generate();
+            byte[] first = Bytes("stl", true, box.MakeDMesh()), second = Bytes("stl", false, box.MakeDMesh());
+            using var stream = new MemoryStream();
+            stream.Write(first, 0, first.Length);
+            stream.Write(second, 0, second.Length);
+            stream.Position = first.Length;
+            var builder = new DMesh3Builder();
+
+            IOReadResult result = StandardMeshReader.ReadFile(stream, "stl", ReadOptions.Defaults, builder);
+
+            Assert.True(result.code == IOCode.Ok, result.message);
+            Assert.Equal(12, builder.Meshes.Sum(m => m.TriangleCount));
+        }
+
         // (bytes behind the last triangle of the first file are ignored when it is read; from inside it the read fails all the same)
         [Fact]
         public void StreamLeftInsideABinaryFileWithBytesBehindIt_IsAnError()

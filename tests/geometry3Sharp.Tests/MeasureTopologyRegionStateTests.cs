@@ -175,13 +175,13 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(far, new Vector3d(5, 0.3, 0));
             MeshEditor.Append(b, far);
             int all = 0;
-            var full = new MeshHausdorffDistance(a, b) { Tolerance = 1e-3, CancelF = () => { ++all; return false; } };
+            var full = new MeshHausdorffDistance(a, b) { Tolerance = 1e-3, PatchBound = false, CancelF = () => { ++all; return false; } };
             Assert.True(full.Compute());
             Assert.True(full.Converged && full.LowerBound > 4.9);
             Assert.True(all > 2);
             for (int stop = 1; stop <= all; ++stop) {
                 int polls = 0;
-                var h = new MeshHausdorffDistance(a, b) { Tolerance = 1e-3, CancelF = () => ++polls >= stop };
+                var h = new MeshHausdorffDistance(a, b) { Tolerance = 1e-3, PatchBound = false, CancelF = () => ++polls >= stop };
                 Assert.False(h.Compute());
                 Assert.False(h.Converged && h.UpperBound < full.LowerBound);
                 Assert.True(double.IsNaN(h.UpperBound) || h.UpperBound >= full.LowerBound, "poll " + stop + ": " + h.LowerBound + " to " + h.UpperBound);

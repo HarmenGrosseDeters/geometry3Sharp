@@ -43,7 +43,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Mesh2Status.Success, output.Status);
             Assert.False(output.SteinerLimitReached);
             Assert.True(report.Ok, report.ToString());
-            Assert.True(report.MergeZoneExcused > 0, "no triangle excused in a merge zone: the case no longer reaches the apex");
+            // With the exact shared-endpoint apex in PairOf (kind == 1), t1 no longer rounds outside [0, 1] at UTM coordinates,
+            // so refinement stops cleanly without cascading into the 2^-41 merge zone (648 triangles in conforming mode).
+            Assert.True(report.BelowAngle > 0, "expected forced small-angle triangles at the 0.67-degree hull corner");
+            Assert.True(output.Triangles.Length < 1000, "unexpected cascade: " + output.Triangles.Length + " triangles");
         }
 
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });

@@ -1769,6 +1769,8 @@ namespace g3
                         }
                     }
 
+                    if (builder is DMesh3Builder dmb)
+                        dmb.ReserveActiveMesh(mesh.Vertices.Count, mesh.Triangles.Count);
                     int[] map = new int[mesh.Vertices.Count];
                     for (int i = 0; i < mesh.Vertices.Count; ++i) {
                         if ((i & 4095) == 0)
