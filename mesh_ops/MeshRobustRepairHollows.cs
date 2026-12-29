@@ -976,32 +976,84 @@ namespace gs
         {
             if (walls.Count == 0 || cancelF())
                 return null;
-            DMesh3 inner = joined(walls);
-            var tree = new DMeshAABBTree3(inner, true);
+            var tree = new DMeshAABBTree3(joined(walls), true);
             tree.FastWindingNumber(Vector3d.Zero);
-            var outer = new DMesh3(result);
-            var comps = new MeshConnectedComponents(outer);
+            var comps = new MeshConnectedComponents(result);
             comps.FindConnectedT();
+            var inWalls = new List<int[]>();
             foreach (var comp in comps.Components)
-                if (lies_in(tree, outer, comp.Indices))
-                    foreach (int t in comp.Indices)
-                        outer.RemoveTriangle(t);
+                if (lies_in(tree, result, comp.Indices))
+                    inWalls.Add(comp.Indices);
             // (contentsToo false: does the wall by itself fit?)
             Shell[] kept = contentsToo ? shells : new Shell[0];
             List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall, keep), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall, keep);
             if (bodies == null || hollows == null)
                 return null;
-            // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
-            inner.ReverseOrientation();
-            MeshEditor.AppendKeepingNormals(outer, inner);
-            foreach (DMesh3 body in bodies)
-                MeshEditor.AppendKeepingNormals(outer, body);
-            foreach (DMesh3 hollow in hollows) {
+            foreach (DMesh3 hollow in hollows)
                 hollow.ReverseOrientation();
-                MeshEditor.AppendKeepingNormals(outer, hollow);
+            Func<List<int[]>, List<DMesh3>, DMesh3> with_walls = (gone, outward) => {
+                var outer = new DMesh3(result);
+                foreach (int[] triangles in gone)
+                    foreach (int t in triangles)
+                        if (outer.IsTriangle(t))
+                            outer.RemoveTriangle(t);
+                // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
+                DMesh3 inner = joined(outward);
+                inner.ReverseOrientation();
+                MeshEditor.AppendKeepingNormals(outer, inner);
+                foreach (DMesh3 body in bodies)
+                    MeshEditor.AppendKeepingNormals(outer, body);
+                foreach (DMesh3 hollow in hollows)
+                    MeshEditor.AppendKeepingNormals(outer, hollow);
+                var whole = new DMesh3(outer, true);
+                return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
+            };
+            DMesh3 fits = with_walls(inWalls, walls);
+            if (fits != null || cancelF())
+                return fits;
+            // (result can have a wall as a body, turned outward and moved a little by the rounding: then the two cross each other, and what it was moved away from can cross the
+            // wall. It is turned back where it lies)
+            var moved = new List<DMesh3>(walls);
+            var copies = new List<int[]>(inWalls);
+            double near = MaxMoved * MeshRobustRepairLostParts.diagonal(result.CachedBounds);
+            for (int i = 0; i < walls.Count; ++i) {
+                int[] copy = copy_of(walls[i], result, comps, near);
+                if (copy == null)
+                    continue;
+                moved[i] = new DSubmesh3(result, copy).SubMesh;
+                copies.Add(copy);
             }
-            var whole = new DMesh3(outer, true);
-            return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
+            return copies.Count > inWalls.Count ? with_walls(copies, moved) : null;
+        }
+        // how far the rounding may move a vertex, by default (MeshRobustRepair.RoundingMaxDisplacement), as a share of the diagonal of the mesh
+        const double MaxMoved = 1e-5;
+
+        // the component of m that is the wall up to near: each lies on the other, with as many triangles (it was moved, not cut: so most others are not asked). null if there is
+        // none, or more than one: with one of two turned, the other would fill the space
+        static int[] copy_of(DMesh3 wall, DMesh3 m, MeshConnectedComponents comps, double near)
+        {
+            int[] found = null;
+            DMeshAABBTree3 wallTree = null;
+            foreach (var comp in comps.Components) {
+                if (comp.Indices.Length != wall.TriangleCount)
+                    continue;
+                wallTree = wallTree ?? new DMeshAABBTree3(wall, true);
+                if (Array.TrueForAll(comp.Indices, t => on_face(wallTree, m, t, near)) == false)
+                    continue;
+                DMesh3 part = new DSubmesh3(m, comp.Indices).SubMesh;
+                var partTree = new DMeshAABBTree3(part, true);
+                foreach (int t in wall.TriangleIndices())
+                    if (on_face(partTree, wall, t, near) == false) {
+                        part = null;
+                        break;
+                    }
+                if (part == null)
+                    continue;
+                if (found != null)
+                    return null;
+                found = comp.Indices;
+            }
+            return found;
         }
 
         // result without the solids of the walls, but with the bodies in them and the parts (components of reading) that go through them, by an exact boolean; null
