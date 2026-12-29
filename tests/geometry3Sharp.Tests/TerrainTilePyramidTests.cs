@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using g3;
 using gs;
 using Xunit;
@@ -285,13 +286,12 @@ namespace geometry3Sharp.Tests
                     for (int tx = 0; tx < p.TilesX; ++tx) {
                         TerrainTile t = p.GetTile(tx, ty, l);
                         if (!t.HasData) continue;
-                        void CheckWallSide(bool isVert, int fixedIdx, double seamCoord, double s0, double s1, double expectedBotZ)
+                        void CheckWallSide(bool isVert, int fixedIdx, double seamCoord, double s0, double s1, double expectedBotZ, Vector3d expectedNormal)
                         {
                             var segs = ExtractSharedBoundaryEdges(g, t.SurfaceMesh, isVert, fixedIdx, seamCoord, s0, s1);
                             if (segs.Count == 0) return;
                             Assert.False(double.IsNaN(expectedBotZ));
                             double tol = 8.0 * 1.1102230246251565e-16 * (Math.Abs(seamCoord) + Math.Max(g.NX, g.NY) * g.CellSize) + 1e-12 * g.CellSize;
-                            // Every wall bottom vertex on this seam must have z <= expectedBotZ + 1e-12 and strictly below segment endpoints.
                             int wallTriCount = 0;
                             foreach (int tid in t.MeshWithWalls.TriangleIndices()) {
                                 Index3i tr = t.MeshWithWalls.GetTriangle(tid);
@@ -299,18 +299,52 @@ namespace geometry3Sharp.Tests
                                 double ca = isVert ? a.x : a.y, cb = isVert ? b.x : b.y, cc = isVert ? c.x : c.y;
                                 if (Math.Abs(ca - seamCoord) <= tol && Math.Abs(cb - seamCoord) <= tol && Math.Abs(cc - seamCoord) <= tol) {
                                     wallTriCount++;
-                                    double minZ = Math.Min(a.z, Math.Min(b.z, c.z));
-                                    Assert.True(minZ <= expectedBotZ + 1e-12, $"Wall tri at ({tx},{ty}) L{l} stops at {minZ} > {expectedBotZ}");
+                                    double zTop = Math.Max(a.z, Math.Max(b.z, c.z));
+                                    double zBot = Math.Min(a.z, Math.Min(b.z, c.z));
+                                    Assert.True(zTop > expectedBotZ, $"Wall tri at ({tx},{ty}) L{l} top {zTop} <= {expectedBotZ}");
+                                    Assert.True(zBot <= expectedBotZ, $"Wall tri at ({tx},{ty}) L{l} bot {zBot} > {expectedBotZ}");
+                                    // Every wall vertex strictly below the surface edge is a bottom vertex and must lie at <= expectedBotZ.
+                                    int botCount = 0;
+                                    foreach (Vector3d v in new[] { a, b, c }) {
+                                        if (v.z <= expectedBotZ) botCount++;
+                                        else Assert.True(v.z > expectedBotZ, $"Wall vertex above bottom expected");
+                                    }
+                                    Assert.True(botCount == 1 || botCount == 2, $"Wall tri at ({tx},{ty}) L{l} expected 1 or 2 bottom verts, got {botCount}");
+                                    // Verify outward normal direction.
+                                    Vector3d nrm = t.MeshWithWalls.GetTriNormal(tid);
+                                    Assert.True(nrm.Dot(expectedNormal) > 0.999999, $"Wall normal {nrm} wrong direction (expected {expectedNormal}) at ({tx},{ty}) L{l}");
                                 }
                             }
                             Assert.Equal(2 * segs.Count, wallTriCount);
                         }
+                        void CheckNoWallOnOuterSide(bool isVert, double seamCoord)
+                        {
+                            double tol = 8.0 * 1.1102230246251565e-16 * (Math.Abs(seamCoord) + Math.Max(g.NX, g.NY) * g.CellSize) + 1e-12 * g.CellSize;
+                            foreach (int tid in t.MeshWithWalls.TriangleIndices()) {
+                                Index3i tr = t.MeshWithWalls.GetTriangle(tid);
+                                Vector3d a = t.MeshWithWalls.GetVertex(tr.a), b = t.MeshWithWalls.GetVertex(tr.b), c = t.MeshWithWalls.GetVertex(tr.c);
+                                double ca = isVert ? a.x : a.y, cb = isVert ? b.x : b.y, cc = isVert ? c.x : c.y;
+                                Assert.False(Math.Abs(ca - seamCoord) <= tol && Math.Abs(cb - seamCoord) <= tol && Math.Abs(cc - seamCoord) <= tol,
+                                    $"Unexpected wall tri on outer map border at ({tx},{ty}) L{l}");
+                            }
+                        }
                         double x0 = g.X0 + t.CellX0 * g.CellSize, x1 = g.X0 + t.CellX1 * g.CellSize;
                         double y0 = g.Y0 + t.CellY0 * g.CellSize, y1 = g.Y0 + t.CellY1 * g.CellSize;
-                        if (tx > 0) CheckWallSide(true, t.CellX0, x0, y0, y1, p.SeamBottomV[tx, ty]);
-                        if (tx + 1 < p.TilesX) CheckWallSide(true, t.CellX1, x1, y0, y1, p.SeamBottomV[tx + 1, ty]);
-                        if (ty > 0) CheckWallSide(false, t.CellY0, y0, x0, x1, p.SeamBottomH[tx, ty]);
-                        if (ty + 1 < p.TilesY) CheckWallSide(false, t.CellY1, y1, x0, x1, p.SeamBottomH[tx, ty + 1]);
+                        if (tx > 0) CheckWallSide(true, t.CellX0, x0, y0, y1, p.SeamBottomV[tx, ty], new Vector3d(-1, 0, 0));
+                        else CheckNoWallOnOuterSide(true, x0);
+                        if (tx + 1 < p.TilesX) CheckWallSide(true, t.CellX1, x1, y0, y1, p.SeamBottomV[tx + 1, ty], new Vector3d(1, 0, 0));
+                        else CheckNoWallOnOuterSide(true, x1);
+                        if (ty > 0) CheckWallSide(false, t.CellY0, y0, x0, x1, p.SeamBottomH[tx, ty], new Vector3d(0, -1, 0));
+                        else CheckNoWallOnOuterSide(false, y0);
+                        if (ty + 1 < p.TilesY) CheckWallSide(false, t.CellY1, y1, x0, x1, p.SeamBottomH[tx, ty + 1], new Vector3d(0, 1, 0));
+                        else CheckNoWallOnOuterSide(false, y1);
+                        // Also confirm total triangle count equals surface triangles + sum of shared wall quads only (no stray coastline walls).
+                        int sharedSegs =
+                            (tx > 0 ? ExtractSharedBoundaryEdges(g, t.SurfaceMesh, true, t.CellX0, x0, y0, y1).Count : 0) +
+                            (tx + 1 < p.TilesX ? ExtractSharedBoundaryEdges(g, t.SurfaceMesh, true, t.CellX1, x1, y0, y1).Count : 0) +
+                            (ty > 0 ? ExtractSharedBoundaryEdges(g, t.SurfaceMesh, false, t.CellY0, y0, x0, x1).Count : 0) +
+                            (ty + 1 < p.TilesY ? ExtractSharedBoundaryEdges(g, t.SurfaceMesh, false, t.CellY1, y1, x0, x1).Count : 0);
+                        Assert.Equal(t.SurfaceMesh.TriangleCount + 2 * sharedSegs, t.MeshWithWalls.TriangleCount);
                     }
                 }
             }
@@ -356,12 +390,23 @@ namespace geometry3Sharp.Tests
                     Mix(t); Mix(tr.a); Mix(tr.b); Mix(tr.c);
                 }
             }
+            MixD(p.SharedDatumZ);
+            Mix(p.TotalRescuePasses);
+            Mix(p.TotalRescuedSeams);
+            Mix(p.TotalRescuedNodes);
+            for (int sy = 1; sy < p.TilesY; ++sy)
+                for (int tx = 0; tx < p.TilesX; ++tx)
+                    MixD(p.SeamBottomH[tx, sy]);
+            for (int ty = 0; ty < p.TilesY; ++ty)
+                for (int sx = 1; sx < p.TilesX; ++sx)
+                    MixD(p.SeamBottomV[sx, ty]);
             for (int l = 0; l < p.LevelCount; ++l)
                 for (int ty = 0; ty < p.TilesY; ++ty)
                     for (int tx = 0; tx < p.TilesX; ++tx) {
                         TerrainTile t = p.GetTile(tx, ty, l);
                         Mix(tx); Mix(ty); Mix(l);
                         Mix(t.HasData ? 1 : 0);
+                        MixD(t.TileOrigin.x); MixD(t.TileOrigin.y); MixD(t.TileOrigin.z);
                         MixD(t.SurfaceError); MixD(t.NodeError);
                         HashMesh(t.SurfaceMesh);
                         HashMesh(t.MeshWithWalls);
@@ -526,8 +571,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(refTin.Result.VertexCount, t0.SurfaceMesh.VertexCount);
             Assert.Equal(refTin.Result.TriangleCount, t0.SurfaceMesh.TriangleCount);
             Assert.Equal(t0.SurfaceMesh.TriangleCount, t0.MeshWithWalls.TriangleCount);
-            for (int v = 0; v < refTin.Result.MaxVertexID; ++v)
-                Assert.Equal(refTin.Result.GetVertex(v), t0.SurfaceMesh.GetVertex(v));
+            Assert.Equal(refTin.SurfaceError, t0.SurfaceError);
+            Assert.Equal(refTin.NodeError, t0.NodeError);
+            for (int v = 0; v < refTin.Result.MaxVertexID; ++v) {
+                Assert.Equal(refTin.Result.IsVertex(v), t0.SurfaceMesh.IsVertex(v));
+                if (refTin.Result.IsVertex(v))
+                    Assert.Equal(refTin.Result.GetVertex(v), t0.SurfaceMesh.GetVertex(v));
+            }
+            for (int tr = 0; tr < refTin.Result.MaxTriangleID; ++tr) {
+                Assert.Equal(refTin.Result.IsTriangle(tr), t0.SurfaceMesh.IsTriangle(tr));
+                if (refTin.Result.IsTriangle(tr))
+                    Assert.Equal(refTin.Result.GetTriangle(tr), t0.SurfaceMesh.GetTriangle(tr));
+            }
         }
 
         [Fact]
@@ -631,13 +686,25 @@ namespace geometry3Sharp.Tests
             TerrainTilePyramid pUtm = Run(utm, tileSize: 16, levels: 3, eps: 0.1);
 
             Assert.Equal(0.0, MaxFloat32ReconstructedGap(pUtm, utm));
+            double ulp = 4.0 * 1.1102230246251565e-16 * Math.Max(Math.Abs(utm.X0), Math.Abs(utm.Y0));
             for (int l = 0; l < 3; ++l)
                 for (int ty = 0; ty < pLocal.TilesY; ++ty)
                     for (int tx = 0; tx < pLocal.TilesX; ++tx) {
                         TerrainTile a = pLocal.GetTile(tx, ty, l);
                         TerrainTile b = pUtm.GetTile(tx, ty, l);
+                        Assert.Equal(a.SurfaceMesh.VertexCount, b.SurfaceMesh.VertexCount);
                         Assert.Equal(a.SurfaceMesh.TriangleCount, b.SurfaceMesh.TriangleCount);
                         Assert.Equal(a.MeshWithWalls.TriangleCount, b.MeshWithWalls.TriangleCount);
+                        Assert.True(Math.Abs(b.TileOrigin.x - (a.TileOrigin.x + utm.X0)) <= ulp);
+                        Assert.True(Math.Abs(b.TileOrigin.y - (a.TileOrigin.y + utm.Y0)) <= ulp);
+                        Assert.Equal(a.TileOrigin.z, b.TileOrigin.z);
+                        Assert.True(Math.Abs(b.SurfaceError - a.SurfaceError) <= 1e-10);
+                        foreach (int vid in a.SurfaceMesh.VertexIndices()) {
+                            Vector3d pa = a.SurfaceMesh.GetVertex(vid), pb = b.SurfaceMesh.GetVertex(vid);
+                            Assert.True(Math.Abs(pb.x - (pa.x + utm.X0)) <= ulp);
+                            Assert.True(Math.Abs(pb.y - (pa.y + utm.Y0)) <= ulp);
+                            Assert.Equal(pa.z, pb.z);
+                        }
                     }
         }
 
@@ -751,12 +818,159 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, p.TilesX);
             Assert.Equal(new[] { 0.5, 2.0 }, p.LevelErrors);
 
-            // Cancellation
+            // Cancellation (thread-safe callback) followed by clean reuse.
             int calls = 0;
-            p.CancelF = () => ++calls >= 2;
+            p.CancelF = () => Interlocked.Increment(ref calls) >= 2;
             Assert.False(p.Compute());
             Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.Status);
             Assert.Null(p.GetTile(0, 0, 0));
+
+            p.CancelF = () => false;
+            Assert.True(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.Ok, p.Status);
+            Assert.NotNull(p.GetTile(0, 0, 0));
+        }
+
+        [Fact]
+        public void ExtremeCoordinatesAndOverflow_RejectedCleanly()
+        {
+            var g = HillsAndCliffs(17, 17);
+            var p = new TerrainTilePyramid { Grid = g, TileSize = 8, LevelCount = 1, HeightError = 1e308 };
+            Assert.False(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
+
+            var gLow = new HeightGrid(new double[25], 5, 5, 0, 0, 1.0);
+            for (int k = 0; k < gLow.Z.Length; ++k) gLow.Z[k] = -1e308;
+            p.Grid = gLow; p.TileSize = 2; p.LevelCount = 2; p.HeightError = 1e307;
+            Assert.False(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
+
+            var gHigh = new HeightGrid(new double[25], 5, 5, 0, 0, 1.0);
+            for (int k = 0; k < gHigh.Z.Length; ++k) gHigh.Z[k] = 1e308;
+            p.Grid = gHigh; p.HeightError = 1e295; p.LevelCount = 1;
+            Assert.True(p.Compute(), p.Status + ": " + p.Message);
+            Assert.Equal(1e308, p.SharedDatumZ);
+
+            // WorldRoundingMargin overflow / NaN cases (flat far from origin; tiny CellSize with step).
+            var gFar = new HeightGrid(new double[25], 5, 5, 1e180, 0, 1.0);
+            p.Grid = gFar; p.TileSize = 2; p.LevelCount = 1; p.HeightError = 0.1;
+            Assert.False(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
+
+            var gTiny = new HeightGrid(new double[25], 5, 5, 0, 0, 1e-320);
+            gTiny[1, 0] = 1.0;
+            p.Grid = gTiny;
+            Assert.False(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
+
+            // Invalid CellSize / origin
+            foreach (double badCell in new[] { 0.0, -1.0, double.NaN, double.PositiveInfinity }) {
+                p.Grid = new HeightGrid(new double[25], 5, 5, 0, 0, badCell);
+                Assert.False(p.Compute());
+                Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
+            }
+            p.Grid = new HeightGrid(new double[25], 5, 5, double.NaN, 0, 1.0);
+            Assert.False(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.Status);
+
+            // TerrainGridTin partial seam array must be rejected by EmitFrozenSide.
+            var tinPartial = new TerrainGridTin {
+                Grid = new HeightGrid(new double[25], 5, 5, 0, 0, 1.0),
+                Epsilon = 0.1,
+                SeamHook = new TerrainGridTinSeamHook {
+                    GlobalX0 = 0, GlobalY0 = 0, GlobalNX = 5, GlobalNY = 5, OriginI = 0, OriginJ = 0,
+                    FrozenSouth = new[] { 1, 3 }
+                }
+            };
+            Assert.False(tinPartial.Compute());
+            Assert.Equal(TerrainGridTinStatus.InvalidInput, tinPartial.Status);
+        }
+
+        [Fact]
+        public void SmallTilesSingleLevelAndOneCellRemainder_AllValid()
+        {
+            TerrainTilePyramid p2 = Run(HillsAndCliffs(9, 9), tileSize: 2, levels: 2, eps: 0.2);
+            Assert.Equal(4, p2.TilesX);
+            AssertValidTileSurfaceAndWalls(p2, p2.Grid);
+            Assert.Null(CheckSameLevelSeams(p2, p2.Grid));
+            AssertCrossLevelWallsCoverAllPairs(p2, p2.Grid);
+
+            TerrainTilePyramid pRem = Run(HillsAndCliffs(18, 18), tileSize: 16, levels: 1, eps: 0.15);
+            Assert.Equal(2, pRem.TilesX);
+            Assert.Equal(1, pRem.LevelCount);
+            Assert.Equal(17, pRem.GetTile(1, 0, 0).CellX1);
+            AssertValidTileSurfaceAndWalls(pRem, pRem.Grid);
+            Assert.Null(CheckSameLevelSeams(pRem, pRem.Grid));
+            AssertCrossLevelWallsCoverAllPairs(pRem, pRem.Grid);
+        }
+
+        [Fact]
+        public void ScaleAndUtmSimilarity_RemainValidAndWatertight()
+        {
+            foreach (Similarity s in new[] { Similarity.Millimetre, Similarity.Kilometre, Similarity.Utm }) {
+                HeightGrid baseG = HillsAndCliffs(33, 33, x0: 0, y0: 0, cell: 1.0);
+                var z = baseG.Z.Select(v => s.Scale * v + s.Translation.z).ToArray();
+                var gs = new HeightGrid(z, baseG.NX, baseG.NY, s.Translation.x, s.Translation.y, s.Scale * baseG.CellSize);
+                TerrainTilePyramid ps = Run(gs, tileSize: 16, levels: 3, eps: 0.2 * s.Scale);
+                AssertValidTileSurfaceAndWalls(ps, gs);
+                Assert.Null(CheckSameLevelSeams(ps, gs));
+                AssertCrossLevelWallsCoverAllPairs(ps, gs);
+            }
+            // Combined UTM + Millimetre cell size (ulp / cell ~ 1e-6 >> 1e-9).
+            HeightGrid umBase = HillsAndCliffs(33, 33, x0: 0, y0: 0, cell: 1.0);
+            var umZ = umBase.Z.Select(v => 1e-3 * v).ToArray();
+            var umG = new HeightGrid(umZ, umBase.NX, umBase.NY, 632117.25, 5712043.5, 1e-3);
+            TerrainTilePyramid pUm = Run(umG, tileSize: 16, levels: 2, eps: 2e-4);
+            AssertValidTileSurfaceAndWalls(pUm, umG);
+            Assert.Null(CheckSameLevelSeams(pUm, umG));
+            AssertCrossLevelWallsCoverAllPairs(pUm, umG);
+        }
+
+        [Fact]
+        public void NoDataCheckerboardAtSeam_IsEdgeManifoldAndWithinError()
+        {
+            int n = 17;
+            var g = new HeightGrid(new double[n * n], n, n, 0, 0, 1.0);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    g[i, j] = 0.2 * Math.Sin(i * 0.5) * Math.Cos(j * 0.5);
+            // Diagonal checkerboard of NoData cells meeting right at seam x=8, node (8,8).
+            g[7, 7] = double.NaN;
+            g[9, 9] = double.NaN;
+            TerrainTilePyramid p = Run(g, tileSize: 8, levels: 2, eps: 0.1);
+            Assert.Null(CheckSameLevelSeams(p, g));
+            for (int l = 0; l < p.LevelCount; ++l)
+                for (int ty = 0; ty < p.TilesY; ++ty)
+                    for (int tx = 0; tx < p.TilesX; ++tx) {
+                        TerrainTile t = p.GetTile(tx, ty, l);
+                        if (!t.HasData) continue;
+                        Assert.True(t.SurfaceMesh.CheckValidity(true, FailMode.ReturnOnly));
+                        Assert.True(t.MeshWithWalls.CheckValidity(true, FailMode.ReturnOnly));
+                        foreach (int eid in t.MeshWithWalls.EdgeIndices()) {
+                            Index2i et = t.MeshWithWalls.GetEdgeT(eid);
+                            int tc = (et.a != DMesh3.InvalidID ? 1 : 0) + (et.b != DMesh3.InvalidID ? 1 : 0);
+                            Assert.True(tc == 1 || tc == 2);
+                        }
+                        HeightGrid sub = CopySubGrid(g, t.CellX0, t.CellY0, t.CellX1, t.CellY1);
+                        TerrainGridTin.ErrorOfTin(sub, t.SurfaceMesh, out _, out double se);
+                        Assert.True(se <= t.GuaranteedError);
+                    }
+        }
+
+        [Fact]
+        public void RescuePassLimit_ReturnsFailed()
+        {
+            var p = new TerrainTilePyramid {
+                Grid = MakeRoughTerrain(65, 65, 7),
+                TileSize = 16,
+                LevelCount = 3,
+                HeightError = 0.15,
+                UseWallLockedPrepass = false,
+                MaxRescuePassesOverride = 1
+            };
+            Assert.False(p.Compute());
+            Assert.Equal(TerrainTilePyramidStatus.Failed, p.Status);
+            Assert.Contains("rescue pass limit", p.Message);
         }
 
         [Fact]
@@ -776,6 +990,10 @@ namespace geometry3Sharp.Tests
                 sw1.Stop();
                 AssertValidTileSurfaceAndWalls(pE2, c.g);
                 AssertValidTileSurfaceAndWalls(pE2W, c.g);
+                Assert.Null(CheckSameLevelSeams(pE2, c.g));
+                Assert.Null(CheckSameLevelSeams(pE2W, c.g));
+                AssertCrossLevelWallsCoverAllPairs(pE2, c.g);
+                AssertCrossLevelWallsCoverAllPairs(pE2W, c.g);
                 Assert.Equal(0, pE2W.TotalRescuePasses);
 
                 long tE2 = TotalSurfaceTris(pE2), tE2W = TotalSurfaceTris(pE2W);

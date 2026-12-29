@@ -185,7 +185,7 @@ namespace gs
             bool EmitFrozenSide(int[] offsets, bool isVert, int fixedIdx)
             {
                 int maxIdx = isVert ? ny - 1 : nx - 1;
-                if (offsets.Length < 2 || offsets[0] < 0 || offsets[offsets.Length - 1] > maxIdx) return false;
+                if (offsets.Length < 2 || offsets[0] != 0 || offsets[offsets.Length - 1] != maxIdx) return false;
                 for (int k = 0; k + 1 < offsets.Length; ++k) {
                     int a = offsets[k], b = offsets[k + 1];
                     if (b <= a) return false;
@@ -267,6 +267,8 @@ namespace gs
             foreach (double z in g.Z) if (HeightGrid.IsData(z)) zmax = Math.Max(zmax, Math.Abs(z));
             double margin = 64 * 2.220446049250313e-16 * (1 + zmax) * Math.Max(nx, ny);      // rounding of the scan in index space
             margin += WorldRoundingMargin(g, hook);
+            if (!(margin >= 0) || double.IsNaN(margin) || double.IsInfinity(margin))
+                return Fail(TerrainGridTinStatus.InvalidInput, "the rounding margin of the grid is not finite");
             if (Epsilon <= 2 * margin)
                 return Fail(TerrainGridTinStatus.InvalidInput, "Epsilon " + Epsilon + " is below the rounding margin of the computation (" + 2 * margin + ")");
             double act = Epsilon - margin;               // a violation is an error above this
@@ -448,8 +450,10 @@ namespace gs
             int gnx = hook != null ? hook.GlobalNX : g.NX;
             int gny = hook != null ? hook.GlobalNY : g.NY;
             double extX = (gnx - 1) * g.CellSize, extY = (gny - 1) * g.CellSize;
-            double dx = u * (Math.Abs(gx0) + 2 * extX), dy = u * (Math.Abs(gy0) + 2 * extY);
-            double delta = Math.Sqrt(dx * dx + dy * dy);
+            double extMult = hook != null ? 3.0 : 2.0;
+            double dx = u * (Math.Abs(gx0) + extMult * extX), dy = u * (Math.Abs(gy0) + extMult * extY);
+            double dm = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            double delta = dm == 0 ? 0 : dm * Math.Sqrt((dx / dm) * (dx / dm) + (dy / dm) * (dy / dm));
             double d = 0;
             int nx = g.NX, ny = g.NY;
             for (int j = 0; j < ny; ++j)
@@ -459,7 +463,10 @@ namespace gs
                     if (i + 1 < nx && HeightGrid.IsData(g[i + 1, j])) d = Math.Max(d, Math.Abs(g[i + 1, j] - z));
                     if (j + 1 < ny && HeightGrid.IsData(g[i, j + 1])) d = Math.Max(d, Math.Abs(g[i, j + 1] - z));
                 }
-            return 2 * Math.Sqrt(2) * d / g.CellSize * delta;
+            if (d == 0) return 0;
+            double slope = d / g.CellSize;
+            if (double.IsInfinity(slope) || double.IsInfinity(delta)) return double.PositiveInfinity;
+            return 2 * Math.Sqrt(2) * slope * delta;
         }
 
         static IEnumerable<int> Marks(Mesh2Subsegment ss)

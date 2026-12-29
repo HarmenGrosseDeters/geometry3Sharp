@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Threading;
 using g3;
 
 namespace gs
@@ -15,11 +16,11 @@ namespace gs
     {
         /// <summary> All valid tiles converged with <c>SurfaceError &lt;= GuaranteedError</c> and watertight shared seams. </summary>
         Ok = 0,
-        /// <summary> Missing or invalid grid, tile size, level count, height error, or non-finite origin/cell size. </summary>
+        /// <summary> Missing or invalid grid, tile size, level count, height error, extreme coordinates, or non-finite origin/cell size. </summary>
         InvalidInput,
         /// <summary> The grid contains no valid cell with data at all. </summary>
         NoData,
-        /// <summary> A seam or tile triangulation failed to converge or failed inside the constrained mesher. </summary>
+        /// <summary> A seam or tile triangulation failed to converge, exceeded the rescue-pass limit, or failed inside the constrained mesher. </summary>
         Failed,
         /// <summary> Computation was cancelled via <see cref="TerrainTilePyramid.CancelF"/>. </summary>
         Cancelled
@@ -63,9 +64,11 @@ namespace gs
         /// </summary>
         public DMesh3 SurfaceMesh { get; }
         /// <summary>
-        /// Strictly 2-manifold render mesh containing <see cref="SurfaceMesh"/> plus vertical downward walls along
-        /// shared interior seams backed by data on both sides, extending to per-seam common bottoms so adjacent tiles
-        /// at any level pair meet with no visible cracks and without knowing the neighbour's level.
+        /// Edge-manifold render mesh (1 or 2 incident triangles per edge, consistent outward orientation; NoData diagonal
+        /// checkerboards can produce bowtie vertices, matching <see cref="SurfaceMesh"/>) containing
+        /// <see cref="SurfaceMesh"/> plus vertical downward walls along shared interior seams backed by data on both
+        /// sides, extending to per-seam common bottoms so adjacent tiles at any level pair meet with no visible cracks
+        /// and without knowing the neighbour's level.
         /// </summary>
         public DMesh3 MeshWithWalls { get; }
 
@@ -103,15 +106,18 @@ namespace gs
     /// pre-selected (<c>E2W</c>), using global grid indices and canonical global output coordinates. Whenever a tile
     /// still fails to converge against its frozen seam vertices (because an interior point forces a diagonal flip
     /// across a corner or border strip), a monotone synchronous seam rescue pass adds the missing integer seam nodes
-    /// on both neighbouring tiles and rebuilds the affected pair, guaranteeing <c>Status == Ok</c> and
-    /// <c>SurfaceError &lt;= GuaranteedError</c> everywhere.
+    /// on both neighbouring tiles and rebuilds the affected pair, returning <see cref="TerrainTilePyramidStatus.Ok"/>
+    /// only when every valid tile has <c>SurfaceError &lt;= GuaranteedError</c> (otherwise
+    /// <see cref="TerrainTilePyramidStatus.Failed"/> if <see cref="TerrainGridTin"/> fails, rescue makes no seam
+    /// progress, or the rescue-pass limit is exceeded).
     /// </para>
     /// <para>
-    /// Each tile provides both its pure terrain <see cref="TerrainTile.SurfaceMesh"/> and a strictly 2-manifold
+    /// Each tile provides both its pure terrain <see cref="TerrainTile.SurfaceMesh"/> and an edge-manifold
     /// <see cref="TerrainTile.MeshWithWalls"/> whose shared interior seams drop vertically to a per-seam bottom line
     /// (<c>minZ(seam) - 2 * maxLevelError</c>, corners at the minimum of their two incident seams). This closes
     /// cracks between any pair of adjacent levels without knowing the neighbour's level, suitable for both game
-    /// engines and self-selecting 3D Tiles viewers.
+    /// engines and self-selecting 3D Tiles viewers. Non-finite heights (<c>NaN</c>, <c>±Infinity</c>) are treated as
+    /// missing data, matching <see cref="HeightGrid"/>.
     /// </para>
     /// </summary>
     [Experimental("G3EXP006")]
@@ -125,7 +131,10 @@ namespace gs
         public int LevelCount = 4;
         /// <summary> Guaranteed vertical surface error at level 0 (positive and finite, in height units). </summary>
         public double HeightError = 0.1;
-        /// <summary> Cooperative cancellation callback polled between seam/tile phases and inside <see cref="TerrainGridTin"/>. </summary>
+        /// <summary>
+        /// Cooperative cancellation callback polled between seam/tile phases and inside <see cref="TerrainGridTin"/>.
+        /// May be invoked concurrently from worker threads and must be thread-safe.
+        /// </summary>
         public Func<bool> CancelF = () => false;
 
         /// <summary> Status of the most recent <see cref="Compute"/> call. </summary>
@@ -136,13 +145,14 @@ namespace gs
         public int TilesX { get; private set; }
         /// <summary> Number of tile rows along Y. </summary>
         public int TilesY { get; private set; }
-        /// <summary> Shared vertical datum (<c>0.5 * (minZ + maxZ)</c>) stored in every tile's <see cref="TerrainTile.TileOrigin"/>. </summary>
+        /// <summary> Shared vertical datum (<c>0.5 * minZ + 0.5 * maxZ</c>) stored in every tile's <see cref="TerrainTile.TileOrigin"/>. </summary>
         public double SharedDatumZ { get; private set; }
         /// <summary> Error bound per level (<c>HeightError * 4^l</c>). </summary>
         public IReadOnlyList<double> LevelErrors { get; private set; } = new double[0];
 
         // Internal state retained for diagnostics and Stage 3 incremental digging.
         internal bool UseWallLockedPrepass = true;
+        internal int MaxRescuePassesOverride;
         internal int TotalRescuePasses { get; private set; }
         internal int TotalRescuedSeams { get; private set; }
         internal int TotalRescuedNodes { get; private set; }
@@ -193,12 +203,22 @@ namespace gs
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "Grid.CellSize must be positive and finite.");
             if (!IsFinite(g.X0) || !IsFinite(g.Y0))
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "Grid origin (X0, Y0) must be finite.");
+            double maxX = g.X0 + (g.NX - 1) * g.CellSize;
+            double maxY = g.Y0 + (g.NY - 1) * g.CellSize;
+            if (!IsFinite(maxX) || !IsFinite(maxY))
+                return Fail(TerrainTilePyramidStatus.InvalidInput, "Grid world extent overflows finite double range.");
             if (TileSize < 2)
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "TileSize must be at least 2.");
             if (LevelCount < 1)
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "LevelCount must be at least 1.");
             if (!(HeightError > 0) || double.IsInfinity(HeightError))
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "HeightError must be positive and finite.");
+
+            double worstCoord = Math.Max(
+                Math.Max(Math.Abs(g.X0), Math.Abs(maxX)),
+                Math.Max(Math.Abs(g.Y0), Math.Abs(maxY)));
+            if (CoordTol(worstCoord, g) >= 0.25 * g.CellSize || AlongSeamTol(worstCoord, g) >= 0.25)
+                return Fail(TerrainTilePyramidStatus.InvalidInput, "Grid coordinate magnitude relative to CellSize exceeds double-precision seam resolution.");
 
             var levelErrors = new double[LevelCount];
             double scale = 1.0;
@@ -214,10 +234,15 @@ namespace gs
                 }
             }
 
+            double maxEps = levelErrors[LevelCount - 1];
+            double wallDrop = 2.0 * maxEps;
+            if (!(wallDrop > 0) || !IsFinite(wallDrop))
+                return Fail(TerrainTilePyramidStatus.InvalidInput, "Wall drop (2 * max level error) overflows finite double range.");
+
             if (IsCancelled())
                 return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
 
-            // Scan valid cells and global vertical extent.
+            // Scan valid cells and global vertical extent (HeightGrid.IsData excludes NaN and +/-Infinity).
             double globalMinZ = double.PositiveInfinity, globalMaxZ = double.NegativeInfinity;
             bool anyValidCell = false;
             for (int cj = 0; cj < g.NY - 1 && !anyValidCell; ++cj)
@@ -229,30 +254,38 @@ namespace gs
             for (int k = 0; k < g.Z.Length; ++k) {
                 double z = g.Z[k];
                 if (!HeightGrid.IsData(z)) continue;
-                if (!IsFinite(z))
-                    return Fail(TerrainTilePyramidStatus.InvalidInput, "Grid contains infinite height value.");
                 if (z < globalMinZ) globalMinZ = z;
                 if (z > globalMaxZ) globalMaxZ = z;
             }
-            double sharedDatumZ = 0.5 * (globalMinZ + globalMaxZ);
-            double maxEps = levelErrors[LevelCount - 1];
-            double wallDrop = 2.0 * maxEps;
+            double sharedDatumZ = 0.5 * globalMinZ + 0.5 * globalMaxZ;
+            if (!IsFinite(sharedDatumZ))
+                return Fail(TerrainTilePyramidStatus.InvalidInput, "Shared vertical datum overflows finite double range.");
 
             int tilesX = (g.NX - 2) / TileSize + 1;
             int tilesY = (g.NY - 2) / TileSize + 1;
+            long seamCountPerLevel = (long)(tilesX - 1) * tilesY + (long)tilesX * (tilesY - 1);
+            long totalSeamJobs = seamCountPerLevel * LevelCount;
+            if (totalSeamJobs > int.MaxValue)
+                return Fail(TerrainTilePyramidStatus.InvalidInput, "Too many seam jobs (tiles * levels exceeds int.MaxValue).");
 
             // Precompute per-seam wall bottom elevations (independent of level).
             var seamBottomV = new double[tilesX + 1, tilesY];
             var seamBottomH = new double[tilesX, tilesY + 1];
             for (int ty = 0; ty < tilesY; ++ty) {
                 int gj0 = ty * TileSize, gj1 = Math.Min(gj0 + TileSize, g.NY - 1);
-                for (int sx = 1; sx < tilesX; ++sx)
-                    seamBottomV[sx, ty] = ComputeSeamBottomZ(g, true, sx * TileSize, gj0, gj1, wallDrop);
+                for (int sx = 1; sx < tilesX; ++sx) {
+                    if (!TryComputeSeamBottomZ(g, true, sx * TileSize, gj0, gj1, wallDrop, out double zBot))
+                        return Fail(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on vertical seam ({sx},{ty}).");
+                    seamBottomV[sx, ty] = zBot;
+                }
             }
             for (int tx = 0; tx < tilesX; ++tx) {
                 int gi0 = tx * TileSize, gi1 = Math.Min(gi0 + TileSize, g.NX - 1);
-                for (int sy = 1; sy < tilesY; ++sy)
-                    seamBottomH[tx, sy] = ComputeSeamBottomZ(g, false, sy * TileSize, gi0, gi1, wallDrop);
+                for (int sy = 1; sy < tilesY; ++sy) {
+                    if (!TryComputeSeamBottomZ(g, false, sy * TileSize, gi0, gi1, wallDrop, out double zBot))
+                        return Fail(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on horizontal seam ({tx},{sy}).");
+                    seamBottomH[tx, sy] = zBot;
+                }
             }
 
             // Build seams and tiles independently for each level.
@@ -273,8 +306,8 @@ namespace gs
                 hadRescueH[l] = new bool[tilesX, tilesY + 1];
             }
 
-            // 1. Compute all base E2 seams across all (seam, level) pairs in parallel.
-            var seamJobs = new List<(bool isVert, int a, int b, int level)>();
+            // 1. Compute all base E2W seams across all (seam, level) pairs in parallel.
+            var seamJobs = new List<(bool isVert, int a, int b, int level)>((int)totalSeamJobs);
             for (int l = 0; l < LevelCount; ++l) {
                 for (int ty = 0; ty < tilesY; ++ty)
                     for (int sx = 1; sx < tilesX; ++sx)
@@ -287,17 +320,16 @@ namespace gs
             var seamOffsets = new int[seamJobs.Count][];
             var seamFail = new string[seamJobs.Count];
             var seamStatus = new TerrainGridTinStatus[seamJobs.Count];
-            bool cancelled = false;
+            int cancelled = 0;
             bool wallLocked = UseWallLockedPrepass;
             Func<bool> cancelCheck = () => {
-                if (cancelled) return true;
-                if (IsCancelled()) { cancelled = true; return true; }
+                if (Volatile.Read(ref cancelled) != 0) return true;
+                if (IsCancelled()) { Interlocked.Exchange(ref cancelled, 1); return true; }
                 return false;
             };
 
             gParallel.ForIndex(seamJobs.Count, idx => {
-                if (cancelled) return;
-                if (IsCancelled()) { cancelled = true; return; }
+                if (cancelCheck()) return;
                 var job = seamJobs[idx];
                 bool prevSerial = gParallel.SerialOnThisThread;
                 gParallel.SerialOnThisThread = true;
@@ -315,7 +347,7 @@ namespace gs
                 }
             });
 
-            if (cancelled)
+            if (Volatile.Read(ref cancelled) != 0)
                 return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
             for (int idx = 0; idx < seamJobs.Count; ++idx) {
                 if (seamStatus[idx] == TerrainGridTinStatus.Cancelled)
@@ -333,6 +365,9 @@ namespace gs
             }
 
             // 2. For each level, build tiles and run synchronous monotone seam rescue until all tiles converge.
+            long maxRescuePasses = MaxRescuePassesOverride > 0
+                ? MaxRescuePassesOverride
+                : Math.Max(64L, ((long)tilesX + tilesY) * 8L) * LevelCount;
             int rescuePasses = 0, rescuedSeams = 0, rescuedNodes = 0;
             for (int l = 0; l < LevelCount; ++l) {
                 double eps = levelErrors[l];
@@ -343,13 +378,12 @@ namespace gs
 
                 var rawTiles = new RawTile[tilesX, tilesY];
                 while (dirty.Count > 0) {
-                    if (IsCancelled())
+                    if (cancelCheck())
                         return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
 
                     var built = new RawTile[dirty.Count];
                     gParallel.ForIndex(dirty.Count, idx => {
-                        if (cancelled) return;
-                        if (IsCancelled()) { cancelled = true; return; }
+                        if (cancelCheck()) return;
                         var (tx, ty) = dirty[idx];
                         bool prevSerial = gParallel.SerialOnThisThread;
                         gParallel.SerialOnThisThread = true;
@@ -361,19 +395,23 @@ namespace gs
                             gParallel.SerialOnThisThread = prevSerial;
                         }
                     });
-                    if (cancelled)
+                    if (Volatile.Read(ref cancelled) != 0)
                         return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
 
                     var failing = new List<int>();
                     for (int idx = 0; idx < dirty.Count; ++idx) {
                         var (tx, ty) = dirty[idx];
                         RawTile rt = built[idx];
-                        if (rt.Status == TerrainGridTinStatus.Cancelled)
+                        if (rt == null || rt.Status == TerrainGridTinStatus.Cancelled)
                             return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
-                        if (rt.Status == TerrainGridTinStatus.NotConverged)
+                        if (rt.Status == TerrainGridTinStatus.NotConverged) {
                             failing.Add(idx);
-                        else if (rt.Status != TerrainGridTinStatus.Ok && rt.Status != TerrainGridTinStatus.NoData)
+                            continue;
+                        }
+                        if (rt.Status != TerrainGridTinStatus.Ok && rt.Status != TerrainGridTinStatus.NoData)
                             return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} failed ({rt.Status}): {rt.Message}");
+                        if (rt.HasData && (!IsFinite(rt.SurfaceError) || !IsFinite(rt.NodeError) || rt.SurfaceError > eps))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} reported non-finite or excessive error ({rt.SurfaceError} > {eps}).");
                         rawTiles[tx, ty] = rt;
                     }
 
@@ -381,10 +419,12 @@ namespace gs
                         break;
 
                     rescuePasses++;
+                    if (rescuePasses > maxRescuePasses)
+                        return Fail(TerrainTilePyramidStatus.Failed, $"Exceeded rescue pass limit ({maxRescuePasses}) at level {l}.");
+
                     var rescued = new RawTile[failing.Count];
                     gParallel.ForIndex(failing.Count, fi => {
-                        if (cancelled) return;
-                        if (IsCancelled()) { cancelled = true; return; }
+                        if (cancelCheck()) return;
                         var (tx, ty) = dirty[failing[fi]];
                         bool prevSerial = gParallel.SerialOnThisThread;
                         gParallel.SerialOnThisThread = true;
@@ -396,7 +436,7 @@ namespace gs
                             gParallel.SerialOnThisThread = prevSerial;
                         }
                     });
-                    if (cancelled)
+                    if (Volatile.Read(ref cancelled) != 0)
                         return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
 
                     // Synchronous deterministic union per seam across all failing tiles.
@@ -405,24 +445,31 @@ namespace gs
                     for (int fi = 0; fi < failing.Count; ++fi) {
                         var (tx, ty) = dirty[failing[fi]];
                         RawTile rt = rescued[fi];
-                        if (rt.Status == TerrainGridTinStatus.Cancelled)
+                        if (rt == null || rt.Status == TerrainGridTinStatus.Cancelled)
                             return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
-                        if (rt.Status != TerrainGridTinStatus.Ok)
+                        if (rt.Status != TerrainGridTinStatus.Ok || !IsFinite(rt.SurfaceError) || rt.SurfaceError > eps)
                             return Fail(TerrainTilePyramidStatus.Failed, $"Rescue failed for tile ({tx},{ty}) level {l} ({rt.Status}): {rt.Message}");
 
                         TileExtent(g, TileSize, tx, ty, out int ci0, out int cj0, out int ci1, out int cj1);
-                        if (tx > 0) CollectRescuedOffsets(g, rt.Mesh, true, ci0, cj0, cj1, activeV[l][tx, ty], addV, (tx, ty));
-                        if (tx + 1 < tilesX) CollectRescuedOffsets(g, rt.Mesh, true, ci1, cj0, cj1, activeV[l][tx + 1, ty], addV, (tx + 1, ty));
-                        if (ty > 0) CollectRescuedOffsets(g, rt.Mesh, false, cj0, ci0, ci1, activeH[l][tx, ty], addH, (tx, ty));
-                        if (ty + 1 < tilesY) CollectRescuedOffsets(g, rt.Mesh, false, cj1, ci0, ci1, activeH[l][tx, ty + 1], addH, (tx, ty + 1));
+                        if (tx > 0 && !CollectRescuedOffsets(g, rt.Mesh, true, ci0, cj0, cj1, activeV[l][tx, ty], addV, (tx, ty)))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Rescue produced invalid vertical seam coordinate for tile ({tx},{ty}) level {l}.");
+                        if (tx + 1 < tilesX && !CollectRescuedOffsets(g, rt.Mesh, true, ci1, cj0, cj1, activeV[l][tx + 1, ty], addV, (tx + 1, ty)))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Rescue produced invalid vertical seam coordinate for tile ({tx},{ty}) level {l}.");
+                        if (ty > 0 && !CollectRescuedOffsets(g, rt.Mesh, false, cj0, ci0, ci1, activeH[l][tx, ty], addH, (tx, ty)))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Rescue produced invalid horizontal seam coordinate for tile ({tx},{ty}) level {l}.");
+                        if (ty + 1 < tilesY && !CollectRescuedOffsets(g, rt.Mesh, false, cj1, ci0, ci1, activeH[l][tx, ty + 1], addH, (tx, ty + 1)))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Rescue produced invalid horizontal seam coordinate for tile ({tx},{ty}) level {l}.");
                     }
 
+                    var progressedV = new HashSet<(int sx, int ty)>();
+                    var progressedH = new HashSet<(int tx, int sy)>();
                     var nextDirtySet = new SortedSet<(int ty, int tx)>();
                     foreach (var kv in addV) {
                         int sx = kv.Key.sx, ty = kv.Key.ty;
                         int[] merged = MergeOffsets(activeV[l][sx, ty], kv.Value, out int added);
                         if (added == 0) continue;
                         activeV[l][sx, ty] = merged;
+                        progressedV.Add((sx, ty));
                         if (!hadRescueV[l][sx, ty]) { hadRescueV[l][sx, ty] = true; rescuedSeams++; }
                         rescuedNodes += added;
                         nextDirtySet.Add((ty, sx - 1));
@@ -433,15 +480,24 @@ namespace gs
                         int[] merged = MergeOffsets(activeH[l][tx, sy], kv.Value, out int added);
                         if (added == 0) continue;
                         activeH[l][tx, sy] = merged;
+                        progressedH.Add((tx, sy));
                         if (!hadRescueH[l][tx, sy]) { hadRescueH[l][tx, sy] = true; rescuedSeams++; }
                         rescuedNodes += added;
                         nextDirtySet.Add((sy - 1, tx));
                         nextDirtySet.Add((sy, tx));
                     }
 
-                    if (nextDirtySet.Count == 0) {
-                        var (ftx, fty) = dirty[failing[0]];
-                        return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({ftx},{fty}) level {l} failed to converge and rescue added no seam nodes.");
+                    // Ensure every individual failing tile made progress on at least one incident interior seam
+                    // so no stalled tile can ever be dropped silently from nextDirtySet.
+                    for (int fi = 0; fi < failing.Count; ++fi) {
+                        var (tx, ty) = dirty[failing[fi]];
+                        bool madeProgress =
+                            (tx > 0 && progressedV.Contains((tx, ty))) ||
+                            (tx + 1 < tilesX && progressedV.Contains((tx + 1, ty))) ||
+                            (ty > 0 && progressedH.Contains((tx, ty))) ||
+                            (ty + 1 < tilesY && progressedH.Contains((tx, ty + 1)));
+                        if (!madeProgress)
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} failed to converge and rescue added no seam nodes.");
                     }
 
                     dirty = new List<(int tx, int ty)>(nextDirtySet.Count);
@@ -449,8 +505,20 @@ namespace gs
                         dirty.Add((p.tx, p.ty));
                 }
 
+                // Verify every tile converged with finite, in-bound error before constructing walls.
+                for (int ty = 0; ty < tilesY; ++ty) {
+                    for (int tx = 0; tx < tilesX; ++tx) {
+                        RawTile rt = rawTiles[tx, ty];
+                        if (rt == null || (rt.Status != TerrainGridTinStatus.Ok && rt.Status != TerrainGridTinStatus.NoData))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} did not finish in Ok/NoData state.");
+                        if (rt.HasData && (!IsFinite(rt.SurfaceError) || !IsFinite(rt.NodeError) || rt.SurfaceError > eps))
+                            return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} exceeds error bound ({rt.SurfaceError} > {eps}).");
+                    }
+                }
+
                 // 3. Wrap converged surface meshes with per-seam common-bottom manifold walls.
                 var finalized = new TerrainTile[tilesX * tilesY];
+                var wallErrors = new string[tilesX * tilesY];
                 gParallel.ForIndex(tilesX * tilesY, flatIdx => {
                     int tx = flatIdx % tilesX, ty = flatIdx / tilesX;
                     TileExtent(g, TileSize, tx, ty, out int ci0, out int cj0, out int ci1, out int cj1);
@@ -458,6 +526,10 @@ namespace gs
                         g.X0 + 0.5 * (ci0 + ci1) * g.CellSize,
                         g.Y0 + 0.5 * (cj0 + cj1) * g.CellSize,
                         sharedDatumZ);
+                    if (!origin.IsFinite) {
+                        wallErrors[flatIdx] = $"TileOrigin is non-finite for tile ({tx},{ty}) level {l}.";
+                        return;
+                    }
                     RawTile rt = rawTiles[tx, ty];
                     if (!rt.HasData) {
                         finalized[flatIdx] = new TerrainTile(
@@ -469,12 +541,21 @@ namespace gs
                     }
                     DMesh3 withWalls = BuildMeshWithWalls(
                         g, tilesX, tilesY, tx, ty, ci0, cj0, ci1, cj1,
-                        rt.Mesh, seamBottomH, seamBottomV);
+                        rt.Mesh, seamBottomH, seamBottomV, out string err);
+                    if (withWalls == null) {
+                        wallErrors[flatIdx] = $"Wall build failed for tile ({tx},{ty}) level {l}: {err}";
+                        return;
+                    }
                     finalized[flatIdx] = new TerrainTile(
                         tx, ty, l, ci0, cj0, ci1, cj1, true,
                         eps, rt.SurfaceError, rt.NodeError, origin,
                         rt.Mesh, withWalls);
                 });
+
+                for (int flatIdx = 0; flatIdx < wallErrors.Length; ++flatIdx) {
+                    if (wallErrors[flatIdx] != null)
+                        return Fail(TerrainTilePyramidStatus.Failed, wallErrors[flatIdx]);
+                }
 
                 for (int ty = 0; ty < tilesY; ++ty)
                     for (int tx = 0; tx < tilesX; ++tx)
@@ -564,7 +645,7 @@ namespace gs
             return new HeightGrid(z, nx, ny, g.X0 + ci0 * g.CellSize, g.Y0 + cj0 * g.CellSize, g.CellSize);
         }
 
-        static double ComputeSeamBottomZ(HeightGrid g, bool isVert, int fixedIdx, int s0, int s1, double wallDrop)
+        static bool TryComputeSeamBottomZ(HeightGrid g, bool isVert, int fixedIdx, int s0, int s1, double wallDrop, out double zBottom)
         {
             double minZ = double.PositiveInfinity;
             for (int s = s0; s <= s1; ++s) {
@@ -572,7 +653,12 @@ namespace gs
                 if (HeightGrid.IsData(z) && z < minZ)
                     minZ = z;
             }
-            return double.IsInfinity(minZ) ? double.NaN : minZ - wallDrop;
+            if (double.IsInfinity(minZ)) {
+                zBottom = double.NaN;
+                return true;
+            }
+            zBottom = minZ - wallDrop;
+            return IsFinite(zBottom);
         }
 
         static SortedSet<int> MandatoryBreakpoints(HeightGrid g, bool isVert, int fixedIdx, int s0, int s1)
@@ -604,6 +690,18 @@ namespace gs
             if (isVert)
                 return CellOk(g, fixedIdx - 1, gs) && CellOk(g, fixedIdx, gs);
             return CellOk(g, gs, fixedIdx - 1) && CellOk(g, gs, fixedIdx);
+        }
+
+        static double CoordTol(double coord, HeightGrid g)
+        {
+            double maxExt = Math.Max(g.NX, g.NY) * g.CellSize;
+            return 8.0 * 1.1102230246251565e-16 * (Math.Abs(coord) + maxExt) + 1e-12 * g.CellSize;
+        }
+
+        static double AlongSeamTol(double org, HeightGrid g)
+        {
+            double maxExt = Math.Max(g.NX, g.NY) * g.CellSize;
+            return 8.0 * 1.1102230246251565e-16 * (Math.Abs(org) + maxExt) / g.CellSize + 1e-12;
         }
 
         static int[] ComputeBaseSeamE2(
@@ -687,18 +785,26 @@ namespace gs
                 return kept.ToArray();
 
             double seamCoord = isVert ? g.X0 + fixedIdx * g.CellSize : g.Y0 + fixedIdx * g.CellSize;
+            double org = isVert ? g.Y0 : g.X0;
             double crossTol = CoordTol(seamCoord, g);
+            double sTol = AlongSeamTol(org, g);
             foreach (int vid in tin.Result.VertexIndices()) {
                 Vector3d p = tin.Result.GetVertex(vid);
                 double cross = isVert ? p.x : p.y;
                 if (Math.Abs(cross - seamCoord) > crossTol) continue;
-                double sCoord = (isVert ? (p.y - g.Y0) : (p.x - g.X0)) / g.CellSize - s0;
-                int sr = (int)Math.Round(sCoord);
-                if (Math.Abs(sCoord - sr) <= 1e-9) {
+                double sCoord = ((isVert ? p.y : p.x) - org) / g.CellSize - s0;
+                if (!IsFinite(sCoord)) {
+                    status = TerrainGridTinStatus.MesherFailed;
+                    message = "Non-finite seam vertex coordinate.";
+                    return kept.ToArray();
+                }
+                double rounded = Math.Round(sCoord);
+                if (Math.Abs(sCoord - rounded) <= sTol) {
+                    int sr = MathUtil.ToIntSaturating(rounded);
                     if (sr >= 0 && sr <= len) kept.Add(sr);
                 } else {
-                    int lo = Math.Max(0, (int)Math.Floor(sCoord));
-                    int hi = Math.Min(len, (int)Math.Ceiling(sCoord));
+                    int lo = Math.Min(len, Math.Max(0, MathUtil.FloorToIntSaturating(sCoord)));
+                    int hi = Math.Min(len, Math.Max(0, MathUtil.ToIntSaturating(Math.Ceiling(sCoord))));
                     kept.Add(lo);
                     kept.Add(hi);
                 }
@@ -760,38 +866,37 @@ namespace gs
             };
         }
 
-        static double CoordTol(double coord, HeightGrid g)
-        {
-            double maxExt = Math.Max(g.NX, g.NY) * g.CellSize;
-            return 8.0 * 1.1102230246251565e-16 * (Math.Abs(coord) + maxExt) + 1e-12 * g.CellSize;
-        }
-
-        static void CollectRescuedOffsets(
+        static bool CollectRescuedOffsets(
             HeightGrid g, DMesh3 mesh, bool isVert, int fixedIdx, int s0, int s1, int[] existing,
             SortedDictionary<(int, int), SortedSet<int>> target, (int, int) key)
         {
-            if (mesh == null || existing == null) return;
+            if (mesh == null || existing == null) return true;
             int len = s1 - s0;
             double seamCoord = isVert ? g.X0 + fixedIdx * g.CellSize : g.Y0 + fixedIdx * g.CellSize;
+            double org = isVert ? g.Y0 : g.X0;
             double tol = CoordTol(seamCoord, g);
+            double sTol = AlongSeamTol(org, g);
             var existingSet = new HashSet<int>(existing);
 
             foreach (int vid in mesh.VertexIndices()) {
                 Vector3d p = mesh.GetVertex(vid);
                 double cross = isVert ? p.x : p.y;
                 if (Math.Abs(cross - seamCoord) > tol) continue;
-                double sCoord = (isVert ? (p.y - g.Y0) : (p.x - g.X0)) / g.CellSize - s0;
-                int sr = (int)Math.Round(sCoord);
-                if (Math.Abs(sCoord - sr) <= 1e-9) {
+                double sCoord = ((isVert ? p.y : p.x) - org) / g.CellSize - s0;
+                if (!IsFinite(sCoord)) return false;
+                double rounded = Math.Round(sCoord);
+                if (Math.Abs(sCoord - rounded) <= sTol) {
+                    int sr = MathUtil.ToIntSaturating(rounded);
                     if (sr >= 0 && sr <= len && !existingSet.Contains(sr))
                         AddCandidate(target, key, sr);
                 } else {
-                    int lo = Math.Max(0, (int)Math.Floor(sCoord));
-                    int hi = Math.Min(len, (int)Math.Ceiling(sCoord));
+                    int lo = Math.Min(len, Math.Max(0, MathUtil.FloorToIntSaturating(sCoord)));
+                    int hi = Math.Min(len, Math.Max(0, MathUtil.ToIntSaturating(Math.Ceiling(sCoord))));
                     if (!existingSet.Contains(lo)) AddCandidate(target, key, lo);
                     if (!existingSet.Contains(hi)) AddCandidate(target, key, hi);
                 }
             }
+            return true;
         }
 
         static void AddCandidate(SortedDictionary<(int, int), SortedSet<int>> target, (int, int) key, int offset)
@@ -813,8 +918,17 @@ namespace gs
         static DMesh3 BuildMeshWithWalls(
             HeightGrid g, int tilesX, int tilesY, int tx, int ty,
             int ci0, int cj0, int ci1, int cj1,
-            DMesh3 surfaceMesh, double[,] seamBottomH, double[,] seamBottomV)
+            DMesh3 surfaceMesh, double[,] seamBottomH, double[,] seamBottomV,
+            out string error)
         {
+            error = null;
+            foreach (int vid in surfaceMesh.VertexIndices()) {
+                if (!surfaceMesh.GetVertex(vid).IsFinite) {
+                    error = "surface mesh contains a non-finite vertex.";
+                    return null;
+                }
+            }
+
             var mesh = new DMesh3(surfaceMesh, false, false, false, false);
             if (tilesX == 1 && tilesY == 1)
                 return mesh;
@@ -849,8 +963,8 @@ namespace gs
 
                     double sa = (isVert ? pa.y : pa.x) - org;
                     double sb = (isVert ? pb.y : pb.x) - org;
-                    int ia = (int)Math.Round(sa / g.CellSize);
-                    int ib = (int)Math.Round(sb / g.CellSize);
+                    int ia = MathUtil.ToIntSaturating(Math.Round(sa / g.CellSize));
+                    int ib = MathUtil.ToIntSaturating(Math.Round(sb / g.CellSize));
                     int lo = Math.Min(ia, ib), hi = Math.Max(ia, ib);
                     if (hi <= lo) continue;
 
@@ -886,13 +1000,19 @@ namespace gs
             var bottomVid = new Dictionary<int, int>(bottomZ.Count);
             foreach (var kv in bottomZ) {
                 Vector3d p = surfaceMesh.GetVertex(kv.Key);
+                if (!IsFinite(kv.Value)) {
+                    error = "wall bottom vertex elevation is non-finite.";
+                    return null;
+                }
                 bottomVid[kv.Key] = mesh.AppendVertex(new Vector3d(p.x, p.y, kv.Value));
             }
             wallEdges.Sort((u, v) => u.a != v.a ? u.a.CompareTo(v.a) : u.b.CompareTo(v.b));
             foreach (var e in wallEdges) {
                 int botA = bottomVid[e.a], botB = bottomVid[e.b];
-                mesh.AppendTriangle(e.a, botA, botB);
-                mesh.AppendTriangle(e.a, botB, e.b);
+                if (mesh.AppendTriangle(e.a, botA, botB) < 0 || mesh.AppendTriangle(e.a, botB, e.b) < 0) {
+                    error = $"AppendTriangle rejected wall quad on edge ({e.a},{e.b}).";
+                    return null;
+                }
             }
             return mesh;
         }
