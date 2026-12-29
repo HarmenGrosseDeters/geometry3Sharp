@@ -1041,50 +1041,52 @@ namespace gs
             DMesh3 inner = joined(walls);
             var tree = new DMeshAABBTree3(inner, true);
             tree.FastWindingNumber(Vector3d.Zero);
-            var outer = new DMesh3(result);
-            var comps = new MeshConnectedComponents(outer);
+            var comps = new MeshConnectedComponents(result);
             comps.FindConnectedT();
-            foreach (var comp in comps.Components)
-                if (lies_in(tree, outer, comp.Indices))
-                    foreach (int t in comp.Indices)
-                        outer.RemoveTriangle(t);
-                else if (comp.Indices.Length < 2000) {
-                    AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-                    foreach (int t in comp.Indices)
-                        box.Contain(outer.GetTriBounds(t));
-                    foreach (DMesh3 wall in walls)
-                        if (wall.CachedBounds.Intersects(box)) {
-                            var one = new DMeshAABBTree3(wall, true);
-                            one.FastWindingNumber(Vector3d.Zero);
-                            double size = box.DiagonalLength;
-                            var asked = comp.Indices.Select(t => {
-                                Vector3d c = outer.GetTriCentroid(t);
-                                one.FindNearestTriangle(c, out double d);
-                                one.FindNearestTriangleByClosestPoint(c, out double e);
-                                return (w: tree.FastWindingNumber(c), w1: one.FastWindingNumber(c), d: Math.Sqrt(d) / size, e: e / size);
-                            }).ToList();
-                            double corner = comp.Indices.SelectMany(t => new[] { 0, 1, 2 }.Select(k => outer.GetTriVertex(t, k))).Max(v => wall.VertexIndices().Min(u => wall.GetVertex(u).Distance(v))) / size;
-                            MeshRobustRepair.Trace.Add(FormattableString.Invariant($"stays {comp.Indices.Length} beside wall {wall.TriangleCount}: size of wall {wall.CachedBounds.DiagonalLength / size:G4}, corners off {corner:G3}, winding {asked.Min(q => Math.Abs(q.w)):G4} alone {asked.Min(q => Math.Abs(q.w1)):G4}, distance {asked.Max(q => q.d):G3} by points {asked.Max(q => q.e):G3}, near {1e-6 * MeshRobustRepairLostParts.diagonal(tree.Bounds) / size:G3}, outside {asked.Count(q => !(Math.Abs(q.w) >= 0.75) && !(q.d * size <= 1e-6 * MeshRobustRepairLostParts.diagonal(tree.Bounds)))}"));
-                        }
-                }
+            List<int[]> inWalls = components_in(tree, result, comps, 0);
             // (contentsToo false: does the wall by itself fit?)
             Shell[] kept = contentsToo ? shells : new Shell[0];
             List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF, ofAWall, keep), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF, ofAWall, keep);
-            MeshRobustRepair.Trace.Add("back: removed " + (result.TriangleCount - outer.TriangleCount) + " bodies " + (bodies == null ? -1 : bodies.Count) + " hollows " + (hollows == null ? -1 : hollows.Count));
             if (bodies == null || hollows == null)
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
-            inner.ReverseOrientation();
-            MeshEditor.AppendKeepingNormals(outer, inner);
-            foreach (DMesh3 body in bodies)
-                MeshEditor.AppendKeepingNormals(outer, body);
-            foreach (DMesh3 hollow in hollows) {
+            // (inner stays: the tree is asked again)
+            var inward = new DMesh3(inner);
+            inward.ReverseOrientation();
+            foreach (DMesh3 hollow in hollows)
                 hollow.ReverseOrientation();
-                MeshEditor.AppendKeepingNormals(outer, hollow);
-            }
-            var whole = new DMesh3(outer, true);
-            MeshRobustRepair.Trace.Add("clean? " + MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections));
-            return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
+            Func<List<int[]>, DMesh3> with_walls = (gone) => {
+                var outer = new DMesh3(result);
+                foreach (int[] triangles in gone)
+                    foreach (int t in triangles)
+                        outer.RemoveTriangle(t);
+                MeshEditor.AppendKeepingNormals(outer, inward);
+                foreach (DMesh3 body in bodies)
+                    MeshEditor.AppendKeepingNormals(outer, body);
+                foreach (DMesh3 hollow in hollows)
+                    MeshEditor.AppendKeepingNormals(outer, hollow);
+                var whole = new DMesh3(outer, true);
+                return MeshRobustRepair.NotCleanReason(whole, checkSelfIntersections) == "" ? whole : null;
+            };
+            DMesh3 fits = with_walls(inWalls);
+            if (fits != null || cancelF())
+                return fits;
+            // (result can have a wall as a body, turned outward and moved a little by the rounding. The two sides then cross each other)
+            List<int[]> moved = components_in(tree, result, comps, MaxMoved * MeshRobustRepairLostParts.diagonal(result.CachedBounds));
+            MeshRobustRepair.Trace.Add("walls " + walls.Count + ": moved copies " + (moved.Count - inWalls.Count));
+            return moved.Count > inWalls.Count ? with_walls(moved) : null;
+        }
+        // how far the rounding may move a vertex, by default (MeshRobustRepair.RoundingMaxDisplacement), as a share of the diagonal of the mesh
+        const double MaxMoved = 1e-5;
+
+        // the components of m that lie in the solid of tree, or at most near beside it
+        static List<int[]> components_in(DMeshAABBTree3 tree, DMesh3 m, MeshConnectedComponents comps, double near)
+        {
+            var found = new List<int[]>();
+            foreach (var comp in comps.Components)
+                if (lies_in(tree, m, comp.Indices, near))
+                    found.Add(comp.Indices);
+            return found;
         }
 
         // result without the solids of the walls, but with the bodies in them and the parts (components of reading) that go through them, by an exact boolean; null
@@ -1171,11 +1173,12 @@ namespace gs
             return bodies;
         }
 
-        // do the triangles lie in the solid of tree, or on its surface? At up to 256 of their centres, all of them: a part that reaches out is none of its contents
-        static bool lies_in(DMeshAABBTree3 tree, DMesh3 m, int[] triangles)
+        // do the triangles lie in the solid of tree, or on its surface (up to near, at least 1e-6 of its size)? At up to 256 of their centres, all of them: a part that reaches
+        // out is none of its contents
+        static bool lies_in(DMeshAABBTree3 tree, DMesh3 m, int[] triangles, double near = 0)
         {
             int n = Math.Min(256, triangles.Length);
-            double near = 1e-6 * MeshRobustRepairLostParts.diagonal(tree.Bounds);
+            near = Math.Max(near, 1e-6 * MeshRobustRepairLostParts.diagonal(tree.Bounds));
             for (int i = 0; i < n; ++i) {
                 Vector3d c = m.GetTriCentroid(triangles[(int)((long)i * triangles.Length / n)]);
                 if (Math.Abs(tree.FastWindingNumber(c)) >= 0.75)
