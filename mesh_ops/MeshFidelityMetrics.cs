@@ -440,14 +440,14 @@ namespace gs
         }
 
         // VolumeIoU (solid of the whole reference) and OuterVolumeIoU (solid of its outer faces) against the mesh's solid;
-        // the reference reversed as a whole if WindingContouring.InsideOutAsAWhole says so, as OrientedCopy decides it (#1994): by the signed volume with the open
+        // the reference reversed as OrientedCopy reverses it if WindingContouring.InsideOutAsAWhole says so (#1994): by the signed volume with the open
         // boundary loops capped by a fan, which does not depend on the origin; a volume within the rounding of its sum (a flat sheet) leaves the orientation as given
         void volume_ious(DMesh3 reference, DMesh3 mesh, Surface meshSurface, double size, double degenerateArea)
         {
             DMesh3 oriented = reference;
             if (WindingContouring.InsideOutAsAWhole(reference)) {
                 oriented = new DMesh3(reference, false, MeshComponents.None);
-                oriented.ReverseOrientation(false);
+                WindingContouring.TurnAsAWhole(oriented, false);       // (a correct solid apart from the open parts stays one)
             }
             var refTree = new DMeshAABBTree3(oriented, true);
             refTree.FastWindingNumber(Vector3d.Zero);       // cache before parallel use
