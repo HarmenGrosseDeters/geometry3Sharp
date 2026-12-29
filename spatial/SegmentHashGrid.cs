@@ -55,7 +55,7 @@ namespace g3
                 spinlock.Enter(ref lockTaken);
                 if (extent > MaxExtent)
                     MaxExtent = extent;
-                insert_segment(value, idx);
+                HashGridCells.Insert(Hash, idx, value);
             } finally {
                 if (lockTaken)
                     spinlock.Exit();
@@ -70,7 +70,7 @@ namespace g3
             Vector2i idx = Indexer.ToGrid(center);
             if (extent > MaxExtent)
                 MaxExtent = extent;
-            insert_segment(value, idx);
+            HashGridCells.Insert(Hash, idx, value);
         }
 
 
@@ -83,7 +83,7 @@ namespace g3
             bool lockTaken = false;
             try {
                 spinlock.Enter(ref lockTaken);
-                return remove_segment(value, idx);
+                return HashGridCells.Remove(Hash, idx, value);
             } finally {
                 if (lockTaken)
                     spinlock.Exit();
@@ -96,7 +96,7 @@ namespace g3
         public bool RemoveSegmentUnsafe(T value, Vector2d center)
         {
             Vector2i idx = Indexer.ToGrid(center);
-            return remove_segment(value, idx);
+            return HashGridCells.Remove(Hash, idx, value);
         }
 
 
@@ -127,9 +127,9 @@ namespace g3
             Vector2i new_idx = Indexer.ToGrid(new_center);
             if (old_idx == new_idx)
                 return;
-            bool ok = remove_segment(value, old_idx);
+            bool ok = HashGridCells.Remove(Hash, old_idx, value);
             Util.gDevAssert(ok);
-            insert_segment(value, new_idx);
+            HashGridCells.Insert(Hash, new_idx, value);
             return;
         }
 
@@ -143,42 +143,8 @@ namespace g3
         public KeyValuePair<T, double> FindNearestInRadius(Vector2d query_pt, double radius, Func<T, double> distF, Func<T, bool> ignoreF = null)
         {
             double search_dist = radius + MaxExtent;
-            bool all = HashGridCells.Range(query_pt - search_dist * Vector2d.One, query_pt + search_dist * Vector2d.One, Indexer.CellSize, out Vector2i min_idx, out Vector2i max_idx) == false;
-
-            double min_dist = double.MaxValue;
-            T nearest = invalidValue;
-
-            if (ignoreF == null)
-                ignoreF = (pt) => { return false; };
-
-            void visit(List<T> values)
-            {
-                foreach (T value in values) {
-                    if (ignoreF(value))
-                        continue;
-                    double dist = distF(value);
-                    if (dist < radius && dist < min_dist) {
-                        nearest = value;
-                        min_dist = dist;
-                    }
-                }
-            }
-            if (all || HashGridCells.ScanOccupied(min_idx, max_idx, Hash.Count)) {
-                foreach (Vector2i cell in HashGridCells.Occupied(Hash.Keys, all, min_idx, max_idx))
-                    visit(Hash[cell]);
-            } else {
-                for (int yi = min_idx.y; yi <= max_idx.y; yi++) {
-                    for (int xi = min_idx.x; xi <= max_idx.x; xi++) {
-                        Vector2i idx = new Vector2i(xi, yi);
-                        List<T> values;
-                        if (Hash.TryGetValue(idx, out values) == false)
-                            continue;
-                        visit(values);
-                    }
-                }
-            }
-
-            return new KeyValuePair<T, double>(nearest, min_dist);
+            bool inRange = HashGridCells.Range(query_pt - search_dist * Vector2d.One, query_pt + search_dist * Vector2d.One, Indexer.CellSize, out Vector2i min_idx, out Vector2i max_idx);
+            return HashGridCells.FindNearest(Hash, inRange, min_idx, max_idx, radius, distF, ignoreF, invalidValue);
         }
 
 
@@ -192,67 +158,8 @@ namespace g3
         public KeyValuePair<T, double> FindNearestInSquaredRadius(Vector2d query_pt, double radiusSqr, Func<T, double> distSqrF, Func<T, bool> ignoreF = null)
         {
             double search_dist = Math.Sqrt(radiusSqr) + MaxExtent;
-            bool all = HashGridCells.Range(query_pt - search_dist * Vector2d.One, query_pt + search_dist * Vector2d.One, Indexer.CellSize, out Vector2i min_idx, out Vector2i max_idx) == false;
-
-            double min_dist_sqr = double.MaxValue;
-            T nearest = invalidValue;
-
-            if (ignoreF == null)
-                ignoreF = (pt) => { return false; };
-
-            void visit(List<T> values)
-            {
-                foreach (T value in values) {
-                    if (ignoreF(value))
-                        continue;
-                    double distSqr = distSqrF(value);
-                    if (distSqr < radiusSqr && distSqr < min_dist_sqr) {
-                        nearest = value;
-                        min_dist_sqr = distSqr;
-                    }
-                }
-            }
-            if (all || HashGridCells.ScanOccupied(min_idx, max_idx, Hash.Count)) {
-                foreach (Vector2i cell in HashGridCells.Occupied(Hash.Keys, all, min_idx, max_idx))
-                    visit(Hash[cell]);
-            } else {
-                for (int yi = min_idx.y; yi <= max_idx.y; yi++) {
-                    for (int xi = min_idx.x; xi <= max_idx.x; xi++) {
-                        Vector2i idx = new Vector2i(xi, yi);
-                        List<T> values;
-                        if (Hash.TryGetValue(idx, out values) == false)
-                            continue;
-                        visit(values);
-                    }
-                }
-            }
-
-            return new KeyValuePair<T, double>(nearest, min_dist_sqr);
-        }
-
-
-
-
-        // (these two do not lock: the callers do)
-        void insert_segment(T value, Vector2i idx)
-        {
-            List<T> values;
-            if (Hash.TryGetValue(idx, out values)) {
-                values.Add(value);
-            } else {
-                Hash[idx] = new List<T>() { value };
-            }
-        }
-
-
-        bool remove_segment(T value, Vector2i idx)
-        {
-            List<T> values;
-            bool result = false;
-            if (Hash.TryGetValue(idx, out values)) {
-                result = values.Remove(value);
-            }
-            return result;
+            bool inRange = HashGridCells.Range(query_pt - search_dist * Vector2d.One, query_pt + search_dist * Vector2d.One, Indexer.CellSize, out Vector2i min_idx, out Vector2i max_idx);
+            return HashGridCells.FindNearest(Hash, inRange, min_idx, max_idx, radiusSqr, distSqrF, ignoreF, invalidValue);
         }
     }
 }

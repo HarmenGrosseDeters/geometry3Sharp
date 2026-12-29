@@ -10,14 +10,16 @@ namespace g3
     {
         // the cull test of the early-out (ExactMeshArrangement.CullTest): input triangle ti, whose box meets no box of the
         // closed mesh m, is wholly outside it (winding number 0 or less: the predicates of Difference and Intersection need
-        // it positive): the exact crossings of a ray from its first corner, which lies on no triangle of mesh m
+        // it positive): the exact crossings of a ray from its first corner, which lies on no triangle of mesh m. RefuseInsideOutInputs keeps
+        // the triangles where that number is negative: what they show is that the solid around them is missing
         bool cull_outside(int m, int ti)
         {
             var center = new Center(arr.Exact(arr.Triangles[ti].Corners[0]));
             center.Input = arr.ToInputVector(center.P);
             var rng = new FarRng(unchecked(Seed + 1000003 * ti + 7919 * m + 7));
             int farIndex;
-            return front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out farIndex) <= 0;
+            int winding = front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out farIndex);
+            return RefuseInsideOutInputs ? winding == 0 : winding <= 0;
         }
 
         // pieces whose Antipodal value could not be decided (the centroid on or next to a boundary segment, or no usable ray);

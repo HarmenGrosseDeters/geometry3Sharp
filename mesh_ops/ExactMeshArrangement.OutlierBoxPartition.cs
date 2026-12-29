@@ -55,6 +55,13 @@ namespace g3
         internal readonly TriangleBoxTree NormTree;
         internal readonly TriangleBoxTree OutTree;
         internal readonly int[] OutBoxOwner;
+        /// <summary>
+        /// The outliers' boxes in a frame aligned to them, for their pairs among themselves only (CollectOutlierOutlierCandidates): long
+        /// triangles of one direction, such as a turned tube beside another part, stay fat on the world axes however they are cut into slabs
+        /// (#2230). Null: OutTree. Boxes of such a frame contain what their triangles contain (ExactMeshAlignedBoxes), so the candidates
+        /// stay a superset of the pairs that meet. QueryOutliers asks with boxes of the world axes and keeps OutTree.
+        /// </summary>
+        internal TriangleBoxTree AlignedOutTree { get; set; }
 
         OutlierBoxPartition(int count, int[] normalIndices, int[] outlierIndices, int[] outlierSlotOf,
             AxisAlignedBox3d[] outlierBoxes, double[] outlierAxes, TriangleBoxTree normTree,
@@ -380,16 +387,17 @@ namespace g3
             if (OutTree == null || OutlierIndices.Length < 2)
                 return new long[0];
 
-            List<Index2i> tasks = OutTree.SelfPairTasks(64);
+            TriangleBoxTree join = AlignedOutTree ?? OutTree;
+            List<Index2i> tasks = join.SelfPairTasks(64);
             var perTask = new List<long>[tasks.Count];
             var workAt = new long[tasks.Count];
-            int[] owner = OutBoxOwner;
+            int[] owner = AlignedOutTree != null ? null : OutBoxOwner;
 
             gParallel.ForRange(tasks.Count, (k) => {
                 long w = 0;
                 List<long> local = null;
                 HashSet<long> seen = owner != null ? new HashSet<long>(EdgeKeyComparer.Instance) : null;
-                OutTree.SelfPairs(tasks[k], (bi, bj) => {
+                join.SelfPairs(tasks[k], (bi, bj) => {
                     int oi = owner == null ? bi : owner[bi];
                     int oj = owner == null ? bj : owner[bj];
                     if (oi == oj)
