@@ -18,7 +18,7 @@ namespace g3
     /// Falls back to <see cref="UVPacker"/> if the outline layout does not strictly beat its coverage,
     /// lowers padding, overflows float, or introduces any overlap, inversion, or collapsed triangle.
     /// </summary>
-    public class UVOutlinePacker
+    internal class UVOutlinePacker
     {
         public DMesh3 Mesh;
         /// <summary> UV per vertex id; null uses vertex UVs from <see cref="Mesh"/>. </summary>
@@ -129,6 +129,9 @@ namespace g3
             }
             if (Padding < 0 || Padding >= UVPacker.MaxPadding) {
                 return UseBaseline(baseline, baseRes, "invalid padding", computeBaselineOverlap);
+            }
+            if (InputTriangleChart != null && InputTriangleChart.Length < Mesh.MaxTriangleID) {
+                throw new ArgumentException("InputTriangleChart length must be at least Mesh.MaxTriangleID.", nameof(InputTriangleChart));
             }
             if (baseline.ChartCount <= 1) {
                 return UseBaseline(baseline, baseRes, "single chart", computeBaselineOverlap);
