@@ -203,7 +203,7 @@ namespace g3
         // see BoundaryQuadricWeight and FeatureAngle
         protected virtual void add_boundary_and_feature_quadrics(double[] triAreas)
         {
-            bool doBoundary = PreserveBoundaryShape && BoundaryQuadricWeight > 0;
+            bool doBoundary = (PreserveBoundaryShape || HoldBoundaryByPlanes) && BoundaryQuadricWeight > 0;
             bool doFeatures = FeatureAngle > 0 && FeatureQuadricWeight > 0;
             // (the rim of a sheet that has the same triangles on both sides has no boundary edge, but the planes of the triangles leave it as free as a
             // boundary. It is held whatever PreserveBoundaryShape says: it is no boundary, and its vertices can still move)

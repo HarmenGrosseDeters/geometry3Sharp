@@ -315,6 +315,8 @@ Cost: about 160-210 us per output vertex on smooth inputs of about 10k output ve
 - **Namespace & classes:** `g3.Reducer`, `gs.PartitionedReducer`, `gs.MeshEnvelope`
 - **Input / mutability:** `Reducer` modifies `DMesh3` in place. `PartitionedReducer` returns a new simplified mesh without attributes.
 - **NaN or infinite coordinates:** `Reducer` reduces around such vertices and reports how many it found in `NonFiniteVertices`; check it, the mesh is not usable as it is.
+- **How far off the result is:** `TargetReached` is false if a triangle or vertex count could not be reached; every part is then reduced as far as it goes. `LargestErrorEstimate` estimates the largest distance the surface moved, in mesh units, from the planes each vertex stands for (typically a half to a quarter of the true distance). Some percent of the model's size means that whole parts have lost their shape, as happens to models of many small parts at strong reductions.
+- **Sheets with two sides** (leaves or cloth with every triangle front and back, welded at the rim) keep their rim like a boundary, also with `PreserveBoundaryShape = false`.
 - **Self-intersections (`CheckSelfIntersections`, default on):** the `ReduceTo...` methods check their result exactly. Only if it has more crossing pairs than the input, the mesh is restored and reduced again with `PreventSelfIntersections`; every other result is that of the plain reduction, bit for bit. `CheckStatus` says `Clean`, `Repeated`, `CrossingsLeft` (with `CrossingPairsLeft`) or `NotChecked`.
   - `CrossingsLeft` means no more crossing pairs than in the input, not that they are the input's own: new ones can be there where old ones vanished. Pairs are counted up to 100,000 (a `CrossingPairsLeft` of 100,001 means more); if input and result both have more, there is no repeat. A cancel of `Progress` ends a count that is under way (`NotChecked`); shapes of many long thin parts close together can take over a minute there.
   - The repeat is several times slower than the plain reduction and may end with more triangles than the target. The check needs a copy of the mesh in memory.
@@ -344,7 +346,7 @@ reducer.ReduceToTriangleCount(1000);
 - **`FastCollapseEndpointFallback` (opt-in, `FastCollapsePass` only):** When a midpoint collapse fails a guard (flip, fold-over, `MaxDeviation`, `PreventSelfIntersections`), retries collapsing onto the sharper endpoint while enforcing all bounds and constraints.
 - **`ReduceToMaxQuadricError(maxError)`:** Checks the final constrained collapse position's double-precision quadric error against `maxError` (note: quadric error is not a Hausdorff bound and does not cover `AfterRefinement` projection).
 - **`PreventSelfIntersections`:** Uses `TriangleTriangleFilter` in front of exact triangle-triangle tests, including axis-flat and touching boxes.
-- **`PartitionedReducer` (opt-in):** Runs `ReduceToMaxQuadricError` across 8 fixed slabs in parallel. Deterministic for any thread count (differs from serial `Reducer`), best suited for `PreventSelfIntersections` on meshes above ~20k triangles; does not preserve attributes or boundary shapes.
+- **`PartitionedReducer` (opt-in):** Runs `ReduceToMaxQuadricError` across 8 fixed slabs in parallel. Deterministic for any thread count (differs from serial `Reducer`), best suited for `PreventSelfIntersections` on meshes above ~20k triangles; does not preserve attributes; boundaries stay near their place, but their vertices move and are removed as others.
 
 ### Exact Envelope Containment (`MeshEnvelope`)
 
