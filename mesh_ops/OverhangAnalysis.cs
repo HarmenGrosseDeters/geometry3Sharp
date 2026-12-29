@@ -48,8 +48,9 @@ namespace g3
 
     /// <summary>
     /// Connected vertex or flat plateau strictly above the build plate whose entire edge-adjacent neighbourhood
-    /// contains no strictly lower vertex and that faces downwards (not an upward-facing floor resting on solid material;
-    /// requires support in layer-by-layer manufacturing).
+    /// contains no strictly lower vertex and that is unsupported (requires support in layer-by-layer manufacturing).
+    /// Upward-facing floors resting on solid material and vertical walls of closed solids strictly parallel to
+    /// <see cref="OverhangAnalysis.BuildDirection"/> are excluded; open borders are reported; outward orientation is required.
     /// </summary>
     public sealed class UnsupportedMinimum
     {
@@ -80,6 +81,8 @@ namespace g3
     /// (using correctly rounded <c>CoreMath.Cos</c>, zero platform libm calls), optionally excluding triangles
     /// resting flat on the build plate, groups overhang triangles into edge-connected islands, and identifies
     /// unsupported local-minimum vertices and flat plateaus strictly above <c>BuildPlateHeight + BuildPlateTolerance</c>.
+    /// Requires outward-oriented meshes (an inside-out solid loses its tips); upward-facing floors and vertical walls
+    /// of closed solids are not reported as unsupported minima, while open borders are.
     /// </summary>
     public sealed class OverhangAnalysis
     {
@@ -555,9 +558,12 @@ namespace g3
             if (plateauLists.Count > 0) {
                 const double DownwardTolerance = 1e-12;
                 const double TieTolerance = 1e-12;
+                const double ThinFaceRatio = 1e-3;
+                const double ThinCosTolerance = 1e-12;
                 double[] plateauAreaS = new double[plateauLists.Count];
                 int[] plateauTriCount = new int[plateauLists.Count];
                 bool[] plateauHasDownInterior = new bool[plateauLists.Count];
+                bool[] plateauHasBoundaryEdge = new bool[plateauLists.Count];
                 var incidentTris = new List<int>[plateauLists.Count];
                 foreach (int tid in Mesh.TriangleIndices()) {
                     if (!nonDegTri[tid])
@@ -571,6 +577,11 @@ namespace g3
                         plateauTriCount[c0]++;
                         if (triDownDot[tid] > DownwardTolerance)
                             plateauHasDownInterior[c0] = true;
+                        if (!plateauHasBoundaryEdge[c0]) {
+                            Index3i te = Mesh.GetTriEdges(tid);
+                            if (Mesh.IsBoundaryEdge(te.a) || Mesh.IsBoundaryEdge(te.b) || Mesh.IsBoundaryEdge(te.c))
+                                plateauHasBoundaryEdge[c0] = true;
+                        }
                     }
                     if (c0 >= 0) (incidentTris[c0] ?? (incidentTris[c0] = new List<int>())).Add(tid);
                     if (c1 >= 0 && c1 != c0) (incidentTris[c1] ?? (incidentTris[c1] = new List<int>())).Add(tid);
@@ -579,13 +590,16 @@ namespace g3
 
                 // Rule for isolated vertices and ridge chains (plateauTriCount == 0):
                 // Since every incident edge has elevation e · buildDir >= 0, the ray straight down (downDir = -buildDir)
-                // first meets the local 1-ring along the edge(s) with smallest elevation. On each such edge, the incident
-                // face whose inward tangent perpendicular to the edge is closest to downDir decides the side facing down:
-                //   - triDownDot < -DownwardTolerance: solid lies directly below (not a minimum).
-                //   - triDownDot > +DownwardTolerance: air lies directly below (unsupported minimum).
-                //   - Exact tie between upward and downward faces (e.g. zero-thickness tilted sheet): treated as unsupported.
-                //   - Wall strictly parallel to buildDir (|triDownDot| <= DownwardTolerance on all deciding faces):
-                //     intentionally NOT reported as an unsupported minimum (it does not overhang).
+                // first meets the local 1-ring along the edge(s) with smallest elevation. On each such edge:
+                //   - If the edge is a boundary edge (open surface, side unknown), report as unsupported.
+                //   - Otherwise pick the incident face whose inward tangent perpendicular to the edge is closest to
+                //     downDir (maximizing inFaceN · perpDN):
+                //       - triDownDot < -DownwardTolerance: solid lies directly below (not a minimum).
+                //       - triDownDot > +DownwardTolerance: air lies directly below (unsupported minimum).
+                //       - Exact tie (or within 1e-3 when an incident face on the edge is thin:
+                //         inFace.Length < 1e-3 * max(ev.Length, toOther.Length)): any down-facing face wins.
+                //       - Wall strictly parallel to buildDir (|triDownDot| <= DownwardTolerance on all deciding faces):
+                //         intentionally NOT reported as an unsupported minimum (it does not overhang).
                 bool HasAirBelowVertexOrRidge(int compIdx)
                 {
                     List<int>? tris = incidentTris[compIdx];
@@ -613,8 +627,7 @@ namespace g3
                     if (!MathUtil.IsFinite(minElev))
                         return false;
 
-                    var edgeBestCos = new Dictionary<(int, int), double>();
-                    var edgeHasDown = new Dictionary<(int, int), bool>();
+                    var edgeFaces = new Dictionary<(int, int), List<(double Cos, bool Down, bool Thin)>>();
 
                     foreach (int tid in tris) {
                         Index3i tv = Mesh.GetTriangle(tid);
@@ -625,6 +638,8 @@ namespace g3
                                 continue;
                             for (int m = 1; m <= 2; ++m) {
                                 int w = tv[(k + m) % 3];
+                                if (vComponent[w] == compIdx && w < u)
+                                    continue;
                                 int other = tv[(k + 3 - m) % 3];
                                 Vector3d ev = scaledPts[w] - scaledPts[u];
                                 if (!MeshSlicer.TrySafeNormalize(ev, out Vector3d eDir))
@@ -632,6 +647,10 @@ namespace g3
                                 double elev = vComponent[w] == compIdx ? 0.0 : eDir.Dot(buildDir);
                                 if (elev > minElev + TieTolerance)
                                     continue;
+
+                                int eid = Mesh.FindEdge(u, w);
+                                if (eid != DMesh3.InvalidID && Mesh.IsBoundaryEdge(eid))
+                                    return true;
 
                                 Vector3d perpD = downDir - downDir.Dot(eDir) * eDir;
                                 Vector3d toOther = scaledPts[other] - scaledPts[u];
@@ -641,29 +660,42 @@ namespace g3
                                     continue;
 
                                 double cosAng = inFaceN.Dot(perpDN);
+                                bool isThin = inFace.Length < ThinFaceRatio * Math.Max(ev.Length, toOther.Length);
                                 var key = u < w ? (u, w) : (w, u);
-                                if (!edgeBestCos.TryGetValue(key, out double bestCos) || cosAng > bestCos + TieTolerance) {
-                                    edgeBestCos[key] = cosAng;
-                                    edgeHasDown[key] = facesDown;
-                                } else if (cosAng >= bestCos - TieTolerance && facesDown) {
-                                    edgeHasDown[key] = true;
+                                if (!edgeFaces.TryGetValue(key, out var list)) {
+                                    list = new List<(double, bool, bool)>(2);
+                                    edgeFaces[key] = list;
                                 }
+                                list.Add((cosAng, facesDown, isThin));
                             }
                         }
                     }
 
-                    foreach (var kv in edgeHasDown) {
-                        if (kv.Value)
-                            return true;
+                    foreach (var kv in edgeFaces) {
+                        var list = kv.Value;
+                        double bestCos = double.NegativeInfinity;
+                        bool anyThin = false;
+                        for (int j = 0; j < list.Count; ++j) {
+                            if (list[j].Cos > bestCos)
+                                bestCos = list[j].Cos;
+                            if (list[j].Thin)
+                                anyThin = true;
+                        }
+                        double tol = anyThin ? ThinCosTolerance : TieTolerance;
+                        for (int j = 0; j < list.Count; ++j) {
+                            if (list[j].Cos >= bestCos - tol && list[j].Down)
+                                return true;
+                        }
                     }
                     return false;
                 }
 
                 for (int i = 0; i < plateauLists.Count; ++i) {
                     // A plateau with interior triangles faces the solid side opposite its interior normals;
-                    // a floor whose interior triangles face +buildDir rests on solid material (#4638).
+                    // a floor whose interior triangles face +buildDir rests on solid material (#4638),
+                    // unless an interior triangle borders an open edge (side unknown).
                     bool hasDownwardFace = plateauTriCount[i] > 0
-                        ? plateauHasDownInterior[i]
+                        ? (plateauHasDownInterior[i] || plateauHasBoundaryEdge[i])
                         : HasAirBelowVertexOrRidge(i);
                     if (!hasDownwardFace)
                         continue;

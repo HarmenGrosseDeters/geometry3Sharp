@@ -904,7 +904,7 @@ namespace geometry3Sharp.Tests
             Assert.Single(wedgeOa.UnsupportedMinima);
             Assert.Equal(3.0, wedgeOa.UnsupportedMinima[0].Height, 12);
 
-            // 6. Open vertical wall strictly parallel to BuildDirection (|triDownDot| <= 1e-12): intentionally NOT reported as unsupported.
+            // 6. Open vertical wall (boundary edge on deciding edge, side unknown): reported as unsupported.
             var wall = new DMesh3();
             int w0 = wall.AppendVertex(new Vector3d(0, 0, 2));
             int w1 = wall.AppendVertex(new Vector3d(2, 0, 2));
@@ -914,8 +914,94 @@ namespace geometry3Sharp.Tests
             wall.AppendTriangle(w0, w2, w3);
             var wallOa = new OverhangAnalysis(wall) { BuildPlateHeight = 0.0 };
             Assert.Equal(OverhangAnalysisStatus.Success, wallOa.Compute());
-            Assert.Empty(wallOa.UnsupportedMinima);
-            Assert.Empty(wallOa.UnsupportedMinimumVertexIds);
+            Assert.Single(wallOa.UnsupportedMinima);
+            Assert.Equal(2.0, wallOa.UnsupportedMinima[0].Height, 12);
+
+            // 7. Open single sheets wound upward (flat plateau and tilted ridge): boundary edges report 1 minimum each.
+            var flatSheet = new DMesh3();
+            int fs0 = flatSheet.AppendVertex(new Vector3d(0, 0, 2));
+            int fs1 = flatSheet.AppendVertex(new Vector3d(2, 0, 2));
+            int fs2 = flatSheet.AppendVertex(new Vector3d(2, 2, 2));
+            int fs3 = flatSheet.AppendVertex(new Vector3d(0, 2, 2));
+            flatSheet.AppendTriangle(fs0, fs1, fs2);
+            flatSheet.AppendTriangle(fs0, fs2, fs3);
+            var flatSheetOa = new OverhangAnalysis(flatSheet) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, flatSheetOa.Compute());
+            Assert.Single(flatSheetOa.UnsupportedMinima);
+            Assert.Equal(4.0, flatSheetOa.UnsupportedMinima[0].PlateauArea, 12);
+
+            var tiltedSheet = new DMesh3();
+            int ts0 = tiltedSheet.AppendVertex(new Vector3d(0, 0, 2));
+            int ts1 = tiltedSheet.AppendVertex(new Vector3d(2, 0, 2));
+            int ts2 = tiltedSheet.AppendVertex(new Vector3d(2, 2, 3));
+            int ts3 = tiltedSheet.AppendVertex(new Vector3d(0, 2, 3));
+            tiltedSheet.AppendTriangle(ts0, ts1, ts2);
+            tiltedSheet.AppendTriangle(ts0, ts2, ts3);
+            var tiltedSheetOa = new OverhangAnalysis(tiltedSheet) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, tiltedSheetOa.Compute());
+            Assert.Single(tiltedSheetOa.UnsupportedMinima);
+            Assert.Equal(2.0, tiltedSheetOa.UnsupportedMinima[0].Height, 12);
+
+            // 8. Flipped cap sliver on the lowest edge of a hanging ridge (mirrors Thingi10K 34783):
+            // the thin upward-facing sliver has cosAng ~1.07e-4 closer to -Z than the downward-facing side,
+            // so without ThinCosTolerance = 1e-3 the real minimum is lost.
+            double alpha = Math.Atan(0.5) - 0.00012;
+            var sliverMesh = new DMesh3();
+            int svU = sliverMesh.AppendVertex(new Vector3d(0, 0, 2));
+            int svW = sliverMesh.AppendVertex(new Vector3d(3, 0, 2));
+            int svS = sliverMesh.AppendVertex(new Vector3d(1.5, -0.0004 * Math.Cos(alpha), 2.0 + 0.0004 * Math.Sin(alpha)));
+            int svP0 = sliverMesh.AppendVertex(new Vector3d(0, -4, 4));
+            int svP1 = sliverMesh.AppendVertex(new Vector3d(3, -4, 4));
+            int svP2 = sliverMesh.AppendVertex(new Vector3d(0, 4, 4));
+            int svP3 = sliverMesh.AppendVertex(new Vector3d(3, 4, 4));
+            Assert.True(sliverMesh.AppendTriangle(svU, svW, svP0) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svW, svP1, svP0) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svW, svU, svS) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svS, svU, svP2) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svP2, svP3, svS) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svW, svS, svP3) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svU, svP0, svP2) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svW, svP3, svP1) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svP0, svP1, svP2) >= 0);
+            Assert.True(sliverMesh.AppendTriangle(svP1, svP3, svP2) >= 0);
+            Assert.True(sliverMesh.IsClosed());
+            Assert.True(MeshMeasurements.VolumeArea(sliverMesh, sliverMesh.TriangleIndices(), sliverMesh.GetVertex).x > 0);
+            Vector3d evSl = sliverMesh.GetVertex(svW) - sliverMesh.GetVertex(svU);
+            Vector3d eDirSl = evSl.Normalized;
+            Vector3d perpDNSl = -Vector3d.AxisZ;
+            Vector3d toS = sliverMesh.GetVertex(svS) - sliverMesh.GetVertex(svU);
+            Vector3d inFaceS = toS - toS.Dot(eDirSl) * eDirSl;
+            Vector3d toP0 = sliverMesh.GetVertex(svP0) - sliverMesh.GetVertex(svU);
+            Vector3d inFaceP0 = toP0 - toP0.Dot(eDirSl) * eDirSl;
+            double cosS = inFaceS.Normalized.Dot(perpDNSl);
+            double cosP0 = inFaceP0.Normalized.Dot(perpDNSl);
+            Assert.True(inFaceS.Length < 1e-3 * Math.Max(evSl.Length, toS.Length));
+            Assert.True(cosS > cosP0 && cosS - cosP0 < 1e-3);
+            var sliverOa = new OverhangAnalysis(sliverMesh) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, sliverOa.Compute());
+            Assert.Single(sliverOa.UnsupportedMinima);
+            Assert.Equal(2.0, sliverOa.UnsupportedMinima[0].Height, 12);
+
+            // 9. Pit apex whose steepest non-lowest edges border down-facing faces of the pit:
+            // kills the mutant where all incident edges decide instead of only the lowest edge(s).
+            var pit = new DMesh3();
+            pit.AppendVertex(new Vector3d(5, 2, 2));
+            pit.AppendVertex(new Vector3d(3.5, 6, 5.5));
+            pit.AppendVertex(new Vector3d(5, 4.5, 5.5));
+            pit.AppendVertex(new Vector3d(6.5, 6, 5.5));
+            pit.AppendVertex(new Vector3d(6.5, 9, 5.5));
+            pit.AppendVertex(new Vector3d(3.5, 9, 5.5));
+            for (int i = 0; i < 5; ++i)
+                Assert.True(pit.AppendTriangle(1 + (i + 1) % 5, 1 + i, 0) >= 0);
+            Assert.True(pit.AppendTriangle(1, 2, 3) >= 0);
+            Assert.True(pit.AppendTriangle(1, 3, 4) >= 0);
+            Assert.True(pit.AppendTriangle(1, 4, 5) >= 0);
+            Assert.True(pit.IsClosed());
+            Assert.True(MeshMeasurements.VolumeArea(pit, pit.TriangleIndices(), pit.GetVertex).x > 0);
+            DMesh3 pitBlock = SolidOps.Difference(MakeNoSharedBox(0, 0, 0, 10, 12, 5), pit).Value;
+            var pitOa = new OverhangAnalysis(pitBlock) { BuildPlateHeight = 0.0 };
+            Assert.Equal(OverhangAnalysisStatus.Success, pitOa.Compute());
+            Assert.Empty(pitOa.UnsupportedMinima);
         }
 
         [Fact]
