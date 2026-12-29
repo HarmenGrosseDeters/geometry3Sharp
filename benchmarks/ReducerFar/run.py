@@ -57,8 +57,8 @@ def main():
     if args.pilot:
         mine = [t for t in known if t[0].startswith(BAD[0]) and t[2] < 2] + solid[-2:] + known[-2:]
     else:
-        # (shares of the parts: 11 known, 4 closed, 13 fresh)
-        for todo, begin, n in ((known, 0, 11), (solid, 11, 4), (fresh, 15, 13)):
+        # (shares of the parts: 11 known, 4 closed, 26 fresh)
+        for todo, begin, n in ((known, 0, 11), (solid, 11, 4), (fresh, 15, 26)):
             if begin <= args.shard < begin + n:
                 mine = todo[args.shard - begin::n]
     if args.list:
@@ -87,7 +87,7 @@ def main():
         except Exception as e:
             emit({"id": k, "sample": sample, "not_run": type(e).__name__}); continue
         try:
-            p = subprocess.run(dll + ["run", path, k, str(copy)], capture_output=True, text=True, timeout=max(60, stop + 180 - time.time()))
+            p = subprocess.run(dll + ["run", path, k, str(copy)], capture_output=True, text=True, timeout=min(480, max(60, stop + 180 - time.time())))
             text, code = p.stdout, p.returncode
         except subprocess.TimeoutExpired as e:
             text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
