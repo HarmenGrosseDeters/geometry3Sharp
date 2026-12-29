@@ -1027,6 +1027,8 @@ namespace g3
         [ThreadStatic] internal static int HubDegreeOverrideOnThisThread;
         // for tests: hub vertices and fallback all-pair stars handled in the last full pair search that used hubs
         internal int LastFullSearchHubs, LastFullSearchStarsAllPairs;
+        // for tests: the triangles that got separating axes in the last search shared with MeshRepairMetrics
+        internal int LastSharedSearchAxes;
         // for tests: the passes go on proposing edits past the effort limit, as before the stop (every one is rejected at
         // the limit, so the mesh is the same; only SmallestRejectedDrift can be smaller)
         internal bool ProposePastTheLimit;
@@ -1262,7 +1264,7 @@ namespace g3
             ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = PartJumpsRefused = 0;
             EarlyRemovedAllDoomed = false;
-            LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
+            LastFullSearchHubs = LastFullSearchStarsAllPairs = LastSharedSearchAxes = 0;
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;

@@ -61,6 +61,39 @@ namespace geometry3Sharp.Tests
             gParallel.ForRangeOneByOne(0, (i) => throw new InvalidOperationException());
         }
 
+        // the switches of the tests hold here too: without them "parallel equals serial" would compare parallel with parallel
+        [Fact]
+        public void ForRangeOneByOne_SerialSwitches_OneThreadInTheGivenOrder()
+        {
+            var order = new System.Collections.Generic.List<int>();
+            var threads = new System.Collections.Generic.HashSet<int>();
+            Action<int> body = (i) => { lock (order) { order.Add(i); threads.Add(Environment.CurrentManagedThreadId); } System.Threading.Thread.Sleep(1); };
+            Action<int[]> check = (expected) => {
+                Assert.Equal(expected, order);
+                Assert.Equal(new[] { Environment.CurrentManagedThreadId }, threads);
+                order.Clear(); threads.Clear();
+            };
+            int[] forwards = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Range(0, 40)), backwards = (int[])forwards.Clone();
+            Array.Reverse(backwards);
+            try {
+                gParallel.SerialOnThisThread = true;
+                gParallel.ForRangeOneByOne(40, body);
+                check(forwards);
+                gParallel.SerialOrderOnThisThread = -1;
+                gParallel.ForRangeOneByOne(40, body);
+                check(backwards);
+                gParallel.SerialOnThisThread = false;
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.MaxThreadsOnThisThread = 1;
+                gParallel.ForRangeOneByOne(40, body);
+                check(forwards);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+                gParallel.SerialOrderOnThisThread = 0;
+                gParallel.MaxThreadsOnThisThread = 0;
+            }
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]

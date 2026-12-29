@@ -36,6 +36,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a closed flat ring of thin triangles: every two triangles of a face have boxes that meet or nearly do, all in one plane
+        static DMesh3 Washer(int n)
+        {
+            var m = new DMesh3();
+            for (int k = 0; k < 4; ++k)
+                for (int i = 0; i < n; ++i) {
+                    double t = 2 * Math.PI * i / n, r = k == 0 || k == 3 ? 1 : 0.5;
+                    m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), k < 2 ? 0 : 0.1));
+                }
+            for (int k = 0; k < 4; ++k)
+                for (int i = 0; i < n; ++i) {
+                    int j = (i + 1) % n, l = (k + 1) % 4;
+                    m.AppendTriangle(k * n + i, l * n + j, k * n + j);
+                    m.AppendTriangle(k * n + i, l * n + i, l * n + j);
+                }
+            return m;
+        }
+
         // crossing shapes (0: two tubes, 1: balls inside each other with one turned, 2: random triangles of all sizes with common corners, 3: fans that
         // cross), each with corners at the place of a corner that another triangle has
         internal static DMesh3 Shape(int kind)
@@ -120,6 +138,57 @@ namespace geometry3Sharp.Tests
                     string text = whole.RemainingIntersections + " " + string.Join(" ", whole.Mesh.TriangleIndices().Select(t => whole.Mesh.GetTriangle(t).ToString()));
                     Assert.Equal(result ?? (result = text), text);
                 }
+        }
+
+        // flat rings ask their triangles about so many others that these get separating axes; the pairs stay those of the plain search
+        [Theory]
+        [InlineData(0)]
+        [InlineData(33)]
+        public void FlatRings_WithAxes_SamePairs(double degrees)
+        {
+            DMesh3 one = Washer(300), two = Washer(300);
+            MeshTransforms.Rotate(two, Vector3d.Zero, new Quaterniond(Vector3d.AxisX, 40));
+            MeshEditor.Append(two, one);
+            MeshTransforms.Translate(one, new Vector3d(0.01, 0.02, 0));     // (a face in the plane of the other's)
+            MeshEditor.Append(two, one);
+            MeshTransforms.Rotate(two, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, degrees));
+            MeshRoundingRepair.NoSeparatingAxesOnThisThread = true;
+            int expected = Search(two, true).InitialIntersections;
+            MeshRoundingRepair.NoSeparatingAxesOnThisThread = false;
+            Assert.True(expected > 1000, $"{expected} pairs");
+            foreach (bool check in new[] { false, true }) {
+                MeshRoundingRepair.CheckOnThisThread = check;
+                MeshRoundingRepair r = Search(two, true);
+                Assert.Equal(expected, r.InitialIntersections);
+                Assert.True(r.LastSharedSearchAxes > 1000, $"{r.LastSharedSearchAxes} triangles with axes");
+            }
+            MeshRoundingRepair.CheckOnThisThread = false;
+            DMesh3 ball = new Sphere3Generator_NormalizedCube { EdgeVertices = 20 }.Generate().MakeDMesh();
+            Assert.Equal(0, Search(ball, true).LastSharedSearchAxes);
+        }
+
+        // the search with exact triangles, which stays its own: a star is searched as soon as one of its triangles is not exact, whichever corner has the hub
+        [Fact]
+        public void MostTrianglesExact_HubsFindThePairsOfThePlainSearch()
+        {
+            int some = 0;
+            foreach (int kind in new[] { 2, 3 })
+                for (int rest = 0; rest < 20; ++rest) {
+                    DMesh3 m = Shape(kind);
+                    Func<int, MeshRoundingRepair> search = (degree) => {
+                        MeshRoundingRepair.DisableHubJoinOnThisThread = degree == 0;
+                        MeshRoundingRepair.HubDegreeOverrideOnThisThread = degree;
+                        var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = v => v % 20 != rest };
+                        r.Apply();
+                        return r;
+                    };
+                    int expected = search(0).InitialIntersections;
+                    MeshRoundingRepair hubs = search(4);
+                    Assert.True(hubs.LastFullSearchHubs > 0 && hubs.SkippedExactQueries > 0);
+                    Assert.Equal(expected, hubs.InitialIntersections);
+                    some += expected;
+                }
+            Assert.True(some > 1000, $"{some} pairs");
         }
 
         // two triangles that share two hubs belong to one star only, whichever of the two is asked first

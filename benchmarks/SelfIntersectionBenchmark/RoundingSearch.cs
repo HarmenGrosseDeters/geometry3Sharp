@@ -39,6 +39,24 @@ static class RoundingSearch
         return m;
     }
 
+    // a flat ring with two faces of thin triangles (or, open, one face of several rings)
+    static DMesh3 Ring(int n, int rows, bool closed)
+    {
+        var m = new DMesh3();
+        for (int k = 0; k <= rows - (closed ? 1 : 0); ++k)
+            for (int i = 0; i < n; ++i) {
+                double t = 2 * Math.PI * i / n, r = closed ? (k == 0 || k == 3 ? 1 : 0.5) : 0.2 + 0.8 * k / rows;
+                m.AppendVertex(new Vector3d(r * Math.Cos(t), r * Math.Sin(t), closed && k >= 2 ? 0.1 : 0));
+            }
+        for (int k = 0; k < rows; ++k)
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n, l = closed ? (k + 1) % 4 : k + 1;
+                m.AppendTriangle(k * n + i, l * n + j, k * n + j);
+                m.AppendTriangle(k * n + i, l * n + i, l * n + j);
+            }
+        return m;
+    }
+
     static DMesh3 Layers(int count, int k, int turned)
     {
         var m = new DMesh3();
@@ -61,6 +79,11 @@ static class RoundingSearch
         Case("two crossing turned pipes", Both(Turned(Pipe(3000), 33), Turned(Pipe(3000), 70)), runs);
         Case("close layers", Layers(24, 24, -1), runs);
         Case("close layers, one turned", Layers(24, 20, 7), runs);
+        Case("washer", Ring(512, 4, true), runs);
+        Case("large washer", Ring(6000, 4, true), runs);
+        Case("large washer, turned", Turned(Ring(6000, 4, true), 33), runs);
+        Case("open flat disk", Ring(6000, 4, false), runs);
+        Case("open flat disk, turned", Turned(Ring(6000, 4, false), 33), runs);
     }
 
     static void Case(string name, DMesh3 mesh, int runs)

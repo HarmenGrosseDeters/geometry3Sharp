@@ -288,19 +288,55 @@ namespace g3
         }
 
         // the intersecting pairs of the whole mesh where no triangle is known to be exact: the search of MeshRepairMetrics (stars of hubs, long thin
-        // triangles, close layers) with the pair test of this class. The separating axes are left out: the filter of the pair test is
-        // cheaper than them (10 real models: 10 % less time without)
+        // triangles, close layers) with the pair test of this class. A triangle that is asked about many others (a flat ring of thin triangles, where
+        // many boxes meet and no two triangles do) gets its separating axes, which take most of these pairs faster than the filter of the pair test;
+        // for the others that filter alone is faster
         List<Index2i> intersecting_pairs_shared()
         {
             int hubDegree = DisableHubJoinOnThisThread ? int.MaxValue : HubDegreeOverrideOnThisThread > 0 ? HubDegreeOverrideOnThisThread : DefaultHubDegree;
+            var asked = new int[Mesh.MaxTriangleID];
+            var axesOf = new double[Mesh.MaxTriangleID][];
             List<Index2i> pairs = gs.MeshRepairMetrics.self_intersection_pairs(Mesh, int.MaxValue, (ta, tb) => {
-                Index3i ia = Mesh.GetTriangle(ta), ib = Mesh.GetTriangle(tb);
-                Triangle3d A = triangle(ia), B = triangle(ib);
-                return intersects(ia, ref A, ib, ref B);
+                Index3i ib = Mesh.GetTriangle(tb);
+                Triangle3d B = triangle(ib);
+                double[] axes = axes_if_often_asked(ta, asked, axesOf);
+                bool apart = axes != null && TriangleSeparatingAxes.Apart(axes, 0, B.V0, B.V1, B.V2);
+                if (apart && check == false)
+                    return false;
+                Index3i ia = Mesh.GetTriangle(ta);
+                Triangle3d A = triangle(ia);
+                if (apart == false) {
+                    axes = axes_if_often_asked(tb, asked, axesOf);
+                    apart = axes != null && TriangleSeparatingAxes.Apart(axes, 0, A.V0, A.V1, A.V2);
+                }
+                // (CheckOnThisThread: the pair test must agree)
+                if (apart && check && intersects(ia, ref A, ib, ref B))
+                    throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                return apart == false && intersects(ia, ref A, ib, ref B);
             }, hubDegree: hubDegree);
             LastFullSearchHubs = gs.MeshRepairMetrics.LastJoinHubs;
             LastFullSearchStarsAllPairs = gs.MeshRepairMetrics.LastJoinStarsAllPairs;
+            LastSharedSearchAxes = 0;
+            foreach (double[] axes in axesOf)
+                if (axes != null) LastSharedSearchAxes++;
             return pairs;
+        }
+
+        // the pairs of a triangle that are tested without its axes (32: balls, terrains and pipes stay below or lose no time)
+        const int PairsBeforeAxes = 32;
+
+        // the separating axes of triangle t once it was asked about more than PairsBeforeAxes others, else null. Threads may ask for one triangle at the
+        // same time: a lost count or axes computed twice only change the time, as the axes never decide a pair differently from the pair test
+        double[] axes_if_often_asked(int t, int[] asked, double[][] axesOf)
+        {
+            double[] axes = System.Threading.Volatile.Read(ref axesOf[t]);
+            if (axes != null || ++asked[t] <= PairsBeforeAxes)
+                return axes;
+            axes = new double[TriangleSeparatingAxes.Stride];
+            Triangle3d T = triangle(Mesh.GetTriangle(t));
+            TriangleSeparatingAxes.Compute(T.V0, T.V1, T.V2, axes, 0);
+            System.Threading.Volatile.Write(ref axesOf[t], axes);
+            return axes;
         }
 
         // the boxes of the triangles in a frame aligned to them (ExactMeshAlignedBoxes), or null where the given ones do
