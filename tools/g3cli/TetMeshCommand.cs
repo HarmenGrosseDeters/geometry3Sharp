@@ -46,7 +46,7 @@ namespace g3cli
             c.Params.Add(Input());
             c.Params.Add(new Param("output", ParamType.String, "output tet mesh file (.mesh Medit, .msh Gmsh, .vtk VTK; see 'format')") { Required = true, Positional = true });
             c.Params.Add(new Param("format", ParamType.String, "auto: by the extension (.msh is Gmsh 4.1); medit; msh41; msh22 (Gmsh 2.2); vtk") { Enum = new[] { "auto", "medit", "msh41", "msh22", "vtk" }, Default = "auto" });
-            c.Params.Add(new Param("method", ParamType.String, "auto: without a wrap for a closed input if no size or wrap option is given, else, and if that is refused, with the alpha wrap; wrap: always the alpha wrap, whose tets enclose the input") { Enum = new[] { "auto", "wrap" }, Default = "auto" });
+            c.Params.Add(new Param("method", ParamType.String, "auto: without a wrap for a closed input if no size or wrap option is given (one given with its default value, eg relative_alpha 40, does not count), else, and if that is refused, with the alpha wrap; wrap: always the alpha wrap, whose tets enclose the input") { Enum = new[] { "auto", "wrap" }, Default = "auto" });
             c.Params.Add(new Param("relative_alpha", ParamType.Number, "bounding box diagonal divided by this gives the wrap's alpha (library default 40; larger follows the input more closely at more tets)"));
             c.Params.Add(new Param("relative_offset", ParamType.Number, "bounding box diagonal divided by this gives the wrap's offset (library default 600)"));
             c.Params.Add(new Param("min_dihedral", ParamType.Number, "target for the smallest dihedral angle in degrees (0 = off; library default 10): tets below it are worked on by the refinement and improvement, and counted in targets"));

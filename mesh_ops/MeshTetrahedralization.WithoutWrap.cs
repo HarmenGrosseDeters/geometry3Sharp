@@ -10,17 +10,17 @@ namespace gs
         public enum TetMethod
         {
             /// <summary>
-            /// a closed input is meshed without a wrap (MeshEnvelopeTetrahedralization with its defaults), and with the alpha wrap if that refuses (EnvelopeRefusal says why, Counts["envelope_fallback"] is 1). The wrap is used at once
+            /// a closed input is meshed without a wrap (MeshEnvelopeTetrahedralization with its defaults), and with the alpha wrap if that refuses (EnvelopeRefusal says why, Counts["envelope_fallback"] is 1, except for an input that is open or encloses nothing). The wrap is used at once
             /// for an open input, if none of the limits on the shape is on, and if an option is set that only the wrap has: any that is not named at Method
             /// </summary>
             Automatic = 0,
-            /// <summary> always the alpha wrap: its tets enclose the input and get smaller towards it </summary>
+            /// <summary> the alpha wrap at once: its tets enclose the input and get smaller towards it. KeepInputSurface and SurfaceTolerance, if set, go first as with Automatic </summary>
             AlphaWrap = 1
         }
         /// <summary>
         /// how the tets are made. Automatic (default) uses the mesher without a wrap where it can. Options that both ways have: MaxVolumeError, RequireSameTopology, RequireSameSolid, MaxWholeDistance, CheckCrossingInput, MeasureDistance,
-        /// MaxThreads and CancelF. Every other option that differs from its default selects the wrap, eg a size. Without the wrap there are about a tenth of the tets with larger angles, on both sides of the input's surface within 0.1 % of
-        /// the bounding box diagonal, and hollow spaces stay empty; it takes about twice as long, on single models far longer. Counts["envelope"] is 1 then, Wrap is null and UsedAlpha, UsedOffset and UsedFloor are 0
+        /// MaxThreads and CancelF. Every other option that differs from its default selects the wrap, eg a size (one set to its default value does not); KeepInputSurface and SurfaceTolerance select ways of their own. Without the wrap there are about a tenth of the tets with larger angles, on both sides of the input's surface within 0.1 % of
+        /// the bounding box diagonal, and hollow spaces stay empty; it takes about twice as long, on single models minutes instead of seconds. A CancelF that ends it leaves no tets (Cancelled), also where the wrap would have been done in time: with a time limit use AlphaWrap. Counts["envelope"] is 1 then, Wrap is null and UsedAlpha, UsedOffset and UsedFloor are 0
         /// </summary>
         public TetMethod Method = TetMethod.Automatic;
         /// <summary> why the last Compute() did not use the mesher without a wrap although Method and the options allowed it; null if it did, or was not asked </summary>

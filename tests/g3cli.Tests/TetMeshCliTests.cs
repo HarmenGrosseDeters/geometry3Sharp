@@ -211,6 +211,25 @@ namespace g3cli.Tests
             }
         }
 
+        // an open input is refused without a wrap, a tiny box beside a large one gets lost: the result says both
+        [Fact]
+        public void Method_ItsRefusal_AndLostSmallParts_AreSaid()
+        {
+            DMesh3 box(double x, double size) { var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 0, 0), 0.5 * size * Vector3d.One) }; g.Generate(); return g.MakeDMesh(); }
+            (int, JsonObject) run(string name, params DMesh3[] parts)
+            {
+                string file = m.Path_(name + ".obj"); Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(file, parts.Select(p => new WriteMesh(p)).ToList(), WriteOptions.Defaults).code);
+                return Run("tetmesh", file, m.Path_(name + ".mesh"), "--compact");
+            }
+            var loose = new DMesh3(); loose.AppendTriangle(loose.AppendVertex(new Vector3d(-1, -1, 0)), loose.AppendVertex(new Vector3d(1, -1, 0)), loose.AppendVertex(new Vector3d(0, 1, 0)));
+            var (exit, r) = run("m_open", box(0, 10), loose);
+            Assert.Equal((0, "wrap"), (exit, S(r["method"]))); Assert.Contains("open", S(r["without_wrap_refusal"])); Assert.Null(r["small_parts_kept"]);
+            (exit, r) = run("m_tiny", box(0, 10), box(5.1, 1e-4));
+            Assert.Equal((0, "without_wrap"), (exit, S(r["method"]))); Assert.False(B(r["small_parts_kept"])); Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("1 % of the"));
+            (exit, r) = run("m_large", box(0, 10));
+            Assert.True(B(r["small_parts_kept"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("1 % of the"));
+        }
+
         /// <summary> an input the wrap refuses (coordinates outside the supported range, not invalid parameters) fails with operation_failed
         /// and both statuses, and writes nothing </summary>
         [Fact]
