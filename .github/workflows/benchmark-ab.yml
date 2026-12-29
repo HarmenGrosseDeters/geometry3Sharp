@@ -1,6 +1,6 @@
 name: Benchmark A/B
 
-# Cure 2 (#4570) four-variant GitHub-runner benchmark on branch test/4570-cure2-four-runs only.
+# Cure 2 (#4570) cure1 vs cap128 GitHub-runner benchmark (3 alternating rounds) on branch test/4570-cure2-four-runs only.
 # Manual only (workflow_dispatch, no other trigger). Thingi10K meshes are fetched at run time into
 # $RUNNER_TEMP/thingi, never committed or uploaded, and deleted unconditionally at the end of each job.
 on:

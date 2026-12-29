@@ -14,25 +14,19 @@ class Bench
 {
     static void ApplyCfg(string cfg)
     {
-        int mode;
-        switch (cfg) {
-            case "cure1": mode = 0; break;
-            case "cap128": mode = 1; break;
-            case "cap512": mode = 2; break;
-            case "lpt_c": mode = 3; break;
-            default: throw new ArgumentException("Unknown cfg: " + cfg);
-        }
+        if (cfg != "cure1" && cfg != "cap128")
+            throw new ArgumentException("Unknown cfg: " + cfg);
         var arrType = typeof(ExactMeshBoolean).Assembly.GetType("g3.ExactMeshArrangement", true);
-        var fm = arrType.GetField("DefaultScheduleMode", BindingFlags.Static | BindingFlags.NonPublic);
+        var fc = arrType.GetField("DefaultCap128", BindingFlags.Static | BindingFlags.NonPublic);
         if (cfg == "cure1") {
-            if (fm != null) fm.SetValue(null, 0);
-            Console.WriteLine($"[ApplyCfg] cfg={cfg} -> cure1 (DefaultScheduleMode=0)");
+            if (fc != null) fc.SetValue(null, false);
+            Console.WriteLine("[ApplyCfg] cfg=cure1 -> DefaultCap128=false");
             return;
         }
-        if (fm == null)
-            throw new InvalidOperationException("DefaultScheduleMode field not found on g3.ExactMeshArrangement for cfg=" + cfg);
-        fm.SetValue(null, mode);
-        Console.WriteLine($"[ApplyCfg] cfg={cfg} -> DefaultScheduleMode={mode}");
+        if (fc == null)
+            throw new InvalidOperationException("DefaultCap128 field not found on g3.ExactMeshArrangement");
+        fc.SetValue(null, true);
+        Console.WriteLine("[ApplyCfg] cfg=cap128 -> DefaultCap128=true");
     }
 
     static string ReadCpuModel()
@@ -378,7 +372,7 @@ class Bench
         var poly = new[] { Vector3d.Zero, new Vector3d(L, 0, 0), new Vector3d(L, L, 0), new Vector3d(L, L, L) };
 
         string refBool = null, refSweep = null;
-        foreach (string cfg in new[] { "cure1", "cap128", "cap512", "lpt_c" }) {
+        foreach (string cfg in new[] { "cure1", "cap128" }) {
             ApplyCfg(cfg);
             var eb = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), ExactMeshBoolean.Operations.Union);
             if (!eb.Compute() || eb.Result == null) {
@@ -399,7 +393,7 @@ class Bench
             }
             Console.WriteLine($"[local-verify] cfg={cfg} bool_tris={eb.Result.TriangleCount} bool_hash={bh} sweep_tris={sv.Result.TriangleCount} sweep_hash={sh}");
         }
-        Console.WriteLine("[local-verify] OK (all 4 variants bit-identical)");
+        Console.WriteLine("[local-verify] OK (cure1 and cap128 bit-identical)");
         return 0;
     }
 

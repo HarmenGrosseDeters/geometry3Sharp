@@ -222,24 +222,6 @@ namespace g3
 #endif
         }
 
-        /// <summary> ForRangeLargestFirst with per-participant local state (1 item per claim, for descending-size lists) </summary>
-        internal static void ForRangeLargestFirst<TLocal>(int count, Func<TLocal> localInit, Action<int, TLocal> body)
-        {
-            if (SerialOnThisThread) {
-                ForRange(count, localInit, body);
-                return;
-            }
-#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            ForRange(count, localInit, body);
-#else
-            try {
-                caller_first_range_count(0, count, localInit, body, 1);
-            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
-            }
-#endif
-        }
-
         /// <summary> ForRange with an upper cap on guided chunk size (maxChunk &lt;= 0 means uncapped) </summary>
         internal static void ForRangeCapped(int count, Action<int> body, int maxChunk)
         {

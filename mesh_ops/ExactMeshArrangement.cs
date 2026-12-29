@@ -744,34 +744,12 @@ namespace g3
                     }
                 }
                 int before = PointCount;
-                int sched = Environment.ProcessorCount > 1 ? DefaultScheduleMode : 0;
-                if (sched == 1) {
+                bool useCap128 = Environment.ProcessorCount > 1 && DefaultCap128;
+                if (useCap128) {
                     gParallel.ForRangeCapped(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
                         if (Cancellation.IsCancellationRequested == false)
                             prepare_triangle(ti, scratch);
                     }, 128);
-                } else if (sched == 2) {
-                    gParallel.ForRangeCapped(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
-                        if (Cancellation.IsCancellationRequested == false)
-                            prepare_triangle(ti, scratch);
-                    }, 512);
-                } else if (sched == 3) {
-                    int[] crossOrder;
-                    int crossHeavy;
-                    build_lpt_crossings_order(out crossOrder, out crossHeavy);
-                    if (crossHeavy > 0) {
-                        gParallel.ForRangeLargestFirst(crossHeavy, () => new PrepareScratch(this), (k, scratch) => {
-                            if (Cancellation.IsCancellationRequested == false)
-                                prepare_triangle(crossOrder[k], scratch);
-                        });
-                    }
-                    int crossTail = crossOrder.Length - crossHeavy;
-                    if (crossTail > 0) {
-                        gParallel.ForRange(crossTail, () => new PrepareScratch(this), (k, scratch) => {
-                            if (Cancellation.IsCancellationRequested == false)
-                                prepare_triangle(crossOrder[crossHeavy + k], scratch);
-                        });
-                    }
                 } else {
                     gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
                         if (Cancellation.IsCancellationRequested == false)
@@ -787,15 +765,7 @@ namespace g3
                 clock.Lap("merge.points2");
                 if (cancelled())
                     return;
-                int[] triOrder = null;
-                int triHeavy = 0;
-                if (sched == 3) {
-                    long untouchedActive;
-                    build_lpt_triangulate_order(out triOrder, out triHeavy, out untouchedActive);
-                    PredictedPieces = predict_pieces_lpt(triOrder, triHeavy, untouchedActive);
-                } else {
-                    PredictedPieces = predict_pieces(sched);
-                }
+                PredictedPieces = predict_pieces(useCap128);
                 clock.Lap("merge.predict");
                 total.Lap("merge");
                 if (cancelled()) {
@@ -812,34 +782,11 @@ namespace g3
                 var constraints = new List<long>[Triangles.Count];
                 edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
                 // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
-                if (sched == 1) {
+                if (useCap128) {
                     gParallel.ForRangeCapped(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
                         if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
                             triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
                     }, 128);
-                } else if (sched == 2) {
-                    gParallel.ForRangeCapped(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
-                        if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
-                            triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
-                    }, 512);
-                } else if (sched == 3) {
-                    if (triHeavy > 0) {
-                        gParallel.ForRangeLargestFirst(triHeavy, () => new TriangulateScratch(this), (k, scratch) => {
-                            if (Cancellation.IsCancellationRequested == false) {
-                                int ti = triOrder[k];
-                                triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
-                            }
-                        });
-                    }
-                    int triTail = triOrder.Length - triHeavy;
-                    if (triTail > 0) {
-                        gParallel.ForRange(triTail, () => new TriangulateScratch(this), (k, scratch) => {
-                            if (Cancellation.IsCancellationRequested == false) {
-                                int ti = triOrder[triHeavy + k];
-                                triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
-                            }
-                        });
-                    }
                 } else {
                     gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
                         if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
@@ -877,139 +824,8 @@ namespace g3
             }
         }
 
-        // #4570 Cure 2 four-runs benchmark switch (0=cure1 default, 1=cap128, 2=cap512, 3=lpt_c via ForRangeLargestFirst).
-        internal static int DefaultScheduleMode = 0;
-
-        void build_lpt_crossings_order(out int[] order, out int heavyCount)
-        {
-            int n = Triangles.Count;
-            if (n == 0) {
-                order = new int[0];
-                heavyCount = 0;
-                return;
-            }
-            const int HeavyThreshold = 32;
-            var bucketCounts = new int[HeavyThreshold];
-            List<(int w, int ti)> heavy = null;
-            int total = 0;
-            for (int ti = 0; ti < n; ++ti) {
-                if (PostCulled != null && PostCulled[ti])
-                    continue;
-                InputTriangle.Touch t = triTouch[ti];
-                if (t == null)
-                    continue;
-                int segs = t.Segments != null ? t.Segments.Count : 0;
-                int pts = t.Points != null ? t.Points.Count : 0;
-                int copl = t.Coplanar != null ? t.Coplanar.Count : 0;
-                if (segs == 0 && pts == 0 && copl <= 1)
-                    continue;
-                int w = 2 * segs + pts;
-                if (w >= HeavyThreshold) {
-                    if (heavy == null) heavy = new List<(int w, int ti)>();
-                    heavy.Add((w, ti));
-                } else {
-                    bucketCounts[w]++;
-                }
-                total++;
-            }
-            order = new int[total];
-            int pos = 0;
-            if (heavy != null) {
-                heavy.Sort((a, b) => {
-                    int c = b.w.CompareTo(a.w);
-                    return c != 0 ? c : a.ti.CompareTo(b.ti);
-                });
-                for (int i = 0; i < heavy.Count; ++i)
-                    order[pos++] = heavy[i].ti;
-                heavyCount = heavy.Count;
-            } else {
-                heavyCount = 0;
-            }
-            var offsets = new int[HeavyThreshold];
-            for (int w = HeavyThreshold - 1; w >= 0; --w) {
-                offsets[w] = pos;
-                pos += bucketCounts[w];
-            }
-            for (int ti = 0; ti < n; ++ti) {
-                if (PostCulled != null && PostCulled[ti])
-                    continue;
-                InputTriangle.Touch t = triTouch[ti];
-                if (t == null)
-                    continue;
-                int segs = t.Segments != null ? t.Segments.Count : 0;
-                int pts = t.Points != null ? t.Points.Count : 0;
-                int copl = t.Coplanar != null ? t.Coplanar.Count : 0;
-                if (segs == 0 && pts == 0 && copl <= 1)
-                    continue;
-                int w = 2 * segs + pts;
-                if (w < HeavyThreshold)
-                    order[offsets[w]++] = ti;
-            }
-        }
-
-        void build_lpt_triangulate_order(out int[] order, out int heavyCount, out long untouchedActiveCount)
-        {
-            int n = Triangles.Count;
-            untouchedActiveCount = 0;
-            if (n == 0) {
-                order = new int[0];
-                heavyCount = 0;
-                return;
-            }
-            const int HeavyThreshold = 32;
-            var bucketCounts = new int[HeavyThreshold];
-            List<(int w, int ti)> heavy = null;
-            int total = 0;
-            for (int ti = 0; ti < n; ++ti) {
-                if (is_culled(ti) || triDegenerate[ti] || triangulated(Triangles[ti]) == false)
-                    continue;
-                InputTriangle.Touch t = triTouch[ti];
-                int segs = (t != null && t.Segments != null) ? t.Segments.Count : 0;
-                int pts = (t != null && t.Points != null) ? t.Points.Count : 0;
-                if (segs == 0 && pts == 0) {
-                    untouchedActiveCount++;
-                    continue;
-                }
-                int w = pts + segs;
-                if (w >= HeavyThreshold) {
-                    if (heavy == null) heavy = new List<(int w, int ti)>();
-                    heavy.Add((w, ti));
-                } else {
-                    bucketCounts[w]++;
-                }
-                total++;
-            }
-            order = new int[total];
-            int pos = 0;
-            if (heavy != null) {
-                heavy.Sort((a, b) => {
-                    int c = b.w.CompareTo(a.w);
-                    return c != 0 ? c : a.ti.CompareTo(b.ti);
-                });
-                for (int i = 0; i < heavy.Count; ++i)
-                    order[pos++] = heavy[i].ti;
-                heavyCount = heavy.Count;
-            } else {
-                heavyCount = 0;
-            }
-            var offsets = new int[HeavyThreshold];
-            for (int w = HeavyThreshold - 1; w >= 1; --w) {
-                offsets[w] = pos;
-                pos += bucketCounts[w];
-            }
-            for (int ti = 0; ti < n; ++ti) {
-                if (is_culled(ti) || triDegenerate[ti] || triangulated(Triangles[ti]) == false)
-                    continue;
-                InputTriangle.Touch t = triTouch[ti];
-                int segs = (t != null && t.Segments != null) ? t.Segments.Count : 0;
-                int pts = (t != null && t.Points != null) ? t.Points.Count : 0;
-                if (segs == 0 && pts == 0)
-                    continue;
-                int w = pts + segs;
-                if (w < HeavyThreshold)
-                    order[offsets[w]++] = ti;
-            }
-        }
+        // #4570 cap128 benchmark switch (false = cure1 default, true = ForRangeCapped maxChunk 128).
+        internal static bool DefaultCap128 = false;
 
         /// <summary>
         /// Release per-triangle touch tables (Segments, Points, Partners, Aliases) right after triangulation while keeping Coplanar.
@@ -1161,21 +977,16 @@ namespace g3
 
         // PredictedPieces: the pieces of each input triangle as the triangulation will give them (Euler), summed in index order
         [MethodImpl(JitHints.Optimize)]
-        long predict_pieces(int sched)
+        long predict_pieces(bool useCap128)
         {
             touchedPoints = new int[Triangles.Count][];
             var per = new int[Triangles.Count];
             // (cancelled: the triangles left are skipped, and the sum is partial; Compute then stops with Cancelled)
-            if (sched == 1) {
+            if (useCap128) {
                 gParallel.ForRangeCapped(Triangles.Count, (ti) => {
                     if (Cancellation.IsCancellationRequested == false)
                         per[ti] = predicted_pieces(ti);
                 }, 128);
-            } else if (sched == 2) {
-                gParallel.ForRangeCapped(Triangles.Count, (ti) => {
-                    if (Cancellation.IsCancellationRequested == false)
-                        per[ti] = predicted_pieces(ti);
-                }, 512);
             } else {
                 gParallel.ForRange(Triangles.Count, (ti) => {
                     if (Cancellation.IsCancellationRequested == false)
@@ -1185,30 +996,6 @@ namespace g3
             long sum = 0;
             for (int ti = 0; ti < per.Length; ++ti)
                 sum += per[ti];
-            return sum;
-        }
-
-        [MethodImpl(JitHints.Optimize)]
-        long predict_pieces_lpt(int[] order, int heavyCount, long untouchedActiveCount)
-        {
-            touchedPoints = new int[Triangles.Count][];
-            var per = new int[order.Length];
-            if (heavyCount > 0) {
-                gParallel.ForRangeLargestFirst(heavyCount, (k) => {
-                    if (Cancellation.IsCancellationRequested == false)
-                        per[k] = predicted_pieces(order[k]);
-                });
-            }
-            int tail = order.Length - heavyCount;
-            if (tail > 0) {
-                gParallel.ForRange(tail, (k) => {
-                    if (Cancellation.IsCancellationRequested == false)
-                        per[heavyCount + k] = predicted_pieces(order[heavyCount + k]);
-                });
-            }
-            long sum = untouchedActiveCount;
-            for (int k = 0; k < per.Length; ++k)
-                sum += per[k];
             return sum;
         }
 

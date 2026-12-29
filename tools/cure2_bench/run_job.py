@@ -18,7 +18,7 @@ from collections import defaultdict
 from pathlib import Path
 
 THINGI_URL = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/2d5d3b2f3cd3711028ad75b12788c13b25559ec6/raw_meshes/{id}.stl"
-VARIANTS = ["cure1", "cap128", "cap512", "lpt_c"]
+VARIANTS = ["cure1", "cap128"]
 
 
 def read_cpu_info():
@@ -134,7 +134,7 @@ def job_spec(job: str, bools, sweeps):
             "only": "all",
             "threads": 4,
             "variants": VARIANTS,
-            "rounds": 5,
+            "rounds": 3,
             "shift0": 0,
             "ids": ids,
             "timeout": 300,
@@ -145,7 +145,7 @@ def job_spec(job: str, bools, sweeps):
             "kind": "sweep-batch",
             "threads": 4,
             "variants": VARIANTS,
-            "rounds": 5,
+            "rounds": 3,
             "shift0": 0,
             "ids": [s["id"] for s in sweeps],
             "timeout": 360,
