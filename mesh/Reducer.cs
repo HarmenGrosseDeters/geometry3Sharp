@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -114,20 +114,33 @@ namespace g3
         }
 
         /// <summary>
-        /// If true (and MaxDeviation &gt; 0), a collapse is also refused unless every point of the input surface stays within
-        /// MaxDeviation of the reduced mesh, so together with MaxDeviation the two-sided (Hausdorff) distance between input
-        /// and result is at most MaxDeviation; thin input features (eg a spike) are then kept. Every input triangle keeps
+        /// If true (the default) and MaxDeviation &gt; 0, a collapse is also refused unless every point of the input surface stays
+        /// within MaxDeviation of the reduced mesh, so together with MaxDeviation the two-sided (Hausdorff) distance between input
+        /// and result is at most MaxDeviation; thin input features (eg a spike) are then kept. False: only the one-sided bound of
+        /// MaxDeviation, which can cut off a part of the input. Every input triangle keeps
         /// the few output triangles it is certified against, and a collapse re-certifies only the input triangles that
         /// depend on its one-ring (bounds of TriangleDeviationBounds' kind, floating point; docs/design/BOUNDED_SIMPLIFICATION.md).
-        /// Costs about 1.4x the time of a MaxDeviation reduction (median, benchmarks/ReducerBenchmark README, "twosided"; up to
-        /// 1.7x there, up to 2.5x in FastCollapsePass). Off by default.
-        /// Applies to FastCollapsePass as well. Throws InvalidOperationException where the bound cannot be kept: with a ProjectionTarget
-        /// projected after the reduction (ProjectionMode AfterRefinement), with a reference from SetDeviationReference or
-        /// from an earlier reduction without this option, after MaxDeviation changed, or after the mesh was changed outside
-        /// the Reducer between two reductions (also by a subclass in OnEdgeCollapse, or by a reduction with the option off).
+        /// Costs about 1.2x the time of the one-sided reduction in the median (90 Thingi10K meshes, issue #4493; 1.5x at the
+        /// 95th percentile). Applies to FastCollapsePass as well.
+        /// Where the second direction cannot be kept, the default reduces one-sided (DeviationIsTwoSided says so), and a value
+        /// set to true by the caller throws InvalidOperationException: with a ProjectionTarget projected after the reduction
+        /// (ProjectionMode AfterRefinement), with PairCoincidentVertices, with a reference from SetDeviationReference or
+        /// from an earlier reduction without this direction, after MaxDeviation changed, or after the mesh was changed outside
+        /// the Reducer between two reductions. A class derived from Reducer is one-sided unless it sets true.
         /// Repeated ReduceTo... calls on one Reducer keep the bound to the original.
         /// </summary>
-        public bool MaxDeviationTwoSided = false;
+        public bool MaxDeviationTwoSided {
+            get { return two_sided_asked ?? true; }
+            set { two_sided_asked = value; }
+        }
+        bool? two_sided_asked;
+        /// <summary> (internal) what the caller set MaxDeviationTwoSided to; null: left at the default </summary>
+        internal bool? MaxDeviationTwoSidedAsked => two_sided_asked;
+
+        /// <summary>
+        /// after a reduction with MaxDeviation: true if the bound was kept in both directions (see MaxDeviationTwoSided)
+        /// </summary>
+        public bool DeviationIsTwoSided => two_sided_active && reverseCoverage != null;
 
         /// <summary>
         /// FastCollapsePass only. If true, an edge whose midpoint collapse is refused by the flip / fold-over test, by MaxDeviation
