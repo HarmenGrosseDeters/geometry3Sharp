@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -401,7 +401,7 @@ namespace g3
         {
             if (MaxDeviation > 0 && deviationTarget == null) {
                 SetDeviationReference(mesh);
-                if (MaxDeviationTwoSided)
+                if (MaxDeviationTwoSided && (two_sided_asked == true || two_sided_not_supported() == null))
                     ReducerReverseCoverage.TryCreate(deviationTarget.Mesh, mesh, MaxDeviation, out reverseCoverage);
             }
             ensure_two_sided_coverage();
@@ -411,19 +411,36 @@ namespace g3
         internal ReducerReverseCoverage reverseCoverage;
         bool two_sided_active { get { return MaxDeviationTwoSided && MaxDeviation > 0; } }
 
-        // refuse the cases where the two-sided bound could not be kept (see MaxDeviationTwoSided)
+        // why the settings rule out the second direction; null: they do not
+        string two_sided_not_supported()
+        {
+            if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement)
+                return "a ProjectionTarget projected after the reduction (ProjectionMode AfterRefinement) moves vertices without the check";
+            if (PairCoincidentVertices)
+                return "PairCoincidentVertices is not supported";
+            if (two_sided_asked == null && GetType() != typeof(Reducer))
+                return "a derived class may change the mesh in a way the check does not see";
+            return null;
+        }
+
+        // the cases where the two-sided bound cannot be kept (see MaxDeviationTwoSided): a caller who asked for it gets an
+        // exception, the default goes on one-sided
         void ensure_two_sided_coverage()
         {
             if (two_sided_active == false)
                 return;
-            if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement)
-                throw new InvalidOperationException("Reducer.MaxDeviationTwoSided: a ProjectionTarget projected after the reduction (ProjectionMode AfterRefinement) moves vertices without the check");
-            if (reverseCoverage == null)
-                throw new InvalidOperationException("Reducer.MaxDeviationTwoSided needs the deviation reference taken from the mesh at the first reduction with the option set (not one from SetDeviationReference or from a reduction without it)");
-            if (reverseCoverage.Eps != MaxDeviation)
-                throw new InvalidOperationException("Reducer.MaxDeviationTwoSided: MaxDeviation changed since the first two-sided reduction");
-            if (reverseCoverage.Stamp != mesh.ShapeTimestamp)
-                throw new InvalidOperationException("Reducer.MaxDeviationTwoSided: the mesh was changed since the last two-sided reduction (outside the Reducer, or by a reduction with the option off)");
+            string why = two_sided_not_supported();
+            if (why == null && reverseCoverage == null)
+                why = "it needs the deviation reference taken from the mesh at the first reduction with the option set (not one from SetDeviationReference or from a reduction without it)";
+            if (why == null && reverseCoverage.Eps != MaxDeviation)
+                why = "MaxDeviation changed since the first two-sided reduction";
+            if (why == null && reverseCoverage.Stamp != mesh.ShapeTimestamp)
+                why = "the mesh was changed since the last two-sided reduction (outside the Reducer, or by a reduction with the option off)";
+            if (why == null)
+                return;
+            if (two_sided_asked == true)
+                throw new InvalidOperationException("Reducer.MaxDeviationTwoSided: " + why);
+            reverseCoverage = null;
         }
 
         int nearest_within_deviation(Vector3d p, TriangleDeviationBounds.QueryCache cache)

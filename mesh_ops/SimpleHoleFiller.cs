@@ -50,7 +50,7 @@ namespace g3
         /// Fill the hole; the new triangles get group_id. Fill() does not validate the loop.
         /// </summary>
         /// <returns>
-        /// false if the loop has fewer than 3 vertices or a triangle could not be added (eg it would create a
+        /// false if the loop has fewer than 3 vertices, a vertex of it has a coordinate that is NaN or infinite, or a triangle could not be added (eg it would create a
         /// non-manifold edge); the changes are then backed out. true otherwise.
         /// </returns>
         public virtual bool Fill(int group_id = -1)
@@ -60,6 +60,10 @@ namespace g3
 
             if (Loop.Vertices.Length < 3)
                 return false;
+            foreach (int vid in Loop.Vertices) {
+                if (Mesh.IsVertex(vid) && Mesh.GetVertex(vid).IsFinite == false)
+                    return false;
+            }
 
             // this just needs one triangle
             if ( Loop.Vertices.Length == 3 ) {
