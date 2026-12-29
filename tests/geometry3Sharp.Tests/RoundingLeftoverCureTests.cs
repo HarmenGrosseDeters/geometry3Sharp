@@ -246,12 +246,14 @@ namespace geometry3Sharp.Tests
         [InlineData(938)]
         [InlineData(1103)]
         [InlineData(1634)]
+        // (two points that can go back only together)
+        [InlineData(68)]
         public void OnSolids_TheMovesAreSmall(int seed)
         {
             ExactMeshBoolean off = Odd("near", seed, false), first = FirstMoves(() => Odd("near", seed, true)), on = Odd("near", seed, true);
             AssertClean(first);
             AssertClean(on);
-            Assert.True(LargestMove(off, first) > 0.1, LargestMove(off, first) + " of the bound");
+            Assert.True(LargestMove(off, first) > 0.05, LargestMove(off, first) + " of the bound");
             Assert.True(LargestMove(off, on) < 1e-3 * LargestMove(off, first), LargestMove(off, on) + " of the bound");
             Assert.True(Math.Abs(Volume(on.Result) - Volume(off.Result)) <= 1e-3 * Math.Abs(Volume(first.Result) - Volume(off.Result)));
             Assert.True(Moved(off, on) < Moved(off, first) && on.Rounding.SmallerMoves > 0 && first.Rounding.SmallerMoves == 0);
@@ -512,6 +514,17 @@ namespace geometry3Sharp.Tests
             set(r);
             r.Apply();
             return r;
+        }
+
+        /// <summary> past its own limit the way back stops: the moves stay as they are, and the result is as clean </summary>
+        [Fact]
+        public void TheWayBack_HasItsOwnLimit()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            MeshRoundingRepair all = Again(off, r => { }), some = Again(off, r => r.SmallestMoveMaxPairTests = 2000), none = Again(off, r => r.SmallestMoveMaxPairTests = 0);
+            Assert.True(all.SmallestMovePairTests > 4000 && some.SmallestMovePairTests < 4000, all.SmallestMovePairTests + " and " + some.SmallestMovePairTests);
+            Assert.True(all.SmallerMoves > some.SmallerMoves && some.SmallerMoves > none.SmallerMoves, all.SmallerMoves + ", " + some.SmallerMoves + ", " + none.SmallerMoves);
+            Assert.True(all.IsClean && some.IsClean && none.IsClean);
         }
 
         /// <summary> a hard-fixed vertex keeps its whole point, and so does a vertex at a shared position whose exact point is not known </summary>

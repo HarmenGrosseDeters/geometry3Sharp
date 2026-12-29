@@ -38,8 +38,8 @@ namespace g3
         internal bool OpenEdgesLeftToOthers { get { return openEdgesLeft && RemainingDegenerate <= OpenEdgeMaxDefects; } }
         bool openEdgesLeft;
         // whether open_edges was not left to others: its results stand, also where sheets are crossed after it
-        bool openEdgesTried;
-        int removedBeforeOpenEdges, disparityBeforeOpenEdges, pairsBeforeOpenEdges, badBeforeOpenEdges, contactsBeforeOpenEdges;
+        internal bool openEdgesTried;
+        internal int removedBeforeOpenEdges, disparityBeforeOpenEdges, pairsBeforeOpenEdges, badBeforeOpenEdges, contactsBeforeOpenEdges;
 
         // The stage left more defects of some kind than there were before it. Sheets crossed in an edge are only looked for where no crossing and no contact is left, so
         // one that it separates can bring them to light; the same for a part removed after it
