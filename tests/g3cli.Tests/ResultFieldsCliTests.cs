@@ -159,7 +159,9 @@ namespace g3cli.Tests
                 }
                 int shrunk = (int)r["parts_changed"];
                 flat += shrunk;
-                Assert.Equal(shrunk > 0, r["result_losses"].AsArray().Any(l => S(l) == "body"));
+                // (a remnant that is flat has lost its walls too: from SmallLossMarkShare on that is named, and the body is not named beside it)
+                string[] losses = r["result_losses"].AsArray().Select(S).ToArray();
+                Assert.Equal(shrunk > 0 ? 1 : 0, losses.Count(l => l == "body" || l == "outer_surface"));
                 Assert.Equal(shrunk > 0, r.ToJsonString().Contains("the repair did not keep 1 separate part of the input (eg only a flat remnant is left, a very thin pin lost its ends or a thin gap is filled)"));
             }
             Assert.True(flat > 0);
