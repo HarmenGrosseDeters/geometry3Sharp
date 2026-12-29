@@ -128,6 +128,7 @@ namespace gs
             {
                 quadricOrigin = origin;
                 quadricScale = scale;
+                set_reach_box();
                 vertQuadrics = new QuadricError[mesh.MaxVertexID];
                 Array.Copy(seed, vertQuadrics, Math.Min(seed.Length, vertQuadrics.Length));
             }

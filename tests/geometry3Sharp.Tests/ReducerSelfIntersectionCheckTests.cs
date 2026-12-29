@@ -81,6 +81,10 @@ namespace geometry3Sharp.Tests
             Assert.False(r.PreventSelfIntersections);
             Assert.Equal("", Invariance.Difference(Guarded(input, target), m));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            // (the estimate is that of the second reduction, not the larger one of both)
+            var guarded = new Reducer(new DMesh3(input)) { PreventSelfIntersections = true };
+            guarded.ReduceToTriangleCount(target);
+            Assert.Equal((guarded.LargestErrorEstimate, guarded.TargetReached), (r.LargestErrorEstimate, r.TargetReached));
             if (sim.IsExact)
                 Assert.Equal("", Invariance.Difference(Reduce(ThinShell(), target).Item1, Invariance.MappedBack(m, sim)));
         }
@@ -191,6 +195,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(rp.CollapseLog, r.CollapseLog);
             Assert.Equal(ConstrainedEdges(input, plainSet), ConstrainedEdges(input, constraints));
             Assert.Equal(rp.CollapsePositions, r.CollapsePositions);
+            Assert.Equal((rp.LargestErrorEstimate, rp.TargetReached), (r.LargestErrorEstimate, r.TargetReached));
             // the next reduction goes on as after a plain run: the deviation state is the first run's
             cancel = false;
             r.Progress = null;              // (a ProgressCancel stays cancelled)
