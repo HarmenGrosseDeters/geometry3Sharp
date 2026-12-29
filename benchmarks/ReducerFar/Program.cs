@@ -54,6 +54,16 @@ static class Program
         var h = new MeshHausdorffDistance(a, b) { SpatialA = ta, SpatialB = tb, PatchBound = true, Tolerance = Math.Max(0.02 * some, 1e-6 * a.GetBounds().DiagonalLength) };
         return h.Compute() && h.Converged ? Math.Max(some, h.LowerBound) : double.NaN;
     }
+    // (#4641) the largest distance of about 2,000 vertices of the original, evenly by id, to the result
+    static double Sampled(DMesh3 m, DMesh3 c)
+    {
+        Vector3d[] p = m.Vertices().ToArray();
+        int step = Math.Max(1, (p.Length + 1999) / 2000);
+        var tree = new DMeshAABBTree3(c, true);
+        double d = 0;
+        for (int i = 0; i < p.Length; i += step) d = Math.Max(d, MeshQueries.TriangleDistance(c, tree.FindNearestTriangle(p[i]), p[i]).GetSquared());
+        return Math.Sqrt(d);
+    }
     static double FromPoints(DMesh3 a, DMeshAABBTree3 to)
     {
         Vector3d[] p = a.VertexIndices().Select(a.GetVertex).Concat(a.TriangleIndices().Select(a.GetTriCentroid)).ToArray();
@@ -85,7 +95,7 @@ static class Program
         var f = new MeshFidelityMetrics(m, c) { SurfaceSamples = 40000, EdgeSamples = 1, VolumeSamples = 0, Curvature = false, OuterSurface = false };
         f.Compute();
         Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"reduce\",\"arm\":\"{Arms[arm].name}\",\"ratio\":{F(q)},\"copy\":{copy},\"asked\":{(int)(m.TriangleCount * q)},\"out\":{c.TriangleCount},\"reached\":{(r.TargetReached ? 1 : 0)},"
-            + $"\"estimate\":{F(r.LargestErrorEstimate / D)},\"largest\":{F(Farthest(m, tree, c, new DMeshAABBTree3(c, true)) / D)},\"mean\":{F(Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh) * f.Size / D)},"
+            + $"\"estimate\":{F(r.LargestErrorEstimate / D)},\"sampled\":{F(Sampled(m, c) / D)},\"largest\":{F(Farthest(m, tree, c, new DMeshAABBTree3(c, true)) / D)},\"mean\":{F(Math.Max(f.DistanceMeshToReference, f.DistanceReferenceToMesh) * f.Size / D)},"
             + $"\"same\":{(same ? 1 : 0)},\"volume\":{F(m.IsClosed() ? Volume(c) / Volume(m) : double.NaN)},\"outside\":{F(c.Vertices().Max(p => box.Distance(p)) / D)},\"check\":\"{r.CheckStatus}\",\"crossings\":{MeshRepairMetrics.SelfIntersections(c)},\"defects\":\"{MeshRobustRepair.FindDefects(c, false)}\",\"s\":{F(seconds)}}}");
     }
 
