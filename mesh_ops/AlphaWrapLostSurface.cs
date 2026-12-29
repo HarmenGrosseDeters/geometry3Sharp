@@ -219,13 +219,14 @@ namespace gs
         }
 
         // directions spread evenly over the sphere (Fibonacci lattice), each far from the one before: a point that can be seen mostly needs one or two
-        // (0.3: none lies in a plane along the axes. Such a direction slides along the faces of a contact between two parts, or of an inner wall, and gets out without a hit)
+        // (4.236 keeps all 256 far from common planes: 0.22 degrees from those along the axes, 0.08 at 45 degrees and across the space diagonals, 0.04 for turns by 5 to 85 degrees about an axis.
+        // A direction in the plane of a contact between two parts, or of an inner wall, slides along its faces and gets out without a hit; one close to it sees into a contact with a tiny gap)
         static Vector3d[] sphere(int count)
         {
             var directions = new Vector3d[count];
             for (int i = 0; i < count; ++i) {
                 int k = i * 157 % count;
-                double z = 1 - (2 * k + 1.0) / count, r = Math.Sqrt(1 - z * z), angle = 0.3 + k * Math.PI * (3 - Math.Sqrt(5));
+                double z = 1 - (2 * k + 1.0) / count, r = Math.Sqrt(1 - z * z), angle = 4.236 + k * Math.PI * (3 - Math.Sqrt(5));
                 directions[i] = new Vector3d(r * Math.Cos(angle), r * Math.Sin(angle), z);
             }
             return directions;

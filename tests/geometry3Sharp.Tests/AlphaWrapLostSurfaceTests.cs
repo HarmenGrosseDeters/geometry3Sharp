@@ -113,6 +113,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, w.LostSurfaceShare);
         }
 
+        [Theory]
+        [InlineData(0, 3e-4, 0)]
+        [InlineData(1, 3e-4, 0)]
+        [InlineData(2, 3e-4, 0)]
+        [InlineData(0, 1e-4, 5)]
+        [InlineData(1, 1e-4, 5)]
+        [InlineData(2, 1e-4, 5)]
+        [InlineData(0, 1e-4, 45)]
+        [InlineData(1, 1e-4, 45)]
+        [InlineData(2, 1e-4, 45)]
+        public void SeamOfATinyGap_GetsNoMark(int axis, double gap, double degrees)
+        {
+            // at most 1e-5 of the diagonal apart: only directions within about 0.01 degrees of the seam's plane see far into it, so nearly nothing of it can be seen. Along the axes and turned about each axis
+            Vector3d a = new Vector3d(20, 20, 20), b = Vector3d.Zero;
+            a[axis] = 10; b[axis] = 10 + gap;
+            DMesh3 input = Together(Box(0, 0, 0, a.x, a.y, a.z), Box(b.x, b.y, b.z, 20, 20, 20));
+            foreach (Vector3d about in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ }) {
+                foreach (double way in new[] { degrees, -degrees }) {
+                    var turned = new DMesh3(input);
+                    MeshTransforms.Rotate(turned, Vector3d.Zero, Quaterniond.AxisAngleD(about, way));
+                    MeshAlphaWrap w = Wrap(turned);
+                    Assert.False(w.LostSurface, $"share {w.LostSurfaceShare}, turned about {about} by {way}");
+                }
+            }
+        }
+
         [Fact]
         public void HiddenSurface_DoesNotDiluteTheShareOfWhatOneSees()
         {
