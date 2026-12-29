@@ -643,6 +643,11 @@ namespace geometry3Sharp.Tests
             inwardOpen.ReverseOrientation(false);
             DMesh3 smallOutward = MakeGridBox(new Vector3d(30.0, 0.0, 0.0), 1.0, 2);
             MeshEditor.Append(inwardOpen, smallOutward);
+            // (an open triangle beyond it: a closed part apart from every open one would keep its direction)
+            var sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(60, -10, -10)), sheet.AppendVertex(new Vector3d(60, 10, -10)),
+                sheet.AppendVertex(new Vector3d(60, 0, 10)));
+            MeshEditor.Append(inwardOpen, sheet);
 
             var cacheB = new MeshRobustRepair.RepairApplyCache();
             DMesh3 copyB = cacheB.GetOrientedCopy(inwardOpen);

@@ -152,9 +152,7 @@ namespace gs
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            bool reversedWhole = InsideOutAsAWhole(copy);
-            if (reversedWhole)
-                copy.ReverseOrientation(false);
+            bool reversedWhole = ReverseIfInsideOut(copy);
             unchanged = flagged.Count == 0 && reversedWhole == false;
             return copy;
         }
@@ -170,9 +168,40 @@ namespace gs
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            if (InsideOutAsAWhole(copy))
-                copy.ReverseOrientation(false);
+            ReverseIfInsideOut(copy);
             return copy;
+        }
+
+        /// <summary>
+        /// Reverses a mesh that is inside out as a whole (InsideOutAsAWhole); true if it did. The orientation flips have run: a closed component that
+        /// stands apart from the open ones (its box does not meet the box around all of them) is oriented for its nesting already and keeps its
+        /// direction
+        /// </summary>
+        static bool ReverseIfInsideOut(DMesh3 mesh)
+        {
+            if (InsideOutAsAWhole(mesh) == false)
+                return false;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var open = AxisAlignedBox3d.Empty;
+            var closed = new List<(int[] tris, AxisAlignedBox3d box)>();
+            foreach (MeshConnectedComponents.Component c in comps.Components) {
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in c.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                if (ShellNesting.is_closed(mesh, c.Indices))
+                    closed.Add((c.Indices, box));
+                else
+                    open.Contain(box);
+            }
+            mesh.ReverseOrientation(false);
+            if (closed.Count == comps.Count)
+                return true;
+            foreach ((int[] tris, AxisAlignedBox3d box) in closed)
+                if (box.IntersectsOrTouches(open) == false)
+                    foreach (int t in tris)
+                        mesh.ReverseTriOrientation(t);
+            return true;
         }
 
         /// <summary>
@@ -381,8 +410,7 @@ namespace gs
             foreach (int[] comp in MeshPostRepairCleanup.OrientationFlips(copy, null))
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            if (InsideOutAsAWhole(copy))
-                copy.ReverseOrientation(false);
+            ReverseIfInsideOut(copy);
             return copy;
         }
 
