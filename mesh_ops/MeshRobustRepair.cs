@@ -379,6 +379,7 @@ namespace gs
         /// </summary>
         public bool AlphaWrapQualityPass = false;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): last measured on real models in November 2026 (800 models, no guarantee lost, 1.33 times the time), before the corner step was added.
         /// alpha wrap fallback: before the simplification, recover the input's sharp edges on the raw wrap (AlphaWrapFeaturePass:
         /// vertices onto the offset surface's planes, vertices and split points onto its creases near the input's sharp edges,
         /// edges flipped along them). Every operation is checked exactly: no self-intersection, no contact with the input, no
@@ -389,6 +390,7 @@ namespace gs
         /// </summary>
         public bool AlphaWrapSharpFeatures = false;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): no success rate on real models yet.
         /// with AlphaWrapSharpFeatures: take the input's creases from its unoriented varifold (a measure on position x plane, no
         /// connectivity) instead of the dihedral angles of its edges. For unwelded, duplicated, flipped or T-junctioned triangle
         /// soups, where an edge has one triangle and the dihedral finds no crease at all (so the pass did nothing). The same

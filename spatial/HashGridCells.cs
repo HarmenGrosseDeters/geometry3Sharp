@@ -66,5 +66,80 @@ namespace g3
             result.Sort((a, b) => a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
             return result;
         }
+
+
+        /// <summary>
+        /// The value nearest to a query among the cells that <see cref="Range(Vector2d, Vector2d, double, out Vector2i, out Vector2i)"/>
+        /// gave (inRange is its result), and its distance: only distances below limit count, of equal ones the first visited.
+        /// (none, double.MaxValue) if there is none. distF may give squared distances, with a squared limit.
+        /// </summary>
+        public static KeyValuePair<T, double> FindNearest<T>(Dictionary<Vector2i, List<T>> hash, bool inRange, Vector2i min, Vector2i max,
+                                                             double limit, Func<T, double> distF, Func<T, bool> ignoreF, T none)
+        {
+            double min_dist = double.MaxValue;
+            T nearest = none;
+            if (!inRange || ScanOccupied(min, max, hash.Count)) {
+                foreach (Vector2i cell in Occupied(hash.Keys, !inRange, min, max))
+                    visit(hash[cell], limit, distF, ignoreF, ref nearest, ref min_dist);
+            } else {
+                for (int yi = min.y; yi <= max.y; yi++) {
+                    for (int xi = min.x; xi <= max.x; xi++) {
+                        if (hash.TryGetValue(new Vector2i(xi, yi), out List<T> values))
+                            visit(values, limit, distF, ignoreF, ref nearest, ref min_dist);
+                    }
+                }
+            }
+            return new KeyValuePair<T, double>(nearest, min_dist);
+        }
+
+        public static KeyValuePair<T, double> FindNearest<T>(Dictionary<Vector3i, List<T>> hash, bool inRange, Vector3i min, Vector3i max,
+                                                             double limit, Func<T, double> distF, Func<T, bool> ignoreF, T none)
+        {
+            double min_dist = double.MaxValue;
+            T nearest = none;
+            if (!inRange || ScanOccupied(min, max, hash.Count)) {
+                foreach (Vector3i cell in Occupied(hash.Keys, !inRange, min, max))
+                    visit(hash[cell], limit, distF, ignoreF, ref nearest, ref min_dist);
+            } else {
+                for (int zi = min.z; zi <= max.z; zi++) {
+                    for (int yi = min.y; yi <= max.y; yi++) {
+                        for (int xi = min.x; xi <= max.x; xi++) {
+                            if (hash.TryGetValue(new Vector3i(xi, yi, zi), out List<T> values))
+                                visit(values, limit, distF, ignoreF, ref nearest, ref min_dist);
+                        }
+                    }
+                }
+            }
+            return new KeyValuePair<T, double>(nearest, min_dist);
+        }
+
+        static void visit<T>(List<T> values, double limit, Func<T, double> distF, Func<T, bool> ignoreF, ref T nearest, ref double min_dist)
+        {
+            foreach (T value in values) {
+                if (ignoreF != null && ignoreF(value))
+                    continue;
+                double dist = distF(value);
+                if (dist < limit && dist < min_dist) {
+                    nearest = value;
+                    min_dist = dist;
+                }
+            }
+        }
+
+
+        /// <summary> Adds value to the cell (without a lock: the callers of the grids that lock do it) </summary>
+        public static void Insert<TCell, T>(Dictionary<TCell, List<T>> hash, TCell cell, T value)
+        {
+            if (hash.TryGetValue(cell, out List<T> values))
+                values.Add(value);
+            else
+                hash[cell] = new List<T>() { value };
+        }
+
+        /// <summary> Removes value from the cell, false if it is not there (without a lock) </summary>
+        public static bool Remove<TCell, T>(Dictionary<TCell, List<T>> hash, TCell cell, T value)
+        {
+            return hash.TryGetValue(cell, out List<T> values) && values.Remove(value);
+        }
     }
 }
