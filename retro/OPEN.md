@@ -48,7 +48,7 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1228-9 | settle: tail time (p90, max) of the ARAP default of #2881 never stated; one a day, from 12-29 | retro | 2026-12-28 | open |
 | R1228-10 | settle: refusal time under the boolean pair budget of #2923 (claimed 4x longer) never measured on the corpus; one a day, from 12-29 | retro | 2026-12-28 | open |
 | R1228-11 | settle: surviving mutant M8 (skip of a self-intersection check) in #2992; one a day, from 12-29 | retro | 2026-12-28 | open |
-| R1229-1 | Reducer and Remesher bar measured before #4596, #4611, #4594 and #4622: rerun the 137 models on the release commit | "Measure Remesher and Reducer reliability"; Harmen (OK for the run) | 2026-12-29 | open |
+| R1229-1 | Reducer and Remesher bar measured before #4596, #4611, #4594 and #4622: rerun the 137 models on the release commit | "Run Remesher and Reducer in parallel" | 2026-12-29 | open: coordinator decided on 2026-12-29 to rerun once on the beta commit after the #4622 cure; "bar met" counts as open until then |
 | R1229-2 | rating doc list of known silent wrong results: stale entries, #4576 and #4622 missing | "Rate every feature beyond robust" | 2026-12-29 | open |
 | R1229-3 | close #4590 and #4607; rate a feature only after plain-default runs of every class in it | "Run Remesher and Reducer in parallel" | 2026-12-29 | open |
 | R1229-4 | README 2D row: name QualityMesh2 limit and the plain-default figures (#4451, #4516) | "Clean up repo and documentation" | 2026-12-29 | open |
