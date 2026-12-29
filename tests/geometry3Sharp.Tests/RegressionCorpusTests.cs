@@ -344,7 +344,7 @@ namespace geometry3Sharp.Tests
                 ["nested and tiny"] = "clean 4.729",
                 ["unused far vertex"] = "clean 4.729",
                 ["open"] = "not closed",
-                ["inside-out"] = "clean 1.344",
+                ["inside-out"] = "InsideOutInput",      // (#4452: refused, was the box alone, 1.344: the sphere was lost)
                 ["partly flipped"] = "InconsistentOrientation",      // (#1210: refused, was reoriented by area)
                 ["duplicated triangles"] = "clean 4.729",
                 ["non-manifold fin"] = "clean 4.729",
@@ -376,7 +376,7 @@ namespace geometry3Sharp.Tests
                 ["nested and tiny @ utm"] = "clean 4.729",
                 ["unused far vertex @ utm"] = "clean 4.729",
                 ["open @ utm"] = "not closed",
-                ["inside-out @ utm"] = "clean 1.344",
+                ["inside-out @ utm"] = "InsideOutInput",      // (#4452: refused, was the box alone, 1.344: the sphere was lost)
                 ["partly flipped @ utm"] = "InconsistentOrientation",      // (#1210: refused, was reoriented by area)
                 ["duplicated triangles @ utm"] = "clean 4.729",
                 ["non-manifold fin @ utm"] = "clean 4.729",

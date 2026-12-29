@@ -176,6 +176,10 @@ namespace g3 {
                         iKeep = b; iCollapse = a;
                         vNewPos = vB;
                     }
+                    // (now that either end may go, a bend of the border would go wherever one of the two collapses is allowed)
+                    if (KeepNarrowGaps && bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0
+                            && border_cut_squared(iCollapse, iKeep) > MaxBorderCut * MaxBorderCut * MinEdgeLength * MinEdgeLength)
+                        goto abort_collapse;
                     // (the border may be cut short across a corner, but not through another piece of border there)
                     if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
                         goto abort_collapse;
@@ -268,26 +272,8 @@ namespace g3 {
 			bool bTriedFlip = false;
 			if ( EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && bIsBoundaryEdge == false ) {
 
-                // can we do this more efficiently somehow?
-                bool a_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(a));
-				bool b_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(b));
-				bool c_is_boundary_vtx = (MeshIsClosed) ? false : mesh.IsBoundaryVertex(c);
-				bool d_is_boundary_vtx = (MeshIsClosed) ? false :  mesh.IsBoundaryVertex(d);
-				int valence_a = mesh.GetVtxEdgeCount(a), valence_b = mesh.GetVtxEdgeCount(b);
-				int valence_c = mesh.GetVtxEdgeCount(c), valence_d = mesh.GetVtxEdgeCount(d);
-				int valence_a_target = (a_is_boundary_vtx) ? valence_a : 6;
-				int valence_b_target = (b_is_boundary_vtx) ? valence_b : 6;
-				int valence_c_target = (c_is_boundary_vtx) ? valence_c : 6;
-				int valence_d_target = (d_is_boundary_vtx) ? valence_d : 6;
-
-
-				// if total valence error improves by flip, we want to do it
-				int curr_err = Math.Abs(valence_a-valence_a_target) + Math.Abs(valence_b-valence_b_target)
-				                   + Math.Abs(valence_c-valence_c_target) + Math.Abs(valence_d-valence_d_target);
-				int flip_err = Math.Abs((valence_a-1)-valence_a_target) + Math.Abs((valence_b-1)-valence_b_target)
-				                   + Math.Abs((valence_c+1)-valence_c_target) + Math.Abs((valence_d+1)-valence_d_target);
-
-                bool bTryFlip = flip_err < curr_err;
+                // if total valence error improves by flip, we want to do it
+                bool bTryFlip = flip_improves_valence(a, b, c, d);
                 if (bTryFlip && (PreventNormalFlips || MinTriangleQuality > 0) && flip_inverts_normals(a, b, c, d, t0))
                     bTryFlip = false;
                 // ... or if a new triangle turns away from the surface around the edge (issue #1441). The flips below, for a

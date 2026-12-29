@@ -147,12 +147,18 @@ namespace g3
         // changes there. A component that small is not refused: its volume is zero within the rounding of its own size.
         internal static bool negative_volume(DMesh3 mesh, List<int> component)
         {
+            return negative_scaled_volume(mesh, component, 1);
+        }
+
+        // the same, scale: a power of two for the coordinates (exact), where the volume of the component could leave the range of a double
+        static bool negative_scaled_volume(DMesh3 mesh, List<int> component, double scale)
+        {
             Vector3d o = mesh.GetVertex(mesh.GetTriangle(component[0]).a);
             double v6 = 0, norms = 0, under = 0;
             foreach (int t in component) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 mesh.GetTriVertices(t, ref a, ref b, ref c);
-                Vector3d x = a - o, y = b - o, z = c - o;
+                Vector3d x = (a - o) * scale, y = (b - o) * scale, z = (c - o) * scale;
                 v6 += x.Dot(y.Cross(z));
                 norms += x.Length * y.Length * z.Length;
                 under += Math.Abs(x.x) + Math.Abs(x.y) + Math.Abs(x.z) + 1;
@@ -303,7 +309,7 @@ namespace g3
                 if (begun)
                     return;
                 begun = true;
-                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { ReadOneSide = false,
+                one = new ExactMeshBoolean(new List<DMesh3> { mesh }, Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                     Seed = owner.Seed, DisableFilters = owner.DisableFilters, CandidateBatchSize = owner.CandidateBatchSize,
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
@@ -312,6 +318,7 @@ namespace g3
                     ArrangementParallelProxySelfJoin = owner.ArrangementParallelProxySelfJoin, Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
+                a.ReleaseTouchAfterTriangulation = true;
                 a.Compute();
                 if (a.Stopped == ExactMeshArrangement.StopReason.Cancelled) {
                     Stopped = true;
@@ -355,7 +362,13 @@ namespace g3
             ExactMeshArrangement.InputTriangle u = arr.Triangles[ti];
             Index3i c = u.Corners;
             var ot = new ExactMeshArrangement.OutputTriangle() { Mesh = m, Source = ti, A = c.a, B = c.b, C = c.c };
-            ExactPoint3 p = centroid_point(ot, true);
+            return front_of_triangle(m, ti, centroid_point(ot, true));
+        }
+
+        // the same at another point p in the interior of the triangle
+        int front_of_triangle(int m, int ti, ExactPoint3 p)
+        {
+            ExactMeshArrangement.InputTriangle u = arr.Triangles[ti];
             var center = new Center(p);
             center.Input = arr.ToInputVector(p);
             var rng = new FarRng(unchecked(Seed + 1000003 * u.Tid + 7919 * m + 1));
@@ -757,7 +770,7 @@ namespace g3
         // (a repair of one mesh: an inconsistently oriented one is oriented by area, as before #1210)
         static ExactMeshBoolean resolve_operation(DMesh3 mesh, bool safeRounding)
         {
-            return new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), Operations.Union) { ReadOneSide = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
+            return new ExactMeshBoolean(mesh, DMesh3.WithoutNormals(), Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, SafeRounding = safeRounding, Orientation = OrientationModes.AreaMajority, AllowOpenMeshes = true };
         }
 
         /// <summary> as Resolve(mesh), with SafeRounding of the result if safeRounding </summary>

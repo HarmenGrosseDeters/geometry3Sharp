@@ -34,6 +34,7 @@ namespace gs
                 MeshRobustRepair c = cluster_instance(clusters[i]);
                 c.wrapWorkBudget = MaxClusterCountedWorkForTests - ClusterCountedWork;
                 c.plainReadingOnly = FullReading == false;
+                c.wholeScene = scene;
                 bool ok = c.apply_reported();
                 ClusterInstanceTestHook?.Invoke(c);
                 reports.Add(new ClusterReport() { Repaired = ok, ResultPath = c.ResultPath, ResultReason = c.ResultReason, SolidifyReason = c.SolidifyReason,
@@ -86,6 +87,15 @@ namespace gs
                 replacedStage = stageBefore;
             }
             UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ExactKeptOnLoss = filledOpenSpace = ResolvedOpenInput = false;
+            // (the fills of all clusters; not known for one: not known for the whole. The lids of this instance are counted beside them)
+            stageFillCount = 0;
+            stageFillArea = 0;
+            fillsInResult = true;
+            foreach (MeshRobustRepair c in results) {
+                bool known = c.fill_numbers(out int count, out double area);
+                stageFillCount += count;
+                stageFillArea = known ? Math.Max(stageFillArea, area) : double.NaN;
+            }
             double worstShare = double.NaN;       // (of the clusters alone: the attempt as a whole is replaced)
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
@@ -258,6 +268,7 @@ namespace gs
             var givenF = givenFor;
             var givenS = givenStamp;
             var givenW = givenWelded;
+            var givenH = givenHollows;
             int calls = LostPartCallsRun + c.LostPartCallsRun;
             long work = RetryCountedWork;
             long prior = retryPriorWork;
@@ -269,6 +280,7 @@ namespace gs
             c.givenFor = givenF;
             c.givenStamp = givenS;
             c.givenWelded = givenW;
+            c.givenHollows = givenH;
             c.LostPartCallsRun = calls;
             c.RetryCountedWork = work;
             c.retryPriorWork = prior;

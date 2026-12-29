@@ -39,7 +39,7 @@ Not every part is equally mature: see [what is supported](#what-is-supported) be
 ## Getting started
 
 There is no NuGet package of this fork yet (the `geometry3Sharp` package on nuget.org is the original 1.0.324), so
-reference the project. You need the .NET 10 SDK.
+reference the project. You need the .NET 10 SDK or newer (.NET 11 applications use the `net10.0` build).
 
 ```bash
 git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git
@@ -131,7 +131,7 @@ A separate program, not the library, decides whether a shape is "right". For boo
 | `SolidBooleanPipeline` with its defaults | Web models, 2,100 operations on 700 new pairs: 576 right, none known to be wrong, 1,497 refused, 24 with an answer that cannot be judged, 3 without an answer in 120 s | Refuses 7 of 10 operations on web models. Print files (238 of 240 pairs) and scans (60 of 60) were measured before the pipeline repaired inputs itself, with `MeshRobustRepair` where it refused |
 | `MeshRobustRepair` | Right shape on 197 of 200 new print files and 146 of 300 new web files. Web files closed or with holes up to 0.1 % of the surface: 104 of 118; with a hole above 1 %: 14 of 90; with neighbouring triangles that face opposite ways: 17 of 72 | 17 of the 300 web results are wrong without a mark. Can lose thin walls. Some files take more than 20 s |
 | `MeshAlphaWrap` | 200 of 200 wraps (100 print files of at most 50,000 triangles, two settings each) clean, around the input and at most offset + alpha from it | Can leak through gaps narrower than the ball and goes inside through wide openings, so an open file can lose solid (3 of the 100). On a made triangle soup the distance reached 1.45 times offset + alpha. Size and time depend on tiny changes of the input |
-| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
+| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (status `PointLimit`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models at most 0.02 % of points differ away from the surface; within 1e-5 of the diagonal 0.49 % (clearly wrong in 8 of 300 models) |
 
 Sources:
@@ -141,7 +141,7 @@ Sources:
 - exact boolean [BooleanComparison](benchmarks/BooleanComparison/README.md) (November)
 - repair [#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8122300761) (27 December)
 - alpha wrap [#3494](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3494#issuecomment-8147206059) (28 December)
-- 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
+- 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743), `QualityMesh2` point limit [#4516](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4516)
 - winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
 Exact boolean speed: about 2.6 to 4.1 times the time of Manifold on Thingi10K pairs, depending on the runner CPU (less above 100k triangles); see [the algorithm document](docs/algorithms/BOOLEAN_ALGORITHM.md#12-theoretical-floor-and-current-gap).
@@ -155,11 +155,13 @@ Measured on small random samples, from Thingi10K unless named:
   (larger sums can take 30 s and more); one operand must be convex ([#3077](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3077));
 - collision of moving meshes: no missed hit in 396 judged sweeps of 99 pairs; the default mode reports 11 very close
   passes as contact, `ExactCertification` none ([CollisionThingi](benchmarks/CollisionThingi/README.md));
-- tetrahedra without a wrap, `MeshEnvelopeTetrahedralization`, closed inputs only: right on 206 of 212 print files, 94 of 100 CAD
+- tetrahedra of closed inputs, `MeshTetrahedralization` with its defaults: right on 169 of 176 print files, 5 refused; it can take minutes
+  ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8172038152));
+- the part of it without a wrap, `MeshEnvelopeTetrahedralization`, alone: right on 206 of 212 print files, 94 of 100 CAD
   parts of one library and 159 of 204 web models. The others are nearly all refused, most of them inputs whose faces cross; it can take
   minutes ([Measured](docs/algorithms/ENVELOPE_TET_MESHING.md#measured)).
 
-Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRemesh`: `Remesher` does not check its result), `Reducer` (checks for crossings only), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
+Hole filling, `MeshOffset` (slow at small distances), `Remesher` (use `GuardedRemesh`: `Remesher` does not check its result), `Reducer` (checks for crossings only), deformation (a motion can cross the mesh over itself), tetrahedral meshing of open inputs (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
 
 ### Experimental
 
@@ -172,6 +174,7 @@ The classes whose results are not reliable yet (and did not exist in upstream 1.
 - `G3EXP003` — skin weights (`MeshSkinWeights`)
 - `G3EXP004` — quad remeshing (`QuadRemesher`, `QuadRemeshStatus`, `QuadResultCheckMode`, `SizeAdaptationMode`, `PureQuadStatus`, `PositionField`, `PositionFieldStatus`, `IntegrableFrames`, `IntegrableFramesStatus`)
 - `G3EXP005` — mitered offset (`MeshMiteredOffset`, including its nested `OffsetModes` and `OffsetStatus`)
+- `G3EXP006` — tiled multi-LOD terrain (`TerrainTilePyramid`, `TerrainTile`, `TerrainTilePyramidStatus`)
 
 To opt into an experimental area at a call site, wrap it in `#pragma warning disable G3EXPxxx` / `#pragma warning restore G3EXPxxx`, or add the ID to `<NoWarn>` in your project file (for example `<NoWarn>$(NoWarn);G3EXP004</NoWarn>`). Other classes labelled experimental in `docs/OPERATIONS.md` are marked in documentation only (no compile error), and upstream 1.0.324 classes are never marked `[Experimental]`.
 

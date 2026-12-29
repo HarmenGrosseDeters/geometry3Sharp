@@ -27,6 +27,94 @@ def judged(vi, ti, vo, to):
     return j
 
 
+class HardList(unittest.TestCase):
+    def test_the_catalogue_is_complete(self):
+        with open(rr.HARD_LIST, newline="", encoding="utf-8") as f:
+            rows = list(rr.csv.DictReader(f))
+        self.assertEqual(len({r["file_id"] for r in rows}), len(rows))
+        for r in rows:
+            self.assertIn(r["source"], rr.LISTS, r["file_id"])
+            self.assertIn(r["file_id"], os.path.basename(r["path"]))
+            self.assertTrue(all(r[k] for k in r if k not in ("last_result", "last_commit")), r["file_id"])
+            self.assertEqual(bool(r["last_result"]), bool(r["last_commit"]), r["file_id"])
+
+    def test_a_change_is_named_and_a_file_not_run_is_not(self):
+        head = "source,file_id,path,triangles,kind,right_result,how_known,last_result,last_commit,ref\n"
+        with tempfile.TemporaryDirectory() as td:
+            cat, run = os.path.join(td, "c.csv"), os.path.join(td, "r.jsonl")
+            with open(cat, "w") as f:
+                f.write(head + "".join(f"web,{i},g/{i}.glb,1,k,w,h,{last},c,r\n" for i, last in (("a", "right"), ("b", "right"), ("c", "refused [OuterSurface]"), ("d", "right"))))
+            with open(run, "w") as f:
+                for i, verdict, marks in (("a", "right", "None"), ("b", "right", "OuterSurface"), ("c", "refused", "OuterSurface")):
+                    f.write(json.dumps({"id": i, "source": "web", "mode": "robust", "verdict": verdict, "marks": marks}) + "\n")
+            text = io.StringIO()
+            with contextlib.redirect_stdout(text):
+                self.assertEqual(rr.compare_hard(run, cat), 1)
+        self.assertIn("right [OuterSurface] CHANGED", text.getvalue())
+        self.assertIn("| not run |", text.getvalue())
+
+    def compare(self, td, listed, rows):
+        """listed: id and last result; rows: id, mode, verdict, marks"""
+        cat, run = os.path.join(td, "c.csv"), os.path.join(td, "r.jsonl")
+        with open(cat, "w") as f:
+            f.write("source,file_id,path,triangles,kind,right_result,how_known,last_result,last_commit,ref\n")
+            f.writelines(f"web,{i},g/{i}.glb,1,k,w,h,{last},{'c' if last else ''},r\n" for i, last in listed)
+        with open(run, "w") as f:
+            f.writelines(json.dumps({"id": i, "source": "web", "mode": mode, "verdict": verdict, "marks": marks}) + "\n" for i, mode, verdict, marks in rows)
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text):
+            changed = rr.compare_hard(run, cat)
+        return changed, text.getvalue()
+
+    def test_a_right_result_that_is_lost_counts_and_so_does_a_time_out(self):
+        with tempfile.TemporaryDirectory() as td:
+            changed, text = self.compare(td, [("a", "right"), ("b", "refused")], [("a", "robust", "refused", "None"), ("b", "robust", "timeout", "None")])
+        self.assertEqual(changed, 2)
+        self.assertIn("refused CHANGED", text)
+        self.assertIn("timeout CHANGED", text)
+
+    def test_a_file_that_could_not_be_loaded_is_shown(self):
+        with tempfile.TemporaryDirectory() as td:
+            changed, text = self.compare(td, [("a", "right")], [("a", "load", "not_fetched", "None")])
+        self.assertEqual(changed, 1)
+        self.assertIn("not_fetched CHANGED", text)
+
+    def test_a_file_without_a_baseline_is_no_change(self):
+        with tempfile.TemporaryDirectory() as td:
+            changed, text = self.compare(td, [("a", "")], [("a", "robust", "right", "None")])
+        self.assertEqual(changed, 0)
+        self.assertIn("| no baseline | right |", text)
+
+    def test_the_plan_holds_every_row_of_the_catalogue(self):
+        with open(rr.HARD_LIST, newline="", encoding="utf-8") as f:
+            listed = [(r["source"], r["file_id"], r["path"]) for r in rr.csv.DictReader(f)]
+        with tempfile.TemporaryDirectory() as td, contextlib.redirect_stdout(io.StringIO()):
+            rows = rr.plan_hard(os.path.join(td, "cases.jsonl"))
+            with open(os.path.join(td, "cases.jsonl")) as f:
+                written = [json.loads(x) for x in f]
+        self.assertEqual([(r["source"], r["id"], r["path"]) for r in rows], listed)
+        self.assertEqual(written, rows)
+
+    def test_only_the_asked_files_are_run(self):
+        with open(rr.HARD_LIST, newline="", encoding="utf-8") as f:
+            ids = [r["file_id"] for r in rr.csv.DictReader(f)][1:3]
+        ran = []
+
+        def fake(cases, out, data, modes):
+            with open(cases) as f:
+                ran.extend(json.loads(x)["id"] for x in f)
+            open(out, "w").close()
+
+        with tempfile.TemporaryDirectory() as td, unittest.mock.patch.object(rr, "run", fake), contextlib.redirect_stdout(io.StringIO()):
+            rr.hard(os.path.join(td, "r.jsonl"), td, ids)
+        self.assertEqual(ran, ids)
+
+    def test_an_id_that_is_not_listed_is_refused(self):
+        with self.assertRaises(SystemExit) as stop, contextlib.redirect_stdout(io.StringIO()):
+            rr.hard("unused", "unused", ["no-such-file"])
+        self.assertIn("no-such-file", str(stop.exception))
+
+
 class Judge(unittest.TestCase):
     def setUp(self):
         self.big = box(0, 0, 0, 10, 10, 10)

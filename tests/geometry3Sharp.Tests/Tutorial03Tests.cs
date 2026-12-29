@@ -168,16 +168,16 @@ namespace geometry3Sharp.Tests
                 s0.AdaptiveMeanFinEdge, s0.AdaptiveMeanDomeEdge, s0.AdaptiveMeanFlatEdge, s0.AdaptivePassed));
 
             Assert.Equal(174, s0.InputTriangles);
-            Assert.Equal(242, s0.UniformTriangles);
-            Assert.InRange(s0.UniformMaxHausdorff, 0.78245, 0.78255);
-            Assert.Equal(978, s0.AdaptiveTriangles);
+            Assert.Equal(278, s0.UniformTriangles);
+            Assert.InRange(s0.UniformMaxHausdorff, 0.3082, 0.3092);
+            Assert.Equal(1166, s0.AdaptiveTriangles);
             Assert.True(s0.AdaptivePassed);
             Assert.Equal(0, s0.AdaptiveSelfIntersections);
-            Assert.InRange(s0.AdaptiveMeanFinEdge, 0.4535, 0.4545);
-            Assert.InRange(s0.AdaptiveMeanDomeEdge, 0.8905, 0.8915);
-            Assert.InRange(s0.AdaptiveMeanFlatEdge, 1.6575, 1.6585);
-            Assert.InRange(s0.AdaptiveMaxHausdorff, 0.18835, 0.18845);
-            Assert.InRange(s0.UniformMaxHausdorff / s0.AdaptiveMaxHausdorff, 4.145, 4.155);
+            Assert.InRange(s0.AdaptiveMeanFinEdge, 0.4245, 0.4255);
+            Assert.InRange(s0.AdaptiveMeanDomeEdge, 0.7675, 0.7685);
+            Assert.InRange(s0.AdaptiveMeanFlatEdge, 1.6645, 1.6655);
+            Assert.InRange(s0.AdaptiveMaxHausdorff, 0.1476, 0.1486);
+            Assert.InRange(s0.UniformMaxHausdorff / s0.AdaptiveMaxHausdorff, 2.05, 2.12);
             Assert.True(s0.AdaptiveMeanFinEdge < s0.AdaptiveMeanFlatEdge);
             Assert.True(s0.AdaptiveMeanDomeEdge < s0.AdaptiveMeanFlatEdge);
             Assert.True(s0.AdaptiveMaxHausdorff <= s0.UniformMaxHausdorff + 1e-6);
@@ -206,7 +206,7 @@ namespace geometry3Sharp.Tests
                 "RepairEscalation: crackedIn={0} autoClosed={1} robustPath={2}; " +
                 "asmAutoSI={3} asmAutoReason='{4}' asmRobustPath={5} exact={6} robustSI={7} iou={8:F4} lostOut={9:F4}; " +
                 "soupAutoClosed={10} soupAutoSI={11} soupAutoReason='{12}' solidifyPath={13} solidifyTris={14} solidifyLostOut={15:F4}; " +
-                "wrapRawTris={16} alpha={17:F4} offset={18:F4} snapTris={19} snapMoved={20:F4} snapH={21:F4} conv={22} snapMinAng={23:F2}",
+                "wrapRawTris={16} alpha={17:F4} offset={18:F4} fitTris={19} wrapMean={20:F6} fitMean={21:F6} keptPlain={22}",
                 r0.CrackedTriangles, r0.CrackedAutoClosed, r0.CrackedRobustPath,
                 r0.AssemblyAutoSelfIntersections, r0.AssemblyAutoNotClean, r0.AssemblyRobustPath,
                 r0.AssemblyRobustUsedExactResolve, r0.AssemblyRobustSelfIntersections,
@@ -214,8 +214,8 @@ namespace geometry3Sharp.Tests
                 r0.SoupAutoClosed, r0.SoupAutoSelfIntersections, r0.SoupAutoNotClean,
                 r0.SoupSolidifyPath, r0.SoupSolidifyTriangles, r0.SoupSolidifyLostOutsideShare,
                 r0.SoupWrapRawTriangles, r0.SoupWrapUsedAlpha, r0.SoupWrapUsedOffset,
-                r0.SoupWrapSnappedTriangles, r0.SoupWrapSnappedMovedShare,
-                r0.SoupWrapSnappedHausdorffUpper, r0.SoupWrapSnappedHausdorffConverged, r0.SoupWrapSnappedMinAngleDeg));
+                r0.SoupWrapFittedTriangles, r0.SoupWrapMeanDistance,
+                r0.SoupWrapFittedMeanDistance, r0.SoupWrapKeptPlain));
 
             Assert.Equal(106, r0.CrackedTriangles);
             Assert.True(r0.CrackedAutoClosed);
@@ -239,24 +239,23 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r0.SoupWrapUsedAlpha, 0.65785, 0.65795);
             Assert.InRange(r0.SoupWrapUsedOffset, 0.06575, 0.06585);
             Assert.Equal("", r0.SoupWrapRawNotClean);
-            Assert.Equal(1088, r0.SoupWrapSnappedTriangles);
-            Assert.InRange(100.0 * r0.SoupWrapSnappedMovedShare, 79.485, 79.495);
-            Assert.InRange(r0.SoupWrapSnappedHausdorffUpper, 1.35585, 1.35595);
-            Assert.True(r0.SoupWrapSnappedHausdorffConverged);
-            Assert.InRange(r0.SoupWrapSnappedMinAngleDeg, 0.115, 0.125);
-            Assert.Equal("", r0.SoupWrapSnappedNotClean);
+            Assert.Equal(1364, r0.SoupWrapFittedTriangles);
+            Assert.False(r0.SoupWrapKeptPlain);
+            Assert.InRange(r0.SoupWrapMeanDistance, 0.1135, 0.1145);
+            Assert.InRange(r0.SoupWrapFittedMeanDistance, 0.0205, 0.0210);
+            Assert.Equal("", r0.SoupWrapFittedNotClean);
 
             Assert.Equal("", Invariance.Difference(r0.CrackedRobustMesh, r1.CrackedRobustMesh));
             Assert.Equal("", Invariance.Difference(r0.AssemblyRobustRepair, r1.AssemblyRobustRepair));
             Assert.Equal("", Invariance.Difference(r0.SoupRobustSolidify, r1.SoupRobustSolidify));
-            Assert.Equal("", Invariance.Difference(r0.SoupWrapSnapped, r1.SoupWrapSnapped));
+            Assert.Equal("", Invariance.Difference(r0.SoupWrapFitted, r1.SoupWrapFitted));
         }
 
         [Theory]
-        [Trait("Category", "Slow")] // Tests ExactResolve, Solidify, and snapped MeshAlphaWrap at 2^k scales sharing RepairFixture (~2-5 s on cold row)
+        [Trait("Category", "Slow")] // Tests ExactResolve, Solidify, and fitted MeshAlphaWrap at 2^k scales sharing RepairFixture (~2-5 s on cold row)
         [InlineData(true)]
         [InlineData(false)]
-        public void Tutorial03_RepairEscalationAndSnappedWrap_Pow2ScalesBitIdentical(bool useLargeScale)
+        public void Tutorial03_RepairEscalationAndFittedWrap_Pow2ScalesBitIdentical(bool useLargeScale)
         {
             var r0 = RepairFixture.Value;
             Similarity s = useLargeScale ? Similarity.Pow2Large : Similarity.Pow2Small;
@@ -276,10 +275,10 @@ namespace geometry3Sharp.Tests
             var wrapS = new MeshAlphaWrap(soupS) {
                 Alpha = diagS / 18.0,
                 Offset = diagS / 180.0,
-                SnapToInput = true
+                FitToInput = true
             };
             Assert.True(wrapS.Compute() && wrapS.Result != null, wrapS.Status + " " + wrapS.Error);
-            Assert.Equal("", Invariance.Difference(r0.SoupWrapSnapped, Invariance.MappedBack(wrapS.Result, s)));
+            Assert.Equal("", Invariance.Difference(r0.SoupWrapFitted, Invariance.MappedBack(wrapS.Result, s)));
         }
 
         [Fact]
@@ -296,7 +295,7 @@ namespace geometry3Sharp.Tests
             Assert.True(snippets.ContainsKey("t03-safe-remesh-quality"));
             Assert.True(snippets.ContainsKey("t03-adaptive-sizing"));
             Assert.True(snippets.ContainsKey("t03-repair-then-and-now"));
-            Assert.True(snippets.ContainsKey("t03-alpha-wrap-snap"));
+            Assert.True(snippets.ContainsKey("t03-alpha-wrap-fit"));
 
             VerifyMarkdownSnippetsAndLengths(docPath, "Tutorial03RemeshingAndRepairExample.cs", snippets);
 

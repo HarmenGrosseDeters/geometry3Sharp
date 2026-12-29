@@ -50,7 +50,7 @@ namespace g3
             double u2 = dmax + covering_radius(e01, e12, e20);
 
             double u = Math.Min(u0, Math.Min(u1, u2));
-            if (PatchBound && !(u <= threshold) && (PatchMinTargetSize <= 0 || corner_triangle_size(n0, n1, n2) >= PatchMinTargetSize * threshold))
+            if (PatchBound && !(u <= threshold + PatchSlack) && (PatchMinTargetSize <= 0 || corner_triangle_size(n0, n1, n2) >= PatchMinTargetSize * threshold))
                 // (never below the largest corner distance, a distance of a point of the triangle)
                 u = Math.Min(u, Math.Max(dmax, patch_bound(p0, p1, p2, n0, n1, n2)));
             return u;
@@ -61,6 +61,9 @@ namespace g3
         /// region (eg a coarse mesh against the fine one it was reduced from). Off by default; MeshHausdorffDistance.PatchBound
         /// </summary>
         internal bool PatchBound = false;
+        /// <summary> the patch bound is asked only where the other bounds are above threshold + PatchSlack (not with Certified): a
+        /// caller that stops at threshold + PatchSlack needs no tighter bound below it </summary>
+        internal double PatchSlack = 0;
 
         /// <summary>
         /// (with PatchBound, not with Certified) the patch bound also covers a triangle that boundary edges of the patch only touch
@@ -1017,6 +1020,16 @@ namespace g3
             return IsWithin(spatial, a, b, c, eps, maxDepth, cache, false);
         }
 
+        /// <summary>
+        /// (with OneLook) IsWithin with the answer of the plain walk of plain (same target, PatchBound on or off). A yes with one look is one there. So is a no at a point farther than eps; where the walk ended at its
+        /// smallest piece instead, the bounds were too weak, and plain is asked too, whose patch bound may show it
+        /// </summary>
+        internal bool IsWithinAs(TriangleDeviationBounds plain, DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache)
+        {
+            bool undecided = false;
+            return is_within(spatial, a, b, c, eps, maxDepth, cache, false, ref undecided) || undecided && plain.IsWithin(spatial, a, b, c, eps, maxDepth, cache);
+        }
+
         // pieces the serial walk of IsWithin(.., parallel: true) takes before it hands the rest to several threads: a triangle that is
         // certified within this many pieces is not worth the cost of a parallel loop
         internal const int ParallelWarmupPieces = 64;
@@ -1028,6 +1041,11 @@ namespace g3
         /// (the first failure only ends the walk early), so it does not depend on the order or on the number of threads
         /// </summary>
         internal bool IsWithin(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache, bool parallel)
+        {
+            bool undecided = false; return is_within(spatial, a, b, c, eps, maxDepth, cache, parallel, ref undecided);
+        }
+        // undecided (serial walk): the answer is no only because the smallest pieces could not be shown to be within eps
+        bool is_within(DMeshAABBTree3 spatial, Vector3d a, Vector3d b, Vector3d c, double eps, int maxDepth, QueryCache cache, bool parallel, ref bool undecided)
         {
             if (cache != null && (cache.MaxDist != eps || cache.Tree != spatial)) cache = null;
             Stack<Item> stack = new Stack<Item>();
@@ -1041,8 +1059,8 @@ namespace g3
                 return true;
             stack.Push(root);
             if (!parallel)
-                return walk(spatial, stack, eps, maxDepth, cache, int.MaxValue, null);
-            if (!walk(spatial, stack, eps, maxDepth, cache, ParallelWarmupPieces, null))
+                return walk(spatial, stack, eps, maxDepth, cache, int.MaxValue, null, ref undecided);
+            if (!walk(spatial, stack, eps, maxDepth, cache, ParallelWarmupPieces, null, ref undecided))
                 return false;
             if (stack.Count == 0)
                 return true;
@@ -1058,8 +1076,8 @@ namespace g3
                     if (System.Threading.Volatile.Read(ref failed))
                         return;
                     var own = new Stack<Item>();
-                    own.Push(current[k]);
-                    if (!walk(spatial, own, eps, maxDepth, cache, ParallelRoundPieces, () => System.Threading.Volatile.Read(ref failed)))
+                    own.Push(current[k]); bool deep = false;
+                    if (!walk(spatial, own, eps, maxDepth, cache, ParallelRoundPieces, () => System.Threading.Volatile.Read(ref failed), ref deep))
                         System.Threading.Volatile.Write(ref failed, true);
                     else if (own.Count > 0)
                         rest[k] = own.ToArray();
@@ -1182,7 +1200,7 @@ namespace g3
 
         // the loop of IsWithin: pops pieces until the stack is empty (true), a piece fails (false), or maxPieces pieces were taken (true,
         // the rest stays on the stack); stop(): another thread's walk has failed (the answer is then false anyway, what is returned is not used)
-        bool walk(DMeshAABBTree3 spatial, Stack<Item> stack, double eps, int maxDepth, QueryCache cache, int maxPieces, Func<bool> stop)
+        bool walk(DMeshAABBTree3 spatial, Stack<Item> stack, double eps, int maxDepth, QueryCache cache, int maxPieces, Func<bool> stop, ref bool undecided)
         {
             int taken = 0;
             while (stack.Count > 0 && taken < maxPieces) {
@@ -1192,8 +1210,10 @@ namespace g3
                 Item t = stack.Pop();
                 if (OneLook ? one_look(ref t, eps, maxDepth - t.Depth) : UpperBound(t.P0, t.P1, t.P2, t.D0, t.D1, t.D2, t.N0, t.N1, t.N2, eps) <= eps)
                     continue;
-                if (t.Depth >= maxDepth)
+                if (t.Depth >= maxDepth) {
+                    undecided = true;
                     return false;
+                }
                 Vector3d m01 = 0.5 * (t.P0 + t.P1), m12 = 0.5 * (t.P1 + t.P2), m20 = 0.5 * (t.P2 + t.P0);
                 double d01, d12, d20; int n01, n12, n20;
                 int e = t.OnEdge;

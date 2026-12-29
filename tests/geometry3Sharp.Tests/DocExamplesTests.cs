@@ -1133,16 +1133,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void AlphaWrapExample_WrapAndSnap_IsCleanOnTheBox()
-        {
-            MeshAlphaWrap.SnapToInputReport report = AlphaWrapExample.WrapAndSnap(out DMesh3 result);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
-            Assert.True(report.MovedFullyShare > 0.9, "moved fully " + report.MovedFullyShare);
-            Assert.True(report.HausdorffLower <= report.HausdorffUpper && report.HausdorffUpper < 0.01);
-
-        }
-
-        [Fact]
         public void AlphaWrapExample_WrapAndFit_FollowsTheInnerCorner()
         {
             MeshAlphaWrap.FitToInputReport report = AlphaWrapExample.WrapAndFit(out DMesh3 input, out DMesh3 result);
@@ -2152,7 +2142,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        [Trait("Category", "Slow")] // Runs MeshAutoRepair + MeshRobustRepair (ExactResolve & Solidify) + snapped MeshAlphaWrap (~2-5 s under parallel load)
+        [Trait("Category", "Slow")] // Runs MeshAutoRepair + MeshRobustRepair (ExactResolve & Solidify) + fitted MeshAlphaWrap (~2-5 s under parallel load)
         public void Tutorial03RemeshingAndRepairExample_RepairEscalationResolvesAndWraps()
         {
             var rep = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation();
@@ -2170,9 +2160,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", rep.SoupSolidifyNotClean);
             Assert.True(rep.SoupSolidifyTriangles > 0);
             Assert.Equal("", rep.SoupWrapRawNotClean);
-            Assert.True(rep.SoupWrapSnappedMovedShare > 0.5);
-            Assert.True(rep.SoupWrapSnappedHausdorffConverged);
-            Assert.Equal("", rep.SoupWrapSnappedNotClean);
+            Assert.False(rep.SoupWrapKeptPlain);
+            Assert.True(rep.SoupWrapFittedMeanDistance < 0.5 * rep.SoupWrapMeanDistance);
+            Assert.Equal("", rep.SoupWrapFittedNotClean);
         }
 
         [Fact]
@@ -2774,6 +2764,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", summary.NotCleanReason);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(result, checkSelfIntersections: true));
             Assert.Equal(10.0, summary.Volume, 6);
+        }
+
+        [Fact]
+        public void TerrainTilePyramidExample_BuildsValidPyramidAndWalls()
+        {
+#pragma warning disable G3EXP006
+            TerrainTilePyramid pyramid = TerrainTilePyramidExample.BuildPyramid();
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pyramid.Status);
+            Assert.Equal(4, pyramid.TilesX);
+            Assert.Equal(4, pyramid.TilesY);
+            Assert.Equal(3, pyramid.LevelCount);
+            TerrainTile t = pyramid.GetTile(1, 1, 0);
+            Assert.True(t.HasData);
+            Assert.True(t.SurfaceError <= t.GuaranteedError);
+            Assert.True(t.SurfaceMesh.TriangleCount > 0);
+            Assert.True(t.MeshWithWalls.TriangleCount > t.SurfaceMesh.TriangleCount);
+            Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
+#pragma warning restore G3EXP006
         }
     }
 }

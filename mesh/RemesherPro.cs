@@ -41,7 +41,6 @@ namespace gs
         /// <summary> remesh mesh m in place </summary>
         public RemesherPro(DMesh3 m) : base(m)
         {
-            SeparateSweeps = KeepNarrowGaps = false;         // (as before #2229: not measured with it)
         }
 
 

@@ -1217,7 +1217,7 @@ namespace geometry3Sharp.Tests
             flipA.ReverseOrientation();
             DMesh3 goodB = Box(new Vector3d(5, 0, 0), 1.0, 1);
             var opSlot0Bad = new ExactMeshBoolean(new List<DMesh3> { flipA, goodB }, U) {
-                CountInsideOutCells = true,
+                CountInsideOutCells = true, RefuseInsideOutInputs = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse
             };
             Assert.True(opSlot0Bad.Compute(), opSlot0Bad.Error);
@@ -1231,7 +1231,7 @@ namespace geometry3Sharp.Tests
 
             // Conversely, when raw input 2 on slot 1 IS inside-out, startIndex = 1 still reports "input 2"
             var opSlot1Bad = new ExactMeshBoolean(new List<DMesh3> { goodB, flipA }, U) {
-                CountInsideOutCells = true,
+                CountInsideOutCells = true, RefuseInsideOutInputs = false,
                 Orientation = ExactMeshBoolean.OrientationModes.Refuse
             };
             Assert.True(opSlot1Bad.Compute(), opSlot1Bad.Error);

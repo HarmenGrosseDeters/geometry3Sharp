@@ -361,10 +361,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0x9DF87B2E53A8C029UL, MeshBitHash(uSafe.Result));
             Assert.Equal(0x5FC17E1E53895229UL, MeshBitHash(dRaw.Result));
 
-            // Work assertions that FAIL on origin/master and PASS with BoundaryBound BVH
-            // (BVH: antipodal_hierarchical=2310, TracedSurfaceCarried=931).
-            long hier = uRaw.Counts.ContainsKey("antipodal_hierarchical") ? uRaw.Counts["antipodal_hierarchical"] : 0;
-            Assert.True(hier < 2600, $"expected BoundaryBound BVH to cut antipodal_hierarchical below 2600, got {hier}");
+            // Work assertions that fail without the BoundaryBound BVH: evaluations of the boundary tree, decided or not
+            // (with it 2730 and TracedSurfaceCarried=928, without it 3247 and 384).
+            long evaluations = 0;
+            foreach (string name in new[] { "antipodal_hierarchical", "antipodal_hierarchical_fallbacks" })
+                evaluations += uRaw.Counts.ContainsKey(name) ? uRaw.Counts[name] : 0;
+            Assert.True(evaluations < 3000, $"expected BoundaryBound BVH to cut the evaluations of the boundary tree below 3000, got {evaluations}");
             Assert.True(uRaw.TracedSurfaceCarried > 700,
                 $"expected BoundaryBound BVH to lift TracedSurfaceCarried above 700, got {uRaw.TracedSurfaceCarried}");
         }

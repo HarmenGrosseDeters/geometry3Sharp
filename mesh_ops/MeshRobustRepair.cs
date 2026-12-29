@@ -153,7 +153,7 @@ namespace gs
         /// IoU with the input as given; ResultVolumeIoU stays the one with the reading, so a low value there marks such a result. false: only the
         /// reading counts. Without effect with RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool AcceptInputAsGiven = true;
+        internal bool AcceptInputAsGiven = true;
         /// <summary>
         /// Off by default (#3248): the volume of an open input depends on how its holes are closed, so the volume check can refuse the right exact result, and the solidify that
         /// follows loses walls thinner than its cells. With true the refused exact results are compared with the result of the solidify or the wrap, and the one that lacks least of the input
@@ -189,7 +189,7 @@ namespace gs
         /// result is taken if it passes the same checks and lacks at most half as much. Every other result stays bit for bit, and costs no time. false: the marked result stays. ResolvedOpenInput says that it was taken. Without
         /// effect with ResolveOpenInputs, which includes it, without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
-        public bool ResolveLostParts = true;
+        internal bool ResolveLostParts = true;
         /// <summary> the result is the exact resolve of ResolveOpenInputs or ResolveLostParts; for a union of clusters: that of one of them is </summary>
         public bool ResolvedOpenInput { get; private set; }
         /// <summary>
@@ -203,7 +203,7 @@ namespace gs
         /// lost-part check of Apply() reports), see FallbackReason and UsedInput.
         /// </summary>
         public bool CheckLostComponents = false;
-        /// <summary> configures the first stage (eg tolerances) </summary>
+        /// <summary> configures the first stage (eg tolerances). Called once for each run of that stage: an Apply() can have several, eg one more with other hole fills where the first ones cut through the surface </summary>
         public Action<MeshAutoRepair> ConfigureRepair = null;
         /// <summary> replaces the first stage (input -> repaired mesh); null = MeshAutoRepair </summary>
         public Func<DMesh3, DMesh3> RepairF = null;
@@ -226,7 +226,8 @@ namespace gs
         /// RoundingUlpFactor, RoundingAbsoluteTolerance) and to the repair after SeparateTouchingVertices
         /// (MeshRoundingRepair.MaxDisplacement, UlpFactor, AbsoluteTolerance); see MeshRoundingRepair
         /// </summary>
-        public double RoundingMaxDisplacement = 1e-5, RoundingUlpFactor = 256, RoundingAbsoluteTolerance = 0;
+        public double RoundingMaxDisplacement = 1e-5, RoundingAbsoluteTolerance = 0;
+        internal double RoundingUlpFactor = 256;
         /// <summary>
         /// SafeRounding's effort budget, passed to the exact resolve (ExactMeshBoolean.RoundingMaxPairTests) and to the
         /// repair after SeparateTouchingVertices (MeshRoundingRepair.MaxPairTests). Default 5M; both grow it with the initial
@@ -234,9 +235,9 @@ namespace gs
         /// </summary>
         public long RoundingMaxPairTests = 5000000;
         /// <summary> SafeRounding's growth of the budget with the defects (MeshRoundingRepair.PairTestsDefectScale), passed to the exact resolve and to the repair after SeparateTouchingVertices </summary>
-        public double RoundingPairTestsDefectScale = 20000;
+        internal double RoundingPairTestsDefectScale = 20000;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
-        public double RoundingPairTestsMaxGrowth = 4;
+        internal double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
         /// ExactMeshBoolean.StrictRounding for the exact resolve (and the relative bound only for the repair after
         /// SeparateTouchingVertices): a resolve whose rounding is not clean within the relative bound fails
@@ -252,7 +253,7 @@ namespace gs
         /// </summary>
         public MeshRoundingRepair ExactResolveRounding, SeparatedRounding;
         /// <summary> rounding the new vertices to double can create tiny self-intersections: resolve again, up to this often </summary>
-        public int ExactResolveRounds = 4;
+        internal int ExactResolveRounds = 4;
         /// <summary>
         /// the exact resolve is not tried for meshes with more self-intersecting triangle pairs than this (its time
         /// grows with them; a heavily overlapping mesh is solidified instead); 0 = no limit
@@ -303,9 +304,9 @@ namespace gs
         /// input at the offset it reports (UsedOffset). 0 turns it off; an input of this many triangles or more is wrapped as before, and so is one with far parts (the wrap is judged against the largest component then: WrapTooCoarse).
         /// A coarser wrap than before for such an input: alpha up to a quarter of its edge length, a small feature next to larger ones can be wrapped over.
         /// </summary>
-        public int SmallInputWrapTriangles = 64;
+        internal int SmallInputWrapTriangles = 64;
         /// <summary> the divisor of the median edge length for the alpha of a small input (see <see cref="SmallInputWrapTriangles"/>) </summary>
-        public double SmallInputWrapEdgeDivisor = 4;
+        internal double SmallInputWrapEdgeDivisor = 4;
         /// <summary>
         /// alpha wrap fallback: the raw-size budget of the wrap (MeshAlphaWrap.MaxEstimatedTriangles; 0 = off, the default): above this
         /// estimated size the wrap's alpha and offset are coarsened before the refinement, and AlphaWrapCoarsening reports the factor.
@@ -379,6 +380,7 @@ namespace gs
         /// </summary>
         public bool AlphaWrapQualityPass = false;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): last measured on real models in November 2026 (800 models, no guarantee lost, 1.33 times the time), before the corner step was added.
         /// alpha wrap fallback: before the simplification, recover the input's sharp edges on the raw wrap (AlphaWrapFeaturePass:
         /// vertices onto the offset surface's planes, vertices and split points onto its creases near the input's sharp edges,
         /// edges flipped along them). Every operation is checked exactly: no self-intersection, no contact with the input, no
@@ -389,6 +391,7 @@ namespace gs
         /// </summary>
         public bool AlphaWrapSharpFeatures = false;
         /// <summary>
+        /// Experimental (#4500, decided by 2027-01-25): no success rate on real models yet.
         /// with AlphaWrapSharpFeatures: take the input's creases from its unoriented varifold (a measure on position x plane, no
         /// connectivity) instead of the dihedral angles of its edges. For unwelded, duplicated, flipped or T-junctioned triangle
         /// soups, where an edge has one triangle and the dihedral finds no crease at all (so the pass did nothing). The same
@@ -562,7 +565,7 @@ namespace gs
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
         /// Mark (#3248), on by default: changes no result, and no status or reason but for MaxLostSurfaceShare. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
-        /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
+        /// SmallLossMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
         /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
@@ -573,8 +576,13 @@ namespace gs
         public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
         public const double LostSurfaceMarkTolerance = 1e-3;
-        /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
+        /// <summary> MarkLostSurface: the share of the input's area above which a loss counts as large: further attempts, WrapInput and RefuseOpenSurfaces go by it. ResultLosses names a loss from SmallLossMarkShare on </summary>
         public const double LostSurfaceMarkShare = 0.01;
+        /// <summary>
+        /// MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface or OpenSurface, eg where many small parts are gone, none of them long enough for LostPieceLength. A mark only: between this
+        /// share and LostSurfaceMarkShare it changes no result, no success and no further step
+        /// </summary>
+        public const double SmallLossMarkShare = 0.001;
         /// <summary>
         /// A result that lacks more of the input's surface than this share is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
         /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
@@ -599,13 +607,13 @@ namespace gs
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
             /// <summary>
-            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
+            /// surface of a solid is gone on the outside of the result, eg a thin wall or many small parts (only with MarkLostSurface, from SmallLossMarkShare on; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
             /// eg the flap of a pocket (LostPieceLength)
             /// </summary>
             OuterSurface = 4,
             // (8 is reserved for an orientation that is not settled, #3248)
             /// <summary>
-            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
+            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface, from SmallLossMarkShare on; its
             /// share is LostOpenSurfaceShare), or one connected piece of it that is long enough (LostPieceLength). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
             OpenSurface = 16,
@@ -615,7 +623,7 @@ namespace gs
             /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
             /// </summary>
             NarrowSpace = 32,
-            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), however small it is </summary>
+            /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
             Body = 64,
             /// <summary>
             /// space that the input leaves open may be filled: more than OpenSpaceMarkShare of the result's solid lies where the input's winding number decides nothing (between -1/2 and 1/2), away from its surface, and the
@@ -642,7 +650,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -675,6 +683,50 @@ namespace gs
         /// are closed all around. 0 for most results; from about 0.001 on it is worth a look at the result. NaN if not measured, if there is no result, or if cancelled
         /// </summary>
         public double FilledSpaceShare { get; private set; } = double.NaN;
+        // the hole fills of the repair stage of the attempt behind the result (area: of the largest, in the caller's units; NaN: the stage did not run, or a RepairF), whether
+        // the result was made from that stage's mesh, the lids of CapCurvedSheets, and the surface area of the input as given (the caller's units)
+        int stageFillCount, capFillCount;
+        double stageFillArea = double.NaN, capFillArea, givenSurfaceArea;
+        bool fillsInResult, resultIsInput;      // (resultIsInput: the input as given or its exact resolve, with no fill of the repair stage)
+        DMesh3 repairedMesh;
+
+        // the fills behind the result; false: not known for all of it (area NaN then, count: those that are known)
+        bool fill_numbers(out int count, out double area)
+        {
+            count = 0;
+            area = double.NaN;
+            if (ResultPath == ResultPaths.None && stoppedBeforeNewSurface == false)
+                return false;
+            if (ResultPath == ResultPaths.PassThrough) {
+                area = 0;
+                return true;
+            }
+            count = capFillCount;
+            if (fillsInResult) {
+                count += stageFillCount;
+                if (double.IsNaN(stageFillArea))
+                    return false;
+                area = Math.Max(capFillArea, stageFillArea);
+                return true;
+            }
+            if (resultIsInput) {
+                area = capFillArea;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// the number of openings that were closed with added surface which the result was made with: the hole fills of the repair step (MeshAutoRepair.HoleFillCount), where the
+        /// result comes from that step's mesh, and the lids put on curved open sheets before it. What the solidify and the alpha wrap close by themselves is not counted;
+        /// LargestHoleFillShare is NaN where the result was made that way from the input, so that 0 then means "not known"
+        /// </summary>
+        public int HoleFillCount { get { fill_numbers(out int count, out _); return count; } }
+        /// <summary>
+        /// the area of the largest of these fills or lids as a share of the surface area of the input (can be above 1). A caller can read from it that a wide hole was closed with
+        /// a guess, eg 0.001 is a tenth of a percent of the surface. 0: nothing was closed. NaN: not known (no result, or a solidify or alpha wrap made from the input; with RepairF)
+        /// </summary>
+        public double LargestHoleFillShare { get { return fill_numbers(out _, out double area) && givenSurfaceArea > 0 ? area / givenSurfaceArea : double.NaN; } }
         /// <summary> the stage that produced the result in Mesh (ResultPath) </summary>
         public enum ResultPaths
         {
@@ -797,7 +849,7 @@ namespace gs
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "completion" (SolidifyResolved, LostPartsPutBack: the final checks once more with that step), "result_iou" (ResultVolumeIoU), "nesting" (the check of
-        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface" and "lost_pieces" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea), "lost_surface", "enclosed_space", "thickened_surface", "lost_pieces" and "shrunk_parts" (MarkLostSurface) and "surface.share", ".try" (a coarse wrap first), ".wrap", ".simplify" and ".reports" (WrapInput) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
@@ -865,6 +917,7 @@ namespace gs
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
+                repairedMesh = null;
                 resultTree = null;
                 readCopy = readCopyOf = null;
             }
@@ -899,6 +952,9 @@ namespace gs
             // unused vertices are no part of the solid, but far away they would make every threshold relative to the
             // diagonal (degenerate area, solidify cell size, wrap alpha) meaningless
             MeshEditor.RemoveUnusedVertices(Mesh);
+            givenSurfaceArea = 0;
+            foreach (int tid in Mesh.TriangleIndices())
+                givenSurfaceArea += Mesh.GetTriArea(tid);
             // a diagonal that is not finite (an extent above about 1e154, or coordinates that are not finite): every
             // threshold relative to it would be infinite (the repair collapsed whole components); not repaired, Mesh not
             // replaced
@@ -1153,6 +1209,10 @@ namespace gs
             ResultVolumeIoU = MeasuredVolumeIoU = ResultVolumeMissing = ResultVolumeExtra = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
+            stageFillCount = capFillCount = 0;
+            stageFillArea = double.NaN;
+            capFillArea = 0;
+            fillsInResult = resultIsInput = false;
             PassedThroughTriangles = 0;
             LooseTrianglesLeftOut = 0;
             PassThroughFellBack = false;
@@ -1453,6 +1513,44 @@ namespace gs
             return m;
         }
 
+        // the reading for the hollow spaces of an input whose walls touch along edges, or null: welded (see welded_reading) shows them all
+        DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
+        {
+            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _);
+            DMesh3 apart = full == null || welded == null ? null : MeshRobustRepairTouchingWalls.Separated(full, welded);
+            return apart != null && MeshRobustRepairHollows.HasInnerShell(apart) ? apart : null;
+        }
+
+        // the hollow spaces of result by the reading for them. Where that is givenHollows, givenWelded has a say too: walls can hang together there otherwise, and what one of the two shows as filled is
+        MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
+        {
+            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result);
+            if (ReferenceEquals(reading, givenHollows) == false || counts.Filled > counts.Thin)
+                return counts;
+            MeshRobustRepairHollows.Counts welded = MeshRobustRepairHollows.Count(givenWelded, input, result);
+            return welded.Filled > welded.Thin ? welded : counts;
+        }
+
+        // result with the walls of the hollow spaces that it fills, null if none is put back; before: the hollow spaces of result (null: ask for them again)
+        DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? before)
+        {
+            DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly); }
+            before = null;
+            if (ReferenceEquals(reading, givenHollows) == false) {
+                DMesh3 one = with(reading, result, false, out MeshRobustRepairHollows.Counts filled);
+                before = filled;
+                return one;
+            }
+            DMesh3 walled = with(reading, result, true, out _);
+            walled = with(givenWelded, walled ?? result, false, out _) ?? walled;
+            if (walled == null || hollow_counts(reading, input, walled).Filled == 0)
+                return walled;
+            // (a loose piece that is a closed wall in givenHollows, eg a strip between two torn walls, can keep one of those from fitting: then the other way round)
+            DMesh3 byWelded = with(givenWelded, result, false, out _);
+            DMesh3 other = byWelded == null ? null : with(reading, byWelded, true, out _) ?? byWelded;
+            return other != null && hollow_counts(reading, input, other).Filled < hollow_counts(reading, input, walled).Filled ? other : walled;
+        }
+
         // the same bit for bit, with its ids and edges
         static bool same_mesh(DMesh3 a, DMesh3 b)
         {
@@ -1595,7 +1693,10 @@ namespace gs
             var partKind = new MeshRobustRepairLostPartKind(partsInput);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
-            CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
+            double capArea = 0;
+            CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps, out capArea) : 0;
+            capFillCount = CurvedSheetsCapped;
+            capFillArea = capArea * frameAreaBack();
             CurvedSheetCapsRefused = refusedCaps;
             inputStamp = Mesh.ShapeTimestamp;
             end_phase("pre_cap_sheets");
@@ -1620,8 +1721,9 @@ namespace gs
             DMesh3 givenSolid = measures_volume ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
-            DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
-            DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
+            givenHollows = inputTouching ? hollow_reading(Mesh, givenWelded) : null;
+            DMesh3 hollowGiven = givenHollows != null || MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
+            DMesh3 hollowReading = hollowGiven == null ? null : givenHollows ?? givenWelded ?? hollowGiven;
             // (of the input alone: it stays where another attempt takes the place of this one)
             WallsAcrossBodies = MeshRobustRepairWallsAcross.Count(givenWelded ?? Mesh, CancelF);
             DMesh3 nestedReading, nestedUnion;
@@ -1650,7 +1752,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
+                DMesh3 withWalls = with_hollow_walls(hollowReading, hollowGiven, Mesh, RepairsAWall, out MeshRobustRepairHollows.Counts? before);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1693,8 +1795,8 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
-                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? hollow_counts(hollowReading, hollowGiven, Mesh);
+                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null && givenHollows == null;
                 thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;
@@ -1790,6 +1892,7 @@ namespace gs
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
             LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
+            LostSolidLength = LostSolidDepth = double.NaN;
             lossesOfAll = Losses.None;
             LostSurfaceAttempt = LostSurfaceAttempts.None;
             SurfaceInputSolidShare = double.NaN;
@@ -1798,6 +1901,7 @@ namespace gs
             NextStep = "";
             ResultLosses = Losses.None;
             BodiesPutBack = BodiesLost = 0;
+            PartsChanged = -1;
             LostParts = new LostPart[0];
             LostPartsSearched = false;
         }
@@ -1825,14 +1929,18 @@ namespace gs
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
             LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
+            ResultLosses |= surface_losses(LostSurfaceMarkShare, ResultLosses);
+        }
+
+        // the flags of LostSurfaceShare and LostOpenSurfaceShare for one limit, beside the flags known already
+        Losses surface_losses(double limit, Losses known)
+        {
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
-            if (solid > LostSurfaceMarkShare)
-                ResultLosses |= Losses.OuterSurface;
-            if (LostOpenSurfaceShare > LostSurfaceMarkShare)
-                ResultLosses |= Losses.OpenSurface;
+            Losses losses = (solid > limit ? Losses.OuterSurface : Losses.None) | (LostOpenSurfaceShare > limit ? Losses.OpenSurface : Losses.None);
             // (both small, together above the limit: the larger one)
-            if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
-                ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
+            if (LostSurfaceShare > limit && (known | losses) == Losses.None)
+                losses = solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
+            return losses;
         }
 
         // MeasureLostArea (MeshRobustRepairLostArea), in the working frame: the tolerance from the stage of the result, the lengths back to the caller's
@@ -2448,6 +2556,7 @@ namespace gs
         /// welded, consistently oriented input gets null, and so the unchanged behaviour
         /// </summary>
         DMesh3 givenWelded;
+        DMesh3 givenHollows;        // (what givenWelded does not show of the hollow spaces: see hollow_reading; null: it shows them)
         internal DMesh3 givenFor;
         internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
@@ -2511,7 +2620,8 @@ namespace gs
         // these shells, for the check of SolidBooleanPipeline
         internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints, OtherFilledShellPoints;
         /// <summary>
-        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch. Each is that of a
+        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch, or in one
+        /// of them alone while another one, whose surface runs through the wall, has more than half of it. Each is that of a
         /// hollow space or a body stored inside out; the input does not say which, and Mesh has the one or the other. 0 without a result. Above 0 ResultLosses has UnclearHollowSpace
         /// </summary>
         public int WallsAcrossBodies { get; private set; }
@@ -2565,7 +2675,8 @@ namespace gs
         internal double WrapFillLoopAlphas = RobustRepairWrapHoleFill.MaxLoopAlphas;
 
         /// <summary> how far SeparateTouchingVertices moves a vertex, relative to the distance to the centroid of its neighbours </summary>
-        public double SeparateFraction = 1e-4;
+        internal double SeparateFraction = DefaultSeparateFraction;
+        internal const double DefaultSeparateFraction = 1e-4;
 
         static readonly KeyValuePair<Defects, string>[] defect_reasons = {
             new KeyValuePair<Defects, string>(Defects.Empty, "empty"),

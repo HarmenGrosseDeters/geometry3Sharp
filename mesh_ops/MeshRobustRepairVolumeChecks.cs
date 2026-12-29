@@ -171,6 +171,8 @@ namespace gs
                 AcceptedAsGiven = true;
                 UsedExactResolve = c.From != null;
                 UsedInput = ReferenceEquals(c.From, reference);
+                fillsInResult = c.From != null && ReferenceEquals(c.From, repairedMesh);
+                resultIsInput = !fillsInResult;
                 if (c.From == null) {
                     FallbackReason = "";
                 } else {
@@ -267,6 +269,8 @@ namespace gs
             ResultReason = "";
             ExactKeptOnLoss = true;
             UsedSolidify = UsedAlphaWrap = UsedInput = false;
+            fillsInResult = c.From != null && ReferenceEquals(c.From, repairedMesh);
+            resultIsInput = !fillsInResult;
             WrapMissingVolumeShare = double.NaN;
             UsedExactResolve = c.From != null;
             if (c.From == null)
@@ -279,12 +283,12 @@ namespace gs
         // the check for hollow spaces at the end of Apply(), with the walls put back as there. Without RefuseFilledHollows the result may fill those that the fallback fills, too
         bool fills_more_hollows(DMesh3 input, DMesh3 result, DMesh3 fallback)
         {
-            DMesh3 reading = (coreInputWasGiven ? givenWelded : null) ?? input;
+            DMesh3 reading = (coreInputWasGiven ? givenHollows ?? givenWelded : null) ?? input;
             if (MeshRobustRepairHollows.HasInnerShell(reading) == false)
                 return false;
-            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : MeshRobustRepairHollows.WithWalls(reading, input, m, CheckSelfIntersections, CancelF, resolves)) ?? m;
+            Func<DMesh3, DMesh3> withWalls = m => (NoHollowsPutBack ? null : with_hollow_walls(reading, input, m, false, out _)) ?? m;
             DMesh3 walled = withWalls(result);
-            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, walled);
+            MeshRobustRepairHollows.Counts counts = hollow_counts(reading, input, walled);
             // (not by the number: one filled in exchange for another, smaller one is a loss)
             return counts.Filled > counts.Thin && (RefuseFilledHollows || MeshRobustRepairHollows.FillsAnother(reading, input, walled, withWalls(fallback)));
         }
@@ -317,6 +321,8 @@ namespace gs
             Mesh = exact;
             UsedExactResolve = ResolvedOpenInput = true;
             UsedInput = false;
+            fillsInResult = true;
+            resultIsInput = false;
             ResultReason = "";
             return true;
         }

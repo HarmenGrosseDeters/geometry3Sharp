@@ -1,20 +1,20 @@
 # TetRealData
 
 How often the tet meshers give a right result on real models, and the tools that decide what is right ([#2964](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2964)). The rates in
-[the guide](../../docs/guides/meshing-2d-and-tet.md#tets-inside-a-closed-surface-without-a-wrap-meshenvelopetetrahedralization) and in
+[the guide](../../docs/guides/tet-and-volume-meshing-reference.md#tets-inside-a-closed-surface-without-a-wrap-meshenvelopetetrahedralization) and in
 [ENVELOPE_TET_MESHING.md](../../docs/algorithms/ENVELOPE_TET_MESHING.md#measured) come from here. Models are fetched when they are needed and deleted afterwards; the repository holds only their names.
 
 ```
 dotnet build benchmarks/TetRealData -c Release
 benchmarks/TetRealData/run.sh <sample> <shard> <shards> <rows file> [most models]
 python3 benchmarks/TetRealData/evaluate.py [--class=<arm>] <rows files>
-dotnet run -c Release --project benchmarks/TetRealData -- judge <library | finished | default> <files> [-sides]
+dotnet run -c Release --project benchmarks/TetRealData -- judge <library | finished | default | wrap> <files> [-sides]
 dotnet run -c Release --project benchmarks/TetRealData -- judge-faults
 python3 -m unittest discover -s benchmarks/TetRealData -p 'test_*.py'      # by hand: no CI job runs them
 ```
 
 The methods: `library` is `MeshEnvelopeTetrahedralization`, `finished` is `MeshTetrahedralization` with `SurfaceTolerance` = 0.001 and `FinishSurfaceTolerance`, `default` is
-`MeshTetrahedralization` with its defaults. The two of `MeshTetrahedralization` run with `FillEnclosedCavities` = false.
+`MeshTetrahedralization` with its defaults (since 29 December the first without a wrap, #4466), `wrap` the same with `Method` = `AlphaWrap`. Rows from before that date call the wrap `default`, and so does the table below.
 
 Real-data runs follow [the benchmark rules](../../docs/internal/qa/benchmark-rules.md): first a few models (the last argument of `run.sh`), then the whole sample on runners. A whole sample takes
 hours, most of them for the second check.
@@ -32,7 +32,7 @@ is not known whether they are closed.
 - neither surface farther than 2 % of the diagonal from the other, except in places buried in the solid and gaps narrower than 0.2 %.
 
 **The second check** (`SideCheck.cs`) shares no code with the judge. It asks on both sides of both surfaces whether the input and the tets agree on inside and outside, by plain sums over all triangles.
-It passes if they agree everywhere except within 0.5 % of the diagonal from a surface. The default has the judge only: the second check would take minutes on its hundreds of thousands of tets.
+It passes if they agree everywhere except within 0.5 % of the diagonal from a surface. The wrap has the judge only: the second check would take minutes on its hundreds of thousands of tets.
 
 `judge-faults` runs both checks on right and wrong results with known answers: added spikes, filled pockets, slits and holes, lost or joined parts, also where bodies cross. Reviews planted most of
 them, after earlier versions of the judge had accepted them. The second check alone reads three of them otherwise: two right results

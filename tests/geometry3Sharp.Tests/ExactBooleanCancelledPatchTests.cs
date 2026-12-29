@@ -44,7 +44,7 @@ namespace geometry3Sharp.Tests
         {
             int rays = 0;
             var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) {
-                CountInsideOutCells = true, NoCancelledPatches = shared == false, CountRayObserverForTests = ti => rays++ };
+                CountInsideOutCells = true, RefuseInsideOutInputs = false, NoCancelledPatches = shared == false, CountRayObserverForTests = ti => rays++ };
             Assert.True(op.Compute(), op.Error);
             return (op.InsideOutCells, op.InsideOutCellsOfInput[0], rays);
         }

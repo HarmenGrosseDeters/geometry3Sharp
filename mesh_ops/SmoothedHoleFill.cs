@@ -82,7 +82,7 @@ namespace gs
         /// Try the fill that stays inside the hole first (as with ConstrainToHoleInterior), and remesh the triangles around the hole only where that fill is not possible
         /// (<see cref="SurroundingsRemeshed"/>). Default true: remeshing them cuts off corners and edges next to the hole. On 17 holes of real models that surface moved by
         /// up to 13 percent of the hole's diameter, and the fill inside the hole was closer to the removed surface on all of them (#2749). false: the triangles around
-        /// the hole are remeshed first, limited by VolumeGuard, but not for a fine fill beside far larger triangles (more than 10,000 triangles, an edge more than 8 times
+        /// the hole are remeshed first, limited by a volume guard (0.03), but not for a fine fill beside far larger triangles (more than 10,000 triangles, an edge more than 8 times
         /// TargetEdgeLength): that one is made as with true (<see cref="ConstrainedFallbackUsed"/>). Not used with an offset, whose fill is meant to change the surface.
         /// </summary>
         public bool KeepSurroundings = true;
@@ -94,14 +94,14 @@ namespace gs
         /// Volume guard of the unconstrained fill (KeepSurroundings = false; #2749, default on, 0 switches it off). The remeshing of the triangles around the hole can
         /// remove volume (the median loss was 2 to 10 percent of the cube of the hole's diameter on a third of the holes of real models, up to 70 percent). The change of
         /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
-        /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
+        /// is measured; when it is below -0.03 times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
         /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
         /// unconstrained fill is kept as it was. With KeepSurroundings (default) that fill was tried and declined before. The unconstrained one is then kept too, but not
-        /// if it lost a large piece of the part: more than a quarter of its volume (its other openings closed by fans), or more than VolumeGuard and a quarter of the cube
+        /// if it lost a large piece of the part: more than a quarter of its volume (its other openings closed by fans), or more than 0.03 and a quarter of the cube
         /// of the diameter. The hole is then put back and Apply() is false, because no fill is right (eg an open box that touches a second body at its hole, which
         /// shrank to almost nothing). Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices (one triangle, which moves nothing around it).
         /// </summary>
-        public double VolumeGuard = 0.03;
+        internal double VolumeGuard = 0.03;
 
         /// <summary>
         /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
@@ -123,7 +123,7 @@ namespace gs
         /// surface than the remeshed fill on 39 of 57 and farther on 9; the median distance was about 40 percent smaller. If it cannot be made without a fold, a flat
         /// triangle or an intersection, or needs no new vertices, the remeshed fill is kept. Its triangles follow the edge length of the loop: TargetEdgeLength,
         /// SmoothAlpha and ConfigureRemesherF act on the remeshed fill only. Also used for the constrained fill that replaces an unconstrained one (see
-        /// VolumeGuard, FallBackToConstrained). Default false. <see cref="RefinedAndFaired"/> tells which fill was made.
+        /// the volume guard, FallBackToConstrained). Default false. <see cref="RefinedAndFaired"/> tells which fill was made.
         /// </summary>
         public bool RefineAndFair = false;
 
@@ -202,6 +202,10 @@ namespace gs
         /// </summary>
         public int FlatTriangleCount { get; private set; }
 
+        /// <summary>Why the last Apply() returned false, where the filler can name the reason; else empty. It does so for a fill with OffsetDistance whose
+        /// remeshing grew beyond 200,000 triangles and ten times what the hole needs.</summary>
+        public string FailureReason { get; private set; } = "";
+
         /// <summary> fillLoop: the boundary loop to fill; if null, chosen in Apply() (see BorderHintTris) </summary>
         public SmoothedHoleFill(DMesh3 mesh, EdgeLoop fillLoop = null)
         {
@@ -220,6 +224,10 @@ namespace gs
             FillEdgeLength = FillRise = double.NaN;
             rim = null;
             fineBesideLarge = false;
+            FailureReason = "";
+            grewTooLarge = false;
+            PeakTriangles = 0;
+            EndedRemeshings = 0;
             double asked = TargetEdgeLength;
             // the caller has set nothing that shapes the fill (a copy keeps what constrained_copy gave it)
             if (asked == 0) defaultRun = EnableLaplacianSmooth && !RefineAndFair && ConfigureRemesherF == null && !(OffsetDistance > 0) && SmoothAlpha == 1.0
@@ -238,6 +246,9 @@ namespace gs
                 if (!SurroundingsRemeshed) FillRise = rise_beyond(rim, FillTriangles);
             }
             rim = null;
+            if (!ok && grewTooLarge)
+                FailureReason = $"the fill with OffsetDistance grew beyond {OffsetLimit.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} triangles: "
+                    + "set a longer TargetEdgeLength, or fill without an offset (OffsetDistance = 0)";
             return ok;
         }
 
@@ -284,6 +295,7 @@ namespace gs
                 if (!(TargetEdgeLength > 0 && TargetEdgeLength < double.MaxValue))
                     return false;
             }
+            OffsetLimit = offset_limit();
             if (defaultRun) lean = rim_lean(useLoop);      // (before the fill changes the triangles beside the rim)
             if (defaultRun && !isCopy && rim.Length >= LargeFlatRim && lean >= LeanInFace && !Mesh.HasVertexColors && !Mesh.HasVertexUVs && flat_at_once(useLoop))
                 return true;
@@ -461,6 +473,9 @@ namespace gs
                     return true;
                 }
                 AttemptCount += c.AttemptCount;
+                grewTooLarge |= c.grewTooLarge;
+                PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
+                EndedRemeshings += c.EndedRemeshings;
             }
             if (savedNormals != null) {
                 foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
@@ -559,7 +574,7 @@ namespace gs
 
         // The mean over the rim's length of: the direction in which the triangle beside a rim edge runs on beyond the edge (square to the edge), times
         // the direction into the hole in the plane of the rim. 1 for a flat face around the hole, 0 for the sides of a tube, negative where they open out
-        double rim_lean(EdgeLoop loop)
+        internal double rim_lean(EdgeLoop loop)
         {
             int n = loop.Vertices.Length;
             Vector3d origin = Mesh.GetVertex(loop.Vertices[0]), normal = Vector3d.Zero;
@@ -609,6 +624,8 @@ namespace gs
         {
             MostTriangles = Math.Max(MostTriangles, c.MostTriangles);
             RemeshWork += c.RemeshWork;
+            PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
+            EndedRemeshings += c.EndedRemeshings;
             AttemptCount += c.AttemptCount;
             FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
             FlatTriangleCount = c.FlatTriangleCount;
@@ -706,6 +723,9 @@ namespace gs
             SmoothedHoleFill c = constrained_copy(useLoop);
             bool ok = !DeclineConstrainedForTests && c.Apply();
             AttemptCount += c.AttemptCount;
+            grewTooLarge |= c.grewTooLarge;
+            PeakTriangles = Math.Max(PeakTriangles, c.PeakTriangles);
+            EndedRemeshings += c.EndedRemeshings;
             if (ok) {
                 FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
                 RefinedAndFaired = c.RefinedAndFaired;
@@ -1569,7 +1589,7 @@ namespace gs
 
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
-                RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 keep_other_openings(remesh);
                 remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
@@ -1578,6 +1598,10 @@ namespace gs
                     ConfigureRemesherF(remesh, true);
                 for (int k = 0; k < InitialRemeshPasses; ++k) {
                     remesh.BasicRemeshPass();
+                    if (too_large(remesh)) {
+                        FillTriangles = tris.ToArray();
+                        return 1;
+                    }
                     // (not the trial inside the hole, which has to get to its end to tell anything: without it the fill itself made 8 million triangles)
                     if (!(isTrial && ConstrainToHoleInterior) && ends_early && runs_away(remesh.Mesh, targetEdgeLength, ConstrainToHoleInterior ? OvershootTriangles : BlownUpTriangles, ConstrainToHoleInterior ? OvershootArea : BlownUpArea)) {
                         blownUp = true;
@@ -1772,7 +1796,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, defaultRun = defaultRun, declineSlivers = true, mendSlivers = mendSlivers, AllowDegenerate = AllowDegenerate,
-                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles
+                startFromLiepa = startFromLiepa, isCopy = true, RefineAndFair = RefineAndFair, DeclineRefinedForTests = DeclineRefinedForTests, KeepSmoothForTests = KeepSmoothForTests, SmallFill = SmallFill, OthersFirst = OthersFirst, NeedleTriangles = NeedleTriangles, TrialTriangles = TrialTriangles, FarSwollenTriangles = FarSwollenTriangles, OvershootTriangles = OvershootTriangles, StruckTriangles = StruckTriangles, OffsetMaxTriangles = OffsetMaxTriangles, OffsetHoleShares = OffsetHoleShares
             };
         }
 
@@ -1988,6 +2012,35 @@ namespace gs
             return area > BlownUpAreaAnyway * areaBefore || fill_cuts_mesh(tris.ToArray());
         }
 
+        // With an offset nearly all early ends are off, as a fill that cuts the mesh before its remeshing can be sound after it. A large lifted region was remeshed
+        // through up to 4 million triangles and then mostly declined, after up to 11 minutes (#4081). So its remeshing ends where the mesh grows beyond
+        // OffsetMaxTriangles (the number of the remeshed surroundings) and beyond OffsetHoleShares times what the hole needs: a fixed number alone refused
+        // right fills of holes with many rim edges
+        internal int OffsetMaxTriangles = 200000;       // (a field for the tests)
+        internal double OffsetHoleShares = 10;          // and this many times the triangles of the hole and of a wall of OffsetDistance on its rim (for the tests)
+        internal double OffsetLimit { get; private set; }   // of this Apply(), set with the rim
+        internal int EndedRemeshings;                   // remeshings of the last Apply() that the limit ended (for the tests)
+        internal int PeakTriangles;         // the most triangles a remeshing of the last Apply() with an offset had (for tests)
+        bool grewTooLarge;
+        // OffsetMaxTriangles, or more for a hole that needs more: a hole of many rim edges is filled by more than that
+        double offset_limit()
+        {
+            double around = 0;
+            for (int i = 0; i < rim.Length; ++i)
+                around += rim[i].Distance(rim[(i + 1) % rim.Length]);
+            double ofTheHole = OffsetHoleShares * (triangles_in_a_circle(around) + around * Math.Abs(OffsetDistance) / triangle_area(TargetEdgeLength));
+            return ofTheHole > OffsetMaxTriangles ? ofTheHole : OffsetMaxTriangles;     // (not Math.Max: NaN)
+        }
+        bool too_large(RegionRemesher remesh)
+        {
+            if (!(OffsetDistance > 0) || ConfigureRemesherF != null) return false;
+            PeakTriangles = Math.Max(PeakTriangles, remesh.Mesh.TriangleCount);
+            if (remesh.Mesh.TriangleCount <= OffsetLimit) return false;
+            grewTooLarge = blownUp = true;
+            ++EndedRemeshings;
+            return true;
+        }
+
         const double OvershootArea = 5;
         internal double OvershootTriangles = 50000;         // (a field for the tests)
         internal double SurroundingsTriangles = 200000, StruckSurroundings = 50000;     // (fields for the tests)
@@ -2118,14 +2171,19 @@ namespace gs
             if (RemeshAfterSmooth) {
                 MeshProjectionTarget target = (bFinal) ? MeshProjectionTarget.Auto(Mesh, tris, 5) : null;
 
-                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
                 remesh2.SetProjectionTarget(target);
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
-                for (int k = 0; k < 10; ++k)
+                for (int k = 0; k < 10; ++k) {
                     remesh2.BasicRemeshPass();
+                    if (too_large(remesh2)) {
+                        FillTriangles = tris.ToArray();
+                        return;
+                    }
+                }
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
@@ -2147,15 +2205,20 @@ namespace gs
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
                 MeshProjectionTarget target = MeshProjectionTarget.Auto(Mesh, tris, 5);
 
-                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0, SeparateSweeps = false, KeepNarrowGaps = false };
                 keep_other_openings(remesh2);
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
                 remesh2.SetProjectionTarget(target);
                 if (ConfigureRemesherF != null)
                     ConfigureRemesherF(remesh2, false);
-                for (int k = 0; k < 10; ++k)
+                for (int k = 0; k < 10; ++k) {
                     remesh2.BasicRemeshPass();
+                    if (too_large(remesh2)) {
+                        FillTriangles = tris.ToArray();
+                        return;
+                    }
+                }
                 torn |= !put_back(remesh2);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;

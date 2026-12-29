@@ -573,7 +573,7 @@ namespace geometry3Sharp.Tests
                 return null;
             };
             var rr1 = rb.Run();
-            Assert.Equal(Triangulation2Status.Success, rr1.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, rr1.Status);
             Assert.True(rr1.Mesh.TriangleCount > 0);
             Assert.True(rr1.Mesh.SteinerLimitReached);
             Assert.Equal(new[] { 0 }, rr1.Mesh.DroppedInputPoints);

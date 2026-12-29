@@ -67,7 +67,7 @@ namespace g3cli
             });
             c.Params.Add(new Param("sheet_extension", ParamType.String,
                 "extend short cutting sheet rims up to 5% of diagonal when refused with RimInsideWorkpiece (SolidBooleanPipeline.SheetExtension)") {
-                Default = "off", Enum = new[] { "off", "stated_sheets", "also_auto_routed_tools" }
+                Default = "off", Enum = new[] { "off", "stated_sheets" }
             });
             c.Params.Add(new Param("min_thickness", ParamType.Number,
                 "remove output solids thinner than 2*V/A < min_thickness and flag thin inputs (0 = off; SolidBooleanPipeline.MinThickness)") { Default = 0.0 });
@@ -969,7 +969,6 @@ namespace g3cli
                 foreach (SolidBooleanSheetExtension e in rep.SheetExtensions) {
                     sheetExts.Add(new JsonObject() {
                         ["input"] = e.Input,
-                        ["stated"] = e.Stated,
                         ["status"] = ToSnake(e.Status.ToString()),
                         ["reason"] = e.Reason,
                         ["applied"] = e.Applied,

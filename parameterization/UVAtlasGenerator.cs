@@ -66,9 +66,20 @@ namespace g3
         /// <summary>
         /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
         /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
-        /// charts mean longer seams and less coverage
+        /// charts mean longer seams and less coverage. At the default, DefaultMaxCharts, a computation that fails at the
+        /// limit is tried once more with four times as many charts (see ChartLimit); any other value is never exceeded
         /// </summary>
-        public int MaxCharts = 1024;
+        public int MaxCharts = DefaultMaxCharts;
+
+        /// <summary> the default of MaxCharts </summary>
+        public const int DefaultMaxCharts = 1024;
+
+        /// <summary>
+        /// the chart limit of the result: MaxCharts, or 4 * DefaultMaxCharts where MaxCharts is the default, the atlas at it
+        /// exceeded the distortion limits with the limit reached and at most a quarter of its charts over them, and the try
+        /// with the higher limit was a Success (#4205). Where that try fails too, the result at MaxCharts is kept
+        /// </summary>
+        public int ChartLimit;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
         public double FeatureWeight = 1;
         /// <summary> cones: see ConeFlattening.MaxScaleFactor and MaxCones </summary>
@@ -208,13 +219,61 @@ namespace g3
 
         public bool Compute()
         {
+            bool limitReached;
+            if (computeAtMaxCharts(out limitReached))
+                return true;
+            // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
+            // multiple of the time already spent (#4205)
+            if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
+                || !limitReached || 4L * ChartsOverLimit > ChartCount)
+                return false;
+            // a copy computes, so that a failure leaves the result at MaxCharts
+            var more = (UVAtlasGenerator)MemberwiseClone();
+            more.MaxCharts = RetryLimit;
+            if (!more.compute(LocalFrom))
+                return false;
+            take(more);
+            return true;
+        }
+
+        bool limitStopped;          // a component had charts over the limits with its share of MaxCharts used up
+        /// <summary> the value of MaxCharts that allows the try with more charts (tests lower it) </summary>
+        internal int RetryLimitFrom = DefaultMaxCharts;
+        /// <summary> the limit of that try (tests lower it) </summary>
+        internal int RetryLimit = 4 * DefaultMaxCharts;
+
+        // the result of another computation on the same input
+        void take(UVAtlasGenerator other)
+        {
+            Status = other.Status; Error = other.Error; AtlasMesh = other.AtlasMesh; UV = other.UV;
+            AtlasToInputVertex = other.AtlasToInputVertex; AtlasToInputTriangle = other.AtlasToInputTriangle;
+            TriangleChart = other.TriangleChart; ChartCount = other.ChartCount; ChartsOverLimit = other.ChartsOverLimit;
+            ChartLimit = other.ChartLimit; ConeCount = other.ConeCount; ComponentCount = other.ComponentCount;
+            ConeComponents = other.ConeComponents; SeamLength = other.SeamLength;
+            CollapsedTriangleCount = other.CollapsedTriangleCount; StoredOverlap = other.StoredOverlap;
+            FloatRoundingDefects = other.FloatRoundingDefects; Overlap = other.Overlap; Distortion = other.Distortion;
+            Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
+            Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
+            DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
+        }
+
+        // the atlas with at most MaxCharts charts; limitReached: a computation used all of them
+        bool computeAtMaxCharts(out bool limitReached)
+        {
+            limitReached = false;
             // Large components are segmented by local growing (#3452), which is faster but can need more charts for the
             // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
             // every chart: only successful atlases differ from that way.
             int localPasses = MeshChartSegmentation.LocalPasses;
             if (compute(LocalFrom))
                 return true;
-            return MeshChartSegmentation.LocalPasses != localPasses && compute(int.MaxValue);
+            limitReached = limitStopped;
+            if (MeshChartSegmentation.LocalPasses == localPasses)
+                return false;
+            if (compute(int.MaxValue))
+                return true;
+            limitReached |= limitStopped;
+            return false;
         }
 
         /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
@@ -222,7 +281,7 @@ namespace g3
 
         bool compute(int localFrom)
         {
-            Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
+            Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
@@ -391,6 +450,9 @@ namespace g3
                 return false;
             used = result.Count;
             double over = areaOverLimits(result);
+            // (a later pass can end with fewer charts than the budget, and so can a component whose share of it is used up)
+            if (over > 0 && used >= budget)
+                limitStopped = true;
             // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
             // surface is over the limits it cannot close the gap, at several times the work of the first
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
@@ -792,19 +854,31 @@ namespace g3
             return n;
         }
 
-        void assemble()
+        // Charts whose minimum-area bounding rectangle exceeds this multiple of sqrt(total surface area) are split
+        // before final packing (#4508), capped at MaxLongChartExtraCharts extra charts and kept only if coverage
+        // improves by at least MinLongChartCoverageGain.
+        const double LongChartSideThreshold = 1.0;
+        const int MaxLongChartExtraCharts = 5;
+        const double MinLongChartCoverageGain = 0.02;
+        const double MinSplitAreaFraction = 0.10;
+        const double MaxSplitSpanRatio = 0.90;
+
+        void buildAtlas(List<Chart> srcCharts, out DMesh3 atlas, out Vector2d[] uvOut, out int[] toVOut, out int[] toTOut,
+            out int[] chartOfOut, out List<int[]> discToTOut, out List<ChartInfo> infos, out int overLimit)
         {
-            var atlas = new DMesh3(Mesh.HasVertexNormals, Mesh.HasVertexColors, true, Mesh.HasTriangleGroups);
+            atlas = new DMesh3(Mesh.HasVertexNormals, Mesh.HasVertexColors, true, Mesh.HasTriangleGroups);
             var uv = new List<Vector2d>();
             var toV = new List<int>();
             var toT = new List<int>();
             var chartOf = new List<int>();
-            discToAtlasT = new List<int[]>();
-            for (int ci = 0; ci < charts.Count; ++ci) {
-                Chart c = charts[ci];
+            discToTOut = new List<int[]>();
+            infos = new List<ChartInfo>(srcCharts.Count);
+            overLimit = 0;
+            for (int ci = 0; ci < srcCharts.Count; ++ci) {
+                Chart c = srcCharts[ci];
                 int[] map = new int[c.Disc.MaxVertexID];
                 int[] tmap = new int[c.Disc.MaxTriangleID];
-                discToAtlasT.Add(tmap);
+                discToTOut.Add(tmap);
                 foreach (int v in c.Disc.VertexIndices()) {
                     map[v] = atlas.AppendVertex(work, c.ToWorkV[v]);
                     uv.Add(c.UV[v]);
@@ -817,17 +891,554 @@ namespace g3
                     toT.Add(workToT[wt]);
                     chartOf.Add(ci);
                 }
-                Charts.Add(c.Info);
-                if (!c.Info.WithinLimits) ChartsOverLimit++;
+                infos.Add(c.Info);
+                if (!c.Info.WithinLimits) overLimit++;
             }
+            uvOut = uv.ToArray();
+            toVOut = toV.ToArray();
+            toTOut = toT.ToArray();
+            chartOfOut = chartOf.ToArray();
+        }
+
+        // Measure a chart's long side relative to sqrt(totalArea3) using the same surface-area scaling and
+        // minimum-area bounding rectangle as UVPacker.prepare.
+        bool measureChartLongSide(Chart c, double sqrtTotal, out double longSide, out Vector2d axis, out double minProj, out double maxProj)
+        {
+            longSide = 0; axis = Vector2d.AxisX; minProj = 0; maxProj = 0;
+            if (!c.Injective || c.Disc.TriangleCount < 2 || c.UV == null)
+                return false;
+            double a3 = 0, auv = 0;
+            foreach (int tid in c.Disc.TriangleIndices()) {
+                Index3i t = c.Disc.GetTriangle(tid);
+                Vector3d v0 = c.Disc.GetVertex(t.a);
+                a3 += 0.5 * (c.Disc.GetVertex(t.b) - v0).Cross(c.Disc.GetVertex(t.c) - v0).Length;
+                auv += 0.5 * Math.Abs((c.UV[t.b] - c.UV[t.a]).Cross(c.UV[t.c] - c.UV[t.a]));
+            }
+            if (!(a3 > 0) || !(auv > 0) || c.Disc.VertexCount < 3)
+                return false;
+            double scale = Math.Sqrt(a3 / auv);
+            if (!MathUtil.IsFinite(scale) || !(scale > 0))
+                return false;
+            var pts = new Vector2d[c.Disc.VertexCount];
+            int k = 0;
+            foreach (int vid in c.Disc.VertexIndices()) {
+                Vector2d p = c.UV[vid] * scale;
+                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y))
+                    return false;
+                pts[k++] = p;
+            }
+            Box2d box = new ContMinBox2(pts, 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox;
+            Vector2d ax = box.Extent.y > box.Extent.x ? box.AxisY : box.AxisX;
+            if (!(ax.Length > 0) || !MathUtil.IsFinite(ax.x) || !MathUtil.IsFinite(ax.y))
+                return false;
+            ax = ax.Normalized;
+            longSide = 2.0 * Math.Max(box.Extent.x, box.Extent.y) / sqrtTotal;
+            axis = ax;
+            double mn = double.PositiveInfinity, mx = double.NegativeInfinity;
+            foreach (int vid in c.Disc.VertexIndices()) {
+                double pr = c.UV[vid].Dot(ax);
+                if (pr < mn) mn = pr;
+                if (pr > mx) mx = pr;
+            }
+            minProj = mn; maxProj = mx;
+            return MathUtil.IsFinite(longSide) && MathUtil.IsFinite(minProj) && MathUtil.IsFinite(maxProj);
+        }
+
+        static List<List<int>> buildBoundaryArcs(int[] loop, double[] proj, double cut, double halfBand)
+        {
+            int n = loop.Length;
+            var marked = new bool[n];
+            for (int i = 0; i < n; ++i) {
+                double p = proj[loop[i]];
+                if (Math.Abs(p - cut) <= halfBand)
+                    marked[i] = true;
+            }
+            // Include endpoints of any boundary edge that jumps completely across the cut line (long thin triangles).
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                double pi = proj[loop[i]] - cut;
+                double pj = proj[loop[j]] - cut;
+                if ((pi < 0 && pj > 0) || (pi > 0 && pj < 0)) {
+                    marked[i] = true;
+                    marked[j] = true;
+                }
+            }
+            // Group cyclic contiguous marked runs into arcs.
+            int firstFalse = -1;
+            for (int i = 0; i < n; ++i)
+                if (!marked[i]) { firstFalse = i; break; }
+            var arcs = new List<List<int>>();
+            if (firstFalse < 0)
+                return arcs;
+            int idx = firstFalse;
+            while (true) {
+                while (!marked[idx]) {
+                    idx = (idx + 1) % n;
+                    if (idx == firstFalse) return arcs;
+                }
+                var arc = new List<int>();
+                while (marked[idx]) {
+                    arc.Add(loop[idx]);
+                    idx = (idx + 1) % n;
+                    if (idx == firstFalse) { arcs.Add(arc); return arcs; }
+                }
+                arc.Sort();
+                arcs.Add(arc);
+            }
+        }
+
+        static List<List<int>> partitionByCutEdges(DMesh3 mesh, List<int> tids, HashSet<int> cutEdges)
+        {
+            int[] comp = new int[mesh.MaxTriangleID];
+            for (int i = 0; i < comp.Length; ++i) comp[i] = -1;
+            var groups = new List<List<int>>();
+            var stack = new Stack<int>();
+            foreach (int seed in tids) {
+                if (comp[seed] >= 0) continue;
+                var g = new List<int>();
+                comp[seed] = groups.Count;
+                stack.Push(seed);
+                while (stack.Count > 0) {
+                    int t = stack.Pop();
+                    g.Add(t);
+                    Index3i te = mesh.GetTriEdges(t);
+                    for (int j = 0; j < 3; ++j) {
+                        int eid = te[j];
+                        if (cutEdges.Contains(eid)) continue;
+                        Index2i et = mesh.GetEdgeT(eid);
+                        int nb = et.a == t ? et.b : et.a;
+                        if (nb != DMesh3.InvalidID && comp[nb] < 0) {
+                            comp[nb] = groups.Count;
+                            stack.Push(nb);
+                        }
+                    }
+                }
+                g.Sort();
+                groups.Add(g);
+            }
+            groups.Sort((x, y) => x[0].CompareTo(y[0]));
+            return groups;
+        }
+
+        struct CostNode : IComparable<CostNode>
+        {
+            public double Cost;
+            public int Vid;
+            public int CompareTo(CostNode other)
+            {
+                int c = Cost.CompareTo(other.Cost);
+                return c != 0 ? c : Vid.CompareTo(other.Vid);
+            }
+        }
+
+        // Split a topological disc chart along a shortest interior 3D edge path between distinct boundary arcs
+        // near the midpoint of its long UV axis. Because the path touches the boundary only at its two endpoints,
+        // it yields exactly two edge-connected discs with a short, non-zigzagging seam. UVs within each piece
+        // are copied unchanged (no re-flattening).
+        bool splitChartInTwo(Chart c, Vector2d axis, double minProj, double maxProj, out Chart first, out Chart second)
+        {
+            first = second = null;
+            DMesh3 mesh = c.Disc;
+            if (mesh.TriangleCount < 2)
+                return false;
+            double span = maxProj - minProj;
+            if (!(span > 0) || !MathUtil.IsFinite(span))
+                return false;
+
+            var loops = new MeshBoundaryLoops(mesh);
+            if (loops.Loops.Count != 1)
+                return false;
+            int[] loop = loops.Loops[0].Vertices;
+            if (loop.Length < 4)
+                return false;
+
+            var tids = new List<int>(mesh.TriangleCount);
+            double chartArea3 = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                tids.Add(tid);
+                chartArea3 += mesh.GetTriArea(tid);
+            }
+            tids.Sort();
+            if (!(chartArea3 > 0) || !MathUtil.IsFinite(chartArea3))
+                return false;
+            double minEdgeWeight = 1e-12 * Math.Sqrt(chartArea3);
+
+            var proj = new double[mesh.MaxVertexID];
+            foreach (int vid in mesh.VertexIndices())
+                proj[vid] = c.UV[vid].Dot(axis);
+            var isBoundary = new bool[mesh.MaxVertexID];
+            foreach (int vid in loop) isBoundary[vid] = true;
+
+            double cut = 0.5 * (minProj + maxProj);
+            double[] bandFracs = { 0.15, 0.25, 0.40 };
+            List<List<int>> bestGroups = null;
+            double bestSeam = double.PositiveInfinity;
+            double bestBalanceDiff = double.PositiveInfinity;
+
+            int maxV = mesh.MaxVertexID;
+            var arcOf = new int[maxV];
+            var dist = new double[maxV];
+            var prevV = new int[maxV];
+            var prevE = new int[maxV];
+            var settled = new bool[maxV];
+
+            foreach (double bandFrac in bandFracs) {
+                double halfBand = bandFrac * span;
+                List<List<int>> arcs = buildBoundaryArcs(loop, proj, cut, halfBand);
+                // If a wide band merged everything into one arc, fall back to exact crossing edges only.
+                if (arcs.Count == 1)
+                    arcs = buildBoundaryArcs(loop, proj, cut, 0.0);
+                if (arcs.Count < 2)
+                    continue;
+                if (arcs.Count > 16) {
+                    arcs.Sort((a, b) => {
+                        int cmp = b.Count.CompareTo(a.Count);
+                        return cmp != 0 ? cmp : a[0].CompareTo(b[0]);
+                    });
+                    arcs = arcs.GetRange(0, 16);
+                    arcs.Sort((a, b) => a[0].CompareTo(b[0]));
+                }
+                for (int i = 0; i < maxV; ++i) arcOf[i] = -1;
+                for (int ai = 0; ai < arcs.Count; ++ai)
+                    foreach (int vid in arcs[ai]) arcOf[vid] = ai;
+
+                // Multi-source Dijkstra from each arc to every higher-indexed arc through interior edges only.
+                for (int srcArc = 0; srcArc < arcs.Count - 1; ++srcArc) {
+                    for (int i = 0; i < maxV; ++i) {
+                        dist[i] = double.PositiveInfinity;
+                        prevV[i] = DMesh3.InvalidID;
+                        prevE[i] = DMesh3.InvalidID;
+                        settled[i] = false;
+                    }
+                    var pq = new SortedSet<CostNode>();
+                    foreach (int sv in arcs[srcArc]) {
+                        dist[sv] = 0.0;
+                        pq.Add(new CostNode { Cost = 0.0, Vid = sv });
+                    }
+                    var bestTarget = new int[arcs.Count];
+                    var bestTargetCost = new double[arcs.Count];
+                    for (int i = 0; i < arcs.Count; ++i) { bestTarget[i] = DMesh3.InvalidID; bestTargetCost[i] = double.PositiveInfinity; }
+
+                    while (pq.Count > 0) {
+                        CostNode cur = pq.Min;
+                        pq.Remove(cur);
+                        int u = cur.Vid;
+                        if (settled[u]) continue;
+                        settled[u] = true;
+                        // Do not walk along or through boundary vertices; they are allowed only as endpoints.
+                        if (isBoundary[u] && arcOf[u] != srcArc) {
+                            if (arcOf[u] > srcArc && cur.Cost < bestTargetCost[arcOf[u]]) {
+                                bestTargetCost[arcOf[u]] = cur.Cost;
+                                bestTarget[arcOf[u]] = u;
+                            }
+                            continue;
+                        }
+                        Vector3d pu = mesh.GetVertex(u);
+                        double projU = proj[u];
+                        foreach (int eid in mesh.VtxEdgesItr(u)) {
+                            if (mesh.IsBoundaryEdge(eid)) continue;
+                            Index2i ev = mesh.GetEdgeV(eid);
+                            int v = ev.a == u ? ev.b : ev.a;
+                            if (settled[v]) continue;
+                            if (isBoundary[v] && arcOf[v] <= srcArc) continue;
+                            double len3 = pu.Distance(mesh.GetVertex(v));
+                            double midP = 0.5 * (projU + proj[v]);
+                            double excess = Math.Max(0.0, Math.Abs(midP - cut) - halfBand) / span;
+                            double w = Math.Max(len3, minEdgeWeight) * (1.0 + 4.0 * excess);
+                            double nd = cur.Cost + w;
+                            if (nd < dist[v]) {
+                                if (!double.IsPositiveInfinity(dist[v]))
+                                    pq.Remove(new CostNode { Cost = dist[v], Vid = v });
+                                dist[v] = nd;
+                                prevV[v] = u;
+                                prevE[v] = eid;
+                                pq.Add(new CostNode { Cost = nd, Vid = v });
+                            }
+                        }
+                    }
+
+                    for (int dstArc = srcArc + 1; dstArc < arcs.Count; ++dstArc) {
+                        int tv = bestTarget[dstArc];
+                        if (tv == DMesh3.InvalidID) continue;
+                        var cutEdges = new HashSet<int>();
+                        double seam3 = 0.0;
+                        int step = tv;
+                        while (prevE[step] != DMesh3.InvalidID) {
+                            int eid = prevE[step];
+                            cutEdges.Add(eid);
+                            Index2i ev = mesh.GetEdgeV(eid);
+                            seam3 += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+                            step = prevV[step];
+                        }
+                        if (cutEdges.Count == 0 || seam3 >= bestSeam + 1e-12 * Math.Sqrt(chartArea3))
+                            continue;
+                        List<List<int>> groups = partitionByCutEdges(mesh, tids, cutEdges);
+                        if (groups.Count != 2)
+                            continue;
+                        double a0 = 0, a1 = 0;
+                        foreach (int tid in groups[0]) a0 += mesh.GetTriArea(tid);
+                        foreach (int tid in groups[1]) a1 += mesh.GetTriArea(tid);
+                        if (Math.Min(a0, a1) < MinSplitAreaFraction * chartArea3)
+                            continue;
+                        double maxPieceSpan = 0;
+                        for (int pi = 0; pi < 2; ++pi) {
+                            double mn = double.PositiveInfinity, mx = double.NegativeInfinity;
+                            foreach (int tid in groups[pi]) {
+                                Index3i t = mesh.GetTriangle(tid);
+                                for (int j = 0; j < 3; ++j) {
+                                    double pv = proj[t[j]];
+                                    if (pv < mn) mn = pv;
+                                    if (pv > mx) mx = pv;
+                                }
+                            }
+                            if (mx - mn > maxPieceSpan) maxPieceSpan = mx - mn;
+                        }
+                        if (maxPieceSpan >= MaxSplitSpanRatio * span)
+                            continue;
+                        double balDiff = Math.Abs(a0 - a1);
+                        double tieTol = 1e-12 * Math.Sqrt(chartArea3);
+                        if (seam3 < bestSeam - tieTol || (Math.Abs(seam3 - bestSeam) <= tieTol && balDiff < bestBalanceDiff)) {
+                            bestSeam = seam3;
+                            bestBalanceDiff = balDiff;
+                            bestGroups = groups;
+                        }
+                    }
+                }
+                if (bestGroups != null)
+                    break;
+            }
+            if (bestGroups == null)
+                return false;
+
+            var pieces = new Chart[2];
+            for (int pi = 0; pi < 2; ++pi) {
+                List<int> g = bestGroups[pi];
+                var sub = new DMesh3();
+                var map = new Dictionary<int, int>(g.Count);
+                var subUV = new List<Vector2d>(g.Count);
+                var subToWorkV = new List<int>(g.Count);
+                var subToWorkT = new int[g.Count];
+                for (int k = 0; k < g.Count; ++k) {
+                    int tid = g[k];
+                    Index3i t = mesh.GetTriangle(tid);
+                    Index3i nt = Index3i.Zero;
+                    for (int j = 0; j < 3; ++j) {
+                        int nv;
+                        if (!map.TryGetValue(t[j], out nv)) {
+                            nv = sub.AppendVertex(mesh.GetVertex(t[j]));
+                            map[t[j]] = nv;
+                            subUV.Add(c.UV[t[j]]);
+                            subToWorkV.Add(c.ToWorkV[t[j]]);
+                        }
+                        nt[j] = nv;
+                    }
+                    sub.AppendTriangle(nt);
+                    subToWorkT[k] = c.ToWorkT[tid];
+                }
+                string why;
+                if (!MeshDiscCut.IsDiscs(sub, out why))
+                    return false;
+                Vector2d[] pUV = subUV.ToArray();
+                ParameterizationDistortion d = ParameterizationDistortion.Compute(sub, pUV);
+                bool within = c.Injective && d.Triangles > 0
+                    ? d.MeanAreaDistortion <= MaxAreaDistortion && d.MeanConformal <= MaxConformalDistortion
+                    : c.Injective;
+                pieces[pi] = new Chart() {
+                    Disc = sub,
+                    UV = pUV,
+                    ToWorkV = subToWorkV.ToArray(),
+                    ToWorkT = subToWorkT,
+                    Injective = c.Injective,
+                    Info = new ChartInfo() {
+                        Triangles = sub.TriangleCount,
+                        Method = c.Info.Method,
+                        Cones = pi == 0 ? c.Info.Cones : 0,
+                        Distortion = d,
+                        WithinLimits = within
+                    }
+                };
+            }
+            first = pieces[0];
+            second = pieces[1];
+            return true;
+        }
+
+        bool trySplitLongCharts(List<Chart> origCharts, double origCoverage, double origAchievedPadding, bool origPaddingLowered,
+            int origChartsOverLimit, out List<Chart> bestCharts, out DMesh3 bestAtlas, out Vector2d[] bestUV, out int[] bestToV,
+            out int[] bestToT, out int[] bestChartOf, out List<int[]> bestDiscToT, out List<ChartInfo> bestInfos,
+            out int bestChartsOverLimit, out double bestCoverage, out double bestAchievedPadding, out bool bestPaddingLowered,
+            out UVOverlap bestOverlap)
+        {
+            bestCharts = null; bestAtlas = null; bestUV = null; bestToV = null; bestToT = null;
+            bestChartOf = null; bestDiscToT = null; bestInfos = null; bestOverlap = null;
+            bestChartsOverLimit = origChartsOverLimit;
+            bestCoverage = origCoverage;
+            bestAchievedPadding = origAchievedPadding;
+            bestPaddingLowered = origPaddingLowered;
+
+            int maxExtra = Math.Min(MaxLongChartExtraCharts, Math.Max(0, MaxCharts - origCharts.Count));
+            if (maxExtra <= 0)
+                return false;
+
+            double totalArea3 = 0;
+            foreach (Chart c in origCharts)
+                foreach (int tid in c.Disc.TriangleIndices())
+                    totalArea3 += c.Disc.GetTriArea(tid);
+            if (!(totalArea3 > 0) || !MathUtil.IsFinite(totalArea3))
+                return false;
+            double sqrtTotal = Math.Sqrt(totalArea3);
+
+            var metrics = new Dictionary<Chart, (double LongSide, Vector2d Axis, double MinP, double MaxP)>();
+            bool anyLong = false;
+            foreach (Chart c in origCharts) {
+                double ls, mn, mx; Vector2d ax;
+                if (measureChartLongSide(c, sqrtTotal, out ls, out ax, out mn, out mx)) {
+                    metrics[c] = (ls, ax, mn, mx);
+                    if (ls > LongChartSideThreshold) anyLong = true;
+                }
+            }
+            if (!anyLong)
+                return false;
+
+            var cur = new List<Chart>(origCharts);
+            var skip = new HashSet<Chart>();
+            bool found = false;
+            while (cur.Count - origCharts.Count < maxExtra) {
+                int bestIdx = -1;
+                double bestL = LongChartSideThreshold;
+                for (int i = 0; i < cur.Count; ++i) {
+                    if (skip.Contains(cur[i])) continue;
+                    (double LongSide, Vector2d Axis, double MinP, double MaxP) m;
+                    if (metrics.TryGetValue(cur[i], out m) && m.LongSide > bestL) {
+                        bestL = m.LongSide;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx < 0)
+                    break;
+                Chart target = cur[bestIdx];
+                var tm = metrics[target];
+                Chart p0, p1;
+                if (!splitChartInTwo(target, tm.Axis, tm.MinP, tm.MaxP, out p0, out p1)) {
+                    skip.Add(target);
+                    continue;
+                }
+                // Do not let splitting a chart raise ChartsOverLimit (e.g. turn Success into DistortionLimitExceeded)
+                // or leave the split in cur where it would block later splits on other charts.
+                int deltaOver = (p0.Info.WithinLimits ? 0 : 1) + (p1.Info.WithinLimits ? 0 : 1) - (target.Info.WithinLimits ? 0 : 1);
+                if (deltaOver > 0) {
+                    skip.Add(target);
+                    continue;
+                }
+                double ls, mn, mx; Vector2d ax;
+                if (measureChartLongSide(p0, sqrtTotal, out ls, out ax, out mn, out mx)) metrics[p0] = (ls, ax, mn, mx);
+                if (measureChartLongSide(p1, sqrtTotal, out ls, out ax, out mn, out mx)) metrics[p1] = (ls, ax, mn, mx);
+
+                cur.RemoveAt(bestIdx);
+                cur.Insert(bestIdx, p1);
+                cur.Insert(bestIdx, p0);
+
+                DMesh3 cAtlas; Vector2d[] cUV; int[] cToV, cToT, cChartOf; List<int[]> cDiscToT; List<ChartInfo> cInfos; int cOverLimit;
+                buildAtlas(cur, out cAtlas, out cUV, out cToV, out cToT, out cChartOf, out cDiscToT, out cInfos, out cOverLimit);
+                var packer = new UVPacker(cAtlas) { UV = cUV, Padding = Padding, ScaleChartsToSurfaceArea = true };
+                ParameterizationResult pr = packer.Compute();
+                if (!pr.Succeeded)
+                    continue;
+                bool padLowered = !pr.Converged;
+                if (padLowered && !origPaddingLowered)
+                    continue;
+                if (origPaddingLowered && packer.AchievedPadding < origAchievedPadding - 1e-12)
+                    continue;
+                if (packer.Coverage <= bestCoverage)
+                    continue;
+                bool overflow = false;
+                foreach (int v in cAtlas.VertexIndices()) {
+                    Vector2f f = (Vector2f)pr.UV[v];
+                    if (!MathUtil.IsFinite(f.x) || !MathUtil.IsFinite(f.y)) { overflow = true; break; }
+                }
+                if (overflow)
+                    continue;
+                UVOverlap ov = UVOverlap.Compute(cAtlas, pr.UV);
+                if (ov.OverlappingPairs > 0 || ov.InvertedTriangles > 0 || CollapsedTriangles(cAtlas, ov) > 0)
+                    continue;
+
+                found = true;
+                bestCharts = new List<Chart>(cur);
+                bestAtlas = cAtlas;
+                bestUV = pr.UV;
+                bestToV = cToV;
+                bestToT = cToT;
+                bestChartOf = cChartOf;
+                bestDiscToT = cDiscToT;
+                bestInfos = cInfos;
+                bestChartsOverLimit = cOverLimit;
+                bestCoverage = packer.Coverage;
+                bestAchievedPadding = packer.AchievedPadding;
+                bestPaddingLowered = padLowered;
+                bestOverlap = ov;
+            }
+            return found && bestCoverage - origCoverage >= MinLongChartCoverageGain;
+        }
+
+        internal bool TrySplitChartForTest(DMesh3 mesh, Vector2d[] uv, out int chartCount, out double coverage, out UVOverlap overlap)
+        {
+            Mesh = mesh;
+            work = mesh;
+            workToV = new int[mesh.MaxVertexID];
+            foreach (int v in mesh.VertexIndices()) workToV[v] = v;
+            workToT = new int[mesh.MaxTriangleID];
+            foreach (int t in mesh.TriangleIndices()) workToT[t] = t;
+            var c = new Chart() {
+                Disc = mesh,
+                UV = uv,
+                ToWorkV = workToV,
+                ToWorkT = workToT,
+                Injective = true,
+                Info = new ChartInfo() {
+                    Triangles = mesh.TriangleCount,
+                    Method = "test",
+                    Distortion = ParameterizationDistortion.Compute(mesh, uv),
+                    WithinLimits = true
+                }
+            };
+            var orig = new List<Chart> { c };
+            var basePacker = new UVPacker(mesh) { UV = uv, Padding = Padding, ScaleChartsToSurfaceArea = true };
+            ParameterizationResult basePr = basePacker.Compute();
+            if (!basePr.Succeeded)
+                throw new InvalidOperationException("baseline pack failed: " + basePr.Error);
+            List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
+            int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv;
+            bool accepted = trySplitLongCharts(orig, basePacker.Coverage, basePacker.AchievedPadding, !basePr.Converged, 0,
+                out sCharts, out sAtlas, out sUV, out sToV, out sToT, out sChartOf, out sDiscToT, out sInfos,
+                out sOverLimit, out sCov, out sPad, out sPadLow, out sOv);
+            if (accepted) {
+                chartCount = sCharts.Count;
+                coverage = sCov;
+                overlap = sOv;
+            } else {
+                chartCount = orig.Count;
+                coverage = basePacker.Coverage;
+                overlap = UVOverlap.Compute(mesh, basePr.UV);
+            }
+            return accepted;
+        }
+
+        void assemble()
+        {
+            DMesh3 atlas; Vector2d[] uvArr; int[] toVArr, toTArr, chartOfArr; List<int[]> discToT; List<ChartInfo> infos; int overLimit;
+            buildAtlas(charts, out atlas, out uvArr, out toVArr, out toTArr, out chartOfArr, out discToT, out infos, out overLimit);
+            discToAtlasT = discToT;
+            Charts = infos;
+            ChartsOverLimit = overLimit;
             AtlasMesh = atlas;
-            AtlasToInputVertex = toV.ToArray();
-            AtlasToInputTriangle = toT.ToArray();
-            TriangleChart = chartOf.ToArray();
+            AtlasToInputVertex = toVArr;
+            AtlasToInputTriangle = toTArr;
+            TriangleChart = chartOfArr;
             ChartCount = charts.Count;
-            UV = uv.ToArray();
+            UV = uvArr;
 
             string packError = null;
+            UVOverlap precomputedOverlap = null;
             Vector2d[] unitUV = null;           // unpacked UVs at unit scale, for Distortion (both sides of it at unit scale)
             if (Pack) {
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
@@ -837,6 +1448,29 @@ namespace g3
                     Coverage = packer.Coverage;
                     AchievedPadding = packer.AchievedPadding;
                     PaddingLowered = !pr.Converged;
+                    if (Method != Methods.SingleChart && Method != Methods.Cones) {
+                        List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
+                        int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv;
+                        if (trySplitLongCharts(charts, Coverage, AchievedPadding, PaddingLowered, ChartsOverLimit,
+                            out sCharts, out sAtlas, out sUV, out sToV, out sToT, out sChartOf, out sDiscToT, out sInfos,
+                            out sOverLimit, out sCov, out sPad, out sPadLow, out sOv)) {
+                            charts = sCharts;
+                            atlas = sAtlas;
+                            AtlasMesh = sAtlas;
+                            UV = sUV;
+                            AtlasToInputVertex = sToV;
+                            AtlasToInputTriangle = sToT;
+                            TriangleChart = sChartOf;
+                            discToAtlasT = sDiscToT;
+                            Charts = sInfos;
+                            ChartCount = sCharts.Count;
+                            ChartsOverLimit = sOverLimit;
+                            Coverage = sCov;
+                            AchievedPadding = sPad;
+                            PaddingLowered = sPadLow;
+                            precomputedOverlap = sOv;
+                        }
+                    }
                 } else
                     packError = "packing failed (" + pr.Status + "): " + pr.Error;   // fails closed below: the UVs are unpacked
             }
@@ -862,7 +1496,7 @@ namespace g3
 
             Distortion = ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
             if (Pack) {
-                Overlap = UVOverlap.Compute(atlas, UV);
+                Overlap = precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
             } else {
                 // charts are not placed: test each chart by itself, with the triangle ids of AtlasMesh
@@ -891,7 +1525,8 @@ namespace g3
                     + (overflow ? ", UVs out of the float range" : "");
             } else if (ChartsOverLimit > 0) {
                 Status = UVAtlasStatus.DistortionLimitExceeded;
-                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits";
+                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits"
+                    + (Method != Methods.SingleChart && ChartCount >= MaxCharts ? "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help" : "");
             } else
                 Error = null;   // a chart attempt that failed and was replaced (eg a disc cut, then a split) is not an error of the result
             if (scaleExp != 0) {

@@ -44,12 +44,73 @@ namespace g3cli.Tests
             Assert.Contains(Warn(r), w => w.Contains("simplified mesh is not clean"));
         }
 
+        // #4613: a remesh that loses more than 5 % of the volume, or of the area of the open parts, says so; it is information, the exit code stays 0
+        [Fact]
+        public void Remesh_ThatLosesVolumeOrOpenArea_SaysHowMuchIsLeft()
+        {
+            // (an open sheet with waves, which long edges flatten)
+            var sheet = new DMesh3();
+            for (int j = 0; j <= 40; ++j)
+                for (int i = 0; i <= 40; ++i)
+                    sheet.AppendVertex(new Vector3d(0.05 * i, 0.05 * j, 0.1 * Math.Sin(0.5 * i)));
+            for (int j = 0; j < 40; ++j)
+                for (int i = 0; i < 40; ++i) {
+                    sheet.AppendTriangle(j * 41 + i, j * 41 + i + 1, j * 41 + i + 42);
+                    sheet.AppendTriangle(j * 41 + i, j * 41 + i + 42, j * 41 + i + 41);
+                }
+            string input = m.Path_("waves.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, sheet, WriteOptions.Defaults).code);
+            foreach (string length in new[] { "0.1", "0.6" }) {
+                foreach (string file in new[] { input, m.Sphere }) {
+                    string edge = file == input ? length : (length == "0.1" ? "0.1" : "0.9");
+                    var (exit, r) = Run("remesh", file, m.Path_("lost.obj"), "--edge-length", edge, "--crease-angle", "0", "--preserve-boundary", "false", "--compact");
+                    Assert.Equal(0, exit);
+                    string field = file == input ? "open_area_ratio" : "volume_ratio", other = file == input ? "volume_ratio" : "open_area_ratio";
+                    double left = (double)r[field];
+                    Assert.Null(r[other]);
+                    string words = file == input ? "of the area of the input's open parts" : "of the input's volume";
+                    Assert.True(length == "0.1" ? left > 0.97 : left < 0.95, $"{field} {left} at {edge}");
+                    Assert.False((bool)r["surface_lost"], $"{edge}");
+                    Assert.Equal(length != "0.1", Warn(r).Any(w => w.Contains($"{100 * left:F0} % " + words)));
+                }
+            }
+        }
+
+        // a loss of more than 25 % has the warning about the lost shape, and not a second one for the same loss
+        [Fact]
+        public void Remesh_ThatLosesTheShape_SaysSoOnce()
+        {
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("lost.obj"), "--edge-length", "1.6", "--crease-angle", "0", "--compact");
+            Assert.Equal(0, exit);
+            Assert.True((bool)r["surface_lost"] && (double)r["volume_ratio"] < 0.75, $"{r["volume_ratio"]}");
+            Assert.Single(Warn(r), w => w.Contains("volume"));
+            Assert.DoesNotContain(Warn(r), w => w.Contains("a smaller edge length keeps more"));
+        }
+
         [Fact]
         public void Simplify_ReachableTarget_HasNoWarning()
         {
             var (exit, r) = Run("simplify", m.Sphere, m.Path_("sph_s.obj"), "--triangles", "300", "--compact");
             Assert.Equal(0, exit);
             Assert.Empty(Warn(r));
+            Assert.InRange((double)r["largest_error_estimate"], 1e-6, 0.1);
+        }
+
+        // many small parts: a quarter of the triangles is out of reach, and the parts lose their shape
+        [Fact]
+        public void Simplify_ManySmallParts_ReportsTheMissedRatioAndTheLostShape()
+        {
+            var boxes = new DMesh3();
+            for (int i = 0; i < 4; ++i) {
+                DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(3 * i, 0, 0), Vector3d.One) }.Generate().MakeDMesh();
+                new MeshEditor(boxes).AppendMesh(box);
+            }
+            string input = m.Path_("boxes.obj");
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, boxes, WriteOptions.Defaults).code);
+            var (exit, r) = Run("simplify", input, m.Path_("boxes_s.obj"), "--ratio", "0.25", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Contains(Warn(r), w => w.Contains("triangle target 12 was not reached"));
+            Assert.Contains(Warn(r), w => w.Contains("lost their shape"));
         }
 
         [Fact]

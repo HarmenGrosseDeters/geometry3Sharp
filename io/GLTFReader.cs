@@ -19,8 +19,9 @@ namespace g3
     /// builder supports it. Reads POSITION, NORMAL, COLOR_0 (RGB) and TEXCOORD_0, including sparse and
     /// normalized-integer accessors. Triangle lists, strips and fans are read; point and line primitives are skipped.
     /// Materials are ignored unless <see cref="ReadMaterials"/> or <see cref="ReadOptions.ReadMaterials"/> is true (when
-    /// enabled, PBR metallic-roughness parameters and image URIs are built as <see cref="PbrMaterial"/>); embedded image
-    /// bytes and animations are ignored. A mesh with a skin is read as its joints place it in the file (its rest
+    /// enabled, PBR metallic-roughness parameters, external image URIs, and embedded <c>bufferView</c> or <c>data:</c>
+    /// URI images are built as <see cref="PbrMaterial"/> with raw <see cref="PbrImageData"/> bytes); animations are
+    /// ignored. A mesh with a skin is read as its joints place it in the file (its rest
     /// pose: each vertex by the weighted joint transforms times their inverse bind matrices; the mesh node's own transform does
     /// not count), unless ApplyNodeTransforms is false. A morph target with a weight, GPU instancing and a mesh that only another
     /// scene shows would change what is read: <see cref="warningEvent"/> says so, as for a skin that cannot be applied. Coordinates are not converted
@@ -1261,6 +1262,15 @@ namespace g3
                 return result;
             List<object> textures = get_optional_array_with_warning(root, "textures");
             List<object> images = get_optional_array_with_warning(root, "images");
+            List<object> bufferViews = get_optional_array_with_warning(root, "bufferViews");
+            Dictionary<int, PbrImageData> parsedImages = new Dictionary<int, PbrImageData>();
+            Dictionary<(int bufferIdx, int byteOffset, int byteLength), byte[]> bufferViewBytes = new Dictionary<(int, int, int), byte[]>();
+            long maxCopiedImageBytes = 0;
+            for (int bi = 0; bi < buffers.Count; ++bi) {
+                if (buffers[bi] != null)
+                    maxCopiedImageBytes += buffers[bi].Length;
+            }
+            long copiedImageBytes = 0;
             for (int mi = 0; mi < mats.Count; ++mi) {
                 Dictionary<string, object> mObj = mats[mi] as Dictionary<string, object>;
                 if (mObj == null) {
@@ -1319,13 +1329,23 @@ namespace g3
                             if (try_read_unit_float(rfRaw, "material " + mi + " roughnessFactor", out float rf))
                                 mat.RoughnessFactor = rf;
                         }
-                        mat.BaseColorTextureUri = read_texture_uri(pbr, "baseColorTexture", textures, images, mi);
-                        mat.MetallicRoughnessTextureUri = read_texture_uri(pbr, "metallicRoughnessTexture", textures, images, mi);
+                        read_texture_ref(pbr, "baseColorTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string bcUri, out PbrImageData bcImg);
+                        mat.BaseColorTextureUri = bcUri;
+                        mat.BaseColorImage = bcImg;
+                        read_texture_ref(pbr, "metallicRoughnessTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string mrUri, out PbrImageData mrImg);
+                        mat.MetallicRoughnessTextureUri = mrUri;
+                        mat.MetallicRoughnessImage = mrImg;
                     }
                 }
-                mat.NormalTextureUri = read_texture_uri(mObj, "normalTexture", textures, images, mi);
-                mat.OcclusionTextureUri = read_texture_uri(mObj, "occlusionTexture", textures, images, mi);
-                mat.EmissiveTextureUri = read_texture_uri(mObj, "emissiveTexture", textures, images, mi);
+                read_texture_ref(mObj, "normalTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string nUri, out PbrImageData nImg);
+                mat.NormalTextureUri = nUri;
+                mat.NormalImage = nImg;
+                read_texture_ref(mObj, "occlusionTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string oUri, out PbrImageData oImg);
+                mat.OcclusionTextureUri = oUri;
+                mat.OcclusionImage = oImg;
+                read_texture_ref(mObj, "emissiveTexture", textures, images, bufferViews, parsedImages, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes, mi, out string eUri, out PbrImageData eImg);
+                mat.EmissiveTextureUri = eUri;
+                mat.EmissiveImage = eImg;
                 result.Add(mat);
             }
             return result;
@@ -1394,27 +1414,41 @@ namespace g3
             return true;
         }
 
-        string read_texture_uri(Dictionary<string, object> parent, string key, List<object> textures, List<object> images, int matIndex)
+        void read_texture_ref(
+            Dictionary<string, object> parent,
+            string key,
+            List<object> textures,
+            List<object> images,
+            List<object> bufferViews,
+            Dictionary<int, PbrImageData> parsedImages,
+            Dictionary<(int bufferIdx, int byteOffset, int byteLength), byte[]> bufferViewBytes,
+            long maxCopiedImageBytes,
+            ref long copiedImageBytes,
+            int matIndex,
+            out string uri,
+            out PbrImageData image)
         {
+            uri = null;
+            image = null;
             if (!parent.TryGetValue(key, out object rawInfo))
-                return null;
+                return;
             Dictionary<string, object> info = rawInfo as Dictionary<string, object>;
             if (info == null) {
                 emit_warning("glTF material " + matIndex + " " + key + " is not an object; skipping texture");
-                return null;
+                return;
             }
             if (!info.TryGetValue("index", out object idxRaw) || !try_to_int(idxRaw, out int texIdx)) {
                 emit_warning("glTF material " + matIndex + " " + key + " has missing or invalid texture index; skipping texture");
-                return null;
+                return;
             }
             if (texIdx < 0 || texIdx >= textures.Count) {
                 emit_warning("glTF material " + matIndex + " " + key + " references invalid texture index " + texIdx + "; skipping texture");
-                return null;
+                return;
             }
             Dictionary<string, object> texObj = textures[texIdx] as Dictionary<string, object>;
             if (texObj == null) {
                 emit_warning("glTF texture " + texIdx + " is not an object; skipping texture");
-                return null;
+                return;
             }
             if (info.TryGetValue("texCoord", out object tcRaw) && try_to_int(tcRaw, out int tc) && tc != 0)
                 emit_warning("glTF material " + matIndex + " " + key + " uses texCoord " + tc + ", which is not read (only TEXCOORD_0 is supported)");
@@ -1423,26 +1457,149 @@ namespace g3
                 emit_warning("glTF material " + matIndex + " " + key + " uses KHR_texture_transform, which is ignored");
             if (!texObj.TryGetValue("source", out object srcRaw)) {
                 emit_warning("glTF material " + matIndex + " " + key + " (texture " + texIdx + ") has no image source; texture ignored");
-                return null;
+                return;
             }
             if (!try_to_int(srcRaw, out int imgIdx) || imgIdx < 0 || imgIdx >= images.Count) {
                 emit_warning("glTF texture " + texIdx + " references invalid image index; skipping texture");
-                return null;
+                return;
             }
             Dictionary<string, object> imgObj = images[imgIdx] as Dictionary<string, object>;
             if (imgObj == null) {
                 emit_warning("glTF image " + imgIdx + " is not an object; skipping texture");
+                return;
+            }
+            if (parsedImages.TryGetValue(imgIdx, out PbrImageData cached)) {
+                image = cached;
+                return;
+            }
+            string imgName = get_string(imgObj, "name", string.Empty);
+            if (imgObj.TryGetValue("uri", out object rawUriObj)) {
+                string rawUri = rawUriObj as string;
+                if (rawUri == null) {
+                    emit_warning("glTF image " + imgIdx + " uri is not a string; skipping texture");
+                    parsedImages[imgIdx] = null;
+                    return;
+                }
+                if (rawUri.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) {
+                    image = read_data_uri_image(rawUri, imgObj, imgIdx, imgName);
+                    parsedImages[imgIdx] = image;
+                    return;
+                }
+                uri = rawUri;
+                return;
+            }
+            if (imgObj.ContainsKey("bufferView")) {
+                image = read_buffer_view_image(imgObj, imgIdx, imgName, bufferViews, bufferViewBytes, maxCopiedImageBytes, ref copiedImageBytes);
+                parsedImages[imgIdx] = image;
+                return;
+            }
+            emit_warning("glTF material " + matIndex + " " + key + " references image " + imgIdx + " without a URI or bufferView; texture ignored");
+            parsedImages[imgIdx] = null;
+        }
+
+        PbrImageData read_buffer_view_image(
+            Dictionary<string, object> imgObj,
+            int imgIdx,
+            string imgName,
+            List<object> bufferViews,
+            Dictionary<(int bufferIdx, int byteOffset, int byteLength), byte[]> bufferViewBytes,
+            long maxCopiedImageBytes,
+            ref long copiedImageBytes)
+        {
+            check_cancel();
+            string mimeType = get_string(imgObj, "mimeType", null);
+            if (string.IsNullOrWhiteSpace(mimeType)) {
+                emit_warning("glTF embedded image " + imgIdx + " (bufferView) is missing mimeType; skipping texture");
                 return null;
             }
-            string uri = get_string(imgObj, "uri", null);
-            if (uri == null) {
-                if (imgObj.ContainsKey("bufferView"))
-                    emit_warning("glTF material " + matIndex + " " + key + " references embedded image " + imgIdx + " (bufferView); embedded images are not read");
-                else
-                    emit_warning("glTF material " + matIndex + " " + key + " references image " + imgIdx + " without a URI; texture ignored");
+            if (!imgObj.TryGetValue("bufferView", out object bvIdxRaw) || !try_to_int(bvIdxRaw, out int bvIdx) || bvIdx < 0 || bvIdx >= bufferViews.Count) {
+                emit_warning("glTF embedded image " + imgIdx + " references invalid bufferView index; skipping texture");
                 return null;
             }
-            return uri;
+            Dictionary<string, object> bv = bufferViews[bvIdx] as Dictionary<string, object>;
+            if (bv == null) {
+                emit_warning("glTF embedded image " + imgIdx + " references non-object bufferView " + bvIdx + "; skipping texture");
+                return null;
+            }
+            if (!bv.TryGetValue("buffer", out object bufIdxRaw) || !try_to_int(bufIdxRaw, out int bufIdx) || bufIdx < 0 || bufIdx >= buffers.Count) {
+                emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " references invalid buffer index; skipping texture");
+                return null;
+            }
+            int byteOffset = 0;
+            if (bv.TryGetValue("byteOffset", out object offRaw)) {
+                if (!try_to_int(offRaw, out byteOffset) || byteOffset < 0) {
+                    emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " has invalid byteOffset; skipping texture");
+                    return null;
+                }
+            }
+            if (!bv.TryGetValue("byteLength", out object lenRaw) || !try_to_int(lenRaw, out int byteLength) || byteLength <= 0) {
+                emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " has invalid or zero byteLength; skipping texture");
+                return null;
+            }
+            byte[] buf = buffers[bufIdx];
+            if ((long)byteOffset + (long)byteLength > buf.Length) {
+                emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " extends past buffer " + bufIdx + "; skipping texture");
+                return null;
+            }
+            var rangeKey = (bufIdx, byteOffset, byteLength);
+            if (!bufferViewBytes.TryGetValue(rangeKey, out byte[] bytes)) {
+                if (copiedImageBytes + (long)byteLength > maxCopiedImageBytes) {
+                    emit_warning("glTF embedded image " + imgIdx + " bufferView " + bvIdx + " exceeds total buffer bytes budget (" + (copiedImageBytes + byteLength) + " > " + maxCopiedImageBytes + "); skipping texture");
+                    return null;
+                }
+                bytes = new byte[byteLength];
+                Buffer.BlockCopy(buf, byteOffset, bytes, 0, byteLength);
+                bufferViewBytes[rangeKey] = bytes;
+                copiedImageBytes += byteLength;
+            }
+            return new PbrImageData(bytes, mimeType.Trim(), imgName);
+        }
+
+        PbrImageData read_data_uri_image(string rawUri, Dictionary<string, object> imgObj, int imgIdx, string imgName)
+        {
+            int comma = rawUri.IndexOf(',');
+            if (comma < 5) {
+                emit_warning("glTF image " + imgIdx + " has malformed data URI; skipping texture");
+                return null;
+            }
+            string header = rawUri.Substring(5, comma - 5);
+            if (!header.EndsWith(";base64", StringComparison.OrdinalIgnoreCase)) {
+                emit_warning("glTF image " + imgIdx + " has a data URI that is not base64; skipping texture");
+                return null;
+            }
+            string headerNoB64 = header.Substring(0, header.Length - 7);
+            int paramSemi = headerNoB64.IndexOf(';');
+            string mimeType = (paramSemi >= 0 ? headerNoB64.Substring(0, paramSemi) : headerNoB64).Trim();
+            if (mimeType.Length == 0)
+                mimeType = get_string(imgObj, "mimeType", string.Empty).Trim();
+            if (mimeType.Length == 0) {
+                emit_warning("glTF image " + imgIdx + " data URI is missing mimeType; skipping texture");
+                return null;
+            }
+            check_cancel();
+            string payload = rawUri.Substring(comma + 1);
+            if (limits != null && limits.HasFileBytesLimit) {
+                long estBytes = (((long)payload.Length + 3L) / 4L) * 3L;
+                if (estBytes > limits.EffectiveFileBytesCap)
+                    throw_limit("glTF base64 image {0} exceeds MaxFileBytes ({1} bytes > {2} bytes)", imgIdx, estBytes, limits.EffectiveFileBytesCap);
+            }
+            if (string.IsNullOrWhiteSpace(payload)) {
+                emit_warning("glTF image " + imgIdx + " data URI payload is empty; skipping texture");
+                return null;
+            }
+            byte[] bytes;
+            try {
+                bytes = Convert.FromBase64String(payload);
+            } catch (FormatException) {
+                emit_warning("glTF image " + imgIdx + " data URI has invalid base64 payload; skipping texture");
+                return null;
+            }
+            check_cancel();
+            if (bytes.Length == 0) {
+                emit_warning("glTF image " + imgIdx + " data URI decoded to 0 bytes; skipping texture");
+                return null;
+            }
+            return new PbrImageData(bytes, mimeType, imgName);
         }
 
 

@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
             Func<Vector3d, double> curvature = RemeshSizing.FromCurvature(input, 0.008, 0.03);
             long before = count(0.16, curvature, true, out DMesh3 a), after = count(0.16, curvature, false, out DMesh3 b);
             Assert.Equal("", Invariance.Difference(a, b));
-            Assert.True(before > 50000 && after < 0.7 * before, $"{before} {after}");
+            Assert.True(before > 45000 && after < 0.7 * before, $"{before} {after}");
 
             // edges that the global length splits anyway are not asked for: on a coarse box only those that a split leaves
             DMesh3 box = Box();

@@ -200,6 +200,30 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// ForRange for few items of very different and long run times (above about 10 us) that the caller has sorted by size, the
+        /// largest first: the items are handed out one at a time. ForRange hands out large blocks of neighbouring items first,
+        /// so with this order one thread would get all the large items and the others would wait for it (#4537). Also for up to a few
+        /// thousand items in another order whose large ones are neighbours (the join of MeshRepairMetrics where two parts of a mesh cross, #4018)
+        /// </summary>
+        internal static void ForRangeLargestFirst(int count, Action<int> body)
+        {
+            if (SerialOnThisThread) {
+                ForRange(count, body);
+                return;
+            }
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForRange(count, body);
+#else
+            try {
+                caller_first_range_count(0, count, body, 1);
+            } catch (AggregateException e) when (e.InnerExceptions.Count == 1) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerExceptions[0]).Throw();
+            }
+#endif
+        }
+
+
         // ---- loops of cheap items: inline first, parallel only when the loop turns out to be long (#1502) ----
         //
         // Parallel.For costs 3-15 us alone and, with the thread pool busy, 5-150 ms per call (the wait for a worker),
