@@ -43,13 +43,19 @@ def main():
     with open(ss.WEB_LIST, newline="") as f:
         web = {r["uid"]: (int(r["faces"]), r["shard"]) for r in csv.DictReader(f)}
     fresh = order(k for k, v in web.items() if k not in used and 2000 <= v[0] < 1000000)[:args.fresh]
-    # (large ones first, dealt out in turn: the shards get about equal work)
-    todo = sorted([(k, "known") for k in known] + [(k, "fresh") for k in fresh], key=lambda x: -web[x[0]][0])
+    # (large ones first, dealt out in turn: the shards get about equal work. The known models fill the first shards, so that a miss shows early)
+    size = lambda x: (not x[0].startswith(BAD), -web[x[0]][0])
+    known, fresh = sorted([(k, "known") for k in known], key=size), sorted([(k, "fresh") for k in fresh], key=size)
+    first = max(1, args.shards * 5 // 12)
+    todo = known + fresh
     if args.pilot:
         todo = [t for t in todo if t[0].startswith(BAD[0]) or t[0].startswith(BAD[3])] + [t for t in todo if web[t[0]][0] < 60000][:4]
+    if args.pilot or args.shards == 1:
+        mine = todo[args.shard::args.shards]
+    else:
+        mine = known[args.shard::first] if args.shard < first else fresh[args.shard - first::args.shards - first]
     if args.list:
-        print(len(todo), sum(web[k][0] for k, _ in todo), [web[k][0] for k, s in todo if s == "fresh"][:200:20])
-        return
+        print(args.shard, len(mine), mine[0][1], sum(web[k][0] for k, _ in mine)); return
     out = open(os.path.join(d, f"rows-{args.shard}.jsonl"), "w")
     def emit(row):
         out.write(json.dumps(row) + "\n"); out.flush()
@@ -60,7 +66,7 @@ def main():
     if c.returncode != 0:
         sys.exit("canary wrong: the run is invalid")
     stop = time.time() + args.minutes * 60
-    for k, sample in todo[args.shard::args.shards]:
+    for k, sample in mine:
         if time.time() > stop:
             emit({"id": k, "sample": sample, "not_run": "time"}); continue
         path = os.path.join(d, "model.glb")
