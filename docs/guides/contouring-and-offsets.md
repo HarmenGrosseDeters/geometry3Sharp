@@ -180,8 +180,8 @@ Full text: [Contouring, lofting and lattices reference](contouring-reference.md#
 
 Fills a box or a closed mesh with a gyroid or another periodic lattice. `Ok` means closed, manifold and free of crossings.
 
-- A sheet wall needs about two cells. For thinner walls set `TwoLevelSheet = true`.
-- `NotResolved` means: raise `Divisions`.
+- A sheet wall needs about two cells. For thinner walls, plain constant-fraction sheets fall back automatically to `TwoLevelMarchingTetrahedra` when marching cubes fails acceptance; set `TwoLevelSheet = true` to force it directly.
+- `NotResolved` means: raise `Divisions` (or use a thicker wall / smaller `CellSize` when more than `512` divisions would be needed).
 
 Full text: [Contouring, lofting and lattices reference](contouring-reference.md#tpms-lattices-tpmslattice).
 

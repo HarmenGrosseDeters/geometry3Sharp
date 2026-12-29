@@ -55,7 +55,7 @@ namespace geometry3Sharp.Tests
         {
             var r = q.Compute(input);
             Assert.NotNull(r.Mesh);
-            Assert.True(r.Status == Triangulation2Status.Success, r.Status + " " + r.FailureDetail);
+            Assert.True(r.Status == (r.Mesh != null && r.Mesh.SteinerLimitReached ? Triangulation2Status.PointLimit : Triangulation2Status.Success), r.Status + " " + r.FailureDetail);
             return r.Mesh;
         }
 

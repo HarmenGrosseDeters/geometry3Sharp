@@ -444,7 +444,7 @@ namespace geometry3Sharp.Tests
             ok.Blend = new TpmsBlendWeight(p => 7.0);
             ok.Compute();
             AssertOk(ok);
-            var pure = new TpmsLattice { Type = TpmsType.IWP, Style = TpmsStyle.Sheet, CellSize = L, Divisions = 12, VolumeFraction = 0.3, Box = ok.Box };
+            var pure = new TpmsLattice { Type = TpmsType.IWP, Style = TpmsStyle.Sheet, CellSize = L, Divisions = 12, VolumeFraction = 0.3, Box = ok.Box, DisableAutoTwoLevel = true };
             pure.Compute();
             // clamped to 1 but the bound differs from the pure one (the weight term of an unknown bound is left out, the phase part is the larger type's): same mesh
             Assert.Equal("", Invariance.Difference(pure.Mesh, ok.Mesh));

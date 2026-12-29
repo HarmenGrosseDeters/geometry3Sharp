@@ -113,6 +113,12 @@ Every worker session gets a brief with these fields, and nothing open-ended:
   <base>...<head>` lists them) and its report names the classes it checked and skipped.
 - A finding cites a concrete path: input → wrong result, ideally as a failing test. Findings without one are
   suggestions and do not block.
+- **Only master merged in (owner 2026-12-29)**: a reviewed PR whose head changed only by merging master needs no new
+  review when all of these hold: (1) git's own merge of the two parents gives exactly the pushed tree (no conflict);
+  (2) the PR's own added and removed lines against master are the same as on the reviewed head; (3) master changed no
+  code the PR uses (its files, or classes it calls; in doubt, a reviewer). Whoever merges checks this and notes the
+  reviewed SHA, the final SHA and the three results in one comment on the PR. A conflict solved by hand goes back to
+  review. The full build before the merge stays.
 - **Learning loop**: every fault class found in review that is not yet on the checklist is added to it in the same
   PR, with its trigger; a bug that a trigger missed gets the trigger widened.
 
