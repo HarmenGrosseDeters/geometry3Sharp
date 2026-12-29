@@ -49,10 +49,10 @@ namespace geometry3Sharp.Tests
             Assert.StartsWith(off.Error.TrimEnd(), p.Error);
             Assert.DoesNotContain("RepairOnRefusal", off.Error);
             Assert.Contains("RepairOnRefusal gave no answer: input 1 is wide open", p.Error);
-            Assert.Contains("With RepairOnRefusalRefuseNotConfirmed = false the repair is tried", p.Error);
+            Assert.Contains("RepairOnRefusalRefuseNotConfirmed = false (enough alone where the openings are flat) together with SolidBooleanPipeline.RepairOnRefusalNewSurface = true", p.Error);
             SolidBooleanPipeline q2 = Run(a, b, q => q.RepairOnRefusalRefuseNotConfirmed = false);
             // (these openings need a new surface too: the text then names that setting)
-            Assert.DoesNotContain("With RepairOnRefusalRefuseNotConfirmed", q2.Error);
+            Assert.DoesNotContain("enough alone", q2.Error);
             Assert.Contains("RepairOnRefusalNewSurface = true lets the repair close the openings", q2.Error);
             q2 = Run(a, b, q => { q.RepairOnRefusalRefuseNotConfirmed = false; q.RepairOnRefusalNewSurface = true; });
             Assert.True(q2.Status == PS.Success, q2.Error);
@@ -85,7 +85,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PS.OpenInput, p.Status);
             Assert.NotNull(p.Report.UnconfirmedResult);
             Assert.Contains("not confirmed by the inputs as given (", p.Error);
-            Assert.Contains("It is in Report.UnconfirmedResult. RepairOnRefusalRefuseNotConfirmed = false returns it", p.Error);
+            Assert.Contains("It is in Report.UnconfirmedResult. SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false returns it", p.Error);
+        }
+
+        // the first input is repaired, but the tool may be a cutting surface: the settings that close it are named, and give a marked result
+        [Fact]
+        public void AnOpenToolBesideARepairedInput_NamesTheSettings_AndTheyReturnAMarkedResult()
+        {
+            DMesh3 a = Workpiece(), b = Box(1, 2, 3, 5);
+            a.RemoveTriangle(a.TriangleIndices().First(t => a.GetTriNormal(t).z < -0.5));
+            foreach (int t in b.TriangleIndices().Where(t => b.GetTriNormal(t).z > 0.5).Append(b.TriangleIndices().First(t => b.GetTriNormal(t).x > 0.5)).ToArray())
+                b.RemoveTriangle(t);
+            Assert.InRange(SolidBooleanPipeline.OpenShare(b), 0.26, 0.44);
+            var p = new SolidBooleanPipeline(a, b, Ops.Difference);
+            Assert.False(p.Compute());
+            Assert.Contains("gave no answer either: input 1 is a tool that may be a cutting surface, and a result with it closed cannot be confirmed. SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false", p.Error);
+            p = new SolidBooleanPipeline(a, b, Ops.Difference) { RepairOnRefusalRefuseNotConfirmed = false, RepairOnRefusalNewSurface = true };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.Report.RepairVolumeNotConfirmed && p.Result.IsClosed());
+        }
+
+        // a step after RepairOnRefusal is cancelled: the text of the repair does not belong to that
+        [Fact]
+        public void ACancelInALaterStep_HasNoWordAboutTheRepair()
+        {
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                int booleans = 0;
+                var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.RefusedFragment(), Ops.Difference) {
+                    AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, Cancellation = cts.Token,
+                    ConfigureBoolean = op => { if (++booleans == 3) cts.Cancel(); }
+                };
+                Assert.False(p.Compute());
+                Assert.Equal(PS.Cancelled, p.Status);
+                Assert.Contains(p.Report.Route, s => s.Name == "RepairOnRefusal");
+                Assert.DoesNotContain("RepairOnRefusal", p.Error);
+            }
         }
 
         // no word about the repair where it is off, answers, or can't answer the refusal; and a second Compute gives the same text

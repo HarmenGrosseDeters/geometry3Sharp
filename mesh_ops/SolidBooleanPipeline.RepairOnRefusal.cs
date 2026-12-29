@@ -389,19 +389,27 @@ namespace gs
         }
 
         // what a caller can set to get the answer that RepairOnRefusal did not give (SolidBooleanRouteStep.Note)
-        const string returnsMarked = " RepairOnRefusalRefuseNotConfirmed = false returns it with the mark Report.RepairVolumeNotConfirmed: check it then.";
-        const string triesMarked = " With RepairOnRefusalRefuseNotConfirmed = false the repair is tried, and a result, if it finds one, is returned with the mark Report.RepairVolumeNotConfirmed: check it then.";
-        const string mayClose = " RepairOnRefusalNewSurface = true lets the repair close the openings by a guess, and with RepairOnRefusalRefuseNotConfirmed = false such a result is returned with the mark"
-            + " Report.RepairVolumeNotConfirmed: check it then.";
+        const string checkMark = " with the mark Report.RepairVolumeNotConfirmed: check it then.";
+        const string returnsMarked = " SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false returns it" + checkMark;
+        const string triesMarked = " SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false (enough alone where the openings are flat) together with SolidBooleanPipeline.RepairOnRefusalNewSurface = true,"
+            + " which closes openings by a guess, lets the repair try it and returns a result, if there is one," + checkMark;
+        const string mayClose = " SolidBooleanPipeline.RepairOnRefusalNewSurface = true lets the repair close the openings by a guess, and with SolidBooleanPipeline.RepairOnRefusalRefuseNotConfirmed = false such a result is returned" + checkMark;
 
-        // Error says what RepairOnRefusal did, behind the text of the first refusal (which only names the defect of the input)
+        // the reason why there are no repaired copies, with the settings that may give an answer
+        static string withSettings(string refused)
+        {
+            const string option = " (RepairOnRefusalRefuseNotConfirmed)";
+            return refused.Replace(option, "") + "." + (refused.Contains(option) ? triesMarked : refused.Contains(MeshRobustRepair.NewSurfaceNeeded) ? mayClose : "");
+        }
+
+        // Error says what RepairOnRefusal did, behind the text of the first refusal (which only names the defect of the input). Not where a later step was cancelled or refused for another reason
         void addRepairNote()
         {
-            string note = Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal")?.Note;
-            if (string.IsNullOrEmpty(note) || string.IsNullOrEmpty(Error))
+            SolidBooleanRouteStep s = Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
+            if (string.IsNullOrEmpty(s?.Note) || s.Reason != Status + ": " + Error)
                 return;
             string first = Error.TrimEnd();
-            Error = first + (first.EndsWith(".", StringComparison.Ordinal) ? " " : ". ") + note;
+            Error = first + (first.EndsWith(".", StringComparison.Ordinal) ? " " : ". ") + s.Note;
         }
 
         // The run with repaired copies of the inputs, after a run that was refused, or (notClean) after one whose result has a defect (SolidNotClean: a component that the rounding turned
@@ -444,7 +452,7 @@ namespace gs
             }
             if (copies == null) {
                 s.Change = refused + ", so " + kept;
-                s.Note = "RepairOnRefusal gave no answer: " + refused.Replace(" (RepairOnRefusalRefuseNotConfirmed)", "") + "." + (refused.Contains("(RepairOnRefusalRefuseNotConfirmed)") ? triesMarked : refused.Contains(MeshRobustRepair.NewSurfaceNeeded) ? mayClose : "");
+                s.Note = "RepairOnRefusal gave no answer: " + withSettings(refused);
                 firstReport.RepairResultRefused = hopeless && !noAnswer;
                 firstReport.RepairMilliseconds += repairMs;
                 firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
@@ -502,7 +510,7 @@ namespace gs
                 return done;
             }
             s.Note = notConfirmed ? "RepairOnRefusal found a result with repaired copies of the inputs that is not confirmed by the inputs as given (" + notConfirmedText(repairs) + "). It is in Report.UnconfirmedResult." + returnsMarked
-                : "The run with repaired copies of the inputs (RepairOnRefusal) gave no answer either: " + (rejected ?? Status + ": " + Error);
+                : "The run with repaired copies of the inputs (RepairOnRefusal) gave no answer either: " + (rejected ?? (refused != null ? withSettings(refused) : Status + ": " + Error));
             s.Change = before + "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + "); " + (rejected != null
                 ? rejected + ", so it is rejected and " + kept
                 : "it failed too (" + Status + ": " + Error + "), so " + kept);

@@ -1044,7 +1044,7 @@ namespace g3
 
         private static string AppendUnconfirmedResultNote(string error, SolidBooleanReport? report)
         {
-            if (report != null && report.UnconfirmedResult != null)
+            if (report != null && report.UnconfirmedResult != null && !error.Contains("Report.UnconfirmedResult"))
                 return error + " An unconfirmed repaired result exists; re-run with SolidBooleanPipeline directly to inspect Report.UnconfirmedResult.";
             return error;
         }
