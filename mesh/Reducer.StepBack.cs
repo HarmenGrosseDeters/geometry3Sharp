@@ -31,10 +31,10 @@ namespace g3
 
         void begin_step_back()
         {
-            // (a distance limit holds the shape itself, and there a missed count is the usual end. A subclass may keep a state of its own per collapse)
+            // (the box of the triangles: a vertex that none uses may lie anywhere. A distance limit holds the shape itself, and there a missed count is the usual end. A subclass may keep a state of its own per collapse)
             bool applies = (ReduceMode == TargetModes.TriangleCount || ReduceMode == TargetModes.VertexCount) && StepBackError > 0 && GetType() == typeof(Reducer)
                 && !(MaxDeviation > 0) && !(SampleDeviation > 0) && ReplayLog == null;
-            stepBackLimit = applies ? StepBackError * ((mesh.CachedBounds.Diagonal * quadricScale).Length / quadricScale) : double.PositiveInfinity;
+            stepBackLimit = applies ? StepBackError * ((gs.MeshRepairMetrics.TriangleBounds(mesh).Diagonal * quadricScale).Length / quadricScale) : double.PositiveInfinity;
         }
 
         // just before a collapse, after all its checks: the errors asked here are the ones note_error finds after it (the queue's point is not always the one that is used)

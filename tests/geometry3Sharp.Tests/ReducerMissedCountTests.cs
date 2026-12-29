@@ -185,6 +185,18 @@ namespace geometry3Sharp.Tests
             Assert.True(byLimit > 20, $"{byLimit}");
         }
 
+        // the limit is a share of the triangles' size: a vertex that no triangle uses may lie anywhere
+        [Fact]
+        public void UnusedVertexFarAway_ChangesNothing()
+        {
+            DMesh3 plain = GroundAndTets(0.1), more = GroundAndTets(0.1);
+            int far = more.AppendVertex(new Vector3d(1e4, 0, 0));
+            new Reducer(plain).ReduceToTriangleCount(1);
+            new Reducer(more).ReduceToTriangleCount(1);
+            more.RemoveVertex(far);
+            SameMesh(plain, more);
+        }
+
         class CancelAfter : ProgressCancel
         {
             public CancelAfter(int calls) : base(() => calls-- <= 0) { }
