@@ -31,6 +31,8 @@ using g3;
 
 // One mesh per object of the file; the handler gets the warnings
 List<DMesh3> objects = StandardMeshReader.ReadMeshes("scene.glb", (msg, _) => Console.WriteLine(msg));
+if (objects == null)
+    Console.WriteLine("failed to read scene.glb");
 
 // Or everything as one mesh
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
@@ -53,6 +55,8 @@ reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
 IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
 if (readRes.code == IOCode.Ok)
     Console.WriteLine($"{builder.Meshes.Count} meshes");      // the result is in the builder
+else
+    Console.WriteLine(readRes.message);
 ```
 
 ### Which files `ReadMesh` reads
