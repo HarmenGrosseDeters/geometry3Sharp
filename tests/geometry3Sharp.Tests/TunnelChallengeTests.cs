@@ -199,7 +199,7 @@ namespace geometry3Sharp.Tests
         {
             string r = ChallengeScript.Run("{\"Seed\":3}");
             Assert.Contains("rings=5/5 bad=0 connected=True", r);
-            Assert.Contains("out=99ccba6f6d1a0256 geoHash=f889186586b7ce81", r);
+            Assert.Contains("out=860bf76214bcd236 geoHash=f889186586b7ce81", r);
             Assert.Contains("rating=gold", r);
             string part = ChallengeScript.Run("{\"Seed\":3,\"Stop\":3}");
             Assert.Contains("connected=False", part);

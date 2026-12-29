@@ -95,6 +95,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/intern
 | [RestrictedDelaunaySpike](RestrictedDelaunaySpike/README.md) | Feasibility spike for restricted Delaunay certified remeshing |
 | [ReferenceParts](ReferenceParts/README.md) | Functional CAD-style part suite measuring cumulative error across chained operations |
 | [ConvexDecompositionBenchmark](ConvexDecompositionBenchmark/README.md) | `MeshConvexDecomposition` (#3084): Milestone-0 cut-cost probe (Option 1C vs Option 1B `ExactPlaneCut`), interleaved procedural A/B (`Mcts`/`Greedy`, `Auto`/`WorldAxes`, certified/sampled), and Thingi10K + CoACD black-box harness |
+| [ConvexShapeProbe](ConvexShapeProbe/README.md) | `MeshConvexDecomposition` against CoACD on small web models, judged by shape from the two meshes alone (#4466); run by `convex-shape.yml` |
 
 ## 2D Meshing, Tetrahedral & Quad Meshing
 

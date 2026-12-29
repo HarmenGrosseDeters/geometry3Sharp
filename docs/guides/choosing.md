@@ -56,6 +56,7 @@ The default edge lengths of a plain `Remesher` are absolute values, so set them 
 | You want | Take | Common options |
 |---|---|---|
 | An offset or inset of a closed mesh | `MeshOffset` | `Distance`, `RelativeCellSize` (accuracy), `BandTolerance` |
+| Hollow a closed solid | `MeshOffset` + `ExactMeshBoolean.Difference` | negative `Distance`, `RelativeCellSize` |
 | Sharp edges kept | `MeshMiteredOffset` (experimental) | see the guide |
 
 Details: [Contouring & Offsets](contouring-and-offsets.md).

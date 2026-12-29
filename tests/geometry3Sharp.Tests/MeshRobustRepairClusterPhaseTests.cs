@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(second.Apply());
                     Assert.True(second.PhaseMilliseconds.ContainsKey("clusters"));
                     Assert.Equal("", Invariance.Difference(rr.Mesh, second.Mesh));
-                    Assert.Equal("070778D57DD817BB5BF990C7480880425246CDF542B38C19598077A4F980FDF9", HashMesh(rr.Mesh));
+                    Assert.Equal("34AF6CEC57D68852AEAD8E6110AB3656FAFF4C762F0A365A50BDB6DDA63651CA", HashMesh(rr.Mesh));
                 }
 
                 [Fact]

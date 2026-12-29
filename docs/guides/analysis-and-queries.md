@@ -12,6 +12,7 @@ The samples assume `using g3; using gs;`, a `DMesh3 mesh` of your own and a `Vec
 |---|---|
 | Volume and area | [Measure](#volume-and-area) |
 | Nearest point, ray hit, inside test | [Queries](#nearest-triangle-ray-hit-inside) |
+| Wall thickness | [Thickness](#wall-thickness) |
 | The height of a surface over a plan point | [Heights](#all-levels-of-a-surface-over-a-plan-point-meshsheetquery2d-experimental) |
 | Convex hull and tight box | [Hull](#hull-and-oriented-box) |
 | Compare two meshes | [Comparison](#comparison-quality--shape-analysis) |
@@ -24,6 +25,18 @@ Vector2d volumeArea = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), 
 ```
 
 `x` is the volume (for a closed mesh), `y` the area.
+
+### Wall thickness
+
+```csharp
+var wt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.Ray };
+if (wt.Compute()) {
+    DeviationStatistics s = wt.Statistics;   // over the triangle values, weighted by area
+    Console.WriteLine($"min {s.Min} median {s.Median} mean {s.Mean} max {s.Max}");
+}
+```
+
+The single values are in `wt.TriangleThickness` (by triangle id) and `wt.VertexThickness` (by vertex id), `NaN` where no ray gave one. `wt.ThinTriangles(1.0)` lists the triangles thinner than 1.
 
 ### Nearest triangle, ray hit, inside
 

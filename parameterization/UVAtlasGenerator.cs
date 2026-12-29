@@ -144,9 +144,10 @@ namespace g3
         /// <summary> fraction of the unit square covered (after packing) </summary>
         public double Coverage;
         /// <summary>
-        /// the gap kept between the charts' bounding rectangles and to the border of the unit square after packing
-        /// (UVPacker.AchievedPadding): at least Padding, within 1e-9 relative and the rounding of placing the charts, unless
-        /// PaddingLowered; 0 without Pack or when packing failed
+        /// the gap kept between the charts (their bounding rectangles for UVPacker, or exact Euclidean edge gap when
+        /// UVOutlinePacker improves coverage) and to the border of the unit square after packing: at least Padding,
+        /// within 1e-9 relative and the rounding of placing the charts, unless PaddingLowered; 0 without Pack or when
+        /// packing failed
         /// </summary>
         public double AchievedPadding;
         /// <summary>
@@ -255,6 +256,7 @@ namespace g3
             Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
             Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
             DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
+            UsedOutlinePacking = other.UsedOutlinePacking;
         }
 
         // the atlas with at most MaxCharts charts; limitReached: a computation used all of them
@@ -282,6 +284,7 @@ namespace g3
         bool compute(int localFrom)
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
+            UsedOutlinePacking = false;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
@@ -389,6 +392,10 @@ namespace g3
         internal int DistanceSplitShare = 500;
         /// <summary> for tests: runs on the second thread before its segmentation </summary>
         internal Action AheadStarted;
+        /// <summary> internal switch for A/B benchmarks (no public user option) </summary>
+        internal bool UseOutlinePacking = true;
+        /// <summary> internal diagnostic: true when the last Compute() used UVOutlinePacker </summary>
+        internal bool UsedOutlinePacking;
 
         // the first segmentation of a component's charts, on another thread: a function of the mesh (only read) and its
         // arguments, so the result is that of the call it replaces, whatever the threads do
@@ -1264,13 +1271,14 @@ namespace g3
         }
 
         bool trySplitLongCharts(List<Chart> origCharts, double origCoverage, double origAchievedPadding, bool origPaddingLowered,
-            int origChartsOverLimit, out List<Chart> bestCharts, out DMesh3 bestAtlas, out Vector2d[] bestUV, out int[] bestToV,
-            out int[] bestToT, out int[] bestChartOf, out List<int[]> bestDiscToT, out List<ChartInfo> bestInfos,
+            int origChartsOverLimit, out List<Chart> bestCharts, out DMesh3 bestAtlas, out Vector2d[] bestBaseUV, out Vector2d[] bestUV,
+            out int[] bestToV, out int[] bestToT, out int[] bestChartOf, out List<int[]> bestDiscToT, out List<ChartInfo> bestInfos,
             out int bestChartsOverLimit, out double bestCoverage, out double bestAchievedPadding, out bool bestPaddingLowered,
-            out UVOverlap bestOverlap)
+            out UVOverlap bestOverlap, out UVPacker bestPacker, out ParameterizationResult bestPr)
         {
-            bestCharts = null; bestAtlas = null; bestUV = null; bestToV = null; bestToT = null;
+            bestCharts = null; bestAtlas = null; bestBaseUV = null; bestUV = null; bestToV = null; bestToT = null;
             bestChartOf = null; bestDiscToT = null; bestInfos = null; bestOverlap = null;
+            bestPacker = null; bestPr = null;
             bestChartsOverLimit = origChartsOverLimit;
             bestCoverage = origCoverage;
             bestAchievedPadding = origAchievedPadding;
@@ -1365,6 +1373,7 @@ namespace g3
                 found = true;
                 bestCharts = new List<Chart>(cur);
                 bestAtlas = cAtlas;
+                bestBaseUV = cUV;
                 bestUV = pr.UV;
                 bestToV = cToV;
                 bestToT = cToT;
@@ -1376,6 +1385,8 @@ namespace g3
                 bestAchievedPadding = packer.AchievedPadding;
                 bestPaddingLowered = padLowered;
                 bestOverlap = ov;
+                bestPacker = packer;
+                bestPr = pr;
             }
             return found && bestCoverage - origCoverage >= MinLongChartCoverageGain;
         }
@@ -1409,8 +1420,8 @@ namespace g3
             List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
             int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv;
             bool accepted = trySplitLongCharts(orig, basePacker.Coverage, basePacker.AchievedPadding, !basePr.Converged, 0,
-                out sCharts, out sAtlas, out sUV, out sToV, out sToT, out sChartOf, out sDiscToT, out sInfos,
-                out sOverLimit, out sCov, out sPad, out sPadLow, out sOv);
+                out sCharts, out sAtlas, out _, out sUV, out sToV, out sToT, out sChartOf, out sDiscToT, out sInfos,
+                out sOverLimit, out sCov, out sPad, out sPadLow, out sOv, out _, out _);
             if (accepted) {
                 chartCount = sCharts.Count;
                 coverage = sCov;
@@ -1440,23 +1451,28 @@ namespace g3
             string packError = null;
             UVOverlap precomputedOverlap = null;
             Vector2d[] unitUV = null;           // unpacked UVs at unit scale, for Distortion (both sides of it at unit scale)
+            UVOverlap preOverlap = null;
+            int preCollapsed = 0;
+            ParameterizationDistortion preDistortion = null;
             if (Pack) {
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
                 ParameterizationResult pr = packer.Compute();
                 if (pr.Succeeded) {
+                    Vector2d[] packInputUV = UV;
                     UV = pr.UV;
                     Coverage = packer.Coverage;
                     AchievedPadding = packer.AchievedPadding;
                     PaddingLowered = !pr.Converged;
                     if (Method != Methods.SingleChart && Method != Methods.Cones) {
-                        List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
-                        int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv;
+                        List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sBaseUV, sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
+                        int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv; UVPacker sPacker; ParameterizationResult sPr;
                         if (trySplitLongCharts(charts, Coverage, AchievedPadding, PaddingLowered, ChartsOverLimit,
-                            out sCharts, out sAtlas, out sUV, out sToV, out sToT, out sChartOf, out sDiscToT, out sInfos,
-                            out sOverLimit, out sCov, out sPad, out sPadLow, out sOv)) {
+                            out sCharts, out sAtlas, out sBaseUV, out sUV, out sToV, out sToT, out sChartOf, out sDiscToT, out sInfos,
+                            out sOverLimit, out sCov, out sPad, out sPadLow, out sOv, out sPacker, out sPr)) {
                             charts = sCharts;
                             atlas = sAtlas;
                             AtlasMesh = sAtlas;
+                            packInputUV = sBaseUV;
                             UV = sUV;
                             AtlasToInputVertex = sToV;
                             AtlasToInputTriangle = sToT;
@@ -1469,6 +1485,22 @@ namespace g3
                             AchievedPadding = sPad;
                             PaddingLowered = sPadLow;
                             precomputedOverlap = sOv;
+                            packer = sPacker;
+                            pr = sPr;
+                        }
+                    }
+                    if (UseOutlinePacking) {
+                        var outPacker = new UVOutlinePacker(atlas) { UV = packInputUV, Padding = Padding, ScaleChartsToSurfaceArea = true };
+                        ParameterizationResult opr = outPacker.ComputeWithBaseline(packer, pr, false);
+                        if (!outPacker.UsedFallback && opr.Succeeded) {
+                            UV = opr.UV;
+                            Coverage = outPacker.Coverage;
+                            AchievedPadding = outPacker.AchievedPadding;
+                            PaddingLowered = outPacker.AchievedPadding < Padding - 1e-9;
+                            preOverlap = outPacker.FinalOverlap;
+                            preCollapsed = outPacker.CollapsedCount;
+                            preDistortion = opr.Distortion;
+                            UsedOutlinePacking = true;
                         }
                     }
                 } else
@@ -1494,9 +1526,9 @@ namespace g3
                     SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
             }
 
-            Distortion = ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
+            Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
             if (Pack) {
-                Overlap = precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
+                Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
             } else {
                 // charts are not placed: test each chart by itself, with the triangle ids of AtlasMesh
@@ -1508,7 +1540,7 @@ namespace g3
                     merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV)), discToAtlasT[ci]);
                 }
             }
-            CollapsedTriangleCount = CollapsedTriangles(atlas, Overlap);
+            CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
             FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);
             bool overflow = false;
             foreach (int v in atlas.VertexIndices()) {
