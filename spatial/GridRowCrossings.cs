@@ -68,6 +68,55 @@ namespace g3
 
 
         /// <summary>
+        /// Goes through each x-row and makes the unsigned distances inside the mesh negative, from the counts of <see cref="Count"/>.
+        /// Inside is a sum so far above 0 with direction, an odd one without. Returns early if cancelF returns true.
+        /// </summary>
+        internal static void NegateInside(DenseGrid3i counts, int ni, int nj, int nk, bool direction, bool parallel,
+                                          Func<bool> cancelF, DenseGrid3f distances)
+        {
+            Func<int, bool> isInsideF = (count) => { return count % 2 == 1; };
+            if (direction)
+                isInsideF = (count) => { return count > 0; };
+
+            if (parallel) {
+                // can process each x-row in parallel
+                AxisAlignedBox2i box = new AxisAlignedBox2i(0, 0, nj, nk);
+                gParallel.ForEach(box.IndicesExclusive(), (vi) => {
+                    if (cancelF())
+                        return;
+
+                    int j = vi.x, k = vi.y;
+                    int total_count = 0;
+                    for (int i = 0; i < ni; ++i) {
+                        total_count += counts[i, j, k];
+                        if (isInsideF(total_count)) { // if parity of intersections so far is odd,
+                            distances[i, j, k] = -distances[i, j, k]; // we are inside the mesh
+                        }
+                    }
+                });
+
+            } else {
+
+                for (int k = 0; k < nk; ++k) {
+                    if (cancelF())
+                        return;
+
+                    for (int j = 0; j < nj; ++j) {
+                        int total_count = 0;
+                        for (int i = 0; i < ni; ++i) {
+                            total_count += counts[i, j, k];
+                            if (isInsideF(total_count)) { // if parity of intersections so far is odd,
+                                distances[i, j, k] = -distances[i, j, k]; // we are inside the mesh
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+
+
+        /// <summary>
         /// Twice the signed area of the triangle (0,0)-(x1,y1)-(x2,y2), positive if clockwise, and its exact sign; a zero area gets the sign
         /// of a slightly moved origin, and 0 only if the two points are the same. Swapping the points swaps the sign.
         /// </summary>

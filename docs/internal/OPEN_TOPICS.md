@@ -122,3 +122,9 @@ and rules for single groups of files; closing small rims (#3770); ChooseReadingF
 (#3957); booleans twice as fast; a new thin-part method for MiteredOffset (#1806); exact cut halves from one partition (not
 now); a local frame as default for slope design; a list of known failures in CI. Parked items that have no issue are only in the
 old board linked above.
+
+## For the next major version
+
+Changes that break the API of 1.0.324. They wait for a major version, which the owner decides.
+
+- Remove `QueryTuple2d`, an unused copy of `Query2d` for three points (marked `[Obsolete]`; case 9 of #4018)
