@@ -60,7 +60,7 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToArray()) {
 }
 ```
 
-This changes `mesh`. More: [which filler for which hole](#hole-filling).
+This changes `mesh`. `AutoHoleFill` does not expose `FailureReason` (`UsedFill` stays empty when it returns `false`). For heavily damaged or inconsistently oriented meshes, run `MeshRobustRepair` instead, or call `MinimalHoleFill`, `LiepaHoleFill`, or `SmoothedHoleFill` directly. More: [which filler for which hole](#hole-filling).
 
 ---
 

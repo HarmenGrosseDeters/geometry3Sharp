@@ -39,7 +39,7 @@ Not every part is equally mature: see [what is supported](#what-is-supported) be
 ## Getting started
 
 There is no NuGet package of this fork yet (the `geometry3Sharp` package on nuget.org is the original 1.0.324), so
-reference the project. You need the .NET 10 SDK.
+reference the project. You need the .NET 10 SDK or newer (.NET 11 applications use the `net10.0` build).
 
 ```bash
 git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git
