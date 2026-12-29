@@ -69,11 +69,6 @@ def compare_hard(rows_path, path=HARD_LIST):
 
 
 def plan(out, source, first, count, shard=0, shards=1, ids=()):
-    if first == 0 and count == 30:        # TEMPORARY, reverted in the next commit: one run of the hard list on a runner
-        rows = plan_hard(out)[shard::shards]
-        with open(out, "w") as w:
-            w.writelines(json.dumps(r) + "\n" for r in rows)
-        return rows
     path = os.path.join(ra.REPO_ROOT, "demos", "PrintPrep", "data", LISTS[source])
     with open(path, newline="", encoding="utf-8") as f:
         rows = [{"idx": i, "source": source, "id": r["file_id"], "path": r["path"]} for i, r in enumerate(csv.DictReader(f))]
