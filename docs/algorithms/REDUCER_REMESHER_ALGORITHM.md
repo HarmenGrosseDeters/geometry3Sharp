@@ -75,7 +75,11 @@ sort, then insert
 
 The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). If there is no minimum, the best of the two ends and the midpoint is taken. The same happens, with the edge put back into the queue, when a collapse that passed all checks would place its vertex outside the box of the input by more than a tenth of the box's diagonal. It is asked only then: queued points far outside are common beside flattish faces, are hardly ever used, and give the right order. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
 
-**Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `IndexPriorityQueue`, `QuadricRegularization`.
+An error of 0 or less counts as no error (below zero it is rounding). Such edges go first, and among them the one whose two vertices have the fewest edges, so the collapses spread over a flat area instead of building one vertex with thousands of edges (#4644).
+
+**Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `queue_priority`, `IndexPriorityQueue`, `QuadricRegularization`.
+
+**Pitfall.** The error must be that of the point the collapse will use. With a fixed vertex that is this vertex, not the best point: ranked by the best point, an edge from a crease to a fixed vertex inside a flat face counts as free, is taken first and pulls the crease into the face (`ReducerPinnedOrderTests`).
 
 **Pitfall.** A quadric measures the distance to planes, not to triangles. Nearly parallel planes meet far outside the mesh at almost no error: the limit stops that. A sheet with two sides (front and back, welded at the rim) has no boundary edge, and all planes at its rim are its own: without the rim planes it shrinks and slides away at no error (#4622).
 

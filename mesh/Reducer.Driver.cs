@@ -222,7 +222,7 @@ namespace g3
                     QuadricError q = EdgeQuadrics[eid].q;
                     Vector3d onEdge = best_on_edge(ref q, ev.a, ev.b);
                     EdgeQuadrics[eid] = new QEdge(eid, ref q, ref onEdge);
-                    EdgeQueue.Insert(eid, priority(evaluate(ref q, onEdge)));
+                    EdgeQueue.Insert(eid, queue_priority(eid, evaluate(ref q, onEdge)));
                 } else if (result == ProcessResult.Ok_Collapsed) {
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
