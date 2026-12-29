@@ -13,17 +13,19 @@ import scanned_sets as ss
 THINGI = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/%s.stl"
 
 
-def tool(a, args, timeout):
+def tool(a, args, timeout, dll=None):
     try:
-        r = subprocess.run(["dotnet", a.dll] + args, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run(["dotnet", dll or a.dll] + args, capture_output=True, text=True, timeout=timeout)
         return r.stdout, "ok" if r.returncode == 0 else "exit %d" % r.returncode
     except subprocess.TimeoutExpired as e:
         return (e.stdout or b"").decode() if isinstance(e.stdout, (bytes, type(None))) else e.stdout, "timeout"
 
 
-def model(a, d, m, other, out):
+def model(a, d, m, other, out, mode=""):
     save = os.path.join(d, "audit"); os.makedirs(save, exist_ok=True); t0 = time.time()
-    text, end = tool(a, ["fresh", os.path.join(d, "m"), m, other, save], 360); rows = [l for l in text.splitlines() if l.startswith("FRESH\t")]
+    text, end = tool(a, ["fresh", os.path.join(d, "m"), m, other, save] + ([mode] if mode else []), 360); rows = [l for l in text.splitlines() if l.startswith("FRESH\t")]
+    if mode and a.old:      # the version before on the same model: only its rows, for the comparison
+        with tempfile.TemporaryDirectory() as s2: rows += ["OLD" + l[5:] for l in tool(a, ["fresh", os.path.join(d, "m"), m, other, s2, "once"], 240, a.old)[0].splitlines() if l.startswith("FRESH\t")]
     for f in sorted(os.listdir(save)):
         p = os.path.join(save, f); q = subprocess.run([sys.executable, os.path.join(HERE, "audit.py"), p], capture_output=True, text=True); os.remove(p)
         x = re.search(r"distance to the unrepaired result (\S+) and back (\S+)", q.stdout)
@@ -56,7 +58,7 @@ def run(a):
             if time.time() > stop: print("time is up after", n, "of", len(jobs)); break
             try:
                 for x in (m, other): ss.download(ss.HF + "/" + sel[x][0], os.path.join(md, x + ".glb"))
-                model(a, d, m, other, out)
+                model(a, d, m, other, out, a.mode)
             except (Exception, SystemExit) as e: out.write("MODEL\t%s\tnot loaded %s\t0\n" % (m, type(e).__name__))
             for f in os.listdir(md): os.remove(os.path.join(md, f))
             if n % 10 == 9: print(n + 1, "of", len(jobs), flush=True)
@@ -68,10 +70,12 @@ def wilson(k, n):
 
 
 def total(a):
-    F, A, M = [], [], []
+    F, A, M, O = [], [], [], {}
     for p in a.rows:
         for l in open(p):
-            f = l.rstrip("\n").split("\t"); (F if f[0] == "FRESH" else A if f[0] == "AUDIT" else M).append(f)
+            f = l.rstrip("\n").split("\t"); 
+            if f[0] == "OLD": O[f[1]] = f; continue
+            (F if f[0] == "FRESH" else A if f[0] == "AUDIT" else M).append(f)
     web = lambda f: len(f[1].split("_")[0]) == 32
     F = [f for f in F if web(f)]; A = [f for f in A if web(f)]; M = [f for f in M if len(f[1]) == 32]
     by = {s: [f for f in F if f[2] == s] for s in ("clean", "leftover", "marked", "none")}
@@ -80,7 +84,7 @@ def total(a):
     L = by["leftover"]; one = {}
     for f in L: one.setdefault(f[1].split("_")[0], f)
     allL, allF, allM = L, F, by["marked"]
-    for name, c in (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19)):
+    for name, c in ((("1 million", 9), ("3 million", 13)) if O else (("3 million", 9), ("12.5 million", 13), ("1 million (second half only)", 19))):
         L = [f for f in allL if len(f) > c]; F = [f for f in allF if len(f) > c]; by["marked"] = [f for f in allM if len(f) > c]; one = {}
         for f in L: one.setdefault(f[1].split("_")[0], f)
         for what, X in (("all leftovers", L), ("one per model", list(one.values())), ("open", [f for f in L if f[4] == "0"]), ("closed", [f for f in L if f[4] == "1"])):
@@ -90,6 +94,10 @@ def total(a):
         print("%s: worse in a kind %d; without a result %d" % (name, sum(worse(f) for f in L + by["marked"]), sum(f[c + 1] == "-" for f in L + by["marked"])))
         d = sorted(int(f[c + 2]) - int(f[7]) for f in L + by["marked"]); t = sum(int(f[7]) for f in F); fail = sorted(int(f[c + 2]) - int(f[7]) for f in L if f[c] == "0")
         print("%s: booleans %.0f s, added for unclean ones %.0f s (%.1f %%), longest single %.1f s, failed tries median %.1f s" % (name, t / 1000, sum(d) / 1000, 100 * sum(d) / max(1, t), max(d, default=0) / 1000, (fail[len(fail) // 2] if fail else 0) / 1000))
+    if O:       # both versions on the same leftovers
+        P = [(f, O[f[1]]) for f in allL if f[1] in O]; both = sum(f[19] == "1" and o[19] == "1" for f, o in P)
+        print("old and new version on the same %d leftovers: old clean %d, new clean %d, both %d; only old: %s" % (len(P), sum(o[19] == "1" for f, o in P), sum(f[19] == "1" for f, o in P), both, [f[1][:8] + f[1][32:] for f, o in P if o[19] == "1" and f[19] != "1"]))
+        print("without the option different between the versions:", sum(f[2] != o[2] or f[6] != o[6] for f, o in P), "; old version added %.0f s to these, new %.0f s" % (sum(int(o[21]) - int(o[7]) for f, o in P) / 1000, sum(int(f[21]) - int(f[7]) for f, o in P) / 1000))
     print("clean ones: %.0f s off, %.0f s on" % (sum(int(f[7]) for f in by["clean"]) / 1000, sum(int(f[11]) for f in by["clean"]) / 1000))
     bad = [f for f in A if f[2] != "PASS"]; print("audited %d, not passed %d" % (len(A), len(bad)))
     for f in bad: print("  ", f)
@@ -97,7 +105,7 @@ def total(a):
 
 def main():
     ap = argparse.ArgumentParser(); s = ap.add_subparsers(dest="cmd", required=True); r = s.add_parser("run")
-    r.add_argument("--dll", required=True); r.add_argument("--from", dest="first", type=int, default=0); r.add_argument("--count", type=int, required=True); r.add_argument("--shard", type=int, default=0); r.add_argument("--shards", type=int, default=1)
+    r.add_argument("--dll", required=True); r.add_argument("--old", default=""); r.add_argument("--mode", default=""); r.add_argument("--from", dest="first", type=int, default=0); r.add_argument("--count", type=int, required=True); r.add_argument("--shard", type=int, default=0); r.add_argument("--shards", type=int, default=1)
     r.add_argument("--minutes", type=float, default=22); r.add_argument("--max-faces", type=int, default=50000); r.add_argument("--out", required=True); t = s.add_parser("sum"); t.add_argument("rows", nargs="+")
     a = ap.parse_args(); {"run": run, "sum": total}[a.cmd](a)
 

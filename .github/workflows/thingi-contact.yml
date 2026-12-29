@@ -79,17 +79,22 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Build
+        env:
+          OLD: 0715f2063bd74ab2f251980c1204ecaa0a87f1be
         run: |
           dotnet build benchmarks/RoundingLeftoversG8 -c Release -o "$RUNNER_TEMP/tool" -p:RunAnalyzers=false
+          git fetch -q --depth 1 origin "$OLD" && git worktree add -q "$RUNNER_TEMP/old" "$OLD"
+          cp benchmarks/RoundingLeftoversG8/*.cs "$RUNNER_TEMP/old/benchmarks/RoundingLeftoversG8/"
+          dotnet build "$RUNNER_TEMP/old/benchmarks/RoundingLeftoversG8" -c Release -o "$RUNNER_TEMP/oldtool" -p:RunAnalyzers=false
           python3 -c "import numpy" || pip install numpy
-          git rev-parse HEAD
+          git rev-parse HEAD; git -C "$RUNNER_TEMP/old" rev-parse HEAD
       - name: Canaries, then the models
         env:
           FIRST: ${{ inputs.first }}
           COUNT: ${{ inputs.count }}
           SHARDS: ${{ inputs.shards }}
           SHARD: ${{ matrix.shard }}
-        run: python3 benchmarks/RoundingLeftoversG8/fresh.py run --dll "$RUNNER_TEMP/tool/geometry3Sharp.Tests.dll" --from "$FIRST" --count "$COUNT" --shards "$SHARDS" --shard "$SHARD" --minutes 18 --out "rows-$SHARD.tsv"
+        run: python3 benchmarks/RoundingLeftoversG8/fresh.py run --dll "$RUNNER_TEMP/tool/geometry3Sharp.Tests.dll" --from "$FIRST" --count "$COUNT" --shards "$SHARDS" --shard "$SHARD" --minutes 18 --old "$RUNNER_TEMP/oldtool/geometry3Sharp.Tests.dll" --mode two --out "rows-$SHARD.tsv"
       - name: Rows in the log
         if: always()
         run: cat rows-*.tsv
