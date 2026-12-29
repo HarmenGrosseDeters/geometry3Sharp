@@ -420,6 +420,10 @@ namespace geometry3Sharp.Tests
             Assert.False(r.OpenEdgesLeftAnotherKind);
         }
 
+        /// <summary> the stage that runs once more for sheets crossed in a contact edge has its way back too (one of the 17 here) </summary>
+        [Fact]
+        public void TheSecondStage_HasItsWayBackToo() { Assert.Equal(17, Computed(NearlyEqualBodies(30)).Rounding.SmallerMoves); }
+
         /// <summary> on its way back a point does not sweep over another part of the mesh either </summary>
         [Fact]
         public void AWayBackOverAnotherPart_IsRefused()

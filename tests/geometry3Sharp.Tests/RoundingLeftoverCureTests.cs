@@ -516,6 +516,17 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
+        /// <summary> past its own limit the way back stops: the moves stay as they are, and the result is as clean </summary>
+        [Fact]
+        public void TheWayBack_HasItsOwnLimit()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            MeshRoundingRepair all = Again(off, r => { }), some = Again(off, r => r.SmallestMoveMaxPairTests = 2000), none = Again(off, r => r.SmallestMoveMaxPairTests = 0);
+            Assert.True(all.SmallestMovePairTests > 4000 && some.SmallestMovePairTests < 4000, all.SmallestMovePairTests + " and " + some.SmallestMovePairTests);
+            Assert.True(all.SmallerMoves > some.SmallerMoves && some.SmallerMoves > none.SmallerMoves, all.SmallerMoves + ", " + some.SmallerMoves + ", " + none.SmallerMoves);
+            Assert.True(all.IsClean && some.IsClean && none.IsClean);
+        }
+
         /// <summary> a hard-fixed vertex keeps its whole point, and so does a vertex at a shared position whose exact point is not known </summary>
         [Fact]
         public void FixedAndUnknownPoints_Stay()
