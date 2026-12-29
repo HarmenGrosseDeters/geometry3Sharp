@@ -59,7 +59,10 @@ namespace g3
         /// the grid, not of the input).
         /// </summary>
         public IReadOnlyList<int> InputAngleExemptedTriangles { get; internal set; } = new int[0];
-        /// <summary> Refinement stopped at the Steiner limit: the mesh is valid, its quality is not guaranteed (spec O7, Q11). </summary>
+        /// <summary>
+        /// Refinement stopped at the Steiner limit with a point still to insert: the mesh is valid, its quality is not guaranteed
+        /// (spec O7, Q11). False where the limit is used up and nothing remains that could be split.
+        /// </summary>
         public bool SteinerLimitReached { get; internal set; }
         /// <summary> input points and segments (indices) that quality refinement left in no triangle: parts of the domain narrower than the
         /// automatic tolerance; reported in the diagnostics too (internal: the tests read them) </summary>

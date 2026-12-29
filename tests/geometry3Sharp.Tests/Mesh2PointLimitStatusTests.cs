@@ -92,6 +92,43 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Empty, new QualityMesh2 { SteinerLimit = 0 }.Compute(input).Status);
         }
 
+        [Theory]
+        [InlineData(1, 0, -1, 2, -1, -1)]
+        [InlineData(3, 0, -2, 4, -1, -2)]
+        [InlineData(1, 0, -4, 7, -2, -3)]
+        public void Success_WhereTheLimitIsUsedUpAndNothingRemains(double ax, double ay, double bx, double by, double cx, double cy)
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.AddRange(new[] { new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(cx, cy) });
+            for (int i = 0; i < 3; ++i) input.Segments.Add(new Mesh2Segment(i, (i + 1) % 3, 0, true));
+            QualityMesh2 Mesher(int? limit) => new QualityMesh2 { MinAngle = 33, MaxArea = 1, SteinerLimit = limit };
+            var full = Mesher(null).Compute(input);
+            int added = full.Mesh.Vertices.Count - 3;
+            var exact = Mesher(added).Compute(input);
+            Assert.Equal(Triangulation2Status.Success, exact.Status);
+            Assert.False(exact.Mesh.SteinerLimitReached);
+            Assert.DoesNotContain(exact.Diagnostics, d => d.StartsWith("steiner limit reached", StringComparison.Ordinal));
+            Assert.Equal(full.Mesh.Vertices, exact.Mesh.Vertices);
+            Assert.Equal(full.Mesh.Triangles, exact.Mesh.Triangles);
+            var below = Mesher(added - 1).Compute(input);
+            Assert.Equal(Triangulation2Status.PointLimit, below.Status);
+            Assert.True(below.Mesh.SteinerLimitReached);
+        }
+
+        [Fact]
+        public void Empty_StaysEmpty_WhereHolesRemoveAllAndTheLimitIsReached()
+        {
+            var input = new ConstrainedMesh2Input();      // unlocked segments, no ring
+            input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 4), new Vector2d(0, 4) });
+            for (int i = 0; i < 4; ++i) input.Segments.Add(new Mesh2Segment(i, (i + 1) % 4));
+            input.Points.Add(new Vector2d(2, 0.5));     // encroaches the bottom side of a conforming mesh
+            input.HoleSeeds.Add(new Vector2d(2, 2));
+            var r = new QualityMesh2 { SteinerLimit = 0, Conforming = true }.Compute(input);
+            Assert.True(r.Mesh.SteinerLimitReached);
+            Assert.Equal(0, r.Mesh.TriangleCount);
+            Assert.Equal(Triangulation2Status.Empty, r.Status);
+        }
+
         static List<Vector3d> Rect(double x0, double x1, double y0, double y1, double z) => new List<Vector3d> {
             new Vector3d(x0, y0, z), new Vector3d(x1, y0, z), new Vector3d(x1, y1, z), new Vector3d(x0, y1, z) };
 

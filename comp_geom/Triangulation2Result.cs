@@ -16,7 +16,8 @@ namespace g3
         /// <summary> No mesh is published; see <see cref="Triangulation2Result.FailureKind"/>. </summary>
         Failed,
         /// <summary>
-        /// <see cref="QualityMesh2"/> stopped at its Steiner point limit (<see cref="QualityMesh2.SteinerLimit"/>). The mesh is published
+        /// <see cref="QualityMesh2"/> stopped at its Steiner point limit (<see cref="QualityMesh2.SteinerLimit"/>) with a point still to
+        /// insert (not where the limit is only used up). The mesh is published
         /// and is a verified constrained triangulation, but triangles can miss the angle, area or size bounds
         /// (<see cref="ConstrainedMesh2.SteinerLimitReached"/> is true). Other meshers never return it.
         /// </summary>

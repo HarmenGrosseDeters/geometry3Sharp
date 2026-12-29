@@ -94,7 +94,7 @@ namespace g3
 
             ConstrainedTriangulation2Result SplitTriangle(int t, bool tryOffCentre = true)
             {
-                if (inserted >= limit) { b.SteinerLimitReached = true; return null; }
+                if (inserted >= limit && !probing) { b.SteinerLimitReached = true; return null; }
                 if (!Circumcentre(t, out var cc)) { exempt.Add(TriangleKey(t)); Note(10); return null; }
                 var c = cc;
                 // on the grid the point is the centre of the circumcentre's pixel, decided exactly (rounded at insertion, never moved later)
@@ -171,6 +171,7 @@ namespace g3
                     // (a refused off-centre falls back to the circumcentre's pixel once before t counts as grid-blocked; review)
                     if (grid != null && ConstraintInPixel(at, c)) { if (off) return SplitTriangle(t, false); exempt.Add(TriangleKey(t)); ++GridBlocked; return null; }
                 }
+                if (probing && inserted >= limit) { b.SteinerLimitReached = true; return null; }     // (WorkRemains: there is a point to insert)
                 int before = k.VertexCount;
                 if (CheckTagsForTests) lastOperation = "circumcentre of triangle " + t + " at (" + c.x.ToString("R") + ", " + c.y.ToString("R") + ")";
                 // (the walk above found the triangle that holds c: the kernel's point location starts there instead of at the last
