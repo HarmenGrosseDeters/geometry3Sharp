@@ -195,7 +195,9 @@ namespace g3 {
             };
 
             StageProgressReporter rep = activeProgress;
-            if (run_smooth_stage(rep, bParallel, smooth, out int total) && rep != null)
+            // on one thread also with bParallel: a vertex reads neighbours that others would be moving at that moment (another result on
+            // every run, and half-written positions). Going over the vertices in order is what in-place smoothing means
+            if (run_smooth_stage(rep, false, smooth, out int total) && rep != null)
                 rep.CompleteStage("smooth", total);
 		}
 

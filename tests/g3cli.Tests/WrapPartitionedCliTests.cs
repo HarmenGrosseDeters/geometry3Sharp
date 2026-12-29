@@ -249,6 +249,35 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void Wrap_FitToInput_FollowsTheInputAndReportsTheDistances()
+        {
+            string fitOut = m.Path_("wrap_fit.obj");
+            var (e, r) = Run("wrap", m.Cube, fitOut, "--relative-alpha", "10", "--relative-offset", "100", "--fit-to-input", "--compact");
+            Assert.Equal(0, e);
+            Assert.Null(r["snap_report"]);
+            JsonNode fr = r["fit_report"];
+            Assert.False(B(fr["kept_plain_wrap"]) || B(fr["limit_reached"]));
+            Assert.Equal(0.5 * D(r["used_offset"]), D(fr["tolerance"]), 12);
+            Assert.True(D(fr["fitted_mean_distance"]) < 0.1 * D(fr["wrap_mean_distance"]) && D(fr["fitted_max_distance"]) < D(fr["wrap_max_distance"]), fr.ToJsonString());
+            Assert.True(D(fr["input_to_fitted_mean"]) < 0.1 * D(fr["input_to_wrap_mean"]) && D(fr["input_to_fitted_max"]) < D(fr["input_to_wrap_max"]), fr.ToJsonString());
+            Assert.Equal(I(fr["wrap_triangles"]) + 2 * (I(fr["splits"]) + I(fr["insertions"])), I(fr["fitted_triangles"]));
+            DMesh3 fitted = ReadMesh(fitOut);
+            Assert.Equal(I(fr["fitted_triangles"]), fitted.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(fitted, true));
+            Assert.Empty(r["warnings"].AsArray());
+
+            var (et, rt) = Run("wrap", m.Cube, m.Path_("wrap_fit_tol.obj"), "--relative-alpha", "10", "--relative-offset", "100", "--fit-to-input", "--fit-tolerance", "0.25", "--compact");
+            Assert.Equal(0, et);
+            Assert.Equal(0.25, D(rt["fit_report"]["tolerance"]));
+            Assert.NotEqual(0, Run("wrap", m.Cube, m.Path_("wrap_fit_bad.obj"), "--fit-to-input", "--fit-tolerance", "0", "--compact").Item1);
+
+            var (el, rl) = Run("wrap", m.Sphere, m.Path_("wrap_fit_lim.obj"), "--alpha", "0.1", "--offset", "0.01", "--max-steiner-points", "50", "--fit-to-input", "--compact");
+            Assert.Equal(0, el);
+            Assert.Null(rl["fit_report"]);
+            Assert.Contains(rl["warnings"].AsArray().Select(S), w => w.Contains("fit_to_input did not run"));
+        }
+
+        [Fact]
         public void Wrap_BudgetAndCoarseningCap_ControlAlphaAndValidate()
         {
             double diag = 2 * Math.Sqrt(3);

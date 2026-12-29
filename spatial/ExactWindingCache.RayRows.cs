@@ -16,8 +16,12 @@ namespace g3
             return in_plane_within_box(p, a, b, c) ? 0 : safe_tri_solid_angle(a, b, c, p) / MathUtil.FourPI;
         }
 
+        /// <summary> (tests) how often a term was taken for every triangle on this thread </summary>
+        [ThreadStatic] internal static long DirectSums;
+
         double direct_sum(Vector3d p)
         {
+            ++DirectSums;
             double sum = 0.0;
             FlatTri[] t = tris;
             for (int i = 0; i < t.Length; ++i) {

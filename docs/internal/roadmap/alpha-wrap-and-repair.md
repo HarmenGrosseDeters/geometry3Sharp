@@ -449,6 +449,12 @@ better; 0.75 is 1.09-1.22x.
 
 ### Done / history
 
+#### Alpha wrap: opt-in fit to the input (#4474, 2026-12-28)
+
+`MeshAlphaWrap.FitToInput` (default off, bit-identical off): the snap below, then splits, insertions and flips where the surface is still more than `FitTolerance` from the input (`AlphaWrapFitPass`). On 12 closed Thingi10K
+models (alpha = diagonal / 40) the constant distance was the largest part of the volume error on 10, rounded inner corners and cut curves came next. Tried and dropped: the feature pass before the snap (larger
+largest distance), several rounds of snap and fit (no gain on 8 models). Open: tets on the fitted surface (as `CreaseAngleDegrees`), and any default, which is the owner's. Numbers: #4474.
+
 #### Alpha wrap: opt-in snap back onto the input (#1478, 2026-11-30)
 
 `MeshAlphaWrap.SnapToInput` (default off, bit-identical off): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md),
