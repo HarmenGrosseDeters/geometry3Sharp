@@ -146,12 +146,12 @@ namespace gs
             // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
             if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
                 mark_lost_solid(given);
+            // (many small losses that are together more than one can overlook. After every step that asks for a loss, and before the parts: a lost solid is named there only if no surface is)
+            if (ok && markLostSurface && NoLostPieces == false && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
+                ResultLosses |= surface_losses(SmallLossMarkShare, Losses.None);
             // (after all that names lost surface. A wrap of the file as given is a solid around its surfaces)
             if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
                 mark_changed_parts(given);
-            // (many small losses that are together more than one can overlook. After every step that asks for a loss)
-            if (ok && markLostSurface && NoLostPieces == false && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
-                ResultLosses |= surface_losses(SmallLossMarkShare, Losses.None);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;

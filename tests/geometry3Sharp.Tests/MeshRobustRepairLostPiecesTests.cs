@@ -427,7 +427,10 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 lost in new[] { Specks(50), SmallBoxes(20) }) {
                 MeshRobustRepair r = Run(Join(Cube(), lost), Cube());
                 Assert.InRange(r.LostSurfaceShare, 0.5 * MeshRobustRepair.SmallLossMarkShare, 0.9 * MeshRobustRepair.SmallLossMarkShare);
-                Assert.Equal(None, r.ResultLosses);
+                // (a solid part that is gone has a mark of its own, however small it is)
+                bool solid = r.LostOpenSurfaceShare == 0;
+                Assert.Equal(solid ? MeshRobustRepair.Losses.Body : None, r.ResultLosses);
+                Assert.Equal(solid ? 20 : 0, r.PartsChanged);
             }
         }
 
@@ -459,6 +462,30 @@ namespace geometry3Sharp.Tests
             strict.RefuseOpenSurfaces = true;
             Assert.True(strict.Apply(), strict.ResultReason);
             Assert.Equal(Open, strict.ResultLosses);
+        }
+
+        // an open file, where a large loss names the next step
+        [Fact]
+        public void SmallLossesTogether_NameNoNextStep()
+        {
+            DMesh3 open = Cube();
+            open.RemoveTriangle(0);
+            MeshRobustRepair small = new MeshRobustRepair(Join(open, Specks(100))), large = new MeshRobustRepair(Join(open, Specks(100, 0.028)));
+            Assert.True(small.Apply(), small.ResultReason);
+            Assert.True(large.Apply(), large.ResultReason);
+            Assert.InRange(small.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.True(large.LostSurfaceShare > MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal((Open, ""), (small.ResultLosses, small.NextStep));
+            Assert.Equal((Open, MeshRobustRepair.NextStepWrapInput), (large.ResultLosses, large.NextStep));
+        }
+
+        [Fact]
+        public void SmallLossesTogether_AreNamedBesideAFilledGap()
+        {
+            // (the gap of AFilledGap_IsNarrowSpace_AndNoLostSurface)
+            MeshRobustRepair r = Run(Join(TwoBoxes(0.1), Specks(150)), Filled());
+            Assert.InRange(r.LostSurfaceShare, MeshRobustRepair.SmallLossMarkShare, 0.5 * MeshRobustRepair.LostSurfaceMarkShare);
+            Assert.Equal(Open | Narrow, r.ResultLosses);
         }
 
         [Theory, MemberData(nameof(Frames))]
