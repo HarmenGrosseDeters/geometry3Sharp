@@ -226,8 +226,8 @@ namespace geometry3Sharp.Tests
             // 3. Inverted box exercises nonzero InsideOutCells == 1 with SkipMeshOutput = true
             DMesh3 inverted = new DMesh3(Fx.RotatedBox());
             inverted.ReverseOrientation();
-            var invFull = new ExactMeshBoolean(Fx.Unit(), inverted, Ops.Union) { RetainClassification = true, CountInsideOutCells = true };
-            var invSkip = new ExactMeshBoolean(Fx.Unit(), inverted, Ops.Union) { RetainClassification = true, SkipMeshOutput = true, CountInsideOutCells = true };
+            var invFull = new ExactMeshBoolean(Fx.Unit(), inverted, Ops.Union) { RetainClassification = true, CountInsideOutCells = true, RefuseInsideOutInputs = false };
+            var invSkip = new ExactMeshBoolean(Fx.Unit(), inverted, Ops.Union) { RetainClassification = true, SkipMeshOutput = true, CountInsideOutCells = true, RefuseInsideOutInputs = false };
             Assert.True(invFull.Compute(), invFull.Error);
             Assert.True(invSkip.Compute(), invSkip.Error);
             Assert.Equal(1, invFull.InsideOutCells);

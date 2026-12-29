@@ -28,9 +28,9 @@ namespace gs
 
         /// <summary>
         /// target edge length (absolute, model units) of the smoothed / planar fills; not used by the minimal
-        /// fill. Set it to suit the model scale (eg the average boundary edge length).
+        /// fill. 0 (default): the mean edge length of the boundary of the hole, so the fill fits the model at any size.
         /// </summary>
-        public double TargetEdgeLength = 2.5;
+        public double TargetEdgeLength = 0;
 
         /// <summary> the boundary loop to fill (eg from MeshBoundaryLoops) </summary>
         public EdgeLoop FillLoop;

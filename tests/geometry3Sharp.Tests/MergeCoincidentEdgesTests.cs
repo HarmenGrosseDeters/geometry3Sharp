@@ -761,6 +761,191 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.GeometricDifference(m0, Invariance.MappedBack(m1, s)));
         }
 
+        // n x n squares of separate triangles in a corner, and one triangle far away: all edges to weld lie in one cell of a
+        // grid over the whole scene
+        static DMesh3 SmallDetailInLargeScene(int n, bool farTriangle, double scale = 1)
+        {
+            DMesh3 m = DMesh3.WithoutNormals();
+            void Triangle(double ax, double ay, double bx, double by, double cx, double cy) =>
+                m.AppendTriangle(m.AppendVertex(scale * new Vector3d(ax, ay, 0)), m.AppendVertex(scale * new Vector3d(bx, by, 0)), m.AppendVertex(scale * new Vector3d(cx, cy, 0)));
+            for (int x = 0; x < n; ++x) {
+                for (int y = 0; y < n; ++y) {
+                    Triangle(x, y, x + 1, y, x + 1, y + 1);
+                    Triangle(x, y, x + 1, y + 1, x, y + 1);
+                }
+            }
+            if (farTriangle)
+                Triangle(1e6, 1e6, 1e6 + 1, 1e6, 1e6 + 1, 1e6 + 1);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1024.0)]
+        [InlineData(1.0 / 1024)]
+        public void SmallDetailInALargeSceneIsWeldedLikeAlone(double scale)
+        {
+            DMesh3 scene = SmallDetailInLargeScene(40, true, scale), alone = SmallDetailInLargeScene(40, false, scale);
+            foreach (DMesh3 m in new[] { scene, alone }) {
+                var weld = new MergeCoincidentEdges(m) { MergeDistance = 1e-4 * scale };
+                Assert.True(weld.Apply());
+                Assert.Equal(m == scene, weld.SearchRefinements > 0);
+            }
+            Assert.True(scene.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(41 * 41 + 3, scene.VertexCount);
+            Assert.Equal(41 * 41, alone.VertexCount);
+            Assert.Equal(4 * 40 + 3, scene.BoundaryEdgeIndices().Count());
+
+            DMesh3 twice = SmallDetailInLargeScene(40, true, scale);
+            twice.AppendTriangle(0, 1, 2);
+            var duplicates = new RemoveDuplicateTriangles(twice) { VertexTolerance = 1e-4 * scale };
+            Assert.True(duplicates.Apply());
+            Assert.Equal(1, duplicates.Removed);
+            Assert.True(duplicates.SearchRefinements > 0);
+        }
+
+        // (a search with cells narrower than the distance would throw)
+        [Theory]
+        [InlineData(50)]
+        [InlineData(-50)]
+        public void TheRefinedSearchKeepsToAWideDistance(double distance)
+        {
+            DMesh3 m = SmallDetailInLargeScene(20, true), n = new DMesh3(m);
+            var weld = new MergeCoincidentEdges(m) { MergeDistance = distance };
+            weld.Apply();
+            var duplicates = new RemoveDuplicateTriangles(n) { VertexTolerance = distance };
+            duplicates.Apply();
+            Assert.True(weld.SearchRefinements > 0 && duplicates.SearchRefinements > 0);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+        }
+
+        // Where more than 64 edges lie on one place, they are tried in the order in which the search finds them. Finer cells must not change it
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void RefinedCellsFindInTheSameOrder(int seed)
+        {
+            const double radius = 0.05;
+            var r = new Random(seed);
+            DMesh3 m = SmallDetailInLargeScene(1, true);
+            // (the cells asked for are 1e6 / 64 wide and start at the corner: a cluster on a border of them, and one on a border of finer cells only)
+            double border = 1000001.0 / 64, finer = 210 * border / 32768;
+            for (int i = 0; i < 3000; ++i)
+                m.AppendVertex(new Vector3d(i % 2 == 0 ? border : finer, 100, 0) + 0.15 * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, 0));
+            AxisAlignedBox3d bounds = BoundsUtil.Bounds(m);
+            PointSetHashtable asked = new PointSetHashtable(m), refined = new PointSetHashtable(m);
+            asked.Build(bounds.MaxDim / 64, bounds.Min);
+            refined.BuildForBalls(bounds.MaxDim / 64, bounds.Min, radius);
+            int[] a = new int[4096], b = new int[4096];
+            bool finerCellsGiveAnotherOrder = false;
+            foreach (int v in m.VertexIndices()) {
+                Assert.True(asked.FindInBall(m.GetVertex(v), radius, a, out int na));
+                Assert.True(refined.FindInBall(m.GetVertex(v), radius, b, out int nb));
+                finerCellsGiveAnotherOrder |= a.Take(na).SequenceEqual(b.Take(nb)) == false;
+                Assert.True(refined.FindInBallInOrder(m.GetVertex(v), radius, b, out nb));
+                Assert.Equal(a.Take(na), b.Take(nb));
+            }
+            Assert.True(finerCellsGiveAnotherOrder);
+        }
+
+        // (where the points were taken as the finer cells give them, the first of these meshes was welded differently)
+        [Fact]
+        public void PlacesWithVeryManyEdgesWeldAsWithoutRefinement()
+        {
+            for (int seed = 0; seed < 6; ++seed) {
+                var r = new Random(seed);
+                DMesh3 m = SmallDetailInLargeScene(1, true), sheet = SmallDetailInLargeScene(6, false);
+                double border = 1000001.0 / 64;         // (of the cells asked for)
+                for (int copy = 0; copy < 36; ++copy)
+                    foreach (int t in sheet.TriangleIndices()) {
+                        var c = new int[3];
+                        for (int j = 0; j < 3; ++j)
+                            c[j] = m.AppendVertex(sheet.GetVertex(sheet.GetTriangle(t)[j]) + new Vector3d(border - 3, 100, 0) + 0.04 * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                        m.AppendTriangle(c[0], c[1], c[2]);
+                    }
+                var plain = new DMesh3(m);
+                var weld = new MergeCoincidentEdges(m) { MergeDistance = 0.05 };
+                weld.Apply();
+                new MergeCoincidentEdges(plain) { MergeDistance = 0.05, RefineSearch = false }.Apply();
+                Assert.True(weld.SearchRefinements > 0);
+                Assert.Equal("", Invariance.Difference(plain, m));
+            }
+        }
+
+        // a negative tolerance works as its size, also where a pair lies on both sides of a border of the finer cells
+        [Theory]
+        [InlineData(1e-2)]
+        [InlineData(-1e-2)]
+        public void DuplicatesInACrowdedScene_AreAllFound(double tolerance)
+        {
+            var r = new Random(1);
+            DMesh3 m = DMesh3.WithoutNormals();
+            for (int i = 0; i < 3200; ++i) {
+                int x = i % 40, y = i / 40 % 40;
+                var o = new Vector3d(0.301 * x + 3e-4 * (y * 7919 % 1000), 0.301 * y + 3e-4 * (x * 6421 % 1000), 0) + 5e-3 * new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble());
+                m.AppendTriangle(m.AppendVertex(o), m.AppendVertex(o + Vector3d.AxisX), m.AppendVertex(o + Vector3d.AxisY));
+            }
+            m.AppendTriangle(m.AppendVertex(new Vector3d(1e4, 1e4, 0)), m.AppendVertex(new Vector3d(1e4 + 1, 1e4, 0)), m.AppendVertex(new Vector3d(1e4, 1e4 + 1, 0)));
+            var duplicates = new RemoveDuplicateTriangles(m) { VertexTolerance = tolerance };
+            Assert.True(duplicates.Apply() && duplicates.SearchRefinements > 0);
+            Assert.Equal(1600, duplicates.Removed);
+        }
+
+        sealed class CountingPoints : IPointSet
+        {
+            public DMesh3 Mesh;
+            public long Reads;
+            public int VertexCount => Mesh.VertexCount;
+            public int MaxVertexID => Mesh.MaxVertexID;
+            public bool HasVertexNormals => false;
+            public bool HasVertexColors => false;
+            public int Timestamp => Mesh.Timestamp;
+            public Vector3d GetVertex(int i) { ++Reads; return Mesh.GetVertex(i); }
+            public Vector3f GetVertexNormal(int i) => Vector3f.AxisY;
+            public Vector3f GetVertexColor(int i) => Vector3f.One;
+            public bool IsVertex(int vID) => Mesh.IsVertex(vID);
+            public IEnumerable<int> VertexIndices() => Mesh.VertexIndices();
+        }
+
+        [Fact]
+        public void CrowdedCellsAreRefinedAndFindTheSamePoints()
+        {
+            const double radius = 1e-3;
+            DMesh3 m = SmallDetailInLargeScene(40, true);
+            AxisAlignedBox3d bounds = m.CachedBounds;
+            var points = new CountingPoints { Mesh = m };
+            PointSetHashtable coarse = new PointSetHashtable(points), refined = new PointSetHashtable(points);
+            coarse.Build(bounds.MaxDim / 64, bounds.Min);
+            refined.BuildForBalls(bounds.MaxDim / 64, bounds.Min, radius);
+            long Reads(PointSetHashtable table, List<string> found) {
+                points.Reads = 0;
+                int[] buffer = new int[64];
+                foreach (int v in m.VertexIndices()) {
+                    Assert.True(table.FindInBall(m.GetVertex(v), radius, buffer, out int count));
+                    found.Add(string.Join(" ", buffer.Take(count).OrderBy(i => i)));
+                }
+                return points.Reads;
+            }
+            List<string> a = new List<string>(), b = new List<string>();
+            long before = Reads(coarse, a), after = Reads(refined, b);
+            Assert.Equal(a, b);
+            Assert.True(before > 9000L * 9000L, $"the scene is not crowded: {before} reads");
+            Assert.True(after < 1000L * m.VertexCount, $"{after} reads for {m.VertexCount} points");
+        }
+
+        [Fact]
+        public void RefinedCellsStayWiderThanTheBall()
+        {
+            // a ball about as wide as the detail: finer cells would not be allowed for it
+            DMesh3 m = SmallDetailInLargeScene(20, true);
+            var table = new PointSetHashtable(m);
+            table.BuildForBalls(m.CachedBounds.MaxDim / 64, m.CachedBounds.Min, 50);
+            int[] buffer = new int[4096];
+            Assert.True(table.FindInBall(new Vector3d(10, 10, 0), 50, buffer, out int count));
+            Assert.Equal(6 * 400, count);
+        }
+
         [Fact]
         public void Deterministic_RepeatedRunsBitIdentical()
         {
