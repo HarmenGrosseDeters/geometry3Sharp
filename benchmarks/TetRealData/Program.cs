@@ -6,7 +6,7 @@ using g3;
 
 namespace TetRealData
 {
-    /// <summary> judge &lt;library | finished | default&gt; &lt;files&gt; [-sides]: a method on real models, with the judge and with -sides also the second check. facts &lt;file&gt; &lt;out.g3mesh&gt; &lt;id&gt;. judge-faults: the judges on planted faults </summary>
+    /// <summary> judge &lt;library | finished | default | wrap&gt; &lt;files&gt; [-sides]: a method on real models, with the judge and with -sides also the second check. facts &lt;file&gt; &lt;out.g3mesh&gt; &lt;id&gt;. judge-faults: the judges on planted faults </summary>
     public static class Program
     {
         public static int Main(string[] args)
@@ -14,7 +14,7 @@ namespace TetRealData
             var names = args.Where(a => a[0] != '-').Skip(1).ToList();
             if (args.Length == 1 && args[0] == "judge-faults") return JudgeFaults.Run() == 0 ? 0 : 1;
             if (names.Count == 3 && args[0] == "facts") { InputFacts.Run(names[0], names[1], names[2]); return 0; }
-            if (names.Count < 2 || args[0] != "judge") { Console.WriteLine("judge <library | finished | default> <files> [-sides] | facts <file> <out.g3mesh> <id> | judge-faults"); return 2; }
+            if (names.Count < 2 || args[0] != "judge") { Console.WriteLine("judge <library | finished | default | wrap> <files> [-sides] | facts <file> <out.g3mesh> <id> | judge-faults"); return 2; }
             string arm = names[0];
             foreach (string name in names.Skip(1)) {
                 string id = Path.GetFileNameWithoutExtension(name); DMesh3 mesh = StandardMeshReader.ReadMergedMesh(name);

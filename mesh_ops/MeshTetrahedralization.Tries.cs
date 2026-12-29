@@ -31,7 +31,7 @@ namespace gs
         {
             if (!LimitsOnTheInput || Fidelity == null || Result == null) return true;
             if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || LimitOn(MaxWholeDistance) || MeasureWholeDistance())) return true;
-            if (KeepInputSurface || Counts.ContainsKey("surface_tolerance")) { Result = null; Targets = null; }
+            if (KeepInputSurface || Counts.ContainsKey("surface_tolerance") || Counts.ContainsKey("envelope")) { Result = null; Targets = null; SmallPartsKept = null; }
             Status = TetStatus.Cancelled; return false;
         }
         bool CompareSolid()
@@ -49,8 +49,15 @@ namespace gs
 
         bool ComputeWithFallback()
         {
-            SurfaceToleranceRefusal = null;
-            if (KeepInputSurface || !LimitOn(SurfaceTolerance)) return ComputeJudged();
+            SurfaceToleranceRefusal = null; EnvelopeRefusal = null; SmallPartsKept = null;
+            if (KeepInputSurface) return ComputeJudged();
+            if (!LimitOn(SurfaceTolerance)) {
+                Status = TetStatus.Success; if (ComputeWithoutWrap(out bool ran)) return true;
+                if (Status == TetStatus.Cancelled) return false;
+                bool wrapped = ComputeJudged(); if (!ran) return wrapped;
+                Counts["envelope_fallback"] = 1; if (!wrapped && Error != null && Status != TetStatus.Cancelled) Error += ". Without a wrap: " + EnvelopeRefusal;
+                return wrapped;
+            }
             if (ComputeWithinTolerance()) return true;
             if (Status == TetStatus.Cancelled) return false;
             bool ok = ComputeJudged();
