@@ -240,5 +240,18 @@ namespace geometry3Sharp.Tests
             }
             Assert.Null(Separated(two));
         }
+
+        // (at an edge of both blocks more sides are left beside the pair in the common face than with_sheets can order)
+        [Fact]
+        public void TwoBlocksWithAFaceInCommon_KeepTheirSpaces()
+        {
+            DMesh3 m = new Block(2, 0, One(0, 0, 0)).Mesh("loose"), other = new Block(2, 0, One(1, 1, 1)).Mesh("loose");
+            MeshTransforms.Translate(other, 2 * Vector3d.AxisX);
+            MeshEditor.Append(m, other);
+            Assert.Null(Separated(m));
+            var repair = new MeshRobustRepair(m);
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal(14, Invariance.Volume(repair.Mesh), 6);
+        }
     }
 }
