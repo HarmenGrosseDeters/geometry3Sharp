@@ -383,7 +383,7 @@ It gets much worse when the interior size (`TargetEdgeLength`, `SizeFunction`) i
 
   So it stays opt-in: use it for slow plate-like inputs where time matters more than the last slivers. Details: [TET_MESHING.md](../algorithms/TET_MESHING.md) 17.17.
 - **Compound rescue above 4 bad tets (`RescueCompoundMaxBadTets`, default `4`):** By default compound rescue (`RescueCompoundPasses = 4`) skips meshes with more than `4` bad tets remaining after standard rescue (bit-identical to `RescueCompoundPasses = 0`). Raise `RescueCompoundMaxBadTets` or set it to `0` or less (no cap) to opt in on larger bad clusters (respects `MaxImproveVisitsPerVertex`, `MaxDihedralGuard`, `MaxDihedralStaged`; runs independently of `StallStopPasses`). Details: [TET_MESHING.md](../algorithms/TET_MESHING.md) 17.21.
-- **Crease and corner preservation (`CreaseAngleDegrees`, default `0` = off):** When positive, runs the sharp-feature pass (`AlphaWrapFeaturePass`: planes, creases, 3+ plane corners, and bounded retry) on the boundary wrap before tetrahedralization ([TET_MESHING.md](../algorithms/TET_MESHING.md) 17.14).
+- **Crease and corner preservation (`CreaseAngleDegrees`, default `0` = off):** Experimental (measured on 24 real models only, before the corner step was added, #4500). When positive, runs the sharp-feature pass (`AlphaWrapFeaturePass`: planes, creases, 3+ plane corners, and bounded retry) on the boundary wrap before tetrahedralization ([TET_MESHING.md](../algorithms/TET_MESHING.md) 17.14).
 - **Export formats (`TetMeshWriter`):** Writes Medit `.mesh`, Gmsh `.msh` (4.1 or 2.2), and legacy ASCII VTK `.vtk` (`TetMeshReader` reads them back). Refs store `marker + 1` and `region + 1` (`0` = unmarked).
 
 ### Size Control: Curvature, Target Element Count, and Boundary Sizing
