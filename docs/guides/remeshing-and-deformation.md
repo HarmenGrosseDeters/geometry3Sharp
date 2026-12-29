@@ -34,9 +34,10 @@ More: [isotropic remeshing](#isotropic-remeshing-remesher-remesherpro), with the
 ```csharp
 var reducer = new Reducer(mesh) { PreventSelfIntersections = true };
 reducer.ReduceToTriangleCount(1000);   // changes mesh
+Console.WriteLine($"{mesh.TriangleCount} tris (target 1000)");
 ```
 
-More: [simplification](#mesh-simplification-reducer-partitionedreducer-meshenvelope).
+It can stop above the target, so check `mesh.TriangleCount`. More: [simplification](#mesh-simplification-reducer-partitionedreducer-meshenvelope).
 
 ### Quads
 

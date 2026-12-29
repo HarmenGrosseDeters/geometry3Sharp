@@ -1742,20 +1742,35 @@ stays, and so does a hard-fixed one. Two sheets that lie at one position by roun
   A step stays if it leaves no more defects at its triangles than before and, at the same number, no greater depth; one in 24 may add one. After 400 steps without a better
   state it starts again, from the mesh or from the best state. This is the min-conflicts search with random steps and restarts of constraint solving.
 - *Crossed contacts* (9.3) of closed parts are defects as well, in a second run after that stage. The first run may not make more of them.
-- *Not tried:* more than 1,000 defects. A triangle with two corners at one point has no area wherever its points go: it stays, and no work is spent on it.
+- *Not tried:* more than 1,000 defects. A triangle with two corners at one point has no area wherever its points go: no search is spent on it.
+- *Such triangles are taken out* at the very end (`MeshRoundingRepair.PointTriangles.cs`, #4491). A triangle A, B, C with A and B at one exact point covers the edge from there to
+  C once in each direction, so the surface is the same without it. The triangles beyond A-C and B-C are joined along that edge (`MergeEdges`), and a vertex left with several fans
+  gets one copy per fan with the same point id, as the assembly stores it. All of them go at once; if two neighbours can't be joined (their ends share a third neighbour), the mesh
+  is restored and each group that shares vertices is tried alone. So no edge gets open that was not.
+
+**When it runs in a Boolean (#4491).** Last, in the same repair, on what every other stage left; a crossing or a contact first gets the searches of 9.2 and 9.5, where they were off. Only what
+`RoundingRetryOrders`, `RoundingLastOrders` or the cure of crossed contacts (9.3) can answer (few degenerate triangles and nothing else, or sheets crossed in an edge and no crossing or contact;
+`left_to_others`) stays as it is for them. What they leave is repaired once more from the exact result with the points at open edges free, and that result is taken if it is clean, or if it has
+fewer defects and no kind of them more. In the first repair as well: where the stage leaves more defects of some kind than there were before it, the repair without it is made and compared. (Before, every result that touches itself was repaired again from the start: on slow web models that alone added 5 to 15 s.)
 
 **What is accepted.** The walk happens beside the mesh. Its last state, or the best one with fewer defects and no kind of defect more, goes into the mesh only through the checks of
 the joint sample: no moved point on another one, every triangle and ghost within the drift bound, no part jumped over or taken to the wrong side (9.4).
 
-**Guarantees.** Only positions change: triangles, vertices and seams are the same, so nothing can be added, removed or turned around as a whole. The drift bound holds as for
-every edit. The defects fall with every change. A result that is clean before the stage keeps its bits (with
-`RoundingRetryOrders` the stage comes before the retries, so a result that a retry would clean can become another clean one). The numbers come from a fixed sequence, so runs repeat, and a 2^k
+**The smallest moves** (`MeshRoundingRepair.SmallestMoves.cs`, #4491). The searches take the first move that works, of any size within the bound, and most of the points of a proposal need not move at all.
+In a tunnel example one point of a contact moved by two thirds of the bound at the corner of large flat faces, and a block of 64 m³ changed by 3e-4 m³, although a separation in the last places was enough.
+So at the end of the stage each moved point goes back to where it was if the result has no more defects of any kind then. What is left is halved as often as that still holds, first all points of a
+group (connected by triangles) together, then one by one; the number of halvings is found by bisection. Every step passes the checks of the joint sample. A triangle that is smaller than the bound in
+every direction still needs a move of its own size. The work has a limit of its own (250,000 pair tests); past it the moves stay as they are. In the tunnel example 2e-10 m³ are left.
+
+**Guarantees.** Except for the triangles taken out, which have no area, only positions change, so nothing with an area can be added, removed or turned around as a whole. The drift bound holds as for
+every edit. The defects fall with every change. A result that is clean without the option keeps its bits, with
+retries too. The numbers come from a fixed sequence, so runs repeat, and a 2^k
 scale gives the same bits. The depth orders the steps only; exact tests decide what counts as a defect.
 
-**The work limit** is `OpenEdgeMaxPairTests` (12.5 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
+**The work limit** is `OpenEdgeMaxPairTests` (1 million pair tests, `RoundingLeftoverCureMaxPairTests` of the Boolean), on top of `MaxPairTests`. A proposal of the
 sample costs one test, and it and a step of the walk half a test per triangle they move: most are refused before any pair test, and in dense tangles (12 to 16 near copies of an open sheet)
-such free proposals took over 20 s. Counted, the longest cure of ten such sheets adds 7 s; on the real leftovers below a cure that worked added about 2 s at most and one that failed about 2 s in the
-median and up to 9 s.
+such free proposals took over 20 s. Counted, the longest cure of ten such sheets added 7 s with 12.5 million. On fresh web models that limit cured little more than 1 million (82 against 75 of 100 leftovers) for
+about 12 times the work of every try that fails, so 1 million is the default (#4491).
 
 **Result.** Two draws of 2,000 random Thingi10K models each that were not used while it was built (about 14,000 Booleans each, 1.7 and 2.0 % left unclean at the default bound), one leftover per
 model, both registered before the run (#3913):
@@ -1781,6 +1796,8 @@ tangles it left fewer defects, 3 and 7 instead of 43 and 80, but not a clean res
 
 **What is left:**
 - Tangles in closed results, some of them with a small room left by earlier edits (one had 3 % of the bound).
-- Triangles with two corners at one point (about 5 of the 51 open results). Taking them out was tried and dropped: it leaves two fans at a vertex, which `CheckValidity` refuses.
-  Letting the two sheets part there cured every generated case but 1 of 5 real ones; in the others a seam holds the corners together. A cure would have to split a vertex.
+- Triangles with two corners at one point whose neighbours can't be joined: 2 of the 10 open real results looked at (#4491). In 9 of these 10 every small triangle left was of this kind;
+  with the step 7 of the 10 are clean and pass the separate check. (Letting the two sheets part there had cured 1 of 5 real ones; in the others a seam holds the corners together.)
+- In closed results no such triangle was found. In 8 of 10 looked at, different exact points lie at one position, a contact the rounding made; pushing such stacks apart cleaned 5 of
+  37 (#3913, not in the code).
 - What is no defect that a move could remove: a removed part that counts as real, and scale disparity.

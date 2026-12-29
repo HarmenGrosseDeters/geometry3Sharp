@@ -10,6 +10,7 @@ This directory organizes the QA strategy, test tiers, verification gates, fuzzin
 | [fuzzing-and-corpora.md](fuzzing-and-corpora.md) | Fuzzing, regression corpora, failure minimization, reference parts, pipeline fuzzer (#1786), robustness sweep, external issue cases |
 | [ci-and-gates.md](ci-and-gates.md) | API compatibility, gate files (review class 13), two-stage PR CI and batched master CI, scheduled runs, Windows `net48` hang diagnosis, performance & runtime watch |
 | [benchmark-rules.md](benchmark-rules.md) | Rules for benchmarks and real-data runs: question first, pilot before the full set, same inputs, queue limit, time without result; enforced by `tools/dispatch_guard.py`. How fast an operation should be: expected time, factor, reference tools per module |
+| [hard-cases.md](hard-cases.md) | Known hard repair files (real, ids only), how to run them, and what helps to choose new ones |
 | [local-setup.md](local-setup.md) | Local .NET SDK installation and verification commands |
 | [test-gap-audit.md](test-gap-audit.md) | Test-gap audit of 2026-11-25: gaps, weak tests and edge cases of the exact Boolean, repair, predicates, remeshing and 2D meshing, with hand mutations and a ranked top 15 |
 | [silent-success-audit.md](silent-success-audit.md) | Audit of success / clean statuses against their checks (2026-11-25): inventory, risk classes, probes, issues #1566, #1567, #1569 |

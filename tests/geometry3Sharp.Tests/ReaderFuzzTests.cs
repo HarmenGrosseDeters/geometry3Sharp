@@ -139,13 +139,16 @@ namespace geometry3Sharp.Tests
                 triToMat[ti] = k % 2;
                 k++;
             }
+            var embeddedPng = new PbrImageData(
+                new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 },
+                "image/png", "albedo");
             var mat0 = new PbrMaterial {
                 name = "fuzz_metal",
                 BaseColorFactor = new Vector4f(0.25f, 0.5f, 0.75f, 1.0f),
                 MetallicFactor = 0.85f,
                 RoughnessFactor = 0.2f,
                 EmissiveFactor = new Vector3f(0.1f, 0.05f, 0.0f),
-                BaseColorTextureUri = "albedo.png",
+                BaseColorImage = embeddedPng,
                 NormalTextureUri = "normal.png"
             };
             var mat1 = new PbrMaterial {
@@ -156,7 +159,7 @@ namespace geometry3Sharp.Tests
                 AlphaMode = PbrAlphaMode.Mask,
                 AlphaCutoff = 0.4f,
                 DoubleSided = true,
-                BaseColorTextureUri = "albedo.png"
+                BaseColorImage = embeddedPng
             };
             var wm = new WriteMesh(mesh, "mat_sphere") {
                 Materials = new List<GenericMaterial> { mat0, mat1 },

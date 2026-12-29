@@ -53,10 +53,11 @@ A *quadric* measures, for a point, the sum of squared distances to a set of plan
 ```
 for each triangle t:      Q_t = plane quadric of t;  add area(t) * Q_t to its three vertices
 for each boundary edge:   add a plane through the edge, perpendicular to its triangle, with a large weight
+for each rim edge:        the same
 if FeatureAngle > 0:      at edges sharper than it, add the planes of both triangles with a large weight
 ```
 
-`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default.
+`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A *rim* is the edge where the two sides of a sheet meet: its two triangles lie back to back (the normals' dot product is below -0.99), and another vertex lies at the place of one of the third vertices (within 1 % of its distance from the edge), in the same connected part, facing the other way and not joined to it by an edge. A fold in a closed mesh and the thin edge of a solid are no rims: there no vertex has a double. In a body stored twice every vertex has one, but in the other copy. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
 
 **Names**: `InitializeVertexQuadrics`, `AreaWeightedQuadrics`, `BoundaryQuadricWeight`, `FeatureAngle`, `FeatureQuadricWeight`, `QuadricError`.
 
@@ -72,9 +73,11 @@ scale all errors by one power of two, so that float priorities keep their resolu
 sort, then insert
 ```
 
-The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6); if that fails, the best of the two ends and the midpoint. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
+The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). If there is no minimum, the best of the two ends and the midpoint is taken. The same happens, with the edge put back into the queue, when a collapse that passed all checks would place its vertex outside the box of the input by more than a tenth of the box's diagonal. It is asked only then: queued points far outside are common beside flattish faces, are hardly ever used, and give the right order. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
 
 **Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `IndexPriorityQueue`, `QuadricRegularization`.
+
+**Pitfall.** A quadric measures the distance to planes, not to triangles. Nearly parallel planes meet far outside the mesh at almost no error: the limit stops that. A sheet with two sides (front and back, welded at the rim) has no boundary edge, and all planes at its rim are its own: without the rim planes it shrinks and slides away at no error (#4622).
 
 **Pitfall.** Equal priorities come out in an order that depends only on the data but is not the order of the edge ids.
 

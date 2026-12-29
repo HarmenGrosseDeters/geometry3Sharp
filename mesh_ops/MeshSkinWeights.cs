@@ -192,7 +192,30 @@ namespace g3
             gParallel.ForEach(Interval1i.Range(n), (int v) => {
                 if (!body.IsVertex(v)) return;
                 var p = body.GetVertex(v);
+                // Step inward along -normals[v] without crossing the back wall or into a neighboring shell; skip if the inward ray exits the closed body (sharp spike/crease).
                 var inside = p - normals[v] * (1e-4 * size);
+                var back = p - inside;
+                double maxAbs = back.MaxAbs;
+                if (!(maxAbs > 0) || double.IsInfinity(maxAbs)) return;
+                back /= maxAbs;
+                double unitLen = back.Length;
+                back /= unitLen;
+                double dist = maxAbs * unitLen;
+                if (!MathUtil.IsFinite(dist)) return;
+                var backRay = new Ray3d(inside, back);
+                var backHits = new List<int>();
+                if (tree.FindAllHitTriangles(backRay, backHits, dist) > 0) {
+                    double lastT = -1;
+                    foreach (int hit in backHits) {
+                        var tri = body.GetTriangle(hit);
+                        if (tri.a == v || tri.b == v || tri.c == v) continue;
+                        double t = MeshQueries.TriangleIntersection(body, hit, backRay).RayParameter;
+                        if (t > lastT) lastT = t;
+                    }
+                    if (lastT >= 0)
+                        inside = p - back * (0.5 * (dist - lastT));
+                }
+                if (!(Math.Abs(tree.FastWindingNumber(inside)) > 0.5)) return;
                 near[v] = double.MaxValue;
                 var at = new Vector3d[m]; var far = new double[m]; var order = new int[m];
                 Nearest(p, at, far);
