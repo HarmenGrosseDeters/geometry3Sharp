@@ -18,6 +18,7 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.HubDegreeOverrideOnThisThread = 0;
             CloseLayerPairs.ForceOnThisThread = OutlierBoxPartition.ForceOnThisThread = false;
             gParallel.SerialOnThisThread = false;
+            MeshRepairMetrics.LastJoinWork = 0;
         }
 
         // open tubes of long thin triangles
@@ -188,11 +189,16 @@ namespace geometry3Sharp.Tests
                 for (int rest = 0; rest < 20; ++rest) {
                     DMesh3 m = Shape(kind);
                     Func<int, MeshRoundingRepair> search = (degree) => {
-                        MeshRoundingRepair.DisableHubJoinOnThisThread = degree == 0;
-                        MeshRoundingRepair.HubDegreeOverrideOnThisThread = degree;
-                        var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = v => v % 20 != rest };
-                        r.Apply();
-                        return r;
+                        try {
+                            MeshRoundingRepair.DisableHubJoinOnThisThread = degree == 0;
+                            MeshRoundingRepair.HubDegreeOverrideOnThisThread = degree;
+                            var r = new MeshRoundingRepair(new DMesh3(m)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = v => v % 20 != rest };
+                            r.Apply();
+                            return r;
+                        } finally {
+                            MeshRoundingRepair.DisableHubJoinOnThisThread = false;
+                            MeshRoundingRepair.HubDegreeOverrideOnThisThread = 0;
+                        }
                     };
                     int expected = search(0).InitialIntersections;
                     MeshRoundingRepair hubs = search(4);
