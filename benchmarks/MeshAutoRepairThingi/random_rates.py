@@ -31,7 +31,7 @@ import run_autorepair as ra
 
 LISTS = {"thingi": "random_order.csv", "web": "web_random_order.csv"}
 BASES = {"thingi": f"{ra.THINGI_BASE}/resolve/main/", "web": "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"}
-SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "PartsChanged")     # (of the driver's answer)
+SHARES = ("LostSurfaceShare", "LostOpenSurfaceShare", "GoneSurfaceShare", "ThickenedSurfaceShare", "LostPieceLength", "FilledPieceLength", "LostSolidLength", "PartsChanged", "CopiesTurned")     # (of the driver's answer)
 REPAIR_TIMEOUT_S = 120.0    # (as PrintPrep)
 # The paired comparison (#4098): the same file through this version of the library and through an older one, on the same machine
 OLD_SHA = "4aad3a44ded041b2437b4a587ce21ba98280be77"
@@ -54,7 +54,7 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["6e240367b8bd49d1a69e2eefe93761d4", "edbbe38fa8574fb781ca895ee5448aad"]     # (run branch, #4098: which hollow space does the repair of an undamaged file fill?)
+PILOT = ["6e240367b8bd49d1a69e2eefe93761d4", "b7ae104b195c487bb91d2972f2d62c99", "e715269871124328bee99323d5c69f00", "85df269b69c54be2a76fc13f978248ff", "c55b4c94519443509d7739c1439f7419", "b44c3736b3b345b2a31e38c46b0b3a1e", "696476b937f54376ae4a966af7d89ffd", "5767e415dd6949218e613e9c0b0eac71", "353896a279eb46be956300b43846ead5", "031dae4cf49a4f14ba66f2bd9b72903d", "fdfdf3c62504470d85284b7036b2ed3b", "3b4785c4f05844948f454e14213c2b0d", "f4cd4c63624f4642b0e9cbb5f521894e", "a8956b4006d54b9998a81aa4c9b1eb23", "86e696b9a1744f02815210d9379ba7a8", "ecb05282517f492a8ddcdd81d4240aa8", "ca3fb677a69b4772b1994e104f8b748c", "ce8fd28c1f904291870919039fc44c92", "7ed869bb03574e5da7b537d0a9b289d7", "27991e9509bf4cf68922e8a5fd28f5bf", "d23a3ce48b4e4fc9aa33340c3634330d", "d67aaca677fe44a69c7c65f6df8d5e30", "3f3ff54b367b4b8e8cdafc4f58be6ad2", "a046c33ace7942aab11d5db3cf258fc1", "5b8c729912bc4643a8c8c8c4aa5fb8ea", "a94c5e3bdff34abf94ab1c7ec75aa6b4", "ef33f311f2e341389dde1696f77660a0", "99a222c692c845c6afd98b309087b38d", "4962c2c08f7b4c78aa6e0ed4878d1b7b", "e25927736a8b4f2db7391399b779f2a4", "47b7ea61bac34455b00166d91b0f2fd1", "deaf8b93b1cb4a9c91fa5496df4f05b5", "79d9a3307f5847f9811b6c631cd29e74"]     # (run branch, #4098: all web files known to be refused for a filled hollow space)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
@@ -261,8 +261,6 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
         if row.get("mode", mode) == "robust":
             d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "places", in_g3ar, out], JUDGE_TIMEOUT_S)
             row.update({k: v for k, v in d.items() if k.startswith("pl_")} if isinstance(d, dict) and not dl and not dc else {"pl_error": "timeout" if dl else "crash"})
-            d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "shells", in_g3ar, out], JUDGE_TIMEOUT_S)
-            row.update({k: v for k, v in d.items() if k.startswith("sh_")} if isinstance(d, dict) and not dl and not dc else {"sh_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row

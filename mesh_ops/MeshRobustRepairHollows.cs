@@ -1086,7 +1086,10 @@ namespace gs
                 copies.Add(copy);
             }
             MeshRobustRepair.Trace.Add("walls " + walls.Count + ": copies " + (copies.Count - inWalls.Count));
-            return copies.Count > inWalls.Count ? with_walls(copies, moved) : null;
+            fits = copies.Count > inWalls.Count ? with_walls(copies, moved) : null;
+            if (fits != null)
+                MeshRobustRepair.Trace.Add("turned");
+            return fits;
         }
         // how far the rounding may move a vertex, by default (MeshRobustRepair.RoundingMaxDisplacement), as a share of the diagonal of the mesh
         const double MaxMoved = 1e-5;
