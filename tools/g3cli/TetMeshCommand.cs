@@ -32,11 +32,12 @@ namespace g3cli
         {
             var c = new Command() {
                 Name = "tetmesh",
-                Description = "Tetrahedral mesh of any input (MeshTetrahedralization: alpha wrap, Delaunay refinement, flips and smoothing; docs/algorithms/TET_MESHING.md): " +
-                    "a valid tet mesh of a closed, 2-manifold boundary that encloses the input at about 'offset' and follows its detail down to about 'alpha'. " +
+                Description = "Tetrahedral mesh of any input (MeshTetrahedralization). A closed input without size or wrap options is meshed without a wrap, within 0.1 % of its diagonal (docs/algorithms/ENVELOPE_TET_MESHING.md); every other one, and one where " +
+                    "that is refused, with an alpha wrap, Delaunay refinement, flips and smoothing (docs/algorithms/TET_MESHING.md): a boundary that encloses the input at about 'offset' and follows its detail down to about 'alpha' ('method' in the result says which). " +
+                    "Either way a valid tet mesh of a closed, 2-manifold boundary. " +
                     "Writes Medit .mesh, Gmsh .msh (4.1, or 2.2 with --format msh22) or VTK legacy .vtk (ASCII); no reader exists. Every boundary triangle has a marker " +
                     "(the group id of the nearest input triangle if the input has triangle groups, else its triangle id) and every tet a region id " +
-                    "(connected component); the file refs are marker + 1 and region + 1 (0 = unmarked). An input with an enclosed cavity fails with tet_status cavity_input unless fill_enclosed_cavities. Result: tet_status (success, or " +
+                    "(connected component); the file refs are marker + 1 and region + 1 (0 = unmarked). With the wrap, an input with an enclosed cavity fails with tet_status cavity_input unless fill_enclosed_cavities; without it the cavity stays empty. Result: tet_status (success, or " +
                     "point_limit_reached: a valid mesh, less refined (max_steiner_points or the work bound of the refinement), with a warning), counts, 'valid' (exact check), quality statistics and 'targets' " +
                     "(the min_dihedral and max_radius_edge targets checked on the output: counts and 'met' flags, not a proof), the marker distances " +
                     "(boundary centroid to nearest input triangle; with --deviation also the Hausdorff distance), and 'fidelity' (volume_drift against the input's signed volume, e.g. 0.41 for 41 % more, null for an open input, and the largest vertex distances both ways; success does not bound them). Other statuses fail with operation_failed " +
@@ -45,6 +46,7 @@ namespace g3cli
             c.Params.Add(Input());
             c.Params.Add(new Param("output", ParamType.String, "output tet mesh file (.mesh Medit, .msh Gmsh, .vtk VTK; see 'format')") { Required = true, Positional = true });
             c.Params.Add(new Param("format", ParamType.String, "auto: by the extension (.msh is Gmsh 4.1); medit; msh41; msh22 (Gmsh 2.2); vtk") { Enum = new[] { "auto", "medit", "msh41", "msh22", "vtk" }, Default = "auto" });
+            c.Params.Add(new Param("method", ParamType.String, "auto: without a wrap for a closed input if no size or wrap option is given, else, and if that is refused, with the alpha wrap; wrap: always the alpha wrap, whose tets enclose the input") { Enum = new[] { "auto", "wrap" }, Default = "auto" });
             c.Params.Add(new Param("relative_alpha", ParamType.Number, "bounding box diagonal divided by this gives the wrap's alpha (library default 40; larger follows the input more closely at more tets)"));
             c.Params.Add(new Param("relative_offset", ParamType.Number, "bounding box diagonal divided by this gives the wrap's offset (library default 600)"));
             c.Params.Add(new Param("min_dihedral", ParamType.Number, "target for the smallest dihedral angle in degrees (0 = off; library default 10): tets below it are worked on by the refinement and improvement, and counted in targets"));
@@ -68,6 +70,7 @@ namespace g3cli
                 string output = args.String("output");
                 TetMeshWriter.Format format = TetFormat(args.String("format"), output);
                 var tm = new MeshTetrahedralization((DMesh3)null) { MeasureDistance = true };
+                if (args.String("method") == "wrap") tm.Method = MeshTetrahedralization.TetMethod.AlphaWrap;
                 if (args.Has("relative_alpha")) tm.RelativeAlpha = AtMost(Positive(args, "relative_alpha"), 1000, "relative_alpha");
                 if (args.Has("relative_offset")) tm.RelativeOffset = AtMost(Positive(args, "relative_offset"), 100000, "relative_offset");
                 if (args.Has("min_dihedral")) {
@@ -173,7 +176,12 @@ namespace g3cli
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = output };
                 o["tet_status"] = tetStatus;
-                o["wrap_status"] = wrapStatus;
+                bool withoutWrap = tm.Counts.ContainsKey("envelope");
+                o["method"] = withoutWrap ? "without_wrap" : "wrap";
+                o["wrap_status"] = withoutWrap ? null : wrapStatus;
+                if (tm.EnvelopeRefusal != null) o["without_wrap_refusal"] = tm.EnvelopeRefusal;
+                if (tm.SmallPartsKept != null) o["small_parts_kept"] = tm.SmallPartsKept.Value;
+                if (tm.SmallPartsKept == false) warnings.Add("parts or hollow spaces below 1 % of the diagonal were lost, added or joined to others (see steps, small_*)");
                 o["format"] = ToSnake(format.ToString());
                 o["used_alpha"] = Val(tm.UsedAlpha);
                 o["used_offset"] = Val(tm.UsedOffset);
