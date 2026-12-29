@@ -16,7 +16,8 @@ namespace geometry3Sharp.Tests
         static DMesh3 And(params DMesh3[] parts) { var m = new DMesh3(); foreach (DMesh3 p in parts) MeshEditor.Append(m, p); return m; }
         static DMesh3 Turned(DMesh3 m) { var r = new DMesh3(m); r.ReverseOrientation(); return r; }
         static DMesh3 Crossing() => And(Box(0, 0, 0, 10, 10, 10), Box(5, 3, 4, 16, 7, 8));
-        static DMesh3 Open() { DMesh3 m = Box(0, 0, 0, 10, 10, 10); m.RemoveTriangle(m.TriangleIndices().First()); return new DMesh3(m, true); }
+        // (a loose triangle inside the box: open, and the wrap takes one try)
+        static DMesh3 Open() { DMesh3 m = Box(0, 0, 0, 10, 10, 10); m.AppendTriangle(m.AppendVertex(new Vector3d(4, 4, 5)), m.AppendVertex(new Vector3d(6, 4, 5)), m.AppendVertex(new Vector3d(5, 6, 5))); return m; }
         // (coarse edges, for the time of the tests)
         static void Coarse(MeshEnvelopeTetrahedralization e) { e.EdgeLength = 0.15; }
         static MeshTetrahedralization Tets(DMesh3 m, Action<MeshTetrahedralization> set = null) { var t = new MeshTetrahedralization(m) { EnvelopeForTest = Coarse }; set?.Invoke(t); t.Compute(); return t; }
@@ -110,10 +111,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IfBothRefuse_TheErrorHasBothReasons()
         {
-            // the wrap fills a slit of a tenth of its ball
-            DMesh3 input = And(Box(0, 0, 0, 40, 40, 10), Box(0, 0, 10.3, 40, 40, 20)); Action<MeshTetrahedralization> strict = x => x.MaxVolumeError = 0.0005;
-            MeshTetrahedralization w = Wrapped(input, strict), t = Tets(input, x => { strict(x); x.EnvelopeForTest = e => { Coarse(e); e.MaxTets = 10; }; });
-            Assert.Equal(TetStatus.InputNotFollowed, w.Status); Assert.Equal(w.Status, t.Status); Assert.StartsWith(w.Error, t.Error); Assert.EndsWith(t.EnvelopeRefusal, t.Error); AssertSame(w.Result, t.Result);
+            // (the wrap cannot keep the space inside empty, whatever its size)
+            DMesh3 input = And(Box(0, 0, 0, 10, 10, 10), Turned(Box(3, 3, 3, 7, 7, 7)));
+            MeshTetrahedralization w = Wrapped(input), t = Tets(input, x => x.EnvelopeForTest = e => { Coarse(e); e.MaxTets = 10; });
+            Assert.Equal((TetStatus.CavityInput, TetStatus.CavityInput), (w.Status, t.Status)); Assert.StartsWith(w.Error, t.Error); Assert.EndsWith(t.EnvelopeRefusal, t.Error); Assert.Null(t.Result); Assert.Equal(1, t.Counts["envelope_fallback"]);
         }
 
         [Fact]
