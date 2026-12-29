@@ -213,7 +213,8 @@ namespace g3 {
 
             ModifiedEdgesLastPass = 0;
             bool completed = true;
-            if (SeparateSweeps) {
+            if (skipEdges) {
+            } else if (SeparateSweeps) {
                 try {
                     begin_sizing();
                     foreach (Operations op in new[] { Operations.Split, Operations.Collapse, Operations.Flip }) {
@@ -279,11 +280,53 @@ namespace g3 {
             }
         }
 
+        // PROTOTYPE: which edges have anything to do is found in parallel; one core visits those, and the ones near an edit, in the usual order
+        internal bool TestAhead = false; internal static long AheadVisited, AheadTotal; internal static double AheadTestS, AheadLoopS;
+        bool may_change(int e)
+        {
+            EdgeConstraint k = constraints == null ? EdgeConstraint.Unconstrained : constraints.GetEdgeConstraint(e);
+            if (k.NoModifications) return false;
+            Index2i ev = mesh.GetEdgeV(e), et = mesh.GetEdgeT(e);
+            Vector3d A = mesh.GetVertex(ev.a), B = mesh.GetVertex(ev.b); double l2 = A.DistanceSquared(B);
+            if (sweepOperations == Operations.Flip) {
+                if (et.b == DMesh3.InvalidID || !k.CanFlip) return false;
+                Index2i ov = mesh.GetEdgeOpposingV(e);
+                int err(int v, int d) { if (!MeshIsClosed && mesh.IsBoundaryVertex(v)) return Math.Abs(d); int n = mesh.GetVtxEdgeCount(v); return Math.Abs(n + d - 6); }
+                if (err(ev.a, -1) + err(ev.b, -1) + err(ov.a, 1) + err(ov.b, 1) < err(ev.a, 0) + err(ev.b, 0) + err(ov.a, 0) + err(ov.b, 0)) return true;
+                return flip_removes_degenerate(ref A, ref B, ov.a, ov.b) || (MinTriangleQuality > 0 && flip_improves_poor(ref A, ref B, ov.a, ov.b));
+            }
+            edge_lengths(e, ref A, ref B, l2, k, out double lo, out double hi);
+            return sweepOperations == Operations.Collapse ? k.CanCollapse && l2 < lo * lo : k.CanSplit && l2 > hi * hi;
+        }
+        bool process_edges_ahead(int cur)
+        {
+            long t = Stopwatch.GetTimestamp(); int n = mesh.MaxEdgeID; var act = new bool[n]; bool done = false;
+            System.Threading.Tasks.Parallel.For(0, 64, q => { for (int e = (int)((long)n * q / 64), z = (int)((long)n * (q + 1) / 64); e < z; ++e) if (mesh.IsEdge(e)) act[e] = may_change(e); });
+            AheadTestS += sec(ref t);
+            void mark(int v) { if (v < 0 || !mesh.IsVertex(v)) return; foreach (int x in mesh.VtxEdgesFast(v)) if (x < n) act[x] = true; foreach (int x in mesh.VtxTrianglesFast(v)) { Index3i te = mesh.GetTriEdges(x); for (int j = 0; j < 3; ++j) if (te[j] < n) act[te[j]] = true; } }
+            do {
+                AheadTotal++;
+                if (act[cur] && mesh.IsEdge(cur)) {
+                    AheadVisited++;
+                    Index2i ev = mesh.GetEdgeV(cur), ov = mesh.GetEdgeOpposingV(cur);
+                    ProcessResult r = ProcessEdge(cur);
+                    if (r == ProcessResult.Ok_Collapsed || r == ProcessResult.Ok_Flipped || r == ProcessResult.Ok_Split) { ModifiedEdgesLastPass++; mark(ev.a); mark(ev.b); mark(ov.a); mark(ov.b); if (mesh.IsEdge(cur)) { Index2i e2 = mesh.GetEdgeV(cur); mark(e2.a); mark(e2.b); } }
+                }
+                cur = next_edge(cur, out done);
+            } while (!done);
+            AheadLoopS += sec(ref t);
+            return true;
+        }
+
+        internal static double VisitAgainFrom = 2;
+        bool still_far_too_long(int eid) { Index2i ev = mesh.GetEdgeV(eid); double limit = VisitAgainFrom * MaxEdgeLength; return mesh.GetVertex(ev.a).DistanceSquared(mesh.GetVertex(ev.b)) > limit * limit; }
+
         // ProcessEdge for every edge of the mesh; false: cancelled
         bool process_edges()
         {
             StageProgressReporter rep = activeProgress;
             int cur_eid = start_edges();
+            if (rep == null && TestAhead && sweepOperations != Operations.All) return process_edges_ahead(cur_eid);
             if (rep == null) {
                 bool done = false;
                 do {
@@ -296,6 +339,10 @@ namespace g3 {
                         return false;
                     cur_eid = next_edge(cur_eid, out done);
                 } while (done == false);
+                if (visitNewEdges && sweepOperations == Operations.Split)
+                    for (int eid = nMaxEdgeID, last = mesh.MaxEdgeID; eid < last; ++eid)
+                        if (mesh.IsEdge(eid) && still_far_too_long(eid) && ProcessEdge(eid) == ProcessResult.Ok_Split)
+                            ModifiedEdgesLastPass++;
                 return true;
             }
 

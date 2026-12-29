@@ -138,8 +138,14 @@ namespace g3 {
                     vNewPos = vB;
                     // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
                     nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
+                    if (KeepRule == 0) {
                     if (nearTested == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
                         goto abort_collapse;
+                    } else {
+                        bool other = (nearTested == false || KeepRule == 2) && collapse_stays_near(b, a, ref vA, maxEdgeLen);
+                        if (!nearTested && !other) goto abort_collapse;
+                        if (!nearTested || (other && longest_after(b, a, vA) < longest_after(a, b, vB))) { iKeep = a; iCollapse = b; vNewPos = vA; nearTested = true; }
+                    }
                     if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
                         iKeep = a; iCollapse = b;
                         vNewPos = vA; nearTested = false;
@@ -185,6 +191,9 @@ namespace g3 {
                     goto abort_collapse;
                 }
 
+                if (seamVertices > 0 && collapse_joins_seam(iKeep, iCollapse))
+                    goto abort_collapse;
+
                 if (MaxDeviation > 0 && collapse_leaves_band(a, b, vNewPos)) {
                     DeviationRejected++;
                     goto abort_collapse;
@@ -228,7 +237,7 @@ namespace g3 {
 
 			// if this is not a boundary edge, maybe we want to flip
 			bool bTriedFlip = false;
-			if ( EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && bIsBoundaryEdge == false ) {
+			if ( EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && bIsBoundaryEdge == false && (c < seamVertices && d < seamVertices) == false ) {
 
                 // can we do this more efficiently somehow?
                 bool a_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(a));
@@ -385,6 +394,8 @@ namespace g3 {
         const int GradeDepth = 32;
 
         // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
+        internal static int KeepRule = 0;
+        double longest_after(int v, int other, Vector3d p) { double m = 0; foreach (int x in mesh.VtxVerticesFast(v)) if (x != other) m = Math.Max(m, mesh.GetVertex(x).DistanceSquared(p)); return m; }
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)
         {
             double max2 = maxEdgeLen * maxEdgeLen;

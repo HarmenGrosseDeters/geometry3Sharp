@@ -188,6 +188,9 @@ static class Program
         return new Outcome { Mesh = again, Status = MeshRepairMetrics.HasSelfIntersections(again) ? "CrossingsLeft" : "Repeated" };
     }
 
+    static readonly bool Cured = Environment.GetEnvironmentVariable("G3_CURE") == "1";
+    static int Threads = 0;     // of the arms on patches, 0: all
+
     static Op[] MakeDefaultOps()
     {
         var list = new List<Op>();
@@ -215,7 +218,35 @@ static class Program
             } });
         }
         list.Add(Ops[0]);
-        return list.ToArray();
+        // on patches in parallel (pilot, #2229)
+        foreach (var (name, ratio) in new[] { ("r50", 0.5), ("r25", 0.25), ("r10", 0.1) })
+            foreach (string arm in new[] { "par", "onpar", "oneround" }) {
+                if (arm == "oneround" && name != "r10") continue;
+                double q = ratio; string how = arm;
+                list.Add(new Op { Name = name + "_" + arm, Limit = m => 0, Apply = (input, s) => {
+                    int n = Math.Max(4, (int)(s.Target * q));
+                    var m = new DMesh3(input);
+                    Reducer.LastPatches = 0; Reducer.FinishInPatches = Cured;
+                    Reducer.ReduceInPatches(m, n, how == "onpar" ? r => r.PreventSelfIntersections = true : (Action<Reducer>)null, 16000, how == "oneround" ? 1 : 2, Threads);
+                    s.Row["patches"] = Reducer.LastPatches;
+                    bool repeat = how == "onpar" && MeshRepairMetrics.HasSelfIntersections(m);
+                    s.Row["serial_again"] = repeat;
+                    return new Outcome { Mesh = repeat ? Reduced(input, n, false, true) : m };
+                } });
+            }
+        list.Add(new Op { Name = "remesh_par", VolumeRule = true, Limit = m => ScaleOf(m).H, Apply = (input, s) => {
+            var m = new DMesh3(input);
+            var target = MeshProjectionTarget.Auto(input);
+            Remesher Make(DMesh3 x) { var r = new Remesher(x); r.SetTargetEdgeLength(s.H); r.SetProjectionTarget(target); return r; }
+            var whole = Make(m);
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(whole, 30);
+            var cons = whole.Constraints ?? new MeshConstraints();
+            for (int k = 0; k < 7; ++k) Remesher.PatchedPass(m, cons, Make, k, 12000, true, Threads);
+            s.Row["patches"] = Remesher.LastPatches;
+            return new Outcome { Mesh = m };
+        } });
+        string only = Environment.GetEnvironmentVariable("G3_ARMS");
+        return only == null ? list.ToArray() : list.Where(o => only.Split(',').Contains(o.Name)).ToArray();
     }
 
     // the wider quality measures (bars on #2229, comment 8147413344): library classes only
@@ -285,6 +316,22 @@ static class Program
                     row["same_as"] = twin; row["same_bits"] = SameBits(a.Mesh, other, 1);
                     if ((bool)row["same_bits"]) { Console.WriteLine(JsonSerializer.Serialize(row)); Console.Out.Flush(); return; }
                 }
+            }
+            if (Environment.GetEnvironmentVariable("G3_ARMS") != null) {
+                // the time is the median of 3 further runs; the arms on patches also with 1, 2 and 4 threads
+                var times = new List<double>();
+                bool same = true;
+                for (int k = 0; k < 3; ++k) {
+                    sw.Restart(); Outcome again = op.Apply(input, s); times.Add(sw.Elapsed.TotalSeconds);
+                    same &= SameBits(a.Mesh, again.Mesh, 1);
+                }
+                times.Sort(); row["seconds"] = Math.Round(times[1], 3); row["times"] = times.Select(x => Math.Round(x, 3)).ToArray();
+                if (row.ContainsKey("patches"))
+                    foreach (int n in new[] { 1, 2, 4 }) {
+                        Threads = n; sw.Restart(); Outcome again = op.Apply(input, s); row["seconds_" + n] = Math.Round(sw.Elapsed.TotalSeconds, 3); Threads = 0;
+                        same &= SameBits(a.Mesh, again.Mesh, 1);
+                    }
+                row["same_runs"] = same;
             }
             sw.Restart();
             var faults = Judge(input, a.Mesh, op.Limit(input), op.VolumeRule, row);

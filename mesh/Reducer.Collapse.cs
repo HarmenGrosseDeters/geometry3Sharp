@@ -314,6 +314,9 @@ namespace g3
             } else
                 vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
+            if (seamVertices > 0 && collapse_joins_seam(iKeep, iCollapse))
+                return ProcessResult.Ignored_Constrained;
+
             // Constraints can change the queued optimum, so certify the point that will actually be kept.
             if (enforceQuadricBudget && !(evaluate(ref EdgeQuadrics[edgeID].q, vNewPos) <= frame_error_limit(MaxQuadricError))) {
                 retVal = ProcessResult.Ignored_ExceedsQuadricError;
