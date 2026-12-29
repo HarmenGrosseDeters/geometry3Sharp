@@ -136,14 +136,16 @@ if (wrap.Compute()) {
 
 ### Choosing alpha
 
-There is no alpha that is right for everyone: it depends on the input and on what the wrap is for. The wrap closes gaps narrower than about `2 * Alpha`; that can be the aim or a loss. The default is a coarse start value, not a recommendation.
+There is no alpha that is right for everyone: it depends on the input and on what the wrap is for. The wrap closes gaps narrower than about `2 * Alpha`; that can be the aim or a loss. For straight slots the limit is lower, see below the table. The default is a coarse start value, not a recommendation.
 
 | Purpose | `Alpha` | What real files showed (Thingi10K and web models) |
 |---|---|---|
 | Rough hull, closed gaps are wanted | diagonal / 20 (default) or larger | Closes gaps below about a tenth of the diagonal: 21 % and 29 % of the visible surface on the median file. |
-| Close gaps up to a known width | at least half that width | Gaps wider than about `2 * (Alpha + Offset)` stay open |
+| Close gaps up to a known width | at least two thirds of that width | Half is not enough for straight slots, see below |
 | Keep the overall shape, close small gaps | diagonal / 100 | Closes gaps below about a fiftieth of the diagonal: 1.0 % and 4.0 % on the median file |
 | Keep the shape for 3D printing | at most 0.25 mm | Closes gaps below about 0.5 mm: 0 and 0.6 % on the median file |
+
+On built blocks with a slot or hole through them, at the default ratio of offset to alpha: slots up to `1.5 * Alpha` wide stayed closed, from about `1.6 * Alpha` on the wrap went in, and from about `1.8 * Alpha` on it went through most of the depth. Round and square holes stayed closed up to nearly `2 * Alpha`. Above about `2 * (Alpha + Offset)` both stay open.
 
 A smaller alpha costs time and triangles, both roughly with `1 / Alpha²`. The shares are `LostSurfaceShare`, on the files of the table below.
 
