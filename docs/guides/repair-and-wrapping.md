@@ -56,7 +56,7 @@ More: [`MeshAutoRepair`](#meshautorepair--meshpostrepaircleanup).
 foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToArray()) {
     var fill = new AutoHoleFill(mesh, loop);
     if (!fill.Apply())
-        Console.WriteLine("hole left open");
+        Console.WriteLine($"hole left open: {fill.FailureReason}");
 }
 ```
 

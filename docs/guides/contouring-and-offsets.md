@@ -28,10 +28,10 @@ var offset = new MeshOffset(mesh, 0.1) { RelativeCellSize = 0.35 };
 if (offset.Compute())
     Console.WriteLine($"{offset.Result.TriangleCount} triangles");
 else
-    Console.WriteLine($"offset failed: {offset.ResultStatus}");
+    Console.WriteLine($"offset failed: {offset.Error}");
 ```
 
-`MeshOffset` reports failures through `ResultStatus` (`MeshOffset.Status`); it has no `Error` property. On `NotClosed` or `InvalidInput`, repair the mesh first ([Repair a broken file](repair-and-wrapping.md#repair-a-broken-file)). More: [certified mesh offset](#certified-mesh-offset-meshoffset).
+After a false `Compute()`, `Error` says why, and `ResultStatus` (`MeshOffset.Status`) is the same as a value. On `NotClosed` or `InvalidInput`, repair the mesh first ([Repair a broken file](repair-and-wrapping.md#repair-a-broken-file)). More: [certified mesh offset](#certified-mesh-offset-meshoffset).
 
 ### Hollow a part
 
@@ -41,7 +41,7 @@ Subtract a certified inward offset from the closed solid. Check `Compute()` and 
 double w = 0.1;   // wall thickness
 var inner = new MeshOffset(mesh, -w) { RelativeCellSize = 0.35 };
 if (!inner.Compute()) {
-    Console.WriteLine($"offset failed: {inner.ResultStatus}");
+    Console.WriteLine($"offset failed: {inner.Error}");
 } else if (!inner.BandCertified) {
     Console.WriteLine($"inner wall is not certified (deviation {inner.BandDeviation}); try a smaller RelativeCellSize");
 } else {
