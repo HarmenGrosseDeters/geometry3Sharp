@@ -48,6 +48,8 @@ static class Program
                     return RunRepair(args);
                 case "damage":
                     return RunDamage(args);
+                case "places":
+                    return RunPlaces(args);
                 case "differ":
                     return RunDiffer(args);
                 default:
@@ -171,6 +173,78 @@ static class Program
             ("dmg_parts", parts.ToString(CultureInfo.InvariantCulture)),
             ("dmg_crossing_pairs", pairs == null ? "null" : Convert.ToString(pairs, CultureInfo.InvariantCulture)),
             ("dmg_crossings", pairs == null ? "null" : share(Convert.ToDouble(pairs), mesh.TriangleCount)) }));
+        return 0;
+    }
+
+    /// <summary>(run branch) What the file has where the result is solid and the file is not: the largest such place where its winding number is near 0 (added) and where it is not (unclear), each with the
+    /// winding number of the file there and that of every part alone. A body stored inside out has -1 of its own in both; a hollow space has -1 inside a body only</summary>
+    static int RunPlaces(string[] args)
+    {
+        DMesh3 file = ReadG3ar(args[1], out _), result = ReadG3ar(args[2], out _);
+        var parts = PartsByPosition(file);
+        var trees = new List<DMeshAABBTree3>();
+        var about = new List<string>();
+        double diagonal = file.GetBounds().DiagonalLength;
+        foreach (List<int> p in parts) {
+            DMesh3 m = new DSubmesh3(file, p).SubMesh;
+            var t = new DMeshAABBTree3(m, true);
+            t.FastWindingNumber(Vector3d.Zero);
+            trees.Add(t);
+            Vector3d c = m.GetBounds().Center;
+            double volume = 0;
+            var open = new Dictionary<(Vector3d, Vector3d), int>();
+            foreach (int i in m.TriangleIndices()) {
+                Vector3d a = m.GetTriVertex(i, 0), b = m.GetTriVertex(i, 1), d = m.GetTriVertex(i, 2);
+                volume += (a - c).Dot((b - c).Cross(d - c)) / 6;
+                foreach ((Vector3d x, Vector3d y) in new[] { (a, b), (b, d), (d, a) }) {
+                    open[(x, y)] = open.GetValueOrDefault((x, y)) + 1;
+                    open[(y, x)] = open.GetValueOrDefault((y, x)) - 1;
+                }
+            }
+            about.Add($"[{m.TriangleCount}, {FmtDouble(SizeOf(file, p) / diagonal)}, {FmtDouble(volume / Math.Pow(diagonal, 3))}, {open.Values.Where(v => v > 0).Sum()}]");
+        }
+        var ofFile = new DMeshAABBTree3(file, true);
+        var ofResult = new DMeshAABBTree3(result, true);
+        ofFile.FastWindingNumber(Vector3d.Zero);
+        ofResult.FastWindingNumber(Vector3d.Zero);
+        AxisAlignedBox3d box = file.GetBounds();
+        double h = Math.Max(box.Width, Math.Max(box.Height, box.Depth)) / 90;
+        var differ = new Dictionary<Vector3i, int>();
+        Vector3d at(Vector3i q) => box.Min + h * new Vector3d(q.x + 0.503, q.y + 0.507, q.z + 0.499);
+        for (int x = 0; x * h < box.Width; ++x)
+            for (int y = 0; y * h < box.Height; ++y)
+                for (int z = 0; z * h < box.Depth; ++z) {
+                    var q = new Vector3i(x, y, z);
+                    double w = ofFile.FastWindingNumber(at(q));
+                    if (w <= 0.5 && ofResult.FastWindingNumber(at(q)) > 0.5)
+                        differ[q] = Math.Abs(w) <= 0.25 ? 0 : 1;
+                }
+        var row = new List<(string, string)> { ("pl_parts", "[" + string.Join(", ", about) + "]") };
+        foreach (int kind in new[] { 0, 1 }) {
+            var largest = new List<Vector3i>();
+            var seen = new HashSet<Vector3i>();
+            foreach (Vector3i c in differ.Keys.Where(q => differ[q] == kind)) {
+                if (!seen.Add(c))
+                    continue;
+                var place = new List<Vector3i> { c };
+                for (int i = 0; i < place.Count; ++i)
+                    for (int k = 0; k < 27; ++k) {
+                        var next = new Vector3i(place[i].x + k % 3 - 1, place[i].y + k / 3 % 3 - 1, place[i].z + k / 9 - 1);
+                        if (differ.TryGetValue(next, out int other) && other == kind && seen.Add(next))
+                            place.Add(next);
+                    }
+                if (place.Count > largest.Count)
+                    largest = place;
+            }
+            string name = kind == 0 ? "pl_added" : "pl_unclear";
+            row.Add((name + "_cells", largest.Count.ToString(CultureInfo.InvariantCulture)));
+            if (largest.Count == 0)
+                continue;
+            var some = Enumerable.Range(0, 200).Select(i => at(largest[(int)((long)i * largest.Count / 200)])).ToList();
+            row.Add((name + "_file", FmtDouble(some.Average(p => ofFile.FastWindingNumber(p)))));
+            row.Add((name + "_by_part", "[" + string.Join(", ", trees.Select(t => FmtDouble(Math.Round(some.Average(p => t.FastWindingNumber(p)), 3)))) + "]"));
+        }
+        Console.WriteLine(JsonObj(row.ToArray()));
         return 0;
     }
 

@@ -54,14 +54,8 @@ NOT_WRONG = ("right", "refused", "timeout", "crash", "not_judged", *LOOK)
 
 
 # (run branch, #4098: the beta test of light damage. The pilot: two results that lack or fill something one can see, 04ea461b without a mark, and three that are good or name what is missing)
-PILOT = ["1200c6948d79410a9fa822f9421ad7cd",
-         "c72983becf164a05b24f60624502cd78",
-         "2a558cfc64d340748f5e34b7741f82ab",
-         "8c7f3ac252c340cfa579e227f072ba3d",
-         "edbbe38fa8574fb781ca895ee5448aad",
-         "d358cce4a8b0488fae0a2c0dbf02277d",
-         "661e5eb72ba94a5e8ecb1b9db25036ec",
-         "75c9e68d988a44cd8d21075292df8df4"]     # (run branch, #4098: files with 0.1 to 1 % lost surface, and doubted results without a mark)
+PILOT = ["edbbe38fa8574fb781ca895ee5448aad",
+         "1abbb454980e4e45a531756edf9cff4d"]     # (run branch, #4098: what does the file have where only the result is solid?)
 LID, PLACE, UNCLEAR, SEEN, AWAY = 0.001, 0.001, 0.01, 0.001, 0.01
 
 
@@ -265,6 +259,9 @@ def repair_and_judge(in_g3ar, mode, td, paired=False):
     if not paired and os.path.exists(out) and not late and not crashed:      # (run branch: where the solids of file and result differ)
         d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "differ", in_g3ar, out], JUDGE_TIMEOUT_S)
         row.update({k: v for k, v in d.items() if k.startswith("df_")} if isinstance(d, dict) and not dl and not dc else {"df_error": "timeout" if dl else "crash"})
+        if row.get("mode", mode) == "robust":
+            d, _, dl, dc, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "places", in_g3ar, out], JUDGE_TIMEOUT_S)
+            row.update({k: v for k, v in d.items() if k.startswith("pl_")} if isinstance(d, dict) and not dl and not dc else {"pl_error": "timeout" if dl else "crash"})
     if isinstance(j, dict):
         row.update({k: v for k, v in j.items() if not k.endswith("signed_volume") or mode in PAIR})
     return row
@@ -548,7 +545,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--source", choices=sorted(LISTS), required=True); p.add_argument("--first", type=int, default=0)
     p.add_argument("--count", type=int, default=5); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
-    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust,robust_old")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("rows"); p.add_argument("--data", required=True); p.add_argument("--modes", default="robust")
     p = sp.add_parser("summary"); p.add_argument("rows", nargs="+"); p.add_argument("--planned", type=int, default=0)
     p.add_argument("--shards", type=int, default=0); p.add_argument("--without", default="", help="ids to leave out, separated by commas")
     p = sp.add_parser("meshfix-tool"); p.add_argument("mode", choices=sorted(MESHFIX)); p.add_argument("input"); p.add_argument("out")
