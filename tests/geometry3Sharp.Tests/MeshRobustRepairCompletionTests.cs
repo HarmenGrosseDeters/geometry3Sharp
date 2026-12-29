@@ -431,11 +431,14 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Join(Ball(0, 1), Above(0.07), Box(4, 0.2));
             MeshRobustRepair off = Losing(input, false), all = Losing(input);
             int calls = 0, count = 0;
+            // (without the hint to a wrap: it would ask once more, after the end)
+            all.WrapInput = MeshRobustRepair.InputWraps.None;
             all.CancelF = () => { ++calls; return false; };
             Assert.False(all.Apply());
             Assert.False(off.Apply());
             Assert.Equal(1, all.LostPartsPutBack);
             MeshRobustRepair r = Losing(input);
+            r.WrapInput = MeshRobustRepair.InputWraps.None;
             r.CancelF = () => ++count >= calls;
             Assert.False(r.Apply());
             Assert.Equal(0, r.LostPartsPutBack);
