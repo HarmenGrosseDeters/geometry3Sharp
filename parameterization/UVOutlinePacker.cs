@@ -1,0 +1,808 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Experimental outline-packing prototype beside UVPacker (#4508, test-only branch, no PR).
+// The coarse bitmask occupancy grid and dilation approach follows the idea of jpcy/xatlas (MIT License,
+// https://github.com/jpcy/xatlas); this C# implementation is written from scratch and uses exact 2D
+// triangle-AABB conservative rasterization, Euclidean disc Minkowski dilation (not Chebyshev), proper
+// det=+1 0/90/180/270 degree rotations (no transpose/inversion), exact UVOverlap validation, and
+// fallback to UVPacker whenever coverage does not improve or any check fails.
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    /// <summary>
+    /// Experimental outline-based UV chart packer (prototype beside <see cref="UVPacker"/>).
+    /// Places true rasterized chart outlines (conservatively rasterized and dilated by Euclidean
+    /// <see cref="Padding"/>) onto a coarse <c>ulong</c> bitmask grid, trying proper 0/90/180/270
+    /// degree rotations so concave/curved strips can interlock and small charts can tuck into voids.
+    /// Falls back to <see cref="UVPacker"/> if the outline layout does not strictly beat its coverage,
+    /// lowers padding, overflows float, or introduces any overlap, inversion, or collapsed triangle.
+    /// </summary>
+    public class UVOutlinePacker
+    {
+        public DMesh3 Mesh;
+        /// <summary> UV per vertex id; null uses vertex UVs from <see cref="Mesh"/>. </summary>
+        public IList<Vector2d> UV;
+        /// <summary> Minimum gap between charts and to the unit-square border. </summary>
+        public double Padding = 0.005;
+        /// <summary> Scale each chart so its UV area matches its 3D surface area. </summary>
+        public bool ScaleChartsToSurfaceArea = true;
+        /// <summary> Coarse occupancy grid resolution (cells per unit-square side). </summary>
+        public int GridResolution = 512;
+        /// <summary> Try 4 proper rotations (0, 90, 180, 270 deg) instead of 2 (0, 90 deg). </summary>
+        public bool AllowFourRotations = true;
+        /// <summary> Number of binary-search iterations on the uniform chart scale. </summary>
+        public int ScaleSearchIterations = 12;
+        /// <summary> Optional per-triangle chart ids (if null, connected UV components are used). </summary>
+        public int[] InputTriangleChart;
+
+        public ParameterizationResult Result;
+        public int ChartCount;
+        public int[] TriangleChart;
+        public double Coverage;
+        public double AchievedPadding;
+        public bool UsedFallback;
+        public string FallbackReason;
+        public double ScaleUsed;
+        public double GridCellSize;
+        public double MinBorderDistance;
+        public double MinChartGap;
+        public UVOverlap FinalOverlap;
+        public int CollapsedCount;
+        public int BinarySearchSteps;
+        public int PlacementChecks;
+
+        public UVOutlinePacker(DMesh3 mesh)
+        {
+            Mesh = mesh;
+        }
+
+        class Chart
+        {
+            public int Index;
+            public int MinTid;
+            public List<int> Verts = new List<int>();
+            public List<int> Tris = new List<int>(); // index triples into Verts (local indices)
+            public Vector2d[] LocalP;                 // oriented to ContMinBox2, shifted to [0, W] x [0, H], surface-area scaled
+            public double W, H;
+            public double BoxArea;
+            public double UvArea;
+            public double SurfArea;
+            public bool Degenerate;
+        }
+
+        struct NonZeroWord
+        {
+            public int Row;
+            public int Word;
+            public ulong Bits;
+        }
+
+        struct Mask
+        {
+            public int W, H;
+            public int WordsPerRow;
+            public ulong[] Data;
+            public NonZeroWord[] NonZero; // sorted by descending popcount for fast early rejection
+            public int ProbeRow;
+            public int ProbeCol;
+        }
+
+        public ParameterizationResult Compute()
+        {
+            UsedFallback = false;
+            FallbackReason = null;
+            BinarySearchSteps = 0;
+            PlacementChecks = 0;
+
+            var baseline = new UVPacker(Mesh) {
+                UV = UV,
+                Padding = Padding,
+                ScaleChartsToSurfaceArea = ScaleChartsToSurfaceArea
+            };
+            ParameterizationResult baseRes = baseline.Compute();
+            if (!baseRes.Succeeded) {
+                Result = baseRes;
+                UsedFallback = true;
+                FallbackReason = "baseline failed: " + baseRes.Error;
+                return Result;
+            }
+
+            if (GridResolution < 32 || GridResolution > 2048) {
+                return UseBaseline(baseline, baseRes, "unsupported grid resolution");
+            }
+            if (Padding < 0 || Padding >= UVPacker.MaxPadding) {
+                return UseBaseline(baseline, baseRes, "invalid padding");
+            }
+
+            IList<Vector2d> srcUV = UV;
+            if (srcUV == null) {
+                if (!Mesh.HasVertexUVs)
+                    return UseBaseline(baseline, baseRes, "mesh has no vertex UVs");
+                var arr = new Vector2d[Mesh.MaxVertexID];
+                foreach (int v in Mesh.VertexIndices())
+                    arr[v] = (Vector2d)Mesh.GetVertexUV(v);
+                srcUV = arr;
+            }
+
+            List<Chart> charts = ExtractCharts(srcUV, baseline.TriangleChart, baseline.ChartCount, out double totalSurfArea, out double totalUvArea);
+            if (charts.Count == 0 || !(totalUvArea > 0)) {
+                return UseBaseline(baseline, baseRes, "empty or zero-area charts");
+            }
+
+            // Use baseline's exact uniform scale as the lower bracket.
+            // In baseline, each chart's UV area in [0, 1]^2 sums to baseline.Coverage.
+            // Since LocalP is already scaled so sum(LocalP tri area) == totalUvArea (or totalSurfArea),
+            // chart scale s maps LocalP directly into unit square [0, 1]^2.
+            double baseArea = 0.0;
+            foreach (Chart c in charts) baseArea += c.UvArea;
+            if (!(baseArea > 0) || !MathUtil.IsFinite(baseArea)) {
+                return UseBaseline(baseline, baseRes, "invalid local UV area");
+            }
+
+            int G = GridResolution;
+            GridCellSize = 1.0 / G;
+            double padCellsF = Padding * G;
+            int margin = (int)Math.Ceiling(padCellsF);
+            int usable = G - 2 * margin;
+            if (usable < 4) {
+                return UseBaseline(baseline, baseRes, "padding leaves no grid room");
+            }
+
+            // Precompute Euclidean disc dilation offsets for exact conservative separation >= Padding.
+            // Two unit grid squares offset by (dx, dy) have minimum Euclidean distance
+            // sqrt(max(0, |dx|-1)^2 + max(0, |dy|-1)^2). Block every offset strictly below padCellsF.
+            var dilateOffsets = BuildDilateOffsets(padCellsF);
+
+            // Compute scale bounds in LocalP -> [0, 1] units.
+            double sBase = Math.Sqrt(baseline.Coverage / baseArea);
+            double sMaxArea = Math.Sqrt(((double)usable * usable) / ((double)G * G * baseArea));
+            double maxDim = 0.0;
+            foreach (Chart c in charts) {
+                double d = Math.Max(c.W, c.H);
+                if (d > maxDim) maxDim = d;
+            }
+            double sMaxDim = maxDim > 0 ? (usable - 1.0) / (G * maxDim) : sMaxArea;
+            double hi = Math.Min(sMaxArea, sMaxDim);
+            // Start lo slightly below sBase because coarse rounding can differ by ~1 cell.
+            double lo = sBase * 0.99;
+
+            if (!(hi > lo)) {
+                return UseBaseline(baseline, baseRes, "no scale room above baseline");
+            }
+
+            // Sort charts deterministically: largest bounding-box area first.
+            charts.Sort((a, b) => {
+                int cmp = b.BoxArea.CompareTo(a.BoxArea);
+                if (cmp != 0) return cmp;
+                cmp = Math.Max(b.W, b.H).CompareTo(Math.Max(a.W, a.H));
+                if (cmp != 0) return cmp;
+                cmp = b.Verts.Count.CompareTo(a.Verts.Count);
+                if (cmp != 0) return cmp;
+                return a.MinTid.CompareTo(b.MinTid);
+            });
+
+            int rotCount = AllowFourRotations ? 4 : 2;
+            int atlasWords = (G + 63) >> 6;
+            var atlas = new ulong[G * atlasWords];
+
+            // Record best valid placement.
+            bool haveBest = false;
+            double bestScale = 0.0;
+            int[] bestX = new int[charts.Count];
+            int[] bestY = new int[charts.Count];
+            int[] bestRot = new int[charts.Count];
+            int[] curX = new int[charts.Count];
+            int[] curY = new int[charts.Count];
+            int[] curRot = new int[charts.Count];
+
+            // Binary search directly in [lo, hi] for strictly > baseline.Coverage.
+            for (int it = 0; it < ScaleSearchIterations; ++it) {
+                if (haveBest && hi - lo <= 0.002 * sBase)
+                    break;
+                double mid = 0.5 * (lo + hi);
+                BinarySearchSteps++;
+                if (TryPackAtScale(charts, mid, G, margin, atlasWords, atlas, dilateOffsets, rotCount, curX, curY, curRot)) {
+                    haveBest = true;
+                    bestScale = mid;
+                    Array.Copy(curX, bestX, charts.Count);
+                    Array.Copy(curY, bestY, charts.Count);
+                    Array.Copy(curRot, bestRot, charts.Count);
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+
+            if (!haveBest) {
+                return UseBaseline(baseline, baseRes, "no outline layout fit above baseline scale");
+            }
+
+            // Materialize double UVs in [0, 1]^2 using exact rotated integer cell extents matching RotateMask.
+            Vector2d[] outUV = new Vector2d[Mesh.MaxVertexID];
+            double cellInv = 1.0 / G;
+            for (int ci = 0; ci < charts.Count; ++ci) {
+                Chart c = charts[ci];
+                double s = bestScale;
+                double wCell = Math.Max(1, Math.Ceiling(c.W * s * G)) * cellInv;
+                double hCell = Math.Max(1, Math.Ceiling(c.H * s * G)) * cellInv;
+                double ox = bestX[ci] * cellInv;
+                double oy = bestY[ci] * cellInv;
+                int rot = bestRot[ci];
+                for (int k = 0; k < c.Verts.Count; ++k) {
+                    Vector2d p = c.LocalP[k];
+                    double px = p.x * s;
+                    double py = p.y * s;
+                    // Proper CCW 90-degree rotations (det = +1): preserve exact triangle orientation and cell bounds.
+                    double rx, ry;
+                    switch (rot) {
+                        case 1: rx = hCell - py; ry = px; break;
+                        case 2: rx = wCell - px; ry = hCell - py; break;
+                        case 3: rx = py; ry = wCell - px; break;
+                        default: rx = px; ry = py; break;
+                    }
+                    outUV[c.Verts[k]] = new Vector2d(ox + rx, oy + ry);
+                }
+            }
+
+            // Verify finite float UVs and coverage strictly above baseline.
+            double cov = 0.0;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                cov += 0.5 * Math.Abs((outUV[t.b] - outUV[t.a]).Cross(outUV[t.c] - outUV[t.a]));
+            }
+            if (cov <= baseline.Coverage) {
+                return UseBaseline(baseline, baseRes, $"outline coverage {cov:F4} <= baseline {baseline.Coverage:F4}");
+            }
+            foreach (int vid in Mesh.VertexIndices()) {
+                Vector2f f = (Vector2f)outUV[vid];
+                if (!MathUtil.IsFinite(f.x) || !MathUtil.IsFinite(f.y) || f.x < 0 || f.x > 1 || f.y < 0 || f.y > 1)
+                    return UseBaseline(baseline, baseRes, "non-finite or out-of-range float UV");
+            }
+
+            // Exact overlap, inversion, and collapsed-triangle check across ALL charts (within + cross-chart).
+            UVOverlap ov = UVOverlap.Compute(Mesh, outUV);
+            int collapsed = UVAtlasGenerator.CollapsedTriangles(Mesh, ov);
+            if (ov.OverlappingPairs > 0 || ov.InvertedTriangles > 0 || collapsed > 0) {
+                return UseBaseline(baseline, baseRes, $"exact check failed: ov={ov.OverlappingPairs} inv={ov.InvertedTriangles} col={collapsed}");
+            }
+
+            // Exact Euclidean border & cross-chart separation check against requested Padding (or baseline's lowered padding).
+            MeasurePadding(outUV, baseline.TriangleChart, out double minBorder, out double minGap);
+            double minReqPad = Math.Min(Padding, baseline.AchievedPadding) - 1e-12;
+            if (minBorder < minReqPad || minGap < minReqPad) {
+                return UseBaseline(baseline, baseRes, $"achieved padding too small: border={minBorder:F6} gap={minGap:F6} req={minReqPad:F6}");
+            }
+
+            Result = new ParameterizationResult() {
+                Status = ParameterizationStatus.Success,
+                UV = outUV,
+                Converged = true,
+                Distortion = ParameterizationDistortion.Compute(Mesh, outUV)
+            };
+            ChartCount = baseline.ChartCount;
+            TriangleChart = baseline.TriangleChart;
+            Coverage = cov;
+            AchievedPadding = Math.Min(minBorder, minGap);
+            ScaleUsed = bestScale;
+            MinBorderDistance = minBorder;
+            MinChartGap = minGap;
+            FinalOverlap = ov;
+            CollapsedCount = collapsed;
+            return Result;
+        }
+
+        ParameterizationResult UseBaseline(UVPacker baseline, ParameterizationResult baseRes, string reason)
+        {
+            UsedFallback = true;
+            FallbackReason = reason;
+            Result = baseRes;
+            ChartCount = baseline.ChartCount;
+            TriangleChart = baseline.TriangleChart;
+            Coverage = baseline.Coverage;
+            AchievedPadding = baseline.AchievedPadding;
+            FinalOverlap = UVOverlap.Compute(Mesh, baseRes.UV);
+            CollapsedCount = UVAtlasGenerator.CollapsedTriangles(Mesh, FinalOverlap);
+            return Result;
+        }
+
+        List<Chart> ExtractCharts(IList<Vector2d> srcUV, int[] triChart, int chartCount, out double totalSurfArea, out double totalUvArea)
+        {
+            totalSurfArea = 0.0;
+            totalUvArea = 0.0;
+            var byChart = new Chart[chartCount];
+            var vMaps = new Dictionary<int, int>[chartCount];
+            for (int i = 0; i < chartCount; ++i) {
+                byChart[i] = new Chart() { Index = i, MinTid = int.MaxValue };
+                vMaps[i] = new Dictionary<int, int>();
+            }
+            foreach (int tid in Mesh.TriangleIndices()) {
+                int ci = InputTriangleChart != null ? InputTriangleChart[tid] : triChart[tid];
+                if (ci < 0 || ci >= chartCount) continue;
+                Chart c = byChart[ci];
+                if (tid < c.MinTid) c.MinTid = tid;
+                Index3i t = Mesh.GetTriangle(tid);
+                c.SurfArea += Mesh.GetTriArea(tid);
+                c.UvArea += 0.5 * Math.Abs((srcUV[t.b] - srcUV[t.a]).Cross(srcUV[t.c] - srcUV[t.a]));
+                var map = vMaps[ci];
+                for (int j = 0; j < 3; ++j) {
+                    int vid = t[j];
+                    if (!map.TryGetValue(vid, out int li)) {
+                        li = c.Verts.Count;
+                        map[vid] = li;
+                        c.Verts.Add(vid);
+                    }
+                    c.Tris.Add(li);
+                }
+            }
+
+            var list = new List<Chart>(chartCount);
+            foreach (Chart c in byChart) {
+                if (c.Tris.Count == 0) continue;
+                double s = 1.0;
+                if (ScaleChartsToSurfaceArea && c.SurfArea > 0 && c.UvArea > 0)
+                    s = Math.Sqrt(c.SurfArea / c.UvArea);
+                else if (ScaleChartsToSurfaceArea && c.UvArea == 0)
+                    c.Degenerate = true;
+
+                var pts = new Vector2d[c.Verts.Count];
+                for (int k = 0; k < c.Verts.Count; ++k) pts[k] = srcUV[c.Verts[k]];
+
+                // Orient each chart to its minimum-area bounding rectangle using a proper rotation (det = +1).
+                Vector2d ax = Vector2d.AxisX, ay = Vector2d.AxisY;
+                if (pts.Length >= 3) {
+                    var mb = new ContMinBox2(pts, 1e-10, QueryNumberType.QT_DOUBLE, false).MinBox;
+                    Vector2d ux = mb.AxisX.Normalized;
+                    Vector2d uy = new Vector2d(-ux.y, ux.x); // enforce right-handed det = +1
+                    if (mb.Extent.y > mb.Extent.x) {
+                        ax = uy;
+                        ay = new Vector2d(-ax.y, ax.x);
+                    } else {
+                        ax = ux;
+                        ay = uy;
+                    }
+                }
+                double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
+                double minY = double.PositiveInfinity, maxY = double.NegativeInfinity;
+                var lp = new Vector2d[pts.Length];
+                for (int k = 0; k < pts.Length; ++k) {
+                    double px = pts[k].Dot(ax) * s;
+                    double py = pts[k].Dot(ay) * s;
+                    lp[k] = new Vector2d(px, py);
+                    if (px < minX) minX = px;
+                    if (px > maxX) maxX = px;
+                    if (py < minY) minY = py;
+                    if (py > maxY) maxY = py;
+                }
+                for (int k = 0; k < lp.Length; ++k)
+                    lp[k] = new Vector2d(lp[k].x - minX, lp[k].y - minY);
+
+                c.LocalP = lp;
+                c.W = Math.Max(0, maxX - minX);
+                c.H = Math.Max(0, maxY - minY);
+                c.BoxArea = c.W * c.H;
+                c.UvArea = c.UvArea * s * s;
+                totalSurfArea += c.SurfArea;
+                totalUvArea += c.UvArea;
+                list.Add(c);
+            }
+            return list;
+        }
+
+        static List<Index2i> BuildDilateOffsets(double padCellsF)
+        {
+            var offs = new List<Index2i>();
+            int r = (int)Math.Ceiling(padCellsF) + 1;
+            double r2 = padCellsF * padCellsF;
+            for (int dy = -r; dy <= r; ++dy) {
+                int ay = dy < 0 ? -dy : dy;
+                double my = ay > 1 ? ay - 1 : 0;
+                for (int dx = -r; dx <= r; ++dx) {
+                    int ax = dx < 0 ? -dx : dx;
+                    double mx = ax > 1 ? ax - 1 : 0;
+                    if (mx * mx + my * my < r2)
+                        offs.Add(new Index2i(dx, dy));
+                }
+            }
+            return offs;
+        }
+
+        bool TryPackAtScale(
+            List<Chart> charts, double scale, int G, int margin, int atlasWords, ulong[] atlas,
+            List<Index2i> dilateOffsets, int rotCount, int[] outX, int[] outY, int[] outRot)
+        {
+            Array.Clear(atlas, 0, atlas.Length);
+            double sg = scale * G;
+            int maxCoord = G - margin;
+            int usedW = margin;
+            int usedH = margin;
+
+            var masks = new Mask[rotCount];
+            for (int ci = 0; ci < charts.Count; ++ci) {
+                Chart c = charts[ci];
+                double wF = c.W * sg;
+                double hF = c.H * sg;
+                int w0 = Math.Max(1, (int)Math.Ceiling(wF));
+                int h0 = Math.Max(1, (int)Math.Ceiling(hF));
+                if (margin + w0 > maxCoord && margin + h0 > maxCoord) return false;
+                if (margin + Math.Min(w0, h0) > maxCoord) return false;
+
+                // Build masks for rotations (0, 90, 180, 270 deg).
+                masks[0] = RasterizeChart(c, sg, w0, h0, 0);
+                for (int r = 1; r < rotCount; ++r)
+                    masks[r] = RotateMask(masks[0], r);
+
+                // First chart goes directly at (margin, margin).
+                if (ci == 0) {
+                    int r0 = (margin + w0 <= maxCoord && margin + h0 <= maxCoord) ? 0 : 1;
+                    Mask m0 = masks[r0];
+                    if (margin + m0.W > maxCoord || margin + m0.H > maxCoord) return false;
+                    outX[0] = margin;
+                    outY[0] = margin;
+                    outRot[0] = r0;
+                    StampDilated(atlas, atlasWords, G, m0, margin, margin, dilateOffsets);
+                    usedW = margin + m0.W;
+                    usedH = margin + m0.H;
+                    continue;
+                }
+
+                // Step 1: fast early-exit pass looking for any position strictly inside [margin, usedW] x [margin, usedH].
+                bool placed = false;
+                int bx = 0, by = 0, br = 0;
+                int bestArea = int.MaxValue;
+                int bestMax = int.MaxValue;
+
+                for (int r = 0; r < rotCount && !placed; ++r) {
+                    Mask m = masks[r];
+                    int limX = usedW - m.W;
+                    int limY = usedH - m.H;
+                    if (limX < margin || limY < margin) continue;
+                    int pRow = m.ProbeRow, pCol = m.ProbeCol;
+                    for (int y = margin; y <= limY && !placed; ++y) {
+                        int aRowBase = (y + pRow) * atlasWords;
+                        int x = margin;
+                        while (x <= limX) {
+                            x = NextFreeX(atlas, aRowBase, x + pCol, limX + pCol) - pCol;
+                            if (x > limX) break;
+                            PlacementChecks++;
+                            if (CanPlace(atlas, atlasWords, m, x, y)) {
+                                bx = x; by = y; br = r;
+                                placed = true;
+                                break;
+                            }
+                            x++;
+                        }
+                    }
+                }
+
+                // Step 2: if no interior gap fit, search only the expansion border minimizing max(usedW, x+w)*max(usedH, y+h).
+                if (!placed) {
+                    for (int r = 0; r < rotCount; ++r) {
+                        Mask m = masks[r];
+                        int maxX = maxCoord - m.W;
+                        int maxY = maxCoord - m.H;
+                        if (maxX < margin || maxY < margin) continue;
+                        int pRow = m.ProbeRow, pCol = m.ProbeCol;
+                        int intLimY = usedH - m.H;
+                        int intSkipX = Math.Max(margin, usedW - m.W + 1);
+                        for (int y = margin; y <= maxY; ++y) {
+                            int nh = Math.Max(usedH, y + m.H) - margin;
+                            int xStart = y <= intLimY ? intSkipX : margin;
+                            if (xStart > maxX) continue;
+                            int minNw = Math.Max(usedW, xStart + m.W) - margin;
+                            if (nh * minNw > bestArea) { if (y > intLimY) break; continue; }
+                            int aRowBase = (y + pRow) * atlasWords;
+                            int x = xStart;
+                            while (x <= maxX) {
+                                int nw = Math.Max(usedW, x + m.W) - margin;
+                                int area = nw * nh;
+                                if (area > bestArea) break;
+                                int mx = Math.Max(nw, nh);
+                                if (area == bestArea && mx >= bestMax) { x++; continue; }
+                                int nx = NextFreeX(atlas, aRowBase, x + pCol, maxX + pCol) - pCol;
+                                if (nx > maxX) break;
+                                if (nx != x) { x = nx; continue; }
+                                PlacementChecks++;
+                                if (CanPlace(atlas, atlasWords, m, x, y)) {
+                                    bestArea = area;
+                                    bestMax = mx;
+                                    bx = x; by = y; br = r;
+                                    placed = true;
+                                    // For fixed y, larger x can only increase or keep area.
+                                    break;
+                                }
+                                x++;
+                            }
+                        }
+                    }
+                }
+
+                if (!placed) return false;
+                Mask chosen = masks[br];
+                outX[ci] = bx;
+                outY[ci] = by;
+                outRot[ci] = br;
+                StampDilated(atlas, atlasWords, G, chosen, bx, by, dilateOffsets);
+                if (bx + chosen.W > usedW) usedW = bx + chosen.W;
+                if (by + chosen.H > usedH) usedH = by + chosen.H;
+            }
+            return true;
+        }
+
+        static Mask RasterizeChart(Chart c, double sg, int w, int h, int rot)
+        {
+            int wpr = (w + 63) >> 6;
+            var data = new ulong[h * wpr];
+            Vector2d[] lp = c.LocalP;
+            double wScaled = c.W * sg;
+            double hScaled = c.H * sg;
+
+            for (int t = 0; t < c.Tris.Count; t += 3) {
+                Vector2d a = lp[c.Tris[t]] * sg;
+                Vector2d b = lp[c.Tris[t + 1]] * sg;
+                Vector2d d = lp[c.Tris[t + 2]] * sg;
+                double minX = Math.Min(a.x, Math.Min(b.x, d.x));
+                double maxX = Math.Max(a.x, Math.Max(b.x, d.x));
+                double minY = Math.Min(a.y, Math.Min(b.y, d.y));
+                double maxY = Math.Max(a.y, Math.Max(b.y, d.y));
+
+                int x0 = Math.Max(0, Math.Min(w - 1, (int)Math.Floor(minX)));
+                int x1 = Math.Max(0, Math.Min(w - 1, (int)Math.Floor(maxX)));
+                int y0 = Math.Max(0, Math.Min(h - 1, (int)Math.Floor(minY)));
+                int y1 = Math.Max(0, Math.Min(h - 1, (int)Math.Floor(maxY)));
+
+                // Ensure CCW order for half-plane checks.
+                double area2 = (b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x);
+                if (area2 < 0) { Vector2d tmp = b; b = d; d = tmp; }
+
+                // Edge normals pointing inward for CCW triangle (a, b, d).
+                double n0x = -(b.y - a.y), n0y = b.x - a.x;
+                double n1x = -(d.y - b.y), n1y = d.x - b.x;
+                double n2x = -(a.y - d.y), n2y = a.x - d.x;
+                double c0 = (n0x >= 0 ? 1 : 0) * n0x + (n0y >= 0 ? 1 : 0) * n0y;
+                double c1 = (n1x >= 0 ? 1 : 0) * n1x + (n1y >= 0 ? 1 : 0) * n1y;
+                double c2 = (n2x >= 0 ? 1 : 0) * n2x + (n2y >= 0 ? 1 : 0) * n2y;
+                double eps = 1e-12 * Math.Max(1.0, Math.Max(wScaled, hScaled));
+                bool degen = Math.Abs(area2) <= eps * eps;
+
+                for (int cy = y0; cy <= y1; ++cy) {
+                    int rowBase = cy * wpr;
+                    for (int cx = x0; cx <= x1; ++cx) {
+                        if (!degen) {
+                            if (n0x * (cx - a.x) + n0y * (cy - a.y) + c0 < -eps) continue;
+                            if (n1x * (cx - b.x) + n1y * (cy - b.y) + c1 < -eps) continue;
+                            if (n2x * (cx - d.x) + n2y * (cy - d.y) + c2 < -eps) continue;
+                        }
+                        data[rowBase + (cx >> 6)] |= 1UL << (cx & 63);
+                    }
+                }
+            }
+            return FinalizeMask(w, h, wpr, data);
+        }
+
+        static Mask RotateMask(Mask src, int rot)
+        {
+            int w = (rot & 1) == 1 ? src.H : src.W;
+            int h = (rot & 1) == 1 ? src.W : src.H;
+            int wpr = (w + 63) >> 6;
+            var data = new ulong[h * wpr];
+            for (int y = 0; y < src.H; ++y) {
+                int sBase = y * src.WordsPerRow;
+                for (int sw = 0; sw < src.WordsPerRow; ++sw) {
+                    ulong bits = src.Data[sBase + sw];
+                    while (bits != 0) {
+                        ulong lsb = bits & (ulong)-(long)bits;
+                        int bit = BitIndex(lsb);
+                        int x = (sw << 6) + bit;
+                        bits ^= lsb;
+                        int rx, ry;
+                        switch (rot) {
+                            case 1: rx = src.H - 1 - y; ry = x; break;
+                            case 2: rx = src.W - 1 - x; ry = src.H - 1 - y; break;
+                            case 3: rx = y; ry = src.W - 1 - x; break;
+                            default: rx = x; ry = y; break;
+                        }
+                        data[ry * wpr + (rx >> 6)] |= 1UL << (rx & 63);
+                    }
+                }
+            }
+            return FinalizeMask(w, h, wpr, data);
+        }
+
+        static Mask FinalizeMask(int w, int h, int wpr, ulong[] data)
+        {
+            var nz = new List<NonZeroWord>();
+            int bestRow = 0, bestRowBits = -1;
+            int probeCol = 0;
+            for (int y = 0; y < h; ++y) {
+                int rb = y * wpr;
+                int rowBits = 0;
+                int firstCol = -1;
+                for (int wi = 0; wi < wpr; ++wi) {
+                    ulong b = data[rb + wi];
+                    if (b != 0) {
+                        nz.Add(new NonZeroWord() { Row = y, Word = wi, Bits = b });
+                        rowBits += PopCount(b);
+                        if (firstCol < 0) {
+                            ulong lsb = b & (ulong)-(long)b;
+                            firstCol = (wi << 6) + BitIndex(lsb);
+                        }
+                    }
+                }
+                if (rowBits > bestRowBits && firstCol >= 0) {
+                    bestRowBits = rowBits;
+                    bestRow = y;
+                    probeCol = firstCol;
+                }
+            }
+            nz.Sort((a, b) => PopCount(b.Bits).CompareTo(PopCount(a.Bits)));
+            return new Mask() { W = w, H = h, WordsPerRow = wpr, Data = data, NonZero = nz.ToArray(), ProbeRow = bestRow, ProbeCol = probeCol };
+        }
+
+        static int NextFreeX(ulong[] atlas, int rowBase, int x, int xMax)
+        {
+            while (x <= xMax) {
+                int wi = x >> 6;
+                int sh = x & 63;
+                ulong free = ~atlas[rowBase + wi] >> sh;
+                if (free != 0) {
+                    ulong lsb = free & (ulong)-(long)free;
+                    return x + BitIndex(lsb);
+                }
+                x = (wi + 1) << 6;
+            }
+            return xMax + 1;
+        }
+
+        static int PopCount(ulong x)
+        {
+            x -= (x >> 1) & 0x5555555555555555UL;
+            x = (x & 0x3333333333333333UL) + ((x >> 2) & 0x3333333333333333UL);
+            x = (x + (x >> 4)) & 0x0f0f0f0f0f0f0f0fUL;
+            return (int)((x * 0x0101010101010101UL) >> 56);
+        }
+
+        static bool CanPlace(ulong[] atlas, int atlasWords, Mask m, int ox, int oy)
+        {
+            int shift = ox & 63;
+            int wOff = ox >> 6;
+            NonZeroWord[] nz = m.NonZero;
+            if (shift == 0) {
+                for (int i = 0; i < nz.Length; ++i) {
+                    int ay = oy + nz[i].Row;
+                    if ((atlas[ay * atlasWords + wOff + nz[i].Word] & nz[i].Bits) != 0)
+                        return false;
+                }
+            } else {
+                int rShift = 64 - shift;
+                for (int i = 0; i < nz.Length; ++i) {
+                    int ay = oy + nz[i].Row;
+                    int idx = ay * atlasWords + wOff + nz[i].Word;
+                    ulong b = nz[i].Bits;
+                    if ((atlas[idx] & (b << shift)) != 0)
+                        return false;
+                    ulong hi = b >> rShift;
+                    if (hi != 0 && (atlas[idx + 1] & hi) != 0)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        static void StampDilated(ulong[] atlas, int atlasWords, int G, Mask m, int ox, int oy, List<Index2i> dilateOffsets)
+        {
+            NonZeroWord[] nz = m.NonZero;
+            for (int oi = 0; oi < dilateOffsets.Count; ++oi) {
+                int dx = dilateOffsets[oi].a;
+                int dy = dilateOffsets[oi].b;
+                int bx = ox + dx;
+                int by = oy + dy;
+                // Clip horizontal words against [0, G-1] safely via per-word shift & mask.
+                for (int i = 0; i < nz.Length; ++i) {
+                    int ay = by + nz[i].Row;
+                    if (ay < 0 || ay >= G) continue;
+                    int sx = bx + (nz[i].Word << 6);
+                    ulong b = nz[i].Bits;
+                    int rb = ay * atlasWords;
+                    if (sx >= 0) {
+                        int wi = sx >> 6;
+                        int sh = sx & 63;
+                        if (wi < atlasWords) atlas[rb + wi] |= b << sh;
+                        if (sh != 0 && wi + 1 < atlasWords) atlas[rb + wi + 1] |= b >> (64 - sh);
+                    } else {
+                        int left = -sx;
+                        if (left < 64) atlas[rb] |= b >> left;
+                    }
+                }
+            }
+        }
+
+        // De Bruijn bit index for a single set bit (netstandard2.0 compatible).
+        static readonly int[] DeBruijn64 = {
+             0,  1, 48,  2, 57, 49, 28,  3,
+            61, 58, 50, 42, 38, 29, 17,  4,
+            62, 55, 59, 36, 53, 51, 43, 22,
+            45, 39, 33, 30, 24, 18, 12,  5,
+            63, 47, 56, 27, 60, 41, 37, 16,
+            54, 35, 52, 21, 44, 32, 23, 11,
+            46, 26, 40, 15, 34, 20, 31, 10,
+            25, 14, 19,  9, 13,  8,  7,  6
+        };
+
+        static int BitIndex(ulong lsb)
+        {
+            return DeBruijn64[(lsb * 0x03f79d71b4cb0a89UL) >> 58];
+        }
+
+        void MeasurePadding(Vector2d[] uv, int[] triChart, out double minBorder, out double minGap)
+        {
+            minBorder = double.PositiveInfinity;
+            var edgeCount = new Dictionary<(int, int), (int Count, int Chart)>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                int ci = triChart[tid];
+                for (int j = 0; j < 3; ++j) {
+                    Vector2d p = uv[t[j]];
+                    double b = Math.Min(Math.Min(p.x, 1.0 - p.x), Math.Min(p.y, 1.0 - p.y));
+                    if (b < minBorder) minBorder = b;
+                    int u = t[j], v = t[(j + 1) % 3];
+                    var key = u < v ? (u, v) : (v, u);
+                    if (edgeCount.TryGetValue(key, out var e)) edgeCount[key] = (e.Count + 1, e.Chart);
+                    else edgeCount[key] = (1, ci);
+                }
+            }
+            var bEdges = new List<(Vector2d A, Vector2d B, int Chart, double MinX, double MaxX, double MinY, double MaxY)>();
+            foreach (var kv in edgeCount) {
+                if (kv.Value.Count == 1) {
+                    Vector2d a = uv[kv.Key.Item1], b = uv[kv.Key.Item2];
+                    bEdges.Add((a, b, kv.Value.Chart, Math.Min(a.x, b.x), Math.Max(a.x, b.x), Math.Min(a.y, b.y), Math.Max(a.y, b.y)));
+                }
+            }
+            bEdges.Sort((x, y) => x.MinX.CompareTo(y.MinX));
+            minGap = double.PositiveInfinity;
+            for (int i = 0; i < bEdges.Count; ++i) {
+                var ei = bEdges[i];
+                for (int j = i + 1; j < bEdges.Count; ++j) {
+                    var ej = bEdges[j];
+                    if (ej.MinX - ei.MaxX >= minGap) break;
+                    if (ei.Chart == ej.Chart) continue;
+                    double dy = Math.Max(0, Math.Max(ei.MinY - ej.MaxY, ej.MinY - ei.MaxY));
+                    if (dy >= minGap) continue;
+                    double dx = Math.Max(0, Math.Max(ei.MinX - ej.MaxX, ej.MinX - ei.MaxX));
+                    if (dx * dx + dy * dy >= minGap * minGap) continue;
+                    double d = SegDist(ei.A, ei.B, ej.A, ej.B);
+                    if (d < minGap) minGap = d;
+                }
+            }
+        }
+
+        static double SegDist(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            int o1 = ExactPredicates.Orient2d(a, b, c);
+            int o2 = ExactPredicates.Orient2d(a, b, d);
+            int o3 = ExactPredicates.Orient2d(c, d, a);
+            int o4 = ExactPredicates.Orient2d(c, d, b);
+            if (o1 != o2 && o3 != o4) return 0.0;
+            if (o1 == 0 && OnSeg(a, c, b)) return 0.0;
+            if (o2 == 0 && OnSeg(a, d, b)) return 0.0;
+            if (o3 == 0 && OnSeg(c, a, d)) return 0.0;
+            if (o4 == 0 && OnSeg(c, b, d)) return 0.0;
+            return Math.Min(
+                Math.Min(PtSegDist(a, c, d), PtSegDist(b, c, d)),
+                Math.Min(PtSegDist(c, a, b), PtSegDist(d, a, b)));
+        }
+
+        static bool OnSeg(Vector2d a, Vector2d p, Vector2d b) =>
+            p.x >= Math.Min(a.x, b.x) && p.x <= Math.Max(a.x, b.x) &&
+            p.y >= Math.Min(a.y, b.y) && p.y <= Math.Max(a.y, b.y);
+
+        static double PtSegDist(Vector2d p, Vector2d a, Vector2d b)
+        {
+            Vector2d ab = b - a;
+            double l2 = ab.LengthSquared;
+            if (l2 == 0) return p.Distance(a);
+            double t = Math.Max(0, Math.Min(1, (p - a).Dot(ab) / l2));
+            return p.Distance(a + t * ab);
+        }
+    }
+}
