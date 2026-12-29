@@ -130,6 +130,51 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a tall cone on a shallow one: the new vertices lie outside of all planes they stand for, farther than any original vertex is from the result
+        static DMesh3 DoubleCone(int sides)
+        {
+            var m = DMesh3.WithoutNormals();
+            int top = m.AppendVertex(new Vector3d(0, 0, 8)), bottom = m.AppendVertex(new Vector3d(0, 0, -0.2));
+            for (int i = 0; i < sides; ++i) m.AppendVertex(new Vector3d(PortableMath.Cos(2 * Math.PI * i / sides), PortableMath.Sin(2 * Math.PI * i / sides), 0));
+            for (int i = 0; i < sides; ++i) {
+                int a = 2 + i, b = 2 + (i + 1) % sides;
+                m.AppendTriangle(a, b, top); m.AppendTriangle(b, a, bottom);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void ThePlanesCount_WhereTheySeeMoreThanTheVertices()
+        {
+            DMesh3 input = DoubleCone(8), a = new DMesh3(input), b = new DMesh3(input);
+            double planes = Reduce(a, 0.7, 0).LargestErrorEstimate, value = Reduce(b, 0.7).LargestErrorEstimate;
+            Assert.True(Plain(input, b) < 0.95 * planes, $"{Plain(input, b)} of the vertices, {planes} of the planes");
+            Assert.Equal(planes, value);
+        }
+
+        [Fact]
+        public void TwoFirstReadsAtTheSameTime_AreTheSame()
+        {
+            DMesh3 input = ThinLeaves(20, 12);
+            var one = new DMesh3(input);
+            double expected = Reduce(one, 0.2).LargestErrorEstimate;
+            Assert.NotEqual(Reduce(new DMesh3(input), 0.2, 0).LargestErrorEstimate, expected);
+            for (int k = 0; k < 20; ++k) {
+                Reducer r = Reduce(new DMesh3(input), 0.2);
+                var read = new double[2];
+                using (var start = new System.Threading.Barrier(2)) {
+                    var threads = new System.Threading.Thread[2];
+                    for (int i = 0; i < 2; ++i) {
+                        int at = i;
+                        threads[i] = new System.Threading.Thread(() => { start.SignalAndWait(); read[at] = r.LargestErrorEstimate; });
+                        threads[i].Start();
+                    }
+                    foreach (System.Threading.Thread t in threads) t.Join();
+                }
+                Assert.Equal(new[] { expected, expected }, read);
+            }
+        }
+
         [Fact]
         public void NoTriangleLeft_IsNotMeasured()
         {

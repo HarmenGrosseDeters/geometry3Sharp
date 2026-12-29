@@ -46,12 +46,14 @@ namespace g3
         /// Output: how far the last ReduceTo... moved the surface, as an estimate in the units of the mesh. It is the larger of two values: the largest root
         /// mean square distance of a new vertex to the planes of the original triangles it stands for, and the largest distance of up to 2,000 original
         /// vertices (evenly by id) to the result. On real models the true largest distance was up to 3 times as large in three of four results, and over
-        /// 6 times in one of ten: a small spot can be missed, eg one result triangle that cuts across a curve; measure it with
+        /// 6 times in one of ten: a small spot can be missed, eg one result triangle that cuts across a curve. It can also be several times too large (up to 8 times on
+        /// models of many parts), as the planes go on beyond their triangles. A large value is a reason to look, a small one no proof; measure it with
         /// MeshHausdorffDistance. A value of some percent of the model's size means that whole parts have lost their shape, which happens when TargetReached is false or the target is close to the fewest triangles the mesh can have.
         /// The distances are measured when the value is read for the first time, so read it before you change the mesh. NaN if they can't be measured: the
         /// mesh was changed before the first read, no triangle is left, or the input had vertices that are not finite. 0 after FastCollapsePass.
         /// </summary>
-        public double LargestErrorEstimate { get { measure_input_samples(); return largestError; } }
+        public double LargestErrorEstimate { get { lock (measureLock) { measure_input_samples(); return largestError; } } }
+        readonly object measureLock = new object();     // (two first reads at the same time)
 
         /// <summary>
         /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, every part was reduced as far as it goes, and the result
@@ -95,11 +97,11 @@ namespace g3
         void measure_input_samples()
         {
             List<Vector3d> samples = inputSamples;
-            inputSamples = null;
             if (samples == null)
                 return;
             if (mesh.TriangleCount == 0 || mesh.ShapeTimestamp != inputSamplesStamp || NonFiniteVertices > 0) {
                 largestError = double.NaN;      // (not the errors to the planes alone: they can be far too low)
+                inputSamples = null;
                 return;
             }
             var tree = new DMeshAABBTree3(mesh, true);
@@ -109,6 +111,7 @@ namespace g3
                 if (tree.FindTriangleWithin(v, largestError, ref sqr, out int tid) == false && tid != DMesh3.InvalidID)
                     largestError = Math.Max(largestError, Math.Sqrt(sqr));
             }
+            inputSamples = null;        // (last: if the tree throws, the next read tries again)
         }
 
         void count_non_finite()
