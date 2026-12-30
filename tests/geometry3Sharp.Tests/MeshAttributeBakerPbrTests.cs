@@ -882,7 +882,7 @@ namespace geometry3Sharp.Tests
                 foreach (int v in box.VertexIndices())
                 {
                     Vector3d p = box.GetVertex(v);
-                    m.AppendVertex(new NewVertexInfo(p, Vector3f.AxisZ, Vector3f.One, new Vector2f((float)(0.05 + 0.4 * Math.Clamp(p.x, 0, 1)), (float)(0.05 + 0.4 * Math.Clamp(p.y, 0, 1)))));
+                    m.AppendVertex(new NewVertexInfo(p, Vector3f.AxisZ, Vector3f.One, new Vector2f((float)(0.05 + 0.4 * MathUtil.Clamp(p.x, 0, 1)), (float)(0.05 + 0.4 * MathUtil.Clamp(p.y, 0, 1)))));
                 }
                 foreach (int t in box.TriangleIndices())
                 {
