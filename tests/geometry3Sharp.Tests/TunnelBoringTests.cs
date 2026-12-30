@@ -246,8 +246,8 @@ namespace geometry3Sharp.Tests
         {
             // the same bits as e2e/dig-game.mjs pins (native here, WebAssembly there)
             string r = TunnelBoreScript.Run("{\"Rings\":8}");
-            Assert.Contains("chain=9fdf5710bf365c61 out=dc2ebde7852970cb liningHash=57272e094186f061", r);
-            Assert.Contains("removed=12.5685986936 lining=4.2453961182", r);
+            Assert.Contains("chain=73cda9e9c107d301 out=b5e0b4340353e89c liningHash=57272e094186f061", r);
+            Assert.Contains("removed=12.5685986954 lining=4.2453961182", r);
         }
 
         static string Median(string s) => System.Text.RegularExpressions.Regex.Match(s, "median=\\d+").Value;

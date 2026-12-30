@@ -194,6 +194,7 @@ namespace g3cli.Tests
             Assert.Equal(8, I(r2["cones"]));
             Assert.Equal(3, I(r2["charts"]));
             Assert.Equal(3, I(r2["chart_methods"]["cones"]));
+            Assert.True(D(r2["coverage"]) > 0.6, "cube coverage " + D(r2["coverage"]));
             Assert.Contains("vt ", File.ReadAllText(m.Path_("cube_atlas.obj")));
 
             // explicit --method cones keeps the single unsplit cone net

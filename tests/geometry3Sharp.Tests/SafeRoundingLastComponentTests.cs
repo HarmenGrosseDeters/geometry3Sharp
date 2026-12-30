@@ -19,9 +19,9 @@ namespace geometry3Sharp.Tests
     {
         static DMesh3 Flattened(IntTet t, int e) => MetamorphicRelations.Stretch(t.Mesh(Vector3d.Zero), 0, e);
 
-        static ExactMeshBoolean Run(DMesh3 a, DMesh3 b, Ops op, bool safeRounding = true)
+        static ExactMeshBoolean Run(DMesh3 a, DMesh3 b, Ops op, bool safeRounding = true, bool? leftoverCure = null)
         {
-            var boolean = new ExactMeshBoolean(a, b, op) { SafeRounding = safeRounding };
+            var boolean = new ExactMeshBoolean(a, b, op) { SafeRounding = safeRounding, RoundingLeftoverCure = leftoverCure };
             Assert.True(boolean.Compute(), boolean.Error);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, boolean.Status);
             return boolean;
@@ -149,11 +149,23 @@ namespace geometry3Sharp.Tests
         public void KeptDifferences_TurnedInsideOutByTheEdits_AreReported(string family, int e, string reason)
         {
             var (ta, tb) = ExactBooleanMetamorphicTests.TetFamilies[family];
-            ExactMeshBoolean d = Run(Flattened(ta, e), Flattened(tb, e), Ops.Difference);
+            ExactMeshBoolean d = Run(Flattened(ta, e), Flattened(tb, e), Ops.Difference, leftoverCure: false);
             Assert.True(d.Rounding.KeptWhenEmptied > 0);
             Assert.False(d.RoundingClean);
             Assert.Equal(reason, MeshRobustRepair.NotCleanReason(d.Result));
             Assert.True(ExactVolumeSign(d.Result) < 0, "the result's exact volume is negative");
+        }
+
+        /// <summary> the cure of leftovers does not hide it: the result still has a part that is turned over, and says so </summary>
+        [Fact]
+        public void KeptDifferences_TurnedInsideOut_AreReportedWithTheCureToo()
+        {
+            foreach (string family in new[] { "shared vertex", "coplanar faces" }) {
+                var (ta, tb) = ExactBooleanMetamorphicTests.TetFamilies[family];
+                ExactMeshBoolean d = Run(Flattened(ta, 46), Flattened(tb, 46), Ops.Difference);
+                Assert.False(d.RoundingClean);
+                Assert.Equal("inside-out components", MeshRobustRepair.NotCleanReason(d.Result));
+            }
         }
 
         // the sign of the signed volume, exactly (BigInteger sum of the determinants; the coordinates scaled to integers)
