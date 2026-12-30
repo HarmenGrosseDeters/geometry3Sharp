@@ -1036,6 +1036,225 @@ namespace g3
             return false;
         }
 
+        const int MaxLayerCandidatesPerLowTri = 64;
+
+        struct LayerCandidate
+        {
+            public int Tid;
+            public double UMin;
+            public double UMax;
+            public double VMin;
+            public double VMax;
+        }
+
+        sealed class LayerCandidateIndex
+        {
+            public readonly int[] SameStart;
+            public readonly int[] SameCount;
+            public readonly int[] BackStart;
+            public readonly int[] BackCount;
+            public readonly Vector3d[] UAxis;
+            public readonly Vector3d[] VAxis;
+            public readonly LayerCandidate[] SameCandidates;
+            public readonly LayerCandidate[] BackCandidates;
+
+            public LayerCandidateIndex(
+                int[] sameStart,
+                int[] sameCount,
+                int[] backStart,
+                int[] backCount,
+                Vector3d[] uAxis,
+                Vector3d[] vAxis,
+                LayerCandidate[] sameCandidates,
+                LayerCandidate[] backCandidates)
+            {
+                SameStart = sameStart;
+                SameCount = sameCount;
+                BackStart = backStart;
+                BackCount = backCount;
+                UAxis = uAxis;
+                VAxis = vAxis;
+                SameCandidates = sameCandidates;
+                BackCandidates = backCandidates;
+            }
+        }
+
+        struct LayerCandidateQueryVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 HighWork;
+            public Vector3d[] HighFaceNormals;
+            public AxisAlignedBox3d QueryBox;
+            public Vector3d NLow;
+            public Vector3d UAxis;
+            public Vector3d VAxis;
+            public double Pad2D;
+            public int MaxTotal;
+            public bool Overflow;
+            public List<LayerCandidate> SameList;
+            public List<LayerCandidate> BackList;
+
+            public bool NextBox(ref AxisAlignedBox3d box, int depth)
+            {
+                return !Overflow && box.IntersectsOrTouches(QueryBox);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Overflow)
+                    return;
+                double dot = HighFaceNormals[tid].Dot(NLow);
+                bool same = dot >= 0.25;
+                bool back = dot <= -0.25;
+                if (!same && !back)
+                    return;
+                Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+                HighWork.GetTriVertices(tid, ref v0, ref v1, ref v2);
+                double u0 = v0.Dot(UAxis), u1 = v1.Dot(UAxis), u2 = v2.Dot(UAxis);
+                double w0 = v0.Dot(VAxis), w1 = v1.Dot(VAxis), w2 = v2.Dot(VAxis);
+                double uMin = Math.Min(u0, Math.Min(u1, u2)) - Pad2D;
+                double uMax = Math.Max(u0, Math.Max(u1, u2)) + Pad2D;
+                double vMin = Math.Min(w0, Math.Min(w1, w2)) - Pad2D;
+                double vMax = Math.Max(w0, Math.Max(w1, w2)) + Pad2D;
+                if (SameList.Count + BackList.Count >= MaxTotal) {
+                    Overflow = true;
+                    return;
+                }
+                var cand = new LayerCandidate {
+                    Tid = tid,
+                    UMin = uMin,
+                    UMax = uMax,
+                    VMin = vMin,
+                    VMax = vMax
+                };
+                if (same)
+                    SameList.Add(cand);
+                else
+                    BackList.Add(cand);
+            }
+        }
+
+        static LayerCandidateIndex BuildLayerCandidateIndex(
+            DMesh3 highWork,
+            DMeshAABBTree3 highTree,
+            Vector3d[] highFaceNormals,
+            Vector3d[] triPosA,
+            Vector3d[] triPosB,
+            Vector3d[] triPosC,
+            Vector3d[] lowFaceNormals,
+            int numLowTris,
+            double layerDistLocal,
+            double matchScale)
+        {
+            var sameStart = new int[numLowTris];
+            var sameCount = new int[numLowTris];
+            var backStart = new int[numLowTris];
+            var backCount = new int[numLowTris];
+            var uAxes = new Vector3d[numLowTris];
+            var vAxes = new Vector3d[numLowTris];
+            var allSame = new List<LayerCandidate>(numLowTris * 2);
+            var allBack = new List<LayerCandidate>(numLowTris);
+            var tmpSame = new List<LayerCandidate>(MaxLayerCandidatesPerLowTri);
+            var tmpBack = new List<LayerCandidate>(MaxLayerCandidatesPerLowTri);
+
+            double rayOffset = 1.01 * layerDistLocal;
+            double boxPad3D = 1e-5 * matchScale;
+            double pad2D = 1e-6 * matchScale;
+
+            for (int tid = 0; tid < numLowTris; ++tid) {
+                Vector3d n = lowFaceNormals[tid];
+                if (n == Vector3d.Zero || !MathUtil.IsFinite(n.x) || !MathUtil.IsFinite(n.y) || !MathUtil.IsFinite(n.z)) {
+                    sameStart[tid] = -1;
+                    continue;
+                }
+                Vector3d refAxis = Math.Abs(n.x) < 0.9 ? Vector3d.AxisX : Vector3d.AxisY;
+                Vector3d uAxis = n.Cross(refAxis).Normalized;
+                Vector3d vAxis = n.Cross(uAxis);
+                if (uAxis == Vector3d.Zero || vAxis == Vector3d.Zero) {
+                    sameStart[tid] = -1;
+                    continue;
+                }
+                uAxes[tid] = uAxis;
+                vAxes[tid] = vAxis;
+
+                Vector3d a = triPosA[tid], b = triPosB[tid], c = triPosC[tid];
+                Vector3d off = rayOffset * n;
+                AxisAlignedBox3d qbox = AxisAlignedBox3d.Empty;
+                qbox.Contain(a - off); qbox.Contain(a + off);
+                qbox.Contain(b - off); qbox.Contain(b + off);
+                qbox.Contain(c - off); qbox.Contain(c + off);
+                qbox.Min = new Vector3d(qbox.Min.x - boxPad3D, qbox.Min.y - boxPad3D, qbox.Min.z - boxPad3D);
+                qbox.Max = new Vector3d(qbox.Max.x + boxPad3D, qbox.Max.y + boxPad3D, qbox.Max.z + boxPad3D);
+
+                tmpSame.Clear();
+                tmpBack.Clear();
+                var visitor = new LayerCandidateQueryVisitor {
+                    HighWork = highWork,
+                    HighFaceNormals = highFaceNormals,
+                    QueryBox = qbox,
+                    NLow = n,
+                    UAxis = uAxis,
+                    VAxis = vAxis,
+                    Pad2D = pad2D,
+                    MaxTotal = MaxLayerCandidatesPerLowTri,
+                    Overflow = false,
+                    SameList = tmpSame,
+                    BackList = tmpBack
+                };
+                highTree.DoTraversal(ref visitor);
+                if (visitor.Overflow) {
+                    sameStart[tid] = -1;
+                    continue;
+                }
+                if (tmpSame.Count < 2) {
+                    sameStart[tid] = 0;
+                    sameCount[tid] = 0;
+                    backStart[tid] = 0;
+                    backCount[tid] = 0;
+                    continue;
+                }
+                sameStart[tid] = allSame.Count;
+                sameCount[tid] = tmpSame.Count;
+                allSame.AddRange(tmpSame);
+                backStart[tid] = allBack.Count;
+                backCount[tid] = tmpBack.Count;
+                if (tmpBack.Count > 0)
+                    allBack.AddRange(tmpBack);
+            }
+
+            return new LayerCandidateIndex(
+                sameStart, sameCount, backStart, backCount, uAxes, vAxes,
+                allSame.ToArray(), allBack.ToArray());
+        }
+
+        static void TestLayerCandidate(
+            DMesh3 highWork,
+            int tid,
+            bool isSame,
+            Vector3d pLow,
+            Vector3d matchNormal,
+            Vector3d rayOrigin,
+            Vector3d lineDir,
+            double maxDist,
+            List<LayerHit> sameHits,
+            List<double> backHits)
+        {
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+            highWork.GetTriVertices(tid, ref v0, ref v1, ref v2);
+            if (ExactRayTriangle.RayHitPerturbedDirection(rayOrigin, lineDir, v0, v1, v2) == ExactRayTriangle.Miss)
+                return;
+            Vector3d triN = (v1 - v0).Cross(v2 - v0);
+            double denom = triN.Dot(matchNormal);
+            if (Math.Abs(denom) <= 0.0 || !MathUtil.IsFinite(denom))
+                return;
+            double s = triN.Dot(v0 - pLow) / denom;
+            if (!MathUtil.IsFinite(s) || s < -maxDist || s > maxDist)
+                return;
+            if (isSame)
+                sameHits.Add(new LayerHit { Tid = tid, S = s });
+            else
+                backHits.Add(s);
+        }
+
         static void ResolveOverlappingSourceLayers(
             DMesh3 highWork,
             DMeshAABBTree3 highTree,
@@ -1044,6 +1263,7 @@ namespace g3
             DMeshAABBTree3 lowTree,
             Vector3d[] lowFaceNormals,
             int lowTid,
+            LayerCandidateIndex? candidateIndex,
             Vector2d[]? compactHighCornerUvs,
             int[]? compactHighTriMats,
             IReadOnlyList<BakeMaterial> sourceMats,
@@ -1073,24 +1293,79 @@ namespace g3
             sameHits.Clear();
             backHits.Clear();
             double rayOffset = 1.01 * layerDistLocal;
-            Vector3d rayOrigin = pLow - rayOffset * matchNormal;
-            Vector3d lineDir = ExactRayTriangle.LineDirection(rayOrigin, matchNormal);
-            var visitor = new NormalLineLayerVisitor {
-                HighWork = highWork,
-                HighFaceNormals = highFaceNormals,
-                PLow = pLow,
-                NLow = matchNormal,
-                RayOrigin = rayOrigin,
-                LineDir = lineDir,
-                MaxDist = layerDistLocal,
-                MaxRayT = 2.02 * layerDistLocal,
-                BoxPad = 1e-7 * matchScale,
-                SameHits = sameHits,
-                BackHits = backHits
-            };
-            highTree.DoTraversal(ref visitor);
-            if (sameHits.Count < 2)
-                return;
+            Vector3d rayOrigin = Vector3d.Zero;
+            Vector3d lineDir = Vector3d.Zero;
+
+            int candStart = candidateIndex != null ? candidateIndex.SameStart[lowTid] : -1;
+            if (candidateIndex != null && candStart >= 0) {
+                int sCount = candidateIndex.SameCount[lowTid];
+                if (sCount < 2)
+                    return;
+                Vector3d uAxis = candidateIndex.UAxis[lowTid];
+                Vector3d vAxis = candidateIndex.VAxis[lowTid];
+                double pu = pLow.Dot(uAxis);
+                double pv = pLow.Dot(vAxis);
+                LayerCandidate[] sameCands = candidateIndex.SameCandidates;
+                int sEnd = candStart + sCount;
+                int boxPasses = 0;
+                for (int ci = candStart; ci < sEnd; ++ci) {
+                    LayerCandidate cand = sameCands[ci];
+                    if (pu >= cand.UMin && pu <= cand.UMax && pv >= cand.VMin && pv <= cand.VMax) {
+                        if (++boxPasses >= 2)
+                            break;
+                    }
+                }
+                if (boxPasses < 2)
+                    return;
+
+                rayOrigin = pLow - rayOffset * matchNormal;
+                lineDir = ExactRayTriangle.LineDirection(rayOrigin, matchNormal);
+                for (int ci = candStart; ci < sEnd; ++ci) {
+                    LayerCandidate cand = sameCands[ci];
+                    if (pu >= cand.UMin && pu <= cand.UMax && pv >= cand.VMin && pv <= cand.VMax) {
+                        TestLayerCandidate(
+                            highWork, cand.Tid, isSame: true,
+                            pLow, matchNormal, rayOrigin, lineDir, layerDistLocal,
+                            sameHits, backHits);
+                    }
+                }
+                if (sameHits.Count < 2)
+                    return;
+                int bCount = candidateIndex.BackCount[lowTid];
+                if (bCount > 0) {
+                    int bStart = candidateIndex.BackStart[lowTid];
+                    int bEnd = bStart + bCount;
+                    LayerCandidate[] backCands = candidateIndex.BackCandidates;
+                    for (int ci = bStart; ci < bEnd; ++ci) {
+                        LayerCandidate cand = backCands[ci];
+                        if (pu >= cand.UMin && pu <= cand.UMax && pv >= cand.VMin && pv <= cand.VMax) {
+                            TestLayerCandidate(
+                                highWork, cand.Tid, isSame: false,
+                                pLow, matchNormal, rayOrigin, lineDir, layerDistLocal,
+                                sameHits, backHits);
+                        }
+                    }
+                }
+            } else {
+                rayOrigin = pLow - rayOffset * matchNormal;
+                lineDir = ExactRayTriangle.LineDirection(rayOrigin, matchNormal);
+                var visitor = new NormalLineLayerVisitor {
+                    HighWork = highWork,
+                    HighFaceNormals = highFaceNormals,
+                    PLow = pLow,
+                    NLow = matchNormal,
+                    RayOrigin = rayOrigin,
+                    LineDir = lineDir,
+                    MaxDist = layerDistLocal,
+                    MaxRayT = 2.02 * layerDistLocal,
+                    BoxPad = 1e-7 * matchScale,
+                    SameHits = sameHits,
+                    BackHits = backHits
+                };
+                highTree.DoTraversal(ref visitor);
+                if (sameHits.Count < 2)
+                    return;
+            }
 
             double sAnchor = 0.0;
             bool foundAnchor = false;
@@ -1193,6 +1468,7 @@ namespace g3
                 sameHits[j + 1] = key;
             }
 
+            bool anchorSkippedInvisible = false;
             int visCount = 0;
             for (int i = 0; i < sameHits.Count; ++i) {
                 LayerHit h = sameHits[i];
@@ -1220,8 +1496,11 @@ namespace g3
                     out Vector4d bc, out double rough, out double metal, out Vector3d em);
                 if (wantBaseColor) {
                     if ((mat.AlphaMode == PbrAlphaMode.Mask && bc.w < mat.AlphaCutoff)
-                        || (mat.AlphaMode == PbrAlphaMode.Blend && bc.w <= 0.01))
+                        || (mat.AlphaMode == PbrAlphaMode.Blend && bc.w <= 0.01)) {
+                        if (h.Tid == pbrHitTid)
+                            anchorSkippedInvisible = true;
                         continue;
+                    }
                 }
                 h.Bary = bary;
                 h.BaseColor = bc;
@@ -1232,6 +1511,8 @@ namespace g3
                 h.AlphaCutoff = mat.AlphaCutoff;
                 sameHits[visCount++] = h;
             }
+            if (anchorSkippedInvisible && visCount >= 1)
+                layerUncertain = true;
             if (visCount < 2)
                 return;
 
@@ -1258,6 +1539,18 @@ namespace g3
                     hitDistLocal = Math.Abs(outer.S);
                 }
                 return;
+            }
+
+            if (outer.Tid != pbrHitTid) {
+                bool diffFromClosest = true;
+                for (int i = 0; i < visCount; ++i) {
+                    if (sameHits[i].Tid == pbrHitTid) {
+                        diffFromClosest = PbrValuesDiffer(in outer, sameHits[i], wantBaseColor, wantMr, wantEmissive);
+                        break;
+                    }
+                }
+                if (diffFromClosest)
+                    layerUncertain = true;
             }
 
             pbrHitTid = outer.Tid;
