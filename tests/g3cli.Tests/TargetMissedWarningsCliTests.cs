@@ -48,11 +48,11 @@ namespace g3cli.Tests
         [Fact]
         public void Remesh_ThatLosesVolumeOrOpenArea_SaysHowMuchIsLeft()
         {
-            // (an open sheet with waves, which long edges flatten)
+            // (an open sheet with waves shorter than the long edges, which flatten them)
             var sheet = new DMesh3();
             for (int j = 0; j <= 40; ++j)
                 for (int i = 0; i <= 40; ++i)
-                    sheet.AppendVertex(new Vector3d(0.05 * i, 0.05 * j, 0.1 * Math.Sin(0.5 * i)));
+                    sheet.AppendVertex(new Vector3d(0.05 * i, 0.05 * j, 0.05 * Math.Sin(0.8 * i)));
             for (int j = 0; j < 40; ++j)
                 for (int i = 0; i < 40; ++i) {
                     sheet.AppendTriangle(j * 41 + i, j * 41 + i + 1, j * 41 + i + 42);

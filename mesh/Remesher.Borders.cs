@@ -12,6 +12,9 @@ namespace g3
         // the border turns by more than 45 degrees at a corner
         const double CosBorderCorner = 0.70710678118654752;
 
+        // a collapse moves the border, or a crease, by at most this part of MinEdgeLength; a bend beyond that keeps its short edges
+        const double MaxCut = 0.2;
+
         // 0: inside, or held by a constraint of the caller; 1: on an open border; 2: at a corner of the border, or where it passes more than once
         internal int border_rank(int vid)
         {
@@ -33,6 +36,27 @@ namespace g3
             }
             // (relative to the lengths: the same at every scale)
             return count == 2 && -first.Dot(second) >= CosBorderCorner * first.Length * second.Length ? 1 : 2;
+        }
+
+        // How far (squared) the border, or the creases, move away from their vertex gone when that is collapsed onto its neighbour keep: each piece from gone to a next
+        // vertex on them then runs to keep
+        internal double cut_squared(int gone, int keep, bool border)
+        {
+            Vector3d p = mesh.GetVertex(gone), end = mesh.GetVertex(keep);
+            double cut = 0;
+            foreach (int eid in mesh.VtxEdgesFast(gone)) {
+                if (border ? mesh.IsBoundaryEdge(eid) == false : bent_edge_side(mesh, eid, CosCrease, out _) == 0)
+                    continue;
+                Index2i ev = mesh.GetEdgeV(eid);
+                int w = ev.a == gone ? ev.b : ev.a;
+                if (w == keep)
+                    continue;
+                // (Segment3d normalizes with a fixed limit, so not at every scale)
+                Vector3d start = mesh.GetVertex(w), along = end - start;
+                double length2 = along.LengthSquared, share = length2 > 0 ? MathUtil.Clamp((p - start).Dot(along) / length2, 0, 1) : 0;
+                cut = Math.Max(cut, (start + share * along).DistanceSquared(p));
+            }
+            return cut;
         }
 
         // Border vertex gone is collapsed onto its border neighbour keep: the border then runs straight from the next border vertex w to keep, and the mesh gains or loses the
