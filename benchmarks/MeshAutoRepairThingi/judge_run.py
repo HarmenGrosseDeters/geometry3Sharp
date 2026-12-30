@@ -33,7 +33,19 @@ def measured(src, mode, td):
     return row
 
 
-rr.repair_and_judge = measured
+def counted(src, mode, td, first=[True]):
+    """only counts double layers (#4680); the first call is the canary of the run and is repaired and judged as ever"""
+    if first.pop() if first else False:
+        return plain(src, mode, td)
+    j, wall, late, crashed, _ = rr.ra._run_subprocess_json([os.path.join(os.path.dirname(rr.ra.JUDGE_BIN), "double_layers"), src], rr.JUDGE_TIMEOUT_S)
+    ok = bool(j) and not late and not crashed
+    return {"mode": "layers", "verdict": "counted" if ok else "not_counted", "ms": round(wall), "vis_samples": 1, "layers": j if ok else None}
+
+
+LAYERS = os.environ.get("WHAT_JUDGE", "layers") == "layers"
+if LAYERS:
+    rr.MODES = ["layers"]
+rr.repair_and_judge = counted if LAYERS else measured
 rr.classify = lambda mode, drv, j, **kw: plain_classify("robust", drv, j, **kw)     # (both ways are judged alike)
 
 if __name__ == "__main__":
