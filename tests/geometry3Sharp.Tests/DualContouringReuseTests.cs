@@ -537,5 +537,74 @@ namespace geometry3Sharp.Tests
                 foreach (int t in identity.TriangleIndices()) Assert.Equal(identity.GetTriangle(t), used.Mesh.GetTriangle(t));
             }
         }
+
+        // Sparse F=1 (including grids larger than the 2048-slot CornerCache): parallel equals serial bit for bit,
+        // reuse matches a fresh instance, and hidden gap/wall edges are preserved.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Sparse_F1_ParallelEqualsSerial_WithAndWithoutHiddenEdges(bool withHidden)
+        {
+            var ball = new Ball() { Radius = 1.01 };
+            Func<Vector3d, Vector3d, bool> hidden = (a, b) => (a.x < 0.06) != (b.x < 0.06);
+            Func<bool, DualContouring> make = parallel => {
+                DualContouring dc = Contour(new Field() { F = ball.At }, Mode.Uniform);
+                dc.ParallelCompute = parallel;
+                if (withHidden) { dc.HiddenGapF = hidden; dc.HiddenWallF = hidden; }
+                SetSparse(dc, ball.At, 0.125); // 24^3 = 13,824 candidate cells > CornerCache.Size (2048)
+                return dc;
+            };
+            DualContouring serial = make(false);
+            serial.Generate();
+            AssertVolume(ball.Volume, serial.Mesh);
+            Assert.Equal(Vector3i.Zero, serial.CornerDimensions);
+            Assert.True(serial.CrossingCount > 0);
+            if (withHidden) Assert.True(serial.HiddenGapEdges > 0 && serial.HiddenWallEdges > 0);
+            else Assert.Equal(0, serial.HiddenGapEdges + serial.HiddenWallEdges);
+
+            DualContouring parallel = make(true);
+            parallel.Generate();
+            AssertSameRun(serial, parallel, "F=1 parallel vs serial");
+
+            // Reuse on the same instance must remain bit-identical.
+            parallel.Generate();
+            AssertSameRun(serial, parallel, "F=1 parallel reuse");
+        }
+
+        // Sparse refined F>1 with incremental SetRefinement growth: parallel equals serial bit for bit,
+        // with and without hidden edge callbacks.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Sparse_RefinedF2_AndIncrementalGrowth_ParallelEqualsSerial(bool withHidden)
+        {
+            var ball = new Ball() { Radius = 1.01 };
+            Func<Vector3d, Vector3d, bool> hidden = (a, b) => (a.x < 0.06) != (b.x < 0.06);
+            Func<bool, DualContouring> make = parallel => {
+                DualContouring dc = Contour(new Field() { F = ball.At }, Mode.Uniform);
+                dc.ParallelCompute = parallel;
+                if (withHidden) { dc.HiddenGapF = hidden; dc.HiddenWallF = hidden; }
+                SetSparse(dc, ball.At, 0.25);
+                return dc;
+            };
+            DualContouring serial = make(false);
+            DualContouring parallel = make(true);
+            Func<Vector3i, double> fineVal = Nodes(ball.At, serial.Bounds, 0.125);
+
+            foreach (double below in new[] { -0.6, 0.1 }) {
+                Refine(serial, ball.At, 0.25, below, fineVal);
+                serial.Generate();
+                AssertVolume(ball.Volume, serial.Mesh);
+
+                Refine(parallel, ball.At, 0.25, below, fineVal);
+                parallel.Generate();
+
+                Assert.Equal(below > 0, serial.LastFindCrossingsIncremental);
+                Assert.Equal(below > 0, parallel.LastFindCrossingsIncremental);
+                AssertSameRun(serial, parallel, "F=2 below=" + below);
+            }
+            if (withHidden) Assert.True(serial.HiddenGapEdges > 0 && serial.HiddenWallEdges > 0);
+        }
     }
 }
+

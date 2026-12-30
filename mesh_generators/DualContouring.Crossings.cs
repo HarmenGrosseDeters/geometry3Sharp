@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -123,8 +123,9 @@ namespace g3
             // not a candidate (its other edges can cross too; without them the surface would have holes),
             // until no new cells come up. Corners of each batch of cells are evaluated in parallel first.
             // With refinement, candidates inside refined cells are replaced by the fine candidates.
-            List<Cell> cells = new List<Cell>();
-            HashSet<long> visited = new HashSet<long>(EdgeKeyComparer.Instance);
+            int candCap = CandidateCells is ICollection<Vector3i> candColl ? candColl.Count : 0;
+            List<Cell> cells = candCap > 0 ? new List<Cell>(candCap) : new List<Cell>();
+            HashSet<long> visited = candCap > 0 ? new HashSet<long>(Math.Min(Math.Max(candCap * 2, 64), 1 << 22), EdgeKeyComparer.Instance) : new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in CandidateCells) {
                 if (is_refined(c))
                     continue;
@@ -142,13 +143,50 @@ namespace g3
                 }
             }
             HashSet<long> candidateKeys = F > 1 ? new HashSet<long>(visited, EdgeKeyComparer.Instance) : null;
-            HashSet<EdgeKey> seen = new HashSet<EdgeKey>();
+            HashSet<long>[] seen = new_seen_edges(candCap > 0 ? candCap / 2 : 64);
             List<GridEdge> insideEdges = new List<GridEdge>(), outsideEdges = new List<GridEdge>();
             List<Cell> allCells = new List<Cell>(cells);
             run_sparse_flood_fill(cells, visited, allCells, seen, crossings, insideEdges, outsideEdges);
             finish_sparse_crossings(allCells, crossings, insideEdges, outsideEdges);
             save_incremental_state(candidateKeys, allCells, crossings, insideEdges, outsideEdges);
             return crossings;
+        }
+
+        static HashSet<long>[] new_seen_edges(int cap)
+        {
+            int c = Math.Min(Math.Max(cap, 64), 1 << 20);
+            var arr = new HashSet<long>[6];
+            for (int i = 0; i < 6; ++i)
+                arr[i] = new HashSet<long>(c, EdgeKeyComparer.Instance);
+            return arr;
+        }
+
+        bool mark_seen(HashSet<long>[] seen, GridEdge e)
+        {
+            return seen[e.Axis * 2 + (e.Coarse ? 1 : 0)].Add(node_key(e.Start));
+        }
+
+        // Direct-mapped L1 cache over node_value within a single eval_corners wave (adjacent cells share corners up to 8x).
+        sealed class CornerCache
+        {
+            const int Size = 2048;
+            const int Mask = Size - 1;
+            readonly long[] keys = new long[Size];
+            readonly double[] vals = new double[Size];
+            readonly byte[] used = new byte[Size];
+
+            public double Get(Vector3i n, Func<Vector3i, double> eval)
+            {
+                long k = node_key(n);
+                int slot = (int)(((ulong)k ^ ((ulong)k >> 21) ^ ((ulong)k >> 42)) & Mask);
+                if (used[slot] != 0 && keys[slot] == k)
+                    return vals[slot];
+                double v = eval(n);
+                keys[slot] = k;
+                vals[slot] = v;
+                used[slot] = 1;
+                return v;
+            }
         }
 
         /// <summary> (tests) the last search took its crossings from the candidate cells </summary>
@@ -309,7 +347,7 @@ namespace g3
             }
 
             List<GridEdge> crossings = new List<GridEdge>(incCrossings.Count);
-            HashSet<EdgeKey> seen = new HashSet<EdgeKey>();
+            HashSet<long>[] seen = new_seen_edges(incCrossings.Count);
             List<Cell> cells = new List<Cell>();
             foreach (GridEdge e in incCrossings) {
                 bool touchesClean = false;
@@ -323,7 +361,7 @@ namespace g3
                 if (!touchesClean)
                     continue;
                 crossings.Add(e);
-                seen.Add(edge_key(e));
+                mark_seen(seen, e);
                 // any neighbour (dirty, or non-candidate clean) adjacent to a kept clean crossing is reachable through it
                 for (int q = 0; q < 4; ++q) {
                     Cell qc;
@@ -344,7 +382,7 @@ namespace g3
                     }
                     if (touchesClean) {
                         insideEdges.Add(e);
-                        seen.Add(edge_key(e));
+                        mark_seen(seen, e);
                     }
                 }
             }
@@ -357,7 +395,7 @@ namespace g3
                     }
                     if (touchesClean) {
                         outsideEdges.Add(e);
-                        seen.Add(edge_key(e));
+                        mark_seen(seen, e);
                     }
                 }
             }
@@ -437,50 +475,108 @@ namespace g3
             return false;
         }
 
-        void run_sparse_flood_fill(List<Cell> cells, HashSet<long> visited, List<Cell> allCells, HashSet<EdgeKey> seen,
+        void run_sparse_flood_fill(List<Cell> cells, HashSet<long> visited, List<Cell> allCells, HashSet<long>[] seen,
             List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
         {
             List<GridEdge> edges = new List<GridEdge>(12);
+            bool needHidden = HiddenGapF != null || HiddenWallF != null;
+            Func<Vector3i, double> evalNode = node_value;
             while (cells.Count > 0) {
                 List<Cell> batch = cells;
-                Action<int> eval_corners = (idx) => {
+                byte[] masks = new byte[batch.Count];
+                Action<int, CornerCache> eval_corners = (idx, cc) => {
                     Cell cell = batch[idx];
-                    int s = cell_size(cell);
-                    for (int lc = 0; lc < 8; ++lc)
-                        node_value(cell.Min + s * local_offset(lc));
-                    if (cell.Coarse && F > 1) {
+                    if (!cell.Coarse || F == 1) {
+                        int m = 0;
+                        Vector3i min = cell.Min;
+                        for (int lc = 0; lc < 8; ++lc)
+                            if (is_inside(cc.Get(min + local_offset(lc), evalNode)))
+                                m |= 1 << lc;
+                        masks[idx] = (byte)m;
+                    } else {
+                        int s = cell_size(cell);
+                        for (int lc = 0; lc < 8; ++lc)
+                            cc.Get(cell.Min + s * local_offset(lc), evalNode);
                         List<GridEdge> ce = new List<GridEdge>();
                         cell_edges(cell, ce);
                         foreach (GridEdge e in ce) {
-                            node_value(e.Start); node_value(e.End(F));
+                            cc.Get(e.Start, evalNode); cc.Get(e.End(F), evalNode);
                         }
                     }
                 };
                 if (ParallelCompute)
-                    gParallel.ForIndex(batch.Count, eval_corners);
-                else
-                    for (int idx = 0; idx < batch.Count; ++idx) eval_corners(idx);
+                    gParallel.ForRange(batch.Count, () => new CornerCache(), eval_corners);
+                else {
+                    var cc = new CornerCache();
+                    for (int idx = 0; idx < batch.Count; ++idx) eval_corners(idx, cc);
+                }
 
                 cells = new List<Cell>();
-                foreach (Cell cell in batch) {
-                    cell_edges(cell, edges);
-                    foreach (GridEdge e in edges) {
-                        if (seen.Add(edge_key(e)) == false)
-                            continue;
-                        bool aInside = is_inside(node_value(e.Start));
-                        if (aInside != is_inside(node_value(e.End(F)))) {
-                            crossings.Add(e);
-                            for (int q = 0; q < 4; ++q) {
-                                Cell nc;
-                                if (quadrant_cell(e, q, out nc) && (SearchWithinF == null || !nc.Coarse || SearchWithinF(fdiv(nc.Min, F))) && visited.Add(cell_key(nc))) {
-                                    cells.Add(nc);
-                                    allCells.Add(nc);
+                for (int bi = 0; bi < batch.Count; ++bi) {
+                    Cell cell = batch[bi];
+                    if (!cell.Coarse || F == 1) {
+                        byte m = masks[bi];
+                        if (!needHidden) {
+                            if (m == 0 || m == 255)
+                                continue;
+                            for (int le = 0; le < 12; ++le) {
+                                Index2i ce = cube_edge_corners[le];
+                                if (((m >> ce.a) & 1) == ((m >> ce.b) & 1))
+                                    continue;
+                                GridEdge e = new GridEdge(cell.Min + local_offset(ce.a), le >> 2, cell.Coarse);
+                                if (!mark_seen(seen, e))
+                                    continue;
+                                crossings.Add(e);
+                                for (int q = 0; q < 4; ++q) {
+                                    Cell nc;
+                                    if (quadrant_cell(e, q, out nc) && (SearchWithinF == null || !nc.Coarse || SearchWithinF(fdiv(nc.Min, F))) && visited.Add(cell_key(nc))) {
+                                        cells.Add(nc);
+                                        allCells.Add(nc);
+                                    }
                                 }
                             }
-                        } else if (aInside && HiddenGapF != null)
-                            insideEdges.Add(e);
-                        else if (!aInside && HiddenWallF != null)
-                            outsideEdges.Add(e);
+                        } else {
+                            for (int le = 0; le < 12; ++le) {
+                                Index2i ce = cube_edge_corners[le];
+                                GridEdge e = new GridEdge(cell.Min + local_offset(ce.a), le >> 2, cell.Coarse);
+                                if (!mark_seen(seen, e))
+                                    continue;
+                                bool aInside = ((m >> ce.a) & 1) != 0;
+                                if (aInside != (((m >> ce.b) & 1) != 0)) {
+                                    crossings.Add(e);
+                                    for (int q = 0; q < 4; ++q) {
+                                        Cell nc;
+                                        if (quadrant_cell(e, q, out nc) && (SearchWithinF == null || !nc.Coarse || SearchWithinF(fdiv(nc.Min, F))) && visited.Add(cell_key(nc))) {
+                                            cells.Add(nc);
+                                            allCells.Add(nc);
+                                        }
+                                    }
+                                } else if (aInside && HiddenGapF != null)
+                                    insideEdges.Add(e);
+                                else if (!aInside && HiddenWallF != null)
+                                    outsideEdges.Add(e);
+                            }
+                        }
+                    } else {
+                        cell_edges(cell, edges);
+                        foreach (GridEdge e in edges) {
+                            if (!mark_seen(seen, e))
+                                continue;
+                            bool aInside = is_inside(node_value(e.Start));
+                            if (aInside != is_inside(node_value(e.End(F)))) {
+                                crossings.Add(e);
+                                for (int q = 0; q < 4; ++q) {
+                                    Cell nc;
+                                    if (quadrant_cell(e, q, out nc) && (SearchWithinF == null || !nc.Coarse || SearchWithinF(fdiv(nc.Min, F))) && visited.Add(cell_key(nc))) {
+                                        cells.Add(nc);
+                                        allCells.Add(nc);
+                                    }
+                                }
+                            } else if (aInside && HiddenGapF != null)
+                                insideEdges.Add(e);
+                            else if (!aInside && HiddenWallF != null)
+                                outsideEdges.Add(e);
+                        }
                     }
                 }
             }

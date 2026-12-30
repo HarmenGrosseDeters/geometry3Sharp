@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -376,7 +376,8 @@ namespace g3
                 incremental = can_update_incrementally(out incDelta);
                 incValid = false;
                 if (!incremental) {
-                    sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+                    int initCap = CandidateCells is ICollection<Vector3i> candColl ? Math.Min(Math.Max(candColl.Count, 1024), 1 << 22) : 1024;
+                    sparseValues = new ConcurrentDictionary<long, double>(Environment.ProcessorCount, initCap, EdgeKeyComparer.Instance);
                     edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
                     faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
                 }
