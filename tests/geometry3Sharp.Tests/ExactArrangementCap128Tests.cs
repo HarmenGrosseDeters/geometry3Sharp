@@ -163,6 +163,95 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ForRangeCapped_TLocal_OneIndexAtATime_VisitsEveryIndexOnce()
+        {
+            // chunks of one index: the participants meet at the shared counter all the time
+            const int count = 200000;
+            int prevChunk = gParallel.ChunkForTestsOnThisThread;
+            try {
+                gParallel.ChunkForTestsOnThisThread = 1;
+                for (int round = 0; round < 5; ++round) {
+                    var hits = new int[count];
+                    gParallel.ForRangeCapped(count, () => 0, (i, unused) => Interlocked.Increment(ref hits[i]), 128);
+                    for (int i = 0; i < count; ++i)
+                        Assert.Equal(1, hits[i]);
+                }
+            } finally {
+                gParallel.ChunkForTestsOnThisThread = prevChunk;
+            }
+        }
+
+        [Fact]
+        public void ForRangeCapped_TLocal_AfterAFailure_NoFurtherItemsStart()
+        {
+            if (Environment.ProcessorCount < 2)
+                return;
+            int ran = 0;
+            using var other = new ManualResetEventSlim();
+            Assert.Throws<InvalidOperationException>(() =>
+                gParallel.ForRangeCapped(4000, () => 0, (i, unused) => {
+                    if (i == 0) {
+                        other.Wait(TimeSpan.FromSeconds(2));
+                        throw new InvalidOperationException("stop");
+                    }
+                    other.Set();
+                    Interlocked.Increment(ref ran);
+                    Thread.Sleep(1);
+                }, 128));
+            Assert.True(ran < 1000, $"{ran} items ran after the failure");
+        }
+
+        [Fact]
+        public void Arrangement_OfCrossingTriangles_IsTheSameInEveryLoopOrder()
+        {
+            // small random triangles on whole coordinates: many crossings, points shared by several pairs, collinear segments
+            string reference = null;
+            foreach (int order in new[] { 0, -1, 1, 2, 3 }) {
+                string got = ArrangementText(order);
+                if (reference == null)
+                    reference = got;
+                Assert.True(reference == got, $"loop order {order} changes the arrangement");
+            }
+            for (int repeat = 0; repeat < 3; ++repeat)
+                Assert.True(reference == ArrangementText(null), "the parallel run changes the arrangement");
+        }
+
+        // the pieces with their coordinates (point ids depend on the schedule); order null: in parallel
+        static string ArrangementText(int? order)
+        {
+            var random = new Random(1);
+            var mesh = new DMesh3(false);
+            for (int t = 0; t < 1300; ++t) {
+                var c = new Vector3d(random.Next(15), random.Next(15), random.Next(15));
+                var v = new int[3];
+                for (int k = 0; k < 3; ++k)
+                    v[k] = mesh.AppendVertex(c + new Vector3d(random.Next(-3, 4), random.Next(-3, 4), random.Next(-3, 4)));
+                mesh.AppendTriangle(v[0], v[1], v[2]);
+            }
+            var arr = new ExactMeshArrangement(new List<DMesh3> { mesh }) { SelfIntersections = true };
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = order.HasValue;
+                gParallel.SerialOrderOnThisThread = order ?? 0;
+                arr.Compute();
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+                gParallel.SerialOrderOnThisThread = prevOrder;
+            }
+            Assert.True(arr.SegmentCrossings > 1000);
+            using var sha = SHA256.Create();
+            foreach (var piece in arr.Output)
+                foreach (int id in new[] { piece.A, piece.B, piece.C }) {
+                    Vector3d p = arr.PointToVector(id);
+                    foreach (double x in new[] { p.x, p.y, p.z })
+                        sha.TransformBlock(BitConverter.GetBytes(x), 0, 8, null, 0);
+                }
+            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            return arr.Output.Count + " " + BitConverter.ToString(sha.Hash);
+        }
+
+        [Fact]
         public void ExactMeshBoolean_BitIdenticalAcrossThreadCountsAndSerialOrders()
         {
             var a = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 14 }.Generate().MakeDMesh();
@@ -227,7 +316,7 @@ namespace geometry3Sharp.Tests
                 sha.TransformBlock(tbuf, 0, 12, null, 0);
             }
             sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-            return Convert.ToHexString(sha.Hash);
+            return BitConverter.ToString(sha.Hash);
         }
     }
 }
