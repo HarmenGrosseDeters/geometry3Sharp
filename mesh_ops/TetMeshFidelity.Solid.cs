@@ -262,6 +262,10 @@ namespace gs
         {
             solid = null; why = null; DMesh3 closed = welded(input);
             if (!closed.IsClosed()) { why = "the input is open"; return true; }
+            if (MeshRepairMetrics.InconsistentlyOrientedEdges(closed) > 0) {
+                closed = MeshEnvelopeTetrahedralization.OrientClosedShells(closed, out _, out string refused);
+                if (refused != null) { why = refused; return true; }
+            }
             var op = new ExactMeshBoolean(closed, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, WindingPredicate = w => w[0] != 0 };
             if (!ComputeCancellable(op, cancel, out bool done)) return false;
             DMesh3 both = done ? op.Result : null;

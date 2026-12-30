@@ -59,6 +59,7 @@ namespace gs
             EnvelopeForTest?.Invoke(e);
             bool ok = e.Compute();
             if (e.Status == TetStatus.Cancelled) { ResetNotStarted(); Error = null; Fidelity = null; Status = TetStatus.Cancelled; return false; }
+            if (!ok && e.NestedShellOrientationRefused) { ResetNotStarted(); Error = e.Error; Fidelity = null; Status = TetStatus.InputNotSupported; EnvelopeRefusal = e.Error; return false; }
             if (!ok) { ran = e.Status != TetStatus.InputNotSupported; EnvelopeRefusal = e.Error; return false; }
             ResetNotStarted(); Error = null; Status = TetStatus.Success; Result = e.Result; Fidelity = e.Fidelity; Counts = e.Counts; Counts["envelope"] = 1; SmallPartsKept = e.SmallPartsKept;
             Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);

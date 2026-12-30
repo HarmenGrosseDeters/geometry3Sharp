@@ -53,7 +53,7 @@ namespace gs
             if (KeepInputSurface) return ComputeJudged();
             if (!LimitOn(SurfaceTolerance)) {
                 Status = TetStatus.Success; if (ComputeWithoutWrap(out bool ran)) return true;
-                if (Status == TetStatus.Cancelled) return false;
+                if (Status == TetStatus.Cancelled || Status == TetStatus.InputNotSupported) return false;
                 bool wrapped = ComputeJudged(); if (!ran) return wrapped;
                 Counts["envelope_fallback"] = 1; if (!wrapped && Error != null && Status != TetStatus.Cancelled) Error += ". Without a wrap: " + EnvelopeRefusal;
                 return wrapped;

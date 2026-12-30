@@ -104,10 +104,13 @@ namespace gs
             public bool FinerMayHelp;
         }
 
+        bool nestedOrientationRefused;
+        internal bool NestedShellOrientationRefused => nestedOrientationRefused;
+
         /// <summary> true with Status Success </summary>
         public bool Compute()
         {
-            Result = null; Fidelity = null; Quality = null; Error = null; UsedTolerance = 0; SmallPartsKept = null; Counts = new Dictionary<string, long>(); shared = new TetInputStructures();
+            Result = null; Fidelity = null; Quality = null; Error = null; UsedTolerance = 0; SmallPartsKept = null; Counts = new Dictionary<string, long>(); shared = new TetInputStructures(); nestedOrientationRefused = false;
             bool serial = gParallel.SerialOnThisThread; if (MaxThreads == 1) gParallel.SerialOnThisThread = true;
             several = !gParallel.SerialOnThisThread && Environment.ProcessorCount > 1;
             try {
