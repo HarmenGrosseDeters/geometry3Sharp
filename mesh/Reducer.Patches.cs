@@ -145,7 +145,7 @@ namespace g3
         // count can't be reached, the common queue can go back (Reducer.StepBack.cs), the patches can't
         double patchErrorLimit = double.PositiveInfinity;
         /// <summary> the largest error in a patch, as a share of the one that a run which misses its count goes back to (StepBackError); infinite: any (tests) </summary>
-        internal double PatchErrorShare = 1.0 / 64;
+        internal double PatchErrorShare = 1.0 / 16;
 
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
