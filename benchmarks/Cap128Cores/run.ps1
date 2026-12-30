@@ -124,7 +124,7 @@ try {
             "merge base $($baseSha.Substring(0,8)) against PR head $($newSha.Substring(0,8)). Median wall time in seconds. 'load' is how busy the threads are in the three triangle loops.", "")
         foreach ($t in $table) {
             $m = $t[0]; $mine = @($rows | Where-Object { $_.model -eq $m }); if ($mine.Count -eq 0) { continue }
-            $out += "## $m", "", "| threads | runs | base s | new s | new vs base | base: speed-up to 4 threads | new: speed-up to 4 threads | base load | new load | base MB | new MB |", "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
+            $out += "## $m", "", "| threads | runs | base s | new s | new vs base | base: times faster than at 4 | new: times faster than at 4 | base load | new load | base MB | new MB |", "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
             $at4 = @{}
             foreach ($v in "base", "new") { $at4[$v] = Median @($mine | Where-Object { $_.version -eq $v -and [int]$_.threads -eq 4 } | ForEach-Object { Num $_.wall_s }) }
             foreach ($n in ($threadList | Sort-Object)) {
