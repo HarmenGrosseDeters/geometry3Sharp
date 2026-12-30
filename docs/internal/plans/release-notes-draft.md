@@ -187,9 +187,9 @@ Cases where the library reports success and the result can be wrong:
   warned of crossings on 72 of 73 wrong results. A hollow space thinner than the welding distance can be lost.
 - `ExactMeshBoolean` can bend or drop features below about 2e-6 of the diagonal while `RoundingClean` stays true
   (booleans options page; [#4682](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4682)).
-- `TpmsLattice` with status `Ok` often has loose parts: on 101 domains with coarse cells (`Divisions = 16`) 100 were `Ok`,
-  67 of them had loose parts and 18 were more than 0.015 off the asked volume fraction of 0.3
-  ([#4521](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4521)). A small body of a domain can end up empty
+- `TpmsLattice` with status `Ok` often has loose parts: on 100 real domains with coarse cells (`Divisions = 16`) all
+  results were `Ok`, 65 had more parts than the domain has bodies, and 18 were more than 0.015 off the asked volume
+  fraction of 0.3 ([#4521](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4521)). A small body of a domain can end up empty
   ([#4739](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4739)).
 - `AutoHoleFill` can "fill" a crack with a triangle of no area and return `true`, in a mesh that already has a triangle of
   no area ([#4683](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4683)).
