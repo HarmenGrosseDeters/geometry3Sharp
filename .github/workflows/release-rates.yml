@@ -159,9 +159,9 @@ jobs:
           if [ "$WHAT" = repair ]; then (cd benchmarks/MeshAutoRepairThingi && python3 -m unittest test_random_rates); else (cd $F && "$PY" -m unittest test_read_formats); fi
           case "$WHAT" in
             repair)
-              S=benchmarks/MeshAutoRepairThingi/random_rates.py
-              python3 $S plan "$C" --source "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
-              python3 $S run "$C" "$R" --data "$D" ;;
+              S=benchmarks/MeshAutoRepairThingi/judge_run.py      # (this branch only: #3248)
+              python3 $S plan "$C" "$FIRST" "$COUNT" "$SHARD" "$SHARDS"
+              python3 $S run "$C" "$R" "$D" ;;
             read)
               "$PY" $F/read_formats.py plan "$C" --kind "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
               "$PY" $F/read_formats.py run "$C" "$R" --data "$D" ;;
@@ -214,7 +214,7 @@ jobs:
           fi
           PY="$RUNNER_TEMP/venv/bin/python"
           case "$WHAT" in
-            repair) python3 benchmarks/MeshAutoRepairThingi/random_rates.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
+            repair) python3 benchmarks/MeshAutoRepairThingi/judge_run.py summary "$COUNT" "$SHARDS" art/rows-*.jsonl ;;
             read) "$PY" $F/read_formats.py summary art/rows-*.jsonl --planned "$COUNT" --shards "$SHARDS" ;;
             write) "$PY" $F/read_formats.py complete --shards "$SHARDS" --cases art/cases-*.jsonl --rows art/rows-*.jsonl || bad=3
                    "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split main; if grep -q '"split": "stress"' art/cases-*.jsonl; then "$PY" $F/run_group_a.py summary-writers art/rows-*.jsonl --split stress; fi; exit ${bad:-0} ;;

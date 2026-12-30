@@ -1902,6 +1902,8 @@ static void print_mesh_report_fields(const char* prefix, const MeshReport& r) {
     std::printf("\"%ssi_capped\":%s,", prefix, r.si_capped ? "true" : "false");
 }
 
+#include "judge_open.h"
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1909,10 +1911,13 @@ int main(int argc, char** argv) {
         return run_selftest();
     }
     int si_cap = 200000;
+    bool open = false;      // only the separate shares of judge_open.h
     std::vector<std::string> pos;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
-        if (a == "--si-cap" && i + 1 < argc) {
+        if (a == "--open") {
+            open = true;
+        } else if (a == "--si-cap" && i + 1 < argc) {
             si_cap = std::atoi(argv[++i]);
             if (si_cap <= 0) {
                 std::fprintf(stderr, "invalid --si-cap value\n");
@@ -1923,7 +1928,7 @@ int main(int argc, char** argv) {
         }
     }
     if (pos.size() != 2) {
-        std::fprintf(stderr, "usage: judge_autorepair selftest | judge_autorepair [--si-cap N] <in.g3ar> <out.g3ar>\n");
+        std::fprintf(stderr, "usage: judge_autorepair selftest | judge_autorepair [--open] [--si-cap N] <in.g3ar> <out.g3ar>\n");
         return 2;
     }
 
@@ -1937,6 +1942,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "out read error: %s\n", err.c_str());
         return 3;
     }
+    if (open) return run_open(In, Out);
 
     MeshReport ri = analyze_mesh(In, si_cap);
     MeshReport ro = analyze_mesh(Out, si_cap);
