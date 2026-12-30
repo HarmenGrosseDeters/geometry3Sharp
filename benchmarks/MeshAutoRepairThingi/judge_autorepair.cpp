@@ -881,7 +881,10 @@ struct TriBvh {
     }
 
     // true if a triangle lies on the open ray o + t * d (t > 0, d of length 1); two-sided, a ray in the plane of a triangle does not hit it
-    bool ray_hits(const Vec3& o, const Vec3& d) const {
+    // with `first`: the nearest triangle that the ray meets, -1 if none
+    bool ray_hits(const Vec3& o, const Vec3& d, int* first = nullptr) const {
+        double near = std::numeric_limits<double>::infinity();
+        if (first) *first = -1;
         if (nodes.empty()) return false;
         const double od[3] = {o.x, o.y, o.z}, dd[3] = {d.x, d.y, d.z};
         std::vector<int> stack;
@@ -890,7 +893,7 @@ struct TriBvh {
         while (!stack.empty()) {
             const Node& nd = nodes[stack.back()];
             stack.pop_back();
-            double t0 = 0.0, t1 = std::numeric_limits<double>::infinity();
+            double t0 = 0.0, t1 = near * (1.0 + 1e-9);
             bool miss = false;
             for (int k = 0; k < 3 && !miss; ++k) {
                 if (dd[k] == 0.0) {
@@ -920,10 +923,16 @@ struct TriBvh {
                 if (!(u >= 0.0 && u <= 1.0)) continue;
                 Vec3 q = cross(s, e1);
                 double v = dot(d, q) / det;
-                if (v >= 0.0 && u + v <= 1.0 && dot(e2, q) / det > 0.0) return true;
+                double along = dot(e2, q) / det;
+                if (!(v >= 0.0 && u + v <= 1.0 && along > 0.0)) continue;
+                if (!first) return true;
+                if (along < near) {
+                    near = along;
+                    *first = tids[i];
+                }
             }
         }
-        return false;
+        return first && *first >= 0;
     }
 };
 
