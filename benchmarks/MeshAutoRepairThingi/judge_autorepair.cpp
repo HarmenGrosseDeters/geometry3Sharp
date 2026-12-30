@@ -1912,6 +1912,7 @@ static void print_mesh_report_fields(const char* prefix, const MeshReport& r) {
 }
 
 #include "judge_open.h"
+#include "judge_bounds.h"
 
 } // namespace
 
@@ -1920,12 +1921,14 @@ int main(int argc, char** argv) {
         return run_selftest();
     }
     int si_cap = 200000;
-    bool open = false;      // only the separate shares of judge_open.h
+    bool open = false, bounds = false;      // only the separate shares of judge_open.h
     std::vector<std::string> pos;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--open") {
             open = true;
+        } else if (a == "--bounds") {
+            bounds = true;
         } else if (a == "--si-cap" && i + 1 < argc) {
             si_cap = std::atoi(argv[++i]);
             if (si_cap <= 0) {
@@ -1937,7 +1940,7 @@ int main(int argc, char** argv) {
         }
     }
     if (pos.size() != 2) {
-        std::fprintf(stderr, "usage: judge_autorepair selftest | judge_autorepair [--open] [--si-cap N] <in.g3ar> <out.g3ar>\n");
+        std::fprintf(stderr, "usage: judge_autorepair selftest | judge_autorepair [--open | --bounds] [--si-cap N] <in.g3ar> <out.g3ar>\n");
         return 2;
     }
 
@@ -1952,6 +1955,7 @@ int main(int argc, char** argv) {
         return 3;
     }
     if (open) return run_open(In, Out);
+    if (bounds) return run_bounds(In, Out);
 
     MeshReport ri = analyze_mesh(In, si_cap);
     MeshReport ro = analyze_mesh(Out, si_cap);
