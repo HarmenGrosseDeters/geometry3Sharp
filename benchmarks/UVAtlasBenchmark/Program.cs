@@ -24,6 +24,8 @@ static class Program
         if (args.Length > 0 && args[0] == "atlas") return Atlas(args);
         if (args.Length > 0 && args[0] == "evaluate") return Evaluate(args);
         if (args.Length > 0 && args[0] == "chart-ab") return ChartAB(args);
+        if (args.Length > 0 && args[0] == "web-to-obj") return WebToObj(args);
+        if (args.Length > 0 && args[0] == "web-diagnose") return WebDiagnose(args);
         var r = new Dictionary<string, object>();
         r["file"] = Path.GetFileName(args[0]);
         string method = args.Length > 1 ? args[1] : "auto";
@@ -277,6 +279,239 @@ static class Program
                 ["method"] = kv.Key < gen.Charts.Count ? gen.Charts[kv.Key].Method : "?",
                 ["lscm"] = describe(cm, l, lms), ["spec"] = spec });
         }
+        return 0;
+    }
+
+    static DMesh3 LoadAndWeldGlb(string path, out int srcTris, out int rawVerts, out int nonManifoldSkipped, out string error)
+    {
+        srcTris = 0; rawVerts = 0; nonManifoldSkipped = 0; error = null;
+        var builder = new DMesh3Builder();
+        var reader = new GLTFReader();
+        using (var fs = File.OpenRead(path)) {
+            IOReadResult rr = reader.Read(fs, new ReadOptions(), builder);
+            if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) {
+                error = rr.message;
+                return null;
+            }
+        }
+        var w = new DMesh3(false, false, false, false);
+        foreach (var m in builder.Meshes) {
+            var vmap = new int[m.MaxVertexID];
+            Array.Fill(vmap, -1);
+            foreach (int vid in m.VertexIndices()) {
+                vmap[vid] = w.AppendVertex(m.GetVertex(vid));
+                rawVerts++;
+            }
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i tr = m.GetTriangle(tid);
+                int r = w.AppendTriangle(vmap[tr.a], vmap[tr.b], vmap[tr.c]);
+                if (r == DMesh3.NonManifoldID) nonManifoldSkipped++;
+                else if (r >= 0) srcTris++;
+            }
+        }
+        var merge = new gs.MergeCoincidentEdges(w) { MergeDistance = 0.0 };
+        merge.Apply();
+        return w;
+    }
+
+    static int EdgeDir(DMesh3 mesh, int tid, int a, int b)
+    {
+        Index3i t = mesh.GetTriangle(tid);
+        if ((t.a == a && t.b == b) || (t.b == a && t.c == b) || (t.c == a && t.a == b)) return 1;
+        return -1;
+    }
+
+    static void AddTopologyStats(Dictionary<string, object> r, DMesh3 mesh, int srcTris, int rawVerts, int nonManifoldSkipped)
+    {
+        r["src_tris"] = srcTris;
+        r["raw_verts"] = rawVerts;
+        r["welded_tris"] = mesh.TriangleCount;
+        r["welded_verts"] = mesh.VertexCount;
+        r["nonmanifold_skipped"] = nonManifoldSkipped;
+        var cc = new MeshConnectedComponents(mesh);
+        cc.FindConnectedT();
+        r["components"] = cc.Count;
+        int openEdges = 0;
+        foreach (int _ in mesh.BoundaryEdgeIndices()) openEdges++;
+        r["open_edges"] = openEdges;
+        int bowtieVerts = 0;
+        foreach (int vid in mesh.VertexIndices())
+            if (mesh.IsBowtieVertex(vid)) bowtieVerts++;
+        r["bowtie_verts"] = bowtieVerts;
+        int badWindEdges = 0;
+        var badWindTris = new HashSet<int>();
+        foreach (int eid in mesh.EdgeIndices()) {
+            Index2i et = mesh.GetEdgeT(eid);
+            if (et.b == DMesh3.InvalidID) continue;
+            Index2i ev = mesh.GetEdgeV(eid);
+            if (EdgeDir(mesh, et.a, ev.a, ev.b) == EdgeDir(mesh, et.b, ev.a, ev.b)) {
+                badWindEdges++;
+                badWindTris.Add(et.a);
+                badWindTris.Add(et.b);
+            }
+        }
+        r["inconsistent_winding_edges"] = badWindEdges;
+        r["inconsistent_winding_faces"] = badWindTris.Count;
+        int degen = 0;
+        foreach (int tid in mesh.TriangleIndices()) {
+            double a = mesh.GetTriArea(tid);
+            if (a == 0.0 || !double.IsFinite(a)) degen++;
+        }
+        r["degenerate_tris"] = degen;
+    }
+
+    static string ClassifyFailingStep(string status, string error, bool timedOut, double coverage)
+    {
+        if (timedOut) return "timeout";
+        string e = error ?? "";
+        if (status == "Success")
+            return coverage < 0.10 ? "LowCoverage" : "None";
+        if (e.IndexOf("cutting a chart into a disc", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            e.IndexOf("bowtie", StringComparison.OrdinalIgnoreCase) >= 0)
+            return "MeshDiscCut";
+        if (e.IndexOf("Tutte", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            e.IndexOf("no injective", StringComparison.OrdinalIgnoreCase) >= 0)
+            return "Flattening/Tutte";
+        if (e.IndexOf("MaxCharts", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            e.IndexOf("exceed the distortion limits", StringComparison.OrdinalIgnoreCase) >= 0)
+            return "MaxCharts/Distortion";
+        if (e.IndexOf("overlap", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            e.IndexOf("inverted", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            e.IndexOf("zero area", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            e.IndexOf("packer", StringComparison.OrdinalIgnoreCase) >= 0)
+            return "UVPacker/Checks";
+        return "Other";
+    }
+
+    static int ReadOptionalIntField(object obj, string name)
+    {
+        var t = obj.GetType();
+        var f = t.GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+        if (f != null && f.FieldType == typeof(int)) return (int)f.GetValue(obj);
+        var p = t.GetProperty(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public);
+        if (p != null && p.PropertyType == typeof(int)) return (int)p.GetValue(obj);
+        return -1;
+    }
+
+    static int WebToObj(string[] args)
+    {
+        if (args.Length < 3) { Console.Error.WriteLine("usage: web-to-obj in.glb out.obj"); return 2; }
+        var r = new Dictionary<string, object> { ["file"] = Path.GetFileName(args[1]) };
+        try {
+            DMesh3 w = LoadAndWeldGlb(args[1], out int srcTris, out int rawVerts, out int nmSkip, out string error);
+            if (w == null) {
+                r["status"] = "load_failed"; r["error"] = error;
+                Emit(r); return 1;
+            }
+            AddTopologyStats(r, w, srcTris, rawVerts, nmSkip);
+            UvEvaluation.WriteInput(args[2], w);
+            r["status"] = "ok";
+            Emit(r);
+            return 0;
+        } catch (Exception e) {
+            r["status"] = "exception"; r["error"] = e.GetType().Name + ": " + e.Message;
+            Emit(r); return 1;
+        }
+    }
+
+    static int WebDiagnose(string[] args)
+    {
+        if (args.Length < 3) { Console.Error.WriteLine("usage: web-diagnose in.glb out_atlas.obj|- [--timeout sec]"); return 2; }
+        string glb = args[1];
+        string outAtlas = args[2];
+        int timeoutSec = 120;
+        for (int i = 3; i + 1 < args.Length; i += 2) {
+            if (args[i] == "--timeout") timeoutSec = int.Parse(args[i + 1]);
+        }
+        var r = new Dictionary<string, object> { ["file"] = Path.GetFileName(glb), ["timeout_s"] = timeoutSec };
+        try {
+            var swLoad = Stopwatch.StartNew();
+            DMesh3 w = LoadAndWeldGlb(glb, out int srcTris, out int rawVerts, out int nmSkip, out string loadErr);
+            r["load_ms"] = swLoad.Elapsed.TotalMilliseconds;
+            if (w == null) {
+                r["status"] = "load_failed"; r["failing_step"] = "load_failed"; r["error"] = loadErr;
+                Emit(r); Console.Out.Flush(); return 0;
+            }
+            AddTopologyStats(r, w, srcTris, rawVerts, nmSkip);
+
+            var gen = new UVAtlasGenerator(w) { Pack = true, Padding = 0.005, Method = UVAtlasGenerator.Methods.Auto };
+            var sw = Stopwatch.StartNew();
+            bool timedOut = false;
+            Exception runEx = null;
+            var task = System.Threading.Tasks.Task.Run(() => {
+                try { gen.Compute(); }
+                catch (Exception e) { runEx = e; }
+            });
+            if (!task.Wait(TimeSpan.FromSeconds(timeoutSec))) {
+                timedOut = true;
+            }
+            sw.Stop();
+            r["ms"] = sw.Elapsed.TotalMilliseconds;
+
+            if (timedOut) {
+                r["status"] = "Timeout";
+                r["failing_step"] = "timeout";
+                r["error"] = $"timeout_{timeoutSec}s";
+                r["usable"] = false;
+                Emit(r);
+                Console.Out.Flush();
+                Environment.Exit(0);
+            }
+            if (runEx != null) {
+                r["status"] = "exception";
+                r["failing_step"] = "exception";
+                r["error"] = runEx.GetType().Name + ": " + runEx.Message;
+                r["usable"] = false;
+                Emit(r);
+                Console.Out.Flush();
+                Environment.Exit(0);
+            }
+
+            string status = gen.Status.ToString();
+            string err = gen.Status != UVAtlasStatus.Success ? gen.Error : "";
+            r["status"] = status;
+            r["error"] = err;
+            r["failing_step"] = ClassifyFailingStep(status, err, false, gen.Coverage);
+            r["charts"] = gen.ChartCount;
+            r["charts_over_limit"] = gen.ChartsOverLimit;
+            r["coverage"] = gen.Coverage;
+            r["achieved_padding"] = gen.AchievedPadding;
+            r["padding_lowered"] = gen.PaddingLowered;
+            r["cone_components"] = gen.ConeComponents;
+            r["cones"] = gen.ConeCount;
+            r["float_defects"] = gen.FloatRoundingDefects;
+            r["collapsed"] = gen.CollapsedTriangleCount;
+            r["inconsistent_winding_reported"] = ReadOptionalIntField(gen, "InconsistentWindingEdges");
+            r["zero_area_input_tris"] = ReadOptionalIntField(gen, "ZeroAreaInputTriangles");
+            AddConeAttempts(r, gen);
+
+            int ovPairs = -1, invTris = -1, degUv = -1;
+            if (gen.Overlap != null) {
+                ovPairs = gen.Overlap.OverlappingPairs;
+                invTris = gen.Overlap.InvertedTriangles;
+                degUv = gen.Overlap.DegenerateTriangles;
+            }
+            r["overlap_pairs"] = ovPairs;
+            r["inverted"] = invTris;
+            r["degenerate_uv"] = degUv;
+            if (gen.Distortion != null) {
+                r["mean_conformal"] = Num(gen.Distortion.MeanConformal);
+                r["max_conformal"] = Num(gen.Distortion.MaxConformal);
+                r["mean_area"] = Num(gen.Distortion.MeanAreaDistortion);
+            }
+            r["usable"] = status == "Success" && gen.Coverage >= 0.10 && ovPairs == 0 && invTris == 0;
+            if (outAtlas != "-" && gen.AtlasMesh != null && gen.UV != null && gen.AtlasToInputTriangle != null) {
+                UvEvaluation.WriteAtlas(outAtlas, UvEvaluation.FromUVAtlas(w, gen));
+            }
+        } catch (Exception e) {
+            r["status"] = "exception";
+            r["failing_step"] = "exception";
+            r["error"] = e.GetType().Name + ": " + e.Message;
+            r["usable"] = false;
+        }
+        Emit(r);
+        Console.Out.Flush();
+        Environment.Exit(0);
         return 0;
     }
 

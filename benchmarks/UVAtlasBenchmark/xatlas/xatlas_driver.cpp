@@ -30,9 +30,10 @@ static std::string Name(const char* path) {
     return s == std::string::npos ? p : p.substr(s + 1);
 }
 
-static void Json(const std::string& file, const char* status, double ms, size_t charts, const std::string& error) {
-    std::printf("{\"file\":\"%s\",\"tool\":\"xatlas\",\"status\":\"%s\",\"ms\":%.3f,\"charts\":%zu,\"error\":\"%s\"}\n",
-                file.c_str(), status, ms, charts, error.c_str());
+static void Json(const std::string& file, const char* status, double ms, double compute_ms, double pack_ms,
+                 size_t charts, uint32_t width, uint32_t height, const std::string& error) {
+    std::printf("{\"file\":\"%s\",\"tool\":\"xatlas\",\"status\":\"%s\",\"ms\":%.3f,\"compute_ms\":%.3f,\"pack_ms\":%.3f,\"charts\":%zu,\"width\":%u,\"height\":%u,\"error\":\"%s\"}\n",
+                file.c_str(), status, ms, compute_ms, pack_ms, charts, width, height, error.c_str());
 }
 
 // v x y z and triangles (fan triangulation of larger faces, index before the first '/')
@@ -74,16 +75,23 @@ static std::array<uint32_t, 3> Key(uint32_t a, uint32_t b, uint32_t c) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::fprintf(stderr, "usage: xatlas_driver in.obj out.obj\n");
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: xatlas_driver in.obj out.obj [--res N] [--pad P]\n");
         return 2;
+    }
+    int opt_res = 0;
+    int opt_pad = -1;
+    for (int i = 3; i + 1 < argc; i += 2) {
+        std::string flag(argv[i]);
+        if (flag == "--res") opt_res = std::atoi(argv[i + 1]);
+        else if (flag == "--pad") opt_pad = std::atoi(argv[i + 1]);
     }
     const std::string file = Name(argv[1]);
     std::vector<float> pos;
     std::vector<uint32_t> idx;
     std::string error;
     if (!ReadObj(argv[1], pos, idx, error)) {
-        Json(file, "invalid_input", 0, 0, error);
+        Json(file, "invalid_input", 0, 0, 0, 0, 0, 0, error);
         return 0;
     }
     const size_t nf = idx.size() / 3;
@@ -97,23 +105,40 @@ int main(int argc, char** argv) {
     decl.indexFormat = xatlas::IndexFormat::UInt32;
     decl.indexCount = (uint32_t)idx.size();
     if (xatlas::AddMesh(atlas, decl, 1) != xatlas::AddMeshError::Success) {
-        Json(file, "invalid_input", 0, 0, "AddMesh rejected the mesh");
+        Json(file, "invalid_input", 0, 0, 0, 0, 0, 0, "AddMesh rejected the mesh");
         xatlas::Destroy(atlas);
         return 0;
     }
 
     auto t0 = std::chrono::steady_clock::now();
     xatlas::ComputeCharts(atlas);
-    xatlas::PackCharts(atlas);
-    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    auto t1 = std::chrono::steady_clock::now();
+    if (opt_res > 0 || opt_pad >= 0) {
+        xatlas::PackOptions pack;
+        if (opt_res > 0) pack.resolution = (uint32_t)opt_res;
+        if (opt_pad >= 0) pack.padding = (uint32_t)opt_pad;
+        pack.bilinear = true;
+        xatlas::PackCharts(atlas, pack);
+    } else {
+        xatlas::PackCharts(atlas);
+    }
+    auto t2 = std::chrono::steady_clock::now();
+    double compute_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    double pack_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
+    double ms = compute_ms + pack_ms;
 
     if (atlas->meshCount != 1 || atlas->meshes == nullptr) {
-        Json(file, "failed", ms, 0, "no output mesh");
+        Json(file, "failed", ms, compute_ms, pack_ms, 0, atlas->width, atlas->height, "no output mesh");
         xatlas::Destroy(atlas);
         return 0;
     }
     if (atlas->atlasCount != 1) {
-        Json(file, "multi_atlas", ms, atlas->chartCount, "the charts fill several atlases");
+        Json(file, "multi_atlas", ms, compute_ms, pack_ms, atlas->chartCount, atlas->width, atlas->height, "the charts fill several atlases");
+        xatlas::Destroy(atlas);
+        return 0;
+    }
+    if (atlas->width == 0 || atlas->height == 0) {
+        Json(file, "failed", ms, compute_ms, pack_ms, atlas->chartCount, atlas->width, atlas->height, "zero-size atlas");
         xatlas::Destroy(atlas);
         return 0;
     }
@@ -137,7 +162,7 @@ int main(int argc, char** argv) {
         out_of_face[f] = (long)i;
     }
     if (unmapped > 0) {
-        Json(file, "unmapped", ms, atlas->chartCount, std::to_string(unmapped) + " output triangles match no input face");
+        Json(file, "unmapped", ms, compute_ms, pack_ms, atlas->chartCount, atlas->width, atlas->height, std::to_string(unmapped) + " output triangles match no input face");
         xatlas::Destroy(atlas);
         return 0;
     }
@@ -146,7 +171,7 @@ int main(int argc, char** argv) {
     for (long o : out_of_face)
         if (o >= 0) mapped++;
     if (mapped != nf) {
-        Json(file, "incomplete", ms, atlas->chartCount, std::to_string(nf - mapped) + " input faces are not in the atlas");
+        Json(file, "incomplete", ms, compute_ms, pack_ms, atlas->chartCount, atlas->width, atlas->height, std::to_string(nf - mapped) + " input faces are not in the atlas");
         xatlas::Destroy(atlas);
         return 0;
     }
@@ -183,7 +208,7 @@ int main(int argc, char** argv) {
         out << "f " << t[0] + 1 << '/' << t[0] + 1 << ' ' << i1 + 1 << '/' << i1 + 1 << ' ' << i2 + 1 << '/' << i2 + 1 << '\n';
     }
     out.close();
-    Json(file, "ok", ms, atlas->chartCount, "");
+    Json(file, "ok", ms, compute_ms, pack_ms, atlas->chartCount, atlas->width, atlas->height, "");
     xatlas::Destroy(atlas);
     return 0;
 }

@@ -1,43 +1,130 @@
 name: UV atlas comparison (UVAtlasGenerator vs xatlas)
 
-# UVAtlasGenerator (Method = Auto, defaults) and xatlas (default options) on the 250-mesh Thingi10K selection of
-# benchmarks/UVAtlasBenchmark (fetch_data.py --no-large). Both atlases are evaluated by the same code
-# (UVAtlasBenchmark evaluate, benchmarks/Shared/UvEvaluation.cs). Only the metrics are published (the job summary and
-# an artifact of JSON lines and the analysis); the meshes and the atlases stay on the runner.
-#
-# xatlas (https://github.com/jpcy/xatlas, MIT) is a black box: cloned and built here on the GitHub-hosted runner from
-# its public API through benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp. Its source is not copied or ported into
-# this repository. Pinned commit: the xatlas_ref input (default below).
-# Thingi10K meshes are fetched at run time and never committed (individual licences, see fetch_data.py).
-# Runs on demand only (workflow_dispatch; runner budget, about 30 to 60 minutes expected).
+# Adapted on branch bench-g4-uv-failures for #4727 diagnosis of the 19 Stage 2 web-model UV failures.
+# Downloads specified Objaverse .glb models at run time outside the repository (web-by / web-cc0 only,
+# never reserved rows 2800-2999), runs origin/master vs branch (plus optional xatlas or dotnet-trace profiling),
+# and uploads numbers only (JSONL / JSON). No meshes, atlases, traces, or pictures are committed or uploaded.
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'compare | isolate | profile'
+        default: 'compare'
+      models:
+        description: 'Comma-separated row indices (from demos/PrintPrep/data/web_random_order.csv)'
+        default: '0300,0316,0303,0324,0384'
+      shards:
+        description: 'Number of matrix shards (1 to 12)'
+        default: '5'
+      max_parallel:
+        description: 'Max concurrent jobs (1 to 12; capped to 4 while CI/full-ci is queued or running)'
+        default: '4'
+      timeout_s:
+        description: 'Per-model UVAtlasGenerator timeout in seconds'
+        default: '120'
+      xatlas_timeout_s:
+        description: 'Per-model xatlas timeout in seconds'
+        default: '600'
       xatlas_ref:
-        description: xatlas commit to build (pinned)
-        default: f700c7790aaa030e794b52ba7791a05c085faf0c
-      jobs:
-        description: meshes in parallel on the runner (4 vCPU)
-        default: '3'
+        description: 'xatlas commit to build (pinned)'
+        default: 'f700c7790aaa030e794b52ba7791a05c085faf0c'
+      run_xatlas:
+        description: 'Run xatlas in compare mode (true/false)'
+        default: 'true'
 
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: uvatlas-compare-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  group: uvatlas-compare-${{ github.run_id }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  compare:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      shards: ${{ steps.p.outputs.shards }}
+      effective_max_parallel: ${{ steps.p.outputs.effective_max_parallel }}
     steps:
-      - name: Check out
+      - name: Validate inputs and check active CI runs
+        id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_PARALLEL: ${{ inputs.max_parallel }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          XATLAS_TIMEOUT_S: ${{ inputs.xatlas_timeout_s }}
+          MODELS: ${{ inputs.models }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          e = os.environ
+          if e["MODE"] not in ("compare", "isolate", "profile"):
+              sys.exit("bad mode")
+          shards = int(e["SHARDS"])
+          mp = int(e["MAX_PARALLEL"])
+          if not (1 <= shards <= 12):
+              sys.exit("shards must be 1..12")
+          if not (1 <= mp <= 12):
+              sys.exit("max_parallel must be 1..12")
+          if not (10 <= int(e["TIMEOUT_S"]) <= 1500):
+              sys.exit("timeout_s out of range")
+          if not (10 <= int(e["XATLAS_TIMEOUT_S"]) <= 1500):
+              sys.exit("xatlas_timeout_s out of range")
+          if not re.fullmatch(r"[0-9a-fA-F, ]+", e["MODELS"]):
+              sys.exit("bad models list")
+
+          # Check active CI / full-ci runs; cap max_parallel to 4 if any is queued or in_progress.
+          active_ci = []
+          try:
+              out = subprocess.check_output(
+                  ["gh", "api", f"repos/{e['REPO']}/actions/runs?per_page=30"],
+                  text=True, timeout=30,
+              )
+              runs = json.loads(out).get("workflow_runs", [])
+              for r in runs:
+                  if r.get("status") in ("queued", "in_progress"):
+                      nm = (r.get("name") or "").lower()
+                      if nm == "ci" or "full-ci" in nm or "full ci" in nm:
+                          active_ci.append({"id": r.get("id"), "name": r.get("name"), "status": r.get("status")})
+          except Exception as ex:
+              print(f"WARN: CI queue check failed ({ex}); capping to 4 defensively")
+              mp = min(mp, 4)
+
+          eff_mp = min(mp, 4) if active_ci else mp
+          eff_mp = min(eff_mp, shards)
+          print(f"Active CI runs: {active_ci}")
+          print(f"Effective max_parallel: {eff_mp} (requested {mp}, shards {shards})")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"shards={json.dumps(list(range(shards)))}\n")
+              f.write(f"effective_max_parallel={eff_mp}\n")
+          PY
+
+  run:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.effective_max_parallel) }}
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - name: Check out branch
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@v4
@@ -49,55 +136,153 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Fetch the Thingi10K selection (250 meshes, run time only)
-        working-directory: benchmarks/UVAtlasBenchmark
-        run: python3 fetch_data.py --no-large
+      - name: Record checked-out commits
+        id: meta
+        run: |
+          BRANCH_SHA=$(git rev-parse HEAD)
+          MASTER_SHA=$(git rev-parse origin/master)
+          echo "branch_sha=$BRANCH_SHA" >> "$GITHUB_OUTPUT"
+          echo "master_sha=$MASTER_SHA" >> "$GITHUB_OUTPUT"
+          echo "Checked out branch: $BRANCH_SHA"
+          echo "origin/master:      $MASTER_SHA"
+          { echo "### Shard ${{ matrix.shard }} (${{ inputs.mode }})"; echo "- branch: \`$BRANCH_SHA\`"; echo "- origin/master: \`$MASTER_SHA\`"; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build the benchmark (UVAtlasGenerator and evaluate)
-        run: dotnet build benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -v q
+      - name: Build branch UVAtlasBenchmark
+        run: |
+          dotnet build benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -v q
+
+      - name: Build origin/master library and harness (compare mode)
+        if: inputs.mode == 'compare'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/master_repo" origin/master
+          dotnet build "$RUNNER_TEMP/master_repo/geometry3Sharp_netstandard.csproj" -c Release -f net10.0 -p:RunAnalyzers=false -v q
+          mkdir -p "$RUNNER_TEMP/master_bench"
+          cp benchmarks/UVAtlasBenchmark/Program.cs "$RUNNER_TEMP/master_bench/"
+          cp benchmarks/Shared/FidelityFields.cs benchmarks/Shared/UvEvaluation.cs "$RUNNER_TEMP/master_bench/"
+          cat > "$RUNNER_TEMP/master_bench/UVAtlasBenchmark.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="geometry3Sharp">
+                <HintPath>$RUNNER_TEMP/master_repo/bin/Release/net10.0/geometry3Sharp.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet build "$RUNNER_TEMP/master_bench/UVAtlasBenchmark.csproj" -c Release -v q
 
       - name: Build xatlas (black box, pinned commit) and the driver
         id: xatlas
+        if: inputs.mode == 'compare' && inputs.run_xatlas == 'true'
         env:
           XATLAS_REF: ${{ inputs.xatlas_ref }}
         run: |
           git clone -q https://github.com/jpcy/xatlas.git "$RUNNER_TEMP/xatlas"
           git -C "$RUNNER_TEMP/xatlas" checkout -q "$XATLAS_REF"
-          echo "commit=$(git -C "$RUNNER_TEMP/xatlas" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          XA_SHA=$(git -C "$RUNNER_TEMP/xatlas" rev-parse HEAD)
+          echo "commit=$XA_SHA" >> "$GITHUB_OUTPUT"
+          echo "xatlas commit: $XA_SHA"
           SRC=$(find "$RUNNER_TEMP/xatlas" -name xatlas.cpp -not -path '*/example*' | head -n 1)
           test -n "$SRC"
           g++ -std=c++17 -O2 -pthread -I "$(dirname "$SRC")" \
             benchmarks/UVAtlasBenchmark/xatlas/xatlas_driver.cpp "$SRC" -o "$RUNNER_TEMP/xatlas_driver"
 
-      - name: Run both tools on every mesh and evaluate both outputs
-        working-directory: benchmarks/UVAtlasBenchmark
-        env:
-          JOBS: ${{ inputs.jobs }}
+      - name: Build individual PR libraries and harnesses (isolate mode)
+        if: inputs.mode == 'isolate'
         run: |
-          python3 compare.py \
-            --dll "$GITHUB_WORKSPACE/benchmarks/UVAtlasBenchmark/bin/Release/net10.0/UVAtlasBenchmark.dll" \
-            --xatlas "$RUNNER_TEMP/xatlas_driver" \
-            --selection data/selection.csv --meshes data/meshes \
-            --work "$RUNNER_TEMP/uvcompare" --out results \
-            --jobs "$JOBS" --timeout 300
+          git fetch origin pull/4747/head:pr-4747 pull/4738/head:pr-4738 pull/4748/head:pr-4748
+          for N in 4747 4738 4748; do
+            git worktree add --detach "$RUNNER_TEMP/pr_${N}_repo" "pr-${N}"
+            echo "pr_${N}_sha=$(git -C "$RUNNER_TEMP/pr_${N}_repo" rev-parse HEAD)" >> "$RUNNER_TEMP/pr_shas.txt"
+            dotnet build "$RUNNER_TEMP/pr_${N}_repo/geometry3Sharp_netstandard.csproj" -c Release -f net10.0 -p:RunAnalyzers=false -v q
+            mkdir -p "$RUNNER_TEMP/pr_${N}_bench"
+            cp benchmarks/UVAtlasBenchmark/Program.cs "$RUNNER_TEMP/pr_${N}_bench/"
+            cp benchmarks/Shared/FidelityFields.cs benchmarks/Shared/UvEvaluation.cs "$RUNNER_TEMP/pr_${N}_bench/"
+            cat > "$RUNNER_TEMP/pr_${N}_bench/UVAtlasBenchmark.csproj" <<EOF
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <Reference Include="geometry3Sharp">
+                <HintPath>$RUNNER_TEMP/pr_${N}_repo/bin/Release/net10.0/geometry3Sharp.dll</HintPath>
+              </Reference>
+            </ItemGroup>
+          </Project>
+          EOF
+            dotnet build "$RUNNER_TEMP/pr_${N}_bench/UVAtlasBenchmark.csproj" -c Release -v q
+          done
 
-      - name: Analyse
-        working-directory: benchmarks/UVAtlasBenchmark
-        env:
-          XATLAS_COMMIT: ${{ steps.xatlas.outputs.commit }}
+      - name: Install dotnet-trace (profile mode)
+        if: inputs.mode == 'profile'
         run: |
-          # no pipe: the exit code of the analysis is the step's, so a failing analysis fails the job
-          python3 analyze.py --compare --ours results/ours.jsonl --xatlas results/xatlas.jsonl \
-            --selection data/selection.csv > results/analysis.md
-          cat results/analysis.md
-          { echo "xatlas commit: $XATLAS_COMMIT"; echo; cat results/analysis.md; } >> "$GITHUB_STEP_SUMMARY"
+          dotnet tool install --tool-path "$RUNNER_TEMP/tools" dotnet-trace
 
-      - name: Upload the metrics (JSON lines and analysis, no meshes)
-        if: always()   # keep the JSON lines also when the analysis fails
+      - name: Run shard
+        env:
+          MODE: ${{ inputs.mode }}
+          MODELS: ${{ inputs.models }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          XATLAS_TIMEOUT_S: ${{ inputs.xatlas_timeout_s }}
+          RUN_XATLAS: ${{ inputs.run_xatlas }}
+          BRANCH_SHA: ${{ steps.meta.outputs.branch_sha }}
+          MASTER_SHA: ${{ steps.meta.outputs.master_sha }}
+          XATLAS_SHA: ${{ steps.xatlas.outputs.commit }}
+        run: |
+          mkdir -p results
+          EXTRA=()
+          if [ "$MODE" = "compare" ]; then
+            EXTRA+=(--master-dll "$RUNNER_TEMP/master_bench/bin/Release/net10.0/UVAtlasBenchmark.dll")
+            if [ "$RUN_XATLAS" = "true" ]; then
+              EXTRA+=(--xatlas "$RUNNER_TEMP/xatlas_driver" --run-xatlas --xatlas-res 1024 --xatlas-pad 5 --xatlas-timeout-s "$XATLAS_TIMEOUT_S")
+            fi
+          elif [ "$MODE" = "isolate" ]; then
+            EXTRA+=(--pr-dlls "pr4747=$RUNNER_TEMP/pr_4747_bench/bin/Release/net10.0/UVAtlasBenchmark.dll,pr4738=$RUNNER_TEMP/pr_4738_bench/bin/Release/net10.0/UVAtlasBenchmark.dll,pr4748=$RUNNER_TEMP/pr_4748_bench/bin/Release/net10.0/UVAtlasBenchmark.dll")
+          elif [ "$MODE" = "profile" ]; then
+            EXTRA+=(--dotnet-trace "$RUNNER_TEMP/tools/dotnet-trace")
+          fi
+          python3 -u benchmarks/UVAtlasBenchmark/web_diag.py \
+            --mode "$MODE" \
+            --models "$MODELS" \
+            --shard "$SHARD" --shards "$SHARDS" \
+            --branch-dll "$GITHUB_WORKSPACE/benchmarks/UVAtlasBenchmark/bin/Release/net10.0/UVAtlasBenchmark.dll" \
+            --timeout-s "$TIMEOUT_S" \
+            --work "$RUNNER_TEMP/web_work" \
+            --out "results/shard-${SHARD}.jsonl" \
+            "${EXTRA[@]}"
+          python3 - <<'PY'
+          import json, os
+          meta = {
+              "mode": os.environ["MODE"],
+              "shard": int(os.environ["SHARD"]),
+              "shards": int(os.environ["SHARDS"]),
+              "branch_sha": os.environ["BRANCH_SHA"],
+              "master_sha": os.environ["MASTER_SHA"],
+              "xatlas_sha": os.environ.get("XATLAS_SHA", ""),
+              "run_id": os.environ.get("GITHUB_RUN_ID", ""),
+              "timeout_s": int(os.environ["TIMEOUT_S"]),
+          }
+          p = os.path.join(os.environ["RUNNER_TEMP"], "pr_shas.txt")
+          if os.path.exists(p):
+              meta["pr_shas"] = dict(line.strip().split("=", 1) for line in open(p) if "=" in line)
+          with open(f"results/meta-{meta['shard']}.json", "w") as wf:
+              json.dump(meta, wf, indent=2)
+          PY
+
+      - name: Upload numbers only (JSONL and metadata)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: uvatlas-compare-results
+          name: uv-diag-${{ inputs.mode }}-shard-${{ matrix.shard }}
           path: |
-            benchmarks/UVAtlasBenchmark/results/*.jsonl
-            benchmarks/UVAtlasBenchmark/results/analysis.md
-          if-no-files-found: error
+            results/shard-*.jsonl
+            results/meta-*.json
+          if-no-files-found: warn
