@@ -169,6 +169,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(coarse == 12 && fine == 12 ? 2 : bodies, Components(repair.Mesh));
         }
 
+        // the strip joins neighbours only, also where a rim begins just before the first corner of the other one: a place taken at the wrong end of the rim
+        // would make a fan across the whole ring
+        [Theory]
+        [InlineData(40, 150, -0.3)]
+        [InlineData(40, 150, 0.3)]
+        [InlineData(150, 40, -0.3)]
+        [InlineData(150, 40, 0.3)]
+        public void TheStripRunsBesideBothRims(int coarse, int fine, double phase)
+        {
+            var repair = new MeshAutoRepair(TwoCups(coarse, fine, 0.01, phase));
+            Assert.True(repair.Apply());
+            DMesh3 m = repair.Mesh;
+            double longest = 1.1 * 2 * Math.Sin(Math.PI / Math.Min(coarse, fine));
+            int strip = 0;
+            foreach (Index3i t in m.Triangles()) {
+                Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                double low = Math.Min(a.z, Math.Min(b.z, c.z)), high = Math.Max(a.z, Math.Max(b.z, c.z));
+                if (low < 2 || high > 2.011 || high - low < 0.009)
+                    continue;
+                ++strip;
+                Assert.InRange(Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a))), 0, longest);
+            }
+            Assert.Equal(coarse + fine, strip);
+        }
+
         [Fact]
         public void ThreeRimsAtOnePlace_AreNotPaired()
         {
