@@ -1742,6 +1742,7 @@ stays, and so does a hard-fixed one. Two sheets that lie at one position by roun
   A step stays if it leaves no more defects at its triangles than before and, at the same number, no greater depth; one in 24 may add one. After 400 steps without a better
   state it starts again, from the mesh or from the best state. This is the min-conflicts search with random steps and restarts of constraint solving.
 - *Crossed contacts* (9.3) of closed parts are defects as well, in a second run after that stage. The first run may not make more of them.
+- *Not tried:* where every part is thinner than the rounding and is kept only because nothing else would be left (`KeptWhenEmptied`, #4715): no move makes that clean, and one could turn a hollow inside out.
 - *Not tried:* more than 1,000 defects. A triangle with two corners at one point has no area wherever its points go: no search is spent on it.
 - *Such triangles are taken out* at the very end (`MeshRoundingRepair.PointTriangles.cs`, #4491). A triangle A, B, C with A and B at one exact point covers the edge from there to
   C once in each direction, so the surface is the same without it. The triangles beyond A-C and B-C are joined along that edge (`MergeEdges`), and a vertex left with several fans

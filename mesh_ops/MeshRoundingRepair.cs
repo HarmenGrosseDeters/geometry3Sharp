@@ -1613,7 +1613,10 @@ namespace g3
                 && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                 joint_sample_stage(ref pairs, ref bad);
             // the same with whole points, those at open edges too (only where asked for)
-            if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+            // (every part is thinner than the rounding: no move makes this clean, and one can turn a part inside out, #4715)
+            if (KeptWhenEmptied > 0)
+                openEdgesLeft = true;
+            else if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
                 open_edges(ref pairs, ref bad);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)

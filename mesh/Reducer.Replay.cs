@@ -23,9 +23,11 @@ namespace g3
         {
             if (mesh.IsEdge(eid) == false)
                 return false;
-            if (replayRest == null)
+            if (replayRest == null && seamVertices == 0)
                 return true;
             Index2i ev = mesh.GetEdgeV(eid);
+            if (replayRest == null)
+                return ev.a >= seamVertices || ev.b >= seamVertices;    // (a patch: no collapse between two vertices of its border)
             return replayRest[ev.a] || replayRest[ev.b];
         }
 
