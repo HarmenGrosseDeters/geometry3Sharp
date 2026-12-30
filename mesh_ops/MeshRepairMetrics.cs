@@ -50,9 +50,9 @@ namespace gs
         /// Count &gt; limit, not the full set): when Count &lt;= limit, the returned sorted list is the complete set
         /// of self-intersecting non-degenerate triangle pairs of mesh.
         /// </summary>
-        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), Func<bool> cancelF = null)
         {
-            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel);
+            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel, 0, cancelF);
         }
 
         /// <summary>
@@ -256,18 +256,34 @@ namespace gs
         // pairs is the one of the plain join. Pairs that meet at distinct vertices with the same position share no vertex id, so
         // they are never left to a star.
         // (hubDegree, if given, in place of HubDegree)
-        internal static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), int hubDegree = 0)
+        internal static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), int hubDegree = 0, Func<bool> cancelF = null)
         {
+            int cancelled = 0;
+            bool canCancel = cancelF != null || cancel.CanBeCanceled;
+            Func<bool> isCancelledFast = canCancel ? (Func<bool>)(() => System.Threading.Volatile.Read(ref cancelled) != 0) : null;
+            Func<bool> isCancelled = canCancel ? (Func<bool>)(() => {
+                if (System.Threading.Volatile.Read(ref cancelled) != 0) return true;
+                if (cancel.IsCancellationRequested || (cancelF != null && cancelF())) {
+                    System.Threading.Volatile.Write(ref cancelled, 1);
+                    return true;
+                }
+                return false;
+            }) : null;
+            var pairs = new List<Index2i>();
+            LastJoinWork = 0; LastJoinHubs = 0; LastJoinStarsAllPairs = 0;
+            if (isCancelled != null && isCancelled())
+                return pairs;
             var tids = new List<int>(mesh.TriangleCount);
             var boxes = new List<AxisAlignedBox3d>(mesh.TriangleCount);
+            int ti = 0;
             foreach (int t in mesh.TriangleIndices()) {
+                if (isCancelled != null && (ti++ & 255) == 0 && isCancelled())
+                    return pairs;
                 Triangle3d T = triangle(mesh, t);
                 if (ExactTriangleIntersection.IsDegenerate(ref T)) continue;
                 AxisAlignedBox3d box = new AxisAlignedBox3d(T.V0); box.Contain(T.V1); box.Contain(T.V2);
                 tids.Add(t); boxes.Add(box);
             }
-            var pairs = new List<Index2i>();
-            LastJoinWork = 0; LastJoinHubs = 0; LastJoinStarsAllPairs = 0;
             if (tids.Count < 2)
                 return pairs;
             // the hubs: vertices with enough non-degenerate triangles, in ascending id
@@ -295,24 +311,34 @@ namespace gs
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
                 };
-                if (cancel.IsCancellationRequested)
+                if (isCancelled != null && isCancelled())
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
+                if (isCancelled != null && isCancelled())
+                    return pairs;
                 align_outliers(part, getTri);
                 if (part == null) {
+                    if (isCancelled != null && isCancelled())
+                        return pairs;
                     // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
                     List<AxisAlignedBox3d> joinBoxes = ExactMeshAlignedBoxes.TryBuild(boxes, getTri, out _, alongEdges: true) ?? boxes;
+                    if (isCancelled != null && isCancelled())
+                        return pairs;
                     var tree = new TriangleBoxTree(joinBoxes);
+                    if (isCancelled != null && isCancelled())
+                        return pairs;
                     // (#4050) many layers close together: without the pairs that are apart along a normal
                     CloseLayerPairs layers = CloseLayerPairs.TryBuild(tree, joinBoxes, getTri);
+                    if (isCancelled != null && isCancelled())
+                        return pairs;
                     List<Index2i> tasks = layers != null ? layers.Tasks : tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRangeLargestFirst(tasks.Count, (k) => {
-                        if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
+                        if (System.Threading.Volatile.Read(ref count) >= maxPairs || (isCancelled != null && isCancelled())) return;
                         List<Index2i> local = null;
                         long w = 0;
                         Func<int, int, bool> visit = (i, j) => {
-                            if (cancel.IsCancellationRequested) return false;
+                            if (isCancelledFast != null && (isCancelledFast() || ((w & 255) == 0 && isCancelled()))) return false;
                             ++w;
                             int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
                             if (decide(ta, tb)) {
@@ -327,14 +353,19 @@ namespace gs
                         System.Threading.Interlocked.Add(ref work, w);
                     });
                 } else {
-                    found = outlier_join(tids, part, CloseLayerPairs.TryBuild(part, boxes, getTri), getTri, maxPairs, decide, cancel, ref count, ref work);
+                    if (isCancelled != null && isCancelled())
+                        return pairs;
+                    CloseLayerPairs layers = CloseLayerPairs.TryBuild(part, boxes, getTri);
+                    found = outlier_join(tids, part, layers, getTri, maxPairs, decide, isCancelled, isCancelledFast, ref count, ref work);
                 }
             } else {
-                found = hub_join(mesh, tids, boxes, hubList.ToArray(), maxPairs, decide, cancel, ref count, ref work);
+                found = hub_join(mesh, tids, boxes, hubList.ToArray(), maxPairs, decide, isCancelled, isCancelledFast, ref count, ref work);
             }
             LastJoinWork = work;
             foreach (var local in found)
                 if (local != null) pairs.AddRange(local);
+            if (isCancelledFast != null && isCancelledFast())
+                return pairs;
             if (RecordUnsorted)
                 LastJoinUnsorted = new List<Index2i>(pairs);
             pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
@@ -371,13 +402,13 @@ namespace gs
 
         // (#2359 Stage 1) partitioned self-join when hubList == null: disjoint (N,N), (O,N), (O,O) items in fixed order
         static List<Index2i>[] outlier_join(List<int> tids, OutlierBoxPartition part, CloseLayerPairs layers, OutlierBoxPartition.GetTriangleDelegate getTri,
-            int maxPairs, Func<int, int, bool> decide, System.Threading.CancellationToken cancel, ref int count, ref long work)
+            int maxPairs, Func<int, int, bool> decide, Func<bool> isCancelled, Func<bool> isCancelledFast, ref int count, ref long work)
         {
             List<Index2i> normTasks = layers != null ? layers.Tasks : part.NormTree != null ? part.NormTree.SelfPairTasks(256) : new List<Index2i>();
             int outCount = part.NormTree != null ? part.OutlierIndices.Length : 0;
             const int OutBlock = 16;
             int outBlocks = (outCount + OutBlock - 1) / OutBlock;
-            if (cancel.IsCancellationRequested)
+            if (isCancelled != null && isCancelled())
                 return new List<Index2i>[0];
             long[] ooCands = part.CollectOutlierOutlierCandidates(getTri, out long ooWork);
             System.Threading.Interlocked.Add(ref work, ooWork);
@@ -394,13 +425,13 @@ namespace gs
             double[] outAxes = part.OutlierAxes;
 
             gParallel.ForRangeLargestFirst(totalItems, (item) => {
-                if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
+                if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || (isCancelled != null && isCancelled())) return;
                 List<Index2i> local = null;
                 long w = 0;
                 bool stop = false;
                 if (item < normTasks.Count) {
                     Func<int, int, bool> visit = (ni, nj) => {
-                        if (cancel.IsCancellationRequested) return false;
+                        if (isCancelledFast != null && (isCancelledFast() || ((w & 255) == 0 && isCancelled()))) return false;
                         ++w;
                         int a = normIdx[ni], b = normIdx[nj];
                         int ta = Math.Min(tids[a], tids[b]), tb = Math.Max(tids[a], tids[b]);
@@ -415,11 +446,11 @@ namespace gs
                     int bi = item - normTasks.Count;
                     int from = bi * OutBlock, to = Math.Min(outCount, from + OutBlock);
                     for (int oi = from; oi < to && !stop; ++oi) {
-                        if (cancel.IsCancellationRequested) break;
+                        if (isCancelled != null && isCancelled()) break;
                         int a = outIdx[oi];
                         int ta0 = tids[a];
                         part.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, (ni) => {
-                            if (cancel.IsCancellationRequested) { stop = true; return false; }
+                            if (isCancelledFast != null && (isCancelledFast() || ((w & 255) == 0 && isCancelled()))) { stop = true; return false; }
                             ++w;
                             int tb0 = tids[normIdx[ni]];
                             int ta = Math.Min(ta0, tb0), tb = Math.Max(ta0, tb0);
@@ -434,7 +465,7 @@ namespace gs
                     int bi = item - normTasks.Count - outBlocks;
                     int from = bi * OoBlock, to = Math.Min(ooCands.Length, from + OoBlock);
                     for (int q = from; q < to && !stop; ++q) {
-                        if (cancel.IsCancellationRequested) break;
+                        if (isCancelledFast != null && (isCancelledFast() || (((q - from) & 255) == 0 && isCancelled()))) break;
                         long pr = ooCands[q];
                         int a = outIdx[(int)(pr >> 32)], b = outIdx[(int)(uint)pr];
                         int ta = Math.Min(tids[a], tids[b]), tb = Math.Max(tids[a], tids[b]);
@@ -499,7 +530,7 @@ namespace gs
         }
 
         static List<Index2i>[] hub_join(DMesh3 mesh, List<int> tids, List<AxisAlignedBox3d> boxes, int[] hubVertices, int maxPairs,
-            Func<int, int, bool> decide, System.Threading.CancellationToken cancel, ref int count, ref long work)
+            Func<int, int, bool> decide, Func<bool> isCancelled, Func<bool> isCancelledFast, ref int count, ref long work)
         {
             int n = tids.Count, nh = hubVertices.Length;
             var hubIndex = new int[mesh.MaxVertexID];
@@ -538,29 +569,39 @@ namespace gs
                     Index3i tv = mesh.GetTriangle(tids[withoutHub[idx]]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
                 };
-                if (cancel.IsCancellationRequested)
+                if (isCancelled != null && isCancelled())
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
+                if (isCancelled != null && isCancelled())
+                    return new List<Index2i>[0];
                 align_outliers(partN, getNoHubTri);
                 if (partN != null) {
-                    if (cancel.IsCancellationRequested)
+                    if (isCancelled != null && isCancelled())
                         return new List<Index2i>[0];
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
                     System.Threading.Interlocked.Add(ref work, ooWorkN);
+                    if (isCancelled != null && isCancelled())
+                        return new List<Index2i>[0];
                     layersN = CloseLayerPairs.TryBuild(partN, nb, getNoHubTri);
                 }
             }
             // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
             Matrix3d frame = Matrix3d.Identity;
             if (partN == null) {
+                if (isCancelled != null && isCancelled())
+                    return new List<Index2i>[0];
                 boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                     Index3i tv = mesh.GetTriangle(tids[idx]);
                     v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
                 }, out frame, alongEdges: true) ?? boxes;
                 if (withoutHub.Count > 0) {
+                    if (isCancelled != null && isCancelled())
+                        return new List<Index2i>[0];
                     var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                     foreach (int i in withoutHub) nb.Add(boxes[i]);
                     treeN = new TriangleBoxTree(nb);
+                    if (isCancelled != null && isCancelled())
+                        return new List<Index2i>[0];
                     layersN = CloseLayerPairs.TryBuild(treeN, nb, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
                         Index3i tv = mesh.GetTriangle(tids[withoutHub[idx]]);
                         v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
@@ -570,6 +611,8 @@ namespace gs
             var treeG = new TriangleBoxTree[nh];
             var boxG = new AxisAlignedBox3d[nh];
             for (int g = 0; g < nh; ++g) {
+                if (isCancelled != null && isCancelled())
+                    return new List<Index2i>[0];
                 if (members[g] == null) continue;
                 var gb = new List<AxisAlignedBox3d>(members[g].Count);
                 var u = AxisAlignedBox3d.Empty;
@@ -582,6 +625,7 @@ namespace gs
             var starKeys = new long[nh][];
             var starAll = new bool[nh];
             gParallel.ForRangeLargestFirst(nh, h => {
+                if (isCancelled != null && isCancelled()) return;
                 int hv = hubVertices[h];
                 var list = new List<int>();
                 foreach (int tid in mesh.VtxTrianglesItr(hv)) {
@@ -604,6 +648,8 @@ namespace gs
                 starKeys[h] = MeshStarIntersections.Candidates(mesh.GetVertex(hv), a, b, list.Count);
                 starAll[h] = starKeys[h] == null;
             });
+            if (isCancelled != null && isCancelled())
+                return new List<Index2i>[0];
             int allPairsStars = 0;
             for (int h = 0; h < nh; ++h)
                 if (starAll[h]) allPairsStars++;
@@ -662,7 +708,7 @@ namespace gs
             long wk = 0;
             Func<int, int, int> sharedHub = (li, lj) => shared_hub(mesh.GetTriangle(tids[li]), mesh.GetTriangle(tids[lj]), hubIndex);
             gParallel.ForRangeLargestFirst(items.Count, k => {
-                if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
+                if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || (isCancelled != null && isCancelled())) return;
                 JoinItem it = items[k];
                 List<Index2i> local = null;
                 long w = 0;
@@ -678,7 +724,7 @@ namespace gs
                     case 0:
                         if (partN == null) {
                             Func<int, int, bool> visit = (i, j) => {
-                                if (cancel.IsCancellationRequested) return false;
+                                if (isCancelledFast != null && (isCancelledFast() || ((w & 255) == 0 && isCancelled()))) return false;
                                 ++w;
                                 test(withoutHub[i], withoutHub[j]);
                                 return !stop;
@@ -687,7 +733,7 @@ namespace gs
                         } else {
                             int[] normIdx = partN.NormalIndices;
                             Func<int, int, bool> visit = (ni, nj) => {
-                                if (cancel.IsCancellationRequested) return false;
+                                if (isCancelledFast != null && (isCancelledFast() || ((w & 255) == 0 && isCancelled()))) return false;
                                 ++w;
                                 test(withoutHub[normIdx[ni]], withoutHub[normIdx[nj]]);
                                 return !stop;
@@ -701,10 +747,10 @@ namespace gs
                         AxisAlignedBox3d[] outBoxes = partN.OutlierBoxes;
                         double[] outAxes = partN.OutlierAxes;
                         for (int oi = it.From; oi < it.To && !stop; ++oi) {
-                            if (cancel.IsCancellationRequested) break;
+                            if (isCancelled != null && isCancelled()) break;
                             int li = withoutHub[outIdx[oi]];
                             partN.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, (ni) => {
-                                if (cancel.IsCancellationRequested) { stop = true; return false; }
+                                if (isCancelledFast != null && (isCancelledFast() || ((w & 255) == 0 && isCancelled()))) { stop = true; return false; }
                                 ++w;
                                 test(li, withoutHub[normIdx[ni]]);
                                 return !stop;
@@ -715,7 +761,7 @@ namespace gs
                     case 6: {
                         int[] outIdx = partN.OutlierIndices;
                         for (int q = it.From; q < it.To && !stop; ++q) {
-                            if (cancel.IsCancellationRequested) break;
+                            if (isCancelledFast != null && (isCancelledFast() || (((q - it.From) & 255) == 0 && isCancelled()))) break;
                             long pr = ooCandsN[q];
                             test(withoutHub[outIdx[(int)(pr >> 32)]], withoutHub[outIdx[(int)(uint)pr]]);
                         }
@@ -734,7 +780,7 @@ namespace gs
                             int[] normIdx = partN.NormalIndices;
                             int[] outIdx = partN.OutlierIndices;
                             for (int pos = it.From; pos < it.To && !stop; ++pos) {
-                                if (cancel.IsCancellationRequested) break;
+                                if (isCancelledFast != null && (isCancelledFast() || (((pos - it.From) & 15) == 0 && isCancelled()))) break;
                                 int li = mine[pos];
                                 AxisAlignedBox3d qBox = boxes[li];
                                 if (partN.NormTree != null) {
@@ -749,7 +795,9 @@ namespace gs
                                         partN.NormTree.Query(qBox, hits);
                                     }
                                     w += hits.Count;
+                                    int hi = 0;
                                     foreach (int hit in hits) {
+                                        if (isCancelledFast != null && (isCancelledFast() || ((hi++ & 255) == 0 && isCancelled()))) { stop = true; break; }
                                         test(li, withoutHub[normIdx[hit]]);
                                         if (stop) break;
                                     }
@@ -758,7 +806,9 @@ namespace gs
                                     outHits.Clear();
                                     partN.QueryOutliers(qBox, rawOut, seenStamp, ref stamp, outHits);
                                     w += outHits.Count;
+                                    int ohi = 0;
                                     foreach (int oi in outHits) {
+                                        if (isCancelledFast != null && (isCancelledFast() || ((ohi++ & 255) == 0 && isCancelled()))) { stop = true; break; }
                                         test(li, withoutHub[outIdx[oi]]);
                                         if (stop) break;
                                     }
@@ -770,14 +820,16 @@ namespace gs
                         var axes = new double[TriangleSeparatingAxes.Stride];
                         Matrix3d f = frame;
                         for (int pos = it.From; pos < it.To && !stop; ++pos) {
-                            if (cancel.IsCancellationRequested) break;
+                            if (isCancelledFast != null && (isCancelledFast() || (((pos - it.From) & 15) == 0 && isCancelled()))) break;
                             int li = mine[pos];
                             hits.Clear();
                             // (#4050) a thin triangle of a fan runs across the face, so no frame makes its box flat, and the box alone
                             // meets all walls up to its far end: its own axes leave out those it does not come near
                             Index3i tv = mesh.GetTriangle(tids[li]);
                             ExactMeshAlignedBoxes.Query(targetTree, ref f, boxes[li], mesh.GetVertex(tv.a), mesh.GetVertex(tv.b), mesh.GetVertex(tv.c), mine.Count, pos - it.From, ref w, axes, hits);
+                            int hi = 0;
                             foreach (int hit in hits) {
+                                if (isCancelledFast != null && (isCancelledFast() || ((hi++ & 255) == 0 && isCancelled()))) { stop = true; break; }
                                 int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];
                                 // (two triangles that share a hub belong to the star of the smallest hub they share)
                                 if (it.Kind == 2 && sharedHub(li, lj) >= 0) continue;
@@ -791,7 +843,7 @@ namespace gs
                         int[] star = starTris[it.A];
                         long[] keys = starKeys[it.A];
                         for (int q = it.From; q < it.To && !stop; ++q) {
-                            if (cancel.IsCancellationRequested) break;
+                            if (isCancelledFast != null && (isCancelledFast() || (((q - it.From) & 255) == 0 && isCancelled()))) break;
                             int li = star[(int)(keys[q] >> 32)], lj = star[(int)(uint)keys[q]];
                             if (sharedHub(li, lj) != it.A) continue;
                             test(li, lj);
@@ -801,8 +853,9 @@ namespace gs
                     default: {
                         int[] star = starTris[it.A];
                         for (int i = it.From; i < it.To && !stop; ++i) {
-                            if (cancel.IsCancellationRequested) break;
+                            if (isCancelled != null && isCancelled()) break;
                             for (int j = i + 1; j < star.Length && !stop; ++j) {
+                                if (isCancelledFast != null && (isCancelledFast() || (((j - i - 1) & 255) == 0 && isCancelled()))) { stop = true; break; }
                                 if (sharedHub(star[i], star[j]) != it.A) continue;
                                 test(star[i], star[j]);
                             }

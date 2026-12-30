@@ -1442,5 +1442,25 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(clean, true, () => false, cts.Token));
             }
         }
+
+        [Fact]
+        public void SelfIntersectionPairsAtMost_CancelFOnly_StopsEarly()
+        {
+            DMesh3 dense = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 20 }.Generate().MakeDMesh();
+            var full = MeshRepairMetrics.SelfIntersectionPairsAtMost(dense, 0, default, () => false);
+            long fullWork = MeshRepairMetrics.LastJoinWork;
+            Assert.Empty(full);
+            Assert.True(fullWork > 1000, "expected substantial join work on dense sphere, got " + fullWork);
+
+            int polls = 0;
+            MeshRepairMetrics.SelfIntersectionPairsAtMost(dense, 0, default, () => System.Threading.Interlocked.Increment(ref polls) >= 2);
+            long earlyWork = MeshRepairMetrics.LastJoinWork;
+            Assert.True(polls >= 2);
+            Assert.True(earlyWork < fullWork, "expected early cancel work " + earlyWork + " < full work " + fullWork);
+
+            int n = 0;
+            Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(dense, true, () => System.Threading.Interlocked.Increment(ref n) >= 6));
+            Assert.True(n >= 6);
+        }
     }
 }

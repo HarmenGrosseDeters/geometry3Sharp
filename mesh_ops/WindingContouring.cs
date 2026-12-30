@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -1704,7 +1704,7 @@ namespace gs
                             r.MinCollapseTriangleQuality = 0.05;
                             r.Progress = new ProgressCancel(cancelF);
                         },
-                        MeshRepairMetrics.SelfIntersectionPairs,
+                        (m) => MeshRepairMetrics.SelfIntersectionPairsAtMost(m, int.MaxValue, default(System.Threading.CancellationToken), cancelF),
                         baselineSelfIntersections: contourFree ? 0 : -1,
                         marginRings: 3,
                         maxReplayRounds: 2,

@@ -681,7 +681,7 @@ namespace gs
             if (plain.Count > 0 && take(plain, fitted) == false && is_cancelled(cancelF, cancellation) == false) {
                 // (a wall that meets the surface around it in the input too, eg the bottom of a dent in the plane of the face: cut out exactly)
                 var meets = new HashSet<int>();
-                foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairsAtMost(reading, int.MaxValue, cancellation)) {
+                foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairsAtMost(reading, int.MaxValue, cancellation, cancelF)) {
                     meets.Add(pair.a);
                     meets.Add(pair.b);
                 }

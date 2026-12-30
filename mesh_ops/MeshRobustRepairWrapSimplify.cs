@@ -343,14 +343,14 @@ namespace gs
             double qErr = quadricDistance * quadricDistance;
 
             Reducer.LocalizedReplayStats stats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
-                m, qErr, configure, MeshRepairMetrics.SelfIntersectionPairs,
+                m, qErr, configure, (dm) => MeshRepairMetrics.SelfIntersectionPairsAtMost(dm, int.MaxValue, default(System.Threading.CancellationToken), cancelF),
                 baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2, cancelF: cancelF);
             LastWrapReplayStats = stats;
             lap(phases, "reduce", timer);
             if (cancelF()) return null;
 
             DMesh3 compact = new DMesh3(m, true);
-            if (NotCleanReason(compact, checkSelfIntersections) != "")
+            if (NotCleanReasonCancellable(compact, checkSelfIntersections, cancelF) != "")
                 return null;
             lap(phases, "check", timer);
 
@@ -382,12 +382,12 @@ namespace gs
                     if (devMarked != null) r.LocalizedDeviationVertices = devMarked;
                 };
                 var retryStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
-                    retryM, qErr, sampled, MeshRepairMetrics.SelfIntersectionPairs,
+                    retryM, qErr, sampled, (dm) => MeshRepairMetrics.SelfIntersectionPairsAtMost(dm, int.MaxValue, default(System.Threading.CancellationToken), cancelF),
                     baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2, cancelF: cancelF);
                 lap(phases, "retry", timer);
                 if (cancelF()) return null;
                 DMesh3 retryCompact = new DMesh3(retryM, true);
-                if (NotCleanReason(retryCompact, checkSelfIntersections) == "") {
+                if (NotCleanReasonCancellable(retryCompact, checkSelfIntersections, cancelF) == "") {
                     within = certified_within(retryCompact, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
                     lap(phases, "retry/certify", timer);
                     if (within || cancelF())
@@ -421,12 +421,12 @@ namespace gs
                     if (useLocalDev) r.LocalizedDeviationVertices = devMarked;
                 };
                 Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
-                    m2, qErr, bounded, MeshRepairMetrics.SelfIntersectionPairs,
+                    m2, qErr, bounded, (dm) => MeshRepairMetrics.SelfIntersectionPairsAtMost(dm, int.MaxValue, default(System.Threading.CancellationToken), cancelF),
                     baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2, cancelF: cancelF);
                 lap(phases, "retry2", timer);
                 if (cancelF()) return null;
                 DMesh3 c2 = new DMesh3(m2, true);
-                if (NotCleanReason(c2, checkSelfIntersections) == "") {
+                if (NotCleanReasonCancellable(c2, checkSelfIntersections, cancelF) == "") {
                     within = certified_within(c2, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
                     lap(phases, "retry2/certify", timer);
                     if (within) {

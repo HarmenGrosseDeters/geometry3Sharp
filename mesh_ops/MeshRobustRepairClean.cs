@@ -446,7 +446,7 @@ namespace gs
                 if (cancelF == null && cancellation.CanBeCanceled == false) {
                     if (MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
                 } else {
-                    List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(mesh, 0, cancellation);
+                    List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(mesh, 0, cancellation, cancelF);
                     if (is_cancelled(cancelF, cancellation)) return "cancelled";
                     if (pairs.Count > 0) return "self-intersections";
                 }
