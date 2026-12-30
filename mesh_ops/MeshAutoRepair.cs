@@ -68,7 +68,7 @@ namespace gs
         /// if MinEdgeLengthTol is not set); 0 disables. 1e-6 gives the absolute 1e-4 of 1.0.324 for a model of
         /// diagonal 100. On a closed, consistently oriented part, a collapse of that length is left out where it would change
         /// the volume of the part by more than 1e-4 of it: a part hardly thicker than that length, eg a plate of 1e-5 of the
-        /// diagonal, keeps its short edges and its volume. (A speck, no larger than 100 times that length, is not held.) A length set with MinEdgeLengthTol, and ToleranceModes.Absolute,
+        /// diagonal, keeps its short edges and its volume. (So does a speck, no larger than that length: it may lose short edges, but no more of its volume.) A length set with MinEdgeLengthTol, and ToleranceModes.Absolute,
         /// collapse every shorter edge.
         /// </summary>
         public double RelativeMinEdgeLength = 1e-6;
@@ -621,7 +621,7 @@ namespace gs
              */
             if (EffectiveMinEdgeLength > 0) {
                 if (KeepThinVolume && ToleranceMode != ToleranceModes.Absolute && MinEdgeLengthTol == DefaultMinEdgeLengthTol)
-                    volumeBudget = ShortEdgeVolumeBudget.Of(Mesh, 100 * EffectiveMinEdgeLength);
+                    volumeBudget = ShortEdgeVolumeBudget.Of(Mesh);
                 collapse_all_degenerate_edges(EffectiveMinEdgeLength, false); stage("collapse_short_edges");
                 volumeBudget = null;
             }
@@ -1076,7 +1076,7 @@ namespace gs
         ShortEdgeVolumeBudget volumeBudget;
 
         // how much of its volume each closed, consistently oriented part may still change. Parts that are open or whose triangles
-        // face both ways have no volume, and are not held; nor are specks, no larger than smallest. (Triangle ids do not change in a collapse, so the labels stay)
+        // face both ways have no volume, and are not held. (Triangle ids do not change in a collapse, so the labels stay)
         sealed class ShortEdgeVolumeBudget
         {
             const double MaxVolumeChange = 1e-4;
@@ -1084,7 +1084,7 @@ namespace gs
             readonly List<double> allowed = new List<double>(), spent = new List<double>();
             readonly List<Vector3d> origin = new List<Vector3d>();
 
-            public static ShortEdgeVolumeBudget Of(DMesh3 mesh, double smallest)
+            public static ShortEdgeVolumeBudget Of(DMesh3 mesh)
             {
                 var budget = new ShortEdgeVolumeBudget { partOf = new int[mesh.MaxTriangleID] };
                 for (int t = 0; t < budget.partOf.Length; ++t)
@@ -1097,7 +1097,7 @@ namespace gs
                         Index3i tv = mesh.GetTriangle(t);
                         bounds.Contain(mesh.GetVertex(tv.a)); bounds.Contain(mesh.GetVertex(tv.b)); bounds.Contain(mesh.GetVertex(tv.c));
                     }
-                    bool solid = bounds.DiagonalLength > smallest;
+                    bool solid = true;
                     foreach (int t in part.Indices) {
                         if (!solid)
                             break;
