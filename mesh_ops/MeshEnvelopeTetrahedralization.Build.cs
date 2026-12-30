@@ -165,7 +165,7 @@ namespace gs
                             string share = (100.0 * smaller / total).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %";
                             refusedReason = "a closed shell (" + trisI.Length + " triangles, " + compInc[i] + " inconsistently oriented edges, smaller orientation share " + share + ") "
                                 + relation + " another shell (" + parts.Components[j].Indices.Length
-                                + " triangles): whether it is a solid or a cavity cannot be decided without guessing. Orient its triangles consistently first, eg with MeshRepairOrientation";
+                                + " triangles): whether it is a solid or a cavity cannot be decided without guessing. Orient its triangles consistently first, eg with MeshRepairOrientation, then check the direction: a solid faces outward, the wall of a hollow space inward";
                             return null;
                         }
                     }

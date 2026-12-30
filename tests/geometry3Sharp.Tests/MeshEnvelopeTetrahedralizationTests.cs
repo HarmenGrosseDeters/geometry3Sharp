@@ -609,6 +609,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(env.Result);
             Assert.Contains("contains", env.Error);
             Assert.Contains("MeshRepairOrientation", env.Error);
+            Assert.Contains("then check the direction: a solid faces outward, the wall of a hollow space inward", env.Error);
 
             var auto = new MeshTetrahedralization(input) { MaxThreads = 2 };
             Assert.False(auto.Compute());
@@ -814,8 +815,13 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(o1);
             Assert.Null(r1);
 
-            // Ambiguous zero-volume shell inside clean outer box: signs[i] == 0 skip
-            DMesh3 zeroAmbig = And(Box(0, 0, 0, 2, 2, 2), FirstTurned(ZeroVolumeClosedBox(0.5, 0.5, 1.5, 1.5, 1.0), 5));
+            // Ambiguous zero-volume shell inside clean outer box: turn 2 of its 4 nonzero-area triangles (50 % share) so it reaches signs[i] == 0 skip
+            DMesh3 zeroShell = ZeroVolumeClosedBox(0.5, 0.5, 1.5, 1.5, 1.0);
+            var nonzeroArea = zeroShell.TriangleIndices().Where(t => zeroShell.GetTriArea(t) > 0).ToList();
+            Assert.Equal(4, nonzeroArea.Count);
+            zeroShell.ReverseTriOrientation(nonzeroArea[0]);
+            zeroShell.ReverseTriOrientation(nonzeroArea[1]);
+            DMesh3 zeroAmbig = And(Box(0, 0, 0, 2, 2, 2), zeroShell);
             DMesh3 o2 = MeshEnvelopeTetrahedralization.OrientClosedShells(zeroAmbig, out _, out string r2);
             Assert.NotNull(o2);
             Assert.Null(r2);
@@ -828,6 +834,65 @@ namespace geometry3Sharp.Tests
             Assert.Same(klein, ok);
             Assert.Equal(0, turned);
             Assert.Null(r3);
+        }
+
+        static DMesh3 GridBox(double x0, double y0, double z0, double x1, double y1, double z1, int cellsPerEdge)
+        {
+            DMesh3 m = new GridBox3Generator {
+                Box = new Box3d(new AxisAlignedBox3d(x0, y0, z0, x1, y1, z1)),
+                EdgeVertices = cellsPerEdge + 1
+            }.Generate().MakeDMesh();
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        [Fact]
+        public void MajorityAreaOverridesLargestPatch_KeepsSolidAndHollowVolumes()
+        {
+            // 2x2x2 grid box with 16 cells per edge: turning cell rows/columns 3 and 10 forms one connected net (720/3072 = 23.4 % area),
+            // splitting the unturned 76.6 % into smaller patches so OrientComponents seeds on the turned net and majority-area must flip back.
+            DMesh3 netBox = GridBox(0, 0, 0, 2, 2, 2, 16);
+            int netCount = 0;
+            foreach (int tid in netBox.TriangleIndices()) {
+                Vector3d c = netBox.GetTriCentroid(tid);
+                int ix = (int)Math.Floor(c.x * 8.0);
+                int iy = (int)Math.Floor(c.y * 8.0);
+                int iz = (int)Math.Floor(c.z * 8.0);
+                if (ix == 3 || ix == 10 || iy == 3 || iy == 10 || iz == 3 || iz == 10) {
+                    netBox.ReverseTriOrientation(tid);
+                    netCount++;
+                }
+            }
+            Assert.Equal(720, netCount);
+
+            // Inner solid box: volume 8 (mutant without majority flip gives 7)
+            DMesh3 withSolid = And(netBox, Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5));
+            MeshEnvelopeTetrahedralization tSolid = Tets(withSolid);
+            AssertGood(tSolid, withSolid);
+            Assert.InRange(Volume(tSolid.Result), 7.99, 8.01);
+            Assert.Equal(1, ShellCount(tSolid.Result));
+            Assert.Equal(720, tSolid.Counts["triangles_turned"]);
+
+            // Inner hollow box: volume 7 (mutant without majority flip gives 8)
+            DMesh3 withHollow = And(netBox, Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)));
+            MeshEnvelopeTetrahedralization tHollow = Tets(withHollow);
+            AssertGood(tHollow, withHollow);
+            Assert.InRange(Volume(tHollow.Result), 6.99, 7.01);
+            Assert.Equal(2, ShellCount(tHollow.Result));
+            Assert.Equal(720, tHollow.Counts["triangles_turned"]);
+        }
+
+        [Fact]
+        public void OneThirdThreshold_RefusesThirtySixPercentShare()
+        {
+            // 10 cells per edge = 1200 equal-area triangles; 432 turned = 36 % (> 1/3, kills changing 3.0 to 2.6)
+            DMesh3 outer = FirstTurned(GridBox(0, 0, 0, 2, 2, 2, 10), 432);
+            DMesh3 input = And(outer, Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5));
+            MeshEnvelopeTetrahedralization t = Tets(input);
+            Assert.Equal(TetStatus.InputNotSupported, t.Status);
+            Assert.Null(t.Result);
+            Assert.Contains("contains", t.Error);
+            Assert.Contains("36 %", t.Error);
         }
 
         [Fact]
