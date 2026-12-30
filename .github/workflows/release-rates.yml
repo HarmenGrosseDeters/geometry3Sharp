@@ -32,7 +32,7 @@ on:
       list:
         description: 'repair: web or thingi. read: written (by trimesh, all formats), stl, obj (all OBJ, OFF and PLY of Thingi10K) or glb. Ignored by write and 3mf'
         type: choice
-        options: [web, thingi, written, stl, obj, glb]
+        options: [web, small, thingi, written, stl, obj, glb]
         default: web
       first:
         description: 'repair and read: position in the random list (empty: 1600). write: files of its list to leave out (empty: 130, they were used before)'
@@ -105,7 +105,7 @@ jobs:
           [[ "$SHARDS" =~ ^([1-9]|1[0-9]|2[0-4])$ ]] || { echo "shards must be 1 to 24"; exit 1; }
           [ "$SHARDS" -le "$COUNT" ] || { echo "more shards than files: some would be empty"; exit 1; }
           case "$WHAT/$LIST" in
-            repair/web|repair/thingi|read/written|read/stl|read/obj|read/glb|write/*|3mf/*) ;;
+            repair/web|repair/small|repair/thingi|read/written|read/stl|read/obj|read/glb|write/*|3mf/*) ;;
             *) echo "$WHAT does not know the list $LIST"; exit 1;;
           esac
           if [ "$WHAT" = 3mf ] && [ "$COUNT" != 180 ] && [ "$COUNT" -gt 70 ]; then echo "3mf: count must be 1 to 70, or 180 for the whole list"; exit 1; fi
@@ -117,7 +117,7 @@ jobs:
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      max-parallel: 8   # (one run must not take the whole runner pool)
+      max-parallel: 12   # (at most 12 measurement jobs of all threads together: count first)
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
@@ -142,6 +142,7 @@ jobs:
           if [ "$WHAT" = repair ]; then
             dotnet build benchmarks/MeshAutoRepairThingi -c Release
             g++ -O3 -std=c++17 -pthread -Wall -Wextra -Werror -o benchmarks/MeshAutoRepairThingi/bin/Release/judge_autorepair benchmarks/MeshAutoRepairThingi/judge_autorepair.cpp
+            python3 -m pip install --quiet numpy==2.5.5 pymeshfix==0.18.1     # MeshFix (GPL): a black box from its package, never read
           else
             dotnet build benchmarks/FileWritersAnd3mfImport -c Release
             python3 -m venv "$RUNNER_TEMP/venv"

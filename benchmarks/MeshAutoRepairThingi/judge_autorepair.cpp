@@ -1414,11 +1414,43 @@ struct ShapeReport {
     double vis_two_sided = 0.0;     // of the seen ones: seen from both sides, eg an open sheet or the inside of a bowl; such surface bounds no solid
     double vis_lost_one = 0.0;      // of the seen ones: one-sided and farther than 1 % of the diagonal from the output
     double vis_lost_two = 0.0;      // the same for the two-sided ones
-    double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal
+    double vis_lost_one_fine = 0.0; // one-sided and farther than 0.2 % of the diagonal, from 20,000 samples of their own (see fine_lost)
     double hollow_filled = 0.0;     // share of all samples: seen from no side, and 1 % of the diagonal beside it the input is empty and the output solid (at least 0.5 % deep)
     double add_far = 0.0;           // share of the output's area farther than 2 % of the diagonal from the input (measured only if hd_out_to_in is above that)
     double add_free = 0.0;          // the part of add_far that closes no opening (see added_surface)
 };
+
+// is the place on a face seen from outside on the side that n points to
+static bool seen_from(const TriBvh& bvh, const std::vector<Vec3>& dirs, const Vec3& p, const Vec3& n, double eps) {
+    for (const Vec3& d : dirs)
+        if (dot(d, n) > 0.0 && !bvh.ray_hits(p + n * eps, d)) return true;
+    return false;
+}
+
+// The thin pieces that the 1 % of vis_lost_one cannot see, because something of the output remains beside them (#4098): surface that is seen from one side and lies farther
+// than 0.2 % of the diagonal from the output, as a share of the seen surface. 20,000 area-weighted samples with a seed of their own; the view is only asked where the output is far.
+static void fine_lost(const Mesh& In, const MeshReport& ri, const std::vector<double>& cdf, const std::vector<Vec3>& dirs, const TriBvh& bvh_in, const TriBvh& bvh_out, ShapeReport& sr) {
+    const int N = 20000;
+    const double far = 0.002 * ri.diag, eps = 1e-6 * ri.diag;
+    struct Sample { Vec3 p, n; bool lost; };
+    std::vector<Sample> all;
+    SplitMix64 rng(0x46494e454c4f5354ULL);
+    for (int i = 0; i < N; ++i) {
+        double u = rng.next_unit() * cdf.back(), r1 = std::sqrt(rng.next_unit()), r2 = rng.next_unit();
+        size_t tid = std::min(In.F.size() - 1, static_cast<size_t>(std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin()));
+        const Tri& t = In.F[tid];
+        const Vec3 &a = In.V[t.a], &b = In.V[t.b], &c = In.V[t.c];
+        Vec3 n = cross(b - a, c - a);
+        double nl = norm(n);
+        if (nl > 0.0) all.push_back({a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2), n * (1.0 / nl), false});
+    }
+    parallel_for(all.size(), 64, [&](size_t i, int) {
+        Sample& s = all[i];
+        s.lost = bvh_out.nearest_dist2(s.p) > far * far && seen_from(bvh_in, dirs, s.p, s.n, eps) != seen_from(bvh_in, dirs, s.p, s.n * -1.0, eps);
+    });
+    const auto lost = std::count_if(all.begin(), all.end(), [](const Sample& s) { return s.lost; });
+    sr.vis_lost_one_fine = lost / static_cast<double>(N) / sr.vis_share;
+}
 
 // Which part of the input's surface is seen from outside, and which part of that is missing in the output. No winding number and no orientation is used, so files with
 // turned or doubled faces are judged like others; walls inside a union of bodies are not seen and may go. 4000 area-weighted samples, 64 directions.
@@ -1440,7 +1472,7 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
     const double eps = 1e-6 * ri.diag;
     std::vector<Vec3> beside;   // 1 % of the diagonal to both sides of the first 500 unseen samples
     int unseen = 0;
-    int seen = 0, two = 0, lost1 = 0, lost2 = 0, fine1 = 0;
+    int seen = 0, two = 0, lost1 = 0, lost2 = 0;
     for (int i = 0; i < N; ++i) {
         double u = rng.next_unit() * acc;
         size_t tid = static_cast<size_t>(std::upper_bound(cdf.begin(), cdf.end(), u) - cdf.begin());
@@ -1453,17 +1485,7 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
         double nl = norm(n);
         if (!(nl > 0.0)) continue;
         n = n * (1.0 / nl);
-        bool side[2] = {false, false};
-        for (int k = 0; k < 2; ++k) {
-            double sign = k == 0 ? 1.0 : -1.0;
-            for (const Vec3& d : dirs) {
-                if (sign * dot(d, n) <= 0.0) continue;
-                if (!bvh_in.ray_hits(p + n * (sign * eps), d)) {
-                    side[k] = true;
-                    break;
-                }
-            }
-        }
+        const bool side[2] = {seen_from(bvh_in, dirs, p, n, eps), seen_from(bvh_in, dirs, p, n * -1.0, eps)};
         if (!side[0] && !side[1]) {
             if (unseen++ < 500) {
                 beside.push_back(p + n * (0.01 * ri.diag));
@@ -1478,7 +1500,6 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
             if (dist > 0.01 * ri.diag) lost2++;
         } else {
             if (dist > 0.01 * ri.diag) lost1++;
-            if (dist > 0.002 * ri.diag) fine1++;
         }
     }
     if (unseen > 0) {
@@ -1498,7 +1519,7 @@ static void visible_surface(const Mesh& In, const MeshReport& ri, const Mesh& Ou
     sr.vis_two_sided = two / static_cast<double>(seen);
     sr.vis_lost_one = lost1 / static_cast<double>(seen);
     sr.vis_lost_two = lost2 / static_cast<double>(seen);
-    sr.vis_lost_one_fine = fine1 / static_cast<double>(seen);
+    fine_lost(In, ri, cdf, dirs, bvh_in, bvh_out, sr);
 }
 
 // Does surface that is far from the input close an opening of it? There the winding number of the input lies between outside (0) and inside (1), whatever number of pieces the
