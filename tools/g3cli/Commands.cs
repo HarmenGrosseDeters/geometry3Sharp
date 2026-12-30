@@ -1343,6 +1343,8 @@ namespace g3cli
                     warnings.Add(atlas.Error);
                 if (atlas.PaddingLowered)
                     warnings.Add("the packer found no layout with padding " + MeshReport.Num(padding) + ": the gap was lowered to " + MeshReport.Num(atlas.AchievedPadding));
+                if (atlas.InconsistentWindingEdges > 0)
+                    warnings.Add("input mesh has " + atlas.InconsistentWindingEdges + " inconsistently wound interior edge" + (atlas.InconsistentWindingEdges == 1 ? "" : "s") + " (split along seams; turned triangles keep their input orientation)");
                 MeshFiles.Write(args.String("output"), atlas.AtlasMesh, args.Bool("binary"), uvs: true, warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output"), ["method"] = args.String("method") };

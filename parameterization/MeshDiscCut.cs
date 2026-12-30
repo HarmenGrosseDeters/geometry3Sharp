@@ -6,7 +6,8 @@ namespace g3
 {
     /// <summary>
     /// Cuts a mesh into topological discs (one per connected component) along seams, so that it can be
-    /// parameterized: closed surfaces of any genus, surfaces with several boundary loops, bowtie vertices.
+    /// parameterized: closed surfaces of any genus, surfaces with several boundary loops, bowtie vertices,
+    /// and inconsistently wound interior edges.
     ///
     /// The cut graph is computed by tree-cotree decomposition (Eppstein 2003) with a shortest path tree from a
     /// root vertex and a maximum spanning dual tree weighted by the length of the loop through each edge
@@ -41,11 +42,13 @@ namespace g3
         public List<Index2i> SeamEdges = new List<Index2i>();
         /// <summary> total length of the seams </summary>
         public double SeamLength;
-        /// <summary> connected components of the input (after splitting bowtie vertices) </summary>
+        /// <summary> interior edges of the input whose two incident triangles traverse the edge in the same direction (split into seams before disc cutting) </summary>
+        public int InconsistentWindingEdges { get; private set; }
+        /// <summary> connected components of the input after splitting bowtie vertices and inconsistently wound interior edges </summary>
         public int Components;
-        /// <summary> sum of the genus of the components of the input </summary>
+        /// <summary> sum of the genus of the components of the input after splitting bowtie vertices and inconsistently wound interior edges </summary>
         public int Genus;
-        /// <summary> boundary loops of the input </summary>
+        /// <summary> boundary loops of the input after splitting bowtie vertices and inconsistently wound interior edges </summary>
         public int InputBoundaryLoops;
 
         public MeshDiscCut(DMesh3 mesh)
@@ -64,7 +67,7 @@ namespace g3
         public bool Compute()
         {
             Status = ParameterizationStatus.Success; Error = null; CutMesh = null;
-            SeamEdges.Clear(); SeamLength = 0; Components = 0; Genus = 0; InputBoundaryLoops = 0;
+            SeamEdges.Clear(); SeamLength = 0; InconsistentWindingEdges = 0; Components = 0; Genus = 0; InputBoundaryLoops = 0;
             if (Mesh.TriangleCount == 0)
                 return fail(ParameterizationStatus.InvalidMesh, "mesh has no triangles");
             foreach (int vid in Mesh.VertexIndices()) {
@@ -75,12 +78,19 @@ namespace g3
 
             // split bowtie vertices and inconsistently wound interior edges first: then every vertex has one
             // consistently oriented fan of triangles (non-orientable surfaces and flipped patches become clean seams)
+            bool[] inconsistent = new bool[Mesh.MaxEdgeID];
+            foreach (int eid in Mesh.EdgeIndices()) {
+                if (HasInconsistentWinding(Mesh, eid) && !(Mesh.IsBoundaryVertex(Mesh.GetEdgeV(eid).a) && Mesh.IsBoundaryVertex(Mesh.GetEdgeV(eid).b))) {
+                    inconsistent[eid] = true;
+                    InconsistentWindingEdges++;
+                }
+            }
             int[] wToV, wToT;
-            DMesh3 work = SplitAlongEdges(Mesh, eid => HasInconsistentWinding(Mesh, eid), out wToV, out wToT);
+            DMesh3 work = SplitAlongEdges(Mesh, eid => inconsistent[eid], out wToV, out wToT);
             if (work == null)
                 return fail(ParameterizationStatus.InvalidMesh, "could not split the bowtie vertices");
-            foreach (int eid in Mesh.EdgeIndices()) {
-                if (!HasInconsistentWinding(Mesh, eid)) continue;
+            for (int eid = 0; eid < inconsistent.Length; ++eid) {
+                if (!inconsistent[eid]) continue;
                 Index2i ev = Mesh.GetEdgeV(eid);
                 SeamEdges.Add(ev);
                 SeamLength += Mesh.GetVertex(ev.a).Distance(Mesh.GetVertex(ev.b));
