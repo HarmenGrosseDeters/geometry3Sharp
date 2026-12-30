@@ -30,7 +30,7 @@ namespace g3
             if (keep_shape_applies())
                 reduce_and_keep_shape();
             else
-                reduce_once_checked(null, null, true);
+                reduce_once_checked(null, true);
             inputSamples = samples;
             inputSamplesStamp = mesh.ShapeTimestamp;
             TargetReached = count_reached();

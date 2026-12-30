@@ -26,13 +26,25 @@ namespace geometry3Sharp.Tests
         }
 
         // a wall of 100 bricks, each only 3 % of the wall in size: losing one is seen in the volume, not in the distance. Every other one is stored inside out if asked
-        static DMesh3 Bricks(bool insideOut = false)
+        static DMesh3 Bricks(bool insideOut = false, int n = 3)
         {
             var m = new DMesh3(false);
             for (int i = 0; i < 100; ++i) {
-                DMesh3 b = Box(new Vector3d(1.1 * (i % 10), 0, 1.1 * (i / 10)), new Vector3d(0.25, 0.1, 0.1), 3);
+                DMesh3 b = Box(new Vector3d(1.1 * (i % 10), 0, 1.1 * (i / 10)), new Vector3d(0.25, 0.1, 0.1), n);
                 if (insideOut && i % 2 == 1)
                     b.ReverseOrientation();
+                MeshEditor.Append(m, b);
+            }
+            return m;
+        }
+
+        static DMesh3 Balls(int n, double radius)
+        {
+            var m = new DMesh3(false);
+            for (int i = 0; i < 20; ++i) {
+                DMesh3 b = Ball(n);
+                MeshTransforms.Scale(b, radius);
+                MeshTransforms.Translate(b, new Vector3d(i % 10, 0, i / 10));
                 MeshEditor.Append(m, b);
             }
             return m;
@@ -182,6 +194,7 @@ namespace geometry3Sharp.Tests
             r.ReduceToTriangleCount(400);
             Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
             SameShape(start, m);
+            Assert.Equal(1, r.RepeatTries);     // (the volume is held by its own guard, not by a smaller distance)
             Assert.True(m.TriangleCount < start.TriangleCount, "the volume that may go is not used");
             // (stored inside out or not: the same work)
             Assert.Equal(Reduced(Bricks(), 400).TriangleCount, m.TriangleCount);
@@ -308,6 +321,117 @@ namespace geometry3Sharp.Tests
             Assert.InRange(quick.TriangleCount, 0.5 * full.TriangleCount, 1.5 * full.TriangleCount);
             Assert.Equal(all, again);
             SameMesh(full, tooFar);
+
+            // the start is the plain reduction, and the rest keeps to what is left of the limit
+            start.RemoveTriangle(start.TriangleIndices().First(t => start.GetTriCentroid(t).z < -0.9));      // (open: no guard for the volume)
+            DMesh3 m1 = new DMesh3(start), m2 = new DMesh3(start);
+            var r = new Reducer(m1) { HeadStartTriangles = 2000, ErrorSamples = 0 };
+            r.ReduceToTriangleCount(20);
+            var first = new Reducer(m2) { KeepShape = false, ErrorSamples = 0 };
+            first.ReduceToTriangleCount(2000);
+            double near = SimplifiedShape.DistanceFound(start, m2), limit = 0.02 * start.GetBounds().DiagonalLength;
+            Assert.True(near > 0);
+            Assert.Equal(limit - near, r.RepeatLimit, 12);
+            var second = new Reducer(m2) { MaxDeviation = r.RepeatLimit, ErrorSamples = 0 };
+            second.ReduceToTriangleCount(20);
+            SameMesh(m2, m1);
+            Assert.Equal(first.LargestErrorEstimate + second.LargestErrorEstimate, r.LargestErrorEstimate, 12);
+        }
+
+        // the same with everything that the start has to pass on: fixed vertices, the volume that is gone already, the count of vertices, the error
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void HeadStart_PassesOnWhatItDid(bool vertexCount)
+        {
+            DMesh3 start = Bricks(false, 9), m = new DMesh3(start);
+            var cons = new MeshConstraints();
+            int[] pinned = m.VertexIndices().Where(v => v % 997 == 0).ToArray();
+            foreach (int v in pinned)
+                cons.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
+            var r = new Reducer(m) { HeadStartTriangles = 2400 };
+            r.SetExternalConstraints(cons);
+            if (vertexCount)
+                r.ReduceToVertexCount(200);
+            else
+                r.ReduceToTriangleCount(400);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.False(r.TargetReached);
+            Assert.InRange(r.RepeatStartTriangles, 1200, 2400);
+            SameShape(start, m);
+            foreach (int v in pinned) {
+                Assert.Equal(start.GetVertex(v), m.GetVertex(v));
+                Assert.True(cons.GetVertexConstraint(v).Fixed);
+            }
+            Assert.True(r.LargestErrorEstimate < 0.03 * start.GetBounds().DiagonalLength);
+        }
+
+        // small balls: the start has lost a little of the volume, and the rest may lose only what is left
+        [Fact]
+        public void HeadStart_CountsTheVolumeThatIsGone()
+        {
+            DMesh3 start = Balls(14, 0.3), m = new DMesh3(start);
+            var r = new Reducer(m) { HeadStartTriangles = start.TriangleCount / 2 };
+            r.ReduceToTriangleCount(100);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.True(r.RepeatStartTriangles <= start.TriangleCount / 2);
+            Assert.Equal(1, r.RepeatTries);
+            SameShape(start, m);
+        }
+
+        // near in the distance, but too much of the volume is gone: no head start
+        [Fact]
+        public void HeadStart_NotFromAMeshThatLostTheVolume()
+        {
+            DMesh3 start = Balls(8, 0.1), m = new DMesh3(start), there = Reduced(start, 800, false);
+            Assert.True(SimplifiedShape.DistanceFound(start, there) < 0.004 * start.GetBounds().DiagonalLength);
+            Assert.True(SimplifiedShape.VolumeOfParts(there) < 0.95 * SimplifiedShape.VolumeOfParts(start));
+            var r = new Reducer(m) { HeadStartTriangles = 800 };
+            r.ReduceToTriangleCount(100);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.Equal(start.TriangleCount, r.RepeatStartTriangles);
+            Assert.Equal(1, r.RepeatTries);
+            SameShape(start, m);
+        }
+
+        // a constraint that went with its edge in the first reduction is there again in the repeat
+        [Theory]
+        [InlineData(int.MaxValue)]
+        [InlineData(400)]       // (with a head start)
+        public void EdgeConstraints_AreThereAgainInTheRepeat(int headStart)
+        {
+            DMesh3 m = Table(), first = Table();
+            int[] line = m.EdgeIndices().Where(e => e % 7 == 0).ToArray();
+            MeshConstraints Constrained()
+            {
+                var c = new MeshConstraints();
+                foreach (int e in line)
+                    c.SetOrUpdateEdgeConstraint(e, EdgeConstraint.NoFlips);
+                return c;
+            }
+            var before = new Reducer(first) { KeepShape = false };
+            before.SetExternalConstraints(Constrained());
+            before.ReduceToTriangleCount(24);
+            MeshConstraints cons = Constrained();
+            var r = new Reducer(m) { HeadStartTriangles = headStart };
+            r.SetExternalConstraints(cons);
+            r.ReduceToTriangleCount(24);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.Equal(headStart == 400, r.RepeatStartTriangles < 480);
+            int back = line.Count(e => m.IsEdge(e) && first.IsEdge(e) == false);
+            Assert.True(back > 0, $"{back} of {line.Count(m.IsEdge)}, {first.TriangleCount} to {m.TriangleCount}");
+            Assert.All(line, e => Assert.True(cons.HasEdgeConstraint(e) == m.IsEdge(e), $"{e}"));
+        }
+
+        // the log of the collapses is that of one run on the caller's mesh: no head start then
+        [Fact]
+        public void HeadStart_NotWithALogOfTheCollapses()
+        {
+            DMesh3 start = Horned(40), m = new DMesh3(start);
+            var r = new Reducer(m) { HeadStartTriangles = 2000, RecordCollapseLog = true };
+            r.ReduceToTriangleCount(20);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.Equal(start.TriangleCount, r.RepeatStartTriangles);
         }
 
         [Theory]
@@ -356,6 +480,12 @@ namespace geometry3Sharp.Tests
             r.ReduceToTriangleCount(400);
             Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
             SameShape(start, m);
+
+            // (the last try is a reduction of its own: nothing of the tries before is left)
+            Assert.True(r.RepeatTries > 1);
+            DMesh3 alone = new DMesh3(start);
+            new Reducer(alone) { PairCoincidentVertices = true, MaxDeviation = r.RepeatLimit }.ReduceToTriangleCount(400);
+            SameMesh(alone, m);
         }
     }
 }

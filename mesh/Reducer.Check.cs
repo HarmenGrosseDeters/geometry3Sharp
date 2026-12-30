@@ -63,8 +63,8 @@ namespace g3
                 && !(two_sided_active && reverseCoverage != null);
         }
 
-        // start: a copy of the mesh, only read; input: the mesh whose crossing pairs count (start itself, or what start was reduced from)
-        void reduce_and_check(DMesh3 start, DMesh3 input, bool report)
+        // start: a copy of the mesh, only read
+        void reduce_and_check(DMesh3 start, bool report)
         {
             MeshConstraints constraintsBefore = constraints == null ? null : constraints.Copy();
             bool hadReference = deviationTarget != null;
@@ -82,7 +82,7 @@ namespace g3
             if (Cancelled())
                 return;
             // (repeated only if the input has fewer pairs than the result; above the limit for both, nothing is known)
-            if (crosses_at_least(input, found)) {
+            if (crosses_at_least(start, found)) {
                 report_left(found);
                 return;
             }

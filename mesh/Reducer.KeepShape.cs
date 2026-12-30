@@ -59,8 +59,7 @@ namespace g3
                     old += volume_from(tid, to);
             }
             volumeChangeNext = volumeChange + (partInsideOut != null && partInsideOut[a] ? old : -old);
-            // (one that brings the volume back is welcome)
-            return Math.Abs(volumeChangeNext) > volumeLimit && Math.Abs(volumeChangeNext) > Math.Abs(volumeChange);
+            return Math.Abs(volumeChangeNext) > volumeLimit;
         }
 
         double volume_from(int tid, Vector3d p)
@@ -84,7 +83,7 @@ namespace g3
         {
             var original = new DMesh3(mesh);
             MeshConstraints constraintsBefore = constraints == null ? null : constraints.Copy();
-            reduce_once_checked(original, original, true);
+            reduce_once_checked(original, true);
             if (Cancelled())
                 return;
             if (mesh.TriangleCount == original.TriangleCount) {
@@ -132,7 +131,9 @@ namespace g3
                         constraints.CopyFrom(constraintsBefore);
                     drop_deviation_reference();
                     MaxDeviation = limit;
-                    reduce_once_checked(start, original, false);
+                    RepeatLimit = limit;
+                    RepeatTries = i + 1;
+                    reduce_once_checked(start, false);
                     largestError += errorAtStart;
                     if (Cancelled() == false)
                         lost = shape.Lost(mesh, Cancelled);
@@ -159,7 +160,10 @@ namespace g3
         // The limit on the distance costs far more per collapse than the rest (#4171: a minute for 750,000 triangles). The first collapses of a large mesh are nowhere near it,
         // so they are done without, down to HeadStartTriangles or twice the count. If that is still close to the input the repeat goes on from there, else from the input
         internal int HeadStartTriangles = 50000;     // (tests)
-        internal int RepeatStartTriangles { get; private set; }     // (tests) the triangles that the last repeat began with
+        // (tests) of the last repeat: the triangles it began with, the limits that were tried, and the last of them
+        internal int RepeatStartTriangles { get; private set; }
+        internal int RepeatTries { get; private set; }
+        internal double RepeatLimit { get; private set; }
 
         // the mesh a repeat starts from: original itself, or a copy of the caller's mesh, reduced; near: its distance from original
         DMesh3 head_start(DMesh3 original, MeshConstraints constraintsBefore, SimplifiedShape shape, ref double near)
@@ -175,7 +179,7 @@ namespace g3
                 constraints.CopyFrom(constraintsBefore);
             TargetCount = count;
             try {
-                reduce_once_checked(original, original, false);
+                reduce_once_checked(original, false);
             } finally {
                 TargetCount = asked;
             }
@@ -190,13 +194,13 @@ namespace g3
             return original;
         }
 
-        // one reduction with the check for self-intersections, if that applies. start, input: see reduce_and_check; null: the mesh as it is
-        void reduce_once_checked(DMesh3 start, DMesh3 input, bool report)
+        // one reduction with the check for self-intersections, if that applies. start: a copy of the mesh, only read; null: made here if needed
+        void reduce_once_checked(DMesh3 start, bool report)
         {
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
             if (check_applies())
-                reduce_and_check(start = start ?? new DMesh3(mesh), input ?? start, report);
+                reduce_and_check(start ?? new DMesh3(mesh), report);
             else
                 reduce_once(report);
         }

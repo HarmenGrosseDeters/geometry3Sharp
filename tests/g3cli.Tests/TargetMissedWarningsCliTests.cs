@@ -32,7 +32,7 @@ namespace g3cli.Tests
             AppendBox(hollow, 0.95, true);
             string input = m.Path_("hollow.obj");
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, hollow, WriteOptions.Defaults).code);
-            var (exit, r) = Run("simplify", input, m.Path_("hollow_s.obj"), "--triangles", "6", "--compact");
+            var (exit, r) = Run("simplify", input, m.Path_("hollow_s.obj"), "--triangles", "6", "--keep_shape=false", "--compact");
             Assert.Equal(0, exit);
             Assert.True(B(r["mesh"]["clean"]));
             Assert.Equal("Repeated", (string)r["self_intersection_check"]);
@@ -107,10 +107,19 @@ namespace g3cli.Tests
             }
             string input = m.Path_("boxes.obj");
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, boxes, WriteOptions.Defaults).code);
-            var (exit, r) = Run("simplify", input, m.Path_("boxes_s.obj"), "--ratio", "0.25", "--compact");
+            var (exit, r) = Run("simplify", input, m.Path_("boxes_s.obj"), "--ratio", "0.25", "--keep_shape=false", "--compact");
             Assert.Equal(0, exit);
             Assert.Contains(Warn(r), w => w.Contains("triangle target 12 was not reached"));
             Assert.Contains(Warn(r), w => w.Contains("lost their shape"));
+            Assert.Equal("NotChecked", (string)r["shape_check"]);
+
+            // the default keeps the four boxes, and says why there are more triangles
+            (exit, r) = Run("simplify", input, m.Path_("boxes_s.obj"), "--ratio", "0.25", "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(48, (int)r["mesh"]["triangles"]);
+            Assert.Equal("KeptByRepeat", (string)r["shape_check"]);
+            Assert.Contains(Warn(r), w => w.Contains("The count is too small for the shape"));
+            Assert.DoesNotContain(Warn(r), w => w.Contains("lost their shape"));
         }
 
         [Fact]
