@@ -314,6 +314,36 @@ public static class UvQualityMeasures
         if (!(totalArea > 0)) return outD;
         double sqrtA = Math.Sqrt(totalArea);
 
+        // Align atlas triangle corner UVs to input triangle corner order (handles cyclic shifts and winding swaps
+        // produced by external drivers such as xatlas_driver).
+        var faceU0 = new Vector2d[inTids.Length];
+        var faceU1 = new Vector2d[inTids.Length];
+        var faceU2 = new Vector2d[inTids.Length];
+        int[][] perms = {
+            new[] { 0, 1, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 },
+            new[] { 0, 2, 1 }, new[] { 2, 1, 0 }, new[] { 1, 0, 2 }
+        };
+        for (int i = 0; i < inTids.Length; ++i) {
+            Index3i fi = input.GetTriangle(inTids[i]);
+            Index3i fa = am.GetTriangle(amTids[i]);
+            Vector3d p0 = input.GetVertex(fi.a), p1 = input.GetVertex(fi.b), p2 = input.GetVertex(fi.c);
+            Vector3d q0 = am.GetVertex(fa.a), q1 = am.GetVertex(fa.b), q2 = am.GetVertex(fa.c);
+            Vector2d uv0 = atlas.UV[fa.a], uv1 = atlas.UV[fa.b], uv2 = atlas.UV[fa.c];
+            Vector3d[] qs = { q0, q1, q2 };
+            Vector2d[] uvs = { uv0, uv1, uv2 };
+            double bestD2 = double.PositiveInfinity;
+            int bestP = 0;
+            for (int pi = 0; pi < 6; ++pi) {
+                int[] pm = perms[pi];
+                double d2 = p0.DistanceSquared(qs[pm[0]]) + p1.DistanceSquared(qs[pm[1]]) + p2.DistanceSquared(qs[pm[2]]);
+                if (d2 < bestD2) { bestD2 = d2; bestP = pi; }
+            }
+            int[] bp = perms[bestP];
+            faceU0[i] = uvs[bp[0]];
+            faceU1[i] = uvs[bp[1]];
+            faceU2[i] = uvs[bp[2]];
+        }
+
         // --- 1. Texture fidelity ---
         int n2 = res * res;
         var texR = new double[n2];
@@ -323,9 +353,8 @@ public static class UvQualityMeasures
         int filledCount = 0;
         for (int i = 0; i < inTids.Length; ++i) {
             Index3i fi = input.GetTriangle(inTids[i]);
-            Index3i fa = am.GetTriangle(amTids[i]);
             Vector3d p0 = input.GetVertex(fi.a), p1 = input.GetVertex(fi.b), p2 = input.GetVertex(fi.c);
-            Vector2d u0 = atlas.UV[fa.a], u1 = atlas.UV[fa.b], u2 = atlas.UV[fa.c];
+            Vector2d u0 = faceU0[i], u1 = faceU1[i], u2 = faceU2[i];
             double denom = (u1.x - u0.x) * (u2.y - u0.y) - (u1.y - u0.y) * (u2.x - u0.x);
             if (Math.Abs(denom) <= 1e-18) continue;
             double minU = Math.Min(u0.x, Math.Min(u1.x, u2.x));
@@ -374,9 +403,8 @@ public static class UvQualityMeasures
             double w1 = r1 * (1.0 - r2);
             double w2 = r1 * r2;
             Index3i ti = input.GetTriangle(inTids[fi]);
-            Index3i ta = am.GetTriangle(amTids[fi]);
             Vector3d p = w0 * input.GetVertex(ti.a) + w1 * input.GetVertex(ti.b) + w2 * input.GetVertex(ti.c);
-            Vector2d uv = w0 * atlas.UV[ta.a] + w1 * atlas.UV[ta.b] + w2 * atlas.UV[ta.c];
+            Vector2d uv = w0 * faceU0[fi] + w1 * faceU1[fi] + w2 * faceU2[fi];
             Vector3d truth = PatternColor(p, origin, kWave);
             double sr = SampleBilinear(texR, res, uv.x, uv.y);
             double sg = SampleBilinear(texG, res, uv.x, uv.y);
@@ -462,9 +490,8 @@ public static class UvQualityMeasures
             double a3 = triArea[inTids[i]];
             if (!(a3 > 0)) continue;
             Index3i ti = input.GetTriangle(inTids[i]);
-            Index3i ta = am.GetTriangle(amTids[i]);
             Vector3d p0 = input.GetVertex(ti.a), p1 = input.GetVertex(ti.b), p2 = input.GetVertex(ti.c);
-            Vector2d u0 = atlas.UV[ta.a], u1 = atlas.UV[ta.b], u2 = atlas.UV[ta.c];
+            Vector2d u0 = faceU0[i], u1 = faceU1[i], u2 = faceU2[i];
             Vector3d d1 = p1 - p0, d2 = p2 - p0;
             double x1 = d1.Length;
             if (!(x1 > 0)) continue;
@@ -532,17 +559,31 @@ public static class UvQualityMeasures
         var mFull = Compute(sq, new UvEvaluation.Atlas { Mesh = new DMesh3(sq), UV = uvFull }, res);
         var mHalf = Compute(sq, new UvEvaluation.Atlas { Mesh = new DMesh3(sq), UV = uvHalf }, res);
 
+        // Verify cyclic shift and winding swap on atlas triangles produce identical metrics.
+        var sqSwap = new DMesh3(MeshComponents.None);
+        sqSwap.AppendVertex(new Vector3d(0, 0, 0));
+        sqSwap.AppendVertex(new Vector3d(1, 0, 0));
+        sqSwap.AppendVertex(new Vector3d(1, 1, 0));
+        sqSwap.AppendVertex(new Vector3d(0, 1, 0));
+        sqSwap.AppendTriangle(v1, v2, v0);
+        sqSwap.AppendTriangle(v0, v3, v2);
+        var mSwap = Compute(sq, new UvEvaluation.Atlas { Mesh = sqSwap, UV = uvFull }, res);
+
         double rmsFull = (double)mFull["tex_rms"];
         double rmsHalf = (double)mHalf["tex_rms"];
+        double rmsSwap = (double)mSwap["tex_rms"];
+        double confSwap = (double)mSwap["dist_conf_p95"];
         return new Dictionary<string, object> {
             ["full_tex_rms"] = rmsFull,
             ["full_tex_p95"] = mFull["tex_p95"],
             ["full_sharp_p50"] = mFull["sharp_p50"],
+            ["swapped_tex_rms"] = rmsSwap,
+            ["swapped_dist_conf_p95"] = confSwap,
             ["half_tex_rms"] = rmsHalf,
             ["half_tex_p95"] = mHalf["tex_p95"],
             ["half_sharp_p50"] = mHalf["sharp_p50"],
             ["rms_ratio_half_over_full"] = rmsFull > 0 ? rmsHalf / rmsFull : double.PositiveInfinity,
-            ["pass"] = rmsFull < 0.02 && rmsHalf > 2.5 * rmsFull
+            ["pass"] = rmsFull < 0.02 && rmsHalf > 2.5 * rmsFull && Math.Abs(rmsSwap - rmsFull) < 1e-12 && Math.Abs(confSwap - 1.0) < 1e-6
         };
     }
 }
