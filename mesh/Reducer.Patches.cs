@@ -159,6 +159,8 @@ namespace g3
             if (GetType() != typeof(Reducer)) return "subclass";
             if (ReduceMode == TargetModes.VertexCount) return "ReduceToVertexCount";
             if (ReduceMode == TargetModes.MinEdgeLength) return "ReduceToEdgeLength";
+            // (each patch would count the volume for itself)
+            if (volumeLimit < double.PositiveInfinity) return "KeepShape";
             if (MaxDeviation > 0) return repeatsForShape ? "KeepShape" : "MaxDeviation";       // (MaxDeviationTwoSided does nothing without it)
             if (SampleDeviation > 0) return "SampleDeviation";
             if (PairCoincidentVertices) return "PairCoincidentVertices";

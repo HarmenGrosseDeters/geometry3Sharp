@@ -824,13 +824,13 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 4; ++k) {
                 DMesh3 m = GroundUnderSmallParts(0.13 * (k + 1));
                 double Off(DMesh3 to) { return Mean(Fidelity(m, to)); }
-                one += Off(OnOneCore(m, count, r => r.CheckSelfIntersections = false));
+                one += Off(OnOneCore(m, count, r => { r.CheckSelfIntersections = false; r.KeepShape = false; }));
                 Reducer used = null;
-                DMesh3 c = Reduced(m, count, r => { used = r; r.PatchTriangles = 1000; });
+                DMesh3 c = Reduced(m, count, r => { used = r; r.PatchTriangles = 1000; r.KeepShape = false; });
                 Assert.Equal(reached, used.TargetReached);
                 Assert.True(c.CheckValidity(eFailMode: FailMode.ReturnOnly));
                 patches += Off(c);
-                without += Off(Reduced(m, count, r => { r.PatchTriangles = 1000; r.PatchErrorShare = double.PositiveInfinity; }));
+                without += Off(Reduced(m, count, r => { r.PatchTriangles = 1000; r.PatchErrorShare = double.PositiveInfinity; r.KeepShape = false; }));
             }
             string what = $"one core {one}, patches {patches}, without the limit {without}";
             Assert.True(patches <= 1.2 * one, what);

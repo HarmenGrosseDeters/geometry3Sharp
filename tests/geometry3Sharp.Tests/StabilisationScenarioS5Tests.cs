@@ -57,7 +57,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(600, false)]
         [InlineData(160, true)]     // aggressive: slivers of the Reducer
-        [InlineData(160, false)]    // the same with the default settings: 160 can't be reached, so the result keeps the shape instead (#4686, #4520)
+        [InlineData(160, false)]    // the same with the default settings: 160 can't be reached, so the result steps back to keep the shape (#4686)
         public void OpenPatch_RemeshDecimate_EveryParameterizerSucceeds(int triangles, bool fewest)
         {
             DMesh3 patch = RemeshedPatch();
@@ -68,8 +68,8 @@ namespace geometry3Sharp.Tests
             // the target is reached, or the stars stopped it (the limit's reach, within 8 triangles)
             int maxValence = disc.VertexIndices().Max(v => disc.GetVtxTriangleCount(v));
             if (triangles == 160 && fewest == false) {
-                DMesh3 smallest = ScenarioInputs.Reduce(patch, triangles, fixBoundary: true, fewest: true);     // (164)
-                Assert.InRange(disc.TriangleCount, smallest.TriangleCount + 1, 2 * smallest.TriangleCount);
+                DMesh3 smallest = ScenarioInputs.Reduce(patch, triangles, fixBoundary: true, fewest: true);     // (164; the default result has 170, half as far from the patch)
+                Assert.InRange(disc.TriangleCount, smallest.TriangleCount + 1, (int)(1.25 * smallest.TriangleCount));
                 Assert.True(FarthestVertex(patch, disc) < 0.7 * FarthestVertex(patch, smallest), "not nearer than the fewest triangles");
             } else
                 Assert.True(disc.TriangleCount <= triangles + 2 || (maxValence >= 48 && disc.TriangleCount <= triangles + 8), $"reduced to {disc.TriangleCount}, max valence {maxValence}");

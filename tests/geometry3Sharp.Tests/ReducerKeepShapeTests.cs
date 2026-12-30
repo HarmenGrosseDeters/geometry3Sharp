@@ -194,10 +194,113 @@ namespace geometry3Sharp.Tests
             r.ReduceToTriangleCount(400);
             Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
             SameShape(start, m);
-            Assert.Equal(1, r.RepeatTries);     // (the volume is held by its own guard, not by a smaller distance)
+            Assert.Equal(0, r.RepeatTries);     // (the volume is held by its own guard, without a limit on the distance)
             Assert.True(m.TriangleCount < start.TriangleCount, "the volume that may go is not used");
             // (stored inside out or not: the same work)
             Assert.Equal(Reduced(Bricks(), 400).TriangleCount, m.TriangleCount);
+        }
+
+        // an open part, or parts that lie far apart, don't hide what the closed ones lose
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void VolumeOfTheClosedParts_CountsInEveryFile(bool open)
+        {
+            DMesh3 start = Bricks(open);
+            if (open) {
+                DMesh3 ball = Ball();
+                ball.RemoveTriangle(0);
+                MeshTransforms.Scale(ball, 0.6);
+                MeshTransforms.Translate(ball, new Vector3d(5, 3, 5));
+                MeshEditor.Append(start, ball);
+            } else
+                MeshEditor.Append(start, Box(new Vector3d(300, 0, 0), new Vector3d(0.1, 0.1, 0.1), 3));
+            Assert.Contains("smaller than that of the input", SimplifiedShape.Warning(start, Reduced(start, 420, false)));
+            Assert.Equal(open ? 0 : 1, new SimplifiedShape(start).VolumeSign[start.MaxTriangleID - 1]);
+            DMesh3 m = new DMesh3(start);
+            var r = new Reducer(m);
+            r.ReduceToTriangleCount(420);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.InRange(SimplifiedShape.VolumeOfParts(m) / SimplifiedShape.VolumeOfParts(start), 0.95, 1.05);
+            Assert.True(m.TriangleCount < start.TriangleCount);
+            // (the volume of the open one is not guarded)
+            if (open)
+                Assert.InRange(m.TriangleIndices().Count(t => m.GetTriCentroid(t).y > 1), 1, 40);
+        }
+
+        // the patches of a large mesh would each count the volume for themselves
+        [Fact]
+        public void VolumeGuard_HoldsWithPatches()
+        {
+            DMesh3 start = Balls(30, 0.3), m = new DMesh3(start), plain = new DMesh3(start);
+            var p = new Reducer(plain) { PatchMode = ReducerPatchMode.On, KeepShape = false };
+            p.ReduceToTriangleCount(600);
+            Assert.Equal(ReducerPatchStatus.Used, p.PatchStatus);
+            Assert.False(new SimplifiedShape(start).Lost(plain) == null);
+            var r = new Reducer(m) { PatchMode = ReducerPatchMode.On };
+            r.ReduceToTriangleCount(600);
+            Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
+            Assert.Equal(0, r.RepeatTries);
+            SameShape(start, m);
+        }
+
+        [Fact]
+        public void LargerVolume_IsSeenToo()
+        {
+            var thick = new DMesh3(false);
+            for (int i = 0; i < 100; ++i)
+                MeshEditor.Append(thick, Box(new Vector3d(1.1 * (i % 10), 0, 1.1 * (i / 10)), new Vector3d(0.27, 0.11, 0.11), 3));
+            Assert.Contains("30.7 % larger than that of the input", SimplifiedShape.Warning(Bricks(), thick));
+            new SimplifiedShape(Bricks()).Lost(thick, null, out double excess);
+            Assert.InRange(excess, 6.1, 6.2);       // (30.7 of 5)
+        }
+
+        // the farthest place lies between the measured points: found because these come near the limit
+        [Fact]
+        public void FarthestPlaceBetweenThePoints_IsMeasured()
+        {
+            // a sheet of 20 x 20 squares with a hole of 2 x 2, and one point a little above it
+            DMesh3 sheet = new DMesh3(false), flat = new DMesh3(false);
+            for (int k = 0; k < 441; ++k)
+                sheet.AppendVertex(new Vector3d(k % 21, k / 21, k == 21 * 15 + 3 ? 0.3 : 0));
+            for (int k = 0; k < 420; ++k) {
+                int x = k % 21, y = k / 21;
+                if (x == 20 || (x >= 15 && x < 17 && y >= 10 && y < 12))
+                    continue;
+                sheet.AppendTriangle(k, k + 1, k + 22);
+                sheet.AppendTriangle(k, k + 22, k + 21);
+            }
+            foreach (int k in new[] { 0, 20, 440, 420 })
+                flat.AppendVertex(sheet.GetVertex(k));
+            flat.AppendTriangle(0, 1, 2);
+            flat.AppendTriangle(0, 2, 3);
+            var shape = new SimplifiedShape(sheet);
+            Assert.InRange(shape.DistanceTo(flat) / shape.Diagonal, 0.008, 0.02);
+            string lost = shape.Lost(flat, null, out double excess);
+            Assert.Contains("at least 3.5 % of the model's size away", lost);
+            Assert.InRange(excess, 1.7, 1.8);
+            Assert.True(shape.FarAway);
+        }
+
+        // (the volume is a product of three lengths)
+        [Theory]
+        [InlineData(-320)]
+        [InlineData(310)]
+        public void VeryLargeOrSmall_NotChecked(int k)
+        {
+            DMesh3 m = Bricks();
+            MeshTransforms.Scale(m, Math.Pow(2, k));
+            var r = new Reducer(m);
+            r.ReduceToTriangleCount(400);
+            Assert.Equal(ReducerShapeStatus.NotChecked, r.ShapeStatus);
+            Assert.Equal(400, m.TriangleCount);
+        }
+
+        [Fact]
+        public void Simplify_SaysThatTheCountIsTooSmall()
+        {
+            var result = MeshOps.Simplify(Bricks(), new SolidSimplifyFacadeOptions { TargetTriangleCount = 400 });
+            Assert.Contains(result.Warnings, w => w.Contains("The count is too small for the shape"));
         }
 
         [Fact]
@@ -300,6 +403,67 @@ namespace geometry3Sharp.Tests
             Assert.True(firsts > 20);
         }
 
+        // a cancel while the result is measured: it stays, but nothing is said about its shape
+        [Fact]
+        public void CancelInTheMeasurement_NotChecked()
+        {
+            int plain = 0, all = 0;
+            new Reducer(Ball()) { KeepShape = false, Progress = new ProgressCancel(() => { ++plain; return false; }) }.ReduceToTriangleCount(600);
+            var whole = new Reducer(Ball()) { Progress = new ProgressCancel(() => { ++all; return false; }) };
+            whole.ReduceToTriangleCount(600);
+            Assert.Equal(ReducerShapeStatus.Kept, whole.ShapeStatus);
+            Assert.True(all > plain + 10, $"{all}, {plain}");
+            DMesh3 expected = Reduced(Ball(), 600, false);
+            for (int at = plain + 1; at <= all; ++at) {
+                DMesh3 m = Ball();
+                int n = 0;
+                var r = new Reducer(m) { Progress = new ProgressCancel(() => ++n >= at) };
+                r.ReduceToTriangleCount(600);
+                Assert.Equal(ReducerShapeStatus.NotChecked, r.ShapeStatus);
+                SameMesh(expected, m);
+            }
+        }
+
+        // all that belongs to the first result is there again after a cancel in the repeat
+        [Fact]
+        public void CancelInTheRepeat_GivesBackTheFirstResultWithAllItsData()
+        {
+            DMesh3 start = Table();
+            // (a ball in the top: crossings that stay)
+            MeshEditor.Append(start, Box(new Vector3d(0, 0, 1), new Vector3d(0.3, 0.3, 0.3), 5));
+            int[] line = start.EdgeIndices().Where(e => e % 7 == 0).ToArray();
+            (Reducer r, DMesh3 m, MeshConstraints c) Run(bool keepShape, bool log, Func<bool> cancel)
+            {
+                var c = new MeshConstraints();
+                foreach (int e in line)
+                    c.SetOrUpdateEdgeConstraint(e, EdgeConstraint.NoFlips);
+                var m = new DMesh3(start);
+                var r = new Reducer(m) { KeepShape = keepShape, RecordCollapseLog = log, ErrorSamples = 0, Progress = new ProgressCancel(cancel) };
+                r.SetExternalConstraints(c);
+                r.ReduceToTriangleCount(40);
+                return (r, m, c);
+            }
+            foreach (bool log in new[] { false, true }) {
+                int polls = 0, all = 0;
+                var first = Run(false, log, () => { ++polls; return false; });
+                var full = Run(true, log, () => { ++all; return false; });
+                Assert.Equal(ReducerShapeStatus.KeptByRepeat, full.r.ShapeStatus);
+                Assert.Equal(ReducerCheckStatus.CrossingsLeft, first.r.CheckStatus);
+                Assert.NotEqual(first.r.LargestErrorEstimate, full.r.LargestErrorEstimate);
+                for (int at = polls + 1; at < all; at += Math.Max(1, (all - polls) / 30)) {
+                    int n = 0;
+                    var run = Run(true, log, () => ++n >= at);
+                    SameMesh(first.m, run.m);
+                    Assert.Equal(ReducerShapeStatus.NotChecked, run.r.ShapeStatus);
+                    Assert.Equal(first.r.CheckStatus, run.r.CheckStatus);
+                    Assert.Equal(first.r.CrossingPairsLeft, run.r.CrossingPairsLeft);
+                    Assert.Equal(first.r.LargestErrorEstimate, run.r.LargestErrorEstimate);
+                    Assert.Equal(first.r.CollapseLog, run.r.CollapseLog);
+                    Assert.All(line, e => Assert.Equal(first.c.HasEdgeConstraint(e), run.c.HasEdgeConstraint(e)));
+                }
+            }
+        }
+
         // a large mesh: the repeat starts from a mesh that was reduced without the limit, as long as that one is close to the input
         [Fact]
         public void HeadStart_SameShapeFewerSteps()
@@ -315,27 +479,33 @@ namespace geometry3Sharp.Tests
                 SameShape(start, m);
                 return m;
             }
-            DMesh3 full = At(int.MaxValue, out int all), quick = At(2000, out int few), tooFar = At(60, out int again);
+            DMesh3 full = At(int.MaxValue, out int all), quick = At(2000, out int few);
             Assert.Equal(start.TriangleCount, all);
             Assert.InRange(few, 1900, 2000);
             Assert.InRange(quick.TriangleCount, 0.5 * full.TriangleCount, 1.5 * full.TriangleCount);
-            Assert.Equal(all, again);
-            SameMesh(full, tooFar);
 
             // the start is the plain reduction, and the rest keeps to what is left of the limit
             start.RemoveTriangle(start.TriangleIndices().First(t => start.GetTriCentroid(t).z < -0.9));      // (open: no guard for the volume)
+            At(60, out int again);
+            Assert.InRange(again, 200, 2000);       // (not down to 60: the horn would be gone)
             DMesh3 m1 = new DMesh3(start), m2 = new DMesh3(start);
             var r = new Reducer(m1) { HeadStartTriangles = 2000, ErrorSamples = 0 };
             r.ReduceToTriangleCount(20);
             var first = new Reducer(m2) { KeepShape = false, ErrorSamples = 0 };
+            double firstError = 0;
+            for (int count = start.TriangleCount / 2; count > 2000; count /= 2) {
+                first.ReduceToTriangleCount(count);
+                firstError += first.LargestErrorEstimate;
+            }
             first.ReduceToTriangleCount(2000);
+            firstError += first.LargestErrorEstimate;
             double near = SimplifiedShape.DistanceFound(start, m2), limit = 0.02 * start.GetBounds().DiagonalLength;
             Assert.True(near > 0);
             Assert.Equal(limit - near, r.RepeatLimit, 12);
             var second = new Reducer(m2) { MaxDeviation = r.RepeatLimit, ErrorSamples = 0 };
             second.ReduceToTriangleCount(20);
             SameMesh(m2, m1);
-            Assert.Equal(first.LargestErrorEstimate + second.LargestErrorEstimate, r.LargestErrorEstimate, 12);
+            Assert.Equal(firstError + second.LargestErrorEstimate, r.LargestErrorEstimate, 12);
         }
 
         // the same with everything that the start has to pass on: fixed vertices, the volume that is gone already, the count of vertices, the error
@@ -349,7 +519,7 @@ namespace geometry3Sharp.Tests
             int[] pinned = m.VertexIndices().Where(v => v % 997 == 0).ToArray();
             foreach (int v in pinned)
                 cons.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
-            var r = new Reducer(m) { HeadStartTriangles = 2400 };
+            var r = new Reducer(m) { HeadStartTriangles = 2400, VolumeGuardAlone = false };
             r.SetExternalConstraints(cons);
             if (vertexCount)
                 r.ReduceToVertexCount(200);
@@ -371,7 +541,7 @@ namespace geometry3Sharp.Tests
         public void HeadStart_CountsTheVolumeThatIsGone()
         {
             DMesh3 start = Balls(14, 0.3), m = new DMesh3(start);
-            var r = new Reducer(m) { HeadStartTriangles = start.TriangleCount / 2 };
+            var r = new Reducer(m) { HeadStartTriangles = start.TriangleCount / 2, VolumeGuardAlone = false };
             r.ReduceToTriangleCount(100);
             Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
             Assert.True(r.RepeatStartTriangles <= start.TriangleCount / 2);
@@ -386,10 +556,10 @@ namespace geometry3Sharp.Tests
             DMesh3 start = Balls(8, 0.1), m = new DMesh3(start), there = Reduced(start, 800, false);
             Assert.True(SimplifiedShape.DistanceFound(start, there) < 0.004 * start.GetBounds().DiagonalLength);
             Assert.True(SimplifiedShape.VolumeOfParts(there) < 0.95 * SimplifiedShape.VolumeOfParts(start));
-            var r = new Reducer(m) { HeadStartTriangles = 800 };
+            var r = new Reducer(m) { HeadStartTriangles = 800, VolumeGuardAlone = false };
             r.ReduceToTriangleCount(100);
             Assert.Equal(ReducerShapeStatus.KeptByRepeat, r.ShapeStatus);
-            Assert.Equal(start.TriangleCount, r.RepeatStartTriangles);
+            Assert.InRange(r.RepeatStartTriangles, 1000, start.TriangleCount);
             Assert.Equal(1, r.RepeatTries);
             SameShape(start, m);
         }
@@ -486,6 +656,44 @@ namespace geometry3Sharp.Tests
             DMesh3 alone = new DMesh3(start);
             new Reducer(alone) { PairCoincidentVertices = true, MaxDeviation = r.RepeatLimit }.ReduceToTriangleCount(400);
             SameMesh(alone, m);
+        }
+
+        // PairCoincidentVertices with open pieces: some shrink away within every limit. The result is the best of all tries, the first one included, and not the last
+        [Fact]
+        public void Lost_IsTheBestOfAllTries()
+        {
+            int lost = 0, firstIsBest = 0, better = 0;
+            for (int seed = 0; seed < 150; ++seed) {
+                var random = new Random(seed);
+                // (a box, of one sheet or of six, without its top, and with gaps, in the upper part or everywhere)
+                var half = new Vector3d(0.1 + 0.1 * random.Next(6), 0.1 + 0.1 * random.Next(4), 0.1 + 0.1 * random.Next(3));
+                DMesh3 start = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, half), EdgeVertices = 3 + seed % 4, NoSharedVertices = seed % 3 != 0 }.Generate().MakeDMesh();
+                foreach (int t in start.TriangleIndices().ToArray()) {
+                    double height = start.GetTriCentroid(t).z / half.z;
+                    if (height > 0.99 || (height > (seed % 2 == 0 ? 0.4 : -2) && random.Next(2) == 0))
+                        start.RemoveTriangle(t);
+                }
+                DMesh3 m = new DMesh3(start), plain = new DMesh3(start);
+                new Reducer(plain) { PairCoincidentVertices = true, KeepShape = false }.ReduceToTriangleCount(start.TriangleCount / 8);
+                var r = new Reducer(m) { PairCoincidentVertices = true };
+                r.ReduceToTriangleCount(start.TriangleCount / 8);
+                if (r.ShapeStatus != ReducerShapeStatus.Lost)
+                    continue;
+                ++lost;
+                Assert.NotNull(r.ShapeWarning);
+                Assert.Equal(r.ShapeWarning, SimplifiedShape.Warning(start, m));
+                var shape = new SimplifiedShape(start);
+                shape.Lost(plain, null, out double before);
+                shape.Lost(m, null, out double now);
+                Assert.True(now <= before, $"seed {seed}: {now} after {before}");
+                if (now < before)
+                    ++better;
+                else {
+                    SameMesh(plain, m);
+                    ++firstIsBest;
+                }
+            }
+            Assert.True(firstIsBest > 2 && better > 2, $"{lost} {firstIsBest} {better}");
         }
     }
 }

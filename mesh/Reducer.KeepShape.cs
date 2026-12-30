@@ -13,7 +13,7 @@ namespace g3
         /// <summary> the first result had lost the shape; the input was reduced again with a limit on the distance, and that result has the shape.
         /// It has more triangles than asked for if the count is too small for the shape (Reducer.TargetReached) </summary>
         KeptByRepeat,
-        /// <summary> the shape was lost with every limit that was tried; the result is the one with the smallest limit </summary>
+        /// <summary> the shape was lost with every limit that was tried; the result is the one that comes closest to it, which can be the one without the check </summary>
         Lost
     }
 
@@ -21,11 +21,11 @@ namespace g3
     {
         /// <summary>
         /// If true (default), ReduceToTriangleCount and ReduceToVertexCount keep the shape of the input before they keep to the count: the result is compared
-        /// with the input, and if it is more than 2 % of the diagonal of its box away from it at a measured place, or if the volume of a closed mesh changed by
+        /// with the input, and if it is more than 2 % of the diagonal of its box away from it at a measured place, or if the volume of its closed parts together changed by
         /// more than 5 %, the input is reduced again with a limit on the distance (as MaxDeviation) and the volume, down to the count or as far as the limit allows. So the result can have more triangles
         /// than asked for: TargetReached and ShapeStatus say so. A result that passes the check is the one without the check, bit for bit.
         /// False: the count comes first, whatever happens to the shape (eg for a game's level of detail with a fixed budget).
-        /// The distance is measured at up to 6,000 points of each mesh, so a small spot can be missed. Each reduction is compared with the mesh it starts from: a chain of
+        /// The distance is measured at up to 6,000 points of each mesh, and exactly if that finds more than 0.8 %, so a small spot can be missed. Each reduction is compared with the mesh it starts from: a chain of
         /// them can move further than 2 %.
         /// Not checked (ShapeStatus = NotChecked): the other ReduceTo... functions, with MaxDeviation (the caller's own limit), with a projection target,
         /// of the Reducer or of a constraint (the shape is the target's then), a derived class, a mesh with a NaN or infinite coordinate, and one with an extent below 2^-300 or above 2^300.
@@ -41,10 +41,10 @@ namespace g3
         // each try halves the limit: 2, 1, 0.5, 0.25 and 0.125 % of the diagonal
         const int KeepShapeTries = 5;
 
-        // A repeat for a closed mesh: how far its volume may change in all. Thin walls can lose most of it within a small distance, so a collapse that would go too far is refused,
-        // and others, that cost nothing (eg on a flat face), go on. partInsideOut: the vertices of parts whose volume counts negative (null: none)
+        // A repeat for a mesh with closed parts: how far their volume may change in all. Thin walls can lose most of it within a small distance, so a collapse that would go too far is refused,
+        // and others, that cost nothing (eg on a flat face), go on. volumeSign: SimplifiedShape.VolumeSign
         double volumeLimit = double.PositiveInfinity, volumeChange, volumeChangeNext, volumeChangeAtStart;
-        bool[] partInsideOut;
+        sbyte[] volumeSign;
         bool repeatsForShape;       // (MaxDeviation is then this class's own)
 
         bool collapse_changes_volume_too_far(int a, int b, Vector3d to)
@@ -58,14 +58,17 @@ namespace g3
                 if (tv.a != a && tv.b != a && tv.c != a)
                     old += volume_from(tid, to);
             }
-            volumeChangeNext = volumeChange + (partInsideOut != null && partInsideOut[a] ? old : -old);
+            volumeChangeNext = volumeChange - old;
             return Math.Abs(volumeChangeNext) > volumeLimit;
         }
 
         double volume_from(int tid, Vector3d p)
         {
+            int sign = volumeSign[tid];     // (a triangle keeps its id for life)
+            if (sign == 0)
+                return 0;
             Index3i tv = mesh.GetTriangle(tid);
-            return (mesh.GetVertex(tv.a) - p).Dot((mesh.GetVertex(tv.b) - p).Cross(mesh.GetVertex(tv.c) - p)) / 6;
+            return sign * (mesh.GetVertex(tv.a) - p).Dot((mesh.GetVertex(tv.b) - p).Cross(mesh.GetVertex(tv.c) - p)) / 6;
         }
 
         bool keep_shape_applies()
@@ -91,7 +94,7 @@ namespace g3
                 return;
             }
             var shape = new SimplifiedShape(original);
-            string lost = shape.Lost(mesh, Cancelled);
+            string lost = shape.Lost(mesh, Cancelled, out double excess);
             if (Cancelled())
                 return;
             if (lost == null) {
@@ -99,7 +102,9 @@ namespace g3
                 return;
             }
 
-            var first = hold_result();
+            // (best: the try that comes closest to the shape, in case none keeps it)
+            HeldResult first = hold_result(), best = first;
+            string bestLost = lost;
             bool? askedBefore = two_sided_asked;
             double deviationBefore = MaxDeviation;
             var referenceBefore = (deviationTarget, deviationBounds, reverseCoverage);
@@ -107,42 +112,59 @@ namespace g3
             two_sided_asked = null;
             MaxDeviation = 0;
             drop_deviation_reference();
+            RepeatTries = 0;
+
+            void repeat(DMesh3 start, double limit, double errorAtStart)
+            {
+                mesh.Copy(start);
+                if (constraints != null)
+                    constraints.CopyFrom(constraintsBefore);
+                drop_deviation_reference();
+                MaxDeviation = RepeatLimit = limit;
+                reduce_once_checked(start, false);
+                largestError += errorAtStart;
+                if (Cancelled())
+                    return;
+                lost = shape.Lost(mesh, Cancelled, out double excessNow);
+                if (lost != null && excessNow < excess) {
+                    excess = excessNow;
+                    best = hold_result();
+                    bestLost = lost;
+                }
+            }
+
             StageProgressReporter stages = CreateProgressReporter();
             if (stages != null)
                 stages.BeginStage("repeat to keep the shape", 0);
             try {
-                double near = 0, errorAtStart = 0;
-                DMesh3 start = head_start(original, constraintsBefore, shape, ref near);
-                RepeatStartTriangles = start.TriangleCount;
-                if (start != original) {
-                    constraintsBefore = constraints == null ? null : constraints.Copy();
-                    errorAtStart = largestError;
-                }
                 // (a twin edge is collapsed together with its edge, which the sum doesn't see: there only the smaller limits help)
                 if (shape.Volume > 0 && PairCoincidentVertices == false) {
                     volumeLimit = SimplifiedShape.WarnVolumeAbove * shape.Volume;
-                    volumeChangeAtStart = start == original ? 0 : SimplifiedShape.VolumeOfParts(start) - shape.Volume;
-                    partInsideOut = shape.InsideOut;
+                    volumeSign = shape.VolumeSign;
                 }
-                double limit = SimplifiedShape.WarnAbove * shape.Diagonal - near;
-                for (int i = 0; i < KeepShapeTries && lost != null && Cancelled() == false; ++i, limit *= 0.5) {
-                    mesh.Copy(start);
-                    if (constraints != null)
-                        constraints.CopyFrom(constraintsBefore);
-                    drop_deviation_reference();
-                    MaxDeviation = limit;
-                    RepeatLimit = limit;
-                    RepeatTries = i + 1;
-                    reduce_once_checked(start, false);
-                    largestError += errorAtStart;
-                    if (Cancelled() == false)
-                        lost = shape.Lost(mesh, Cancelled);
+                RepeatStartTriangles = original.TriangleCount;
+                // Only the volume is gone: its guard alone may do. It costs next to nothing, the limit on the distance many times the reduction
+                if (VolumeGuardAlone && volumeSign != null && shape.FarAway == false)
+                    repeat(original, 0, 0);
+                if (lost != null && Cancelled() == false) {
+                    double near = 0, errorAtStart = 0, guard = volumeLimit;
+                    // (the way to the start is without limits)
+                    volumeLimit = double.PositiveInfinity;
+                    DMesh3 start = head_start(original, ref constraintsBefore, shape, ref near, ref errorAtStart);
+                    volumeLimit = guard;
+                    RepeatStartTriangles = start.TriangleCount;
+                    volumeChangeAtStart = start == original || volumeSign == null ? 0 : SimplifiedShape.VolumeOfParts(start) - shape.Volume;
+                    double limit = SimplifiedShape.WarnAbove * shape.Diagonal - near;
+                    for (int i = 0; i < KeepShapeTries && lost != null && Cancelled() == false; ++i, limit *= 0.5) {
+                        repeat(start, limit, errorAtStart);
+                        RepeatTries = i + 1;
+                    }
                 }
             } finally {
                 repeatsForShape = false;
                 volumeLimit = double.PositiveInfinity;
                 volumeChangeAtStart = 0;
-                partInsideOut = null;
+                volumeSign = null;
                 MaxDeviation = deviationBefore;
                 two_sided_asked = askedBefore;
                 (deviationTarget, deviationBounds, reverseCoverage) = referenceBefore;
@@ -152,46 +174,57 @@ namespace g3
                 restore_result(first);
                 return;
             }
+            if (lost != null) {
+                restore_result(best);
+                lost = bestLost;
+            }
             ShapeStatus = lost == null ? ReducerShapeStatus.KeptByRepeat : ReducerShapeStatus.Lost;
             ShapeWarning = lost ?? (count_reached() ? null
                 : "The count is too small for the shape of the mesh: it was kept instead, with more triangles than asked for (KeepShape = false keeps to the count).");
         }
 
-        // The limit on the distance costs far more per collapse than the rest (#4171: a minute for 750,000 triangles). The first collapses of a large mesh are nowhere near it,
-        // so they are done without, down to HeadStartTriangles or twice the count. If that is still close to the input the repeat goes on from there, else from the input
+        // The limit on the distance costs far more per collapse than the rest (#4171: a minute for 750,000 triangles). The first collapses of a large mesh are nowhere near it, so they
+        // are done without: down to half of the triangles, and on in halves to HeadStartTriangles or twice the count, as long as the mesh stays close to the input
         internal int HeadStartTriangles = 50000;     // (tests)
-        // (tests) of the last repeat: the triangles it began with, the limits that were tried, and the last of them
+        internal bool VolumeGuardAlone = true;       // (tests)
+        // (tests) of the last repeat: the triangles it began with, how many limits on the distance were tried, and the last of them (0: the guard for the volume did)
         internal int RepeatStartTriangles { get; private set; }
         internal int RepeatTries { get; private set; }
         internal double RepeatLimit { get; private set; }
 
-        // the mesh a repeat starts from: original itself, or a copy of the caller's mesh, reduced; near: its distance from original
-        DMesh3 head_start(DMesh3 original, MeshConstraints constraintsBefore, SimplifiedShape shape, ref double near)
+        // the mesh a repeat starts from: original itself, or a copy of the caller's mesh, reduced (startConstraints: the constraints on it); near: its distance from original;
+        // error: the error estimate of the way there
+        DMesh3 head_start(DMesh3 original, ref MeshConstraints startConstraints, SimplifiedShape shape, ref double near, ref double error)
         {
-            bool vertices = ReduceMode == TargetModes.VertexCount;
-            int count = (int)Math.Max(vertices ? HeadStartTriangles / 2 : HeadStartTriangles, 2L * TargetCount);
+            DMesh3 start = original;
             // (the log is that of one run on the caller's mesh)
-            if (count > (vertices ? original.VertexCount : original.TriangleCount) / 2 || RecordCollapseLog)
-                return original;
+            if (RecordCollapseLog)
+                return start;
+            bool vertices = ReduceMode == TargetModes.VertexCount;
             int asked = TargetCount;
-            mesh.Copy(original);
-            if (constraints != null)
-                constraints.CopyFrom(constraintsBefore);
-            TargetCount = count;
-            try {
-                reduce_once_checked(original, false);
-            } finally {
-                TargetCount = asked;
+            long least = Math.Max(vertices ? HeadStartTriangles / 2 : HeadStartTriangles, 2L * asked);
+            for (long count = (vertices ? original.VertexCount : original.TriangleCount) / 2; count >= least; count = count / 2 < least && count > least ? least : count / 2) {
+                mesh.Copy(start);
+                if (constraints != null)
+                    constraints.CopyFrom(startConstraints);
+                TargetCount = (int)count;
+                try {
+                    reduce_once_checked(start, false);
+                } finally {
+                    TargetCount = asked;
+                }
+                if (Cancelled())
+                    break;
+                double nearNow = shape.DistanceTo(mesh, Cancelled);
+                if (nearNow > 0.25 * SimplifiedShape.WarnAbove * shape.Diagonal
+                    || (shape.Volume > 0 && Math.Abs(SimplifiedShape.VolumeOfParts(mesh) - shape.Volume) > 0.25 * SimplifiedShape.WarnVolumeAbove * shape.Volume))
+                    break;
+                near = nearNow;
+                error += largestError;
+                start = new DMesh3(mesh);
+                startConstraints = constraints == null ? null : constraints.Copy();
             }
-            if (Cancelled())
-                return original;
-            near = shape.DistanceTo(mesh, Cancelled);
-            bool close = near <= 0.25 * SimplifiedShape.WarnAbove * shape.Diagonal
-                && !(shape.Volume > 0 && Math.Abs(SimplifiedShape.VolumeOfParts(mesh) - shape.Volume) > 0.25 * SimplifiedShape.WarnVolumeAbove * shape.Volume);
-            if (close)
-                return new DMesh3(mesh);
-            near = 0;
-            return original;
+            return start;
         }
 
         // one reduction with the check for self-intersections, if that applies. start: a copy of the mesh, only read; null: made here if needed
