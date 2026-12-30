@@ -155,6 +155,9 @@ namespace gs
                 mark_changed_parts(given, named);
             if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
                 mark_doubtful_spaces(given);
+            // (a wrap of the file as given is asked for where closed gaps are wanted)
+            if (ok && markLostSurface && UsedAlphaWrap && AlphaWrap != null && InputWrapReason == "" && (ResultLosses & Losses.NarrowSpace) == 0 && CancelF() == false)
+                mark_covered_surface(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;

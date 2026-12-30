@@ -620,7 +620,7 @@ namespace gs
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
-            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength), or an alpha wrap closed over more than SmallLossMarkShare of what one can see (CoveredSurfaceShare)
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
@@ -1914,7 +1914,7 @@ namespace gs
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
-            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = CoveredSurfaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
             LostSolidLength = LostSolidDepth = double.NaN;
             lossesOfAll = Losses.None;
