@@ -60,13 +60,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(withLimit, without));
         }
 
+        // a box of a millimetre at UTM coordinates, turned: its faces are flat but for the rounding of the coordinates, and there the smallest of the tiny errors can still sit
+        // at one vertex again and again (on exactly flat faces no star forms since #4644: 71 edges here without the limit)
         [Fact]
-        public void WithoutTheLimit_TheLatticeBuildsStars()
+        public void WithoutTheLimit_NearlyFlatFacesBuildStars()
         {
-            // (the guard of the test of the default: the limit is what stops them; 110 on master)
-            DMesh3 lattice = Lattice();
-            DMesh3 reduced = Reduce(lattice, lattice.TriangleCount * 2 / 3 / 2 * 2, int.MaxValue);
-            Assert.True(MaxValence(reduced) > 64, "max valence " + MaxValence(reduced));
+            DMesh3 box = Invariance.Transformed(new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.5)), EdgeVertices = 35 }.Generate().MakeDMesh(), Similarity.RotatedUtmMillimetre);
+            Assert.True(MaxValence(Reduce(box, box.TriangleCount / 2, int.MaxValue)) > 64);
+            var limited = new DMesh3(box);
+            new Reducer(limited) { PreventSelfIntersections = true }.ReduceToTriangleCount(box.TriangleCount / 2);      // (the default limit)
+            Assert.True(MaxValence(limited) <= 64 && limited.TriangleCount <= box.TriangleCount / 2);
         }
 
         [Theory]

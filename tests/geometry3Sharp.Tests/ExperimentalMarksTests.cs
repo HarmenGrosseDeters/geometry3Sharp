@@ -42,6 +42,11 @@ namespace geometry3Sharp.Tests
             // G3EXP005: mitered offset (nested OffsetModes and OffsetStatus inherit the mark)
             { typeof(MeshMiteredOffset), "G3EXP005" },
 
+            // G3EXP006: tiled multi-LOD terrain
+            { typeof(TerrainTilePyramid), "G3EXP006" },
+            { typeof(TerrainTile), "G3EXP006" },
+            { typeof(TerrainTilePyramidStatus), "G3EXP006" },
+
             // G3EXP007: PBR texture baking input types (#4634)
 #pragma warning disable G3EXP007
             { typeof(TextureWrapMode), "G3EXP007" },

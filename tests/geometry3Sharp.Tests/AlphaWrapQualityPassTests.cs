@@ -127,7 +127,7 @@ namespace geometry3Sharp.Tests
             DMesh3 wrap, simp; double tol;
             BoxWrap(DefaultBox, out wrap, out simp, out tol);
             DMesh3 q = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false);
-            Assert.Equal("69845F1028FA3DCE", MeshHash(q));
+            Assert.Equal("8274B9E9A97663E5", MeshHash(q));
         }
 
         [Fact]
@@ -496,7 +496,7 @@ namespace geometry3Sharp.Tests
         public void CapFlips_FewerCapsUnderTheNormalGuard()
         {
             DMesh3 wrap, simp; double tol;
-            BoxWrap(DefaultBox, out wrap, out simp, out tol);
+            BoxWrap(new Box3d(new Vector3d(0.1, 0.2, 0.3), new Vector3d(1, 0.64, 0.6)), out wrap, out simp, out tol);
             Action<AlphaWrapQualityPass> d = (p) => { p.KeepNormalDeviation = true; p.NormalDeviationSlackDegrees = 0.1; };
             DMesh3 without = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false, d);
             DMesh3 with = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false, (p) => { d(p); p.CapAngleDegrees = 150; });

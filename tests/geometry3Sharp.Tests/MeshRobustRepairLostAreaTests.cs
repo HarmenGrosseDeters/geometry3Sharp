@@ -507,7 +507,7 @@ namespace geometry3Sharp.Tests
             // (ResultPath is set just before the report; every stage before it runs to its end)
             r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
             Assert.False(r.Apply());
-            Assert.Equal("", r.ResultReason);       // (a cancel has no reason in this class, as in the stages)
+            Assert.Equal("cancelled", r.ResultReason);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
             Assert.Equal(6.0, MeshMeasurements.AreaT(r.Mesh, r.Mesh.TriangleIndices()), 9);       // the result is in Mesh
             Assert.True(double.IsNaN(r.LostArea) && double.IsNaN(r.LostAreaShare) && double.IsNaN(r.UsedLostAreaTolerance));

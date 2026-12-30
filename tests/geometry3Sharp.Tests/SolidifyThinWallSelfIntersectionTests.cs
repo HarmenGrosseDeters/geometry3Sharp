@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
                 bool ok = WithVerdict((m, a) => a == 0, () => s.Compute());
                 Assert.False(ok);
                 Assert.Null(s.Result);
-                Assert.Equal("", s.ResultReason);                 // a cancel is not a self-intersection refusal, in the first attempt or in the retry
+                Assert.Equal("cancelled", s.ResultReason);        // a cancel is not a self-intersection refusal, in the first attempt or in the retry
                 s.CancelF = () => false;                           // and the same instance runs whole afterwards (a stale cancel latch of an earlier Compute() must not stay)
                 Assert.True(WithVerdict((m, a) => false, () => s.Compute()));
                 Assert.False(s.RetriedOnSelfIntersections);

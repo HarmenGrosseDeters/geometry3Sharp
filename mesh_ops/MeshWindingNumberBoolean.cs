@@ -104,7 +104,7 @@ namespace gs
         /// <summary> ResultReason of a Compute() that is false because an input has outward shells inside others that its oriented copy takes for cavities (see MinVolumeIoU) </summary>
         public const string NestingAmbiguous = "nesting ambiguous: an outward inner shell fills more than half of the shell around it";
 
-        /// <summary> "" or NestingAmbiguous after the last Compute(); the other failures (see Compute()) leave it empty </summary>
+        /// <summary> "", NestingAmbiguous or "cancelled" (CancelF ended the call) after the last Compute(); the other failures (see Compute()) leave it empty </summary>
         public string ResultReason { get; private set; } = "";
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing); it is polled until it returns true once, and that is remembered for the Compute(). A null CancelF counts as never cancelled (it used to throw a NullReferenceException) </summary>
@@ -150,6 +150,14 @@ namespace gs
         /// true otherwise (Result may be an empty mesh, eg an intersection with an empty input).
         /// </returns>
         public bool Compute()
+        {
+            bool ok = compute_framed();
+            if (ok == false && cancelSeen)
+                ResultReason = "cancelled";
+            return ok;
+        }
+
+        bool compute_framed()
         {
             // Outside an extent of [2^-32, 2^32] the computation runs on copies scaled by a power of two to an extent in [1, 2) (exact), as
             // MeshWindingNumberSolidify does: the winding-number field overflows (the extent to the 4th power: no surface was found from about

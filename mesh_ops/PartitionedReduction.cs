@@ -122,12 +122,16 @@ namespace gs
             readonly double scale;
             public AxisAlignedBox3d Box = AxisAlignedBox3d.Infinite;
             public bool LimitToBox;
-            public SeededReducer(DMesh3 m, QuadricError[] seed, Vector3d origin, double scale) : base(m) { this.seed = seed; this.origin = origin; this.scale = scale; }
+            // (the vertices held here are the cuts, not the caller's, and every collapse checks the error of its real point: ranking by that point
+            // brings nothing, on 42 reductions of 5 real models neither fewer triangles nor a smaller distance, and would change every result, #4663)
+            public SeededReducer(DMesh3 m, QuadricError[] seed, Vector3d origin, double scale) : base(m)
+            { this.seed = seed; this.origin = origin; this.scale = scale; CostConstrainedPoint = false; ErrorSamples = 0; }
 
             protected override void InitializeVertexQuadrics()
             {
                 quadricOrigin = origin;
                 quadricScale = scale;
+                set_reach_box();
                 vertQuadrics = new QuadricError[mesh.MaxVertexID];
                 Array.Copy(seed, vertQuadrics, Math.Min(seed.Length, vertQuadrics.Length));
             }

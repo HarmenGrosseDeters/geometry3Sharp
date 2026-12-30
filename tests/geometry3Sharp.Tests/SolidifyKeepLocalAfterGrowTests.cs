@@ -157,9 +157,9 @@ namespace geometry3Sharp.Tests
             Assert.True(solStats.KeptLocalAfterGrow);
             Assert.False(solStats.UsedGlobalFallback);
             Assert.Equal(0.1, solDef.UsedCellSize, 12);
-            Assert.Equal(300, solOut.VertexCount);
-            Assert.Equal(588, solOut.TriangleCount);
-            Assert.Equal(0x0EC22F1D56752DB7UL, MeshHash(solOut));
+            Assert.Equal(290, solOut.VertexCount);
+            Assert.Equal(568, solOut.TriangleCount);
+            Assert.Equal(0x72E3E19F6955CF00UL, MeshHash(solOut));
 
             // Explicit opt-out restores pre-#2546 global-fallback pins and stays thread-local
             double cOff = coarse;
@@ -199,9 +199,9 @@ namespace geometry3Sharp.Tests
                 DMesh3 offOut = offSol.Result;
                 AssertCleanSolid(offOut);
                 Assert.Equal(0.1, offSol.UsedCellSize, 12);
-                Assert.Equal(366, offOut.VertexCount);
-                Assert.Equal(720, offOut.TriangleCount);
-                Assert.Equal(0x33B1B3955F39FEB9UL, MeshHash(offOut));
+                Assert.Equal(368, offOut.VertexCount);
+                Assert.Equal(724, offOut.TriangleCount);
+                Assert.Equal(0x3BA956F4F011BA36UL, MeshHash(offOut));
             } finally {
                 WindingContouring.DefaultKeepLocalAfterGrow = prev;
             }

@@ -146,8 +146,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.5, d.WrapTargetMaxDistance);
             // (the first with the volume checks of the default, the same mesh as without them)
             foreach (MeshRobustRepair r in new[] { Repair(Flat(), null, true), Default(), Repair(Flat(), x => { x.WrapTargetTriangles = -5; x.WrapTargetFactor = -1; x.WrapTargetMaxDistance = 3; }) }) {
-                Assert.Equal(856, r.Mesh.TriangleCount);
-                Assert.Equal("FEE932283B9EF9AD", AlphaWrapManifoldStepTests.Hash(r.Mesh));
+                Assert.Equal(864, r.Mesh.TriangleCount);
+                Assert.Equal("7A8C31A1ED1A5D9E", AlphaWrapManifoldStepTests.Hash(r.Mesh));
                 Assert.Equal(0, r.AlphaWrapTarget);
                 Assert.Equal(0, r.AlphaWrapTargetReached);
                 Assert.Equal("", r.AlphaWrapTargetLimit);
@@ -159,10 +159,10 @@ namespace geometry3Sharp.Tests
         public void TargetAboveTheSimplifiedWrap_ChangesNothing()
         {
             MeshRobustRepair r = Repair(Flat(), x => x.WrapTargetTriangles = 900);
-            Assert.Equal(856, r.Mesh.TriangleCount);
-            Assert.Equal("FEE932283B9EF9AD", AlphaWrapManifoldStepTests.Hash(r.Mesh));
+            Assert.Equal(864, r.Mesh.TriangleCount);
+            Assert.Equal("7A8C31A1ED1A5D9E", AlphaWrapManifoldStepTests.Hash(r.Mesh));
             Assert.Equal(900, r.AlphaWrapTarget);
-            Assert.Equal(856, r.AlphaWrapTargetReached);
+            Assert.Equal(864, r.AlphaWrapTargetReached);
             Assert.Equal("", r.AlphaWrapTargetLimit);
         }
 
@@ -213,7 +213,7 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair near = AtInputCount();
             Assert.Equal(Flat().TriangleCount, near.AlphaWrapTarget);
             Assert.Equal(near.Mesh.TriangleCount, near.AlphaWrapTargetReached);
-            Assert.True(near.AlphaWrapTargetReached < 856 && near.AlphaWrapTargetReached > near.AlphaWrapTarget, $"{near.AlphaWrapTargetReached}");
+            Assert.True(near.AlphaWrapTargetReached < 864 && near.AlphaWrapTargetReached > near.AlphaWrapTarget, $"{near.AlphaWrapTargetReached}");
             Assert.Equal(MeshRobustRepair.TargetLimitDistance, near.AlphaWrapTargetLimit);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(near.Mesh, true));
             Assert.Equal(0, AlphaWrapNoContactTests.Crossings(near.Mesh, Flat()));
@@ -314,7 +314,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(fresh.AlphaWrapTargetReached, r.AlphaWrapTargetReached);
             r.WrapTargetFactor = 0; r.Mesh = Flat();
             Assert.True(r.Apply());
-            Assert.Equal("FEE932283B9EF9AD", AlphaWrapManifoldStepTests.Hash(r.Mesh));
+            Assert.Equal("7A8C31A1ED1A5D9E", AlphaWrapManifoldStepTests.Hash(r.Mesh));
             Assert.Equal(0, r.AlphaWrapTarget);
             Assert.Equal(0, r.AlphaWrapTargetReached);
             Assert.Equal("", r.AlphaWrapTargetLimit);

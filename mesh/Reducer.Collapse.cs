@@ -177,7 +177,8 @@ namespace g3
 			Failed_NotAnEdge = 7,
 			Ignored_ExceedsDeviation = 8,
 			Ignored_CreatesIntersection = 9,
-            Ignored_ExceedsQuadricError = 10
+            Ignored_ExceedsQuadricError = 10,
+            Ignored_TooFarOutside = 11
 		};
 
 		protected virtual ProcessResult CollapseEdge(int edgeID, Vector3d vNewPos, out int collapseToV) 
@@ -218,6 +219,7 @@ namespace g3
 			if (edge_len_sqr > MinEdgeLength * MinEdgeLength || double.IsNaN(MinEdgeLength))
 				return ProcessResult.Ignored_EdgeTooLong;
 
+            Vector3d vWanted = vNewPos;
             begin_collapse();
 
             // check if we should collapse, and also find which vertex we should collapse to,
@@ -390,6 +392,12 @@ namespace g3
                 goto skip_to_end;
             }
 
+            // (after all other checks: only a collapse that would be done gets another point, see DoReduce)
+            if (collapse_to == -1 && too_far_outside(vWanted, vA, vB)) {
+                retVal = ProcessResult.Ignored_TooFarOutside;
+                goto skip_to_end;
+            }
+
             bool touchLocalGrid = false;
             if (localSiVerts != null && triangleGrid != null) {
                 touchLocalGrid = checkSiHere || ring_touches_local_si(a, b, ref vNewPos, twinEdge >= 0 ? ta : -1, tb);
@@ -407,6 +415,7 @@ namespace g3
             // lots of cases where we cannot collapse, but we should just let
             // mesh sort that out, right?
             COUNT_COLLAPSES++;
+            hold_before_large_error(edgeID, iKeep, iCollapse, twinEdge < 0 ? -1 : iKeep == b ? tb : ta, twinEdge < 0 ? -1 : iKeep == b ? ta : tb, vNewPos);
 			DMesh3.EdgeCollapseInfo collapseInfo;
 			MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 			if ( result == MeshResult.Ok ) {

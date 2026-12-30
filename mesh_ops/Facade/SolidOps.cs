@@ -348,6 +348,8 @@ namespace g3
 
         /// <summary>
         /// Simplifies a closed solid copy using <see cref="Reducer"/> with self-intersection prevention enabled by default.
+        /// A warning says so if the target is missed, or if the result is found to be more than 2 % of the model's size away from the input (without
+        /// <see cref="SolidSimplifyFacadeOptions.MaxDeviation"/>). That is a quick look at points of both meshes: it can miss a small spot, <see cref="MeshHausdorffDistance"/> measures exactly.
         /// Never mutates <paramref name="mesh"/>.
         /// </summary>
         public static GeometryResult<DMesh3> Simplify(
@@ -747,6 +749,9 @@ namespace g3
                         " was not fully reached; " + shortEdges.ToString(CultureInfo.InvariantCulture) + " edge(s) remain shorter.");
                 }
             }
+            // (a deviation that the caller allowed is no loss)
+            if (!(options.MaxDeviation > 0) && SimplifiedShape.Warning(mesh, result) is string lost)
+                warnings.Add(lost);
 
             if (options.VerifyClean)
             {

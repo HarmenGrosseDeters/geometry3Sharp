@@ -17,13 +17,23 @@ namespace g3
             NonFiniteVertices = 0;
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            largestError = 0;
+            inputSamples = null;
+            TargetReached = true;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
             count_non_finite();
+            List<Vector3d> samples = input_samples();
             if (check_applies())
                 reduce_and_check();
             else
                 reduce_once(true);
+            inputSamples = samples;
+            inputSamplesStamp = mesh.ShapeTimestamp;
+            if (ReduceMode == TargetModes.TriangleCount)
+                TargetReached = mesh.TriangleCount <= TargetCount;
+            else if (ReduceMode == TargetModes.VertexCount)
+                TargetReached = mesh.VertexCount <= TargetCount;
         }
 
         /// <summary>
@@ -31,6 +41,85 @@ namespace g3
         /// found them before it started. The reduction goes on around them; above 0 the mesh is not usable as it is.
         /// </summary>
         public int NonFiniteVertices;
+
+        /// <summary>
+        /// Output: how far the last ReduceTo... moved the surface, as an estimate in the units of the mesh. It is the larger of two values: the largest root
+        /// mean square distance of a new vertex to the planes of the original triangles it stands for, and the largest distance of up to 2,000 original
+        /// vertices (evenly by id) to the result. On real models the true largest distance was up to 3 times as large in three of four results, and over
+        /// 6 times in one of ten: a small spot can be missed, eg one result triangle that cuts across a curve. It can also be several times too large (up to 8 times on
+        /// models of many parts), as the planes go on beyond their triangles. A large value is a reason to look, a small one no proof; measure it with
+        /// MeshHausdorffDistance. A value of some percent of the model's size means that whole parts have lost their shape, which happens when TargetReached is false or the target is close to the fewest triangles the mesh can have.
+        /// The distances are measured when the value is read for the first time, so read it before you change the mesh. NaN if they can't be measured: the
+        /// mesh was changed before the first read, no triangle is left, or the input had vertices that are not finite. 0 after FastCollapsePass.
+        /// </summary>
+        public double LargestErrorEstimate { get { lock (measureLock) { measure_input_samples(); return largestError; } } }
+        readonly object measureLock = new object();     // (two first reads at the same time)
+
+        /// <summary>
+        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, some parts can't have fewer triangles (a closed part keeps at least 4), and
+        /// the result is the last one with an error to the planes (see LargestErrorEstimate) at or below 1 % of the diagonal of the mesh, or one with 1.25 times the fewest triangles (vertices) it can be reduced to if that is less.
+        /// Going on would cost the large parts their shape and miss the count all the same. So it can have more triangles than the result for a larger count that is reached: check this before the result is used as the next level of detail.
+        /// With MaxDeviation, and in a derived class, it is the one with the fewest.
+        /// True after the other ReduceTo... functions.
+        /// </summary>
+        public bool TargetReached { get; private set; } = true;
+
+        // the quadric's trace is the weight of its planes (their normals have length 1)
+        void note_error(int vid)
+        {
+            QuadricError q = vertQuadrics[vid];
+            double e = error_estimate(ref q, mesh.GetVertex(vid));
+            if (e > largestError)       // (not for a NaN: no planes, or an error below zero by rounding)
+                largestError = e;
+        }
+
+        double largestError;                  // the largest distance to the planes (note_error), later also to the measured vertices
+        internal int ErrorSamples = 2000;   // the most vertices of the input that LargestErrorEstimate measures; 0: none
+        List<Vector3d> inputSamples;        // still to measure, null if done
+        int inputSamplesStamp;              // ShapeTimestamp of the result they belong to
+
+        // vertices of the input, evenly by id
+        List<Vector3d> input_samples()
+        {
+            if (ErrorSamples <= 0)
+                return null;
+            var samples = new List<Vector3d>();
+            int step = (mesh.VertexCount + ErrorSamples - 1) / ErrorSamples, i = 0;
+            foreach (int vid in mesh.VertexIndices()) {
+                if (i++ % step == 0 && mesh.GetVtxEdgeCount(vid) > 0)
+                    samples.Add(mesh.GetVertex(vid));
+            }
+            return samples;
+        }
+
+        // The errors to the planes don't see a surface that draws back along its own planes (#4641), these distances do; they miss small parts
+        // of a large mesh, which the planes see. So the larger of both counts. On small meshes this takes up to a sixth of the reduction's time,
+        // so it is done when the value is read.
+        void measure_input_samples()
+        {
+            List<Vector3d> samples = inputSamples;
+            if (samples == null)
+                return;
+            if (mesh.TriangleCount == 0 || mesh.ShapeTimestamp != inputSamplesStamp || NonFiniteVertices > 0) {
+                largestError = double.NaN;      // (not the errors to the planes alone: they can be far too low)
+                inputSamples = null;
+                return;
+            }
+            var tree = new DMeshAABBTree3(mesh, true);
+            foreach (Vector3d v in samples) {
+                // (stops at the first triangle no farther than the largest distance so far)
+                double sqr = double.MaxValue;
+                if (tree.FindTriangleWithin(v, largestError, ref sqr, out int tid) == false && tid != DMesh3.InvalidID)
+                    largestError = Math.Max(largestError, Math.Sqrt(sqr));
+            }
+            inputSamples = null;        // (last: if the tree throws, the next read tries again)
+        }
+
+        double error_estimate(ref QuadricError q, Vector3d p)
+        {
+            double weight = q.Axx + q.Ayy + q.Azz;
+            return Math.Sqrt(evaluate(ref q, p) / weight) / quadricScale;
+        }
 
         void count_non_finite()
         {
@@ -45,6 +134,7 @@ namespace g3
         // one reduction, as DoReduce before the check; report: the stages go to Progress
         void reduce_once(bool report)
         {
+            largestError = 0;
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             StageProgressReporter prevProgress = activeProgress;
@@ -103,6 +193,7 @@ namespace g3
                     return;
             }
             int collapsedOps = 0;
+            begin_step_back();
             bowtieState = new sbyte[mesh.MaxVertexID];
             bowtieStamp = mesh.ShapeTimestamp;
             try {
@@ -128,6 +219,7 @@ namespace g3
                 if (Cancelled())
                     return;
 
+                Index2i ends = mesh.GetEdgeV(eid);
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
@@ -136,17 +228,29 @@ namespace g3
                 } finally {
                     enforceQuadricBudget = false;
                 }
-                if (result == ProcessResult.Ok_Collapsed) {
+                if (result == ProcessResult.Ignored_TooFarOutside) {
+                    // (back into the queue with the best point on the edge, which is never too far outside)
+                    Index2i ev = mesh.GetEdgeV(eid);
+                    QuadricError q = EdgeQuadrics[eid].q;
+                    Vector3d onEdge = best_on_edge(ref q, ev.a, ev.b);
+                    EdgeQuadrics[eid] = new QEdge(eid, ref q, ref onEdge);
+                    EdgeQueue.Insert(eid, queue_priority(eid, evaluate(ref q, onEdge)));
+                } else if (result == ProcessResult.Ok_Collapsed) {
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
                         vertQuadrics[vKept] = new QuadricError(ref vertQuadrics[vKept], ref vertQuadrics[pairRemoved1]);
                         vertQuadrics[pairKept2] = new QuadricError(ref vertQuadrics[pairKept2], ref vertQuadrics[pairRemoved2]);
                         int kept2 = pairKept2;
                         pairKept2 = -1;
+                        note_error(vKept);
+                        note_error(kept2);
+                        log_for_step_back(vKept, pairRemoved1, kept2, pairRemoved2);
                         UpdateNeighbours(vKept);
                         UpdateNeighbours(kept2);
                     } else {
                         vertQuadrics[vKept] = EdgeQuadrics[eid].q;
+                        note_error(vKept);
+                        log_for_step_back(vKept, ends.a == vKept ? ends.b : ends.a, -1, -1);
                         UpdateNeighbours(vKept);
                         // (the quadric of an edge at the twin includes this vertex's: its edges are stale now)
                         if (pairTwin != null && pairTwin[vKept] >= 0)
@@ -176,10 +280,12 @@ namespace g3
             if (Cancelled())
                 return;
 
+            step_back_if_missed();
             Reproject();
 
             end_pass();
             } finally {
+                end_step_back();
                 activeProgress = prevProgress;
             }
         }
@@ -262,6 +368,9 @@ namespace g3
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            largestError = 0;
+            inputSamples = null;
+            TargetReached = true;
             if (mesh.TriangleCount == 0)    // badness if we don't catch this...
                 return;
             count_non_finite();

@@ -72,7 +72,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Tee()
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("tee");
-            new Reducer(m).ReduceToTriangleCount(500);
+            new Reducer(m).ReduceToTriangleCount(420);
             return m;
         }
 
