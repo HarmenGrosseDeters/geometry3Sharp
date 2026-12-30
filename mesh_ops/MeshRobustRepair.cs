@@ -625,7 +625,7 @@ namespace gs
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
-            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength), or an alpha wrap closed over more than SmallLossMarkShare of what one can see (CoveredSurfaceShare)
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
@@ -655,7 +655,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -1231,7 +1231,7 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = DoubtfulHollowSpaces = 0;
             UnclearShellPoints = OtherFilledShellPoints = null;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
@@ -1919,7 +1919,7 @@ namespace gs
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
-            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = CoveredSurfaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
             LostSolidLength = LostSolidDepth = double.NaN;
             lossesOfAll = Losses.None;
