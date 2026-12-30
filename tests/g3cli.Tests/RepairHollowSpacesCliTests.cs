@@ -60,10 +60,15 @@ namespace g3cli.Tests
         public void BothMethods_WarnOfASpaceThatGotALid(string method)
         {
             var mesh = new DMesh3();
-            Box(mesh, 0, 10, false);
-            Box(mesh, 1, 9, true);
-            foreach (int t in mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).z >= 9).Where(t => mesh.GetTriCentroid(t).x > mesh.GetTriCentroid(t).y).ToArray())
-                if (System.Math.Abs(mesh.GetTriNormal(t).z) > 0.99) mesh.RemoveTriangle(t);
+            foreach (var (a, b) in new[] { (0, 10), (1, 9) }) {
+                DMesh3 box = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(a * Vector3d.One, b * Vector3d.One)), EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (MeshMeasurements.VolumeArea(box, box.TriangleIndices(), box.GetVertex).x < 0 != a > 0)
+                    box.ReverseOrientation();
+                foreach (int t in box.TriangleIndices().ToArray())
+                    if (box.GetTriCentroid(t).z > b - 0.01 && System.Math.Abs(box.GetTriCentroid(t).x - 5) < 1 && System.Math.Abs(box.GetTriCentroid(t).y - 5) < 1)
+                        box.RemoveTriangle(t);
+                MeshEditor.Append(mesh, box);
+            }
             string input = m.Path_("hollow_open_" + method + ".obj");
             StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
             var (exit, r) = Run("repair", input, m.Path_("hollow_open_out_" + method + ".obj"), "--method", method, "--compact");
