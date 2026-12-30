@@ -284,6 +284,16 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(plates, Box(new Vector3d(0, 0, 0.04), new Vector3d(20, 20, 0.06), false));
             foreach (int t in plates.TriangleIndices().Where(t => t >= 12 && Math.Abs(plates.GetTriNormal(t).z) > 0.9))
                 Assert.Equal(23, MeshRobustRepair.OrientedReference(Loose(plates, 0, t)).TriangleCount);
+            // (a plate close under the top of a body: its other side, here cut into the same triangles, is nearer than that, though not between the two)
+            DMesh3 under = Box(Vector3d.Zero, 20 * Vector3d.One, false), plate = Box(new Vector3d(0, 0, 19.89), new Vector3d(20, 20, 19.94), false);
+            foreach (int t in plate.TriangleIndices().ToArray()) {
+                if (plate.GetTriNormal(t).z < -0.9) plate.RemoveTriangle(t);
+                if (plate.IsTriangle(t) == false || plate.GetTriNormal(t).z < 0.9) continue;
+                Vector3d down = new Vector3d(0, 0, -0.05);
+                plate.AppendTriangle(plate.AppendVertex(plate.GetTriVertex(t, 0) + down), plate.AppendVertex(plate.GetTriVertex(t, 2) + down), plate.AppendVertex(plate.GetTriVertex(t, 1) + down));
+            }
+            MeshEditor.Append(under, plate);
+            Assert.Equal(23, MeshRobustRepair.OrientedReference(Loose(under, 0, under.TriangleIndices().First(t => t >= 12 && Math.Abs(under.GetTriNormal(t).x) > 0.9))).TriangleCount);
             // (three walls, the second without its top, the third without half its bottom: only behind the missing top nothing shows that the third is no copy of the first)
             DMesh3 walls = Cube("wall", 0.01);
             MeshEditor.Append(walls, Box(0.02 * Vector3d.One, 19.98 * Vector3d.One, false));
