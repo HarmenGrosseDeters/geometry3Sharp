@@ -50,6 +50,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.5, 3, true)]
         [InlineData(6, 8, false)]         // (the wrap goes down to the floor and rounds the two edges there)
         [InlineData(0.5, 0.6, false)]       // (no deeper than such a rounding)
+        [InlineData(0.05, 1.1, false)]     // (a little deeper: some of it counts, less than a thousandth)
         public void AGrooveThatTheWrapClosesOver_HasAMark(double width, double depth, bool marked)
         {
             DMesh3 m = Grooved(width, depth);

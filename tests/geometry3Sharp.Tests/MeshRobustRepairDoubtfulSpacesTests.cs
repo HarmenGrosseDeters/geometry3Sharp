@@ -268,6 +268,8 @@ namespace geometry3Sharp.Tests
             DMesh3 space = Box(new Vector3d(8, 8, 8), new Vector3d(9, 9, 9), true, 2), small = Box(new Vector3d(8, 8, 8), new Vector3d(8.5, 8.5, 8.5), true, 2);
             int count(DMesh3 file, DMesh3 result) => MeshRepairDoubtfulSpaces.Count(file, result, null);
             Assert.Equal((1, 0), (count(block(), block(space)), count(block(), block(small))));      // (6 and 1.5 of 2,400)
+            // the file has all of its wall, but another body covers it: that is counted elsewhere (WallsAcrossBodies)
+            Assert.Equal(0, count(block(space, Box(new Vector3d(7, 7, 7), new Vector3d(10, 10, 10))), block(space)));
             // the file has it, though not all of its wall
             Assert.Equal(0, count(block(Without(new DMesh3(space), p => p.z > 8.99)), block(space)));
         }
