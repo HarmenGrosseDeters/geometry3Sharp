@@ -1202,6 +1202,8 @@ namespace g3
                         detail += " (" + r.WallsAcrossBodies.ToString(CultureInfo.InvariantCulture) + " wall(s) in several bodies together, of hollow spaces or of bodies inside out)";
                     if (r.WallsUnderAHole > 0)
                         detail += " (" + r.WallsUnderAHole.ToString(CultureInfo.InvariantCulture) + " wall(s) under a hole, of hollow spaces or of bodies inside out)";
+                    if (r.DoubtfulHollowSpaces > 0)
+                        detail += " (" + r.DoubtfulHollowSpaces.ToString(CultureInfo.InvariantCulture) + " hollow space(s) that the input does not clearly have)";
                     warnings.Add(detail + ".");
                 }
             }
