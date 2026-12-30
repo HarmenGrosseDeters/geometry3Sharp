@@ -912,7 +912,7 @@ namespace g3
             public List<LayerHit> SameHits;
             public List<double> BackHits;
 
-            static bool SlabAxis(double o, double d, double minB, double maxB, ref double t0, ref double t1)
+            public static bool SlabAxis(double o, double d, double minB, double maxB, ref double t0, ref double t1)
             {
                 if (Math.Abs(d) < 1e-15)
                     return o >= minB && o <= maxB;
@@ -959,6 +959,51 @@ namespace g3
             }
         }
 
+        struct NormalLineLowLayerVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 LowWork;
+            public Vector3d[] LowFaceNormals;
+            public int ExcludeTid;
+            public Vector3d PLow;
+            public Vector3d NLow;
+            public Vector3d RayOrigin;
+            public Vector3d LineDir;
+            public double MaxDist;
+            public double MaxRayT;
+            public double BoxPad;
+            public double CoplanarEps;
+            public List<double> LowHits;
+
+            public bool NextBox(ref AxisAlignedBox3d box, int depth)
+            {
+                double t0 = 0.0;
+                double t1 = MaxRayT;
+                return NormalLineLayerVisitor.SlabAxis(RayOrigin.x, NLow.x, box.Min.x - BoxPad, box.Max.x + BoxPad, ref t0, ref t1)
+                    && NormalLineLayerVisitor.SlabAxis(RayOrigin.y, NLow.y, box.Min.y - BoxPad, box.Max.y + BoxPad, ref t0, ref t1)
+                    && NormalLineLayerVisitor.SlabAxis(RayOrigin.z, NLow.z, box.Min.z - BoxPad, box.Max.z + BoxPad, ref t0, ref t1);
+            }
+
+            public void NextTriangle(int lt)
+            {
+                if (lt == ExcludeTid)
+                    return;
+                if (LowFaceNormals[lt].Dot(NLow) < 0.25)
+                    return;
+                Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+                LowWork.GetTriVertices(lt, ref v0, ref v1, ref v2);
+                if (ExactRayTriangle.RayHitPerturbedDirection(RayOrigin, LineDir, v0, v1, v2) == ExactRayTriangle.Miss)
+                    return;
+                Vector3d triN = (v1 - v0).Cross(v2 - v0);
+                double denom = triN.Dot(NLow);
+                if (Math.Abs(denom) <= 0.0 || !MathUtil.IsFinite(denom))
+                    return;
+                double s = triN.Dot(v0 - PLow) / denom;
+                if (!MathUtil.IsFinite(s) || Math.Abs(s) <= CoplanarEps || s < -MaxDist || s > MaxDist)
+                    return;
+                LowHits.Add(s);
+            }
+        }
+
 #pragma warning disable G3EXP007
         static bool HasOnlyUniformSingleMaterial(IReadOnlyList<BakeMaterial> mats)
         {
@@ -995,6 +1040,10 @@ namespace g3
             DMesh3 highWork,
             DMeshAABBTree3 highTree,
             Vector3d[] highFaceNormals,
+            DMesh3 lowWork,
+            DMeshAABBTree3 lowTree,
+            Vector3d[] lowFaceNormals,
+            int lowTid,
             Vector2d[]? compactHighCornerUvs,
             int[]? compactHighTriMats,
             IReadOnlyList<BakeMaterial> sourceMats,
@@ -1007,6 +1056,7 @@ namespace g3
             double matchScale,
             List<LayerHit> sameHits,
             List<double> backHits,
+            List<double> lowHits,
             ref int pbrHitTid,
             ref double hitDistLocal,
             out bool hasCustomBary,
@@ -1082,6 +1132,48 @@ namespace g3
                         }
                     }
                     if (!blocked)
+                        sameHits[w++] = h;
+                }
+                if (w < sameHits.Count)
+                    sameHits.RemoveRange(w, sameHits.Count - w);
+                if (sameHits.Count < 2)
+                    return;
+            }
+
+            // Ignore separated source layers that are already owned by a separate same-facing surface in lowWork.
+            // Coplanar conflicts (|h.S - sAnchor| <= coplanarEps) are never filtered out.
+            lowHits.Clear();
+            var lowVisitor = new NormalLineLowLayerVisitor {
+                LowWork = lowWork,
+                LowFaceNormals = lowFaceNormals,
+                ExcludeTid = lowTid,
+                PLow = pLow,
+                NLow = matchNormal,
+                RayOrigin = rayOrigin,
+                LineDir = lineDir,
+                MaxDist = layerDistLocal,
+                MaxRayT = 2.02 * layerDistLocal,
+                BoxPad = 1e-7 * matchScale,
+                CoplanarEps = coplanarEps,
+                LowHits = lowHits
+            };
+            lowTree.DoTraversal(ref lowVisitor);
+            if (lowHits.Count > 0) {
+                int w = 0;
+                for (int i = 0; i < sameHits.Count; ++i) {
+                    LayerHit h = sameHits[i];
+                    double gapFromAnchor = Math.Abs(h.S - sAnchor);
+                    bool ownedByOtherLow = false;
+                    if (gapFromAnchor > coplanarEps) {
+                        double halfGap = 0.5 * gapFromAnchor;
+                        for (int li = 0; li < lowHits.Count; ++li) {
+                            if (Math.Abs(lowHits[li] - h.S) < halfGap) {
+                                ownedByOtherLow = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!ownedByOtherLow)
                         sameHits[w++] = h;
                 }
                 if (w < sameHits.Count)

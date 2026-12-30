@@ -1549,5 +1549,46 @@ namespace geometry3Sharp.Tests
                 Assert.True(b.BaseColor[4 * (16 * 32 + 16)] > 0.9f && b.BaseColor[4 * (16 * 32 + 16) + 2] < 0.1f);
             }
         }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_BothLayersPresentInLow_KeepsEachLayerCertain()
+        {
+            // Both opaque red (z = 0) and blue (z = 0.003) exist in BOTH source and lowWork.
+            // Each low layer must keep its own source colour and stay certain without stealing the other layer.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            AppendLayerQuad(hi, 0.003, otherDiag: true);
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false, uMin: 0.0, uMax: 0.45, vMin: 0.0, vMax: 1.0);
+            AppendLayerQuad(lo, 0.003, otherDiag: true, uMin: 0.55, uMax: 1.0, vMin: 0.0, vMax: 1.0);
+
+            foreach (var upperAlphaMode in new[] { PbrAlphaMode.Opaque, PbrAlphaMode.Blend })
+            {
+                float upperAlpha = upperAlphaMode == PbrAlphaMode.Blend ? 0.5f : 1.0f;
+                var mats = new[]
+                {
+                    new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                    new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, upperAlpha), AlphaMode = upperAlphaMode }
+                };
+                var b = new MeshAttributeBaker(hi, lo)
+                {
+                    Channels = BakeChannels.BaseColor,
+                    Width = 64, Height = 32, DilationPixels = 0,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
+                };
+                Assert.True(b.Compute(), b.Error);
+                Assert.Equal(0, b.UncertainTexelCount);
+                Assert.Equal(0, b.UnmatchedTexelCount);
+                int lowIdx = 16 * 64 + 14;
+                int upIdx = 16 * 64 + 50;
+                Assert.True(b.CoverageMask[lowIdx]);
+                Assert.True(b.CoverageMask[upIdx]);
+                Assert.True(b.BaseColor[4 * lowIdx] > 0.9f && b.BaseColor[4 * lowIdx + 2] < 0.1f,
+                    $"alphaMode={upperAlphaMode}: expected lower quad red, got ({b.BaseColor[4 * lowIdx]:F2},{b.BaseColor[4 * lowIdx + 1]:F2},{b.BaseColor[4 * lowIdx + 2]:F2})");
+                Assert.True(b.BaseColor[4 * upIdx + 2] > 0.9f && b.BaseColor[4 * upIdx] < 0.1f,
+                    $"alphaMode={upperAlphaMode}: expected upper quad blue, got ({b.BaseColor[4 * upIdx]:F2},{b.BaseColor[4 * upIdx + 1]:F2},{b.BaseColor[4 * upIdx + 2]:F2})");
+            }
+        }
     }
 }

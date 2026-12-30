@@ -530,6 +530,7 @@ namespace g3
                 layerDistLocal = MaxRayDistance > 0.0 ? Math.Min(maxRayDistLocal, baseLayerDist) : baseLayerDist;
             }
 #pragma warning restore G3EXP007
+            DMeshAABBTree3? lowTree = layerDistLocal > 0.0 ? new DMeshAABBTree3(lowWork, autoBuild: true) : null;
             int conflictingMatTris = (wantPbr && compactHighTriMats != null && sourceMats!.Count > 1)
                 ? CountConflictingMaterialTriangles(highWork, compactHighTriMats)
                 : 0;
@@ -861,6 +862,7 @@ namespace g3
                 int misses = 0;
                 List<LayerHit>? tileLayerHits = layerDistLocal > 0.0 ? new List<LayerHit>(8) : null;
                 List<double>? tileBackHits = layerDistLocal > 0.0 ? new List<double>(4) : null;
+                List<double>? tileLowLayerHits = layerDistLocal > 0.0 ? new List<double>(4) : null;
 
                 for (int y = y0; y < y1; ++y) {
                     if (CheckCancelled(cancel, cancelGate, ref cancelled))
@@ -926,10 +928,12 @@ namespace g3
                                     bool layerUncertain = false;
                                     if (tileLayerHits != null) {
                                         ResolveOverlappingSourceLayers(
-                                            highWork, highTree, highFaceNormals, compactHighCornerUvs, compactHighTriMats, sourceMats!,
+                                            highWork, highTree, highFaceNormals,
+                                            lowWork, lowTree!, lowFaceNormals!, tid,
+                                            compactHighCornerUvs, compactHighTriMats, sourceMats!,
                                             wantBaseColor, wantMr, wantEmissive,
                                             pLow, matchNormal, layerDistLocal, matchScale,
-                                            tileLayerHits, tileBackHits!,
+                                            tileLayerHits, tileBackHits!, tileLowLayerHits!,
                                             ref pbrHitTid, ref hitDistLocal,
                                             out hasCustomBary, out customBary, out layerUncertain);
                                     }
