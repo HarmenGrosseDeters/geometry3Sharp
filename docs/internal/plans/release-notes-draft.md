@@ -79,6 +79,9 @@ now be refused or differ.
 
 - `Reducer.CheckSelfIntersections` is on: if a `ReduceTo...` method made new crossings, the input is reduced again with
   `PreventSelfIntersections`. Set it to `false` for the old results.
+- `Reducer.PatchMode` is `Automatic`: meshes from 500,000 triangles on are reduced on all cores. The result is another one than on
+  one core, of the same quality in the mean, and the same on every machine. 4 cores are about 1.4 times as fast; one core alone is
+  about 12 % slower, and the peak needs about 1.6 times the memory. `Off` gives the old results.
 
 - `Remesher.SeparateSweeps` is on, also in `RemesherPro` and `RegionRemesher` (off in `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.

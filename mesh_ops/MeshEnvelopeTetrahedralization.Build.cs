@@ -81,7 +81,7 @@ namespace gs
         {
             var fixedAt = new HashSet<int>(); var ofInput = new DMeshAABBTree3(input, true);
             for (int run = 0; run < 4; ++run) {
-                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, Progress = new ProgressCancel(CancelF) };
+                var s = new DMesh3(input, true); var r = new Reducer(s) { EdgeFlipTolerance = -1, AreaWeightedQuadrics = false, PreventSelfIntersections = noNewCrossings, CheckSelfIntersections = false, PatchMode = ReducerPatchMode.Off, Progress = new ProgressCancel(CancelF) };
                 if (fixedAt.Count > 0) { var c = new MeshConstraints(); foreach (int v in fixedAt) c.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned); r.SetExternalConstraints(c); }
                 r.ReduceToMaxQuadricError(0.04 * eps * eps); work.Ask(); s = new DMesh3(s, true); QuadricsForTest?.Invoke(s, eps);
                 var far = new HashSet<int>(); FarTriangles(input, new DMeshAABBTree3(s, true), far, false); FarTriangles(s, ofInput, far, true); if (far.Count == 0) return s;
