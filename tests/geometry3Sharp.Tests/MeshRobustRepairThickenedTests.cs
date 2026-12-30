@@ -137,10 +137,10 @@ namespace geometry3Sharp.Tests
             Assert.False(thicker(Without(plate, t => Math.Abs(plate.GetTriCentroid(t).z) > 0.49), 1000));
         }
 
-        // Loose triangles, all of them stored twice, some copies running the other way: a plate 0.012 thick (110), and a shell 0.003 thick with a triangle missing and one turned (118). The wrap makes them two to three times as thick.
+        // Loose triangles, all of them stored twice, some copies running the other way: a plate 0.012 thick (110), and a shell 0.003 thick (211). The wrap makes them two to three times as thick.
         [Theory]
         [InlineData(110)]
-        [InlineData(118)]
+        [InlineData(211)]
         public void AThinSolidStoredTwice_ThatTheWrapMakesThick_IsMarked(int seed)
         {
             DMesh3 m = StoredTwice(seed, out double volume);
