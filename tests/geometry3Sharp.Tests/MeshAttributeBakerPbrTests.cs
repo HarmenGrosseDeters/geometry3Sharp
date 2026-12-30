@@ -2096,5 +2096,53 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 1024; ++i)
                 Assert.True(b.BaseColor[4 * i + 2] > 0.9f && b.BaseColor[4 * i] < 0.1f);
         }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_CandidateOverflowFallback()
+        {
+            // Exceeds MaxLayerCandidatesPerLowTri (64) with 36 stacked quads (72 source triangles)
+            // within layerDistLocal, exercising the highTree.DoTraversal fallback and Parallel==Serial determinism.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            var ids = new List<int>();
+            AppendLayerQuad(hi, 0.0, otherDiag: false);
+            ids.Add(0); ids.Add(0);
+            for (int k = 1; k <= 34; ++k)
+            {
+                AppendLayerQuad(hi, 0.0001 * k, otherDiag: (k & 1) != 0);
+                ids.Add(0); ids.Add(0);
+            }
+            AppendLayerQuad(hi, 0.005, otherDiag: true);
+            ids.Add(1); ids.Add(1);
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            AppendLayerQuad(lo, 0.0, otherDiag: false);
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = ids.ToArray(),
+                Parallel = false
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(0, b.CoveredTexelCount);
+            Assert.Equal(1024, b.UncertainTexelCount);
+            for (int i = 0; i < 1024; ++i)
+                Assert.True(b.BaseColor[4 * i + 2] > 0.9f && b.BaseColor[4 * i] < 0.1f);
+
+            var serColor = (float[])b.BaseColor.Clone();
+            var serUnc = (bool[])b.UncertainMask.Clone();
+            var serCov = (bool[])b.CoverageMask.Clone();
+            b.Parallel = true;
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(serColor, b.BaseColor);
+            Assert.Equal(serUnc, b.UncertainMask);
+            Assert.Equal(serCov, b.CoverageMask);
+        }
     }
 }
