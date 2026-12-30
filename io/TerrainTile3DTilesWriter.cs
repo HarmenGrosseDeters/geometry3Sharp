@@ -82,8 +82,10 @@ namespace gs
         public TerrainTile3DTilesResult Write(TerrainTilePyramid pyramid, string outputDirectory)
         {
             if (pyramid == null || pyramid.Status != TerrainTilePyramidStatus.Ok
-                || pyramid.TilesX <= 0 || pyramid.TilesY <= 0 || pyramid.LevelCount <= 0)
+                || pyramid.TilesX <= 0 || pyramid.TilesY <= 0
+                || pyramid.LevelErrors == null || pyramid.LevelErrors.Count <= 0)
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "Provide a successfully computed TerrainTilePyramid (Status == Ok).");
+            int levelCount = pyramid.LevelErrors.Count;
             if (string.IsNullOrWhiteSpace(outputDirectory))
                 return Fail(TerrainTilePyramidStatus.InvalidInput, "Output directory must be non-empty.");
             if (IsCancelled())
@@ -116,14 +118,14 @@ namespace gs
 
             long totalBytes = 0;
             int tileFileCount = 0;
-            var tileBoxesZUp = new AxisAlignedBox3d[pyramid.TilesX, pyramid.TilesY, pyramid.LevelCount];
-            var tileHasFile = new bool[pyramid.TilesX, pyramid.TilesY, pyramid.LevelCount];
-            var tileFileNames = new string[pyramid.TilesX, pyramid.TilesY, pyramid.LevelCount];
+            var tileBoxesZUp = new AxisAlignedBox3d[pyramid.TilesX, pyramid.TilesY, levelCount];
+            var tileHasFile = new bool[pyramid.TilesX, pyramid.TilesY, levelCount];
+            var tileFileNames = new string[pyramid.TilesX, pyramid.TilesY, levelCount];
             AxisAlignedBox3d rootBox = AxisAlignedBox3d.Empty;
 
             // Export coarsest to finest so output order is deterministic and each level builds shared normals once.
-            for (int l = pyramid.LevelCount - 1; l >= 0; --l) {
-                double invScale = TerrainTileNormals.ComputeLevelNormalInvScale(pyramid, l, IncludeWalls);
+            for (int l = levelCount - 1; l >= 0; --l) {
+                double invScale = IncludeWalls ? pyramid.LevelNormalInvScaleWalls[l] : pyramid.LevelNormalInvScaleSurface[l];
                 var boundaryCache = new Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>>();
                 for (int ty = 0; ty < pyramid.TilesY; ++ty) {
                     for (int tx = 0; tx < pyramid.TilesX; ++tx) {
@@ -165,8 +167,8 @@ namespace gs
                                 dirCreated = true;
                             }
                             bool existed = File.Exists(filePath);
-                            File.WriteAllBytes(filePath, glbBytes);
                             if (!existed) newlyCreatedPaths.Add(filePath);
+                            File.WriteAllBytes(filePath, glbBytes);
                         } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) {
                             CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
                             return Fail(TerrainTilePyramidStatus.Failed, $"Cannot write {fileName}: {ex.Message}");
@@ -190,7 +192,7 @@ namespace gs
             for (int ty = 0; ty < pyramid.TilesY; ++ty) {
                 for (int tx = 0; tx < pyramid.TilesX; ++tx) {
                     AxisAlignedBox3d acc = AxisAlignedBox3d.Empty;
-                    for (int l = 0; l < pyramid.LevelCount; ++l) {
+                    for (int l = 0; l < levelCount; ++l) {
                         if (!tileHasFile[tx, ty, l]) continue;
                         acc.Contain(tileBoxesZUp[tx, ty, l]);
                         tileBoxesZUp[tx, ty, l] = acc;
@@ -198,20 +200,20 @@ namespace gs
                 }
             }
 
-            double maxLevelError = pyramid.LevelErrors[pyramid.LevelCount - 1];
+            double maxLevelError = pyramid.LevelErrors[levelCount - 1];
             double rootGeometricError = Math.Max(maxLevelError * 2.0, rootBox.DiagonalLength);
             if (!IsFinite(rootGeometricError)) {
                 CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
                 return Fail(TerrainTilePyramidStatus.Failed, "Root geometricError overflowed finite double range.");
             }
 
-            string json = BuildTilesetJson(pyramid, rootOrigin, rootBox, rootGeometricError, tileHasFile, tileBoxesZUp, tileFileNames);
+            string json = BuildTilesetJson(pyramid, levelCount, rootOrigin, rootBox, rootGeometricError, tileHasFile, tileBoxesZUp, tileFileNames);
             string tilesetPath = Path.Combine(fullDir, "tileset.json");
             byte[] jsonBytes = new UTF8Encoding(false).GetBytes(json);
             try {
                 bool existed = File.Exists(tilesetPath);
-                File.WriteAllBytes(tilesetPath, jsonBytes);
                 if (!existed) newlyCreatedPaths.Add(tilesetPath);
+                File.WriteAllBytes(tilesetPath, jsonBytes);
             } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) {
                 CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
                 return Fail(TerrainTilePyramidStatus.Failed, "Cannot write tileset.json: " + ex.Message);
@@ -263,6 +265,7 @@ namespace gs
 
         static string BuildTilesetJson(
             TerrainTilePyramid pyramid,
+            int levelCount,
             Vector3d rootOrigin,
             AxisAlignedBox3d rootBox,
             double rootGeometricError,
@@ -294,7 +297,7 @@ namespace gs
             for (int ty = 0; ty < pyramid.TilesY; ++ty) {
                 for (int tx = 0; tx < pyramid.TilesX; ++tx) {
                     int topLevel = -1;
-                    for (int l = pyramid.LevelCount - 1; l >= 0; --l) {
+                    for (int l = levelCount - 1; l >= 0; --l) {
                         if (tileHasFile[tx, ty, l]) { topLevel = l; break; }
                     }
                     if (topLevel < 0) continue;

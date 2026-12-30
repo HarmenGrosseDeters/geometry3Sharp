@@ -169,6 +169,7 @@ namespace gs
         double[] _levelErrors;
         internal int ComputedNX, ComputedNY;
         internal double ComputedX0, ComputedY0, ComputedCellSize;
+        internal double[] LevelNormalInvScaleSurface, LevelNormalInvScaleWalls;
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -595,6 +596,14 @@ namespace gs
             ComputedX0 = g.X0;
             ComputedY0 = g.Y0;
             ComputedCellSize = g.CellSize;
+            var invScaleSurface = new double[levelErrors.Length];
+            var invScaleWalls = new double[levelErrors.Length];
+            for (int l = 0; l < levelErrors.Length; ++l) {
+                invScaleSurface[l] = TerrainTileNormals.ComputeLevelNormalInvScale(this, l, false);
+                invScaleWalls[l] = TerrainTileNormals.ComputeLevelNormalInvScale(this, l, true);
+            }
+            LevelNormalInvScaleSurface = invScaleSurface;
+            LevelNormalInvScaleWalls = invScaleWalls;
             Status = TerrainTilePyramidStatus.Ok;
             return true;
         }
@@ -614,6 +623,8 @@ namespace gs
             ComputedX0 = 0.0;
             ComputedY0 = 0.0;
             ComputedCellSize = 0.0;
+            LevelNormalInvScaleSurface = null;
+            LevelNormalInvScaleWalls = null;
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;

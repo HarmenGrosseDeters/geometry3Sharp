@@ -34,7 +34,7 @@ namespace gs
             if (!tile.HasData)
                 return new DMesh3(MeshComponents.VertexNormals);
 
-            double invScale = ComputeLevelNormalInvScale(pyramid, level, includeWalls);
+            double invScale = includeWalls ? pyramid.LevelNormalInvScaleWalls[level] : pyramid.LevelNormalInvScaleSurface[level];
             var boundaryCache = new Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>>();
             return BuildTileMeshCore(pyramid, tile, includeWalls, invScale, boundaryCache);
         }

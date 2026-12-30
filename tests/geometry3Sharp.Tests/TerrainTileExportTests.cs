@@ -182,6 +182,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(n.x > 0.999f && Math.Abs(n.y) < 1e-6f && Math.Abs(n.z) < 1e-6f);
                 }
             }
+            Assert.True(wallVerts >= 2);
             // Mutating or nulling pyramid.Grid after Compute() does not affect snapshot-based shared normals (F3).
             double origX0 = gFlat.X0;
             gFlat.X0 = 99999.0;
@@ -192,6 +193,8 @@ namespace geometry3Sharp.Tests
             pFlat.Grid = null;
             DMesh3 mWestAfterNull = TerrainTileNormals.BuildTileMeshWithSharedNormals(pFlat, 0, 0, 0, includeWalls: true);
             Assert.Equal(mWest.VertexCount, mWestAfterNull.VertexCount);
+            foreach (int vid in mWest.VertexIndices())
+                Assert.True(ExactNormalEqual(mWest.GetVertexNormal(vid), mWestAfterNull.GetVertexNormal(vid)));
             gFlat.X0 = origX0;
             pFlat.Grid = gFlat;
         }
@@ -235,7 +238,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(Math.Abs(n.x - expected.x) < 1e-5 && Math.Abs(n.y - expected.y) < 1e-5 && Math.Abs(n.z - expected.z) < 1e-5);
             }
 
-            // Millimetre and Kilometre similarities keep analytical plane normals exact.
+            // Millimetre and Kilometre similarities keep shared normals bit-identical across edges.
             foreach (Similarity sim in new[] { Similarity.Millimetre, Similarity.Kilometre }) {
                 var gs = new HeightGrid(new double[17 * 17], 17, 17, sim.Translation.x, sim.Translation.y, sim.Scale);
                 for (int j = 0; j < 17; ++j)
@@ -473,7 +476,11 @@ namespace geometry3Sharp.Tests
                 TerrainTilePyramid pPeak = Run(gPeak, tileSize: 16, levels: 2, eps: 0.1);
                 string peakDir = Path.Combine(Path.GetTempPath(), "g3_3dt_peak_" + Guid.NewGuid().ToString("N"));
                 try {
+                    // Mutating LevelCount after Compute() must not break the writer snapshot (R2-N1).
+                    int origLevels = pPeak.LevelCount;
+                    pPeak.LevelCount = 99;
                     TerrainTile3DTilesResult rp = writer.Write(pPeak, peakDir);
+                    pPeak.LevelCount = origLevels;
                     Assert.Equal(TerrainTilePyramidStatus.Ok, rp.Status);
                     var doc = (Dictionary<string, object>)MiniJsonParse(File.ReadAllText(rp.TilesetPath));
                     var l1Node = (Dictionary<string, object>)((List<object>)((Dictionary<string, object>)doc["root"])["children"])[0];
