@@ -1123,6 +1123,13 @@ namespace g3cli
                     warnings.Add($"{partsHeld} closed parts were kept as they were from some pass on, because remeshing turned them inside out (edge length far above their thickness?); the rest was remeshed");
                 string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
                 RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
+                if (report == null) {           // (without the guard: from the remesher)
+                    loss.PartsLost = made[0].PartsLost;
+                    loss.PartsNotMeasured = made[0].PartsNotMeasured;
+                    loss.WorstPartVolumeRatio = made[0].WorstPartVolumeRatio;
+                    loss.WorstPartAreaRatio = made[0].WorstPartAreaRatio;
+                    loss.SurfaceLost |= loss.PartsLost > 0;
+                }
                 if (loss.SurfaceLost)
                     warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
@@ -1152,8 +1159,8 @@ namespace g3cli
                 o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
                 o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
                 o["open_area_ratio"] = MathUtil.IsFinite(openAreaRatio) ? openAreaRatio : null;
-                o["parts_lost"] = report != null ? loss.PartsLost : null;
-                o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
+                o["parts_lost"] = loss.PartsLost;
+                o["parts_not_measured"] = loss.PartsNotMeasured;
                 o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
                 o["worst_part_area_ratio"] = MathUtil.IsFinite(loss.WorstPartAreaRatio) ? loss.WorstPartAreaRatio : null;
                 o["surface_lost"] = loss.SurfaceLost;
