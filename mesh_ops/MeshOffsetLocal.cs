@@ -16,7 +16,9 @@ namespace gs
             public List<int> CoarseBad;      // its uncertified triangles
             public double[] CoarseDev;       // the deviation of each of its triangles
             public bool CoarseFree;
-            public bool Finest;              // the coarse contour is that of the finest round (refine_tips): only its small part is contoured, the whole is no way out
+            public bool Finest;              // the coarse contour is that of an earlier round with finer cells: only its small part is contoured, the whole is no way out
+            public int Per = FinestRound;    // (Finest) its cells to one of the first grid along each axis
+            public bool Steps;               // (Finest) from a step of repair_graded: cells without surface replace nothing
             public MissingRound Previous;    // the coarse contour is that of an earlier round at the same factor: only what the new cells change is contoured, with the finer cells of both
             public readonly List<Vector3i> Misfit = new List<Vector3i>();      // the cells where the part did not fit to that round
             public List<Vector3i> Cells;
@@ -351,19 +353,20 @@ namespace gs
                 foreach (int t in bad) round.Bad.Add(keptAs[t]);
             }
             unc = uncAdded + uncKept;
-            // (which patches to cover again. At the tips the reach is mostly that of a first cell, 8 cells here, so it is counted in cells of the first grid, and one more)
+            // (which patches to cover again. On finer cells the reach is mostly that of a first cell, so it is counted in cells of the first grid, and one more)
             if (b.Finest) {
+                int per = b.Per;
                 var firsts = new HashSet<long>(EdgeKeyComparer.Instance);
-                foreach (Vector3i c in cells) firsts.Add(pack(c.x / FinestRound, c.y / FinestRound, c.z / FinestRound));
-                int reach = 1 + (int)Math.Ceiling(covered_reach(h, h * FinestRound, tol) / FinestRound - 1e-9);
+                foreach (Vector3i c in b.Steps ? round.Cells : cells) firsts.Add(pack(c.x / per, c.y / per, c.z / per));
+                int reach = 1 + (int)Math.Ceiling(covered_reach(h, h * per, tol) / per - 1e-9);
                 var around = new HashSet<long>(EdgeKeyComparer.Instance);
-                foreach (Vector3i c in cells)
-                    if (firsts.Remove(pack(c.x / FinestRound, c.y / FinestRound, c.z / FinestRound)))
+                foreach (Vector3i c in b.Steps ? round.Cells : cells)
+                    if (firsts.Remove(pack(c.x / per, c.y / per, c.z / per)))
                         for (int i = -reach; i <= reach; ++i) for (int j = -reach; j <= reach; ++j) for (int l = -reach; l <= reach; ++l) {
-                            var o = new Vector3i(c.x / FinestRound + i, c.y / FinestRound + j, c.z / FinestRound + l);
+                            var o = new Vector3i(c.x / per + i, c.y / per + j, c.z / per + l);
                             if (o.x >= 0 && o.y >= 0 && o.z >= 0) around.Add(pack(o.x, o.y, o.z));
                         }
-                nearby = (y) => { Vector3i c = cell_at(y, origin, h * FinestRound); return c.x >= 0 && c.y >= 0 && c.z >= 0 && around.Contains(pack(c.x, c.y, c.z)); };
+                nearby = (y) => { Vector3i c = cell_at(y, origin, h * per); return c.x >= 0 && c.y >= 0 && c.z >= 0 && around.Contains(pack(c.x, c.y, c.z)); };
             } else if (b.Previous == null)
                 nearby = (y) => within(y, covered);
             else if (b.Previous.Nearby != null) {

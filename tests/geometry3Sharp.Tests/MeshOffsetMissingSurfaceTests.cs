@@ -88,7 +88,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = BlockWithPlate(0.06);
             // (h / 32 would find it, with more cells than a tip may have)
             MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, true, true);
-            Assert.Equal("node limit", refined.RefineRejectReason);
+            Assert.True(refined.RefineRejectReason == "node limit" || refined.RefineRejectReason == "work limit", refined.RefineRejectReason);
             Assert.True(check.MissingPoints > 100);
             // (the finer cells show the wider rim where the sheet meets the block, not the sheet)
             Assert.InRange(refined.MissingPoints, check.MissingPoints / 2, check.MissingPoints);
@@ -565,7 +565,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ARepeatedRound_NeedsTheCellsAroundTheUncertifiedOnes()
         {
-            MeshOffset o = Run(BoxWithSheetGap(112, 0.6, 2.6, 1.2), -Ad, true, true, set: x => x.BandTolerance = 0.06 * Ad);
+            MeshOffset o = Run(BoxWithSheetGap(112, 0.6, 2.6, 1.2), -Ad, true, true, set: x => { x.BandTolerance = 0.06 * Ad; x.GradedRounds = false; });
             Assert.True(o.SurfaceComplete);
             Assert.Equal(8, o.MissingRefineFactor);
             Assert.True(o.SelfIntersectionFree);
@@ -850,7 +850,7 @@ namespace geometry3Sharp.Tests
         public void FarFromTheOrigin_TheRepairLeavesTheResultFreeOfCrossings(int seed, int freeGrid)
         {
             DMesh3 m = FarBlockWithPlate(seed);
-            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => o.CellSize = 0.125);
+            MeshOffset off = Run(new DMesh3(m), -0.25, true, false, set: o => o.CellSize = 0.125), on = Run(m, -0.25, true, true, set: o => { o.CellSize = 0.125; o.GradedRounds = false; });
             Assert.True(off.SelfIntersectionFree && off.Attempts == freeGrid && !off.SurfaceComplete);
             Assert.True(on.SelfIntersectionFree);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true) ?? "");
@@ -886,7 +886,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = FarBlockWithPlate(seed);
             Func<bool, long, (MeshOffset, long)> run = (refine, stop) => {
                 long polls = 0;
-                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine };
+                var o = new MeshOffset(new DMesh3(m), -0.25) { CellSize = 0.125, UseParallel = false, RefineMissingSurface = refine, GradedRounds = false };
                 o.CancelF = () => ++polls > stop;
                 o.Compute();
                 return (o, polls);
@@ -1577,7 +1577,7 @@ namespace geometry3Sharp.Tests
         public void TheRepairOfAPart_IsTheOneOfTheWholeGrid(string shape, double d)
         {
             DMesh3 m = BlockWithSmallPlate(shape);
-            var part = Run(m, d, true, true);
+            var part = Run(m, d, true, true, set: o => o.GradedRounds = false);      // (the steps cut fewer cells than a round on the whole grid)
             var whole = Run(m, d, true, true, set: o => o.LocalRefinement = false);
             Assert.True(part.LocalRounds > 0);
             Assert.Equal(0, whole.LocalRounds);
@@ -1626,7 +1626,7 @@ namespace geometry3Sharp.Tests
             Assert.True(u.Compute());
             DMesh3 m = u.Result;
             Action<MeshOffset> coarse = o => { o.MaxBandSplitDepth = 1; o.ExtraCertifyDepth = 0; };
-            var part = Run(m, -Ad, true, true, set: coarse);
+            var part = Run(m, -Ad, true, true, set: o => { coarse(o); o.GradedRounds = false; });
             var whole = Run(m, -Ad, true, true, set: o => { coarse(o); o.LocalRefinement = false; });
             Assert.True(part.SurfaceComplete);
             Assert.True(part.LocalRounds > 0);
@@ -1645,7 +1645,7 @@ namespace geometry3Sharp.Tests
             // the way back to the input's position adds a rounding term to the bound: the kept part must bring its own deviation, not the whole tolerance
             DMesh3 m = BlockWithSmallPlate("plate");
             MeshTransforms.Translate(m, new Vector3d(1234.567, -777.1, 333.3));
-            var part = Run(m, -Ad, true, true, set: o => o.BandTolerance = 0.3 * H);
+            var part = Run(m, -Ad, true, true, set: o => { o.BandTolerance = 0.3 * H; o.GradedRounds = false; });
             var whole = Run(m, -Ad, true, true, set: o => { o.BandTolerance = 0.3 * H; o.LocalRefinement = false; });
             Assert.True(part.LocalRounds > 0);
             Assert.True(whole.BandCertified);
@@ -1660,7 +1660,7 @@ namespace geometry3Sharp.Tests
             // the plate of 0.4 cells is found by the finer cells, a second one of 0.03 cells beside it only by more of them than the limit allows
             var u = new ExactMeshBoolean(BlockWithSmallPlate("plate"), Box(2, 1.2, Z0 + 1.0, 3.9, 2, Z0 + 1.0 + 2 * Ad + 0.03 * H), ExactMeshBoolean.Operations.Union);
             Assert.True(u.Compute());
-            var part = Run(u.Result, -Ad, true, true, set: o => o.MaxStoredNodes = 1000000);
+            var part = Run(u.Result, -Ad, true, true, set: o => { o.MaxStoredNodes = 1000000; o.GradedRounds = false; });
             var whole = Run(u.Result, -Ad, true, true, set: o => { o.MaxStoredNodes = 1000000; o.LocalRefinement = false; });
             Assert.Equal("node limit", part.RefineRejectReason);
             Assert.True(part.LocalRounds > 0);

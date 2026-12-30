@@ -71,7 +71,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = BlockWithPlate(cells);
             Assert.False(Run(m, -Ad, true, o => o.RefineMissingSurface = false).SurfaceComplete);
-            MeshOffset one = Run(m, -Ad, false), larger = Run(m, -Ad, true);
+            MeshOffset one = Run(m, -Ad, false, o => o.GradedRounds = false), larger = Run(m, -Ad, true);
             Assert.True(one.SurfaceComplete);
             AssertGood(larger);
             Assert.True(larger.MissingRefineFactor > 1);
