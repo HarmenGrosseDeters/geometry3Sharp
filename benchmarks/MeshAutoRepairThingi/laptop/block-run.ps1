@@ -1,7 +1,7 @@
 & {
 $g = "D:/g3"; $jobs = 16; $hours = $(if ($g3hours) { $g3hours } else { 3 }); $files = 0      # $hours: how long it runs. $files: 0 = as many as fit
 $library = "d1f6fefa39d13ca111ce3be61d33514323f6f991"  # the version that is measured
-$harness = "e880452834a3664f85f05d07e03b849d7388267f"                               # the scripts that measure it
+$harness = "947920da68630049dce525ba017723312f5cdcaf"                               # the scripts that measure it
 New-Item -ItemType Directory -Force "$g/tmp", "$g/rates" | Out-Null
 $env:TEMP = "$g/tmp"; $env:TMP = "$g/tmp"
 $env:NUGET_PACKAGES = "$g/nuget"; $env:NUGET_HTTP_CACHE_PATH = "$g/nuget-http"; $env:NUGET_PLUGINS_CACHE_PATH = "$g/nuget-plugins"
