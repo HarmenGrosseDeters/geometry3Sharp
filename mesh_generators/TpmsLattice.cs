@@ -126,7 +126,7 @@ namespace g3
         public TpmsStatus Status;
         /// <summary>
         /// Why the status is not Ok, or for NotResolved what to change (an Enclosure that fills at least <see cref="EnclosureRefusalFraction"/> of the box grown by the margin; a Sheet that realized less than <see cref="SheetRefusalRatio"/> of the requested fraction: a wall thinner than about two cubes, see TwoLevelSheet).
-        /// Can also be non-empty when Status is Ok: when <see cref="LoosePartCount"/> &gt; 0 it reports the loose part count and share of positive-shell volume (and when <see cref="TwoLevelSheet"/> = true explicitly puts a plain sheet outside the 5 % volume-fraction or loose-part acceptance rule, it includes both that diagnostic and the loose-part share when present). Empty otherwise.
+        /// Can also be non-empty when Status is Ok: when <see cref="LoosePartCount"/> &gt; 0 it reports the loose part count and share of positive-shell volume (on domains with several positive-volume bodies, counted and weighed per domain body or intersecting solid piece, alongside the overall count beyond the largest shell; cavities are not subtracted), and when <see cref="TwoLevelSheet"/> = true explicitly puts a plain sheet outside the 5 % volume-fraction or loose-part acceptance rule, it includes both that diagnostic and the loose-part summary when present. Empty otherwise.
         /// </summary>
         public string Message = "";
         /// <summary> The lattice mesh in world coordinates; null unless Status == Ok. </summary>
@@ -524,10 +524,10 @@ namespace g3
 
         static int CountSolidBodies(DMesh3 mesh, out int componentCount)
         {
-            return CountSolidBodies(mesh, out componentCount, out _, out _, out _);
+            return CountSolidBodies(mesh, out componentCount, out _, out _, out _, null);
         }
 
-        static int CountSolidBodies(DMesh3 mesh, out int componentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol)
+        static int CountSolidBodies(DMesh3 mesh, out int componentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol, List<KeyValuePair<int[], double>> posShells = null)
         {
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
@@ -544,6 +544,7 @@ namespace g3
                 if (vol > 0) {
                     ++solidCount;
                     totalPosVol += vol;
+                    if (posShells != null) posShells.Add(new KeyValuePair<int[], double>(tris, vol));
                     if (vol >= maxPosVol) {
                         secondPosVol = maxPosVol;
                         maxPosVol = vol;
@@ -561,7 +562,7 @@ namespace g3
             return pct.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
         }
 
-        static string FormatLoosePartsMessage(int looseParts, double totalPosVol, double maxPosVol, double secondPosVol, int domainBodies)
+        static string FormatLoosePartsMessage(int looseParts, double totalPosVol, double maxPosVol, double secondPosVol)
         {
             double looseVol = Math.Max(0.0, totalPosVol - maxPosVol);
             double loosePct = totalPosVol > 0 ? 100.0 * looseVol / totalPosVol : 0.0;
@@ -569,8 +570,260 @@ namespace g3
             string sPct = FormatLoosePercent(loosePct);
             string sMax = FormatLoosePercent(largestPct);
             string noun = looseParts == 1 ? "loose part" : "loose parts";
-            string domainNote = domainBodies > 1 ? "; domain has " + domainBodies + " bodies" : "";
-            return "Result has " + looseParts + " " + noun + " (" + sPct + "% of solid volume, largest " + sMax + "%" + domainNote + "); kept as generated";
+            return "Result has " + looseParts + " " + noun + " (" + sPct + "% of solid volume, largest " + sMax + "%); kept as generated";
+        }
+
+        static string FormatMultiBodyLoosePartsMessage(
+            DMesh3 result,
+            List<KeyValuePair<int[], double>> resultShells,
+            DMeshAABBTree3 domainTree,
+            Vector3d origin,
+            Matrix3d toLocal,
+            int overallLoose,
+            double totalPosVol)
+        {
+            DMesh3 local = domainTree.Mesh;
+            var dComps = new MeshConnectedComponents(local);
+            dComps.FindConnectedT();
+            var posBodies = new List<int[]>();
+            var posVols = new List<double>();
+            var bodyBoxes = new List<AxisAlignedBox3d>();
+            var negBodies = new List<int[]>();
+            var negVols = new List<double>();
+            var triToBody = new int[local.MaxTriangleID];
+            for (int i = 0; i < triToBody.Length; ++i) triToBody[i] = -1;
+
+            for (int ci = 0; ci < dComps.Count; ++ci) {
+                int[] tris = dComps.Components[ci].Indices;
+                if (tris.Length == 0) continue;
+                Vector3d o = local.GetVertex(local.GetTriangle(tris[0]).a);
+                double vol = MeshMeasurements.VolumeArea(local, tris, vid => local.GetVertex(vid) - o).x;
+                if (vol > 0) {
+                    int bi = posBodies.Count;
+                    posBodies.Add(tris);
+                    posVols.Add(vol);
+                    AxisAlignedBox3d bb = AxisAlignedBox3d.Empty;
+                    for (int k = 0; k < tris.Length; ++k) {
+                        Index3i t = local.GetTriangle(tris[k]);
+                        triToBody[tris[k]] = bi;
+                        bb.Contain(local.GetVertex(t.a));
+                        bb.Contain(local.GetVertex(t.b));
+                        bb.Contain(local.GetVertex(t.c));
+                    }
+                    bodyBoxes.Add(bb);
+                } else if (vol < 0) {
+                    negBodies.Add(tris);
+                    negVols.Add(vol);
+                }
+            }
+
+            int B = posBodies.Count;
+            if (B <= 1) {
+                double maxV = 0, secV = 0;
+                for (int i = 0; i < resultShells.Count; ++i) {
+                    double v = resultShells[i].Value;
+                    if (v >= maxV) { secV = maxV; maxV = v; }
+                    else if (v > secV) { secV = v; }
+                }
+                return FormatLoosePartsMessage(overallLoose, totalPosVol, maxV, secV);
+            }
+
+            var bodyTrees = new DMeshAABBTree3[B];
+            DMeshAABBTree3 EnsureBodyTree(int bi)
+            {
+                if (bodyTrees[bi] == null) {
+                    var bt = new DMeshAABBTree3(BuildSubmesh(local, posBodies[bi]), true);
+                    bt.FastWindingNumber(bodyBoxes[bi].Center);
+                    bodyTrees[bi] = bt;
+                }
+                return bodyTrees[bi];
+            }
+
+            var cavTrees = new DMeshAABBTree3[negBodies.Count];
+            DMeshAABBTree3 EnsureCavTree(int ci)
+            {
+                if (cavTrees[ci] == null) {
+                    int[] tris = negBodies[ci];
+                    var ct = new DMeshAABBTree3(BuildSubmesh(local, tris), true);
+                    ct.FastWindingNumber(local.GetVertex(local.GetTriangle(tris[0]).a));
+                    cavTrees[ci] = ct;
+                }
+                return cavTrees[ci];
+            }
+
+            // Assign each cavity shell to its smallest enclosing positive body so result shells near a cavity wall map to their owner body.
+            List<int>[] ownedCavities = negBodies.Count > 0 ? new List<int>[B] : null;
+            if (negBodies.Count > 0) {
+                var posOrder = new int[B];
+                for (int i = 0; i < B; ++i) posOrder[i] = i;
+                Array.Sort(posOrder, (a, b) => {
+                    int cmp = posVols[a].CompareTo(posVols[b]);
+                    return cmp != 0 ? cmp : a.CompareTo(b);
+                });
+                for (int ci = 0; ci < negBodies.Count; ++ci) {
+                    int[] ctris = negBodies[ci];
+                    Vector3d v0 = local.GetVertex(local.GetTriangle(ctris[0]).a);
+                    int owner = -1;
+                    for (int k = 0; k < B; ++k) {
+                        int bi = posOrder[k];
+                        if (!bodyBoxes[bi].Contains(v0)) continue;
+                        if (EnsureBodyTree(bi).FastWindingNumber(v0) > 0.5) {
+                            owner = bi;
+                            break;
+                        }
+                    }
+                    if (owner >= 0) {
+                        for (int k = 0; k < ctris.Length; ++k) triToBody[ctris[k]] = owner;
+                        if (ownedCavities[owner] == null) ownedCavities[owner] = new List<int>();
+                        ownedCavities[owner].Add(ci);
+                    }
+                }
+            }
+
+            // Merge intersecting/touching bodies and bodies nested strictly inside another body's solid (not inside a cavity).
+            var parent = new int[B];
+            for (int i = 0; i < B; ++i) parent[i] = i;
+            int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+            void Union(int a, int b)
+            {
+                int ra = Find(a), rb = Find(b);
+                if (ra == rb) return;
+                if (ra < rb) parent[rb] = ra; else parent[ra] = rb;
+            }
+
+            var bxOrder = new int[B];
+            for (int i = 0; i < B; ++i) bxOrder[i] = i;
+            Array.Sort(bxOrder, (a, b) => {
+                int cmp = bodyBoxes[a].Min.x.CompareTo(bodyBoxes[b].Min.x);
+                return cmp != 0 ? cmp : a.CompareTo(b);
+            });
+            for (int a = 0; a < B; ++a) {
+                int i = bxOrder[a];
+                AxisAlignedBox3d bi = bodyBoxes[i];
+                for (int b = a + 1; b < B; ++b) {
+                    int j = bxOrder[b];
+                    AxisAlignedBox3d bj = bodyBoxes[j];
+                    if (bj.Min.x > bi.Max.x) break;
+                    if (Find(i) == Find(j) || !bi.Intersects(bj)) continue;
+                    if (EnsureBodyTree(i).TestIntersection(EnsureBodyTree(j))) {
+                        Union(i, j);
+                        continue;
+                    }
+                    int inner = posVols[i] <= posVols[j] ? i : j;
+                    int outer = inner == i ? j : i;
+                    if (bodyBoxes[outer].Contains(bodyBoxes[inner])) {
+                        Vector3d vi = local.GetVertex(local.GetTriangle(posBodies[inner][0]).a);
+                        double w = EnsureBodyTree(outer).FastWindingNumber(vi);
+                        if (w > 0.5 && ownedCavities != null && ownedCavities[outer] != null) {
+                            List<int> cavs = ownedCavities[outer];
+                            for (int c = 0; c < cavs.Count; ++c)
+                                w += EnsureCavTree(cavs[c]).FastWindingNumber(vi);
+                        }
+                        if (w > 0.5) Union(i, j);
+                    }
+                }
+            }
+
+            var groupOf = new int[B];
+            for (int i = 0; i < B; ++i) groupOf[i] = -1;
+            int bodyGroups = 0;
+            for (int i = 0; i < B; ++i) {
+                int r = Find(i);
+                if (groupOf[r] < 0) groupOf[r] = bodyGroups++;
+                groupOf[i] = groupOf[r];
+            }
+
+            var gCount = new int[bodyGroups];
+            var gSum = new double[bodyGroups];
+            var gMax = new double[bodyGroups];
+            var gSecond = new double[bodyGroups];
+            var votes = new Dictionary<int, int>();
+
+            for (int ri = 0; ri < resultShells.Count; ++ri) {
+                int[] tris = resultShells[ri].Key;
+                double vol = resultShells[ri].Value;
+                int samples = tris.Length < 16 ? tris.Length : 16;
+                votes.Clear();
+                for (int s = 0; s < samples; ++s) {
+                    int tid = tris[(int)((long)s * tris.Length / samples)];
+                    Index3i t = result.GetTriangle(tid);
+                    Vector3d c = (result.GetVertex(t.a) + result.GetVertex(t.b) + result.GetVertex(t.c)) * (1.0 / 3.0);
+                    Vector3d lp = toLocal * (c - origin);
+                    int dt = domainTree.FindNearestTriangle(lp);
+                    if (dt < 0 || dt >= triToBody.Length) continue;
+                    int owner = triToBody[dt];
+                    if (owner < 0) continue;
+                    int g = groupOf[owner];
+                    votes.TryGetValue(g, out int cnt);
+                    votes[g] = cnt + 1;
+                }
+                int bestG = 0, bestV = -1;
+                foreach (var kv in votes) {
+                    if (kv.Value > bestV || (kv.Value == bestV && kv.Key < bestG)) {
+                        bestG = kv.Key;
+                        bestV = kv.Value;
+                    }
+                }
+                gCount[bestG]++;
+                gSum[bestG] += vol;
+                if (vol >= gMax[bestG]) {
+                    gSecond[bestG] = gMax[bestG];
+                    gMax[bestG] = vol;
+                } else if (vol > gSecond[bestG]) {
+                    gSecond[bestG] = vol;
+                }
+            }
+
+            int perBodyLoose = 0;
+            double perBodyLooseVol = 0.0;
+            double largestLoose = 0.0;
+            for (int g = 0; g < bodyGroups; ++g) {
+                if (gCount[g] > 1) {
+                    perBodyLoose += gCount[g] - 1;
+                    perBodyLooseVol += Math.Max(0.0, gSum[g] - gMax[g]);
+                    if (gSecond[g] > largestLoose) largestLoose = gSecond[g];
+                }
+            }
+
+            string bodyLabel = bodyGroups == B
+                ? bodyGroups + " domain bodies"
+                : bodyGroups + (bodyGroups == 1 ? " domain piece (" : " domain pieces (") + B + " bodies)";
+            string overallNote = overallLoose != perBodyLoose
+                ? overallLoose + " beyond largest overall"
+                : "";
+            if (perBodyLoose == 0) {
+                return "Result has no loose parts within its " + bodyLabel
+                    + (overallNote.Length > 0 ? " (" + overallNote + ")" : "")
+                    + "; kept as generated";
+            }
+            double loosePct = totalPosVol > 0 ? 100.0 * perBodyLooseVol / totalPosVol : 0.0;
+            double largestPct = totalPosVol > 0 ? 100.0 * largestLoose / totalPosVol : 0.0;
+            string sPct = FormatLoosePercent(loosePct);
+            string sMax = FormatLoosePercent(largestPct);
+            string noun = perBodyLoose == 1 ? "loose part" : "loose parts";
+            return "Result has " + perBodyLoose + " " + noun + " within " + bodyLabel
+                + " (" + sPct + "% of solid volume, largest " + sMax + "%"
+                + (overallNote.Length > 0 ? "; " + overallNote : "")
+                + "); kept as generated";
+        }
+
+        static DMesh3 BuildSubmesh(DMesh3 src, int[] tris)
+        {
+            var sub = new DMesh3(MeshComponents.None);
+            var map = new Dictionary<int, int>();
+            int MapV(int vid)
+            {
+                if (!map.TryGetValue(vid, out int nv)) {
+                    nv = sub.AppendVertex(src.GetVertex(vid));
+                    map[vid] = nv;
+                }
+                return nv;
+            }
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i t = src.GetTriangle(tris[i]);
+                sub.AppendTriangle(MapV(t.a), MapV(t.b), MapV(t.c));
+            }
+            return sub;
         }
 
         struct PassOutcome
@@ -848,10 +1101,15 @@ namespace g3
                     + ": the wall is thinner than about two cubes (CellSize / Divisions) and marching cubes loses it; set TwoLevelSheet = true or raise Divisions";
                 return o;
             }
-            o.SolidBodyCount = CountSolidBodies(result, out o.ComponentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol);
+            var posShells = (domainBodies > 1 && tree != null) ? new List<KeyValuePair<int[], double>>() : null;
+            o.SolidBodyCount = CountSolidBodies(result, out o.ComponentCount, out double totalPosVol, out double maxPosVol, out double secondPosVol, posShells);
             o.LoosePartCount = o.SolidBodyCount > 1 ? o.SolidBodyCount - 1 : 0;
-            if (o.LoosePartCount > 0)
-                o.Message = FormatLoosePartsMessage(o.LoosePartCount, totalPosVol, maxPosVol, secondPosVol, domainBodies);
+            if (o.LoosePartCount > 0) {
+                if (posShells != null)
+                    o.Message = FormatMultiBodyLoosePartsMessage(result, posShells, tree, Origin, Rotation.Transpose(), o.LoosePartCount, totalPosVol);
+                else
+                    o.Message = FormatLoosePartsMessage(o.LoosePartCount, totalPosVol, maxPosVol, secondPosVol);
+            }
             o.TwoLevelSheetUsed = useTwoLevel;
             o.Mesh = result;
             o.Status = TpmsStatus.Ok;
