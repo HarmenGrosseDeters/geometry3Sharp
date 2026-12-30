@@ -2,14 +2,14 @@
 // From points on the surface it looks along the normal, both ways, up to 0.5 % of the diagonal of the file. In a sound solid the next surface on such a way always faces the other
 // way (the back of a thin wall or the next wall across a gap). A next surface that faces the SAME way is therefore a second layer: a copy, an open skin or two bodies that nearly
 // share a face. A next surface that faces the other way is only counted (`thin`): thin walls look like that, and so does a copy with turned faces.
-//   double_layers FILE [points.txt]      -> one JSON line; points.txt gets x y z and the kind of the points in the largest place
+//   double_layers FILE [points.txt [without_inner_copy.g3ar]]      -> one JSON line; points.txt gets x y z, the kind and the place of every point that has one
 #define main judge_main
 #include "judge_autorepair.cpp"
 #undef main
 
 static const double GAP = 0.005, SAME = 1e-6, COS = 0.966;       // (shares of the diagonal; 15 degrees)
 
-struct Sample { Vec3 p; int tri; double area, gap; int kind; };   // kind: 0 none, 1 other layer, both parts closed, 2 other layer, one part open, 3 copy (the same triangle, every corner moved a little), 4 at the same place, 5 thin
+struct Sample { Vec3 p; int tri; double area, gap; int kind; int side = 0; };   // kind: 0 none, 1 other layer, both parts closed, 2 other layer, one part open, 3 copy (the same triangle, every corner moved a little), 4 at the same place, 5 thin
 
 int main(int argc, char** argv) {
     Mesh R, M; std::string err;
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
                         if (way3 < 3.0 * g + SAME * d && way3 < 0.5 * edge) kind = 3;
                     }
                 } else if (c < -COS) kind = 5;
-                if (kind && (s.kind == 0 || s.kind > 3 || kind == 3)) { if (!(kind == 5 && s.kind)) { s.kind = kind; s.gap = g / d; } }
+                if (kind && (s.kind == 0 || s.kind > 3 || kind == 3)) { if (!(kind == 5 && s.kind)) { s.kind = kind; s.gap = g / d; s.side = way; } }
                 break;
             }
         }
@@ -87,12 +87,20 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 3; ++i) { b[i] = std::min(b[i], p[i]); b[i + 3] = std::max(b[i + 3], p[i]); }
             it->second.second += s.area;
         }
-        double big = 0.0, big_area = 0.0; int which = -1, count = 0;
-        for (auto& b : B) { auto& q = b.second.first; double l = norm(Vec3{q[3] - q[0], q[4] - q[1], q[5] - q[2]}) / d; count += l >= 0.05; if (l > big) { big = l; which = b.first; big_area = b.second.second / area; } }
+        double big = 0.0, big_area = 0.0; int count = 0;
+        for (auto& b : B) { auto& q = b.second.first; double l = norm(Vec3{q[3] - q[0], q[4] - q[1], q[5] - q[2]}) / d; count += l >= 0.05; if (l > big) { big = l; big_area = b.second.second / area; } }
         std::sort(gaps.begin(), gaps.end());
         std::printf(",\"%s\":{\"share\":%.4f,\"place\":%.4f,\"place_share\":%.4f,\"places\":%d,\"gap\":%.6f}", name[kind], sum / area, big, big_area, count, gaps.empty() ? 0.0 : gaps[gaps.size() / 2]);
-        if (kind == 0 && argc > 2 && which >= 0) { std::ofstream w(argv[2]); w.precision(17); for (Sample& s : S) if (is(s) && top(M.F[s.tri].a) == which) w << s.p.x << ' ' << s.p.y << ' ' << s.p.z << ' ' << s.kind << '\n'; }
+        if (kind == 0 && argc > 2) { std::ofstream w(argv[2]); w.precision(17); for (Sample& s : S) if (s.kind) w << s.p.x << ' ' << s.p.y << ' ' << s.p.z << ' ' << s.kind << ' ' << top(M.F[s.tri].a) << '\n'; }
     }
     std::printf("}\n");
+    if (argc > 3) {         // the file without the inner copy: triangles whose points mostly have their copy on the outer side
+        std::vector<double> in(n, 0.0), whole(n, 0.0);
+        for (Sample& s : S) { whole[s.tri] += s.area; if (s.kind == 3 && s.side > 0) in[s.tri] += s.area; }
+        std::vector<Tri> F; for (int t = 0; t < n; ++t) if (2.0 * in[t] < whole[t]) F.push_back(M.F[t]);
+        std::ofstream w(argv[3], std::ios::binary); uint32_t ver = 1; int32_t nv = static_cast<int32_t>(M.V.size()), nt = static_cast<int32_t>(F.size());
+        w.write("G3AR", 4); w.write(reinterpret_cast<char*>(&ver), 4); w.write(reinterpret_cast<char*>(&nv), 4); w.write(reinterpret_cast<char*>(&nt), 4);
+        w.write(reinterpret_cast<const char*>(M.V.data()), static_cast<std::streamsize>(nv) * 24); w.write(reinterpret_cast<const char*>(F.data()), static_cast<std::streamsize>(nt) * 12);
+    }
     return 0;
 }
