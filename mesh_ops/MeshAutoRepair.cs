@@ -333,7 +333,7 @@ namespace gs
         public int KeptHollowSpaces { get; private set; }
         /// <summary>
         /// output (KeepHollowSpaces): of KeptHollowSpaces those that may be solids that are only turned wrong. All of them if parts of the mesh as given that lie in no other part run both ways, outward and inward: its
-        /// directions are not reliable. Else those that reach out of the solid around them (more than a hundredth of their area): a hole modelled as a part of its own, or a solid that sticks out
+        /// directions are not reliable. Else those that reach out of the solid around them (more than a hundredth of their area): a hole modelled as a part of its own, or a solid that sticks out; those that were open to the outside and got a lid by the repair, eg a through-hole without the faces between its rims and the outer ones; and those that run outward like a solid, in a shell of which most, but not all, runs inward
         /// </summary>
         public int DoubtfulHollowSpaces { get; private set; }
         /// <summary>
@@ -430,7 +430,8 @@ namespace gs
             if (given.TriangleCount == 0 || triangles_finite(Mesh) == false)
                 return;
             KeptHollowSpaces = SolidBooleanPipeline.TurnCavitiesBack(given, Mesh, out int unclear, out bool mixed, out int reaching);
-            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : reaching;
+            int unsure = KeptHollowSpaces > 0 ? MeshRepairDoubtfulSpaces.Count(given, Mesh, null) : 0;
+            DoubtfulHollowSpaces = mixed ? KeptHollowSpaces : Math.Min(KeptHollowSpaces, reaching + unsure);
             UnclearHollowSpaces = unclear;
         }
 

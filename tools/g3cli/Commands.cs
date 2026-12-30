@@ -290,7 +290,7 @@ namespace g3cli
                     o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
                     o["hollow_spaces_unclear"] = repair.UnclearHollowSpaces;
                     if (repair.DoubtfulHollowSpaces > 0)
-                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways, or the wall reaches out of the solid around it");
+                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways, or the wall reaches out of the solid around it; or they were open to the outside and got a lid");
                     if (repair.UnclearHollowSpaces > 0)
                         warnings.Add(repair.UnclearHollowSpaces + " part(s) may be walls of hollow spaces, but too little of them is left to say so: they are filled");
                 } else {
@@ -410,6 +410,7 @@ namespace g3cli
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
                     o["walls_across_bodies"] = repair.WallsAcrossBodies;
                     o["walls_under_a_hole"] = repair.WallsUnderAHole;
+                    o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
                     // (what completed a result that would have been refused)
                     o["solidify_resolved"] = repair.SolidifyResolved;
                     o["lost_parts_put_back"] = repair.LostPartsPutBack;
@@ -504,12 +505,12 @@ namespace g3cli
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Changed = 0);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Doubtful, int Changed = 0);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.PartsChanged);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces, r.PartsChanged);
 
         internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
-            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole);
+            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces);
 
         internal static void AddLosses(JsonObject o, RepairLosses repair)
         {
@@ -563,6 +564,8 @@ namespace g3cli
                 lost += (lost == "" ? "" : "; ") + "a wall that lies in several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.AcrossBodies;
             if (repair.UnderAHole > 0)
                 lost += (lost == "" ? "" : "; ") + "a closed wall that runs inward under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.UnderAHole;
+            if (repair.Doubtful > 0)
+                lost += (lost == "" ? "" : "; ") + "the result has a hollow space that the input does not clearly have (it was open to the outside there and got a lid, or parts of the shell around it are turned both ways): " + repair.Doubtful;
             return lost;
         }
 
