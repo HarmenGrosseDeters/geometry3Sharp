@@ -224,9 +224,10 @@ namespace g3
             if (computeAtMaxCharts(out limitReached))
                 return true;
             // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
-            // multiple of the time already spent (#4205)
+            // multiple of the time already spent (#4205). Where the component count already meets or exceeds RetryLimit,
+            // every component would still get budget = 1 so retrying cannot split anything (#4727).
             if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
-                || !limitReached || 4L * ChartsOverLimit > ChartCount)
+                || !limitReached || 4L * ChartsOverLimit > ChartCount || ComponentCount >= RetryLimit)
                 return false;
             // a copy computes, so that a failure leaves the result at MaxCharts
             var more = (UVAtlasGenerator)MemberwiseClone();
@@ -1557,8 +1558,16 @@ namespace g3
                     + (overflow ? ", UVs out of the float range" : "");
             } else if (ChartsOverLimit > 0) {
                 Status = UVAtlasStatus.DistortionLimitExceeded;
-                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits"
-                    + (Method != Methods.SingleChart && ChartCount >= MaxCharts ? "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help" : "");
+                string why;
+                if (Method == Methods.SingleChart)
+                    why = "";
+                else if (ComponentCount >= MaxCharts)
+                    why = "; the mesh has " + ComponentCount + " components, which already meets or exceeds MaxCharts = " + MaxCharts + ", so no component could be split";
+                else if (ChartCount >= MaxCharts)
+                    why = "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help";
+                else
+                    why = "";
+                Error = ChartsOverLimit + " of " + ChartCount + " charts exceed the distortion limits" + why;
             } else
                 Error = null;   // a chart attempt that failed and was replaced (eg a disc cut, then a split) is not an error of the result
             if (scaleExp != 0) {
