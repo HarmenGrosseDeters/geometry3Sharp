@@ -36,7 +36,8 @@ With `PreventSelfIntersections` each patch checks itself, and the whole result i
 The rules of one core hold in the patches too: rims of two-sided sheets count as borders of the whole mesh (#4622), the limit on far vertices goes by the box of the
 whole mesh, flat areas and fixed vertices have the same order (#4644, #4663), and `LargestErrorEstimate` covers all rounds.
 
-`Automatic` starts at 500,000 triangles. On 98 web models that was the size from which 4 cores gave 1.70 to 2.04 times the speed and one core lost at most 11 %. It
+`Automatic` is the default (owner decision 2026-12-30, #4714) and starts at 500,000 triangles. The size was chosen with an earlier version of this code, on 98 web
+models: from there on the gain on 4 cores was clear and the loss on one core small. The figures of the code as it is are below; smaller sizes were not measured again. It
 stays on one core where a collapse asks a projection target: that is the caller's code and may keep a state between two calls.
 
 ## What went wrong on the way
@@ -62,7 +63,8 @@ stays on one core where a collapse asks a projection target: that is the caller'
 
 ## Limits
 
-- A result differs from that of one core, so switching the mode on changes output.
+- A result differs from that of one core, so the default changed the output of `Reducer` from 500,000 triangles on. Reductions inside other operations keep one core
+  (`Reducer.OnOneCore`): several of them run at once already, and their results were judged with it.
 - A reduction that gets stuck on one core, because a large area limit refuses most collapses, can go further in patches, as each round tries again.
 - The largest distance of one run is noisy. One place decides it, and random points miss it, so measure it with `MeshHausdorffDistance`. On one core, moving each
   vertex by up to a thousandth of an edge changed it by up to 1.17 times on two web models, and a count 1 % smaller by up to 1.6 times. Another order of the

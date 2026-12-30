@@ -258,7 +258,7 @@ namespace gs
         internal static DMesh3 ReduceToTarget(DMesh3 simplified, DMesh3 wrap, int target, double maxDistance, bool checkSelfIntersections, Func<bool> cancelF, DMesh3 keepClearOf)
         {
             DMesh3 m = new DMesh3(simplified);
-            var reducer = new Reducer(m);
+            var reducer = Reducer.OnOneCore(m);
             wrap_reducer(keepClearOf != null ? new DMeshAABBTree3(keepClearOf, true) : null, cancelF, WrapSimplifyMinQuality, true)(reducer);
             reducer.MaxDeviation = RetryDeviationFraction * maxDistance;
             var wrapTree = new DMeshAABBTree3(wrap, true);
@@ -298,7 +298,7 @@ namespace gs
             } else {
                 if (prefix == "")
                     LastWrapReplayStats = null;
-                Reducer reducer = new Reducer(m);
+                Reducer reducer = Reducer.OnOneCore(m);
                 configure(reducer);
                 reducer.ReduceToMaxQuadricError(quadricDistance * quadricDistance);
                 m = new DMesh3(m, true);

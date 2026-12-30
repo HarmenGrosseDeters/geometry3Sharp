@@ -149,7 +149,7 @@ namespace g3
             var sw = Stopwatch.StartNew();
 
             // Pass 1: no si_grid (KeepClearOf stays active if configured) + record collapse log
-            Reducer pass1 = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
+            Reducer pass1 = createReducer != null ? createReducer(mesh) : OnOneCore(mesh);
             configure?.Invoke(pass1);
             pass1.CheckSelfIntersections = false;     // (this method checks and repeats itself)
             if (cancelF != null && pass1.Progress == null) pass1.Progress = new ProgressCancel(cancelF);
@@ -204,7 +204,7 @@ namespace g3
                 stats.MarkedSiVertices = marked;
 
                 mesh.Copy(original);
-                Reducer rep = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
+                Reducer rep = createReducer != null ? createReducer(mesh) : OnOneCore(mesh);
                 configure?.Invoke(rep);
                 rep.CheckSelfIntersections = false;     // (this method checks and repeats itself)
                 if (cancelF != null && rep.Progress == null) rep.Progress = new ProgressCancel(cancelF);
@@ -243,7 +243,7 @@ namespace g3
             if (cancelF == null || !cancelF()) {
                 stats.UsedFullFallback = true;
                 mesh.Copy(original);
-                Reducer full = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
+                Reducer full = createReducer != null ? createReducer(mesh) : OnOneCore(mesh);
                 configure?.Invoke(full);
                 full.CheckSelfIntersections = false;     // (this method checks and repeats itself)
                 if (cancelF != null && full.Progress == null) full.Progress = new ProgressCancel(cancelF);
