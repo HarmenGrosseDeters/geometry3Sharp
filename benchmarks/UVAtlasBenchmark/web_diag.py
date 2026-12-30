@@ -217,6 +217,15 @@ def analyze_speedscope(path, wall_ms):
             return
         total_all_weight += w
         names = [frames[i] for i in stack if 0 <= i < len(frames)]
+        # Skip blocking wait stacks (e.g. main thread waiting on SegmentAhead / Parallel.For worker).
+        tail = names[-6:]
+        if any(
+            ("Monitor.Wait" in nm or "ManualResetEventSlim.Wait" in nm
+             or "SpinThenBlockingWait" in nm or "Task.InternalWaitCore" in nm
+             or "SemaphoreSlim.Wait" in nm or "Thread.Sleep" in nm)
+            for nm in tail
+        ):
+            return
         uv_idx = -1
         for i, nm in enumerate(names):
             if ("UVAtlasGenerator" in nm or "MeshChartSegmentation" in nm or "MeshDiscCut" in nm
@@ -240,14 +249,15 @@ def analyze_speedscope(path, wall_ms):
         bucket_weights[bucket] += w
         total_uv_weight += w
 
+        skip_leaf = ("UNMANAGED_CODE_TIME", "MISSING_SYMBOLS", "CPU_TIME")
         leaf = names[-1]
         for nm in reversed(names[uv_idx:]):
-            if nm and not nm.startswith("UNMANAGED_CODE_TIME") and nm != "MISSING_SYMBOLS":
+            if nm and not any(nm.startswith(p) for p in skip_leaf):
                 leaf = nm
                 break
         leaf_in_bucket.setdefault(bucket, Counter())[leaf] += w
 
-        short_chain = [nm for nm in names[uv_idx:] if nm and not nm.startswith("UNMANAGED_CODE_TIME")][-4:]
+        short_chain = [nm for nm in names[uv_idx:] if nm and not any(nm.startswith(p) for p in skip_leaf)][-4:]
         ck = " -> ".join(c.split("(")[0].split("!")[-1] for c in short_chain)
         chain_in_bucket.setdefault(bucket, Counter())[ck] += w
 
