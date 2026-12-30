@@ -509,5 +509,43 @@ namespace geometry3Sharp.Tests
                 Assert.Equal((0, 0), (back, missing));
             }
         }
+
+        [Fact]
+        public void SingleYesDuringPutBack_ReturnsNullAndCancelled()
+        {
+            DMesh3 m = OpenShell();
+            MeshEditor.Append(m, Hollow(new Vector3d(1.1, 0.7, 0.4), 0.8, 0.05));
+            DMesh3 lost = OpenShellSolid();
+            int polls = 0;
+            DMesh3 whole = MeshRobustRepairLostBodies.PutBack(m, lost, () => { ++polls; return false; }, default, out int backWhole, out int missingWhole, out bool wholeCancelled);
+            Assert.NotNull(whole);
+            Assert.False(wholeCancelled);
+            Assert.Equal((1, 0), (backWhole, missingWhole));
+            Assert.True(polls > 100);
+
+            int seen = 0;
+            for (int at = 1; at <= polls; at += Math.Max(1, polls / 15)) {
+                int n = 0;
+                DMesh3 res = MeshRobustRepairLostBodies.PutBack(m, lost, () => ++n == at, default, out int back, out int missing, out bool cancelled);
+                if (n >= at) {
+                    Assert.Null(res);
+                    Assert.Equal((0, 0), (back, missing));
+                    Assert.True(cancelled, $"single-yes at poll {at} of {polls}: cancelled=false");
+                    ++seen;
+                }
+            }
+            for (int backFromEnd = 0; backFromEnd <= 20; ++backFromEnd) {
+                int n = 0, at = Math.Max(1, polls - backFromEnd);
+                DMesh3 res = MeshRobustRepairLostBodies.PutBack(m, lost, () => ++n == at, default, out int back, out int missing, out bool cancelled);
+                if (n >= at) {
+                    Assert.Null(res);
+                    Assert.Equal((0, 0), (back, missing));
+                    Assert.True(cancelled, $"single-yes at late poll {at} of {polls}: cancelled=false");
+                    ++seen;
+                }
+            }
+            Assert.True(seen > 10, "expected multiple cancelled single-yes PutBack runs, got " + seen);
+        }
     }
 }
+

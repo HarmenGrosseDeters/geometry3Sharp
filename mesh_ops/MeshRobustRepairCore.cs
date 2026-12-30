@@ -423,7 +423,7 @@ namespace gs
                     SolidifyReason = "self-intersections";
                 else {
                     SolidifyReason = NotCleanReasonCancellable(Solidify.Result, CheckSelfIntersections, CancelF, Cancellation);
-                    if (CancelF())
+                    if (SolidifyReason == "cancelled" || CancelF())
                         return false;
                 }
             }
@@ -452,7 +452,7 @@ namespace gs
                 if (CancelF() || Solidify.Result == null || Solidify.Result.TriangleCount == 0)
                     return false;
                 SolidifyReason = NotCleanReasonCancellable(Solidify.Result, CheckSelfIntersections, CancelF, Cancellation);
-                if (CancelF())
+                if (SolidifyReason == "cancelled" || CancelF())
                     return false;
                 solidifyCoarse = solidify_too_coarse(solidifyParts);
             }

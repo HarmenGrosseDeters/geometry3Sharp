@@ -1462,5 +1462,259 @@ namespace geometry3Sharp.Tests
             Assert.Equal("cancelled", MeshRobustRepair.NotCleanReasonCancellable(dense, true, () => System.Threading.Interlocked.Increment(ref n) >= 6));
             Assert.True(n >= 6);
         }
+
+        static DMesh3 Point1Scene()
+        {
+            return Joined(Box(0, 5, 6), Ball(4.45, 0.5, false), Ball(-2.5, 0.05, false), Box(5, 1, 2));
+        }
+
+        static DMesh3 DentScene()
+        {
+            DMesh3 dent = Box(0, 1, 2);
+            dent.ReverseOrientation();
+            MeshTransforms.Translate(dent, 0.3, 0.2, 4);
+            return Joined(Box(0, 5, 6), dent, Ball(-2.5, 1.5, false), Ball(-2.5, 0.5, true));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CancelBetweenHollowsAndHollowsCheck_IsNeverSuccess(bool onceOnly)
+        {
+            Func<MeshRobustRepair> make = () => new MeshRobustRepair(Point1Scene()) {
+                ExactResolve = false,
+                SolidifyResolution = 14,
+                MarkLostSurface = false,
+                WrapInput = MeshRobustRepair.InputWraps.None
+            };
+            MeshRobustRepair plain = make();
+            Assert.False(plain.Apply());
+            Assert.Equal(MeshRobustRepair.HollowFilled, plain.ResultReason);
+            Assert.Equal(1, plain.HollowSpacesFilled);
+
+            int between = 0;
+            MeshRobustRepair probe = make();
+            probe.CancelF = () => {
+                if (probe.PhaseMilliseconds.ContainsKey("hollows") && !probe.PhaseMilliseconds.ContainsKey("hollows_check"))
+                    System.Threading.Interlocked.Increment(ref between);
+                return false;
+            };
+            Assert.False(probe.Apply());
+            Assert.True(between >= 2, "expected at least 2 polls between hollows and hollows_check, got " + between);
+
+            for (int k = 1; k <= between; ++k) {
+                int after = 0;
+                int target = k;
+                MeshRobustRepair r = make();
+                r.CancelF = () => {
+                    if (!r.PhaseMilliseconds.ContainsKey("hollows")) return false;
+                    int cur = System.Threading.Interlocked.Increment(ref after);
+                    return onceOnly ? cur == target : cur >= target;
+                };
+                bool ok = r.Apply();
+                Assert.False(ok, $"onceOnly={onceOnly}, k={k} of {between}: Apply() returned true");
+                Assert.False(r.CutShortByCancel);
+                Assert.True(r.ResultReason == "cancelled" || r.ResultReason == MeshRobustRepair.HollowFilled,
+                    $"onceOnly={onceOnly}, k={k}: unexpected reason '{r.ResultReason}'");
+            }
+        }
+
+        [Fact]
+        public void SingleYesBetweenRestAndHollowsCheck_NeverReturnsTrueWithSelfIntersectionsOrFilledHollow()
+        {
+            Func<MeshRobustRepair> make = () => new MeshRobustRepair(Point1Scene()) {
+                ExactResolve = false,
+                SolidifyResolution = 14,
+                MarkLostSurface = false,
+                WrapInput = MeshRobustRepair.InputWraps.None
+            };
+            int window = 0;
+            MeshRobustRepair probe = make();
+            probe.CancelF = () => {
+                if (probe.PhaseMilliseconds.ContainsKey("rest") && !probe.PhaseMilliseconds.ContainsKey("hollows_check"))
+                    System.Threading.Interlocked.Increment(ref window);
+                return false;
+            };
+            Assert.False(probe.Apply());
+            Assert.True(window >= 5, "expected polls between rest and hollows_check, got " + window);
+
+            var targets = new System.Collections.Generic.SortedSet<int>();
+            for (int i = 0; i < 31; ++i)
+                targets.Add(window <= 1 ? 1 : 1 + (int)((long)i * (window - 1) / 30));
+            for (int k = Math.Max(1, window - 9); k <= window; ++k)
+                targets.Add(k);
+
+            int seen = 0;
+            foreach (int target in targets) {
+                int after = 0;
+                MeshRobustRepair r = make();
+                r.CancelF = () => {
+                    if (!r.PhaseMilliseconds.ContainsKey("rest")) return false;
+                    return System.Threading.Interlocked.Increment(ref after) == target;
+                };
+                bool ok = r.Apply();
+                if (after >= target) ++seen;
+                Assert.False(ok, $"single-yes k={target} of {window} returned true (clean='{MeshRobustRepair.NotCleanReason(r.Mesh, true)}')");
+                Assert.False(r.CutShortByCancel);
+            }
+            Assert.True(seen >= targets.Count / 2, "expected window polls to fire, got " + seen);
+        }
+
+        [Fact]
+        public void NotCleanReasonCancellable_SingleYesOnCrossingBoxes_NeverReturnsClean()
+        {
+            DMesh3 crossing = Joined(Box(0, 1, 2), Box(0.5, 1, 2));
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(crossing, true));
+
+            int total = 0;
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReasonCancellable(crossing, true, () => {
+                System.Threading.Interlocked.Increment(ref total);
+                return false;
+            }));
+            Assert.True(total >= 5, "expected multiple polls on crossing boxes, got " + total);
+
+            int cancelledCount = 0;
+            for (int k = 1; k <= total; ++k) {
+                int n = 0;
+                int target = k;
+                string reason = MeshRobustRepair.NotCleanReasonCancellable(crossing, true, () => System.Threading.Interlocked.Increment(ref n) == target);
+                Assert.NotEqual("", reason);
+                Assert.True(reason == "cancelled" || reason == "self-intersections", $"k={k}: unexpected reason '{reason}'");
+                if (reason == "cancelled") ++cancelledCount;
+            }
+            Assert.True(cancelledCount > 0, "expected at least one single-yes poll to return cancelled");
+        }
+
+        [Fact]
+        public void Count_SingleYes_ReportsCancelled()
+        {
+            DMesh3 input = TwoHollows();
+            DMesh3 filled = Box(0, 5, 2);
+            int total = 0;
+            MeshRobustRepairHollows.Counts plain = MeshRobustRepairHollows.Count(input, input, filled, true, () => {
+                System.Threading.Interlocked.Increment(ref total);
+                return false;
+            });
+            Assert.False(plain.Cancelled);
+            Assert.True(plain.Filled > 0);
+            Assert.True(total >= 5, "expected multiple polls in Count, got " + total);
+
+            int seen = 0;
+            for (int k = 1; k <= total; ++k) {
+                int n = 0;
+                int target = k;
+                MeshRobustRepairHollows.Counts c = MeshRobustRepairHollows.Count(input, input, filled, true, () => System.Threading.Interlocked.Increment(ref n) == target);
+                if (n >= target) {
+                    Assert.True(c.Cancelled, $"k={k} of {total}: Count returned Cancelled=false after single-yes fired");
+                    ++seen;
+                }
+            }
+            Assert.True(seen >= 3, "expected multiple cancelled Count runs, got " + seen);
+        }
+
+        [Fact]
+        public void TwoHollows_NoHollowsPutBack_SingleYesInHollowsCheck_NeverReturnsTrue()
+        {
+            Func<MeshRobustRepair> make = () => new MeshRobustRepair(TwoHollows()) {
+                ExactResolve = false,
+                SolidifyResolution = 32,
+                NoHollowsPutBack = true,
+                MarkLostSurface = false,
+                WrapInput = MeshRobustRepair.InputWraps.None
+            };
+            int window = 0;
+            MeshRobustRepair probe = make();
+            probe.CancelF = () => {
+                if (probe.PhaseMilliseconds.ContainsKey("rest") && !probe.PhaseMilliseconds.ContainsKey("hollows_check"))
+                    System.Threading.Interlocked.Increment(ref window);
+                return false;
+            };
+            Assert.False(probe.Apply());
+            Assert.True(probe.HollowSpacesFilled > 0);
+            Assert.True(window >= 5, "expected polls in hollows_check window, got " + window);
+
+            var targets = new System.Collections.Generic.SortedSet<int>();
+            for (int i = 0; i < 15; ++i)
+                targets.Add(window <= 1 ? 1 : 1 + (int)((long)i * (window - 1) / 14));
+            for (int k = Math.Max(1, window - 29); k <= window; ++k)
+                targets.Add(k);
+
+            int seen = 0;
+            foreach (int target in targets) {
+                int after = 0;
+                MeshRobustRepair r = make();
+                r.CancelF = () => {
+                    if (!r.PhaseMilliseconds.ContainsKey("rest")) return false;
+                    return System.Threading.Interlocked.Increment(ref after) == target;
+                };
+                bool ok = r.Apply();
+                if (after >= target) ++seen;
+                Assert.False(ok, $"single-yes k={target} of {window} returned true with HollowSpacesFilled={r.HollowSpacesFilled}");
+                Assert.False(r.CutShortByCancel);
+            }
+            Assert.True(seen >= targets.Count / 2, "expected window polls to fire, got " + seen);
+        }
+
+        [Fact]
+        public void WithWalls_SingleYes_ReturnsNullAndCancelled()
+        {
+            DMesh3 input = DentScene();
+            int total = 0;
+            DMesh3 plain = MeshRobustRepairHollows.WithWalls(input, input, Box(0, 5, 2), true, () => {
+                System.Threading.Interlocked.Increment(ref total);
+                return false;
+            }, out var plainCounts, false, null, false, default, out bool plainCancelled);
+            Assert.NotNull(plain);
+            Assert.False(plainCancelled);
+            Assert.False(plainCounts.Cancelled);
+            Assert.True(total > 10);
+
+            int seen = 0;
+            for (int k = 1; k <= total; k += Math.Max(1, total / 15)) {
+                int n = 0;
+                int target = k;
+                DMesh3 res = MeshRobustRepairHollows.WithWalls(DentScene(), DentScene(), Box(0, 5, 2), true,
+                    () => System.Threading.Interlocked.Increment(ref n) == target, out var c, false, null, false, default, out bool cancelled);
+                if (n >= target) {
+                    Assert.Null(res);
+                    Assert.True(cancelled, $"k={k} of {total}: WithWalls returned cancelled=false");
+                    Assert.True(c.Cancelled);
+                    ++seen;
+                }
+            }
+            Assert.True(seen > 5, "expected multiple cancelled WithWalls runs, got " + seen);
+        }
+
+        [Fact]
+        public void CutOut_PassesCancellationTokenToExactMeshBoolean()
+        {
+            // Cancel the token immediately before cut_out invokes ExactMeshBoolean.Compute(),
+            // with CancelF returning false, so only the token passed into cut_out stops Compute().
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                bool seenCut = false;
+                ExactMeshBoolean.BooleanStatus cutStatus = ExactMeshBoolean.BooleanStatus.Success;
+                DMesh3 cutResult = null;
+                try {
+                    MeshRobustRepairHollows.CutOutBeforeBooleanTestHook = cut => cts.Cancel();
+                    MeshRobustRepairHollows.CutOutBooleanTestHook = cut => {
+                        seenCut = true;
+                        cutStatus = cut.Status;
+                        cutResult = cut.Result;
+                    };
+                    DMesh3 res = MeshRobustRepairHollows.WithWalls(DentScene(), DentScene(), Box(0, 5, 2), true, () => false,
+                        out var counts, false, null, false, cts.Token, out bool cancelled);
+                    Assert.True(seenCut, "expected cut_out ExactMeshBoolean.Compute() to execute");
+                    Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, cutStatus);
+                    Assert.Null(cutResult);
+                    Assert.Null(res);
+                    Assert.True(cancelled);
+                    Assert.True(counts.Cancelled);
+                } finally {
+                    MeshRobustRepairHollows.CutOutBeforeBooleanTestHook = null;
+                    MeshRobustRepairHollows.CutOutBooleanTestHook = null;
+                }
+            }
+        }
     }
 }
+

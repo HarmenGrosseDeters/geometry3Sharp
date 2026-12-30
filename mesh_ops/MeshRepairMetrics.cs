@@ -52,7 +52,12 @@ namespace gs
         /// </summary>
         internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), Func<bool> cancelF = null)
         {
-            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel, 0, cancelF);
+            return SelfIntersectionPairsAtMost(mesh, limit, cancel, cancelF, out _);
+        }
+
+        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit, System.Threading.CancellationToken cancel, Func<bool> cancelF, out bool cancelled)
+        {
+            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1, null, cancel, 0, cancelF, out cancelled);
         }
 
         /// <summary>
@@ -258,7 +263,14 @@ namespace gs
         // (hubDegree, if given, in place of HubDegree)
         internal static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken), int hubDegree = 0, Func<bool> cancelF = null)
         {
+            return self_intersection_pairs(mesh, maxPairs, pairOf, cancel, hubDegree, cancelF, out _);
+        }
+
+        internal static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf, System.Threading.CancellationToken cancel, int hubDegree, Func<bool> cancelF, out bool wasCancelled)
+        {
             int cancelled = 0;
+            wasCancelled = false;
+            try {
             bool canCancel = cancelF != null || cancel.CanBeCanceled;
             Func<bool> isCancelledFast = canCancel ? (Func<bool>)(() => System.Threading.Volatile.Read(ref cancelled) != 0) : null;
             Func<bool> isCancelled = canCancel ? (Func<bool>)(() => {
@@ -370,6 +382,9 @@ namespace gs
                 LastJoinUnsorted = new List<Index2i>(pairs);
             pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
             return pairs;
+            } finally {
+                wasCancelled = System.Threading.Volatile.Read(ref cancelled) != 0;
+            }
         }
 
         // the sampled boxes of align_outliers

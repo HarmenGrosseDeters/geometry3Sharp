@@ -66,6 +66,8 @@ namespace gs
         public struct Counts
         {
             public int Filled, Thin, Unclear;
+            /// <summary> true if Count (or WithWalls) stopped because of a cancel; the counts are then incomplete </summary>
+            public bool Cancelled;
             /// <summary> walls that run inward under a hole of the body around them, that the result has empty, or solid with solid around it (none of Filled) </summary>
             public int UnderHole;
             /// <summary> the boxes of the shells that Thin counts; null if there are none </summary>
@@ -102,6 +104,23 @@ namespace gs
             }
         }
 
+        static Func<bool> latch_cancel(Func<bool> cancelF, System.Threading.CancellationToken cancellation, out Func<bool> wasCancelled)
+        {
+            int hit = 0;
+            wasCancelled = () => System.Threading.Volatile.Read(ref hit) != 0;
+            if (cancelF == null && cancellation.CanBeCanceled == false)
+                return () => false;
+            return () => {
+                if (System.Threading.Volatile.Read(ref hit) != 0)
+                    return true;
+                if (cancellation.IsCancellationRequested || (cancelF != null && cancelF())) {
+                    System.Threading.Volatile.Write(ref hit, 1);
+                    return true;
+                }
+                return false;
+            };
+        }
+
         static bool is_cancelled(Func<bool> cancelF, System.Threading.CancellationToken cancellation)
         {
             return cancellation.IsCancellationRequested || (cancelF != null && cancelF());
@@ -109,8 +128,9 @@ namespace gs
 
         public static Counts Count(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel = true, Func<bool> cancelF = null, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken))
         {
-            Shell[] shells = judge(reading, given, result, parallel, cancelF, cancellation);
-            return shells == null ? default(Counts) : count(shells);
+            Func<bool> latched = latch_cancel(cancelF, cancellation, out Func<bool> didCancel);
+            Shell[] shells = judge(reading, given, result, parallel, latched, cancellation);
+            return shells == null || didCancel() ? new Counts { Cancelled = true } : count(shells);
         }
 
         /// <summary> does result fill a hollow space of the input that other does not fill? One that is thin (see Counts) in result does not count </summary>
@@ -198,31 +218,33 @@ namespace gs
         {
             if (reading.TriangleCount == 0 || result.TriangleCount == 0)
                 return new Shell[0];
-            if (is_cancelled(cancelF, cancellation))
+            Func<bool> latched = latch_cancel(cancelF, cancellation, out Func<bool> didCancel);
+            cancelF = latched;
+            if (latched())
                 return null;
             List<int> inner = inner_shells(reading, out MeshConnectedComponents comps, out AxisAlignedBox3d[] boxes, out int inOne);
             var shells = new Shell[inner.Count];
             if (inner.Count == 0)
                 return shells;
-            if (is_cancelled(cancelF, cancellation))
+            if (latched())
                 return null;
             // (the winding numbers are built here: the queries below run in parallel)
             var tree = new DMeshAABBTree3(reading, true);
             tree.FastWindingNumber(Vector3d.Zero);
-            if (is_cancelled(cancelF, cancellation))
+            if (latched())
                 return null;
             DMeshAABBTree3 givenTree = tree;
             if (ReferenceEquals(given, reading) == false) {
                 givenTree = new DMeshAABBTree3(given, true);
                 givenTree.FastWindingNumber(Vector3d.Zero);
-                if (is_cancelled(cancelF, cancellation))
+                if (latched())
                     return null;
             }
             Lazy<DMeshAABBTree3>[] alone = trees_of(reading, comps);
             Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(result);
             double volume = Math.Abs(MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x);
             Action<int> judge = (k) => {
-                if (is_cancelled(cancelF, cancellation))
+                if (latched())
                     return;
                 shells[k] = new Shell { Triangles = comps[inner[k]].Indices, Box = boxes[inner[k]] };
                 var own = new DMeshAABBTree3(new DSubmesh3(reading, shells[k].Triangles).SubMesh, true);
@@ -348,7 +370,7 @@ namespace gs
                 gParallel.ForEach(Interval1i.Range(inner.Count), judge);
             else
                 gParallel.ForEach_Sequential(Interval1i.Range(inner.Count), judge);
-            if (is_cancelled(cancelF, cancellation))
+            if (didCancel() || latched())
                 return null;
             // (serial: the filter is a state of the tree)
             var component = new int[reading.MaxTriangleID];
@@ -356,15 +378,15 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     component[t] = i;
             for (int k = 0; k < shells.Length; ++k) {
-                if (is_cancelled(cancelF, cancellation))
+                if (latched())
                     return null;
                 if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && (lies_on_others(tree, component, shells[k]) || (shells[k].Outward && in_an_inward_shell(reading, shells, k))))
                     shells[k].Kind = Kinds.None;
             }
-            if (is_cancelled(cancelF, cancellation))
+            if (didCancel() || latched())
                 return null;
             mark_thin(shells, reading, result);
-            return is_cancelled(cancelF, cancellation) ? null : shells;
+            return didCancel() || latched() ? null : shells;
         }
 
         // does more than a hundredth of the shell (which runs inward) lie outside the other shells? The points in its box can miss a corner
@@ -603,9 +625,16 @@ namespace gs
         }
         public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null, bool closedOnly = false, System.Threading.CancellationToken cancellation = default(System.Threading.CancellationToken))
         {
-            Shell[] shells = judge(reading, given, result, true, cancelF, cancellation);
-            if (shells == null) {
-                counts = default(Counts);
+            return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out counts, ofAWall, keep, closedOnly, cancellation, out _);
+        }
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall, MeshRobustRepairResolves keep, bool closedOnly, System.Threading.CancellationToken cancellation, out bool cancelled)
+        {
+            cancelled = false;
+            Func<bool> latched = latch_cancel(cancelF, cancellation, out Func<bool> didCancel);
+            Shell[] shells = judge(reading, given, result, true, latched, cancellation);
+            if (shells == null || didCancel()) {
+                counts = new Counts { Cancelled = true };
+                cancelled = true;
                 return null;
             }
             counts = count(shells);
@@ -613,11 +642,22 @@ namespace gs
             foreach (Shell s in shells)
                 if (s.Kind == Kinds.HollowFilled && (closedOnly == false || is_closed(reading, s.Triangles)))
                     filled.Add(s);
-            if (filled.Count == 0 || is_cancelled(cancelF, cancellation))
+            if (filled.Count == 0)
                 return null;
+            if (latched()) {
+                counts.Cancelled = true;
+                cancelled = true;
+                return null;
+            }
             // (KeepExactOnLoss asks for the walls of the fallback's result once per refused result, and the end of the repair for those of the one that stands)
-            return keep == null || keep.KeepsPutBack == false || closedOnly ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, cancellation, ofAWall, keep)
-                : keep.PutBack(new[] { reading, given, result }, checkSelfIntersections, ofAWall, cancelF, () => put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, cancellation, ofAWall, keep));
+            DMesh3 back = keep == null || keep.KeepsPutBack == false || closedOnly ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, latched, cancellation, ofAWall, keep)
+                : keep.PutBack(new[] { reading, given, result }, checkSelfIntersections, ofAWall, latched, () => put_walls_back(reading, result, shells, filled, checkSelfIntersections, latched, cancellation, ofAWall, keep));
+            if (didCancel() || latched()) {
+                counts.Cancelled = true;
+                cancelled = true;
+                return null;
+            }
+            return back;
         }
         static bool is_closed(DMesh3 m, int[] triangles)
         {
@@ -681,12 +721,13 @@ namespace gs
             if (plain.Count > 0 && take(plain, fitted) == false && is_cancelled(cancelF, cancellation) == false) {
                 // (a wall that meets the surface around it in the input too, eg the bottom of a dent in the plane of the face: cut out exactly)
                 var meets = new HashSet<int>();
-                foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairsAtMost(reading, int.MaxValue, cancellation, cancelF)) {
+                List<Index2i> readingPairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(reading, int.MaxValue, cancellation, cancelF, out bool siCancelled);
+                if (siCancelled || is_cancelled(cancelF, cancellation))
+                    return null;
+                foreach (Index2i pair in readingPairs) {
                     meets.Add(pair.a);
                     meets.Add(pair.b);
                 }
-                if (is_cancelled(cancelF, cancellation))
-                    return null;
                 List<DMesh3> meeting = plain.FindAll(wall => Array.Exists(wallOf[wall], meets.Contains));
                 if (meeting.Count == 0 && plain.Count > 1) {
                     put(plain.GetRange(0, plain.Count / 2), fitted);
@@ -1197,6 +1238,12 @@ namespace gs
             return found;
         }
 
+        /// <summary> (tests) invoked right before cut_out calls ExactMeshBoolean.Compute() </summary>
+        [ThreadStatic] internal static Action<ExactMeshBoolean> CutOutBeforeBooleanTestHook;
+
+        /// <summary> (tests) invoked right after cut_out calls ExactMeshBoolean.Compute() </summary>
+        [ThreadStatic] internal static Action<ExactMeshBoolean> CutOutBooleanTestHook;
+
         // result without the solids of the walls, but with the bodies in them and the parts (components of reading) that go through them, by an exact boolean; null
         // if that is not clean
         static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, Func<bool> cancelF, System.Threading.CancellationToken cancellation, bool ofAWall, MeshRobustRepairResolves keep, bool touching = false)
@@ -1225,7 +1272,10 @@ namespace gs
                 return null;
             // (two walls of a group are never in each other: put_back finds that not clean. So the hollow space of a body in the space is in hollows, or is cut out after this one)
             var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { ReadOneSide = false, RefuseInsideOutInputs = false, SafeRounding = true, Cancellation = cancellation };
-            return cut.Compute() && is_cancelled(cancelF, cancellation) == false && cut.Result.TriangleCount > 0 ? clean(cut.Result, checkSelfIntersections, touching, cancelF, cancellation) : null;
+            CutOutBeforeBooleanTestHook?.Invoke(cut);
+            bool computed = cut.Compute();
+            CutOutBooleanTestHook?.Invoke(cut);
+            return computed && is_cancelled(cancelF, cancellation) == false && cut.Result != null && cut.Result.TriangleCount > 0 ? clean(cut.Result, checkSelfIntersections, touching, cancelF, cancellation) : null;
         }
 
         // m if it is clean; touching: or with its touching walls taken apart, as the exact resolve does it, if it is clean then. Else null

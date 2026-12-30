@@ -334,6 +334,16 @@ namespace gs
             bool retryWithDeviation, bool retrySampled)
         {
             hausdorffSubdivisions = 0;
+            int cancelHit = 0;
+            Func<bool> userCancel = cancelF;
+            cancelF = userCancel == null ? (Func<bool>)(() => false) : () => {
+                if (System.Threading.Volatile.Read(ref cancelHit) != 0) return true;
+                if (userCancel()) {
+                    System.Threading.Volatile.Write(ref cancelHit, 1);
+                    return true;
+                }
+                return false;
+            };
             Stopwatch timer = Stopwatch.StartNew();
             DMeshAABBTree3 clearTree = keepClearOf != null ? new DMeshAABBTree3(keepClearOf, true) : null;
             Action<Reducer> configure = wrap_reducer(clearTree, cancelF, minQuality, qualityAgainstWorst);

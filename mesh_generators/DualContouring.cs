@@ -163,6 +163,9 @@ namespace g3
         public Func<Vector3d, Vector3d, bool> HiddenWallF = null;
 
         public bool ParallelCompute = true;
+        /// <summary>
+        /// Return true to cancel. When <see cref="ParallelCompute"/> is true, this callback may be invoked concurrently from worker threads (it must be thread-safe), and exceptions thrown from it on worker threads may surface wrapped in <see cref="AggregateException"/>.
+        /// </summary>
         public Func<bool> CancelF = () => { return false; };
         int runCancelled;
         bool is_cancelled_fast() { return System.Threading.Volatile.Read(ref runCancelled) != 0; }

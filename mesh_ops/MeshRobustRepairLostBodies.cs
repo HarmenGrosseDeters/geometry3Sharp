@@ -52,21 +52,39 @@ namespace gs
         /// </summary>
         public static DMesh3 PutBack(DMesh3 input, DMesh3 result, Func<bool> cancelF, out int back, out int missing)
         {
-            return PutBack(input, result, cancelF, default(System.Threading.CancellationToken), out back, out missing);
+            return PutBack(input, result, cancelF, default(System.Threading.CancellationToken), out back, out missing, out _);
         }
 
         public static DMesh3 PutBack(DMesh3 input, DMesh3 result, Func<bool> cancelF, System.Threading.CancellationToken cancellation, out int back, out int missing)
         {
+            return PutBack(input, result, cancelF, cancellation, out back, out missing, out _);
+        }
+
+        public static DMesh3 PutBack(DMesh3 input, DMesh3 result, Func<bool> cancelF, System.Threading.CancellationToken cancellation, out int back, out int missing, out bool cancelled)
+        {
             back = missing = 0;
-            if (input.TriangleCount == 0 || result.TriangleCount == 0 || is_cancelled(cancelF, cancellation))
+            cancelled = false;
+            int cancelHit = 0;
+            Func<bool> latched = (cancelF == null && cancellation.CanBeCanceled == false) ? (Func<bool>)(() => false) : () => {
+                if (System.Threading.Volatile.Read(ref cancelHit) != 0)
+                    return true;
+                if (cancellation.IsCancellationRequested || (cancelF != null && cancelF())) {
+                    System.Threading.Volatile.Write(ref cancelHit, 1);
+                    return true;
+                }
+                return false;
+            };
+            bool didCancel() => System.Threading.Volatile.Read(ref cancelHit) != 0;
+            if (input.TriangleCount == 0 || result.TriangleCount == 0)
                 return null;
+            if (latched()) { cancelled = true; return null; }
             var parts = new MeshConnectedComponents(input);
             parts.FindConnectedT();
-            if (is_cancelled(cancelF, cancellation))
-                return null;
+            if (latched()) { cancelled = true; return null; }
             List<Body> bodies = closed_components(input, parts, out HashSet<int> twins);
-            if (bodies.Exists(b => b.Outward) == false || is_cancelled(cancelF, cancellation))
+            if (bodies.Exists(b => b.Outward) == false)
                 return null;
+            if (latched()) { cancelled = true; return null; }
             if (twins.Count > 0) {
                 // (a copy without the second ones: the winding number is then that of one body)
                 input = new DMesh3(input);
@@ -75,33 +93,30 @@ namespace gs
             }
             var tree = new DMeshAABBTree3(input, true);
             for (int b = 0; b < bodies.Count; ++b) {
-                if (is_cancelled(cancelF, cancellation))
-                    return null;
+                if (latched()) { cancelled = true; return null; }
                 if (bodies[b].Outward)
-                    bodies[b].Whole = with_hollows(input, bodies, b, cancelF, cancellation);
+                    bodies[b].Whole = with_hollows(input, bodies, b, latched, cancellation);
             }
-            if (is_cancelled(cancelF, cancellation))
-                return null;
+            if (latched()) { cancelled = true; return null; }
             DMeshAABBTree3 rest = tree_of_rest(input, bodies);
-            List<int> damaged = damaged_bodies(input, rest, bodies, result, cancelF, cancellation);
-            if (damaged.Count == 0 || is_cancelled(cancelF, cancellation))
+            List<int> damaged = damaged_bodies(input, rest, bodies, result, latched, cancellation);
+            if (didCancel() || latched()) { cancelled = true; return null; }
+            if (damaged.Count == 0)
                 return null;
             var put = new HashSet<int>();
-            DMesh3 with = put_back(input, tree, parts, twins, bodies, damaged, result, cancelF, cancellation, put);
-            if (is_cancelled(cancelF, cancellation))
-                return null;
+            DMesh3 with = put_back(input, tree, parts, twins, bodies, damaged, result, latched, cancellation, put);
+            if (didCancel() || latched()) { cancelled = true; return null; }
             List<int> left = damaged.FindAll(b => put.Contains(b) == false && bodies[b].Lost > MostLost);
             if (with != null && left.Count > 0) {
                 // (one that lies in the solid of a body that is back is there with it)
                 Func<Vector3d, bool> solid = MeshRepairMetrics.SolidInside(with);
                 foreach (int b in left) {
-                    if (is_cancelled(cancelF, cancellation))
-                        return null;
-                    measure(input, bodies[b], bodies, rest, solid, new Random(1 + 7919 * b), cancelF, cancellation);
+                    if (latched()) { cancelled = true; return null; }
+                    measure(input, bodies[b], bodies, rest, solid, new Random(1 + 7919 * b), latched, cancellation);
+                    if (didCancel()) { cancelled = true; return null; }
                 }
             }
-            if (is_cancelled(cancelF, cancellation))
-                return null;
+            if (didCancel() || latched()) { cancelled = true; return null; }
             back = damaged.Count(put.Contains);
             missing = left.Count(b => bodies[b].Lost > MostLost);
             return with;
