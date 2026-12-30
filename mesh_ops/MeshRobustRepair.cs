@@ -637,7 +637,7 @@ namespace gs
             OpenSpaceFilled = 128,
             /// <summary>
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
-            /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
+            /// ThickenedSurfaceShare); or a thin solid, eg a plate or a shell, became a thick one there: the result has more than 1.25 times the volume of the file's solids; or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
             ThickenedSurface = 256,
             /// <summary>
@@ -1400,14 +1400,24 @@ namespace gs
         }
 
         // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
-        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given
+        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given. So are copies that lie a little apart
         bool apply_readings()
         {
             DMesh3 given = Mesh;
-            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(given) == false)
+            bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests)
                 return apply_two_readings();
-            var reduced = new DMesh3(given);
-            int dropped = MeshRobustRepairRepeats.DropMistakes(reduced);
+            DMesh3 reduced = repeats ? new DMesh3(given) : given;
+            int dropped = repeats ? MeshRobustRepairRepeats.DropMistakes(reduced) : 0;
+            // (repeated triangles that DropMistakes kept are there on purpose)
+            List<int> copies = KeepCopiesForTests || (repeats && MeshRobustRepairRepeats.HasRepeats(reduced)) ? null : copies_of(reduced);
+            if (copies != null) {
+                if (ReferenceEquals(reduced, given))
+                    reduced = new DMesh3(given);
+                foreach (int tid in copies)
+                    if (reduced.RemoveTriangle(tid) == MeshResult.Ok)
+                        ++dropped;
+            }
             if (dropped == 0)
                 return apply_two_readings();
             Mesh = reduced;
@@ -1534,9 +1544,9 @@ namespace gs
         // WeldedOriented by this instance's reading; compares it with the other reading
         DMesh3 welded_reading(DMesh3 input, Func<bool> cancelF, bool repeats, out bool touching)
         {
-            DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching);
+            DMesh3 m = WeldedOriented(input, cancelF, FullReading, repeats, out touching, null, KeepCopiesForTests);
             if (touching && readings != null && readings.Differ == false) {
-                DMesh3 full = WeldedOriented(input, cancelF, true, repeats, out _);
+                DMesh3 full = WeldedOriented(input, cancelF, true, repeats, out _, null, KeepCopiesForTests);
                 readings.Differ = m == null || full == null ? m != full : same_mesh(m, full) == false;
             }
             return m;
@@ -1545,7 +1555,7 @@ namespace gs
         // the reading for the hollow spaces of an input whose walls touch along edges, or null: welded (see welded_reading) shows them all
         DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
         {
-            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _);
+            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _, null, KeepCopiesForTests);
             DMesh3 apart = full == null || welded == null ? null : MeshRobustRepairTouchingWalls.Separated(full, welded);
             return apart != null && MeshRobustRepairHollows.HasInnerShell(apart) ? apart : null;
         }
@@ -1636,6 +1646,9 @@ namespace gs
 
         /// <summary> (tests, benchmarks) the copies of repeated triangles stay for the readings, as before #3654 </summary>
         internal bool KeepRepeatsForTests;
+
+        /// <summary> (tests) the reading keeps the copies that find_copies would leave out </summary>
+        internal bool KeepCopiesForTests;
 
         bool apply_one_reading()
         {
@@ -2592,7 +2605,7 @@ namespace gs
 
         /// <summary>
         /// the triangles the last Apply() dropped from its input before it read it, because the file stores them more than once (the same three corner
-        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
+        /// positions, bit for bit, or a copy up to a hundredth of its shortest edge apart in a file that is closed without the copies: single loose triangles, or a whole closed wall). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
         /// around them needs exactly one (a sheet without thickness and the face where two solids touch stay)
         /// </summary>
         public int RepeatedTrianglesDropped { get; private set; }

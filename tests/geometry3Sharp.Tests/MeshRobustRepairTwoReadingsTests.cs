@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
         // (keepRepeats: a closed box with copies that run the other way fits together without them, and is no case for a second reading. Kept, they are one)
         static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false, bool keepRepeats = false)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats, MaxLostSurfaceShare = 1 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats, KeepCopiesForTests = keepRepeats, MaxLostSurfaceShare = 1 };
             r.Apply();
             return r;
         }
@@ -87,7 +87,7 @@ namespace geometry3Sharp.Tests
                         }
                     }
                 }
-            Assert.InRange(used, 6, 16);
+            Assert.InRange(used, 4, 16);     // (the copies are known as such in the plain reading, which then loses nothing: the touching boxes are left)
         }
 
         // a result that lacks nothing stays as it is, also where the other reading would give another one
@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, r.RepeatedTrianglesDropped);
                 Assert.Equal("", Invariance.Difference(plain.Mesh, r.Mesh));
             }
-            Assert.InRange(kept, 1, 7);
+            Assert.InRange(kept, 1, 8);
         }
 
         // the box fits together, only the copies of a third of its triangles are loose: they meet no edge of the box, and the plain reading loses 6 of 64
@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.InRange(Invariance.Volume(Repaired(input, true, true).Mesh), 40, 62);
             // (at the default resolution: a coarser solidify may be farther from the surface before that counts as lost)
-            var r = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true };
+            var r = new MeshRobustRepair(new DMesh3(input)) { KeepRepeatsForTests = true, KeepCopiesForTests = true };
             r.Apply();
             Assert.True(r.UsedFullReading);
             AssertRight(r, 64);

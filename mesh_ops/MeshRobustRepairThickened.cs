@@ -16,6 +16,8 @@ namespace gs
         // in the working frame (a share does not depend on it). A cancel ends the mark only: the result is complete
         void mark_thickened_surface(DMesh3 given)
         {
+            if (MeshRobustRepairThickened.IsMuchThicker(OrientedReference(given) ?? given, Mesh))
+                ResultLosses |= Losses.ThickenedSurface;
             // (a sheet stored as a front and a back that share their rim is closed too, but not once equal positions are joined)
             if (given.IsClosed() && MeshRobustRepairSurfaceInput.weld(given).IsClosed())
                 return;
@@ -41,6 +43,96 @@ namespace gs
         internal const double SheetAround = 0.8, Around = 0.05;
         // (a wall that bounds a solid has a winding number near 1 on one side, without its sign; an open sheet about 1/2 on both)
         const double Solid = 0.75, Step = 1e-5;
+
+        /// <summary>
+        /// Has result much more volume than the solids of read, the welded input? Then a thin solid, eg a plate or a shell, became a thick one, which no loss of surface shows. false where the rims of read leave open what its solids are
+        /// </summary>
+        internal static bool IsMuchThicker(DMesh3 read, DMesh3 result)
+        {
+            var parts = new MeshConnectedComponents(read);
+            parts.FindConnectedT();
+            var volume = new double[parts.Count];
+            var box = new AxisAlignedBox3d[parts.Count];
+            var rimOf = new int[read.MaxVertexID];
+            for (int v = 0; v < rimOf.Length; ++v)
+                rimOf[v] = v;
+            var unsure = new bool[parts.Count];
+            double area = 0, lids = 0;
+            for (int c = 0; c < parts.Count; ++c) {
+                box[c] = AxisAlignedBox3d.Empty;
+                Vector3d o = read.GetVertex(read.GetTriangle(parts[c].Indices[0]).a);
+                var open = new List<Index2i>();
+                double own = 0, ownLids = 0;
+                foreach (int t in parts[c].Indices) {
+                    Index3i tv = read.GetTriangle(t), te = read.GetTriEdges(t);
+                    volume[c] += signed(read.GetVertex(tv.a) - o, read.GetVertex(tv.b) - o, read.GetVertex(tv.c) - o);
+                    own += read.GetTriArea(t);
+                    box[c].Contain(read.GetTriBounds(t));
+                    for (int j = 0; j < 3; ++j)
+                        if (read.IsBoundaryEdge(te[j]))
+                            open.Add(new Index2i(tv[(j + 1) % 3], tv[j]));
+                }
+                // (each rim closed by a cone from its middle)
+                foreach (Index2i e in open)
+                    rimOf[MeshRobustRepair.root(rimOf, e.a)] = MeshRobustRepair.root(rimOf, e.b);
+                var rims = new Dictionary<int, Vector4d>();
+                foreach (Index2i e in open) {
+                    int rim = MeshRobustRepair.root(rimOf, e.a);
+                    Vector3d a = read.GetVertex(e.a);
+                    rims.TryGetValue(rim, out Vector4d sum);
+                    rims[rim] = sum + new Vector4d(a.x, a.y, a.z, 1);
+                }
+                foreach (Index2i e in open) {
+                    Vector4d sum = rims[MeshRobustRepair.root(rimOf, e.a)];
+                    Vector3d a = read.GetVertex(e.a), b = read.GetVertex(e.b), m = new Vector3d(sum.x, sum.y, sum.z) / sum.w;
+                    volume[c] += signed(a - o, b - o, m - o);
+                    ownLids += MathUtil.Area(a, b, m);
+                }
+                area += own;
+                lids += ownLids;
+                // (of a part that is mostly open the lids say little, eg half a cube: it counts as a solid with several times that volume, at most that of its box)
+                unsure[c] = ownLids > MaxOwnLids * own;
+                if (unsure[c])
+                    volume[c] = Math.Min(3 * Math.Abs(volume[c]), box_volume(read, parts[c].Indices, box[c]));
+            }
+            if (!(lids <= MaxLids * area))
+                return false;
+            // (a part that runs against a larger one around it is the wall of a hollow space; every other one is a solid, also where it is inside out. Solids that overlap count twice, so a mark can be missing there, not wrong)
+            // (only the largest are asked for being around it: a file can have a hundred thousand parts)
+            var order = new int[parts.Count];
+            for (int c = 0; c < order.Length; ++c)
+                order[c] = c;
+            Array.Sort(order, (c, d) => Math.Abs(volume[c]) != Math.Abs(volume[d]) ? Math.Abs(volume[d]).CompareTo(Math.Abs(volume[c])) : c.CompareTo(d));
+            double solid = 0;
+            for (int c = 0; c < parts.Count; ++c) {
+                bool hollow = false;
+                for (int k = 0; k < Math.Min(order.Length, 1000) && !hollow && !unsure[c]; ++k) {
+                    int d = order[k];
+                    hollow = Math.Abs(volume[d]) > Math.Abs(volume[c]) && volume[c] * volume[d] < 0 && box[d].Contains(box[c]);
+                }
+                solid += hollow ? -Math.Abs(volume[c]) : Math.Abs(volume[c]);
+            }
+            return MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x > MuchThicker * solid;
+        }
+        // the smaller of the box along the axes and the one along the main directions of the vertices: a flat part that lies at an angle has a thin one too
+        static double box_volume(DMesh3 mesh, int[] triangles, AxisAlignedBox3d box)
+        {
+            var at = new List<Vector3d>(3 * triangles.Length);
+            foreach (int t in triangles)
+                for (int j = 0; j < 3; ++j)
+                    at.Add(mesh.GetTriVertex(t, j));
+            var fit = new GaussPointsFit3(at);
+            if (!fit.ResultValid)
+                return box.Volume;
+            var turned = AxisAlignedBox3d.Empty;
+            foreach (Vector3d p in at) {
+                Vector3d d = p - fit.Box.Center;
+                turned.Contain(new Vector3d(d.Dot(fit.Box.AxisX), d.Dot(fit.Box.AxisY), d.Dot(fit.Box.AxisZ)));
+            }
+            return Math.Min(box.Volume, turned.Volume);
+        }
+        static double signed(Vector3d a, Vector3d b, Vector3d c) { return a.Dot(b.Cross(c)) / 6; }
+        const double MuchThicker = 1.25, MaxLids = 0.5, MaxOwnLids = 0.3;       // (an open sheet alone is all lid: 1)
 
         /// <summary> the share; 0 for an input without area, NaN if cancelled </summary>
         internal static double Share(DMesh3 given, DMesh3 result, Func<bool> cancelF, bool parallel = true)

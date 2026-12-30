@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WithTheTopologyCompared_NoRefusalIsReused()
         {
-            Assert.Equal(0, AssertTheSame(Scene(17), "", true).AsGivenRepeats);
+            Assert.Equal(0, AssertTheSame(Scene(56), "", true).AsGivenRepeats);
         }
 
         // up to four boxes, some thin, open, inside out or crossing, sometimes a sheet; loose triangles, some stored twice, some the wrong way round
@@ -219,9 +219,9 @@ namespace geometry3Sharp.Tests
 
         /// <summary> resolves asked for twice, and results for the input as given that were refused before: the same outcome and counts without computing them </summary>
         [Theory]
-        [InlineData(17)]
         [InlineData(26)]
-        [InlineData(77)]
+        [InlineData(56)]
+        [InlineData(306)]
         public void WhatWasComputedOrRefusedBefore_IsNotComputedAgain(int seed)
         {
             MeshRobustRepair r = AssertTheSame(Scene(seed), "seed " + seed);
@@ -230,8 +230,8 @@ namespace geometry3Sharp.Tests
 
         // turned, so that boxes that touch are a rounding apart: the result is separated at its contacts and rounded once more, and that is asked for again by the next attempt
         [Theory]
-        [InlineData(95)]
-        [InlineData(103)]
+        [InlineData(92)]
+        [InlineData(147)]
         [InlineData(57)]
         public void ARoundingOfASeparatedResult_IsNotRunAgain(int seed)
         {

@@ -245,7 +245,7 @@ namespace geometry3Sharp.Tests
                 Index3i t = box.GetTriangle(tid);
                 m.AppendTriangle(m.AppendVertex(box.GetVertex(t.a)), m.AppendVertex(box.GetVertex(t.c)), m.AppendVertex(box.GetVertex(t.b)));
             }
-            var r = new MeshRobustRepair(m) { MeasureFilledSpace = true, KeepRepeatsForTests = true };      // (dropped, they leave nothing to read twice)
+            var r = new MeshRobustRepair(m) { MeasureFilledSpace = true, KeepRepeatsForTests = true, KeepCopiesForTests = true };      // (dropped, they leave nothing to read twice)
             Assert.True(r.Apply(), r.ResultReason);
             Assert.True(r.UsedFullReading);
             Assert.True(r.MeasureFilledSpace);

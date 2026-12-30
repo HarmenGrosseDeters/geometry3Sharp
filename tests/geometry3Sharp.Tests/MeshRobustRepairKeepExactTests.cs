@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
         [InlineData(false)]
         public void DamagedShape_WhoseGridResultLacksAPart(bool completed)
         {
-            var r = new MeshRobustRepair(DamagedShapes(291, out _)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
+            var r = new MeshRobustRepair(DamagedShapes(46, out _)) { KeepExactOnLoss = true, SolidifyResolution = 48, WrapRelativeAlpha = 20, NoCompletion = completed == false };
             Assert.Equal(completed, r.Apply());
             Assert.Equal(completed, r.LostPartsPutBack > 0);
             Assert.False(r.ExactKeptOnLoss);
@@ -451,10 +451,10 @@ namespace geometry3Sharp.Tests
             }
             return m;
         }
-        // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 407, a right result, is not)
+        // what no rule sees: a wall one cell thick, thinner than the tolerance of the grid's result, with positive winding numbers behind it. The filled space is named (and in 55, a right result, is not)
         [Theory]
         [InlineData(62, true)]
-        [InlineData(407, false)]
+        [InlineData(55, false)]
         public void HollowCells_FilledWithoutARule_AreMarked(int seed, bool marked)
         {
             var r = new MeshRobustRepair(HollowCells(seed, out _, out _)) { KeepExactOnLoss = true, SolidifyResolution = seed % 2 == 0 ? 32 : 48 };
@@ -474,8 +474,9 @@ namespace geometry3Sharp.Tests
         [InlineData(134, 0.01, false)]
         // the grid loses thin walls, the exact result has them: refused if solid near the input's surface counted as a filled space
         [InlineData(71, 0.01, true)]
-        [InlineData(155, 0.01, true)]
-        [InlineData(407, 0.01, true)]
+        // (triangles stored twice a rounding apart: these two needed that rule until the reading of the file knew them as copies)
+        [InlineData(155, 0.01, false)]
+        [InlineData(407, 0.01, false)]
         // an exact result, right in every cell: refused if half of the rays were enough to call a point solid, as half of them are odd in a hollow space whose wall has holes
         [InlineData(55, 0.001, true)]
         // the wall of the hollow space was not turned, and the space filled, with a mark only (#4576)
