@@ -218,21 +218,116 @@ namespace g3
             return false;
         }
 
+        public sealed class PassDiagTrace
+        {
+            public int PassId;
+            public string PassTag;
+            public int MaxCharts;
+            public int LocalFrom;
+            public bool Kept;
+            public string Status;
+            public int Charts;
+            public int ChartsOverLimit;
+            public bool LimitStopped;
+            public double ElapsedMs;
+            public double PeakRssMb;
+            public double PrepMs;
+            public double ConesMs;
+            public int ConeAccepted;
+            public int ConeRejected;
+            public int AheadAbandonedCount;
+            public double AheadAbandonedMs;
+            public double FirstSegWallMs;
+            public double FirstSegCpuMs;
+            public double FirstSplitMs;
+            public double FirstFlattenAllMs;
+            public int FirstSplitInTwoCalls;
+            public double FirstSplitInTwoMs;
+            public int FirstDistanceSplits;
+            public double FirstMakeInjectiveMs;
+            public int SecondPassRuns;
+            public int SecondPassKept;
+            public int SecondPassThrownAway;
+            public double SecondPassSegMs;
+            public double SecondPassSplitMs;
+            public double AssembleMs;
+            public double PackMs;
+            public double OverlapMs;
+            public double DistortionMs;
+            public List<MeshChartSegmentation.GrowDiagStats> Segments = new List<MeshChartSegmentation.GrowDiagStats>();
+            public readonly System.Collections.Concurrent.ConcurrentQueue<MeshChartSegmentation.GrowDiagStats> SegmentQueue =
+                new System.Collections.Concurrent.ConcurrentQueue<MeshChartSegmentation.GrowDiagStats>();
+
+            public void DrainSegments()
+            {
+                while (SegmentQueue.TryDequeue(out var s)) Segments.Add(s);
+            }
+        }
+
+        public sealed class AtlasDiagTrace
+        {
+            public List<PassDiagTrace> Passes = new List<PassDiagTrace>();
+            public int NextPassId;
+        }
+
+        public static volatile bool EnableDiag;
+        public static volatile bool EnableProgress;
+        public static AtlasDiagTrace ActiveTrace;
+        static PassDiagTrace activePass;
+
+        static double TicksToMs(long dt) => dt * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        static double ReadPeakRssMb()
+        {
+            try {
+                foreach (string line in System.IO.File.ReadLines("/proc/self/status")) {
+                    if (line.StartsWith("VmHWM:", StringComparison.Ordinal)) {
+                        var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && double.TryParse(parts[1], out double kb)) return kb / 1024.0;
+                    }
+                }
+            } catch { }
+            return -1;
+        }
+
+        static void LogProg(string msg)
+        {
+            if (!EnableProgress) return;
+            Console.Error.WriteLine($"[t={MeshChartSegmentation.ProgClock.Elapsed.TotalSeconds:F1}s rss={MeshChartSegmentation.ReadRssMb():F0}MB] {msg}");
+            Console.Error.Flush();
+        }
+
         public bool Compute()
         {
+            if (EnableDiag) {
+                ActiveTrace = new AtlasDiagTrace();
+                MeshChartSegmentation.EnableDiag = true;
+            }
+            MeshChartSegmentation.EnableProgress = EnableProgress;
             bool limitReached;
-            if (computeAtMaxCharts(out limitReached))
+            if (computeAtMaxCharts(out limitReached)) {
+                if (ActiveTrace != null && ActiveTrace.Passes.Count > 0)
+                    ActiveTrace.Passes[ActiveTrace.Passes.Count - 1].Kept = true;
                 return true;
+            }
             // Where most charts are over the limits, four times as many do not cure them either, and the try costs a
             // multiple of the time already spent (#4205)
             if (Status != UVAtlasStatus.DistortionLimitExceeded || MaxCharts != RetryLimitFrom || Method == Methods.SingleChart
-                || !limitReached || 4L * ChartsOverLimit > ChartCount)
+                || !limitReached || 4L * ChartsOverLimit > ChartCount) {
+                if (ActiveTrace != null && ActiveTrace.Passes.Count > 0)
+                    ActiveTrace.Passes[ActiveTrace.Passes.Count - 1].Kept = true;
                 return false;
+            }
             // a copy computes, so that a failure leaves the result at MaxCharts
             var more = (UVAtlasGenerator)MemberwiseClone();
             more.MaxCharts = RetryLimit;
-            if (!more.compute(LocalFrom))
+            if (!more.compute(LocalFrom, "retry_4096_local")) {
+                if (ActiveTrace != null && ActiveTrace.Passes.Count > 0)
+                    ActiveTrace.Passes[0].Kept = true;
                 return false;
+            }
+            if (ActiveTrace != null && ActiveTrace.Passes.Count > 0)
+                ActiveTrace.Passes[ActiveTrace.Passes.Count - 1].Kept = true;
             take(more);
             return true;
         }
@@ -267,12 +362,12 @@ namespace g3
             // same limits. Where that does not give Success, everything is computed again with the whole mesh grown for
             // every chart: only successful atlases differ from that way.
             int localPasses = MeshChartSegmentation.LocalPasses;
-            if (compute(LocalFrom))
+            if (compute(LocalFrom, "primary_local"))
                 return true;
             limitReached = limitStopped;
             if (MeshChartSegmentation.LocalPasses == localPasses)
                 return false;
-            if (compute(int.MaxValue))
+            if (compute(int.MaxValue, "fallback_global"))
                 return true;
             limitReached |= limitStopped;
             return false;
@@ -281,8 +376,24 @@ namespace g3
         /// <summary> components of this many triangles or more are segmented by local growing (tests lower it) </summary>
         internal int LocalFrom = MeshChartSegmentation.LocalFrom;
 
-        bool compute(int localFrom)
+        bool compute(int localFrom, string passTag = "compute")
         {
+            PassDiagTrace pdiag = ActiveTrace != null ? new PassDiagTrace {
+                PassId = ActiveTrace.NextPassId++,
+                PassTag = passTag,
+                MaxCharts = MaxCharts,
+                LocalFrom = localFrom
+            } : null;
+            if (pdiag != null) {
+                ActiveTrace.Passes.Add(pdiag);
+                activePass = pdiag;
+                MeshChartSegmentation.DiagPassId = pdiag.PassId;
+                MeshChartSegmentation.OnDiagDone = s => pdiag.SegmentQueue.Enqueue(s);
+            }
+            long tPass0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            LogProg($"PASS START tag={passTag} id={pdiag?.PassId ?? -1} maxCharts={MaxCharts} localFrom={localFrom}");
+
+            try {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
@@ -324,6 +435,9 @@ namespace g3
 
             List<List<int>> components = triangleComponents(work);
             ComponentCount = components.Count;
+            if (pdiag != null) pdiag.PrepMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tPass0);
+            LogProg($"PREP DONE comps={components.Count} workTris={work.TriangleCount} prepMs={pdiag?.PrepMs ?? 0:F0}");
+
             // the charts of the first pass of the components so far: the budget of a component does not depend on
             // whether an earlier one kept its second pass
             int firstPassCharts = 0;
@@ -345,32 +459,62 @@ namespace g3
                 }
                 // the cone attempt of a large closed or open surface takes long, also where it is rejected: the segmentation
                 // that the charts then start with is computed beside it, and abandoned where the cones are taken (#3452)
+                bool coneWon = false;
                 using (SegmentAhead ahead = Method == Methods.Auto && comp.Count >= AheadFrom && Environment.ProcessorCount > 1
-                    && !gParallel.SerialOnThisThread ? new SegmentAhead(this, comp, budget, localFrom) : null) {
+                    && !gParallel.SerialOnThisThread ? new SegmentAhead(this, comp, budget, localFrom, pdiag) : null) {
                     if (Method == Methods.Cones || Method == Methods.Auto) {
                         var attempt = new ConeAttempt { Triangles = comp.Count };
                         var coneWatch = System.Diagnostics.Stopwatch.StartNew();
+                        if (comp.Count >= 10000) LogProg($"COMP {ci}/{components.Count} n={comp.Count} budget={budget} CONE START");
                         Chart c = flattenCones(comp, attempt);
                         attempt.Milliseconds = coneWatch.Elapsed.TotalMilliseconds;
+                        if (pdiag != null) pdiag.ConesMs += attempt.Milliseconds;
                         ConeAttempts.Add(attempt);
                         if (c != null) { attempt.Injective = c.Injective; attempt.WithinLimits = c.Info.WithinLimits; }
                         if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
                             attempt.Accepted = true;
+                            coneWon = true;
+                            if (pdiag != null) {
+                                pdiag.ConeAccepted++;
+                                if (ahead != null) pdiag.AheadAbandonedCount++;
+                            }
+                            if (comp.Count >= 10000) LogProg($"COMP {ci}/{components.Count} n={comp.Count} CONE ACCEPTED ms={attempt.Milliseconds:F0}");
                             charts.Add(c);
                             ConeComponents++;
                             ConeCount += c.Info.Cones;
                             firstPassCharts++;
                             continue;
                         }
+                        if (pdiag != null) pdiag.ConeRejected++;
+                        if (comp.Count >= 10000) LogProg($"COMP {ci}/{components.Count} n={comp.Count} CONE REJECTED ms={attempt.Milliseconds:F0}");
                     }
                     int used;
-                    if (!flattenCharts(comp, budget, localFrom, ahead, out used))
+                    if (!flattenCharts(comp, budget, localFrom, ahead, out used, pdiag, ci, components.Count))
                         return fail(UVAtlasStatus.Failed, Error);
                     firstPassCharts += used;
                 }
+                if (coneWon && pdiag != null) pdiag.DrainSegments();
             }
-            assemble();
+            long tAsm0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            LogProg($"ASSEMBLE START charts={charts.Count}");
+            assemble(pdiag);
+            if (pdiag != null) pdiag.AssembleMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tAsm0);
+            LogProg($"ASSEMBLE DONE status={Status} ms={pdiag?.AssembleMs ?? 0:F0} pack={pdiag?.PackMs ?? 0:F0} ov={pdiag?.OverlapMs ?? 0:F0} dist={pdiag?.DistortionMs ?? 0:F0}");
             return Status == UVAtlasStatus.Success;
+            } finally {
+                if (pdiag != null) {
+                    pdiag.DrainSegments();
+                    pdiag.Status = Status.ToString();
+                    pdiag.Charts = ChartCount;
+                    pdiag.ChartsOverLimit = ChartsOverLimit;
+                    pdiag.LimitStopped = limitStopped;
+                    pdiag.ElapsedMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tPass0);
+                    pdiag.PeakRssMb = ReadPeakRssMb();
+                    activePass = null;
+                    MeshChartSegmentation.OnDiagDone = null;
+                }
+                LogProg($"PASS END tag={passTag} id={pdiag?.PassId ?? -1} status={Status} charts={ChartCount} over={ChartsOverLimit} ms={pdiag?.ElapsedMs ?? 0:F0}");
+            }
         }
 
 
@@ -403,24 +547,40 @@ namespace g3
         {
             readonly UVAtlasGenerator gen;
             readonly System.Threading.Tasks.Task task;
+            readonly PassDiagTrace pdiag;
             volatile bool abandoned;
             int[] labels;
             MeshChartSegmentation.State saved;
             int count, localPasses;
+            double cpuMs;
 
-            internal SegmentAhead(UVAtlasGenerator gen, List<int> comp, int budget, int localFrom)
+            internal SegmentAhead(UVAtlasGenerator gen, List<int> comp, int budget, int localFrom, PassDiagTrace pdiag)
             {
                 this.gen = gen;
+                this.pdiag = pdiag;
                 task = System.Threading.Tasks.Task.Factory.StartNew(() => {
                     gen.AheadStarted?.Invoke();
-                    int before = MeshChartSegmentation.LocalPasses;
-                    count = gen.firstSegmentation(comp, budget, localFrom, () => abandoned, out labels, out saved);
-                    localPasses = MeshChartSegmentation.LocalPasses - before;
+                    long t0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    if (pdiag != null) {
+                        MeshChartSegmentation.DiagTag = "first_seg_ahead";
+                        MeshChartSegmentation.DiagPassId = pdiag.PassId;
+                        MeshChartSegmentation.OnDiagDone = s => pdiag.SegmentQueue.Enqueue(s);
+                    }
+                    try {
+                        int before = MeshChartSegmentation.LocalPasses;
+                        count = gen.firstSegmentation(comp, budget, localFrom, () => abandoned, out labels, out saved);
+                        localPasses = MeshChartSegmentation.LocalPasses - before;
+                    } finally {
+                        if (pdiag != null) {
+                            cpuMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+                            MeshChartSegmentation.OnDiagDone = null;
+                        }
+                    }
                 }, System.Threading.CancellationToken.None, System.Threading.Tasks.TaskCreationOptions.LongRunning,
                     System.Threading.Tasks.TaskScheduler.Default);
             }
 
-            internal int Take(out int[] labels, out MeshChartSegmentation.State saved)
+            internal int Take(out int[] labels, out MeshChartSegmentation.State saved, out double segCpuMs)
             {
                 task.GetAwaiter().GetResult();      // (an exception as the call itself would throw it)
                 // Compute asks the calling thread's count whether local growing was used
@@ -428,15 +588,18 @@ namespace g3
                 gen.AheadUsed++;
                 labels = this.labels;
                 saved = this.saved;
+                segCpuMs = cpuMs;
                 return count;
             }
 
             // where the charts were not asked for, their segmentation ends after its current pass; its errors do not matter
             public void Dispose()
             {
+                bool wasAbandoned = !task.IsCompleted;
                 abandoned = true;
                 try { task.Wait(); }
                 catch (AggregateException) { }
+                if (wasAbandoned && pdiag != null) pdiag.AheadAbandonedMs += cpuMs;
                 task.Dispose();
             }
         }
@@ -445,13 +608,34 @@ namespace g3
         const double SecondPassShare = 0.25;
 
         // the charts of a component; used: the number of charts of the first pass
-        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, out int used)
+        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, out int used, PassDiagTrace pdiag, int compIdx, int compCount)
         {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
             int[] labels;
-            int n = ahead != null ? ahead.Take(out labels, out half0) : firstSegmentation(comp, budget, localFrom, null, out labels, out half0);
-            List<Chart> result = splitCharts(comp, budget, false, n, labels);
+            long tSeg0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            double segCpuMs = 0;
+            int n;
+            if (ahead != null) {
+                n = ahead.Take(out labels, out half0, out segCpuMs);
+            } else {
+                if (pdiag != null) MeshChartSegmentation.DiagTag = "first_seg";
+                n = firstSegmentation(comp, budget, localFrom, null, out labels, out half0);
+                if (pdiag != null) segCpuMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tSeg0);
+            }
+            double segWallMs = pdiag != null ? TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tSeg0) : 0;
+            if (pdiag != null) {
+                pdiag.FirstSegWallMs += segWallMs;
+                pdiag.FirstSegCpuMs += segCpuMs;
+            }
+            if (comp.Count >= 10000) LogProg($"COMP {compIdx}/{compCount} n={comp.Count} FIRST_SEG charts={n} wallMs={segWallMs:F0} cpuMs={segCpuMs:F0}");
+
+            long tSp0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            List<Chart> result = splitCharts(comp, budget, false, n, labels, pdiag, true, compIdx, compCount);
+            double spMs = pdiag != null ? TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tSp0) : 0;
+            if (pdiag != null) pdiag.FirstSplitMs += spMs;
+            if (comp.Count >= 10000) LogProg($"COMP {compIdx}/{compCount} n={comp.Count} FIRST_SPLIT charts={result?.Count ?? -1} ms={spMs:F0}");
+
             used = 0;
             if (result == null)
                 return false;
@@ -463,14 +647,28 @@ namespace g3
             // where the limit stopped the splits, a second pass leaves half of the budget to them. Where most of the
             // surface is over the limits it cannot close the gap, at several times the work of the first
             if (over > 0 && used >= budget && budget > 1 && over <= SecondPassShare * areaOf(comp)) {
+                if (pdiag != null) pdiag.SecondPassRuns++;
                 string error = Error;
                 MeshChartSegmentation.State unused;
                 double maxAngle;
+                long t2S = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                if (pdiag != null) MeshChartSegmentation.DiagTag = "second_pass";
                 int m = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, budget - budget / 2, 0.1, 4, 1, out labels, out maxAngle,
                     half0, 0, out unused, localFrom);
-                List<Chart> half = splitCharts(comp, budget, true, m, labels);
-                if (half != null && areaOverLimits(half) < over)
+                double s2Ms = pdiag != null ? TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - t2S) : 0;
+                if (pdiag != null) pdiag.SecondPassSegMs += s2Ms;
+                if (comp.Count >= 10000) LogProg($"COMP {compIdx}/{compCount} n={comp.Count} SECOND_SEG charts={m} ms={s2Ms:F0}");
+                long t2P = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                List<Chart> half = splitCharts(comp, budget, true, m, labels, pdiag, false, compIdx, compCount);
+                double sp2Ms = pdiag != null ? TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - t2P) : 0;
+                if (pdiag != null) pdiag.SecondPassSplitMs += sp2Ms;
+                if (half != null && areaOverLimits(half) < over) {
                     result = half;
+                    if (pdiag != null) pdiag.SecondPassKept++;
+                } else {
+                    if (pdiag != null) pdiag.SecondPassThrownAway++;
+                }
+                if (comp.Count >= 10000) LogProg($"COMP {compIdx}/{compCount} n={comp.Count} SECOND_SPLIT charts={half?.Count ?? -1} ms={sp2Ms:F0}");
                 Error = error;
             }
             charts.AddRange(result);
@@ -488,7 +686,7 @@ namespace g3
 
         // the n charts of a segmentation, each flattened; then charts over the limits split while there are fewer than
         // budget, the worst first or breadth first. null if a chart has no injective flattening
-        List<Chart> splitCharts(List<int> comp, int budget, bool worstFirst, int n, int[] labels)
+        List<Chart> splitCharts(List<int> comp, int budget, bool worstFirst, int n, int[] labels, PassDiagTrace pdiag, bool isFirst, int compIdx, int compCount)
         {
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
@@ -509,23 +707,32 @@ namespace g3
             foreach (var r in regions)
                 if (r.Count > 0)
                     initial.Add(r);
+            long tFl0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Chart[] flat = flattenAll(initial);
+            if (pdiag != null && isFirst) pdiag.FirstFlattenAllMs += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tFl0);
             for (int k = 0; k < flat.Length; ++k)
                 add(initial[k], flat[k], k.ToString("D10", System.Globalization.CultureInfo.InvariantCulture), k);
 
+            long tLastProg = System.Diagnostics.Stopwatch.GetTimestamp();
             while (open.Count > 0 && leaves.Count < budget) {
                 var next = open.Min;
                 open.Remove(next);
                 List<int> region = leaves[next.Index].Region;
                 if (region.Count <= 1)
                     continue;
+                long tS2 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                if (pdiag != null) MeshChartSegmentation.DiagTag = "split_in_two";
                 int[] split;
-                if (MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split) != 2)
+                int splitCnt = MeshChartSegmentation.SplitInTwo(work, region, 0.1, out split);
+                if (pdiag != null && isFirst) { pdiag.FirstSplitInTwoCalls++; pdiag.FirstSplitInTwoMs += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tS2); }
+                if (splitCnt != 2)
                     continue;
                 var a = new List<int>(); var b = new List<int>();
                 for (int i = 0; i < region.Count; ++i) (split[i] == 0 ? a : b).Add(region[i]);
                 Chart parent = leaves[next.Index].Chart;
+                long tFh = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 Chart[] halves = flattenAll(new List<List<int>> { a, b }, parent);
+                if (pdiag != null && isFirst) pdiag.FirstFlattenAllMs += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tFh);
                 // The normals of a chart that only overlaps itself can differ on a few triangles only. Where taking
                 // those off does not cure the large rest, split after split takes a few more off it: cut the chart
                 // into two parts far apart instead (#4205)
@@ -534,15 +741,26 @@ namespace g3
                     && splitByDistanceInstead(region.Count, Math.Min(a.Count, b.Count), leaves.Count, budget)) {
                     splitByDistance(region, out a, out b);
                     ++DistanceSplits;
+                    if (pdiag != null && isFirst) pdiag.FirstDistanceSplits++;
+                    long tFd = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     halves = flattenAll(new List<List<int>> { a, b }, parent);
+                    if (pdiag != null && isFirst) pdiag.FirstFlattenAllMs += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tFd);
                 }
                 add(a, halves[0], next.Path + "0", next.Index);
                 add(b, halves[1], next.Path + "1", leaves.Count);
+                if (EnableProgress && comp.Count >= 10000) {
+                    long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (TicksToMs(now - tLastProg) >= 30000.0) {
+                        tLastProg = now;
+                        LogProg($"COMP {compIdx}/{compCount} SPLIT({(isFirst ? "1st" : "2nd")}) leaves={leaves.Count}/{budget} open={open.Count}");
+                    }
+                }
             }
 
             // by number of splits, then by place in the tree: the order does not depend on which chart was split first
             leaves.Sort((x, y) => compareInTree(x.Path, y.Path));
             var result = new List<Chart>(leaves.Count);
+            long tMi0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             foreach (var leaf in leaves) {
                 Chart c = leaf.Chart;
                 if (c == null || !c.Injective)
@@ -551,6 +769,7 @@ namespace g3
                     return null;
                 result.Add(c);
             }
+            if (pdiag != null && isFirst) pdiag.FirstMakeInjectiveMs += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tMi0);
             return result;
         }
 
@@ -1434,7 +1653,7 @@ namespace g3
             return accepted;
         }
 
-        void assemble()
+        void assemble(PassDiagTrace pdiag)
         {
             DMesh3 atlas; Vector2d[] uvArr; int[] toVArr, toTArr, chartOfArr; List<int[]> discToT; List<ChartInfo> infos; int overLimit;
             buildAtlas(charts, out atlas, out uvArr, out toVArr, out toTArr, out chartOfArr, out discToT, out infos, out overLimit);
@@ -1455,6 +1674,8 @@ namespace g3
             int preCollapsed = 0;
             ParameterizationDistortion preDistortion = null;
             if (Pack) {
+                long tPk0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                LogProg($"PACK START charts={charts.Count}");
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
                 ParameterizationResult pr = packer.Compute();
                 if (pr.Succeeded) {
@@ -1505,6 +1726,8 @@ namespace g3
                     }
                 } else
                     packError = "packing failed (" + pr.Status + "): " + pr.Error;   // fails closed below: the UVs are unpacked
+                if (pdiag != null) pdiag.PackMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tPk0);
+                LogProg($"PACK DONE ms={pdiag?.PackMs ?? 0:F0} outline={UsedOutlinePacking}");
             }
             if (!Pack && scaleExp != 0) {
                 // unpacked UVs are in surface lengths: back to the input's scale (the per-chart tests below use the unit-scale
@@ -1526,7 +1749,10 @@ namespace g3
                     SeamLength += 0.5 * atlas.GetVertex(ev.a).Distance(atlas.GetVertex(ev.b));
             }
 
+            long tDist0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             Distortion = preDistortion ?? ParameterizationDistortion.Compute(atlas, unitUV ?? UV);
+            long tOv0 = pdiag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            if (pdiag != null) pdiag.DistortionMs = TicksToMs(tOv0 - tDist0);
             if (Pack) {
                 Overlap = preOverlap ?? precomputedOverlap ?? UVOverlap.Compute(atlas, UV);
                 StoredOverlap = UVOverlap.Compute(atlas, storedUV(UV));
@@ -1540,6 +1766,7 @@ namespace g3
                     merge(StoredOverlap, UVOverlap.Compute(c.Disc, storedUV(c.UV)), discToAtlasT[ci]);
                 }
             }
+            if (pdiag != null) pdiag.OverlapMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tOv0);
             CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
             FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);
             bool overflow = false;

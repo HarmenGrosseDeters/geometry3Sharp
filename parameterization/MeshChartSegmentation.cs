@@ -90,6 +90,68 @@ namespace g3
             internal Vector3d[] Normals, Centers;
         }
 
+        public sealed class GrowDiagStats
+        {
+            public string Tag;
+            public int PassId;
+            public int ComponentTris;
+            public int LocalFrom;
+            public int MaxCharts;
+            public bool FromSaved;
+            public int ResultCharts;
+            public double ElapsedMs;
+            public bool AbandonedEarly;
+            public bool UsedBuckets;
+            public int FullGrowCalls;
+            public int FullInitial;
+            public int FullBeforeLocalCharts;
+            public int FullLocalDisabled;
+            public int FullPeriodic25Pct;
+            public int FullAroundOverHalf;
+            public int FullFlatOrFinal;
+            public int LocalRegrowCalls;
+            public long TrianglesVisitedFull;
+            public long TrianglesVisitedLocal;
+            public long QueuePushCalls;
+            public long PushRejectedBetter;
+            public long QueuePopCalls;
+            public long QueuePopStale;
+            public long BucketsWordScans;
+            public long BucketsSiftSteps;
+            public int BucketsMaxHeapSize;
+            public int BucketsDistinctTouched;
+            public double MsSetup;
+            public double MsFullGrow;
+            public double MsFullProxySeed;
+            public double MsFullWorst;
+            public double MsLocalAround;
+            public double MsLocalFlood;
+            public double MsLocalProxyScan;
+        }
+
+        public static volatile bool EnableDiag;
+        public static volatile bool EnableProgress;
+        internal static readonly System.Diagnostics.Stopwatch ProgClock = System.Diagnostics.Stopwatch.StartNew();
+        [ThreadStatic] internal static string DiagTag;
+        [ThreadStatic] internal static int DiagPassId;
+        [ThreadStatic] internal static Action<GrowDiagStats> OnDiagDone;
+        [ThreadStatic] public static GrowDiagStats ActiveDiag;
+
+        static double TicksToMs(long dt) => dt * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        internal static double ReadRssMb()
+        {
+            try {
+                foreach (string line in System.IO.File.ReadLines("/proc/self/status")) {
+                    if (line.StartsWith("VmRSS:", StringComparison.Ordinal)) {
+                        var parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && double.TryParse(parts[1], out double kb)) return kb / 1024.0;
+                    }
+                }
+            } catch { }
+            return -1;
+        }
+
         /// <summary>
         /// Segment, which can save and resume. saved: the state at saveAt charts (null if the segmentation stops
         /// below). Passed as `from` to a call with maxCharts = saveAt and otherwise the same arguments, it gives the
@@ -101,6 +163,20 @@ namespace g3
         {
             saved = null;
             int n = tris.Count;
+            GrowDiagStats diag = EnableDiag ? new GrowDiagStats {
+                Tag = DiagTag ?? "segment",
+                PassId = DiagPassId,
+                ComponentTris = n,
+                LocalFrom = localFrom,
+                MaxCharts = maxCharts,
+                FromSaved = from != null,
+                UsedBuckets = n >= BucketQueueFrom
+            } : null;
+            if (diag != null && n >= 20000) ActiveDiag = diag;
+            long tSeg0 = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            long tLastProg = System.Diagnostics.Stopwatch.GetTimestamp();
+            int nextProgCharts = 50;
+
             var local = new Dictionary<int, int>();
             for (int k = 0; k < n; ++k) local[tris[k]] = k;
             Vector3d[] nrm = new Vector3d[n], cen = new Vector3d[n];
@@ -163,49 +239,85 @@ namespace g3
             // add charts one at a time with one Lloyd iteration each, then converge with the full iterations
             maxAngleDeg = 0;
             bool final = from != null;      // a saved state is at its chart limit: only the converging is left
-            var work = new GrowWork(n, n >= BucketQueueFrom);
+            var work = new GrowWork(n, n >= BucketQueueFrom, diag);
             // large meshes: a new chart regrows only the split chart and its neighbours (local, #3452)
             LocalGrowth regions = n >= localFrom ? new LocalGrowth(n) : null;
             List<int> near = null;
             int lastFull = 0;
+            int fullReason = 0; // 0=initial, 1=beforeLocalCharts, 2=localDisabled, 3=periodic25pct, 4=aroundOverHalf, 5=flatOrFinal
+            if (diag != null) diag.MsSetup = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tSeg0);
+
+            try {
             while (true) {
-                if (abandon != null && abandon())
+                if (abandon != null && abandon()) {
+                    if (diag != null) diag.AbandonedEarly = true;
                     break;      // (the result is not wanted any more: it is incomplete)
+                }
                 if (near != null) {
                     ++LocalPasses;
-                    regions.Regrow(near, seeds, pN, pC, nbr, labels, cost, work, nrm, cen, area, minArea, sliverArea);
+                    if (diag != null) diag.LocalRegrowCalls++;
+                    regions.Regrow(near, seeds, pN, pC, nbr, labels, cost, work, nrm, cen, area, minArea, sliverArea, diag);
                 }
-                else for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
-                    grow(seeds, nbr, labels, cost, work);
-                    // update the proxies, then the seeds (triangle of least cost in each chart)
-                    int K = seeds.Count;
-                    var sumN = new Vector3d[K]; var sumC = new Vector3d[K]; var sumA = new double[K];
-                    for (int t = 0; t < n; ++t) {
-                        int k = labels[t];
-                        double w = Math.Max(area[t], minArea);
-                        sumN[k] += w * nrm[t]; sumC[k] += w * cen[t]; sumA[k] += w;
+                else {
+                    if (diag != null) {
+                        if (fullReason == 0) diag.FullInitial++;
+                        else if (fullReason == 1) diag.FullBeforeLocalCharts++;
+                        else if (fullReason == 2) diag.FullLocalDisabled++;
+                        else if (fullReason == 3) diag.FullPeriodic25Pct++;
+                        else if (fullReason == 4) diag.FullAroundOverHalf++;
+                        else diag.FullFlatOrFinal++;
                     }
-                    for (int k = 0; k < K; ++k) {
-                        double l = sumN[k].Length;
-                        pN[k] = l > 0 ? sumN[k] / l : pN[k];
-                        pC[k] = sumC[k] / sumA[k];
-                    }
-                    double[] bestCost = new double[K];
-                    for (int k = 0; k < K; ++k) bestCost[k] = double.PositiveInfinity;
-                    for (int t = 0; t < n; ++t) {
-                        double c = cost(t, labels[t]) / Math.Max(area[t], minArea);
-                        if (c < bestCost[labels[t]]) { bestCost[labels[t]] = c; seeds[labels[t]] = t; }
+                    for (int iter = 0; iter < (final ? Math.Max(1, lloydIterations) : 1); ++iter) {
+                        long tG = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                        if (diag != null) diag.FullGrowCalls++;
+                        grow(seeds, nbr, labels, cost, work, diag);
+                        long tP = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                        if (diag != null) diag.MsFullGrow += TicksToMs(tP - tG);
+                        // update the proxies, then the seeds (triangle of least cost in each chart)
+                        int K = seeds.Count;
+                        var sumN = new Vector3d[K]; var sumC = new Vector3d[K]; var sumA = new double[K];
+                        for (int t = 0; t < n; ++t) {
+                            int k = labels[t];
+                            double w = Math.Max(area[t], minArea);
+                            sumN[k] += w * nrm[t]; sumC[k] += w * cen[t]; sumA[k] += w;
+                        }
+                        for (int k = 0; k < K; ++k) {
+                            double l = sumN[k].Length;
+                            pN[k] = l > 0 ? sumN[k] / l : pN[k];
+                            pC[k] = sumC[k] / sumA[k];
+                        }
+                        double[] bestCost = new double[K];
+                        for (int k = 0; k < K; ++k) bestCost[k] = double.PositiveInfinity;
+                        for (int t = 0; t < n; ++t) {
+                            double c = cost(t, labels[t]) / Math.Max(area[t], minArea);
+                            if (c < bestCost[labels[t]]) { bestCost[labels[t]] = c; seeds[labels[t]] = t; }
+                        }
+                        if (diag != null) diag.MsFullProxySeed += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tP);
                     }
                 }
                 if (near == null) {
-                    grow(seeds, nbr, labels, cost, work);
+                    long tG = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    if (diag != null) diag.FullGrowCalls++;
+                    grow(seeds, nbr, labels, cost, work, diag);
+                    if (diag != null) diag.MsFullGrow += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tG);
                     lastFull = seeds.Count;
                     if (regions != null) regions.Stale = true;
+                }
+
+                if (EnableProgress && n >= 20000) {
+                    long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (seeds.Count >= nextProgCharts || TicksToMs(now - tLastProg) >= 15000.0) {
+                        nextProgCharts = seeds.Count + 50;
+                        tLastProg = now;
+                        Console.Error.WriteLine($"[t={ProgClock.Elapsed.TotalSeconds:F1}s rss={ReadRssMb():F0}MB] SEG tag={diag?.Tag ?? DiagTag} pass={DiagPassId} n={n} K={seeds.Count}/{maxCharts} fullGrows={diag?.FullGrowCalls ?? -1} localRegrows={diag?.LocalRegrowCalls ?? -1} trisFull={diag?.TrianglesVisitedFull ?? -1} trisLoc={diag?.TrianglesVisitedLocal ?? -1}");
+                        Console.Error.Flush();
+                    }
                 }
 
                 // worst triangle: largest normal deviation (ties, eg in a flat chart: farthest from the seed);
                 // slivers (eg from marching cubes) have arbitrary normals and do not count
                 // (and are never seeds: a chart seeded at a cap keeps a zero normal and stays a single cap)
+                long tW = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                 int worst = -1; double worstAngle = -1, worstDist = -1;
                 if (near != null)
                     regions.Worst(out worst, out worstAngle, out worstDist);
@@ -219,6 +331,7 @@ namespace g3
                             worst = t; worstAngle = ang; worstDist = dist;
                         }
                     }
+                if (diag != null) diag.MsFullWorst += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tW);
                 maxAngleDeg = Math.Max(worstAngle, 0);
                 bool needMore = seeds.Count < minCharts || worstAngle > maxNormalAngleDeg;
                 if (saved == null && seeds.Count == saveAt)
@@ -230,6 +343,7 @@ namespace g3
                 if (!needMore || !canAdd) {
                     if (final) break;
                     near = null;
+                    fullReason = 5;
                     final = true;     // converge, then check again
                     continue;
                 }
@@ -245,10 +359,26 @@ namespace g3
                         }
                 }
                 near = null;
-                if (regions != null && worstAngle >= 1e-3 && seeds.Count >= LocalCharts && 4 * (seeds.Count + 1) < 5 * lastFull)
+                if (regions == null) fullReason = 2;
+                else if (worstAngle < 1e-3) fullReason = 5;
+                else if (seeds.Count < LocalCharts) fullReason = 1;
+                else if (4 * (seeds.Count + 1) >= 5 * lastFull) fullReason = 3;
+                else {
+                    long tA = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
                     near = regions.Around(labels[worst], seeds, nbr, labels, nrm, cen, area, sliverArea);
+                    if (diag != null) diag.MsLocalAround += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tA);
+                    if (near == null) fullReason = 4;
+                }
                 seeds.Add(worst);
                 pN.Add(nrm[worst]); pC.Add(cen[worst]);
+            }
+            } finally {
+                if (diag != null) {
+                    diag.ResultCharts = seeds.Count;
+                    diag.ElapsedMs = TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tSeg0);
+                    OnDiagDone?.Invoke(diag);
+                    if (ActiveDiag == diag) ActiveDiag = null;
+                }
             }
             return seeds.Count;
         }
@@ -303,14 +433,17 @@ namespace g3
             void add() { members.Add(new List<int>()); worstTri.Add(-1); worstAngle.Add(-1); worstDist.Add(-1); }
 
             internal void Regrow(List<int> near, List<int> seeds, List<Vector3d> pN, List<Vector3d> pC, int[][] nbr, int[] labels,
-                Func<int, int, double> cost, GrowWork work, Vector3d[] nrm, Vector3d[] cen, double[] area, double minArea, double sliverArea)
+                Func<int, int, double> cost, GrowWork work, Vector3d[] nrm, Vector3d[] cen, double[] area, double minArea, double sliverArea, GrowDiagStats diag)
             {
                 int count = 0;
                 foreach (int k in near) {
                     foreach (int t in members[k]) released[count++] = t;
                     members[k].Clear();
                 }
-                flood(count, near, seeds, nbr, labels, cost, work);
+                long tF0 = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                flood(count, near, seeds, nbr, labels, cost, work, diag);
+                long tP0 = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                if (diag != null) diag.MsLocalFlood += TicksToMs(tP0 - tF0);
                 var sumN = new Vector3d[seeds.Count]; var sumC = new Vector3d[seeds.Count]; var sumA = new double[seeds.Count];
                 for (int i = 0; i < count; ++i) {
                     int t = released[i], k = labels[t];
@@ -329,28 +462,35 @@ namespace g3
                     double c = cost(t, k) / Math.Max(area[t], minArea);
                     if (c < best[k]) { best[k] = c; seeds[k] = t; }
                 }
-                flood(count, near, seeds, nbr, labels, cost, work);
+                long tF1 = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                if (diag != null) diag.MsLocalProxyScan += TicksToMs(tF1 - tP0);
+                flood(count, near, seeds, nbr, labels, cost, work, diag);
+                long tS0 = diag != null ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                if (diag != null) diag.MsLocalFlood += TicksToMs(tS0 - tF1);
                 for (int i = 0; i < count; ++i) members[labels[released[i]]].Add(released[i]);
                 if (rescan) {
                     rescan = false;
                     for (int k = 0; k < seeds.Count; ++k) scan(k, seeds, pN, nrm, cen, area, sliverArea);
                 } else
                     foreach (int k in near) scan(k, seeds, pN, nrm, cen, area, sliverArea);
+                if (diag != null) diag.MsLocalProxyScan += TicksToMs(System.Diagnostics.Stopwatch.GetTimestamp() - tS0);
             }
 
-            void flood(int count, List<int> near, List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost, GrowWork work)
+            void flood(int count, List<int> near, List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost, GrowWork work, GrowDiagStats diag)
             {
                 for (int i = 0; i < count; ++i) { labels[released[i]] = -1; work.Chart[released[i]] = -1; }
                 foreach (int k in near) labels[seeds[k]] = k;
                 foreach (int k in near)
                     foreach (int m in nbr[seeds[k]])
-                        if (labels[m] < 0) push(work, cost(m, k), m, k);
+                        if (labels[m] < 0) push(work, cost(m, k), m, k, diag);
                 double c; int t0, k0;
                 while (work.Queue.Pop(out c, out t0, out k0)) {
-                    if (labels[t0] >= 0) continue;
+                    if (diag != null) diag.QueuePopCalls++;
+                    if (labels[t0] >= 0) { if (diag != null) diag.QueuePopStale++; continue; }
                     labels[t0] = k0;
+                    if (diag != null) diag.TrianglesVisitedLocal++;
                     foreach (int m in nbr[t0])
-                        if (labels[m] < 0 && work.Chart[m] != k0) push(work, cost(m, k0), m, k0);
+                        if (labels[m] < 0 && work.Chart[m] != k0) push(work, cost(m, k0), m, k0, diag);
                 }
             }
 
@@ -386,15 +526,15 @@ namespace g3
             internal readonly GrowQueue Queue;
             internal readonly double[] Cost;
             internal readonly int[] Chart;
-            internal GrowWork(int n, bool buckets)
+            internal GrowWork(int n, bool buckets, GrowDiagStats diag = null)
             {
-                Queue = buckets ? (GrowQueue)new GrowBuckets() : new GrowHeap(Math.Max(16, n));
+                Queue = buckets ? (GrowQueue)new GrowBuckets(diag) : new GrowHeap(Math.Max(16, n), diag);
                 Cost = new double[n];
                 Chart = new int[n];
             }
         }
 
-        static void grow(List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost, GrowWork work)
+        static void grow(List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost, GrowWork work, GrowDiagStats diag)
         {
             int n = labels.Length;
             for (int t = 0; t < n; ++t) { labels[t] = -1; work.Chart[t] = -1; }
@@ -404,27 +544,32 @@ namespace g3
             }
             for (int k = 0; k < seeds.Count; ++k)
                 foreach (int m in nbr[seeds[k]])
-                    if (labels[m] < 0) push(work, cost(m, k), m, k);
+                    if (labels[m] < 0) push(work, cost(m, k), m, k, diag);
             double c; int t0, k0;
             while (heap.Pop(out c, out t0, out k0)) {
-                if (labels[t0] >= 0) continue;
+                if (diag != null) diag.QueuePopCalls++;
+                if (labels[t0] >= 0) { if (diag != null) diag.QueuePopStale++; continue; }
                 labels[t0] = k0;
+                if (diag != null) diag.TrianglesVisitedFull++;
                 foreach (int m in nbr[t0])
-                    if (labels[m] < 0 && work.Chart[m] != k0) push(work, cost(m, k0), m, k0);
+                    if (labels[m] < 0 && work.Chart[m] != k0) push(work, cost(m, k0), m, k0, diag);
             }
         }
 
         // an entry that does not come before one already in the heap for the same triangle would never label it
-        static void push(GrowWork work, double cost, int tri, int chart)
+        static void push(GrowWork work, double cost, int tri, int chart, GrowDiagStats diag)
         {
             int best = work.Chart[tri];
             if (best >= 0) {
                 int r = cost.CompareTo(work.Cost[tri]);
-                if (r > 0 || (r == 0 && chart >= best))
+                if (r > 0 || (r == 0 && chart >= best)) {
+                    if (diag != null) diag.PushRejectedBetter++;
                     return;
+                }
             }
             work.Cost[tri] = cost;
             work.Chart[tri] = chart;
+            if (diag != null) diag.QueuePushCalls++;
             work.Queue.Push(cost, tri, chart);
         }
 
@@ -443,6 +588,9 @@ namespace g3
             readonly Entry[][] heaps = new Entry[N][];
             readonly int[] counts = new int[N];
             readonly ulong[] used = new ulong[N >> 6], usedWords = new ulong[N >> 12];
+            readonly GrowDiagStats diag;
+
+            internal GrowBuckets(GrowDiagStats diag = null) { this.diag = diag; }
 
             static bool less(in Entry x, in Entry y) => GrowHeap.less(x.C, x.T, x.K, y.C, y.T, y.K);
 
@@ -465,11 +613,16 @@ namespace g3
                 int b = cost > 0 ? (int)(BitConverter.DoubleToInt64Bits(cost) >> 44) : 0;
                 Entry[] h = heaps[b];
                 int i = counts[b]++;
-                if (h == null) h = heaps[b] = new Entry[4];
+                if (h == null) {
+                    h = heaps[b] = new Entry[4];
+                    if (diag != null) diag.BucketsDistinctTouched++;
+                }
                 else if (i == h.Length) { Array.Resize(ref h, 2 * i); heaps[b] = h; }
+                if (diag != null && i + 1 > diag.BucketsMaxHeapSize) diag.BucketsMaxHeapSize = i + 1;
                 if (i == 0) { used[b >> 6] |= 1UL << (b & 63); usedWords[b >> 12] |= 1UL << ((b >> 6) & 63); }
                 var e = new Entry { C = cost, T = tri, K = chart };
                 while (i > 0) {
+                    if (diag != null) diag.BucketsSiftSteps++;
                     int parent = (i - 1) >> 1;
                     if (!less(e, h[parent])) break;
                     h[i] = h[parent];
@@ -481,6 +634,7 @@ namespace g3
             internal override bool Pop(out double cost, out int tri, out int chart)
             {
                 for (int j = 0; j < usedWords.Length; ++j) {
+                    if (diag != null) diag.BucketsWordScans++;
                     if (usedWords[j] == 0) continue;
                     int w = (j << 6) + lowestBit(usedWords[j]);
                     int b = (w << 6) + lowestBit(used[w]);
@@ -491,6 +645,7 @@ namespace g3
                         Entry last = h[count];
                         int i = 0;
                         while (true) {
+                            if (diag != null) diag.BucketsSiftSteps++;
                             int ch = 2 * i + 1;
                             if (ch >= count) break;
                             if (ch + 1 < count && less(h[ch + 1], h[ch])) ++ch;
@@ -514,7 +669,8 @@ namespace g3
         internal sealed class GrowHeap : GrowQueue
         {
             double[] c; int[] t, k; int count;
-            internal GrowHeap(int capacity) { c = new double[capacity]; t = new int[capacity]; k = new int[capacity]; }
+            readonly GrowDiagStats diag;
+            internal GrowHeap(int capacity, GrowDiagStats diag = null) { c = new double[capacity]; t = new int[capacity]; k = new int[capacity]; this.diag = diag; }
             internal static bool less(double c1, int t1, int k1, double c2, int t2, int k2)
             {
                 int r = c1.CompareTo(c2);
@@ -527,6 +683,7 @@ namespace g3
                 if (count == c.Length) { Array.Resize(ref c, count * 2); Array.Resize(ref t, count * 2); Array.Resize(ref k, count * 2); }
                 int i = count++;
                 while (i > 0) {
+                    if (diag != null) diag.BucketsSiftSteps++;
                     int parent = (i - 1) >> 1;
                     if (!less(cost, tri, chart, c[parent], t[parent], k[parent])) break;
                     c[i] = c[parent]; t[i] = t[parent]; k[i] = k[parent];
@@ -543,6 +700,7 @@ namespace g3
                     double lc = c[count]; int lt = t[count], lk = k[count];
                     int i = 0;
                     while (true) {
+                        if (diag != null) diag.BucketsSiftSteps++;
                         int ch = 2 * i + 1;
                         if (ch >= count) break;
                         if (ch + 1 < count && less(c[ch + 1], t[ch + 1], k[ch + 1], c[ch], t[ch], k[ch])) ++ch;
