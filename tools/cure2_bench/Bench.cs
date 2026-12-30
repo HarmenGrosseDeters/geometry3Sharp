@@ -217,6 +217,7 @@ class Bench
         var poly = new[] { Vector3d.Zero, new Vector3d(L, 0, 0), new Vector3d(L, L, 0), new Vector3d(L, L, L) };
 
         var trackedBooleans = new List<ExactMeshBoolean>();
+        var totalPhases = new Dictionary<string, long>();
         long alloc0 = GC.GetTotalAllocatedBytes(true);
         var pause0 = GC.GetTotalPauseDuration();
         int g0_0 = GC.CollectionCount(0), g1_0 = GC.CollectionCount(1), g2_0 = GC.CollectionCount(2);
@@ -235,8 +236,15 @@ class Bench
             ok = sv.Compute();
             status = sv.Status.ToString();
             error = sv.Error ?? "";
-            foreach (var eb in trackedBooleans)
+            foreach (var eb in trackedBooleans) {
                 SumArrPhases(eb.PhaseMilliseconds, ref arrMs, ref isectMs, ref crossMs, ref predMs, ref triangMs);
+                if (eb.PhaseMilliseconds != null) {
+                    foreach (var kv in eb.PhaseMilliseconds) {
+                        totalPhases.TryGetValue(kv.Key, out long cur);
+                        totalPhases[kv.Key] = cur + kv.Value;
+                    }
+                }
+            }
             if (sv.Result != null) { outTris = sv.Result.TriangleCount; hash = MeshHash(sv.Result); }
         } catch (Exception ex) {
             status = "Exception:" + ex.GetType().Name;
@@ -258,6 +266,7 @@ class Bench
             bool_count = trackedBooleans.Count, ok, status, error, out_tris = outTris, hash,
             wall_s = wallS, cpu_s = cpuS, arr_ms = arrMs, arr_share = wallS > 0 ? (arrMs / 1000.0) / wallS : 0,
             isect_ms = isectMs, cross_ms = crossMs, predict_ms = predMs, triang_ms = triangMs,
+            phases = totalPhases.OrderBy(kv => kv.Key).ToDictionary(kv => kv.Key, kv => kv.Value),
             gc_pause_ms = gcPauseMs, gc0, gc1, gc2, cpu_mhz_before = mhz0, cpu_mhz_after = mhz1,
             peak_hwm_mb = hwmMb, alloc_mb = allocMb, gc_after_mb = gcAfterMb, ex_type = exType, ex_msg = exMsg
         };
@@ -266,12 +275,15 @@ class Bench
         return 0;
     }
 
-    static int RunSweepBatch(string cfg, int threads, int rep, string commit, string modelsDir, string manifestPath, string outJson)
+    static int RunSweepBatch(string cfg, int threads, int rep, string commit, string modelsDir, string manifestPath, string onlyIdCsv, string outJson)
     {
         if (Environment.ProcessorCount != threads)
             throw new InvalidOperationException($"Expected ProcessorCount={threads}, got {Environment.ProcessorCount}");
         ApplyCfg(cfg);
         Warmup();
+        HashSet<string> only = null;
+        if (!string.IsNullOrWhiteSpace(onlyIdCsv) && onlyIdCsv != "all")
+            only = new HashSet<string>(onlyIdCsv.Split(',', StringSplitOptions.RemoveEmptyEntries));
         string cpuModel = ReadCpuModel();
         var records = new List<object>();
         var proc = Process.GetCurrentProcess();
@@ -281,6 +293,7 @@ class Bench
             var p = raw.Split('\t');
             if (p[0] != "sweep") continue;
             string id = p[1];
+            if (only != null && !only.Contains(id)) continue;
             DMesh3 mesh = new DMesh3(StandardMeshReader.ReadMergedMesh(Path.Combine(modelsDir, id + ".stl")), true);
             double L = 0.5 * mesh.GetBounds().DiagonalLength;
             var poly = new[] { Vector3d.Zero, new Vector3d(L, 0, 0), new Vector3d(L, L, 0), new Vector3d(L, L, L) };
@@ -508,7 +521,9 @@ class Bench
         if (args[0] == "mem-canary") return RunMemCanary(int.Parse(args[1]), args[2]);
         if (args[0] == "local-verify") return RunLocalVerify();
         if (args[0] == "bool-batch") return RunBoolBatch(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7], args[8]);
-        if (args[0] == "sweep-batch") return RunSweepBatch(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7]);
+        if (args[0] == "sweep-batch") return args.Length >= 9
+            ? RunSweepBatch(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7], args[8])
+            : RunSweepBatch(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], "all", args[7]);
         if (args[0] == "sweep") return RunSweep(args[1], int.Parse(args[2]), int.Parse(args[3]), args[4], args[5], args[6], args[7]);
         if (args[0] == "par-scaling") return RunParScaling(args[1], int.Parse(args[2]), args[3], int.Parse(args[4]), args[5], args[6], args[7]);
         return 2;

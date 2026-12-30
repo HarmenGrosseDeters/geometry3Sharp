@@ -1,13 +1,13 @@
 name: Benchmark A/B
 
-# Cure 2 (#4570) cure1 vs cap128 GitHub-runner benchmark (3 alternating rounds) on branch test/4570-cure2-four-runs only.
+# Cure 2 (#4570) short8 (n=10) + 76391/66480 index-bucket profile suite on branch test/4570-cure2-four-runs only.
 # Manual only (workflow_dispatch, no other trigger). Thingi10K meshes are fetched at run time into
 # $RUNNER_TEMP/thingi, never committed or uploaded, and deleted unconditionally at the end of each job.
 on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Optional single job name (empty = all 3 jobs: 76391_t4, 66480_t4, sweep_bool_t4)'
+        description: 'Optional single job name (empty = all 3 jobs: short8_t4, profile_76391_t4, profile_66480_t4)'
         default: ''
         type: string
 
@@ -28,9 +28,9 @@ jobs:
       max-parallel: 4
       matrix:
         job:
-          - 76391_t4
-          - 66480_t4
-          - sweep_bool_t4
+          - short8_t4
+          - profile_76391_t4
+          - profile_66480_t4
     steps:
       - name: Skip unselected job
         id: sel
@@ -70,15 +70,17 @@ jobs:
         if: steps.sel.outputs.run == 'true'
         with:
           dotnet-version: 10.0.x
-      - name: Patch gParallel for per-thread busy logging
+      - name: Patch gParallel and ExactMeshArrangement (gated diagnostics)
         id: patch
         if: steps.sel.outputs.run == 'true'
         run: |
           set -euo pipefail
           python3 bench/tools/cure2_bench/patch_gparallel.py lib_cure1/core/gParallel.cs
           python3 bench/tools/cure2_bench/patch_gparallel.py bench/core/gParallel.cs
+          python3 bench/tools/cure2_bench/patch_bucket_profile.py lib_cure1/mesh_ops/ExactMeshArrangement.cs
           sha=$(sha256sum bench/tools/cure2_bench/patch_gparallel.py | cut -c1-16)
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          bsha=$(sha256sum bench/tools/cure2_bench/patch_bucket_profile.py | cut -c1-16)
+          echo "sha=${sha}+b${bsha}" >> "$GITHUB_OUTPUT"
       - name: Build cure1 and variants
         if: steps.sel.outputs.run == 'true'
         run: |
@@ -116,6 +118,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && steps.sel.outputs.run == 'true'
         with:
-          name: cure2-4runs-${{ matrix.job }}
+          name: cure2-followup-${{ matrix.job }}
           path: ${{ runner.temp }}/out
           retention-days: 7

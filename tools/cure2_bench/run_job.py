@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Runner for #4570 Cure 2 three-job A/B GitHub Actions suite.
+"""Runner for #4570 Cure 2 GitHub Actions benchmark suites.
 
-Jobs (3 total):
-  - 76391_t4:       cure1 vs cap128 (3 alternating rounds, 4t)
-  - 66480_t4:       cure1 vs cap128 (3 alternating rounds, 4t)
-  - sweep_bool_t4:  cure1 vs cap128 for sweep-batch (10) AND bool-batch (30) (3 alternating rounds each, 4t)
+Active jobs in benchmark-ab.yml (3 total):
+  - short8_t4:         cure1 vs cap128 for the 8 slower short cases (10 alternating rounds, 4t)
+  - profile_76391_t4:  1 cure1 pass with G3_PROFILE_BUCKETS=1 + G3_LOG_LOOP_THREADS=1
+  - profile_66480_t4:  1 cure1 pass with G3_PROFILE_BUCKETS=1 + G3_LOG_LOOP_THREADS=1
 
+Also retains earlier 3-job modes (76391_t4, 66480_t4, sweep_bool_t4).
 Never commits meshes or emits local filesystem paths in JSON/Markdown outputs.
 Downloads required Thingi10K STLs into a temp cache and deletes them unconditionally on exit.
 """
@@ -23,6 +24,8 @@ from pathlib import Path
 
 THINGI_URL = "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/2d5d3b2f3cd3711028ad75b12788c13b25559ec6/raw_meshes/{id}.stl"
 VARIANTS = ["cure1", "cap128"]
+SHORT_BOOL_IDXS = [5, 6, 10, 11, 12, 14, 19]
+SHORT_SWEEP_IDS = ["1312968"]
 
 
 def read_core_topology():
@@ -200,10 +203,11 @@ def run_mem_canary(dll: str, out_dir: Path):
     return canary
 
 
-def run_cmd(cmd, threads, timeout, models_dir, log_loops=True):
+def run_cmd(cmd, threads, timeout, models_dir, log_loops=True, profile_buckets=False, bucket_lines=None):
     env = os.environ.copy()
     env["DOTNET_PROCESSOR_COUNT"] = str(threads)
     env["G3_LOG_LOOP_THREADS"] = "1" if log_loops else "0"
+    env["G3_PROFILE_BUCKETS"] = "1" if profile_buckets else "0"
     t0 = time.monotonic()
     loop_lines = []
     rc = -1
@@ -213,6 +217,9 @@ def run_cmd(cmd, threads, timeout, models_dir, log_loops=True):
         for line in (proc.stdout or "").splitlines():
             if line.startswith("[LOOP]"):
                 loop_lines.append(line)
+            elif line.startswith("[BUCKET]"):
+                if bucket_lines is not None:
+                    bucket_lines.append(line)
             else:
                 print("  " + line, flush=True)
         if proc.stderr:
@@ -264,7 +271,44 @@ def append_batch_table(lines, title, results):
         lines.append(f"| `{cfg}` | {len(xs)} | {w:.2f} | {fmt_spread(ws, 2)} | {fmt_pct(w, c1w)} | {a:.2f} | {fmt_pct(a, c1a)} | {i:.2f} | {cpt:.2f} | {cp:.1f} | {gc:.0f} | {hw:.1f} | {fmt_spread(hws, 1)} |")
 
 
-def run_ab_batch(kind, prefix, ids, threads, rounds, timeout, time_guard_s, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches):
+def append_per_case_table(lines, title, results, id_field):
+    lines.append("")
+    lines.append(f"### {title}")
+    lines.append("| case | n | cure1_ms (spread) | cap128_ms (spread) | d_wall | arr_c1/c128_ms (d_arr) | isect_c1/c128_ms | c+p+t_c1/c128_ms (d_cpt) | limit +3% |")
+    lines.append("|---|---:|---|---|---:|---|---|---|---|")
+    by_case = defaultdict(lambda: defaultdict(list))
+    order = []
+    seen = set()
+    for d in results:
+        cfg = d["cfg"]
+        for x in d.get("runs", []):
+            key = f"{'bool' if id_field == 'pair' else 'sweep'}:{x[id_field]}"
+            if key not in seen:
+                seen.add(key)
+                order.append(key)
+            by_case[key][cfg].append(x)
+    for key in order:
+        c1 = by_case[key]["cure1"]
+        c2 = by_case[key]["cap128"]
+        w1 = [x["wall_s"] * 1000.0 for x in c1]
+        w2 = [x["wall_s"] * 1000.0 for x in c2]
+        a1 = med([x["arr_ms"] for x in c1])
+        a2 = med([x["arr_ms"] for x in c2])
+        i1 = med([x["isect_ms"] for x in c1])
+        i2 = med([x["isect_ms"] for x in c2])
+        t1 = med([x["cross_ms"] + x["predict_ms"] + x["triang_ms"] for x in c1])
+        t2 = med([x["cross_ms"] + x["predict_ms"] + x["triang_ms"] for x in c2])
+        mw1, mw2 = med(w1), med(w2)
+        dw = (mw2 - mw1) / mw1 * 100.0 if mw1 > 0 else 0.0
+        flag = "MISS" if dw > 3.0 else "pass"
+        lines.append(
+            f"| `{key}` | {len(c1)}/{len(c2)} | {mw1:.1f} ({fmt_spread(w1, 1)}) | {mw2:.1f} ({fmt_spread(w2, 1)}) "
+            f"| {dw:+.1f}% | {a1:.0f}/{a2:.0f} ({fmt_pct(a2, a1)}) | {i1:.0f}/{i2:.0f} "
+            f"| {t1:.0f}/{t2:.0f} ({fmt_pct(t2, t1)}) | {flag} |"
+        )
+
+
+def run_ab_batch(kind, prefix, ids, threads, rounds, timeout, time_guard_s, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches, only_csv="all"):
     results = []
     completed = 0
     reason = ""
@@ -278,9 +322,9 @@ def run_ab_batch(kind, prefix, ids, threads, rounds, timeout, time_guard_s, t_jo
             dll, commit = (args.dll_cure1, args.commit_cure1) if cfg == "cure1" else (args.dll_variants, args.commit_variants)
             out_json = out_dir / f"{prefix}_r{r}_{cfg}.json"
             if kind == "bool-batch":
-                cmd = ["dotnet", dll, "bool-batch", cfg, str(threads), str(r), commit, str(models_dir), str(manifest), "all", str(out_json)]
+                cmd = ["dotnet", dll, "bool-batch", cfg, str(threads), str(r), commit, str(models_dir), str(manifest), only_csv, str(out_json)]
             elif kind == "sweep-batch":
-                cmd = ["dotnet", dll, "sweep-batch", cfg, str(threads), str(r), commit, str(models_dir), str(manifest), str(out_json)]
+                cmd = ["dotnet", dll, "sweep-batch", cfg, str(threads), str(r), commit, str(models_dir), str(manifest), only_csv, str(out_json)]
             else:
                 cmd = ["dotnet", dll, "sweep", cfg, str(threads), str(r), commit, ids[0], str(models_dir), str(out_json)]
             print(f"RUN {prefix} r={r} cfg={cfg} t={threads} commit={commit[:12]}", flush=True)
@@ -400,8 +444,15 @@ def main():
     if args.job in ("76391_t4", "66480_t4"):
         model = args.job.split("_")[0]
         fetch_ids = [model]
+    elif args.job in ("profile_76391_t4", "profile_66480_t4"):
+        model = args.job.split("_")[1]
+        fetch_ids = [model]
     elif args.job == "sweep_bool_t4":
         fetch_ids = sorted({s["id"] for s in sweeps} | {b["idA"] for b in bools} | {b["idB"] for b in bools})
+    elif args.job == "short8_t4":
+        s_bools = [b for b in bools if b["idx"] in SHORT_BOOL_IDXS]
+        s_sweeps = [s for s in sweeps if s["id"] in SHORT_SWEEP_IDS]
+        fetch_ids = sorted({s["id"] for s in s_sweeps} | {b["idA"] for b in s_bools} | {b["idB"] for b in s_bools})
     else:
         raise ValueError(f"Unknown job: {args.job}")
 
@@ -470,6 +521,67 @@ def main():
                 lines.append(f"- **Stopped early:** {stopped_early_reason}")
             append_batch_table(lines, "Ordinary Sweeps (10 models, 4 threads)", sw_res)
             append_batch_table(lines, "Ordinary Booleans (30 pairs, 4 threads)", bo_res)
+
+        elif args.job == "short8_t4":
+            bool_csv = ",".join(str(x) for x in SHORT_BOOL_IDXS)
+            sweep_csv = ",".join(SHORT_SWEEP_IDS)
+            bo_res, bo_comp, bo_reason = run_ab_batch("bool-batch", "short_bool_t4", [], 4, 10, 240, 18 * 60, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches, only_csv=bool_csv)
+            sw_res, sw_comp, sw_reason = run_ab_batch("sweep-batch", "short_sweep_t4", [], 4, 10, 240, 24 * 60, t_job0, args, models_dir, manifest, out_dir, cpu_model, hashes, mismatches, only_csv=sweep_csv)
+            all_results.extend(bo_res)
+            all_results.extend(sw_res)
+            completed_summary = f"bool {bo_comp}/10, sweep {sw_comp}/10"
+            stopped_early_reason = "; ".join(x for x in (bo_reason, sw_reason) if x)
+            total_execs = sum(len(d.get("runs", [])) for d in all_results)
+            lines.append(f"- **Threads:** `4` | **Rounds completed:** `{completed_summary}` | **Executions:** `{total_execs}` | **Bit-identity mismatches:** `{len(mismatches)}`")
+            if stopped_early_reason:
+                lines.append(f"- **Stopped early:** {stopped_early_reason}")
+            append_per_case_table(lines, "Short Boolean Cases (7 pairs, n=10 alternating)", bo_res, "pair")
+            append_per_case_table(lines, "Short Sweep Case (1 model, n=10 alternating)", sw_res, "id")
+            append_batch_table(lines, "Batch Totals — 7 Boolean Pairs (4 threads)", bo_res)
+            append_batch_table(lines, "Batch Totals — 1 Sweep Model (4 threads)", sw_res)
+
+        elif args.job in ("profile_76391_t4", "profile_66480_t4"):
+            model = args.job.split("_")[1]
+            out_json = out_dir / f"{args.job}_cure1.json"
+            cmd = ["dotnet", args.dll_cure1, "sweep", "cure1", "4", "1", args.commit_cure1, model, str(models_dir), str(out_json)]
+            print(f"RUN {args.job} cfg=cure1 t=4 commit={args.commit_cure1[:12]} (G3_PROFILE_BUCKETS=1)", flush=True)
+            bucket_lines = []
+            rc, dt, loop_lines = run_cmd(cmd, 4, 900, models_dir, log_loops=True, profile_buckets=True, bucket_lines=bucket_lines)
+            if out_json.exists() and out_json.stat().st_size > 0:
+                data = sanitize_row(json.loads(out_json.read_text(encoding="utf-8")))
+            else:
+                data = {
+                    "kind": "sweep-profile", "cfg": "cure1", "commit": args.commit_cure1, "cpu_model": cpu_model,
+                    "threads": 4, "rep": 1, "id": model, "status": f"ExitCode:{rc}",
+                    "wall_s": dt, "cpu_s": 0.0, "arr_ms": 0, "phases": {},
+                }
+            data["returncode"] = rc
+            data["loop_logs"] = loop_lines
+            data["bucket_logs"] = bucket_lines
+            out_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            all_results.append(data)
+            completed_summary = f"1/1 (status={data.get('status','?')})"
+            lines.append(f"- **Model:** `{model}` | **Threads:** `4` | **Status:** `{data.get('status','?')}` | **Wall:** `{data.get('wall_s',0):.2f}s` | **CPU:** `{data.get('cpu_s',0):.1f}s` | **Peak HWM:** `{data.get('peak_hwm_mb',-1):.1f} MB` | **Hash:** `{data.get('hash','')}`")
+            lines.append(f"- **Bucket lines:** `{len(bucket_lines)}` | **Loop lines (>=50ms):** `{len(loop_lines)}`")
+            if data.get("phases"):
+                lines.append("")
+                lines.append("### Phases (ms, summed across tracked booleans)")
+                lines.append("| phase | ms |")
+                lines.append("|---|---:|")
+                for k, v in sorted(data["phases"].items(), key=lambda kv: -kv[1]):
+                    lines.append(f"| `{k}` | {v} |")
+            if bucket_lines:
+                lines.append("")
+                lines.append("### Index Bucket & Guided Chunk Profile (`[BUCKET]`)")
+                lines.append("```text")
+                lines.extend(bucket_lines)
+                lines.append("```")
+            if loop_lines:
+                lines.append("")
+                lines.append("### Per-Thread Loop Logs (`[LOOP]`)")
+                lines.append("```text")
+                lines.extend(loop_lines)
+                lines.append("```")
     finally:
         if models_dir.exists():
             shutil.rmtree(models_dir, ignore_errors=True)
