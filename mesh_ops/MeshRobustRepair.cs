@@ -625,7 +625,7 @@ namespace gs
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
-            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength), or an alpha wrap closed over more than SmallLossMarkShare of what one can see (CoveredSurfaceShare)
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength), or an alpha wrap closed over more than SmallLossMarkShare of what one can see (CoveredSurfaceShare), or the inside of a thin shell is solid: more than 1.25 times the volume of the file's solids
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
@@ -637,7 +637,7 @@ namespace gs
             OpenSpaceFilled = 128,
             /// <summary>
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
-            /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
+            /// ThickenedSurfaceShare); or a thin solid, eg a plate or a shell, became a thick one there: the result has more than 1.25 times the volume of the file's solids; or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
             ThickenedSurface = 256,
             /// <summary>
