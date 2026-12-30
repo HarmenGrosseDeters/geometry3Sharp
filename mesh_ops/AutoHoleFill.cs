@@ -17,6 +17,9 @@ namespace gs
     /// intersections with the mesh; a true Apply() has none (a false one leaves the mesh's triangles as they were).
     /// Using MinimalHoleFill directly is equivalent except for the fallbacks.
     ///
+    /// A true Apply() does not say that the fill has the shape that was there before: what a large hole held cannot be
+    /// known from its boundary.
+    ///
     /// Also contains prototype of filler that decomposes hole into spans based on normals and
     /// then uses PlanarSpansFiller. See comments, is not really functional.
     /// 
