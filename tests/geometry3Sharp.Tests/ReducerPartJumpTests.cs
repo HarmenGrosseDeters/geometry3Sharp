@@ -110,7 +110,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
             string before = Sides(Numbered(m));
             Assert.Equal(hollow ? "1+ 2=1;2-;" : "1+;2+;", before);
-            new Reducer(m) { PreventSelfIntersections = true }.ReduceToTriangleCount(23);
+            new Reducer(m) { PreventSelfIntersections = true, KeepShape = false }.ReduceToTriangleCount(23);
             Assert.True(m.TriangleCount < 60, "still reduced: " + m.TriangleCount);
             Assert.Equal((before, ""), (Sides(m), MeshRobustRepair.NotCleanReason(m)));
         }

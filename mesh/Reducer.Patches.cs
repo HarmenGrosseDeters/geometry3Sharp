@@ -150,8 +150,8 @@ namespace g3
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
 
-        // a Reducer for a step inside another operation: on one core, whatever the size. Those run several reductions at once themselves, and their results were judged with this one
-        internal static Reducer OnOneCore(DMesh3 mesh) { return new Reducer(mesh) { PatchMode = ReducerPatchMode.Off }; }
+        // a Reducer for a step inside another operation: on one core, whatever the size, and count first. Those run several reductions at once themselves, and their results were judged with this one
+        internal static Reducer OnOneCore(DMesh3 mesh) { return new Reducer(mesh) { PatchMode = ReducerPatchMode.Off, KeepShape = false }; }
 
         // why the patches can't be used with these settings, or null
         string patches_not_supported()
@@ -159,7 +159,7 @@ namespace g3
             if (GetType() != typeof(Reducer)) return "subclass";
             if (ReduceMode == TargetModes.VertexCount) return "ReduceToVertexCount";
             if (ReduceMode == TargetModes.MinEdgeLength) return "ReduceToEdgeLength";
-            if (MaxDeviation > 0) return "MaxDeviation";       // (MaxDeviationTwoSided does nothing without it)
+            if (MaxDeviation > 0) return repeatsForShape ? "KeepShape" : "MaxDeviation";       // (MaxDeviationTwoSided does nothing without it)
             if (SampleDeviation > 0) return "SampleDeviation";
             if (PairCoincidentVertices) return "PairCoincidentVertices";
             if (KeepClearOf != null) return "KeepClearOf";

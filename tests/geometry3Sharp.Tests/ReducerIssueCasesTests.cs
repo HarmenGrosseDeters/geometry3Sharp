@@ -231,7 +231,7 @@ namespace geometry3Sharp.Tests
             var rnd = new Random(seed);
             DMesh3 input = Grid(4, 3, (i, j) => seed == 0 ? 0 : 0.3 * rnd.NextDouble());
             Assert.Equal(24, input.TriangleCount);
-            DMesh3 result = Reduced(input, rd => rd.ReduceToTriangleCount(10));
+            DMesh3 result = Reduced(input, rd => { rd.KeepShape = false; rd.ReduceToTriangleCount(10); });
             var r = new List<string>();
             CheckBasic(result, input, r);
             if (result.TriangleCount > 10) r.Add($"{result.TriangleCount} triangles, target 10");
@@ -425,7 +425,7 @@ namespace geometry3Sharp.Tests
                 parts.Add(Cylinder(new Vector3d(12 + 0.05 * k, 0.03 * (k % 7), 0.02 * k), 0.01, 0.02, 8));
             DMesh3 input = Append(parts.ToArray());
             DMesh3 result = null;
-            bool finished = Timed.Finishes(() => result = Reduced(input, rd => rd.ReduceToTriangleCount(10)), TimeSpan.FromSeconds(10));
+            bool finished = Timed.Finishes(() => result = Reduced(input, rd => { rd.KeepShape = false; rd.ReduceToTriangleCount(10); }), TimeSpan.FromSeconds(10));
             var r = new List<string>();
             if (!finished) r.Add("did not finish within 10 s");
             else {

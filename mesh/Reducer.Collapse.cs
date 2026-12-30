@@ -373,6 +373,10 @@ namespace g3
                     retVal = ProcessResult.Ignored_CannotCollapse;
                     goto skip_to_end;
                 }
+                if (volumeLimit < double.PositiveInfinity && collapse_changes_volume_too_far(sa, sb, vNewPos)) {
+                    retVal = ProcessResult.Ignored_ExceedsDeviation;
+                    goto skip_to_end;
+                }
                 bool checkDevHere = (localDevVerts == null) || is_marked(localDevVerts, sa, sb, -1, -1);
                 if (checkDevHere && SampleDeviation > 0 && SampleReference != null && collapse_samples_far(sa, sb, vNewPos)) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
@@ -437,6 +441,7 @@ namespace g3
 			if ( result == MeshResult.Ok ) {
 				collapseToV = iKeep;
 				mesh.SetVertex(iKeep, vNewPos);
+                volumeChange = volumeChangeNext;
                 if (collapseLog != null) {
                     collapseLog.Add(new Index2i(iKeep, iCollapse));
                     collapsePositions.Add(vNewPos);

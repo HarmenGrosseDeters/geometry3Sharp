@@ -67,6 +67,12 @@ namespace g3
         /// <summary>Target maximum triangle count (mutually exclusive with <see cref="TargetEdgeLength"/>).</summary>
         public int? TargetTriangleCount { get; set; }
 
+        /// <summary>
+        /// True: the shape comes before <see cref="TargetTriangleCount"/>, and the result has more triangles, with a warning, if the count is too small for the
+        /// shape. False: the count comes first, eg for a level of detail with a fixed budget (null leaves <see cref="Reducer.KeepShape"/> at its default, true).
+        /// </summary>
+        public bool? KeepShape { get; set; }
+
         /// <summary>Collapse edges shorter than this length (mutually exclusive with <see cref="TargetTriangleCount"/>).</summary>
         public double? TargetEdgeLength { get; set; }
 
@@ -750,8 +756,8 @@ namespace g3
                 }
             }
             // (a deviation that the caller allowed is no loss)
-            if (!(options.MaxDeviation > 0) && SimplifiedShape.Warning(mesh, result) is string lost)
-                warnings.Add(lost);
+            if (!(options.MaxDeviation > 0) && ShapeHint(reducer, mesh, result) is string hint)
+                warnings.Add(hint);
 
             if (options.VerifyClean)
             {
@@ -890,8 +896,16 @@ namespace g3
                 repair.WrapRelativeOffset = opts.WrapRelativeOffset.Value;
         }
 
+        // (the Reducer has looked already, unless it keeps to the count)
+        internal static string? ShapeHint(Reducer reducer, DMesh3 input, DMesh3 result)
+        {
+            return reducer.ShapeStatus == ReducerShapeStatus.NotChecked ? SimplifiedShape.Warning(input, result) : reducer.ShapeWarning;
+        }
+
         internal static void ApplySimplifyOptions(Reducer reducer, SolidSimplifyFacadeOptions opts)
         {
+            if (opts.KeepShape.HasValue)
+                reducer.KeepShape = opts.KeepShape.Value;
             reducer.PreventSelfIntersections = opts.PreventSelfIntersections ?? true;
             if (opts.PreserveBoundaryShape.HasValue)
                 reducer.PreserveBoundaryShape = opts.PreserveBoundaryShape.Value;
