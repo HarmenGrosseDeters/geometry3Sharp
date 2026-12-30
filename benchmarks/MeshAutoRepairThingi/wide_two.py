@@ -240,7 +240,11 @@ def summary(a):
     moves = Counter((outcome(r["robust"]), outcome(r["two"])) for r in files if not r["same"])
     print("differing files, today -> two answers:\n" + "\n".join(f"  {n:4}  {x} -> {y}" for (x, y), n in moves.most_common()))
     print("unmarked results that differ: " + (", ".join(r["id"] for r in files if not r["same"] and any(r[m]["state"] == "ok" and r[m].get("marks") == "None" for m in MODES)) or "none"))
-    return 0 if canaries and all(c["canary"] for c in canaries) and (not a.planned or len(rows) == a.planned) and (not a.shards or len(canaries) >= a.shards) else 3
+    left = sorted(r["place"] for r in rows.values() if r["state"] in ("not_started", "not_fetched"))
+    if left:
+        print(f"INCOMPLETE, no rate may be taken from this run alone: {len(left)} files were not reached, places {left}")
+    print("today an unrefused exact result, two answers something else: " + (", ".join(r["id"] for r in files if not r["same"] and r["robust"]["state"] == "ok" and r["robust"].get("path") == "ExactResolve") or "none"))
+    return 0 if not left and canaries and all(c["canary"] for c in canaries) and (not a.planned or len(rows) == a.planned) and (not a.shards or len(canaries) >= a.shards) else 3
 
 
 if __name__ == "__main__":

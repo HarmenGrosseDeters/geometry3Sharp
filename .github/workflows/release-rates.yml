@@ -161,7 +161,7 @@ jobs:
             repair)
               # (this branch only: #3248, wide_two.py; both versions of the repair on places FIRST to FIRST + COUNT of wide_web.csv)
               B=benchmarks/MeshAutoRepairThingi
-              python3 $B/wide_two.py run $B/wide_web.csv "$R" --data "$D" --judge $B/bin/Release/judge_autorepair --shard "$SHARD" --shards "$SHARDS" --first "$FIRST" --files "$COUNT" ;;
+              python3 $B/wide_two.py run $B/wide_web.csv "$R" --data "$D" --judge $B/bin/Release/judge_autorepair --shard "$SHARD" --shards "$SHARDS" --first "$FIRST" --files "$COUNT" --minutes 14 ;;
             read)
               "$PY" $F/read_formats.py plan "$C" --kind "$LIST" --first "$FIRST" --count "$COUNT" --shard "$SHARD" --shards "$SHARDS"
               "$PY" $F/read_formats.py run "$C" "$R" --data "$D" ;;
