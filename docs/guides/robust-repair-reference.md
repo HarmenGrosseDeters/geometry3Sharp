@@ -342,7 +342,7 @@ About a quarter of web models are no solids but surfaces without thickness: stag
 For callers that need the solid of a real body, `RefuseOpenSurfaces = true` (off by default) refuses a file of surfaces instead of making a solid of it. Cracks and missing patches are repaired as without it.
 
 - **Before the repair:** a file that is not closed, and of whose visible surface less than half bounds a solid, is refused with `OpenSurfaceInput`; the mesh is not repaired. The share is an area measure: a cube without its lid still has a share of about 0.999 and passes.
-- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area, or a result with much more volume than the solids of the file), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
+- **After the repair:** a result that lacks open surfaces of the file or holds them as plates (`OpenSurface` or `ThickenedSurface` in `ResultLosses`, more than 1 % of the area, or a result of the grid step or the wrap with much more volume than the solids of the file; after an exact repair that is only marked, `NarrowSpace`), or has a part without thickness, is refused with `OpenSurfaceLost`; the result stays in `Mesh`. One small sheet beside a solid is enough.
 - **No wraps of the file:** `WrapInput` is taken as `None`, and `MarkLostSurface` as on.
 - **Not seen:** open surfaces below 1 % of the area that the repair drops, and a closed file (it is not asked for its share): a box of height 0 beside solids can come back as a flat fin on one and is accepted.
 
