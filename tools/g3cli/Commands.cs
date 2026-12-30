@@ -1259,9 +1259,8 @@ namespace g3cli
                 else {
                     o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                     o["largest_error_estimate"] = r.LargestErrorEstimate;
-                    double share = r.LargestErrorEstimate / input.GetBounds().DiagonalLength;
-                    if (share > 0.02)
-                        warnings.Add($"parts of the mesh have lost their shape: a vertex is about {share * 100:F0} % of the model's size away from the surface it stands for; ask for more triangles");
+                    if (SimplifiedShape.Warning(input, mesh) is string lost)
+                        warnings.Add(lost);
                 }
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);

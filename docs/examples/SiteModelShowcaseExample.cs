@@ -420,6 +420,7 @@ namespace g3.Examples
             }.Generate().MakeDMesh();
 
             // Hollow an inward 12 mm plinth frame using exact MeshMiteredOffset and fill the core with a Gyroid sheet lattice.
+            #pragma warning disable G3EXP005
             var insetCore = new MeshMiteredOffset {
                 Mesh = outerPlinth,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
@@ -428,6 +429,7 @@ namespace g3.Examples
             };
             if (!insetCore.Compute() || !insetCore.RoundingClean || insetCore.Result == null)
                 throw new InvalidOperationException("Plinth mitered inset failed: " + insetCore.Error);
+            #pragma warning restore G3EXP005
 
             DMesh3 hollowFrame = ExactMesh.FromDMesh(outerPlinth)
                 .Difference(ExactMesh.FromDMesh(insetCore.Result))

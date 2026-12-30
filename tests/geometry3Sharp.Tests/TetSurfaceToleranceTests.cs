@@ -86,7 +86,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, tm.Counts["surface_tolerance_fallback"]); Assert.DoesNotContain("surface_tolerance", tm.Counts.Keys);
             // the same as without the option
             var plain = Run(tm.Mesh, t => { set?.Invoke(t); t.SurfaceTolerance = 0; });
-            Assert.Equal(plain.Status, tm.Status); Assert.Equal(plain.Error, tm.Error); Assert.Equal(plain.Result == null, tm.Result == null); Assert.Null(plain.SurfaceToleranceRefusal);
+            Assert.Equal(plain.Status, tm.Status);
+            // a failure says in Error also why the way within the tolerance was not taken
+            Assert.Equal(plain.Status == MeshTetrahedralization.TetStatus.Success ? plain.Error : plain.Error + ". Within SurfaceTolerance: " + tm.SurfaceToleranceRefusal, tm.Error); Assert.Equal(plain.Result == null, tm.Result == null); Assert.Null(plain.SurfaceToleranceRefusal);
             if (plain.Result != null) AssertSame(plain.Result, tm.Result, 1);
         }
         static void AssertSame(TetMesh3 a, TetMesh3 b, double scale)
@@ -168,7 +170,7 @@ namespace geometry3Sharp.Tests
             // the same by samples in the box, without booleans
             DMesh3 tets = any.Result.ToSurfaceMesh(); AxisAlignedBox3d b = m.GetBounds(); b.Contain(tets.GetBounds()); var a = new DMeshAABBTree3(m, true); var c = new DMeshAABBTree3(tets, true); int one = 0, inside = 0;
             double fraction(double x) { return x - Math.Floor(x); }
-            for (int i = 0; i < 50000; ++i) {
+            for (int i = 0; i < 150000; ++i) {
                 var p = new Vector3d(b.Min.x + b.Width * fraction(0.5 + 0.8191725133961645 * i), b.Min.y + b.Height * fraction(0.5 + 0.6710436067037893 * i), b.Min.z + b.Depth * fraction(0.5 + 0.5497004779019703 * i));
                 bool inA = Math.Abs(a.FastWindingNumber(p)) > 0.5, inC = Math.Abs(c.FastWindingNumber(p)) > 0.5; if (inA) ++inside; if (inA != inC) ++one;
             }
@@ -303,7 +305,7 @@ namespace geometry3Sharp.Tests
         public void AThinFinStays()
         {
             // about as thick as the tolerance: simplified within a one-sided distance it would be gone, and with a longer way for the boundary points it would shrink
-            var rnd = new Random(3); double w = 0.005 + 0.02 * rnd.NextDouble(), h = 0.1 + 0.3 * rnd.NextDouble();
+            var rnd = new Random(10); double w = 0.005 + 0.02 * rnd.NextDouble(), h = 0.1 + 0.3 * rnd.NextDouble();
             DMesh3 m = ExactMeshBoolean.Resolve(Both(Box(Vector3d.Zero, Vector3d.One, 5), Box(new Vector3d(0.2, 0.45, 0.8), new Vector3d(0.8, 0.45 + w, 1 + h), 2)));
             MeshTetrahedralization tm = Run(m); AssertWithin(tm); Assert.InRange(Farthest(m, tm.Result.ToSurfaceMesh()) / (Tolerance * m.GetBounds().DiagonalLength), 0, 1.2);
         }

@@ -87,7 +87,7 @@ An input that is not closed (in the winding number sense: every edge used equall
 
 - **Orientation (`boolean`):** Closed inputs with flipped faces fail with `inconsistent_orientation` unless `--orientation area_majority` is passed; `--orientation by_nesting` orients an embedded input that is closed modulo 2 by the parity of the crossings of one exact ray per component (the solid is what the surface encloses); `--count-inside-out` reports `boolean.inside_out_cells`.
 - **Models stored inside out (`boolean`):** a closed input, or a closed part of it, that is stored inside out fails with `inside_out_input` where the result would lack its solid; `--no-refuse-inside-out` takes the inputs as given (also `at_least` and `xor` do).
-- **SafeRounding (on by default):** `--no-safe-rounding` disables repair after rounding (`boolean.rounding: null`). Tuning options: `--rounding-max-displacement` (default `1e-5` of diagonal), `--rounding-ulp-factor` (default `256`, for large/UTM coordinates), `--rounding-absolute-tolerance`, `--rounding-max-pair-tests` (default `5M`), `--rounding-defect-scale` (`20000`), `--rounding-max-growth` (`4`), `--strict-rounding` (fails with `rounding_not_clean` rather than writing defects).
+- **SafeRounding (on by default):** `--no-safe-rounding` disables repair after rounding (`boolean.rounding: null`). Tuning options: `--rounding-max-displacement` (default `1e-5` of diagonal), `--rounding-ulp-factor` (default `256`, for large/UTM coordinates), `--rounding-absolute-tolerance`, `--rounding-max-pair-tests` (default `5M`), `--rounding-defect-scale` (`20000`), `--rounding-max-growth` (`4`), `--strict-rounding` (fails with `rounding_not_clean` rather than writing defects). The last stage, which cleans what the repair leaves, has a limit of its own: a result can be clean although `evaluation_limit_reached` is true.
 
 ### Additive Result Fields (`boolean` / `resolve`)
 
@@ -172,7 +172,7 @@ g3cli simplify big.ply big_small.ply --max-error 1e-6 --partitioned --threads 4
 
 - `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; boundaries stay near their place, but their vertices move).
 - **Self-intersection check:** if the reduced mesh has more crossings than the input, the input is reduced again with the guard (`Reducer.CheckSelfIntersections`); `self_intersection_check` says `Clean`, `Repeated`, `CrossingsLeft` or `NotChecked`. Not with `--partitioned`.
-- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or `largest_error_estimate` (`Reducer.LargestErrorEstimate`) is over 2 % of the model's size, `warnings` says so (exit code unchanged, 0).
+- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or a point of one mesh is found more than 2 % of the model's size away from the other, `warnings` says so (exit code unchanged, 0).
 
 ---
 
@@ -211,7 +211,9 @@ g3cli wrap dense.stl budgeted.stl --relative-alpha 100 --max-estimated-triangles
   - `--fit-to-input`: for the model itself (volume, simulation, print) instead of a shell around it (clearance, mould, envelope): the surface moves onto the input and is refined at inner corners and curves. Returns `fit_report` with the mean and largest distances in both directions before and after, the triangle counts and `kept_plain_wrap` (with a warning) if the plain wrap was nearer to the input. The result no longer encloses the input; gaps the wrap closed stay closed. At `point_limit_reached` it does not run (warning).
   - `--pull-pinch-points`: resolves pinch points by pulling projected circumcenters back to separation depth (at most `2 * offset`).
   - `--max-estimated-triangles <n>` & `--max-alpha-coarsening <f>`: raw-size triangle budget coarsening `alpha` and `offset` together (`max_alpha_coarsening` is `0` or `>= 1`, requires `max_estimated_triangles > 0`).
+  - `--measure-lost-surface`: says how much shape the wrap closed over (below), eg to choose alpha. The wrap is the same.
   - `--timeout-ms <ms>`: cooperative cancellation limit wired to `MeshAlphaWrap.CancelF` (`0` = no extra limit; over MCP the server's `--timeout-ms` also applies, shorter wins); expiry returns `cancelled` (exit `5`) without writing `output`.
+- **How much shape it closed over (`--measure-lost-surface`):** `lost_surface_share` is the share of the input's visible surface that the wrap does not follow: farther away than the offset plus 0.5 % of the diagonal, or near only on the far side of a wall (`null` if there is no triangle with an area). `lost_surface` is `true` above 0.15 %, with a warning; it says how much was closed, not that it is wrong. At the default alpha (`diag/20`) that is the case for nearly every real part; see the [guide](../../../docs/guides/filling-and-wrapping-reference.md#how-much-shape-the-wrap-closed-over-measurelostsurface).
 - `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `fit_report`, counts, and phase timings.
 
 ---

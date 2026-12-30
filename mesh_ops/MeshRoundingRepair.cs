@@ -761,6 +761,9 @@ namespace g3
         // the id of the exact point of a vertex (vertices of one exact point have the same id), -1 if not known;
         // ExactMeshBoolean sets it (see InitialFalseContacts)
         internal Func<int, int> PointIdF = null;
+
+        // called once before the first edit for a defect, not for a mesh without any: for a caller that needs the mesh as it was
+        internal Action BeforeEdits = null;
         /// <summary>
         /// closed components that would have been removed as thin (thinner than the bound, which is relative to the largest
         /// component's diagonal) but hold real volume for their area (|V| at least 1e-3 times area^1.5): kept, and the
@@ -1521,6 +1524,9 @@ namespace g3
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
             pairBudget = part_pair_budget(pairs, bad);
+            // (an edit without them, eg of a crossed contact or a misplaced part, needs no way back)
+            if (initialDefects > 0 || anyCoarse)
+                BeforeEdits?.Invoke();
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
