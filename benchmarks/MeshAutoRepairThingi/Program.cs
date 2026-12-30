@@ -19,7 +19,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust", "two"
+        "default", "cleanup", "cleanup_liepa", "robust", "two", "two_look"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -139,14 +139,14 @@ static class Program
 
         var sw = Stopwatch.StartNew();
         try {
-            if (modeName == "robust" || modeName == "two") {
-                var robust = new MeshRobustRepair(mesh) { TwoAnswers = modeName == "two" };
+            if (modeName == "robust" || modeName.StartsWith("two")) {
+                var robust = new MeshRobustRepair(mesh) { TwoAnswers = modeName != "robust", KeepEmptiedForTests = modeName == "two_look" };
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
                 reason = Sanitize(robust.ResultReason);
-                Console.Error.WriteLine("phases|" + string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value)) + "|kept=" + robust.ExactKeptOnLoss + "|wrapreason=" + robust.InputWrapReason);
+                Console.Error.WriteLine("phases|" + string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value)) + "|kept=" + robust.ExactKeptOnLoss + "|emptied=" + robust.SecondAnswerEmptied + "|wrapreason=" + robust.InputWrapReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
             } else {

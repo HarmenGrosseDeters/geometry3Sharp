@@ -10,6 +10,9 @@ namespace gs
         // (test branch, registered on #3248) The repair gives one of two answers: the exact solid of the file, in one of its two readings, or one wrap of the file as given, always marked.
         // No grid step, no wrap of the repaired copy
         internal bool TwoAnswers;
+        /// <summary> (tests) the share of the solid of the file that the wrap leaves out; and return such a wrap all the same, to look at it </summary>
+        internal double SecondAnswerEmptied = double.NaN;
+        internal bool KeepEmptiedForTests;
 
         /// <summary> ResultReason (TwoAnswers): the exact stages gave no solid, and the wrap of the file leaves out a part of its solid </summary>
         internal const string SecondAnswerEmpties = "no exact solid, and a wrap of the file would leave out a part of its solid";
@@ -61,7 +64,8 @@ namespace gs
             end_phase("wrap_empties");
             if (CancelF())
                 return false;
-            if (emptied > MaxSolidLostByWrap) {
+            SecondAnswerEmptied = emptied;
+            if (emptied > MaxSolidLostByWrap && KeepEmptiedForTests == false) {
                 ResultReason = SecondAnswerEmpties;
                 return false;
             }
