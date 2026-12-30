@@ -46,7 +46,7 @@ namespace g3
                 Index2i ev = mesh.GetEdgeV(eid);
                 int w = ev.a == gone ? ev.b : ev.a;
                 if (w != keep)
-                    cut = Math.Max(cut, new Segment3d(mesh.GetVertex(w), b).DistanceSquared(p));
+                    cut = Math.Max(cut, to_piece(mesh.GetVertex(w), b, p));
             }
             return Math.Sqrt(cut);
         }

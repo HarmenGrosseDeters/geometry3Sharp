@@ -164,8 +164,8 @@ namespace g3 {
                             double goneA = crease_cut(a, b), goneB = crease_cut(b, a);
                             if (Math.Abs(goneA - goneB) > 1e-6 * MinEdgeLength) keepA = goneB < goneA;
                         }
-                        if ((CreaseMode & 1) != 0 && (keepA ? creasesB : creasesA) > 0) {
-                            if (crease_cut(keepA ? b : a, keepA ? a : b) > CreasePart * MinEdgeLength)
+                        if ((CreaseMode & 1) != 0 && (keepA ? creasesB : creasesA) > 0 && (Way == 0 || bends_one_way(keepA ? b : a))) {
+                            if (crease_cut(keepA ? b : a, keepA ? a : b) > CreasePart * minEdgeLen)
                                 goto abort_collapse;
                         }
                     }
@@ -196,7 +196,7 @@ namespace g3 {
                         iKeep = b; iCollapse = a;
                         vNewPos = vB;
                     }
-                    if (FixedEnd == false && LimitCut && bIsBoundaryEdge && KeepNarrowGaps && (iCollapse == a ? borderA : borderB) > 0 && border_cut(iCollapse, iKeep) > 0.2 * MinEdgeLength)
+                    if (FixedEnd == false && LimitCut && bIsBoundaryEdge && KeepNarrowGaps && (iCollapse == a ? borderA : borderB) > 0 && border_cut(iCollapse, iKeep) > 0.2 * minEdgeLen)
                         goto abort_collapse;
                     // (the border may be cut short across a corner, but not through another piece of border there)
                     if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
@@ -452,6 +452,14 @@ namespace g3 {
         const int GradeDepth = 32;
 
         // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
+        public static int Way = int.Parse(Environment.GetEnvironmentVariable("RR_WAY") ?? "1");
+        bool bends_one_way(int vid)
+        {
+            int convex = 0, concave = 0;
+            foreach (int eid in mesh.VtxEdgesFast(vid)) { int bend = bent_edge_side(mesh, eid, CosCrease, out _); if (bend > 0) convex++; else if (bend < 0) concave++; }
+            return convex == 0 || concave == 0;
+        }
+        static double to_piece(Vector3d q, Vector3d end, Vector3d p) { Vector3d d = end - q; double l = d.LengthSquared, u = l > 0 ? MathUtil.Clamp((p - q).Dot(d) / l, 0, 1) : 0; return (q + u * d).DistanceSquared(p); }
         public static int CreaseMode = int.Parse(Environment.GetEnvironmentVariable("RR_CREASE") ?? "1");
         public static double CreasePart = double.Parse(Environment.GetEnvironmentVariable("RR_PART") ?? "0.2", System.Globalization.CultureInfo.InvariantCulture);
         double crease_cut(int gone, int keep)
@@ -462,7 +470,7 @@ namespace g3 {
                 if (bent_edge_side(mesh, eid, CosCrease, out _) == 0) continue;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int w = ev.a == gone ? ev.b : ev.a;
-                if (w != keep) cut = Math.Max(cut, new Segment3d(mesh.GetVertex(w), end).DistanceSquared(p));
+                if (w != keep) cut = Math.Max(cut, to_piece(mesh.GetVertex(w), end, p));
             }
             return Math.Sqrt(cut);
         }
