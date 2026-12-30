@@ -40,9 +40,9 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
-        UVAtlasGenerator Run(DMesh3 mesh, int? maxCharts = null)
+        UVAtlasGenerator Run(DMesh3 mesh, int? maxCharts = null, bool useChartMerge = true)
         {
-            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts };
+            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, UseChartMerge = useChartMerge };
             if (maxCharts.HasValue) atlas.MaxCharts = maxCharts.Value;
             atlas.Compute();
             output.WriteLine($"limit {atlas.MaxCharts}: {atlas.Status}, {atlas.ChartCount} charts, {atlas.ChartsOverLimit} over; {atlas.Error}");
@@ -134,7 +134,8 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Bellows(9, 12, 6, 1, 0.004, 37), other = Bellows(8, 12, 6, 0.6, 0.004, 7);
             MeshTransforms.Translate(other, new Vector3d(5, 0, 0));
             MeshEditor.Append(mesh, other);
-            UVAtlasGenerator atlas = Run(mesh, 62);
+            // Pins pre-merge first-pass budget accounting.
+            UVAtlasGenerator atlas = Run(mesh, 62, useChartMerge: false);
             Assert.Equal(52, atlas.ChartCount);
         }
 
@@ -177,9 +178,9 @@ namespace geometry3Sharp.Tests
         }
 
         // the limits of the third try lowered: from limit to more
-        UVAtlasGenerator RunRetry(DMesh3 mesh, int limit, int from, int more)
+        UVAtlasGenerator RunRetry(DMesh3 mesh, int limit, int from, int more, bool useChartMerge = true)
         {
-            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = limit, RetryLimitFrom = from, RetryLimit = more };
+            var atlas = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxCharts = limit, RetryLimitFrom = from, RetryLimit = more, UseChartMerge = useChartMerge };
             atlas.Compute();
             output.WriteLine($"limit {limit}: {atlas.Status}, {atlas.ChartCount} charts at limit {atlas.ChartLimit}, {atlas.ChartsOverLimit} over, coverage {atlas.Coverage}");
             return atlas;
@@ -269,10 +270,11 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Bellows(9, 12, 6, 1, 0.004, 37), small = Bellows(2, 8, 4);
             MeshTransforms.Translate(small, new Vector3d(5, 0, 0));
             MeshEditor.Append(mesh, small);
-            UVAtlasGenerator plain = Run(mesh, 60);
+            // With chart merging enabled, the first part frees enough charts for the second part to succeed at 60.
+            UVAtlasGenerator plain = Run(mesh, 60, useChartMerge: false);
             Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, plain.Status);
             Assert.True(plain.ChartCount < 60, $"{plain.ChartCount} charts");
-            UVAtlasGenerator atlas = RunRetry(mesh, 60, 60, 240);
+            UVAtlasGenerator atlas = RunRetry(mesh, 60, 60, 240, useChartMerge: false);
             AssertAtlas(mesh, atlas);
             Assert.Equal(240, atlas.ChartLimit);
         }
@@ -342,7 +344,8 @@ namespace geometry3Sharp.Tests
         public void BindingLimit_Odd_SecondPassTakesTheLargerHalf()
         {
             DMesh3 mesh = Bellows(4, 14, 6, 0.8, 0.012, 33);
-            UVAtlasGenerator atlas = Run(mesh, 25);
+            // Pins pre-merge second-pass chart count (with merging enabled it succeeds with 12 charts).
+            UVAtlasGenerator atlas = Run(mesh, 25, useChartMerge: false);
             AssertSuccess(mesh, atlas);
             Assert.Equal(25, atlas.ChartCount);
         }

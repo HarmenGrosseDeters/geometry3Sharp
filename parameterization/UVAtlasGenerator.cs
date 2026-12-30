@@ -42,6 +42,9 @@ namespace g3
     /// the first only if it has less surface over the limits. That is the only measure compared: the replacing atlas
     /// has no more surface over the limits, but can have more charts over them, higher mean distortion, less
     /// coverage, longer seams and triangles further from their chart's normal.
+    /// Neighbouring injective non-point charts are then greedily merged in descending shared-border order while the
+    /// union stays one injective disc, strictly reduces total seam length and keeps mean conformal and area distortion
+    /// within min(user limit, 1.05) and min(user limit, 0.10).
     ///
     /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
     /// (AtlasToInputVertex / AtlasToInputTriangle map back) and vertex UVs in [0,1]^2. The final checks
@@ -257,6 +260,7 @@ namespace g3
             Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
             DistanceSplits = other.DistanceSplits; AheadUsed = other.AheadUsed;
             UsedOutlinePacking = other.UsedOutlinePacking;
+            MergedChartCount = other.MergedChartCount;
         }
 
         // the atlas with at most MaxCharts charts; limitReached: a computation used all of them
@@ -285,6 +289,7 @@ namespace g3
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
+            MergedChartCount = 0;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
@@ -396,6 +401,14 @@ namespace g3
         internal bool UseOutlinePacking = true;
         /// <summary> internal diagnostic: true when the last Compute() used UVOutlinePacker </summary>
         internal bool UsedOutlinePacking;
+        /// <summary> internal switch for A/B benchmarks and tests (no public user option) </summary>
+        internal bool UseChartMerge = true;
+        /// <summary> internal cap on merged chart MeanConformal (clamped to MaxConformalDistortion) </summary>
+        internal double MergeMaxConformal = 1.05;
+        /// <summary> internal cap on merged chart MeanAreaDistortion (clamped to MaxAreaDistortion) </summary>
+        internal double MergeMaxArea = 0.10;
+        /// <summary> internal diagnostic: number of neighbouring chart pairs merged in the last Compute() </summary>
+        internal int MergedChartCount;
 
         // the first segmentation of a component's charts, on another thread: a function of the mesh (only read) and its
         // arguments, so the result is that of the call it replaces, whatever the threads do
@@ -472,6 +485,10 @@ namespace g3
                 if (half != null && areaOverLimits(half) < over)
                     result = half;
                 Error = error;
+            }
+            if (UseChartMerge && result.Count > 1) {
+                result = mergeCharts(result);
+                used = result.Count;
             }
             charts.AddRange(result);
             return true;
@@ -710,7 +727,15 @@ namespace g3
         // cut the region into a disc, flatten with BFF (LSCM if BFF fails)
         Chart flattenDisc(IList<int> tris, out string error)
         {
+            double seamLen; int discComps;
+            return flattenDisc(tris, out error, out seamLen, out discComps);
+        }
+
+        Chart flattenDisc(IList<int> tris, out string error, out double seamLength, out int discComponents)
+        {
             error = null;
+            seamLength = 0;
+            discComponents = 0;
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
             var cut = new MeshDiscCut(sub) { FeatureWeight = FeatureWeight };
@@ -718,6 +743,8 @@ namespace g3
                 error = "cutting a chart into a disc failed: " + cut.Error;
                 return null;
             }
+            seamLength = cut.SeamLength;
+            discComponents = cut.Components;
             DMesh3 disc = cut.CutMesh;
             if (allDegenerate(disc)) {
                 // nothing to flatten (eg a stray collinear triangle): the vertices at one point, which the final
@@ -741,6 +768,227 @@ namespace g3
             }
             evaluate(c, r, method);
             return c;
+        }
+
+        sealed class MergeEntry
+        {
+            public Chart Chart;
+            public double IntraSeam;
+            // Tracks the dominant chart lineage (largest triangle count, min id on tie) so a large chart absorbing
+            // small neighbours does not repeatedly re-test the same previously rejected neighbour pairs.
+            public int Lineage;
+        }
+
+        static (int, int) lineageKey(int a, int b)
+        {
+            return a < b ? (a, b) : (b, a);
+        }
+
+        // greedily merge neighbouring charts in descending shared-border order while the joined region stays one
+        // injective disc, net seam length strictly decreases, and distortion stays within min(user limit, merge cap)
+        List<Chart> mergeCharts(List<Chart> input)
+        {
+            double confCap = Math.Min(MaxConformalDistortion, MergeMaxConformal);
+            double areaCap = Math.Min(MaxAreaDistortion, MergeMaxArea);
+            if (confCap < 1.0 || areaCap < 0.0)
+                return input;
+
+            var active = new Dictionary<int, MergeEntry>(input.Count);
+            var triChart = new Dictionary<int, int>();
+            var orderIds = new List<int>(input.Count);
+            int nextId = 0;
+            foreach (Chart c in input) {
+                int id = nextId++;
+                orderIds.Add(id);
+                foreach (int wt in c.ToWorkT)
+                    triChart[wt] = id;
+                active[id] = new MergeEntry { Chart = c, Lineage = id };
+            }
+
+            // Compute each non-point chart's internal disc-cut seam length (work coordinates) and collect unique
+            // component interior edges sorted by edge id for deterministic border-length summation.
+            var interiorEdges = new List<int>();
+            foreach (int id in orderIds) {
+                Chart c = active[id].Chart;
+                if (c.Info.Method != "point" && c.Disc != null) {
+                    double intra = 0;
+                    foreach (int eid in c.Disc.BoundaryEdgeIndices()) {
+                        Index2i ev = c.Disc.GetEdgeV(eid);
+                        int ie = work.FindEdge(c.ToWorkV[ev.a], c.ToWorkV[ev.b]);
+                        if (ie == DMesh3.InvalidID) continue;
+                        Index2i et = work.GetEdgeT(ie);
+                        if (et.b == DMesh3.InvalidID) continue;
+                        int ca, cb;
+                        if (triChart.TryGetValue(et.a, out ca) && triChart.TryGetValue(et.b, out cb) && ca == id && cb == id) {
+                            Index2i ew = work.GetEdgeV(ie);
+                            intra += 0.5 * work.GetVertex(ew.a).Distance(work.GetVertex(ew.b));
+                        }
+                    }
+                    active[id].IntraSeam = intra;
+                }
+                foreach (int wt in c.ToWorkT) {
+                    Index3i te = work.GetTriEdges(wt);
+                    for (int j = 0; j < 3; ++j) {
+                        int eid = te[j];
+                        Index2i et = work.GetEdgeT(eid);
+                        if (et.b == DMesh3.InvalidID || wt != Math.Min(et.a, et.b))
+                            continue;
+                        int ca, cb;
+                        if (triChart.TryGetValue(et.a, out ca) && triChart.TryGetValue(et.b, out cb) && ca != cb) {
+                            if (active[ca].Chart.Info.Method == "point" || active[cb].Chart.Info.Method == "point")
+                                continue;
+                            if (!active[ca].Chart.Injective || !active[cb].Chart.Injective)
+                                continue;
+                            interiorEdges.Add(eid);
+                        }
+                    }
+                }
+            }
+            if (interiorEdges.Count == 0)
+                return input;
+
+            interiorEdges.Sort();
+            var adjLen = new Dictionary<(int A, int B), double>();
+            var adjOf = new Dictionary<int, List<int>>();
+            Action<int, int, double> addAdj = (a, b, len) => {
+                if (a > b) { int tmp = a; a = b; b = tmp; }
+                var key = (a, b);
+                double cur;
+                if (adjLen.TryGetValue(key, out cur))
+                    adjLen[key] = cur + len;
+                else {
+                    adjLen[key] = len;
+                    List<int> la, lb;
+                    if (!adjOf.TryGetValue(a, out la)) adjOf[a] = la = new List<int>();
+                    if (!adjOf.TryGetValue(b, out lb)) adjOf[b] = lb = new List<int>();
+                    la.Add(b); lb.Add(a);
+                }
+            };
+            foreach (int eid in interiorEdges) {
+                Index2i et = work.GetEdgeT(eid);
+                Index2i ev = work.GetEdgeV(eid);
+                double len = work.GetVertex(ev.a).Distance(work.GetVertex(ev.b));
+                if (len > 0)
+                    addAdj(triChart[et.a], triChart[et.b], len);
+            }
+            if (adjLen.Count == 0)
+                return input;
+
+            var queue = new SortedSet<(double NegLen, int A, int B)>();
+            foreach (var kv in adjLen)
+                queue.Add((-kv.Value, kv.Key.A, kv.Key.B));
+
+            var rejected = new HashSet<(int, int)>();
+
+            while (queue.Count > 0) {
+                var best = queue.Min;
+                queue.Remove(best);
+                int a = best.A, b = best.B;
+                MergeEntry ea, eb;
+                if (!active.TryGetValue(a, out ea) || !active.TryGetValue(b, out eb))
+                    continue;
+                double sharedBorder = -best.NegLen;
+                if (!(sharedBorder > 0))
+                    break;
+                var lkey = lineageKey(ea.Lineage, eb.Lineage);
+                if (rejected.Contains(lkey))
+                    continue;
+                var mergedTris = new int[ea.Chart.ToWorkT.Length + eb.Chart.ToWorkT.Length];
+                Array.Copy(ea.Chart.ToWorkT, 0, mergedTris, 0, ea.Chart.ToWorkT.Length);
+                Array.Copy(eb.Chart.ToWorkT, 0, mergedTris, ea.Chart.ToWorkT.Length, eb.Chart.ToWorkT.Length);
+                Array.Sort(mergedTris);
+
+                string err;
+                double newIntra;
+                int discComps;
+                Chart merged = flattenDisc(mergedTris, out err, out newIntra, out discComps);
+                if (merged == null || discComps != 1 || !merged.Injective || merged.Info.Method == "point") {
+                    rejected.Add(lkey);
+                    continue;
+                }
+                ParameterizationDistortion d = merged.Info.Distortion;
+                if (d != null && d.Triangles > 0 && (!(d.MeanConformal <= confCap) || !(d.MeanAreaDistortion <= areaCap))) {
+                    rejected.Add(lkey);
+                    continue;
+                }
+                // Strictly reduce total seam length (do not trade a shared border for a longer internal disc cut).
+                if (!(newIntra <= ea.IntraSeam + eb.IntraSeam + 0.99 * sharedBorder)) {
+                    rejected.Add(lkey);
+                    continue;
+                }
+
+                int nid = nextId++;
+                active.Remove(a);
+                active.Remove(b);
+                int naTris = ea.Chart.ToWorkT.Length, nbTris = eb.Chart.ToWorkT.Length;
+                int lin = naTris > nbTris ? ea.Lineage : (nbTris > naTris ? eb.Lineage : Math.Min(ea.Lineage, eb.Lineage));
+                active[nid] = new MergeEntry { Chart = merged, IntraSeam = newIntra, Lineage = lin };
+                MergedChartCount++;
+                foreach (int wt in mergedTris)
+                    triChart[wt] = nid;
+
+                // Merge adjacency deterministically in ascending neighbour id order. Keep adjLen/adjOf even for
+                // rejected lineage pairs so a later merge into a larger chart with a different lineage still sees them.
+                var combined = new SortedDictionary<int, double>();
+                List<int> na, nb;
+                if (adjOf.TryGetValue(a, out na)) {
+                    foreach (int o in na) {
+                        var k = a < o ? (a, o) : (o, a);
+                        double l;
+                        if (adjLen.TryGetValue(k, out l)) {
+                            adjLen.Remove(k);
+                            queue.Remove((-l, k.Item1, k.Item2));
+                            if (o != b && active.ContainsKey(o)) {
+                                double prev;
+                                combined.TryGetValue(o, out prev);
+                                combined[o] = prev + l;
+                            }
+                        }
+                    }
+                    adjOf.Remove(a);
+                }
+                if (adjOf.TryGetValue(b, out nb)) {
+                    foreach (int o in nb) {
+                        var k = b < o ? (b, o) : (o, b);
+                        double l;
+                        if (adjLen.TryGetValue(k, out l)) {
+                            adjLen.Remove(k);
+                            queue.Remove((-l, k.Item1, k.Item2));
+                            if (o != a && active.ContainsKey(o)) {
+                                double prev;
+                                combined.TryGetValue(o, out prev);
+                                combined[o] = prev + l;
+                            }
+                        }
+                    }
+                    adjOf.Remove(b);
+                }
+                adjLen.Remove((a, b));
+                var newNbrs = new List<int>(combined.Count);
+                foreach (var kv in combined) {
+                    int o = kv.Key;
+                    double l = kv.Value;
+                    var nk = o < nid ? (o, nid) : (nid, o);
+                    adjLen[nk] = l;
+                    List<int> lo;
+                    if (!adjOf.TryGetValue(o, out lo)) adjOf[o] = lo = new List<int>();
+                    lo.Remove(a);
+                    lo.Remove(b);
+                    lo.Add(nid);
+                    newNbrs.Add(o);
+                    if (!rejected.Contains(lineageKey(lin, active[o].Lineage)))
+                        queue.Add((-l, nk.Item1, nk.Item2));
+                }
+                adjOf[nid] = newNbrs;
+            }
+
+            // Canonical output order by ascending chart id (original tree order, then newly merged ids).
+            var resultIds = new List<int>(active.Keys);
+            resultIds.Sort();
+            var result = new List<Chart>(resultIds.Count);
+            foreach (int id in resultIds)
+                result.Add(active[id].Chart);
+            return result;
         }
 
         static bool allDegenerate(DMesh3 mesh)

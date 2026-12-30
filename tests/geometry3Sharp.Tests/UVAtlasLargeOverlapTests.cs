@@ -89,9 +89,10 @@ namespace geometry3Sharp.Tests
         public void LargeOverlappingChart_IsSplitByDistance_WithFewerCharts()
         {
             DMesh3 coil = Coil();
-            var byNormals = new UVAtlasGenerator(coil) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = int.MaxValue };
+            // Compare pre-merge chart counts from normal vs distance splitting directly.
+            var byNormals = new UVAtlasGenerator(coil) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = int.MaxValue, UseChartMerge = false };
             Assert.True(byNormals.Compute(), byNormals.Error);
-            UVAtlasGenerator g = ByDistance(coil);
+            UVAtlasGenerator g = ByDistance(coil, useChartMerge: false);
             Assert.True(g.DistanceSplits > 0, "no split by distance");
             Assert.True(g.ChartCount < byNormals.ChartCount, g.ChartCount + " against " + byNormals.ChartCount);
             Vector2d[] uv = g.UV;
@@ -99,14 +100,14 @@ namespace geometry3Sharp.Tests
             Assert.True(g.Compute(), g.Error);
             Assert.Equal(splits, g.DistanceSplits);
             Assert.Equal(uv, g.UV);
-            Assert.Equal(uv, ByDistance(coil).UV);
+            Assert.Equal(uv, ByDistance(coil, useChartMerge: false).UV);
             foreach (var s in Similarity.All().Where(s => s.IsExact))
-                Assert.Equal(uv, ByDistance(Invariance.Transformed(coil, s)).UV);
+                Assert.Equal(uv, ByDistance(Invariance.Transformed(coil, s), useChartMerge: false).UV);
         }
 
-        static UVAtlasGenerator ByDistance(DMesh3 m)
+        static UVAtlasGenerator ByDistance(DMesh3 m, bool useChartMerge = true)
         {
-            var g = new UVAtlasGenerator(m) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = 50, DistanceSplitShare = 10 };
+            var g = new UVAtlasGenerator(m) { Method = UVAtlasGenerator.Methods.Charts, DistanceSplitFloor = 50, DistanceSplitShare = 10, UseChartMerge = useChartMerge };
             Assert.True(g.Compute(), g.Status + " " + g.Error);
             Assert.True(UVOverlap.Compute(g.AtlasMesh, g.UV).IsInjective, "overlaps");
             Assert.Equal(m.TriangleCount, g.AtlasMesh.TriangleCount);
