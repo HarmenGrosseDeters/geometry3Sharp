@@ -35,6 +35,47 @@ namespace gs
             public List<int> Triangles;
         }
 
+        // the boxes of the components, those with a vertex at the same place taken as one; componentOf (by vertex) is changed to them
+        static List<AxisAlignedBox3d> join_at_corners(DMesh3 input, List<AxisAlignedBox3d> boxes, int[] componentOf)
+        {
+            var parent = new int[boxes.Count];
+            for (int i = 0; i < parent.Length; ++i) parent[i] = i;
+            Func<int, int> find = (i) => { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+            var at = new Dictionary<Vector3d, int>();
+            foreach (int t in input.TriangleIndices()) {
+                Index3i tri = input.GetTriangle(t);
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d p = input.GetVertex(tri[j]) + Vector3d.Zero;     // (-0 and 0 are the same place)
+                    int c = find(componentOf[tri[j]]);
+                    if (at.TryGetValue(p, out int other) == false) {
+                        at[p] = c;
+                        continue;
+                    }
+                    int o = find(other);
+                    if (o != c)
+                        parent[Math.Max(o, c)] = Math.Min(o, c);
+                }
+            }
+            var joined = new List<AxisAlignedBox3d>();
+            var id = new int[parent.Length];
+            for (int i = 0; i < parent.Length; ++i) {
+                int root = find(i);     // (the smallest of its components: it comes first)
+                if (root == i) {
+                    id[i] = joined.Count;
+                    joined.Add(boxes[i]);
+                } else {
+                    id[i] = id[root];
+                    AxisAlignedBox3d box = joined[id[i]];
+                    box.Contain(boxes[i]);
+                    joined[id[i]] = box;
+                }
+            }
+            for (int v = 0; v < componentOf.Length; ++v)
+                if (componentOf[v] >= 0)
+                    componentOf[v] = id[componentOf[v]];
+            return joined;
+        }
+
         /// <summary>
         /// The parts of the input that the check judges (taken before the repair, which changes the mesh in place); null if the input
         /// has fewer than two parts or more than MaxComponents components
@@ -48,11 +89,19 @@ namespace gs
         /// <summary> Parts, and why there are none: "" if there are parts, else "empty", "one part", "too many components" or "no part judged" </summary>
         public static List<Part> Parts(DMesh3 input, out string skipped)
         {
+            return Parts(input, false, out skipped);
+        }
+
+        /// <summary> joinCorners: above MaxComponents, components with a corner at the same place are one (a file of loose triangles) </summary>
+        internal static List<Part> Parts(DMesh3 input, bool joinCorners, out string skipped)
+        {
             skipped = "empty";
             if (input.TriangleCount == 0)
                 return null;
             int[] componentOf;
             List<AxisAlignedBox3d> boxes = MeshRepairMetrics.ComponentBoxes(input, out componentOf);
+            if (joinCorners && boxes.Count > MaxComponents)
+                boxes = join_at_corners(input, boxes, componentOf);
             int n = boxes.Count;
             skipped = n > MaxComponents ? "too many components" : "one part";
             if (n < 2 || n > MaxComponents)

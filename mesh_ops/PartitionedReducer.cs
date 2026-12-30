@@ -44,8 +44,8 @@ namespace gs
     ///  - <see cref="Configure"/> is called for the reducer of every part and of the last pass (and once more on the whole
     ///    mesh to compute the quadrics), from the calling thread and from the threads of the parts, so it must be thread-safe
     ///    and give the same settings every time. Every reducer runs with <c>PreserveBoundaryShape = false</c> (set after <see cref="Configure"/>): the
-    ///    boundary of an open mesh is not kept in shape (the plain Reducer keeps it by default); a caller that needs that
-    ///    uses the Reducer.
+    ///    boundary of an open mesh stays near its place by its planes in the quadrics, but its vertices move and are removed as others (the plain
+    ///    Reducer never moves them by default); a caller that needs that uses the Reducer.
     ///  - <see cref="CancelF"/> is called from several threads at the same time (and between the rounds). When it returns
     ///    true, the mesh reduced so far is returned (a valid mesh, not the full reduction). It is also given to every
     ///    reducer as <c>Progress</c>, replacing one set by <see cref="Configure"/>.
@@ -118,11 +118,11 @@ namespace gs
                 throw new ArgumentOutOfRangeException(nameof(maxQuadricError), "must be a number >= 0");
             UsedPartition = false;
             // (the options the partition cannot honour are refused before any work, on the calling thread)
-            var probe = new Reducer(new DMesh3());
+            var probe = new Reducer(DMesh3.WithoutNormals());
             Configure?.Invoke(probe);
             if (probe.MaxDeviation > 0)
                 throw new ArgumentException("Configure must not set MaxDeviation: the partitioned parts would each take their own mesh as the reference");
-            if (probe.MaxDeviationTwoSided)
+            if (probe.MaxDeviationTwoSidedAsked == true)
                 throw new ArgumentException("Configure must not set MaxDeviationTwoSided (it needs MaxDeviation, see above)");
             if (probe.Constraints != null)
                 throw new ArgumentException("Configure must not set external constraints: the parts and the last pass work on meshes with other vertex ids");
@@ -131,7 +131,9 @@ namespace gs
 
             Action<Reducer> configure = (r) => {
                 Configure?.Invoke(r);
-                r.PreserveBoundaryShape = false;
+                r.PreserveBoundaryShape = false;          // (the cuts between the parts are boundaries too)
+                r.HoldBoundaryByPlanes = true;            // (else an open part shrinks or slides away at no error, #4622)
+                r.CheckSelfIntersections = false;     // (a slab is not the mesh: the result of the parts is not checked)
                 if (CancelF != null) r.Progress = new ProgressCancel(CancelF);
             };
             // (a copy without the vertices no triangle uses: they would steer the axis and the cuts of the slabs)

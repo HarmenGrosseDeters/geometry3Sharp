@@ -10,28 +10,96 @@ namespace g3
         /// <summary>
         /// a last stage for what every other one leaves (crossings, degenerate triangles, contacts the rounding made, crossed contacts): it moves whole points,
         /// also those at open edges and at edges of more than two triangles, all copies of a point together, within the same bound as every edit. Without
-        /// it (false, the default) no stage moves a vertex at an open edge. A result that is clean without it is the same with it, bit for bit; one
+        /// it (false, the default) no stage moves a vertex at an open edge. Last it takes out triangles with two corners at one exact point (PointIdF), which no move
+        /// cures, and joins their neighbours: the surface stays the same, no edge gets open, and a vertex can get a copy. A result that is clean without it is the same with it, bit for bit; one
         /// that is not can become clean, or stay unclean with fewer defects, and the rims of an open mesh can then have moved by up to the bound
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
         /// <summary> the work limit of that stage (MovePointsAtOpenEdges): exact pair tests, with the box neighbours as in MaxPairTests, on top of that limit </summary>
-        public long OpenEdgeMaxPairTests = 12500000;
+        public long OpenEdgeMaxPairTests = 300000;
         /// <summary> what of OpenEdgeMaxPairTests the last Apply used; 0 if the stage did not run </summary>
         public long OpenEdgePairTests { get; private set; }
 
         // more defects than this are not tried: a tangle (of the known cures none started with more than 97). The proposals per defect, in rounds over all of them
         internal int OpenEdgeMaxDefects = 1000;
         static readonly int[] OpenEdgeRounds = { 512, 8192 };
+        // for crossed contacts: what 512 proposals do not find, the walk found in half of the work
+        static readonly int[] CrossedContactRounds = { 512 };
         // a proposal of the sample and a step of the walk cost one test per so many triangles that they move, also when they are refused before any pair test
         const int OpenEdgeTrianglesPerTest = 2;
 
         // whether the crossed contact edges are defects to remove as well, or only not to be made
         bool sampleCrossedContacts;
 
+        // #4491: a caller that has other steps for what this repair leaves gets their case untouched: as many degenerate triangles and nothing else (0: no such step), sheets
+        // crossed in an edge and no crossing or contact. The stage does not run then. OpenEdgesLeftToOthers: that was so, and it is not too much for the stage
+        internal int LeaveDegenerateToOthers = 0;
+        internal bool LeaveCrossedToOthers = false;
+        internal bool OpenEdgesLeftToOthers { get { return openEdgesLeft && RemainingDegenerate <= OpenEdgeMaxDefects; } }
+        bool openEdgesLeft;
+        // whether open_edges was not left to others: its results stand, also where sheets are crossed after it
+        internal bool openEdgesTried;
+        internal int removedBeforeOpenEdges, disparityBeforeOpenEdges, pairsBeforeOpenEdges, badBeforeOpenEdges, contactsBeforeOpenEdges;
+
+        // The stage left more defects of some kind than there were before it. Sheets crossed in an edge are only looked for where no crossing and no contact is left, so
+        // one that it separates can bring them to light; the same for a part removed after it
+        internal bool OpenEdgesLeftAnotherKind
+        {
+            get {
+                return openEdgesTried && IsClean == false && (crossed_left() > 0 || RemovedResolvable > removedBeforeOpenEdges || ScaleDisparity > disparityBeforeOpenEdges
+                    || RemainingIntersections > pairsBeforeOpenEdges || RemainingDegenerate > badBeforeOpenEdges || RemainingFalseContacts > contactsBeforeOpenEdges);
+            }
+        }
+
+        bool moves_open_edges() { return MovePointsAtOpenEdges && openEdgesLeft == false; }
+
+        bool left_to_others(List<Index2i> pairs, List<int> bad)
+        {
+            if ((LeaveDegenerateToOthers <= 0 && LeaveCrossedToOthers == false) || pairs.Count > 0 || has_false_contacts())
+                return false;
+            if (bad.Count <= LeaveDegenerateToOthers)
+                return true;
+            if (LeaveCrossedToOthers == false || PointIdF == null)
+                return false;
+            // (counted only: the stage that repairs them comes later)
+            contact_order_stage(false);
+            return InitialCrossedContacts > 0;
+        }
+
+        bool has_false_contacts() { return PointIdF != null && atPosition != null && false_contacts().Count > 0; }
+
+        // the stage; for a crossing or a contact first the searches of ConflictSearch where they were off (one or two vertices, finer steps): they need little and clear some that
+        // cost this stage much
+        void open_edges(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            if (left_to_others(pairs, bad)) {
+                openEdgesLeft = true;
+                return;
+            }
+            openEdgesTried = true;
+            removedBeforeOpenEdges = RemovedResolvable;
+            disparityBeforeOpenEdges = ScaleDisparity;
+            pairsBeforeOpenEdges = pairs.Count;
+            badBeforeOpenEdges = bad.Count;
+            contactsBeforeOpenEdges = PointIdF != null && atPosition != null ? false_contacts().Count : 0;
+            if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
+                return;
+            Vector3d[] from = positions_now();
+            if (ConflictSearch == false && NoConflictSearchOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts())) {
+                conflict_stage(ref pairs, ref bad);
+                if (NoJointSampleOnThisThread == false && stopped == false && (pairs.Count > 0 || has_false_contacts()))
+                    joint_sample_stage(ref pairs, ref bad);
+            }
+            if (pairs.Count > 0 || bad.Count > 0 || has_false_contacts())
+                open_edge_stage(ref pairs, ref bad, false);
+            smallest_moves(from, ref pairs, ref bad);
+        }
+
         void open_edge_stage(ref List<Index2i> pairs, ref List<int> bad, bool crossedContacts)
         {
             if ((long)pairs.Count + bad.Count > OpenEdgeMaxDefects)
                 return;
+            Vector3d[] from = crossedContacts && moves_open_edges() ? positions_now() : null;
             long before = pairTests;
             samplePoints = true;
             sampleCrossedContacts = crossedContacts;
@@ -48,6 +116,8 @@ namespace g3
                 OpenEdgePairTests += pairTests - before;
                 pairBudget += pairTests - before;
             }
+            if (from != null)
+                smallest_moves(from, ref pairs, ref bad);
         }
 
         // this stage runs, not the joint sample of single vertices: the unit of a proposal is a point, that is all vertices of one position and one exact point, and
@@ -91,6 +161,25 @@ namespace g3
                         if (g.at.b == v) balls.Add(new SampleBall() { Centre = g.a1, Radius = most - g.carry });
                         if (g.at.c == v) balls.Add(new SampleBall() { Centre = g.a2, Radius = most - g.carry });
                     }
+        }
+
+        // the cure of crossed contacts (CureCrossedContacts): two sheets turned past each other by the last place, which small moves turn back
+        bool sample_small_first() { return sampleCrossedContacts && moves_open_edges() == false; }
+
+        // how often the largest room can be halved, beyond the sizes of the search, until a move is below the last place of the coordinates
+        const int SmallFirstMostLevels = 40;
+        int levels_to_ulp(List<int> points, Dictionary<int, double> room)
+        {
+            double largest = 0, r = 0;
+            foreach (int v in points) {
+                largest = Math.Max(largest, largest_of(Mesh.GetVertex(v)));
+                r = Math.Max(r, room[v]);
+            }
+            double last = ulp(largest);
+            int levels = 0;
+            for (double s = r / (1 << SearchSizes); levels < SmallFirstMostLevels && s >= last; s /= 2)
+                ++levels;
+            return levels;
         }
 
         static double smallest_ball(List<SampleBall> balls)
@@ -143,16 +232,24 @@ namespace g3
         readonly HashSet<ContactEdge> sampleSeen = new HashSet<ContactEdge>();
         readonly Dictionary<Vector3d, Vector3d> samplePlaces = new Dictionary<Vector3d, Vector3d>();
 
+        // (the triangles of open parts, over the whole mesh: they stay the same while only points move, so a stage finds them once and not after each of its repairs)
+        HashSet<int> sampleOpenParts;
+
         List<ContactEdge> sample_find_contacts()
         {
             sampleContacts.Clear();
             sampleCrossedNow.Clear();
             var crossed = new List<ContactEdge>();
-            List<ContactEdge> edges = contact_edges();
+            // (a search over the whole mesh after each repair: on open models it took half of the time of the cure)
+            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
+            List<ContactEdge> edges = contact_edges(open);
+            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
+                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
+            if (CheckOnThisThread && edges.FindAll(e => e.Tris.Exists(open.Contains) == false).Count != contact_edges().FindAll(e => e.Tris.Exists(open.Contains) == false).Count)
+                throw new InvalidOperationException("MeshRoundingRepair: a contact edge of closed parts was passed over");
             if (edges.Count == 0)
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = triangles_of_open_parts();
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;

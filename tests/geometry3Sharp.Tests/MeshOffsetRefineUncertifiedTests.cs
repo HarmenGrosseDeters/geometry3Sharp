@@ -115,6 +115,74 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(c.Result, checkSelfIntersections: true) ?? "");
         }
 
+        // the finer cells of a round are limited, as in the repair of missing surface: without it a model with 566,000 uncertified triangles ran out of memory in the second round (#3147).
+        // The round is refused, and the result is that of the round before
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void MoreFinerCellsThanTheLimit_KeepsTheRoundBefore(bool parallel)
+        {
+            Func<long, MeshOffset> run = (nodes) => {
+                var o = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = false, CheckMissingSurface = false, RefineUncertified = true, UseParallel = parallel, BandTolerance = 0.07 * Math.Abs(D) };
+                if (nodes > 0) o.MaxStoredNodes = nodes;
+                Assert.True(o.Compute());
+                return o;
+            };
+            MeshOffset free = run(0);
+            Assert.True(free.RefineRounds >= 2 && free.RefineFineCells > 0, $"{free.RefineRounds} rounds");
+            long cells = free.RefineFineCells;      // (of the last round)
+            MeshOffset atLimit = run(4 * cells), above = run(4 * (cells - 1));
+            Assert.Equal(free.RefineRounds, atLimit.RefineRounds);
+            Assert.Equal(free.Result.TriangleCount, atLimit.Result.TriangleCount);
+            Assert.Equal(free.BandDeviation, atLimit.BandDeviation);
+
+            Assert.Equal("node limit", above.RefineRejectReason);
+            Assert.Equal(free.RefineRounds - 1, above.RefineRounds);
+            Assert.False(above.BandCertified);
+            Assert.True(above.UncertifiedTriangles > 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(above.Result, checkSelfIntersections: true) ?? "");
+        }
+
+        // that limit ends the refining only: the repair of missing surface goes on
+        [Fact]
+        public void TheLimitOfTheRefining_DoesNotEndTheRepairOfMissingSurface()
+        {
+            Func<long, bool, MeshOffset> run = (nodes, repair) => {
+                var o = new MeshOffset(TiltedCube(), D) { RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = 0.08 * Math.Abs(D) };
+                if (nodes > 0) o.MaxStoredNodes = nodes;
+                Assert.True(o.Compute());
+                return o;
+            };
+            MeshOffset free = run(0, false);
+            Assert.True(free.RefineRounds == 1 && free.MissingPoints > 0, $"{free.RefineRounds} rounds, {free.MissingPoints} missing");
+            MeshOffset cut = run(4 * (free.RefineFineCells - 1), false), repaired = run(4 * (free.RefineFineCells - 1), true);
+            Assert.Equal("node limit", cut.RefineRejectReason);
+            Assert.True(repaired.MissingRefineFactor > 1, $"factor {repaired.MissingRefineFactor}, {repaired.RefineRejectReason}");
+            Assert.True(repaired.MissingPoints < cut.MissingPoints);
+        }
+
+        // a round of the repair that finds nothing gives no reason; the limit of the refining before it must not count as one, or the repair ends there. The sheet
+        // of 0.1 cells inside the plate lies between the nodes at half a cell and is found at a quarter
+        [Fact]
+        public void TheLimitOfTheRefining_DoesNotEndTheRepairAtItsFirstEmptyRound()
+        {
+            DMesh3 m = TiltedCube();
+            MeshEditor.Append(m, DegenerateFamilies.Box(new Vector3d(4, -0.5, 0.01), new Vector3d(5, 0.5, 0.82)));
+            Func<long, bool, MeshOffset> run = (nodes, repair) => {
+                var o = new MeshOffset(m, D) { RefineMissingSurface = repair, RefineUncertified = true, BandTolerance = TolOverD * Math.Abs(D) };
+                if (nodes > 0) o.MaxStoredNodes = nodes;
+                Assert.True(o.Compute());
+                return o;
+            };
+            long limit = 4 * (run(0, false).RefineFineCells - 1);
+            MeshOffset cut = run(limit, false), repaired = run(limit, true);
+            Assert.Equal("node limit", cut.RefineRejectReason);
+            Assert.True(cut.MissingPoints > 0);
+            Assert.True(repaired.SurfaceComplete, $"{repaired.MissingPoints} missing, factor {repaired.MissingRefineFactor}");
+            Assert.Equal(4, repaired.MissingRefineFactor);
+            Assert.Equal("node limit", repaired.RefineRejectReason);     // (of the refining: the repair itself is done)
+        }
+
         // a CancelF that switches DualContouring's resolver off while off() is true, on the calling thread only: CancelF also runs on worker threads, and the
         // switch is per thread, so one set there stays on after the test and spoils the next test that gets this pool thread
         static Func<bool> SwitchResolver(Func<bool> off)

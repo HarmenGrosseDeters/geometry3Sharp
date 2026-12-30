@@ -143,7 +143,7 @@ namespace geometry3Sharp.Tests
             f.ConstrainToHoleInterior = way == "inside";
             int calls = 0;
             f.ConfigureRemesherF = (r, first) => {
-                if (first == firstRemesh) { r.SetExternalConstraints(new MeshConstraints()); calls++; }
+                if (first == firstRemesh) { r.SetExternalConstraints(new MeshConstraints()); r.KeepOpenBorders = false; calls++; }
             };
             bool ok = f.Apply();
             Assert.True(calls > 0);
@@ -156,6 +156,38 @@ namespace geometry3Sharp.Tests
             Assert.False(ok);
             Assert.Empty(f.FillTriangles);
             Assert.Equal(before, Print(m));
+        }
+
+        // a wavy sheet with holes and a remeshed region without its constraints, where a triangle with a new vertex finds no place in the mesh:
+        // the refused fill takes that vertex out again, too
+        [Theory]
+        [InlineData(11, 5.864, 0.25, new[] { 155, 156, 157, 158, 159, 174, 175, 176, 177, 178, 194, 195, 196, 100, 101, 102, 103, 120, 121, 122, 140 })]
+        [InlineData(13, 4.0120962215643825, 0.20518601117897128, new[] { 257, 258, 259, 260, 261, 280, 281, 282, 283, 284, 263, 150 })]
+        public void ARefusedFill_LeavesNoLooseVertex(int n, double phase, double height, int[] removed)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < n * n; ++i) {
+                int x = i / n, y = i % n;
+                m.AppendVertex(new Vector3d(3.0 * x / n, 3.0 * y / n, height * Math.Sin(0.7 * x + phase) * Math.Cos(0.6 * y)));
+            }
+            for (int x = 0; x + 1 < n; ++x) {
+                for (int y = 0; y + 1 < n; ++y) {
+                    int v = x * n + y;
+                    m.AppendTriangle(v, v + n, v + 1);
+                    m.AppendTriangle(v + 1, v + n, v + n + 1);
+                }
+            }
+            foreach (int t in removed) m.RemoveTriangle(t);
+            int vertices = m.VertexCount;
+            string before = Print(m);
+            EdgeLoop hole = new MeshBoundaryLoops(m).Loops.Where(l => l.VertexCount >= 4).OrderBy(l => l.VertexCount).First();
+            var f = new SmoothedHoleFill(m, hole) { KeepSurroundings = false,
+                TargetEdgeLength = 0.25 * hole.Edges.Average(e => m.GetEdgePoint(e, 0).Distance(m.GetEdgePoint(e, 1))),
+                ConfigureRemesherF = (r, first) => { if (n == 13 || first == false) r.SetExternalConstraints(new MeshConstraints()); }
+            };
+            Assert.False(f.Apply());
+            Assert.Equal(before, Print(m));
+            Assert.Equal(vertices, m.VertexCount);
         }
 
         // only the rim of the other opening is let go: it gets wider, or (moved: the passes only smooth) its vertices move
@@ -172,10 +204,12 @@ namespace geometry3Sharp.Tests
             EdgeLoop hole;
             DMesh3 m = Part(0, false, out hole);
             string before = Print(m);
+            int vertices = m.VertexCount;
             SmoothedHoleFill f = Fill(m, hole, "no guard");
             bool active = true;
             f.ConfigureRemesherF = (r, first) => {
                 if (active == false || first != firstRemesh) return;
+                r.KeepOpenBorders = false;      // (else the rim stays although nothing holds it)
                 var region = ((RegionRemesher)r).Region;
                 if (change != "wider")
                     r.EnableFlips = r.EnableSplits = r.EnableCollapses = false;
@@ -199,6 +233,7 @@ namespace geometry3Sharp.Tests
             Assert.False(f.Apply());
             Assert.Empty(f.FillTriangles);
             Assert.Equal(before, Print(m));
+            Assert.Equal(vertices, m.VertexCount);          // (none without a triangle is left either)
             // (the same instance fills it once the remesher is left alone)
             active = false;
             Assert.True(f.Apply());
@@ -247,22 +282,29 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(m.VertexIndices(), v => m.GetVtxEdgeCount(v) == 0);
         }
 
-        // where the remeshed surroundings give no sound fill, an offset fill is made inside the hole like any other
+        // where the remeshed surroundings give no sound fill, an offset fill is made inside the hole like any other. (They rise into a small box at x, z.
+        // The fill was refused for a fold before, without the box: #4329)
         [Theory]
-        [InlineData(0, true)]
-        [InlineData(1, true)]
-        [InlineData(0, false)]
-        [InlineData(1, false)]
-        public void AnOffsetFill_FallsBackToTheInsideOfTheHole(int rings, bool smooth)
+        [InlineData(0, true, 1.5, 1.012)]
+        [InlineData(1, true, 1.5, 1.03)]
+        [InlineData(0, false, 0.85, 1.06)]
+        [InlineData(1, false, 0.8, 1.1)]
+        public void AnOffsetFill_FallsBackToTheInsideOfTheHole(int rings, bool smooth, double x, double z)
         {
+            DMesh3 WithBox(out EdgeLoop loop)
+            {
+                DMesh3 part = Part(rings, false, out loop);
+                new MeshEditor(part).AppendMesh(new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 1.5, z), new Vector3d(0.05, 0.05, 0.004)) }.Generate().MakeDMesh());
+                return part;
+            }
             EdgeLoop hole;
-            DMesh3 m = Part(rings, false, out hole), before = new DMesh3(m);
+            DMesh3 m = WithBox(out hole), before = new DMesh3(m);
             // (without the fallback on a mesh of its own: a second attempt on the same mesh gets other free ids, so another fill)
-            DMesh3 n = Part(rings, false, out EdgeLoop holeN);
+            DMesh3 n = WithBox(out EdgeLoop holeN);
             SmoothedHoleFill f = Fill(m, hole, "offset, small triangles"), none = Fill(n, holeN, "offset, small triangles");
             none.FallBackToConstrained = false;
-            foreach (SmoothedHoleFill x in new[] { f, none })
-                if (smooth == false) { x.EnableLaplacianSmooth = false; x.OffsetDistance = rings == 0 ? 0.3 : 0.5; }
+            foreach (SmoothedHoleFill fill in new[] { f, none })
+                if (smooth == false) { fill.EnableLaplacianSmooth = false; fill.OffsetDistance = rings == 0 ? 0.3 : 0.5; }
             Assert.False(none.Apply());
             Assert.Equal(Print(before), Print(n));
             Assert.True(f.Apply());
@@ -273,6 +315,26 @@ namespace geometry3Sharp.Tests
             if (smooth == false) Assert.True(f.FillVertices.Max(v => m.GetVertex(v).z) > 1.05);
             Assert.True(new SimpleHoleFiller(m, new MeshBoundaryLoops(m).Loops.Single()).Fill());
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(m)), MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // the settings that keep an offset, as the comment of OffsetDistance says (#4191)
+        [Theory]
+        [InlineData(0.2, false)]
+        [InlineData(0.5, false)]
+        [InlineData(0.2, true)]
+        [InlineData(0.5, true)]
+        public void WithoutSmoothing_TheOffsetIsKept(double distance, bool inside)
+        {
+            EdgeLoop hole;
+            DMesh3 m = Part(2, false, out hole);
+            SmoothedHoleFill f = Fill(m, hole, "offset");
+            f.OffsetDistance = distance;
+            f.ConstrainToHoleInterior = inside;
+            f.EnableLaplacianSmooth = false;
+            f.SmoothAlpha = 0;
+            Assert.True(f.Apply());
+            double height = f.FillVertices.Max(v => m.GetVertex(v).z) - 1;
+            Assert.InRange(height, 0.8 * distance, 1.2 * distance);
         }
 
         // the edge lengths of the further attempts come from the loop's vertices: its edges can have new ids

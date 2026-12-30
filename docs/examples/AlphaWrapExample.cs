@@ -32,20 +32,23 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Wraps a box and snaps the wrap back onto it (SnapToInput, opt-in): the result touches the input (it no longer encloses it
-        /// strictly) and SnapReport certifies how far apart the two surfaces are (a two-sided Hausdorff interval) and measures the
-        /// triangle quality, which degrades at the box's sharp edges.
+        /// Wraps an L-shaped solid as the model itself instead of a shell around it (FitToInput, opt-in): the inner corner, which the alpha ball rounds off, is recovered
+        /// and the surface lies on the input (it no longer encloses it). FitReport has the distances before and after.
         /// </summary>
-        public static MeshAlphaWrap.SnapToInputReport WrapAndSnap(out DMesh3 result)
+        public static MeshAlphaWrap.FitToInputReport WrapAndFit(out DMesh3 input, out DMesh3 result)
         {
-            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 1, 0.5)) }.Generate().MakeDMesh();
-            var wrap = new MeshAlphaWrap(box) { RelativeAlpha = 20, RelativeOffset = 1000, SnapToInput = true };
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 0.5)) }.Generate().MakeDMesh();
+            DMesh3 corner = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(2, 2, 0), new Vector3d(2, 2, 1)) }.Generate().MakeDMesh();
+            var cut = new ExactMeshBoolean(box, corner, ExactMeshBoolean.Operations.Difference);
+            if (!cut.Compute())
+                throw new InvalidOperationException($"ExactMeshBoolean difference failed: {cut.Status}");
+            input = cut.Result;
+            var wrap = new MeshAlphaWrap(input) { RelativeAlpha = 20, FitToInput = true };
             if (!wrap.Compute())
                 throw new InvalidOperationException($"MeshAlphaWrap failed: {wrap.Status}");
             result = wrap.Result;
-            MeshAlphaWrap.SnapToInputReport report = wrap.SnapReport;
-            // report.MovedFullyShare: the share of vertices on the box; report.HausdorffUpper: the result and the box are at most this far apart
-            return report;
+            // FitReport.KeptPlainWrap: the fit was no nearer to the input, so the result is the plain wrap
+            return wrap.FitReport;
         }
 
         /// <summary>

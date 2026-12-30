@@ -1058,15 +1058,25 @@ namespace geometry3Sharp.Tests
         public void Atlas_Auto_UsesConesWhereTheyWork()
         {
             DMesh3 cube = Cube(6);
+            var atlasCones = new UVAtlasGenerator(cube) { Method = UVAtlasGenerator.Methods.Cones };
+            Assert.True(atlasCones.Compute(), atlasCones.Error);
+            Assert.Equal(1, atlasCones.ComponentCount);
+            Assert.Equal(1, atlasCones.ConeComponents);
+            Assert.Equal(8, atlasCones.ConeCount);
+            Assert.Equal(1, atlasCones.ChartCount);
+            Assert.Equal("cones", atlasCones.Charts[0].Method);
+            Assert.True(atlasCones.Distortion.MaxAreaDistortion < 1e-6);
+            Assert.Equal(14, atlasCones.SeamLength, 6);
+            // Default Auto also flattens the cube with cones and considers splitting its long cross net (#4508) without losing coverage.
             var atlas = new UVAtlasGenerator(cube);
             Assert.True(atlas.Compute(), atlas.Error);
             Assert.Equal(1, atlas.ComponentCount);
             Assert.Equal(1, atlas.ConeComponents);
             Assert.Equal(8, atlas.ConeCount);
-            Assert.Equal(1, atlas.ChartCount);
             Assert.Equal("cones", atlas.Charts[0].Method);
-            Assert.True(atlas.Distortion.MaxAreaDistortion < 1e-6);
-            Assert.Equal(14, atlas.SeamLength, 6);
+            Assert.True(atlas.Coverage >= atlasCones.Coverage, $"Auto cov {atlas.Coverage:F4} vs Cones {atlasCones.Coverage:F4}");
+            Assert.Equal(0, atlas.Overlap.OverlappingPairs);
+            Assert.Equal(0, atlas.Overlap.InvertedTriangles);
             // on a torus the cone flattening overlaps itself: the component falls back to charts
             var torusCf = new ConeFlattening(Torus());
             ParameterizationResult tr = torusCf.Compute();

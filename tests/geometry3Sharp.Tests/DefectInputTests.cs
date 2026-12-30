@@ -125,6 +125,13 @@ namespace geometry3Sharp.Tests
             // reason that says so: "nested and tiny" is such an input)
             // (#2609: the nonzero rule reads the sphere inside another as part of the union; "nested and tiny" is counted and not refused, its inner
             // sphere is a small part of the volume)
+            // (no closed result can keep a sheet)
+            if (name == "open sheet") {
+                Assert.False(ok);
+                Assert.Equal(MeshRobustRepair.SurfaceLost, r.ResultReason);
+                AssertValid(r.Mesh, name);
+                return;
+            }
             bool nesting = ok == false && r.ResultReason.StartsWith("nesting ambiguous");
             Assert.True(ok, $"{name}: Apply failed ({r.ResultReason})");
             Assert.False(nesting, $"{name}: nesting ambiguous: {nesting}");
@@ -153,6 +160,11 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.6, 0.4, 0.7)) }.Generate().MakeDMesh();
             var eb = new ExactMeshBoolean(a, box, ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true, Orientation = ExactMeshBoolean.OrientationModes.AreaMajority };
+            if (name == "inside-out") {
+                Assert.False(eb.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.InsideOutInput, eb.Status);
+                eb.RefuseInsideOutInputs = false;
+            }
             bool ok = eb.Compute();
             Assert.True(ok == (eb.Status == ExactMeshBoolean.BooleanStatus.Success), name + ": status and return value disagree");
             Assert.True(ok, $"{name}: {eb.Status} {eb.Error}");

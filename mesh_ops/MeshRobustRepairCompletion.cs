@@ -63,8 +63,9 @@ namespace gs
                 // (a cancel leaves the marks unmeasured: no success without them)
                 if (CancelF())
                     return false;
-                if ((ResultLosses & (Losses.OpenSurface | Losses.ThickenedSurface)) == 0 && has_part_without_thickness(Mesh) == false)
-                    return true;
+                // (a single small sheet that is gone is named, not refused)
+                if ((lossesOfAll & Losses.OpenSurface) == 0 && (ResultLosses & Losses.ThickenedSurface) == 0 && has_part_without_thickness(Mesh) == false)
+                    return lost_too_much(given) == false;
                 ResultReason = OpenSurfaceLost;
                 return false;
             } finally {
@@ -82,7 +83,7 @@ namespace gs
             InputWraps wrapInput = WrapInput;
             bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
-            inputWrapFailed = false;
+            inputWrapFailed = wrapOfFileFailed = false;
             bool wrapsFilled = wrapInput != InputWraps.None && AlphaWrapFallback, wrapsSurfaces = wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures;
             DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? copy_to_read() : null;
             if (given == null && markLostSurface)
@@ -121,6 +122,14 @@ namespace gs
             // (a wrap of the file as given has the mark already)
             if (ok && markLostSurface && (ResultLosses & Losses.ThickenedSurface) == 0 && (ResultPath == ResultPaths.Solidify || ResultPath == ResultPaths.AlphaWrap) && CancelF() == false)
                 mark_thickened_surface(given);
+            // (a wrap of the file as given is a solid around its surfaces: its closed spaces are no solid of the file)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_divided_space(given);
+            if (ok && markLostSurface && UsedAlphaWrap && CancelF() == false)
+                mark_enclosed_space(given);
+            lossesOfAll = ResultLosses;
+            if (ok && markLostSurface && NoLostPieces == false && double.IsNaN(LostSurfaceShare) == false && CancelF() == false)
+                mark_lost_pieces(given);
             // (both measures ask the tree of the input)
             DMeshAABBTree3 givenTree = MeasureAddedSurface && measureFilled && double.IsNaN(filledShare) && ResultPath != ResultPaths.None && DisableApplyCacheOnThisThread == false
                 && given.TriangleCount > 0 && CancelF() == false ? new DMeshAABBTree3(given, true) : null;
@@ -131,6 +140,25 @@ namespace gs
             if (measureFilled && ResultPath != ResultPaths.None && CancelF() == false) {
                 FilledSpaceShare = double.IsNaN(filledShare) ? filled_space_share(given, Mesh, grid_cell(), givenTree) : filledShare;
             }
+            // (with RefuseOpenSurfaces its reasons come first)
+            if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
+                ok = false;
+            // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
+            if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
+                mark_lost_solid(given);
+            // (many small losses that are together more than one can overlook. After every step that asks for a loss, and before the parts: a lost solid is named there only if its surface is not)
+            Losses named = ResultLosses;
+            if (ok && markLostSurface && NoLostPieces == false && (ResultLosses & (Losses.OuterSurface | Losses.OpenSurface)) == 0)
+                ResultLosses |= surface_losses(SmallLossMarkShare, Losses.None);
+            // (after all that names lost surface. A wrap of the file as given is a solid around its surfaces)
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_changed_parts(given, named);
+            // (last: a mark for the reader, no step asks for it)
+            if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
+                WallsAcrossBodies = 0;
+            if (WallsAcrossBodies > 0 || WallsUnderAHole > 0)
+                ResultLosses |= Losses.UnclearHollowSpace;
+            NextStep = next_step(given, ok, lossesOfAll);
             resultTree = null;
             check_read_copy();
             return ok;
@@ -245,20 +273,20 @@ namespace gs
         }
 
         // one exact resolve; its rounding can leave crossings again. null if there are too many of them, if it fails, or for a cancel
-        DMesh3 resolved(DMesh3 m)
+        internal DMesh3 resolved(DMesh3 m)
         {
             if (CancelF() || (ExactResolveMaxPairs > 0 && MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs).Count > ExactResolveMaxPairs))
                 return null;
-            var resolve = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+            var resolve = new ExactMeshBoolean(m, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
-                RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true
+                RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true, Cancellation = Cancellation
             };
             if (resolve.Compute() == false || resolve.Result.TriangleCount == 0)
                 return null;
             // (sheets that only touch have vertices at the same place after the resolve: moved apart, as after the exact resolve of the input)
-            SeparateTouchingVertices(resolve.Result, SeparateFraction);
+            SeparateTouchingVertices(resolve.Result, SeparateFraction, null, remember_contact);
             return resolve.Result;
         }
 
@@ -286,7 +314,7 @@ namespace gs
                 tree = tree ?? new DMeshAABBTree3(Mesh, true);
                 if (Array.Exists(part.Samples, p => Math.Abs(tree.FastWindingNumber(p)) > 0.5))
                     continue;
-                MeshEditor.Append(whole = whole ?? new DMesh3(Mesh), solid);
+                MeshEditor.AppendKeepingNormals(whole = whole ?? new DMesh3(Mesh), solid);
                 ++count;
             }
             if (whole != null)
@@ -302,7 +330,7 @@ namespace gs
         {
             if (not_clean_reason(part, CheckSelfIntersections) != "") {
                 var repair = new MeshRobustRepair(part) {
-                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
+                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF, Cancellation = Cancellation
                 };
                 if (repair.Apply() == false)
                     return null;

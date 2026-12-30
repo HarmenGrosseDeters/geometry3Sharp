@@ -31,13 +31,15 @@ namespace gs
         bool computeRouteAsRead(Stopwatch total)
         {
             conflictRun = false;
-            conflictLeft = false;
+            conflictLeft = crossedLeft = false;
             solidsRoute = false;
             bool result = computeRoute0(total);
+            if (turnSearch && Status != PipelineStatus.Cancelled && mayHavePartsToTurn(result))
+                result = turnedRun(total, result);
             if (!result)
                 result = conflictRetry(total);
             if (!result)
-                result = repairRetry(total);
+                result = repairRetry(total) || crossedRetry(total);
             else if (RepairOnRefusal && KindOf(Status, Result, Report, ThinInputs, Operation) == SolidBooleanResultKind.SolidNotClean)
                 result = repairedRun(total, true) || Status == PipelineStatus.Success;
             // (the helper ran in the run that is not the result too, eg before the fallback)
@@ -49,6 +51,8 @@ namespace gs
         bool conflictRun;
         // a boolean of this Compute was refused with a crossing or a contact made by the rounding left
         bool conflictLeft;
+        // a boolean of this Compute was refused with sheets crossed in an edge where the solid touches itself (#3379)
+        bool crossedLeft;
         // the route took the Fallback step: the inputs are used as solids
         bool solidsRoute;
 
@@ -63,6 +67,21 @@ namespace gs
             conflictRun = true;
             try {
                 return lastRun(total, "ConflictSearch", "the run is done again with the conflict search of the rounding (two vertices moved together within the displacement bound)");
+            } finally {
+                conflictRun = false;
+            }
+        }
+
+        // The CrossedContacts step (#3379): nothing above answered, and the rounding of one of the booleans left such an edge. The run is done once more with the
+        // rounding's search that moves several points around it (off in the other runs, so that a call that a step of before answers keeps its result, bit for bit).
+        // Not after a ConflictSearch step, which has had that search already
+        bool crossedRetry(Stopwatch total)
+        {
+            if (!crossedLeft || conflictLeft || Status == PipelineStatus.Cancelled)
+                return false;
+            conflictRun = true;
+            try {
+                return lastRun(total, "CrossedContacts", "the run is done again with the search of the rounding for edges where the solid touches itself with the sheets crossed (several points moved at once within the displacement bound)");
             } finally {
                 conflictRun = false;
             }
@@ -113,12 +132,17 @@ namespace gs
             sheetExtMs = 0;
             pendingProbe = new Dictionary<int, bool>();
             bool gridTried = false;
+            noSurfaceInput = -1;
             bool done = compute(total, true);
             if (autoRefusal != ExactMeshBoolean.SheetRefusal.None) {
                 ExactMeshBoolean.SheetRefusal refusal = autoRefusal;
                 string text = autoRefusalText;
                 int refused = refusedInput;
                 bool routed = autoRefusalRouted;
+                if (routed && (refusal == ExactMeshBoolean.SheetRefusal.NotSurface || refusal == ExactMeshBoolean.SheetRefusal.OrientationInconsistent)) {
+                    noSurfaceInput = refused;
+                    noSurfaceText = refusal + ": " + text;
+                }
                 // the Grid step answers a refused sheet before the tool is given up as a sheet (one try: not again after the fallback)
                 if (refusal == ExactMeshBoolean.SheetRefusal.RimInsideWorkpiece) {
                     int stepsBefore = route.Count;
@@ -131,8 +155,8 @@ namespace gs
                         return false;
                 }
                 // the sheet extension answers the sheet that is still refused, after the grid and before the tool is given up as a sheet
-                if (refusal == ExactMeshBoolean.SheetRefusal.RimInsideWorkpiece && ExtensionWanted(refused, routed)) {
-                    if (extensionRetry(total, refused, routed))
+                if (refusal == ExactMeshBoolean.SheetRefusal.RimInsideWorkpiece && !routed && ExtensionWanted(refused)) {
+                    if (extensionRetry(total, refused))
                         return true;
                     if (Status == PipelineStatus.Cancelled)
                         return false;
@@ -154,20 +178,19 @@ namespace gs
                 bool rim = BooleanStatus == ExactMeshBoolean.BooleanStatus.SheetRefused && SheetReason == ExactMeshBoolean.SheetRefusal.RimInsideWorkpiece;
                 int refused = refusedInput;
                 done = gridRetry(total, true, Error, SheetReason);
-                if (!done && rim && Status != PipelineStatus.Cancelled && ExtensionWanted(refused, false))
-                    done = extensionRetry(total, refused, false);
+                if (!done && rim && Status != PipelineStatus.Cancelled && ExtensionWanted(refused))
+                    done = extensionRetry(total, refused);
             }
             return done;
         }
 
         // ---- the sheet extension (SheetExtension) ----
 
-        // Whether SheetExtension answers a refusal RimInsideWorkpiece of the sheet that is input `input` (routed: the pipeline routed it, the caller did not state it)
-        bool ExtensionWanted(int input, bool routed)
+        // Whether SheetExtension answers a refusal RimInsideWorkpiece of the sheet that is input `input`, one the caller stated in InputRoles: an open tool that the
+        // pipeline routed is never extended, since it may be a closed body that lost a face, which shape cannot tell from a sheet
+        bool ExtensionWanted(int input)
         {
-            if (SheetExtension == SheetExtensionModes.Off || Operation != ExactMeshBoolean.Operations.Difference || input <= 0 || input >= Inputs.Count)
-                return false;
-            return !routed || SheetExtension == SheetExtensionModes.AlsoAutoRoutedTools;
+            return SheetExtension != SheetExtensionModes.Off && Operation == ExactMeshBoolean.Operations.Difference && input > 0 && input < Inputs.Count;
         }
 
         // the refusal RimInsideWorkpiece that the run has now, as the sheet it names (the pipeline's index) and whether the pipeline routed that sheet
@@ -188,7 +211,7 @@ namespace gs
         // refusal that was not tried, the same for it (each sheet once). True: the run is the result. False: the helper refused, or the run with the extended sheets
         // failed too; then the first failure is the result again (with the steps of the extension, but not those of its runs), except for a cancelled run
         // (Status Cancelled). The stage times of the runs that are not the result are added to those of the one that is
-        bool extensionRetry(Stopwatch total, int input, bool routed)
+        bool extensionRetry(Stopwatch total, int input)
         {
             SolidBooleanReport firstReport = Report;
             PipelineStatus firstStatus = Status;
@@ -203,12 +226,12 @@ namespace gs
             var used = new SortedDictionary<int, DMesh3>();
             var attempts = new List<SolidBooleanSheetExtension>();
             bool again = true;
-            while (again && ExtensionWanted(input, routed) && tried.Add(input)) {
+            while (again && ExtensionWanted(input) && tried.Add(input)) {
                 if (Cancellation.IsCancellationRequested) {
                     fail(PipelineStatus.Cancelled, "cancelled", total);
                     return false;
                 }
-                SolidBooleanSheetExtension entry = ExtendSheet(input, routed, used);
+                SolidBooleanSheetExtension entry = ExtendSheet(input, used);
                 attempts.Add(entry);
                 kept.Add(route[route.Count - 1]);
                 if (!entry.Applied)
@@ -235,7 +258,8 @@ namespace gs
                     return done;
                 }
                 addStageTimes(failedRuns, Report);
-                again = RimRefusal(out input, out routed);
+                bool routed;
+                again = RimRefusal(out input, out routed) && !routed;
             }
             // the first failure is the result: the runs with an extended sheet are dropped, their steps too (the steps of the extension stay)
             extended = null;
@@ -326,7 +350,7 @@ namespace gs
         // The helper for the sheet `input` against the first input, both as given; the tools of the Difference that the strip must not meet are the other inputs
         // (as the boolean gets them: an extended sheet of an earlier try instead of the input, an open tool without a stated role as a sheet; a tool that was left
         // out as thin is not one). On success the extended sheet is put into used. The entry is in sheetExt and the step "SheetExtension" is the last of the route
-        SolidBooleanSheetExtension ExtendSheet(int input, bool routed, SortedDictionary<int, DMesh3> used)
+        SolidBooleanSheetExtension ExtendSheet(int input, SortedDictionary<int, DMesh3> used)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             var tools = new List<DMesh3>();
@@ -367,10 +391,10 @@ namespace gs
             sheetExtMs += clock.ElapsedMilliseconds;
             SheetExtensionReport hr = op.Report;
             var e = new SolidBooleanSheetExtension {
-                Input = input, Stated = !routed, Status = op.Status, Reason = op.Status == MeshSheetExtension.ExtensionStatus.Success ? "" : (op.Error ?? op.Status.ToString()),
+                Input = input, Status = op.Status, Reason = op.Status == MeshSheetExtension.ExtensionStatus.Success ? "" : (op.Error ?? op.Status.ToString()),
                 Diagonal = hr.Diagonal, Depth = hr.MaxDepth, DepthRelative = hr.MaxDepthRelative
             };
-            string which = "input " + input + (routed ? ", an open tool that the pipeline routed to the sheet role," : ", a sheet stated in InputRoles,");
+            string which = "input " + input + ", a sheet stated in InputRoles,";
             string reason = which + " is refused by the sheet role with RimInsideWorkpiece (a free edge of the sheet lies inside the workpiece)";
             string change;
             if (op.Status != MeshSheetExtension.ExtensionStatus.Success)

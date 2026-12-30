@@ -642,7 +642,7 @@ namespace geometry3Sharp.Tests
             // #2010: the unit box with two crossing flat sheets through its top: the sheets read as a solid wedge in the winding number
             // (IoU 0.94 of the box) unless the reference leaves them out, as the default one does
             DMesh3 input = RobustRepairCrossingSheetsFrameTests.BoxWithTwoCrossingSheets();
-            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true };
+            var on = new MeshRobustRepair(new DMesh3(input)) { RawInputReference = true, MaxLostSurfaceShare = 1 };
             Assert.True(on.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
             Assert.Equal(12, on.Mesh.TriangleCount);
@@ -1288,6 +1288,17 @@ namespace geometry3Sharp.Tests
             Assert.False(again.StoppedOnSelfIntersections);
         }
 
+        // a wrap that CancelF ended: its reason names the status once, not "Cancelled: cancelled"
+        [Fact]
+        public void CancelledWrap_WrapReasonNamesItOnce()
+        {
+            var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = SolidifyResolution692,
+                WrapRelativeAlpha = WrapAlpha692, WrapRelativeOffset = WrapOffset692 };
+            r.CancelF = () => r.AlphaWrap != null;
+            Assert.False(WithUnrepairedContour(() => r.Apply()));
+            Assert.Equal("Cancelled", r.WrapReason);
+        }
+
         // FinishPostProcess: a cancel first seen there (also one that is true only once and consumed by the post-processing) leaves no result
         [Theory]
         [InlineData(false)]
@@ -1307,6 +1318,7 @@ namespace geometry3Sharp.Tests
             s.FinishPostProcess();
             Assert.True(fired);
             Assert.Null(s.Result);
+            Assert.Equal("cancelled", s.ResultReason);
             Assert.False(s.StoppedOnSelfIntersections);
         }
 

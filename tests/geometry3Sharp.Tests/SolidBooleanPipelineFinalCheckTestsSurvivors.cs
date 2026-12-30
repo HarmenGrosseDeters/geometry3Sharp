@@ -87,17 +87,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TargetNotReached_WhereTheGuardBlocksMostlyAtContacts_IsContacts()
         {
-            // 8 contacts; 117 guard-blocked edges, 63 of them at contacts (2 * 63 >= 117)
+            // 8 contacts; 124 guard-blocked edges, 71 of them at contacts (2 * 71 >= 124). (Re-pinned from 117 and 63 for #4644: another order on the flat faces,
+            // the same 96 triangles, volume and distance)
             var p = new SolidBooleanPipeline(Touching(8), U) { TargetTriangleCount = 4 };
             SolidBooleanReport r = Run(p);
             Assert.Equal(SolidBooleanStopReason.Contacts, r.StopReason);
             Assert.Equal(96, r.ResultTriangles);
-            Assert.Equal(117, r.BlockedByGuard);
-            Assert.Equal(27, r.BlockedByQuality);
+            Assert.Equal(124, r.BlockedByGuard);
+            Assert.Equal(20, r.BlockedByQuality);
             Assert.Equal(76, r.BlockedAtContacts);
             Assert.Equal(8, r.ContactsResult);
-            Assert.Equal("stopped at 96 triangles (target 4 triangles); edges left and blocked: 117 by the self-intersection guard (63 at contacts), 0 by MaxDeviation, "
-                + "27 by flip / fold-over / quality, 0 by the topology; 8 contacts left, 76 blocked edges at them", r.StopDetail);
+            Assert.Equal("stopped at 96 triangles (target 4 triangles); edges left and blocked: 124 by the self-intersection guard (71 at contacts), 0 by MaxDeviation, "
+                + "20 by flip / fold-over / quality, 0 by the topology; 8 contacts left, 76 blocked edges at them", r.StopDetail);
         }
 
         [Fact]
@@ -153,15 +154,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.TargetTriangles);
             // (240, re-pinned from 226 for V2 of lever S2, docs/internal/design/PLANAR_SIMPLIFY_REGIONS.md section 9: the boolean gives the same 2682
             // triangles in another order, and the reduction, whose result ResultTriangles counts, depends on the order; both results are
-            // clean, closed and manifold)
-            Assert.Equal(240, r.ResultTriangles);
+            // clean, closed and manifold. 232 for #4644, another order on flat faces: over 300 slightly moved second spheres 232.8 before and 232.9 after,
+            // the largest distance in 47 pairs farther and in 44 nearer)
+            Assert.Equal(232, r.ResultTriangles);
             Assert.Equal("criterion reached", r.StopDetail);
 
             var byError = new SolidBooleanPipeline(TwoSpheres(), U) { MaxQuadricError = 1e-6 };
             SolidBooleanReport q = Run(byError);
             Assert.Equal(SolidBooleanStopReason.TargetReached, q.StopReason);
             Assert.Equal(0, q.TargetTriangles);
-            Assert.Equal(2220, q.ResultTriangles);
+            Assert.Equal(2222, q.ResultTriangles);     // (from 2220 for #4644: over 500 slightly moved spheres the counts differ by 0.003 % on average)
             Assert.Equal("criterion reached", q.StopDetail);
         }
 
@@ -209,8 +211,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(692, two.ResultTriangles);
             Assert.Equal(684, one.ResultTriangles);
             Assert.Equal(SolidBooleanStopReason.DeviationBound, two.StopReason);
-            Assert.Equal(1028, two.BlockedByDeviation);     // (1028 and 1016: re-pinned from 1030 and 1013 with 692, the same reason)
-            Assert.Equal(1016, one.BlockedByDeviation);
+            Assert.Equal(1029, two.BlockedByDeviation);     // (1029 from 1028 for #4644, another order on flat faces; 1017 from 1016, the same)
+            Assert.Equal(1017, one.BlockedByDeviation);
         }
 
         [Fact]
@@ -236,7 +238,7 @@ namespace geometry3Sharp.Tests
             Action<int, int, int, int> quad = (a, b, c, d) => { bucket.AppendTriangle(v[a], v[b], v[c]); bucket.AppendTriangle(v[a], v[c], v[d]); };
             quad(0, 2, 3, 1); quad(0, 1, 5, 4); quad(2, 6, 7, 3); quad(0, 4, 6, 2); quad(1, 3, 7, 5);
             var p = new SolidBooleanPipeline(new List<DMesh3> { Box(Vector3d.Zero, 2, 2), bucket }, U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, SkipAutoRepairForTests = true
+                RepairOnRefusal = false, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, SkipAutoRepairForTests = true
             };
             Assert.False(p.Compute());
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);

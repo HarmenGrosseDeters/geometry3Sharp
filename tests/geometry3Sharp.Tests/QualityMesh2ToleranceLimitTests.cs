@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         /// <summary> the mesh itself: every triangle positive (exact), finite vertices, and the area of the domain (within the merges) </summary>
         static void AssertMesh(ConstrainedTriangulation2Result r, double area, double relative, string what)
         {
-            Assert.True(r.Status == Triangulation2Status.Success, what + ": " + r.Status + " " + r.FailureKind);
+            Assert.True(r.Status == (r.Mesh != null && r.Mesh.SteinerLimitReached ? Triangulation2Status.PointLimit : Triangulation2Status.Success), what + ": " + r.Status + " " + r.FailureKind);
             Assert.True(r.Mesh.TriangleCount > 0, what);
             Assert.False(HasMarker(r), what + ": the collapse diagnostic on a mesh");
             double sum = 0;
@@ -186,7 +186,7 @@ namespace geometry3Sharp.Tests
         public void Pentagon_AtTheLimit_IsInvariantOverTheSimilarities()
         {
             var reference = Mesher().Compute(Pentagon(Math.Pow(2, -20)));
-            Assert.Equal(Triangulation2Status.Success, reference.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, reference.Status);
             int marked = 0;
             foreach (Similarity s in Similarity.All2D()) {
                 foreach (var flat in new[] { Pentagon(Math.Pow(2, -46), 1, s.Apply2d), Pentagon(1, Math.Pow(2, -46), s.Apply2d) }) {
@@ -204,7 +204,7 @@ namespace geometry3Sharp.Tests
                 }
                 if (!s.IsExact || s.Translation != Vector3d.Zero) continue;
                 var r = Mesher().Compute(Pentagon(Math.Pow(2, -20), 1, s.Apply2d));
-                Assert.Equal(Triangulation2Status.Success, r.Status);
+                Assert.Equal(reference.Status, r.Status);
                 Assert.Equal(reference.Mesh.Vertices.Count, r.Mesh.Vertices.Count);
                 Assert.Equal(reference.Mesh.TriangleCount, r.Mesh.TriangleCount);
                 for (int v = 0; v < r.Mesh.Vertices.Count; ++v)

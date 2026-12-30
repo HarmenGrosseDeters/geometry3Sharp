@@ -14,7 +14,7 @@ namespace gs
 
         DMesh3 extract()
         {
-            DMesh3 mesh = new DMesh3();
+            DMesh3 mesh = DMesh3.WithoutNormals();
             boxCornersInResult = 0;
             var map = new Dictionary<int, int>();
             int failed = 0;
@@ -46,8 +46,8 @@ namespace gs
         /// <summary>
         /// The inside cells of the last successful Compute() as a tetrahedral mesh (docs/algorithms/TET_MESHING.md, stage 0).
         /// The wrap surface is a union of facets of the triangulation, so the inside cells are a valid tetrahedral mesh of the
-        /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding unless the input was moved, see below; with SnapToInput the boundary is the wrap
-        /// before the snap, not the snapped Result). Delaunay, positive
+        /// wrapped volume whose boundary is exactly Result (same vertex positions, no rounding unless the input was moved, see below; with FitToInput the boundary is the wrap
+        /// before the fit, not the fitted Result). Delaunay, positive
         /// volumes exactly, but without any quality bound in the interior. Null if there is no successful Result, or if the input was moved
         /// (CenterInput) and the move back to world coordinates, which rounds, inverts or flattens a tet (exact Orient3d in both frames; seen for near-flat sliver
         /// tets of symmetric inputs of mm to cm size at UTM coordinates), or if a tet has a coordinate outside the exact predicate's range (0 or 2^-100 to 2^100 in magnitude, eg a model near 2^110): set CenterInput false for such a model. When it returns a mesh of a moved input its vertices are

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using g3;
+using gs;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -88,15 +89,16 @@ namespace geometry3Sharp.Tests
         {
             // two closed boxes sharing the region of a face (PreventSelfIntersections keeps it): at the shared face the
             // absorbed normals of both boxes cancel. Taken as a reference anyway (ReferenceNormalMinLength 0), it blocks
-            // collapses there (558 triangles instead of 540, the count without PreventFoldOver)
-            DMesh3 a = new GridBox3Generator() { EdgeVertices = 10, Box = new Box3d(Vector3d.Zero, new Vector3d(10, 10, 10)) }.Generate().MakeDMesh();
-            DMesh3 b = new DMesh3(a);
-            MeshTransforms.Translate(b, new Vector3d(20, 0, 0));
+            // collapses there (478 triangles instead of 476, the count without PreventFoldOver)
+            DMesh3 a = new GridBox3Generator() { EdgeVertices = 11, Box = new Box3d(Vector3d.Zero, new Vector3d(10, 10, 10)) }.Generate().MakeDMesh();
+            DMesh3 b = new GridBox3Generator() { EdgeVertices = 8, Box = new Box3d(new Vector3d(20, 0, 0), new Vector3d(10, 10, 10)) }.Generate().MakeDMesh();
             new MeshEditor(a).AppendMesh(b);
+            new MergeCoincidentEdges(a).Apply();
+            a = new DMesh3(a, true);
             DMesh3 guarded = new DMesh3(a), unguarded = new DMesh3(a), off = new DMesh3(a);
-            new Reducer(guarded) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(194);
-            new Reducer(unguarded) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
-            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
+            new Reducer(guarded) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(194);
+            new Reducer(unguarded) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
+            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
             Assert.Equal(off.TriangleCount, guarded.TriangleCount);
             Assert.True(unguarded.TriangleCount > guarded.TriangleCount, $"{unguarded.TriangleCount} vs {guarded.TriangleCount}");
         }

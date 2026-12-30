@@ -294,6 +294,9 @@ namespace gs
                         break;
                     }
                 }
+                // (the computed normal of a sliver can be tilted by degrees: then src itself reaches over the plane, by more than the rounding of its corners, and it separates nothing)
+                for (int vi = 0; vi < sv.Length && allFront; ++vi)
+                    allFront = un.Dot(sv[vi]) - d <= Math.Max(contactTol, 1e-14 * sv[vi].MaxAbs);
                 if (allFront)
                     return true;
             }
@@ -567,11 +570,28 @@ namespace gs
             double contactTol = 1e-9 * rootDiameterWork;
             double lbTol = tauWork + 1e-9 * rootDiameterWork;
 
+            StageProgressReporter rep = activeProgress;
+            string mergeStage = rep != null ? ProgressStageName("merge") : null;
+            if (rep != null) {
+                rep.BeginStage(mergeStage, 0);
+                if (IsCancelled()) {
+                    cancelled = true;
+                    return merges;
+                }
+            }
+
             bool improved = true;
             while (improved && !unionCapHit) {
                 if (IsCancelled()) {
                     cancelled = true;
                     return merges;
+                }
+                if (rep != null && merges > 0) {
+                    rep.ReportIndeterminate(mergeStage, merges);
+                    if (IsCancelled()) {
+                        cancelled = true;
+                        return merges;
+                    }
                 }
                 improved = false;
                 double bestCost = double.PositiveInfinity;
@@ -722,7 +742,7 @@ namespace gs
                             continue;
 
                         // Remove shared internal cut caps via ExactMeshBoolean.Union before concavity evaluation.
-                        var u = new ExactMeshBoolean(leaves[i].Part, leaves[j].Part, ExactMeshBoolean.Operations.Union) { ReadOneSide = false,
+                        var u = new ExactMeshBoolean(leaves[i].Part, leaves[j].Part, ExactMeshBoolean.Operations.Union) { ReadOneSide = false, RefuseInsideOutInputs = false,
                             SafeRounding = true,
                             StrictRounding = true,
                             RoundingConflictSearch = false     // (a refused pair is skipped: the hulls stay as before)

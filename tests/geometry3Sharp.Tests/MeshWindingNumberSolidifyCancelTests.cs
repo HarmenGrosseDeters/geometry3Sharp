@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Compute());
             Assert.True(fired);
             Assert.Null(op.Result);
-            Assert.Equal("", op.ResultReason);
+            Assert.Equal("cancelled", op.ResultReason);
         }
 
         // a thin foil gives an empty contour: a cancel seen in the post-processing is a cancel, not "result empty"

@@ -17,6 +17,9 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [BOOLEAN_GRADIENT_PROOF.md](BOOLEAN_GRADIENT_PROOF.md) | Error bounds of `BooleanVolumeGradient` |
+| [MITERED_OFFSET_INSET_NOTE.md](MITERED_OFFSET_INSET_NOTE.md) | Why the convex inset shortcut is sound |
+| [REMESHING_GUIDE_NOTES.md](REMESHING_GUIDE_NOTES.md) | History behind statements in the remeshing guides |
 | [CONSERVATIVE_MC_RELATIVE_ERROR.md](CONSERVATIVE_MC_RELATIVE_ERROR.md) | Relative-error bridge for conservative Marching Cubes |
 | [MESHING2D_GRADED_SEEDING.md](MESHING2D_GRADED_SEEDING.md) | Grading target: probes and three routes (frontal seeding, quadtree seeding, coarsening with ODT), for decision |
 | [MESHING2D_SNAP.md](MESHING2D_SNAP.md) | Snap-rounding (`m2.snap`) design note |
@@ -131,6 +134,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TERRAIN_DISTANCE_METRICS.md](TERRAIN_DISTANCE_METRICS.md) | Honest terrain distance metrics |
 | [SLOPE_ENVELOPE_CANONICAL.md](SLOPE_ENVELOPE_CANONICAL.md) | A canonical slope envelope, independent of the construction (stage 1 design) |
 | [POINT_CLOUD_RECONSTRUCTION.md](POINT_CLOUD_RECONSTRUCTION.md) | Point cloud normals (`PointCloudNormals`) & surface (`PointCloudSurface`) |
+| [LAZ_DECOMPRESSION.md](LAZ_DECOMPRESSION.md) | Tier L Stage 0 license matrix, wire spec, memory caps, and mutant matrix for pure-C# chunked LAZ decoding (`ILazDecompressor` hook) |
 
 ---
 
@@ -148,6 +152,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET_ALGORITHM.md](../../algorithms/MESH_OFFSET_ALGORITHM.md) | Short paper on `MeshOffset`: the problem, the steps, what is proven and what is not, limits, measured results |
 | [MESH_OFFSET_NOTES.md](MESH_OFFSET_NOTES.md) | For maintainers of `MeshOffset`: traps, dead ends and open items |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
+| [MESH_OFFSET_LARGER_CELLS.md](MESH_OFFSET_LARGER_CELLS.md) | Proofs behind the larger cells of `MeshOffset` (`LargeCellContour`): cells without surface, the slab rule, sizes side by side, the check for missing surface |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
 | [CIVIL_CORRIDOR_DEMO.md](CIVIL_CORRIDOR_DEMO.md) | Civil engineering demo: road corridor earthworks (built), long profile (planned; the tunnel step was removed) |
@@ -225,4 +230,5 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | Document | Topic |
 |---|---|
 | [SHOWCASE_LIGHTWEIGHT_PART.md](SHOWCASE_LIGHTWEIGHT_PART.md) | Mechanical lightweight bracket showcase: parametric `ExactMesh` CSG, `MeshMiteredOffset` + `TpmsLattice` Gyroid infill, `MeshTetrahedralization` + `Msh41`, `QuadRemesher` (`PreserveCreases`) + `PolyMeshIO`, and `Reducer` LOD certified with `MeshHausdorffDistance` and `MeshEnvelope` |
+| [PARALLEL_REDUCER.md](PARALLEL_REDUCER.md) | `Reducer.PatchMode`: reduction in patches on all cores with the same result on any number of cores, what was tried, limits (#2229) |
 | [SHOWCASE_SITE_MODEL.md](SHOWCASE_SITE_MODEL.md) | Civil site showcase: UTM CDT terrain + breaklines, `TerrainSlopeDesign` pad/apron, `TerrainVolumeDifference` vs. exact boolean cross-check, extruded buildings, watertight cellular plinth, 3MF/GLB I/O, and subsurface tetrahedralization |

@@ -54,8 +54,11 @@ static class Program
         cases.Add(TerrainBand("terrain_band_bumpy", 0.3));
         if (A.ContainsKey("thingi"))
             foreach (string f in System.IO.Directory.GetFiles(A["thingi"]).OrderBy(f => f, StringComparer.Ordinal)) {
-                DMesh3 m = StandardMeshReader.ReadMesh(f);
-                if (m == null || m.TriangleCount == 0) continue;
+                DMesh3 m = StandardMeshReader.ReadMergedMesh(f);
+                if (m == null || m.TriangleCount == 0) {
+                    Console.Error.WriteLine("skipped " + System.IO.Path.GetFileName(f) + ": unreadable or empty");
+                    continue;
+                }
                 cases.Add(G3("thingi_" + System.IO.Path.GetFileNameWithoutExtension(f), m, 1.0));
             }
 

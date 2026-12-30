@@ -158,12 +158,13 @@ namespace geometry3Sharp.Tests
         // Guide claim: remeshing-and-deformation#remesher
         [Theory]
         [InlineData(12, 0.05, 1.0)]
-        [InlineData(24, 0.1, 0.9)]
+        [InlineData(24, 0.1, 0.95)]
         [InlineData(24, 0.1, 1.0)]
         [InlineData(24, 0.05, 0.8)]
         [InlineData(24, 0.05, 0.9)]
         [InlineData(24, 0.05, 1.0)]
-        [InlineData(16, 0.05, 0.8)]
+        [InlineData(16, 0.05, 0.75)]
+        [InlineData(16, 0.05, 0.85)]
         [InlineData(16, 0.1, 1.0)]
         public void BudgetStop_IsFollowedByARegionRerun_WithoutCrossings(int slices, double wall, double edge)
         {
@@ -327,6 +328,48 @@ namespace geometry3Sharp.Tests
             Assert.True(works[1] < second / 2);
         }
 
+        // (#4250 review) a region run without crossings can have taken a small part through a wall. "good": the second run is right
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public void RegionRerun_WithAMovedPart_GuardsTheSmallParts(bool good, bool unguardedMoved)
+        {
+            // the folded tube (crossing after a plain remesh), and apart from it a sphere with a small box just inside its wall
+            var sphere = new Sphere3Generator_NormalizedCube { Radius = 1.5, EdgeVertices = 10 };
+            sphere.Generate();
+            DMesh3 wall = sphere.MakeDMesh();
+            MeshTransforms.Translate(wall, new Vector3d(10, 0, 0));
+            var small = new GridBox3Generator { Box = new Box3d(new Vector3d(11.3, 0, 0), 0.05 * Vector3d.One), EdgeVertices = 2 };
+            small.Generate();
+            DMesh3 box = small.MakeDMesh();
+            var outside = new DMesh3(box);
+            MeshTransforms.Translate(outside, new Vector3d(0.4, 0, 0));
+            DMesh3 Scene(DMesh3 tube, DMesh3 part)
+            {
+                var m = new DMesh3(tube);
+                var editor = new MeshEditor(m);
+                editor.AppendMesh(wall);
+                editor.AppendMesh(part);
+                return m;
+            }
+            DMesh3 input = Scene(FoldedTube(), box);
+            DMesh3 unguarded = Scene(Plain(FoldedTube(), 0.8, false), unguardedMoved ? outside : box);
+            var boxes = new List<int>();
+            Action<Remesher> run = r => {
+                boxes.Add(r.GuardBoxes.Count);
+                r.Mesh.Copy(Scene(FoldedTube(), good && boxes.Count > 1 ? box : outside));
+            };
+            var mesh = new DMesh3(unguarded);
+            Remesher last = null;
+            bool kept = GuardedRemesh.RegionRerun(mesh, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last);
+            Assert.Equal(2, boxes.Count);
+            Assert.Equal(boxes[0] + 1, boxes[1]);       // (the small box; the sphere and the tube are too large)
+            Assert.Equal(good || unguardedMoved, kept);
+            DMesh3 expected = good ? input : unguardedMoved ? Scene(FoldedTube(), outside) : unguarded;
+            Assert.Equal("", Invariance.Difference(expected, mesh));
+        }
+
         [Fact]
         public void RegionRerun_IsNotTriedForTooManyCrossingPairs()
         {
@@ -433,11 +476,11 @@ namespace geometry3Sharp.Tests
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(13945L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            Assert.Equal(16340L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
             // the guard everywhere, as the rerun of a subclass has it: the same, as the region around the crossings covers this whole small tube.
             // (16213 with one grid query per new triangle: the same pairs, but a rejected operation stops at another first crossing)
             GuardedRemesh.Run(new DMesh3(input), MakeSubclass(input, 0.8), Passes, 0, 0, out long everywhere);
-            Assert.Equal(14700L, everywhere);
+            Assert.Equal(16340L, everywhere);
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())

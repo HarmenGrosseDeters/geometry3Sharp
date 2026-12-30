@@ -750,8 +750,13 @@ two old triangles.
        the one of the check after the whole composite (`TerrainSlopeEarlyRegionCheckTests`). Measured
        (TerrainBenchmark, median of 2, every output hash equal): the octagon at UTM 11.5 → 10.3 s (−10 %); in a
        local frame the toe edge 3.1 → 2.7 s (−14 %), the octagon, the L shape and the wavy toe −4 to −5 %.
-     - **What is left** of a failed realization: the realization, the overlay, the slope part and the overlap
-       check, about 4 s of the octagon's 5.5 s (§11).
+     - **What a later realization takes over** (#4308). The terrain under the slope (its triangles counter-clockwise,
+       their tree, the check that it is a height field) depends only on the box of S̃ in XY, which λ does not change,
+       so the next overlay takes it over if the box is the same. The proven bound of the catch lines and the volumes
+       are computed only once the region has passed its check, or the composite has failed for good. Same results bit
+       for bit (`TerrainSlopeRepeatedOverlayTests`).
+     - **What is left** of a failed realization: the realization, the overlay's faces, the slope part and the overlap
+       check (§11).
 5. **The check of all triangles decides.** A needle that no repair may fix stays, fails the check, and the result
    is `SlopeViolation` with its id. Nothing fails silently.
 
@@ -1023,6 +1028,23 @@ documentation says so.
       sliver along each of the two toe segments, which no one capsule holds, while each triangle's part lies along one
       (#567, finding 2: Auto on a terrain tilting through the toe plane, 0.23 compared across the step where 0.0127 fit).
       A run whose every overlapping triangle is such a sliver is not compared on t at all, as before.
+    - **Terrain that stays.** The result is S̃ only in a run's region (the components of {D < 0} connected to its toe).
+      Beyond it the result is T, also where T rises above S̃ again: a wall at the toe's end, a hill beyond the catch
+      line. There the clamp above asks for work that the design does not do, and a terrain triangle that stays there,
+      next to a point moved by an ulp, was off by the height of the wall (#3870: Auto designs at a wall foot refused,
+      "changed the surface by up to 3").
+      - So a terrain triangle whose bound D does not fit is bounded again, with c̃ = S̃ only on the overlay faces in the
+        region and c̃ = T elsewhere.
+      - On t ∩ s ∩ b, for s and b the slope and terrain triangle of such a face, z − S̃ is linear and the set convex. Its
+        corners hold the extremes: the corners of each of the three in the other two, and the crossings of the edges of
+        two in the third. A set without area holds no point of the height field and is left out (exact).
+      - z − T counts at all candidates as before. In the face's part where D > 0, c̃ is T, and z − S̃ < z − T changes
+        nothing (fill mirrored).
+      - A bound that fits is kept as it is, so designs that were certified keep their numbers. The run's own triangles
+        keep the clamp above.
+    - **The terrain's outer edge.** A corner of t on that edge can lie beyond it by the rounding or a move. Such a candidate is no corner of
+      a cell of t (the crossings of t's edges with the terrain's edge are, class 4), so within m of a boundary edge it is left out. Farther out t
+      covers no terrain, and the design is not certified (D = +infinity).
     - **Which triangles.** A point moved from p0 to p1 changes the composite only within the interiors of the
       triangles (u, p0, p1) that its edges to its neighbours u sweep. Every composite triangle whose interior overlaps
       one of them is bounded (exact). The conforming mesh covers each such convex area, so those triangles form one
@@ -1081,8 +1103,8 @@ documentation says so.
   (about half of all directions). A limit that passes the end of a toe within 4e-9 of the size (twice `MinFeatureSize` at the default
   margin; at least 8 ulps of the coordinates), along that end's own limit, goes through that end (`SlopeMap.limits_through_ends`):
   a chain of segments, then the ray. Both limits are then the same edges. A corner of the chain is a bend by the rounding only, so
-  `Simplify` sends no ray from it (`straightCorners`). Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m
-  at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
+  `Simplify` sends no ray from it (`straightCorners`). A face can then have a corner that is reflex by a rounding, and `triangulate`
+  takes no triangle that is clockwise there. Ends farther apart than that are left as given: a strip of 1e-7 to 1e-5 m at UTM coordinates without `LocalFrame` can still be refused (`SlopeViolation`), as before.
   Two cases with three or more toes are refused that were built before, both only with ends 1e-8 to 1e-7 m off one line: ends joined in a row,
   A with B and B with C, where A and C are farther apart than the limit; and three toes' sides at one step, where the
   joint collapse moves a side without a neighbour there (a bowtie in the composite).
@@ -1090,6 +1112,28 @@ documentation says so.
   counts as the toe, where the slope region starts.
 - **Slopes that touch in one point.** The end line of one toe can pass the end of another that runs at an angle: the two
   parts of the domain then share only that point, at different heights. Like at a step each gets its own vertex there (`find_sectors`).
+- **Points on a straight stretch of a toe.** A point between the ends of a straight segment lies, turned or moved, beside the line
+  by a rounding. The strip planes of the two segments are then almost one plane, pass through one point and cross along an
+  arbitrary line: a needle of the length of the slope (1 turned design of 200 with such points was refused, 1 of 10 with segments of 4 mm).
+  Consecutive segments of one slope whose points lie within 8 ulps of the input's coordinates of the line between the first and the last
+  (`straight_runs`; with `LocalFrame` the ulps of the coordinates before the move) share the strip planes of the whole stretch.
+  Every piece keeps its own cones, so each segment keeps its part of the surface and its group. With d the largest distance of the
+  planes from the points (slope times offset plus height; 0 if the points are exactly on the line, and then nothing is lowered):
+  - the apex at such a point is d lower, all cone planes but the one next to the slope side's strip and the strip on the design side 4 d,
+    so no two of them cross on the slope side near the point except the one line that separates the segments;
+  - at a corner the design side's strip is part of the slope surface where the neighbouring side has another slope, and 4 d lower there it
+    is a steep step in small triangles. So it is lowered only where no side of another slope is next to the stretch. A facing toe's surface can need
+    it lowered all the same: a refused design runs once more the other way round (`attempts`, `otherStripDrop`);
+  - if that is refused too, a last run gives each segment its own planes, as if there were no straight stretch. At map coordinates with a
+    `Tolerance` of 1 mm the planes of the whole stretch can leave no manifold realization where the own ones do (9 of 400 random designs).
+    So a design that builds with the own planes is not lost;
+  - the toe lowering starts d deeper and its bound is d larger;
+  - what is left of the tangle (within 16 d / (s sin(θ/2)), at most 1e-4 of Tolerance, only corners of the stretch's own planes and of planes
+    that the point lies on, eg of a facing toe whose slope starts on this toe's line, and on no other barrier) is taken as the point itself (`merge_at_straight_points`);
+  - an end limit runs across the whole stretch (`StraightEnds`): the rounding of a last segment of millimetres turns its own normal by 1e-7.
+  Points farther off the line are bends, as before.
+  `NoStraightRuns` (internal) leaves every segment its own planes: the tests of the sliver repairs (strict and zip realization, flip share, mode map
+  cache) need the needles that a ramp around a corner had from its start point.
 
 **Ground at the toe height (the toe band, #3818).** The slope is realized λ below the toe (fill: above). Where the
 terrain is within λ of the toe's height, that leaves a region about λ·(horizontal per vertical) wide, narrower than
@@ -1103,6 +1147,10 @@ part can end up to ToeBand off the terrain there, which the snap certificate's b
 height slack count. The band scales with 2^k (ulps only). Designs that passed before are unchanged bit for bit, except with
 RequiredCatchLineAccuracy, where a first round that succeeds now changes the rounds after it (the result meets the
 accuracy as before).
+λ can be above ToeBand: with LocalFrame at map coordinates MinFeatureSize is that of the local coordinates (3e-10), while the measured rounding of
+short edges and the offsets of points on a straight stretch raise λ to 1e-8 to 1e-6. Ground at the toe's height then lies outside the band and
+the region keeps its strip. So where the run with ToeBand is refused too, it is made once more with a band of at least 2 λ, counted in the same
+bounds. It changes no design that one of the two runs before builds.
 
 **Ground that crosses the toe height at terrain points (#3870).** With Direction Auto the cut's region reaches λ over the crossing, as far as the
 ground needs to fall by λ, and the fill's as far to the other side. A terrain vertex or edge at exactly the toe's height lies between their two
@@ -1121,6 +1169,14 @@ terrain at or below the toe's height lies between (a toe starting at a wall's fo
 specified there, so `TerrainLeftAtToe` names every connected part with D < 0 outside the region that comes within
 Tolerance of a toe edge in XY and is more than Tolerance beyond the slope. Status and geometry are unchanged; cutting
 such a wall, with nothing beyond the slope between it and the toe, would change the region rule (#3870).
+
+**Terrain pockets.** Whether a part further out is joined to the region is a jump: a ridge of 1 mm decides over a hollow of any size, while
+the slope surface itself is off by up to Tolerance (its facets lie up to about 1 cm above the cone). `TerrainPockets` names the parts with D < 0
+outside the region that are more than Tolerance beyond the slope and that a strip with D <= Tolerance joins to the region, without those of
+`TerrainLeftAtToe`. The height of the strip is the least climb of a way from the region to the part. D is linear on the convex overlay faces, so the ways along
+overlay edges are enough: the edges in the order of max(0, D) of their higher end are joined (Kruskal) until the part and the region are one. It is made once, of the
+result, in doubles; it changes no geometry. The cap does not cut a pocket: it is above all terrain within the reach of the slope surface.
+On 246 designs on USGS lidar, 18 name a pocket, mostly of some ten litres, one of 8 m³ behind less than 1 mm.
 
 **The nudge along the terrain edge (#3817).** A terrain node on a boundary edge of the slope is moved off the slope
 side by ulps in both coordinates. On a terrain edge along y = 0 the first step of y is the ulp of the coordinates'
@@ -1775,7 +1831,8 @@ Approved with this document. Phase 1 comes in three PRs, each usable and tested 
        - "not simple after rounding": Mixed's Auto 0.23 / 0.123 / 3.9, at a toe crossing where the two runs' catch
          points are about 1e-7 apart.
        These are honest failures; `LocalFrame` succeeds where tried.
-     - **The mixed certificate.** No known design fails it while both runs pass theirs, so its mutant survives.
+     - **The mixed certificate.** No known design fails it rightly while both runs pass theirs, so its mutant survives.
+       (Those at a wall foot failed it wrongly: "Terrain that stays" in 5.5.)
        `BoundHoldsSampled` asserts B + D ≤ `Tolerance` for every mixed Success.
      - **Direction Auto.** A run whose own (discarded) composite fails its certificate fails Auto, while a run whose
        composite is `CompositeFailed` is tolerated. This is conservative; the two could be treated alike.

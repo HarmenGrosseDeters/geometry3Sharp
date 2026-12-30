@@ -449,14 +449,31 @@ better; 0.75 is 1.09-1.22x.
 
 ### Done / history
 
+#### Alpha wrap: how much shape was lost (#4466, 2026-12-29)
+
+Owner 2026-12-29: a mark before the beta. `MeshAlphaWrap.LostSurfaceShare` and `LostSurface`. Depth 0.5 % of the diagonal beyond the offset and limit 0.15 % of the visible surface, chosen on the 292 files of rating run 1:
+85 of 94 lost shapes found (32 of 35 that both judges saw), 5 of 150 right files marked, on all 5 space was filled (runs 52505830951, 52505833897). On fresh files (#4466 comment 8193898475) 123 of 133 found, **18 of 191 right files marked: the bar of 5 % was missed**. What the 18 are: #4466 comment 8194930656 (one a fault of the measure, cured; one at the limit; in 16 the wrap filled gaps or seams between touching parts). On 400 other new files after the cure (comment 8201113829) 107 of 127 found, **15 of 209 right files marked: missed again**. Owner decisions 2026-12-29 with both results: it ships as a hint, opt-in (`MeasureLostSurface`), because which alpha is right depends on the purpose. Seams as a rule of their own: #4684.
+Predictions missed on the way: the first version found 89 % of the losses both judges saw (90 % predicted) and took more than 25 % or 1 s on 16 of 288 files; 64 % of the web files have the mark (25 to 45 % expected); at the default alpha the measure
+takes 80 % of the wrap's time on Thingi10K (below 60 % predicted). Not found: wide losses 0.25 to 0.5 % deep. Same idea as `MeshRobustRepair`'s `LostSurfaceShare`, but only surface one can see counts and the offset is taken off.
+
+#### Alpha wrap: one switch, `FitToInput` (#4474, 2026-12-28)
+
+Owner 2026-12-28: the enclosing wrap stays the default, `FitToInput` is the one switch for the model itself as a clean solid; `SnapToInput`, `SnapReport` and `FitTolerance` were removed before the first release.
+100 random Thingi10K models (runs 52355097986, 52373010880): all clean, median volume error 13 % as a shell and 0.6 % fitted at d/40, 2.0 times the time.
+
+#### Alpha wrap: opt-in fit to the input (#4474, 2026-12-28)
+
+`MeshAlphaWrap.FitToInput` (default off, bit-identical off): the snap below, then splits, insertions and flips where the surface is still more than half the offset from the input (`AlphaWrapFitPass`). On 12 closed Thingi10K
+models (alpha = diagonal / 40) the constant distance was the largest part of the volume error on 10, rounded inner corners and cut curves came next. Tried and dropped: the feature pass before the snap (larger
+largest distance), several rounds of snap and fit (no gain on 8 models). Open: tets on the fitted surface (as `CreaseAngleDegrees`), and any default, which is the owner's. Numbers: #4474.
+
 #### Alpha wrap: opt-in snap back onto the input (#1478, 2026-11-30)
 
-`MeshAlphaWrap.SnapToInput` (default off, bit-identical off): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md),
+`MeshAlphaWrap.SnapToInput` (removed on 2026-12-28; the pass is now the first step of `FitToInput`): the safe snap of the accuracy spikes ([ALPHA_WRAP_ACCURACY_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/research/ALPHA_WRAP_ACCURACY_2026-11.md),
 option A1) with a certified two-sided Hausdorff report (`SnapReport`). Owner decisions: go (2026-11-26); without angle floors (2026-11-30): the feature pass's floors moved a median of
 86 % of the vertices onto the input on 66 procedural configurations (go criterion 95 %), without them 98 %; the triangle quality is measured and reported instead (slivers at sharp
 convex edges: below 5 degrees 0.5 % -> 4.2 %, above 170 degrees 0.2 % -> 2.9 %, medians). The Hausdorff report's subdivisions are capped at min(64 T, 2^19) for T triangles (a ceiling: time bounded, the bound loosens on large wraps):
-at most 8.7 s on the 66 configurations, 49 converged, the others a looser certified upper bound. Guide: [repair-and-wrapping.md](../../guides/repair-and-wrapping.md), "Snap back
-onto the input"; numbers: `benchmarks/WrapAccuracyProbe` README. Not done: an 800-mesh Thingi10K run (criterion a of the note: clean on 99 %; 283 of 283 in the spikes).
+at most 8.7 s on the 66 configurations, 49 converged, the others a looser certified upper bound. Numbers: `benchmarks/WrapAccuracyProbe` README. Not done: an 800-mesh Thingi10K run (criterion a of the note: clean on 99 %; 283 of 283 in the spikes).
 
 #### Stage 7: envelope containment
 

@@ -10,14 +10,16 @@ namespace g3
     {
         // the cull test of the early-out (ExactMeshArrangement.CullTest): input triangle ti, whose box meets no box of the
         // closed mesh m, is wholly outside it (winding number 0 or less: the predicates of Difference and Intersection need
-        // it positive): the exact crossings of a ray from its first corner, which lies on no triangle of mesh m
+        // it positive): the exact crossings of a ray from its first corner, which lies on no triangle of mesh m. RefuseInsideOutInputs keeps
+        // the triangles where that number is negative: what they show is that the solid around them is missing
         bool cull_outside(int m, int ti)
         {
             var center = new Center(arr.Exact(arr.Triangles[ti].Corners[0]));
             center.Input = arr.ToInputVector(center.P);
             var rng = new FarRng(unchecked(Seed + 1000003 * ti + 7919 * m + 7));
             int farIndex;
-            return front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out farIndex) <= 0;
+            int winding = front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out farIndex);
+            return RefuseInsideOutInputs ? winding == 0 : winding <= 0;
         }
 
         // pieces whose Antipodal value could not be decided (the centroid on or next to a boundary segment, or no usable ray);
@@ -54,17 +56,28 @@ namespace g3
         /// stores, in the units of the segments it was built from (FarPoints.Segments, the mesh's scale):
         /// - its centre c, the mean of its points, and its radius r about it (rounded up);
         /// - the vector area va and the unsigned area AAbs about c of the closed polygon of the run and its chord;
-        /// - the length Len of that polygon (rounded up) and the largest L1 norm M1 of its points.
+        /// - the length Len of that polygon (rounded up) and the largest L1 norm M1 of its points;
+        /// - the moment Mom, a bound of the unsigned area times its distance from c.
+        /// Closed chains (loops) are grouped (#4548: a mesh of thousands of small patches has as many loops): a group node stands for all loops below it, with a ball about all
+        /// their points. Its polygons are the loops, each with the fan about its own centre, so va, AAbs, Len and Mom are sums over them, and it has no chord.
         /// Built once per mesh, serially; the queries only read it.
         /// </summary>
         internal sealed class AntipodalTree
         {
             internal const int LeafSegments = 4;
+            /// <summary> a node is taken whole only if the remainder of its dipole is below this angle (12.6 is a winding number of 1): the error of the value is otherwise larger than its distance
+            /// from the threshold, and the full sum has to run (#4548). The full sum costs as much as the mesh has segments: with less than ManySegments a looser limit, which saves more visits than
+            /// it costs full sums. The limit changes no decision, only what it costs </summary>
+            public double MaxRemainder;
+            internal const int ManySegments = 6000;
             // per chain position, the segment's first index k in the segment array (its ends k and k + 1)
             public int[] Seg;
             public int[] Roots, Lo, Hi, Left, Right;
-            public double[] Cx, Cy, Cz, R, Vx, Vy, Vz, AAbs, Len, M1, VaErr;
-            readonly List<double> vaErr = new List<double>();
+            public double[] Cx, Cy, Cz, R, Vx, Vy, Vz, AAbs, Len, M1, VaErr, Mom;
+            /// <summary> the node is a group of loops: Hi is its number of segments, Lo is 0 (they are no run of Seg) </summary>
+            public bool[] Group;
+            readonly List<bool> grp = new List<bool>();
+            readonly List<double> vaErr = new List<double>(), mom = new List<double>();
             readonly List<double> cx = new List<double>(), cy = new List<double>(), cz = new List<double>(), rr = new List<double>(),
                 vx = new List<double>(), vy = new List<double>(), vz = new List<double>(), aa = new List<double>(), len = new List<double>(), m1 = new List<double>();
             readonly List<int> lo = new List<int>(), hi = new List<int>(), left = new List<int>(), right = new List<int>();
@@ -83,7 +96,7 @@ namespace g3
                     indegree.TryGetValue(g[2 * s + 1], out c);
                     indegree[g[2 * s + 1]] = c + 1;
                 }
-                var t = new AntipodalTree();
+                var t = new AntipodalTree { MaxRemainder = n < ManySegments ? 1e-2 : 3e-3 };
                 var used = new bool[n];
                 var order = new List<int>(n);
                 var chains = new List<int>();
@@ -113,18 +126,88 @@ namespace g3
                 var roots = new int[chains.Count - 1];
                 for (int c = 0; c + 1 < chains.Count; ++c)
                     roots[c] = t.node(g, chains[c], chains[c + 1]);
-                t.Roots = roots;
+                t.Roots = t.group_loops(g, chains, roots);
+                t.Group = t.grp.ToArray(); t.Mom = t.mom.ToArray();
                 t.Lo = t.lo.ToArray(); t.Hi = t.hi.ToArray(); t.Left = t.left.ToArray(); t.Right = t.right.ToArray();
                 t.Cx = t.cx.ToArray(); t.Cy = t.cy.ToArray(); t.Cz = t.cz.ToArray(); t.R = t.rr.ToArray();
                 t.Vx = t.vx.ToArray(); t.Vy = t.vy.ToArray(); t.Vz = t.vz.ToArray(); t.AAbs = t.aa.ToArray(); t.Len = t.len.ToArray(); t.M1 = t.m1.ToArray(); t.VaErr = t.vaErr.ToArray();
                 return t;
             }
 
+            // the roots with one node above all closed chains; an open chain has a chord and stays a root of its own
+            int[] group_loops(Vector3d[] g, List<int> chains, int[] roots)
+            {
+                var loops = new List<int>();
+                var result = new List<int>();
+                for (int c = 0; c < roots.Length; ++c)
+                    (g[Seg[chains[c]]] == g[Seg[chains[c + 1] - 1] + 1] ? loops : result).Add(roots[c]);
+                if (loops.Count < 2)
+                    return roots;
+                result.Add(group(g, loops.ToArray()));
+                return result.ToArray();
+            }
+
+            // the node of the loops with the roots ls and its subtree: halves along the longest side of the box of their centres, down to the loops' own nodes
+            int group(Vector3d[] g, int[] ls)
+            {
+                if (ls.Length == 1)
+                    return ls[0];
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                Vector3d sum = Vector3d.Zero;
+                int count = 0;
+                foreach (int l in ls) {
+                    var own = new Vector3d(cx[l], cy[l], cz[l]);
+                    box.Contain(own);
+                    sum += (hi[l] - lo[l]) * own;
+                    count += hi[l] - lo[l];
+                }
+                Vector3d c = sum / count;
+                double r = 0, l1 = 0, length = 0, areas = 0, moment = 0, vaError = 0;
+                Vector3d va = Vector3d.Zero;
+                foreach (int l in ls) {
+                    // (the fan lies in the convex hull of the loop's points and its centre)
+                    double far = (new Vector3d(cx[l], cy[l], cz[l]) - c).Length;
+                    for (int q = lo[l]; q < hi[l]; ++q)
+                        far = MathUtil.MaxExact(far, (g[Seg[q]] - c).Length);
+                    r = MathUtil.MaxExact(r, far);
+                    moment += aa[l] * far;
+                    areas += aa[l];
+                    va += new Vector3d(vx[l], vy[l], vz[l]);
+                    vaError += vaErr[l];
+                    length += len[l];
+                    l1 = MathUtil.MaxExact(l1, m1[l]);
+                }
+                int k = lo.Count;
+                lo.Add(0); hi.Add(count); left.Add(-1); right.Add(-1); grp.Add(true);
+                cx.Add(c.x); cy.Add(c.y); cz.Add(c.z);
+                rr.Add(r * (1 + 1e-14));
+                vx.Add(va.x); vy.Add(va.y); vz.Add(va.z);
+                // (sums of ls.Length values, each addition within u of the sum of the sizes so far; every |va| is at most its AAbs)
+                double sums = 1 + (ls.Length + 8) * 4.5e-16;
+                vaErr.Add((vaError + areas * (ls.Length + 8) * 2.3e-16) * sums);
+                aa.Add(areas * sums);
+                len.Add(length * sums);
+                mom.Add(moment * sums * (1 + 1e-14));
+                m1.Add(l1);
+                Vector3d size = box.Diagonal;
+                List<double> key = size.x >= size.y && size.x >= size.z ? cx : size.y >= size.z ? cy : cz;
+                Array.Sort(ls, (x, y) => key[x] != key[y] ? key[x].CompareTo(key[y]) : x.CompareTo(y));
+                int mid = ls.Length / 2;
+                var low = new int[mid];
+                var high = new int[ls.Length - mid];
+                Array.Copy(ls, low, mid);
+                Array.Copy(ls, mid, high, 0, high.Length);
+                int first = group(g, low), second = group(g, high);
+                left[k] = first;
+                right[k] = second;
+                return k;
+            }
+
             // the node of the chain positions lo .. hi - 1 and its subtree
             int node(Vector3d[] g, int a, int b)
             {
                 int k = lo.Count;
-                lo.Add(a); hi.Add(b); left.Add(-1); right.Add(-1);
+                lo.Add(a); hi.Add(b); left.Add(-1); right.Add(-1); grp.Add(false);
                 // the points: the start of every segment and the end of the last
                 int count = b - a + 1;
                 Vector3d sum = Vector3d.Zero;
@@ -157,6 +240,7 @@ namespace g3
                 double vaError = 0.5 * prods * (count + 8) * 4.5e-16;
                 vaErr.Add(vaError);
                 aa.Add(0.5 * abs + vaError);
+                mom.Add(aa[k] * rr[k] * (1 + 1e-15));
                 len.Add(length * (1 + (count + 4) * 4.5e-16));
                 m1.Add(l1);
                 if (b - a > LeafSegments) {
@@ -225,7 +309,7 @@ namespace g3
         /// pointError and directionError) by the tree. A node is taken whole where r &lt; theta d and the cone test passes:
         /// -x1 (the ray's direction) outside the cap of the node's ball seen from p, with the margin eps of the design note.
         /// Its sum is then the chord term S(A_0, A_k) plus the dipole va . (c - p) / d^3 of the closed polygon, with the
-        /// remainder AAbs 2r / (d - r)^3 and the roundings in the error. A leaf block's segments are today's terms. 0 with
+        /// remainder 2 Mom / (d - r)^3 and the roundings in the error (it must be below AntipodalTree.MaxRemainder; a group of loops has no chord). A leaf block's segments are today's terms. 0 with
         /// (w, bound), bound covering |w - w*| with every rounding, or 3 where a term fails a test or a norm is out of range:
         /// the full sum then decides. The caller takes w only where |w - h| &gt; bound + 2e-6 (design note section 2)
         /// </summary>
@@ -259,6 +343,7 @@ namespace g3
             long terms = 0;
             // (the displacement of p: its rounding and pointError, as a distance)
             double delta = 2.3e-16 * pm + pointError;
+            double maxRemainder = t.MaxRemainder;
             foreach (int root in t.Roots) {
                 int sp = 0;
                 stack[sp++] = root;
@@ -278,9 +363,10 @@ namespace g3
                         double eps = 1e-12 + 2 * Math.Sqrt(2 * tolNode) + 4 * (2.3e-16 * t.M1[k] + delta) / dr + 2 * directionError;
                         double rd = r / d, cosA = Math.Sqrt(1 - rd * rd);
                         double minusX1U = -(x1.x * dx + x1.y * dy + x1.z * dz) / dn;
-                        if (minusX1U < cosA - eps) {
-                            Vector3d a0 = segments[t.Seg[t.Lo[k]]], ak = segments[t.Seg[t.Hi[k] - 1] + 1];
-                            if (tree_term(a0, ak, p, pm, x1, pointError, directionError, out th, out te) != 0)
+                        double dr2 = dr * dr, remainder = 2 * t.Mom[k] / (dr2 * dr);
+                        if (minusX1U < cosA - eps && remainder < maxRemainder) {
+                            th = te = 0;
+                            if (t.Group[k] == false && tree_term(segments[t.Seg[t.Lo[k]]], segments[t.Seg[t.Hi[k] - 1] + 1], p, pm, x1, pointError, directionError, out th, out te) != 0)
                                 return 3;
                             // (the full sum's terms of the node's segments: beta, the smallest angle between -x1 and a point
                             // of the cap, with the margin; hypot from below; |theta| of a term at most pi times its side's
@@ -300,12 +386,11 @@ namespace g3
                             // (|theta| of any term is at most 2 pi: a principal value of 2 atan2)
                             absU += 2 * Math.PI * nk;
                             double omega = (t.Vx[k] * dx + t.Vy[k] * dy + t.Vz[k] * dz) / (dd * dn);
-                            double dr2 = dr * dr;
                             // (the dipole's remainder, the displacement of p and of the points by the Biot-Savart bound of a
                             // closed curve's solid angle, Len / (d - r)^2 per unit, and the roundings of the dipole term)
                             // (va's error times |f| <= 1 / dr^2 per component, sqrt 3 of them; the dipole's roundings: three
                             // products and two sums over dd dn, within 8 u of the sum of their sizes)
-                            double e = (t.AAbs[k] * 2 * r / (dr2 * dr) + (2 * 2.3e-16 * t.M1[k] + delta) * t.Len[k] / dr2
+                            double e = (remainder + (2 * 2.3e-16 * t.M1[k] + delta) * t.Len[k] / dr2
                                 + 1.7320508075688774 * t.VaErr[k] / dr2
                                 + (Math.Abs(t.Vx[k] * dx) + Math.Abs(t.Vy[k] * dy) + Math.Abs(t.Vz[k] * dz)) / (dd * dn) * 2e-15) * 1.01;
                             sum += th + omega;

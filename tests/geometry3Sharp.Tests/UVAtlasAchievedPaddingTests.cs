@@ -77,15 +77,37 @@ namespace geometry3Sharp.Tests
             return gap;
         }
 
-        // the smallest gap between the charts' bounding rectangles and to the border of the unit square, from the placed UVs
+        // smallest Euclidean gap between distinct charts' boundary edges and to the border of the unit square,
+        // from the placed UVs (outline packing allows chart bounding rectangles to overlap while keeping this gap)
         static double MeasuredGap(UVAtlasGenerator g)
         {
-            var boxes = Enumerable.Range(0, g.ChartCount).Select(_ => AxisAlignedBox2d.Empty).ToArray();
+            double gap = double.MaxValue;
+            var edges = new List<(Vector2d A, Vector2d B, int Chart)>();
+            var edgeCount = new Dictionary<(int, int), (int Count, int Chart)>();
             foreach (int t in g.AtlasMesh.TriangleIndices()) {
                 Index3i tri = g.AtlasMesh.GetTriangle(t);
-                for (int j = 0; j < 3; ++j) boxes[g.TriangleChart[t]].Contain(g.UV[tri[j]]);
+                int ci = g.TriangleChart[t];
+                for (int j = 0; j < 3; ++j) {
+                    Vector2d p = g.UV[tri[j]];
+                    gap = Math.Min(gap, Math.Min(Math.Min(p.x, p.y), Math.Min(1 - p.x, 1 - p.y)));
+                    int u = tri[j], v = tri[(j + 1) % 3];
+                    var key = u < v ? (u, v) : (v, u);
+                    if (edgeCount.TryGetValue(key, out var e)) edgeCount[key] = (e.Count + 1, e.Chart);
+                    else edgeCount[key] = (1, ci);
+                }
             }
-            return MeasuredGap(boxes);
+            foreach (var kv in edgeCount)
+                if (kv.Value.Count == 1)
+                    edges.Add((g.UV[kv.Key.Item1], g.UV[kv.Key.Item2], kv.Value.Chart));
+            for (int i = 0; i < edges.Count; ++i)
+                for (int j = i + 1; j < edges.Count; ++j) {
+                    if (edges[i].Chart == edges[j].Chart) continue;
+                    var segA = new Segment2d(edges[i].A, edges[i].B);
+                    var segB = new Segment2d(edges[j].A, edges[j].B);
+                    double d = Math.Sqrt(new DistSegment2Segment2(segA, segB).GetSquared());
+                    if (d < gap) gap = d;
+                }
+            return gap;
         }
 
         static void AssertPackerValid(DMesh3 mesh, UVPacker packer, ParameterizationResult r, double padding, bool expectConverged, string step)

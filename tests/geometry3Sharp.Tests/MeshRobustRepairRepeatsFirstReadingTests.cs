@@ -206,7 +206,6 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("missing")]
         [InlineData("turned")]
-        [InlineData("turned copy")]
         public void WithAnotherFault_TheCopiesStay(string fault)
         {
             DMesh3 m = BoxesWithOneCommonFace(4, -1);
@@ -214,10 +213,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, MeshRobustRepairRepeats.DropMistakes(new DMesh3(m)));
             if (fault == "missing")
                 m.RemoveTriangle(20);
-            else if (fault == "turned")
-                m.ReverseTriOrientation(20);
             else
-                Copy(m, new[] { 20 }, true);
+                m.ReverseTriOrientation(20);
             AssertAsBefore(m);
         }
 

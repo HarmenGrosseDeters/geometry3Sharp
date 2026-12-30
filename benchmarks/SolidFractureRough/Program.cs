@@ -31,10 +31,16 @@ static class Program
     static IEnumerable<(string, DMesh3)> Real(string dir)
     {
         foreach (string file in Directory.GetFiles(dir, "*.stl").OrderBy(f => f)) {
-            var m = StandardMeshReader.ReadMesh(file);
-            if (m == null) continue;
+            var m = StandardMeshReader.ReadMergedMesh(file);
+            if (m == null) {
+                Console.Error.WriteLine("skipped " + Path.GetFileName(file) + ": unreadable or empty");
+                continue;
+            }
             new MergeCoincidentEdges(m).Apply();
-            if (!m.IsClosed() || Volume(m) <= 0 || !string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(m, true))) continue;
+            if (!m.IsClosed() || Volume(m) <= 0 || !string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(m, true))) {
+                Console.Error.WriteLine("skipped " + Path.GetFileName(file) + ": not a clean closed solid");
+                continue;
+            }
             yield return (Path.GetFileNameWithoutExtension(file), m);
         }
     }

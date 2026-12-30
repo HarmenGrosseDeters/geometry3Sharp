@@ -17,22 +17,23 @@ namespace geometry3Sharp.Tests
         static bool Rule(string name, int set, int n) => name == "any" ? set != 0 : name == "all" ? set == (1 << n) - 1 : (Bits(set) & 1) == 1;
         static int Bits(int set) { int n = 0; for (; set != 0; set &= set - 1) ++n; return n; }
 
-        static ExactMeshBoolean Run(IEnumerable<DMesh3> solids, string rule)
+        static ExactMeshBoolean Run(IEnumerable<DMesh3> solids, string rule, bool? search = null, bool? leftoverCure = false)
         {
             List<DMesh3> copies = solids.Select(m => new DMesh3(m)).ToList();
             var b = new ExactMeshBoolean(copies, w => {
                 int set = 0;
                 for (int i = 0; i < w.Length; ++i) if (w[i] > 0) set |= 1 << i;
                 return Rule(rule, set, w.Length);
-            });
+            }) { RoundingConflictSearch = search, RoundingLeftoverCure = leftoverCure };
             Assert.True(b.Compute(), b.Status + " " + b.Error);
             return b;
         }
 
+        // (and without the last step for what it leaves, #3379)
         static ExactMeshBoolean RunWithoutTheStage(IEnumerable<DMesh3> solids, string rule)
         {
             MeshRoundingRepair.NoContactOrderOnThisThread = true;
-            try { return Run(solids, rule); } finally { MeshRoundingRepair.NoContactOrderOnThisThread = false; }
+            try { return Run(solids, rule, false); } finally { MeshRoundingRepair.NoContactOrderOnThisThread = false; }
         }
 
         // "": the exact union of the mesh with nothing is the mesh, so its winding number is 0 or 1 everywhere
@@ -389,6 +390,8 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 1;
             try {
                 ExactMeshBoolean one = Run(BooleanManySolidsCases.Make("near", 1485, out _), "odd");
+                Assert.True(one.RoundingClean && one.Rounding.RemainingCrossedContacts == 0);     // (the step for what the stage leaves)
+                one = Run(BooleanManySolidsCases.Make("near", 1485, out _), "odd", false);
                 Assert.True(one.RoundingClean == false && one.Rounding.RemainingCrossedContacts > 0);
             } finally {
                 MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 0;

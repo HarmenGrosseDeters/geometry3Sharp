@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
         static Outcome Pipeline(DMesh3 a, DMesh3 b, Ops op, bool allowInsideOut = false)
         {
             ExactMeshBoolean last = null;
-            var pipeline = new SolidBooleanPipeline(a, b, op) { AllowInsideOutInputs = allowInsideOut, ConfigureBoolean = x => last = x };
+            var pipeline = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = false, AllowInsideOutInputs = allowInsideOut, ConfigureBoolean = x => last = x };
             pipeline.Compute();
             return Make(pipeline.Status.ToString(), pipeline.Result, last);
         }
@@ -185,8 +185,8 @@ namespace geometry3Sharp.Tests
                         DMesh3 a = invertA ? CurvedSolids.Inverted(p.A) : p.A, b = invertA ? p.B : CurvedSolids.Inverted(p.B);
                         Outcome o = Engines[engine](a, b, op);
                         string what = $"{EngineName(engine)} {name} {op} inverted {(invertA ? "A" : "B")}";
-                        if (!o.Ok) {   // refused: only the documented refusals (InsideOutInput for the pipeline, InconsistentOrientation)
-                            Assert.True(o.Status == "InsideOutInput" || o.Status.EndsWith("InconsistentOrientation"), $"{what}: refused with {o.Status}, not a documented refusal");
+                        if (!o.Ok) {   // refused: only the documented refusals (InsideOutInput, InconsistentOrientation)
+                            Assert.True(o.Status.EndsWith("InsideOutInput") || o.Status.EndsWith("InconsistentOrientation"), $"{what}: refused with {o.Status}, not a documented refusal");
                             continue;
                         }
                         // not refused: the inside-out input is an empty solid ("used as given"): the result is the Boolean with that input empty

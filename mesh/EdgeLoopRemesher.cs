@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
@@ -35,6 +35,7 @@ namespace g3
 
             EnableFlips = false;
             SeparateSweeps = KeepNarrowGaps = false;         // (as before #2229: not measured with it)
+            KeepOpenBorders = false;                         // (the loop is what this class remeshes, and it may be the border)
             // the pass only changes the loop; a rollback would cost a copy of the whole mesh per pass and leave
             // CurrentLoopV / CurrentLoopE describing the discarded pass
             RejectInvertingPasses = false;
@@ -94,6 +95,11 @@ namespace g3
             int eid = RemainingE[RemainingE.Count - 1];
             RemainingE.RemoveAt(RemainingE.Count - 1);
             return eid;
+        }
+
+        internal override int progress_edge_count()
+        {
+            return RemainingE != null ? RemainingE.Count + 1 : 0;
         }
 
 

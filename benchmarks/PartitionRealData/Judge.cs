@@ -372,6 +372,7 @@ sealed class Judge
     public readonly int PairsBetween;                            // pairs of triangles of two inputs that meet in more than a common corner or edge
     public readonly int PairsFirstTwo;                           // of the first two inputs
     public readonly int MinWinding, MaxWinding;                  // seen on the lines
+    public readonly double[] InsideOut;                          // of each input: the longest piece of a line where it goes round the wrong way, in diagonals
     readonly bool[] simple;                                      // the input has winding numbers 0 and 1 only, as far as seen
     readonly (P3 o, P3 d, List<(double t, int tri, int sign)> hits)[] lines = { };
 
@@ -393,6 +394,7 @@ sealed class Judge
         Diagonal = (tree.Hi - tree.Lo).Length;
         Closed = Inputs.All(s => s.Closed());
         simple = Inputs.Select(_ => true).ToArray();
+        InsideOut = new double[Inputs.Length];
         for (int i = 0; i < Inputs.Length; ++i) {
             int n = Inputs[i].Count == 0 ? 0 : new Tree(Inputs[i]).Crossings(10, out _).Count;
             InputCrossings += n;
@@ -424,17 +426,21 @@ sealed class Judge
                 P3 d = new P3(2 * mine.NextDouble() - 1, 2 * mine.NextDouble() - 1, 2 * mine.NextDouble() - 1);
                 if (d.Length > 1 || Math.Min(Math.Abs(d.X), Math.Min(Math.Abs(d.Y), Math.Abs(d.Z))) < 1e-3) continue;
                 d = (1 / d.Length) * d;
-                if (!tree.Line(aims[a], d, hits)) continue;
+                P3 aim = tries < 30 ? aims[a] : aims[a] + Beside(tries, mine);      // (as in CheckLines)
+                if (!tree.Line(aim, d, hits)) continue;
                 hits.Sort();
-                made[a] = (aims[a], d, hits);
+                made[a] = (aim, d, hits);
                 int lo = 0, hi = 0;
+                var negative = new double[w.Length];
                 for (int i = 0; i < hits.Count; ++i) {
                     int m = owner[hits[i].tri];
                     w[m] -= hits[i].sign;
                     if (i + 1 < hits.Count && hits[i + 1].t - hits[i].t < 1e-9 * Diagonal) continue;      // (faces in one place come in any order)
                     for (int j = 0; j < w.Length; ++j) { lo = Math.Min(lo, w[j]); hi = Math.Max(hi, w[j]); if (w[j] < 0 || w[j] > 1) simple[j] = false; }
+                    if (i + 1 == hits.Count) continue;
+                    for (int j = 0; j < w.Length; ++j) if (w[j] < 0) negative[j] = Math.Max(negative[j], (hits[i + 1].t - hits[i].t) / Diagonal);
                 }
-                lock (gate) { low = Math.Min(low, lo); high = Math.Max(high, hi); }
+                lock (gate) { low = Math.Min(low, lo); high = Math.Max(high, hi); for (int j = 0; j < w.Length; ++j) InsideOut[j] = Math.Max(InsideOut[j], negative[j]); }
                 break;
             }
         });
@@ -442,6 +448,8 @@ sealed class Judge
         lines = made.Where(l => l.hits != null).ToArray();
         LinesLost = made.Length - lines.Length;
     }
+
+    P3 Beside(int tries, Random random) => 1e-9 * tries * Diagonal * new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
 
     double Extent(int t) => (all.At(t, 1) - all.At(t, 0)).Length + (all.At(t, 2) - all.At(t, 0)).Length;
 
@@ -623,6 +631,8 @@ sealed class Judge
                 int near = 0;
                 do {      // (through an edge of a wall: another line near it)
                     if (++near == 50) { lock (gate) none = "no line through the walls"; return; }
+                    // (the place itself can be on an edge, eg of a triangle without area: then no direction helps, and a place beside it does)
+                    if (tries > 10 || near > 10) o = line.o + Beside(near + tries, random);
                     d = line.d + 0.1 * new P3(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
                     d = (1 / d.Length) * d;
                     input = new();

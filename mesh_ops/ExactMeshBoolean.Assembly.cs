@@ -144,7 +144,7 @@ namespace g3
             DMesh3 result = simple ? ExactMeshResultBuilder.TryBuild(tris, vids, vertexPoint, coords, usedIndex, edgeKeys, edgeTri) : null;
             bool built = result != null;
             if (built == false) {
-                result = new DMesh3();
+                result = DMesh3.WithoutNormals();
                 for (int vid = 0; vid < vertexCount; ++vid)
                     result.AppendVertex(coords[usedIndex[vertexPoint[vid]]]);
             }
@@ -615,7 +615,10 @@ namespace g3
                         continue;
                     }
                     int copy = mesh.AppendVertex(mesh.GetVertex(vid));
-                    vertexPoint.Add(vertexPoint[vid]);
+                    // (a mesh with free vertex ids gives one of them)
+                    while (vertexPoint.Count <= copy)
+                        vertexPoint.Add(-1);
+                    vertexPoint[copy] = vertexPoint[vid];
                     fan.Sort();
                     foreach (int tid in fan) {
                         Index3i t = mesh.GetTriangle(tid);

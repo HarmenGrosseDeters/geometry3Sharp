@@ -20,7 +20,7 @@ namespace g3
     /// reflex region (a reflex edge) 0.75, and in a convex crease or corner a fraction below one half; only values above 0.9 are removed.
     ///
     /// Intersection points within VertexSnapTol are merged with existing vertices. Not robust: segments that
-    /// cannot be inserted are counted in FailedSegmentInsertions (the cut then has gaps), and only
+    /// cannot be inserted are counted in FailedSegmentInsertions (the cut then has gaps), a cut that opened Target sets CutHasCracks, and only
     /// intersection segments are used, so coplanar overlaps (intersection polygons) are not handled. Used by <see cref="MeshBoolean"/>; for robust booleans use <see cref="ExactMeshBoolean"/>.
     /// VertexSnapTol is an absolute 1e-5: scale it to the model (millimetre models and UTM coordinates fail with the
     /// default, docs/ROBUSTNESS_SWEEP.md R6).
@@ -87,12 +87,23 @@ namespace g3
         /// </summary>
         public int FailedSegmentInsertions = 0;
 
+        /// <summary>
+        /// True if the last Compute() opened Target: it has open edges off the input's border, or more border than the input (before
+        /// RemoveContained(), a cut only splits triangles). The cut is then not usable as a split of the surface, although FailedSegmentInsertions can be 0.
+        /// </summary>
+        public bool CutHasCracks { get; private set; }
 
+
+        /// <summary>
+        /// Cuts the intersection curves with CutMesh into Target, in place. It can fail without an exception: check
+        /// <see cref="Status"/>, <see cref="FailedSegmentInsertions"/> (segments missing from the cut) and
+        /// <see cref="CutHasCracks"/> (the cut opened Target).
+        /// </summary>
         public void Compute()
         {
             FailedSegmentInsertions = 0;
+            CutHasCracks = false;
             Status = CutStatus.Ok;
-            initialize();
             DMeshAABBTree3 cutTree = null;
             if (RefuseContact) {
                 cutTree = new DMeshAABBTree3(CutMesh, true);
@@ -103,6 +114,10 @@ namespace g3
                     return;
                 }
             }
+            cutTree = cutTree ?? new DMeshAABBTree3(CutMesh, true);
+            List<Segment3d> borderBefore = border_segments();
+            flip_flat_triangles(cutTree);
+            initialize();   // (after the flips: it keeps the normal of each triangle)
             CutTree = cutTree;
             double cellSize = Target.CachedBounds.MaxDim / 64;
             PointHash = new PointHashGrid3d<int>(cellSize, -1);
@@ -125,6 +140,8 @@ namespace g3
             foreach (SegmentVtx sv in SegVertices)
                 SegmentInsertVertices.Add(sv.vtx_id);
             CutTree = null;
+
+            CutHasCracks = !is_within_border(borderBefore);
         }
 
 
@@ -219,6 +236,170 @@ namespace g3
         HashSet<int> SegmentInsertVertices;
 
         DMeshAABBTree3 CutTree;
+
+        List<Segment3d> border_segments()
+        {
+            var border = new List<Segment3d>();
+            foreach (int eid in Target.BoundaryEdgeIndices()) {
+                Index2i ev = Target.GetEdgeV(eid);
+                border.Add(new Segment3d(Target.GetVertex(ev.a), Target.GetVertex(ev.b)));
+            }
+            return border;
+        }
+
+        // A cut only splits triangles, so each open edge of the result lies on an open edge of the input (within VertexSnapTol), and the
+        // open edges on one input edge together are not longer than it. A crack inside the surface fails the first, a crack along the
+        // border the second.
+        bool is_within_border(List<Segment3d> input)
+        {
+            List<Segment3d> output = border_segments();
+            if (output.Count == 0)
+                return true;
+            if (input.Count == 0)
+                return false;
+            double reach = 2 * VertexSnapTol;
+
+            // the input edges by grid cell; an edge over very many cells is looked at for every output edge
+            // (cells are counted from a corner of the border and no finer than 1/1024 of its size: map coordinates fit in an int)
+            double total = 0;
+            var box = new AxisAlignedBox3d(input[0].P0);
+            foreach (Segment3d e in input) {
+                total += 2 * e.Extent;
+                box.Contain(e.P0);
+                box.Contain(e.P1);
+            }
+            double cell = Math.Max(Math.Max(2 * total / input.Count, 4 * reach), box.MaxDim / 1024);
+            Vector3d origin = box.Min;
+            var grid = new Dictionary<Vector3i, List<int>>();
+            var long_edges = new List<int>();
+            for (int i = 0; i < input.Count; ++i) {
+                cell_range(input[i], 0, origin, cell, out Vector3i lo, out Vector3i hi);
+                if ((long)(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1) > 64) {
+                    long_edges.Add(i);
+                    continue;
+                }
+                for (int x = lo.x; x <= hi.x; ++x)
+                    for (int y = lo.y; y <= hi.y; ++y)
+                        for (int z = lo.z; z <= hi.z; ++z) {
+                            var key = new Vector3i(x, y, z);
+                            if (!grid.TryGetValue(key, out List<int> list))
+                                grid[key] = list = new List<int>();
+                            list.Add(i);
+                        }
+            }
+
+            var used = new double[input.Count];
+            var count = new int[input.Count];
+            var near = new List<int>();
+            foreach (Segment3d e in output) {
+                cell_range(e, reach, origin, cell, out Vector3i lo, out Vector3i hi);
+                near.Clear();
+                near.AddRange(long_edges);
+                if ((long)(hi.x - lo.x + 1) * (hi.y - lo.y + 1) * (hi.z - lo.z + 1) > 64) {
+                    for (int i = 0; i < input.Count; ++i)
+                        near.Add(i);
+                } else {
+                    for (int x = lo.x; x <= hi.x; ++x)
+                        for (int y = lo.y; y <= hi.y; ++y)
+                            for (int z = lo.z; z <= hi.z; ++z)
+                                if (grid.TryGetValue(new Vector3i(x, y, z), out List<int> list))
+                                    near.AddRange(list);
+                }
+                // of the input edges that hold it, the one with the most room left (edges can lie on each other)
+                int best = -1;
+                double room = double.MinValue;
+                foreach (int i in near) {
+                    Segment3d on = input[i];
+                    if (on.DistanceSquared(e.P0) > reach * reach || on.DistanceSquared(e.P1) > reach * reach)
+                        continue;
+                    double left = 2 * on.Extent - used[i];
+                    if (left > room) {
+                        room = left;
+                        best = i;
+                    }
+                }
+                if (best < 0)
+                    return false;
+                used[best] += 2 * e.Extent;
+                count[best]++;
+            }
+            for (int i = 0; i < input.Count; ++i)
+                if (used[i] > 2 * input[i].Extent + 2 * reach * count[i])
+                    return false;
+            return true;
+        }
+
+        static void cell_range(Segment3d e, double pad, Vector3d origin, double cell, out Vector3i lo, out Vector3i hi)
+        {
+            Vector3d a = e.P0 - origin, b = e.P1 - origin;
+            lo = new Vector3i((int)Math.Floor((Math.Min(a.x, b.x) - pad) / cell), (int)Math.Floor((Math.Min(a.y, b.y) - pad) / cell),
+                (int)Math.Floor((Math.Min(a.z, b.z) - pad) / cell));
+            hi = new Vector3i((int)Math.Floor((Math.Max(a.x, b.x) + pad) / cell), (int)Math.Floor((Math.Max(a.y, b.y) + pad) / cell),
+                (int)Math.Floor((Math.Max(a.z, b.z) + pad) / cell));
+        }
+
+        // A segment that ends on the long edge of a triangle without area is inserted into the triangles on one side of it only, which
+        // opens a crack. So where CutMesh comes near such a triangle, flip that edge first: the surface stays the same within
+        // VertexSnapTol, and both new triangles take the group of the neighbour. Where the flip is not possible, CutHasCracks tells.
+        void flip_flat_triangles(DMeshAABBTree3 cutTree)
+        {
+            if (CutMesh.TriangleCount == 0)
+                return;
+            // (a flip can leave a triangle without area again where several vertices lie on one edge, so look again; an edge that was
+            // flipped away is not made again, so that two needles cannot flip back and forth)
+            var removed = new HashSet<Index2i>();
+            bool flipped = true;
+            for (int pass = 0; flipped && pass < 8; ++pass) {
+                flipped = false;
+                foreach (int tid in Target.TriangleIndices()) {
+                    int edge = flat_long_edge(tid);
+                    if (edge < 0 || Target.IsBoundaryEdge(edge) || !near_cut_mesh(cutTree, tid))
+                        continue;
+                    Index2i et = Target.GetEdgeT(edge);
+                    int other = et.a == tid ? et.b : et.a;
+                    int group = Target.HasTriangleGroups ? Target.GetTriangleGroup(other) : 0;
+                    Index2i ends = Target.GetEdgeV(edge);
+                    int c = IndexUtil.find_tri_other_vtx(ends.a, ends.b, Target.GetTriangle(tid).array);
+                    int d = IndexUtil.find_tri_other_vtx(ends.a, ends.b, Target.GetTriangle(other).array);
+                    if (removed.Contains(new Index2i(Math.Min(c, d), Math.Max(c, d))) || Target.FlipEdge(edge, out _) != MeshResult.Ok)
+                        continue;
+                    removed.Add(new Index2i(Math.Min(ends.a, ends.b), Math.Max(ends.a, ends.b)));
+                    flipped = true;
+                    if (Target.HasTriangleGroups) {
+                        Target.SetTriangleGroup(tid, group);
+                        Target.SetTriangleGroup(other, group);
+                    }
+                }
+            }
+        }
+
+        // the longest edge of a triangle whose third corner is within VertexSnapTol of it, else -1
+        int flat_long_edge(int tid)
+        {
+            Index3i tv = Target.GetTriangle(tid);
+            Vector3d a = Target.GetVertex(tv.a), b = Target.GetVertex(tv.b), c = Target.GetVertex(tv.c);
+            double ab = a.Distance(b), bc = b.Distance(c), ca = c.Distance(a);
+            int j = ab >= bc && ab >= ca ? 0 : bc >= ca ? 1 : 2;
+            double longest = j == 0 ? ab : j == 1 ? bc : ca;
+            if (!(longest > 2 * VertexSnapTol) || !((b - a).Cross(c - a).Length <= VertexSnapTol * longest))
+                return -1;
+            return Target.GetTriEdge(tid, j);
+        }
+
+        bool near_cut_mesh(DMeshAABBTree3 cutTree, int tid)
+        {
+            Index3i tv = Target.GetTriangle(tid);
+            AxisAlignedBox3d box = new AxisAlignedBox3d(Target.GetVertex(tv.a));
+            box.Contain(Target.GetVertex(tv.b));
+            box.Contain(Target.GetVertex(tv.c));
+            box.Expand(VertexSnapTol);
+            bool found = false;
+            cutTree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                NextBoxDF = (bb, depth) => !found && bb.Intersects(box),
+                NextTriangleF = (uid) => { found = found || CutMesh.GetTriBounds(uid).Intersects(box); }
+            });
+            return found;
+        }
 
         /// <summary> true if a triangle of Target and one of CutMesh touch (see the class remarks), by exact predicates </summary>
         bool has_contact(DMeshAABBTree3 cutTree)

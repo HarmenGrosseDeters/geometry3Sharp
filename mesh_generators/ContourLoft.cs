@@ -77,6 +77,11 @@ namespace g3
         public int StartOffset { get; internal set; }
         /// <summary> 0 on Success; on NoAdmissibleBand the smallest number of inadmissible triangles in any band (exact). </summary>
         public int InadmissibleTriangles { get; internal set; }
+        /// <summary>
+        /// On Success: a cap's <see cref="ContourLoft.CapMesher"/> returned <see cref="Triangulation2Status.PointLimit"/>. The solid is
+        /// closed, but cap triangles can miss that mesher's bounds.
+        /// </summary>
+        public bool PointLimitReached { get; internal set; }
         /// <summary> starts whose bounded region held no valid path and were solved in the full region (tests: 0 on ordinary input) </summary>
         internal int FullRegionFallbacks;
         /// <summary> grid nodes the search visited or cleared, over all starts (tests: O(m n log n)) </summary>
@@ -191,6 +196,7 @@ namespace g3
             readonly IList<Vector3d> first, second;
             readonly CancellationToken ct;
             readonly ContourLoftResult result = new ContourLoftResult();
+            bool capPointLimit;
             internal bool BandOnly;                 // ComputeBand: the triangles only
             internal List<Index3i> BandList;
 
@@ -661,7 +667,7 @@ namespace g3
             ContourLoftResult Build(int s, byte[] steps)
             {
                 if (BandOnly) return BuildBandOnly(s, steps);
-                var mesh = new DMesh3();
+                var mesh = DMesh3.WithoutNormals();
                 foreach (var p in first) mesh.AppendVertex(p);
                 foreach (var p in second) mesh.AppendVertex(p);
                 int i = 0, j = s;
@@ -691,6 +697,7 @@ namespace g3
                         return Fail(ContourLoftStatus.CapFailed, "the solid with its caps is not clean: " + clean);
                 }
                 result.Status = ContourLoftStatus.Success; result.Reason = ""; result.Mesh = mesh;
+                result.PointLimitReached = capPointLimit;
                 return result;
             }
 
@@ -737,8 +744,9 @@ namespace g3
                 } catch (ArgumentException e) {
                     return "the cap mesher rejected the contour: " + e.Message;
                 }
-                if (r.Status != Triangulation2Status.Success)
+                if (r.Status != Triangulation2Status.Success && r.Status != Triangulation2Status.PointLimit)
                     return "the cap mesher failed: " + r.Status + " " + r.FailureKind + " " + r.FailureDetail;
+                if (r.Status == Triangulation2Status.PointLimit) capPointLimit = true;
                 ConstrainedMesh2 cm = r.Mesh;
                 // every contour vertex kept, at its position, and distinct
                 var map = new int[cm.Vertices.Count];

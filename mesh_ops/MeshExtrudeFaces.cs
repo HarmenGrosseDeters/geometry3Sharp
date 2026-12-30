@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -23,7 +23,8 @@ namespace g3
 
         public SetGroupBehavior Group = SetGroupBehavior.AutoGenerate;
 
-        // set new position based on original loop vertex position, normal, and index
+        // set new position based on original loop vertex position, normal, and index. The normal is the one stored in the mesh, if it has
+        // normals (a mesh built with new DMesh3() stores (0, 1, 0) until MeshNormals.QuickCompute(mesh) is called), else a computed one
         public Func<Vector3d, Vector3f, int, Vector3d> ExtrudedPositionF;
 
         // outputs
@@ -77,6 +78,14 @@ namespace g3
         /// </summary>
         public virtual bool Extrude()
         {
+            if (Mesh != null && Triangles != null) {
+                for (int i = 0; i < Triangles.Length; ++i) {
+                    int tid = Triangles[i];
+                    if (tid < 0 || tid >= Mesh.MaxTriangleID)
+                        throw new ArgumentOutOfRangeException(nameof(Triangles), tid, "MeshExtrudeFaces.Extrude: triangle id is out of range.");
+                }
+            }
+
             MeshEditor editor = new MeshEditor(Mesh);
 
             bool bOK = editor.SeparateTriangles(Triangles, true, out EdgePairs);

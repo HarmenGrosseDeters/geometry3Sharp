@@ -186,7 +186,7 @@ namespace geometry3Sharp.Tests
         public static DMesh3[] Moved(Random r, IEnumerable<DMesh3> solids)
         {
             var axis = new Vector3d(r.NextDouble() * 2 - 1, r.NextDouble() * 2 - 1, r.NextDouble() * 2 - 1);
-            Matrix3d m = Matrix3d.AxisAngleD(axis.Normalized, 360 * r.NextDouble());
+            Matrix3d m = PortableMath.AxisAngleMatrixD(axis.Normalized, 360 * r.NextDouble());      // (the same scene on every platform)
             Vector3d shift = Pick(r, Vector3d.Zero, new Vector3d(0.1, -0.3, 0.7), new Vector3d(632117.25, 5712043.5, 113.75));
             return solids.Select(x => Map(x, p => m * p + shift)).ToArray();
         }

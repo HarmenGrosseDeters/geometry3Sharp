@@ -50,6 +50,7 @@ namespace g3
         double cx, cy;                  // 2D centre
         double[] sliceHeight;           // per slice: mean height along fn (working frame)
         bool anyCap;
+        bool pointLimit;        // a saddle or cap mesher stopped at its Steiner limit and its mesh was used
 
         readonly bool roofs;            // LoweredSaddle for this run (the caller runs again without it when the roofs make a run fail)
 
@@ -767,7 +768,7 @@ namespace g3
             } catch (ArgumentException) {
                 return false;
             }
-            if (res.Status != Triangulation2Status.Success) return false;
+            if (res.Status != Triangulation2Status.Success && res.Status != Triangulation2Status.PointLimit) return false;
             ConstrainedMesh2 cm = res.Mesh;
             var map = new int[cm.Vertices.Count];
             for (int v = 0; v < map.Length; ++v) map[v] = -1;
@@ -846,6 +847,7 @@ namespace g3
             bool faceUp = outerIsLower == ((depth & 1) == 0);
             foreach (var (a, b, c) in faces)
                 tris.Add(faceUp ? new Index3i(a, b, c) : new Index3i(a, c, b));
+            if (res.Status == Triangulation2Status.PointLimit) pointLimit = true;
             return true;
         }
 
@@ -1101,8 +1103,9 @@ namespace g3
             } catch (ArgumentException ex) {
                 throw Fail(ContourLoftStackStatus.CapFailed, "the cap mesher rejected a contour: " + ex.Message);
             }
-            if (res.Status != Triangulation2Status.Success)
+            if (res.Status != Triangulation2Status.Success && res.Status != Triangulation2Status.PointLimit)
                 throw Fail(ContourLoftStackStatus.CapFailed, "the cap mesher failed: " + res.Status + " " + res.FailureKind + " " + res.FailureDetail);
+            if (res.Status == Triangulation2Status.PointLimit) pointLimit = true;
             ConstrainedMesh2 cm = res.Mesh;
             var map = new int[cm.Vertices.Count];
             for (int v = 0; v < map.Length; ++v) map[v] = -1;
@@ -1129,7 +1132,7 @@ namespace g3
 
         ContourLoftStackResult Finish()
         {
-            var mesh = new DMesh3();
+            var mesh = DMesh3.WithoutNormals();
             foreach (var p in vertexPos) mesh.AppendVertex(p);
             foreach (var t in tris)
                 if (mesh.AppendTriangle(t) < 0)
@@ -1148,7 +1151,8 @@ namespace g3
                 if (SignedVolume(mesh) <= 0) throw Fail(ContourLoftStackStatus.BandFailed, "the lofted solid is oriented inwards (internal error)");
             } else if (o.CheckSelfIntersections && gs.MeshRepairMetrics.HasSelfIntersections(mesh))
                 throw Fail(ContourLoftStackStatus.SelfIntersecting, "the lofted surface intersects itself");
-            return new ContourLoftStackResult { Status = ContourLoftStackStatus.Success, Reason = "", Mesh = mesh, Groups = groups.ToArray() };
+            return new ContourLoftStackResult { Status = ContourLoftStackStatus.Success, Reason = "", Mesh = mesh, Groups = groups.ToArray(),
+                PointLimitReached = pointLimit };
         }
 
         static double SignedVolume(DMesh3 mesh)

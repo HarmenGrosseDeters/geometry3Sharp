@@ -125,7 +125,8 @@ namespace gs
                 for (int i = 0; i < n; ++i) {
                     // (a surface has no volume: it is not thin. Only by a stated role: an open tool that the route would try as a sheet is
                     // measured as before the route, so MinThickness and ThinInputs keep their meaning for it)
-                    if (statedSheet(i))
+                    // (an input without triangles has no thickness to judge: it is the empty solid, not a thin one)
+                    if (statedSheet(i) || Inputs[i].TriangleCount == 0)
                         continue;
                     double v, a;
                     MeasureInput(given[i], out v, out a);
@@ -238,7 +239,9 @@ namespace gs
                         int i = active[k];
                         // (nor one that is closed once its flipped triangles agree, which InputClosed counts as open: the boolean's own verdict,
                         // as above. Orientation decides about it, no repair does. A sheet stored twice is open, though turning one copy closes it)
+#pragma warning disable G3EXP005
                         if (Report.InputClosed[i] || isSheet(i) || (op.ExactWinding != null && op.ExactWinding[k] && MeshMiteredOffset.ClosesByFoldingASheet(given[i]) == false))
+#pragma warning restore G3EXP005
                             continue;
                         DMesh3 repaired;
                         SolidBooleanInputRepair r = repair(i, given[i], out repaired);
@@ -329,6 +332,7 @@ namespace gs
                     if (ioList.Count > 0)
                         lastInsideOutInputs = ioList;
                 }
+                selfPairs = op.SelfIntersectingPairs;
                 if (op.WindingOutsideZeroOneOfInput != null)
                     for (int k = 0; k < op.WindingOutsideZeroOneOfInput.Length && k < active.Count; ++k)
                         if (op.WindingOutsideZeroOneOfInput[k])
@@ -425,7 +429,7 @@ namespace gs
             }
 
             // 3. the reduction (Auto: with a copy of the boolean result if it has contacts, for the second reduction)
-            bool pairAlways = PairContacts || PairContactsMode == PairContactsModes.On;
+            bool pairAlways = PairContactsMode == PairContactsModes.On;
             DMesh3 spare = null;
             if (!pairAlways && PairContactsMode == PairContactsModes.Auto && Report.ContactsBoolean > 0 && !(MaxDeviation > 0 && MaxDeviationTwoSided)
                 && !(PreserveTriangleGroups && hasGroupBoundaries(mesh))

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
@@ -163,15 +163,78 @@ namespace g3
 
 
 
-        // entire data block for stl triangle, that we can directly convert to byte[]
-        [StructLayout(LayoutKind.Sequential, Pack=1)]
-        struct stl_triangle
+        static float ReadSingleLittleEndian(byte[] buf, int offset)
         {
-            public float nx, ny, nz;
-            public float ax, ay, az;
-            public float bx, by, bz;
-            public float cx, cy, cz;
-            public short attrib;
+#if NET8_0_OR_GREATER
+            return BitConverter.Int32BitsToSingle(
+                System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(buf.AsSpan(offset, 4)));
+#else
+            if (BitConverter.IsLittleEndian)
+                return BitConverter.ToSingle(buf, offset);
+            byte[] tmp = { buf[offset + 3], buf[offset + 2], buf[offset + 1], buf[offset] };
+            return BitConverter.ToSingle(tmp, 0);
+#endif
+        }
+
+        static short ReadInt16LittleEndian(byte[] buf, int offset)
+        {
+#if NET8_0_OR_GREATER
+            return System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(buf.AsSpan(offset, 2));
+#else
+            if (BitConverter.IsLittleEndian)
+                return BitConverter.ToInt16(buf, offset);
+            return (short)(buf[offset] | (buf[offset + 1] << 8));
+#endif
+        }
+
+
+        sealed class STLLimitException : Exception
+        {
+            public STLLimitException(string message) : base(message) { }
+        }
+
+        MeshReadLimits activeLimits;
+        long nAppendedVertices, nAppendedTriangles;
+
+        void check_cancel()
+        {
+            if (activeLimits != null && activeLimits.Cancel.IsCancellationRequested) {
+                activeLimits.Cancelled = true;
+                throw new OperationCanceledException(activeLimits.Cancel);
+            }
+        }
+
+        void check_vertex_cap(long currentPlusOne)
+        {
+            if (activeLimits != null && activeLimits.HasVerticesLimit && currentPlusOne > activeLimits.EffectiveVerticesCap - nAppendedVertices) {
+                activeLimits.LimitExceeded = true;
+                activeLimits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
+                    "STL vertex count exceeds MaxVertices ({0})", activeLimits.EffectiveVerticesCap);
+                throw new STLLimitException(activeLimits.LimitMessage);
+            }
+        }
+
+        void check_triangle_cap(long count)
+        {
+            if (activeLimits != null && activeLimits.HasTrianglesLimit && count > activeLimits.EffectiveTrianglesCap - nAppendedTriangles) {
+                activeLimits.LimitExceeded = true;
+                activeLimits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
+                    "STL triangle count exceeds MaxTriangles ({0})", activeLimits.EffectiveTrianglesCap);
+                throw new STLLimitException(activeLimits.LimitMessage);
+            }
+        }
+
+        void check_element_cap(long verts, long tris)
+        {
+            if (activeLimits != null && activeLimits.MaxElements > 0) {
+                long used = nAppendedVertices + nAppendedTriangles;
+                if (verts > activeLimits.MaxElements - used || tris > activeLimits.MaxElements - used - verts) {
+                    activeLimits.LimitExceeded = true;
+                    activeLimits.LimitMessage = string.Format(CultureInfo.InvariantCulture,
+                        "STL element count exceeds MaxElements ({0})", activeLimits.MaxElements);
+                    throw new STLLimitException(activeLimits.LimitMessage);
+                }
+            }
         }
 
 
@@ -180,72 +243,140 @@ namespace g3
         /// </summary>
         public IOReadResult Read(BinaryReader reader, ReadOptions options, IMeshBuilder builder)
         {
-            if ( options.CustomFlags != null )
-                ParseArguments(options.CustomFlags);
-
-            /*byte[] header = */reader.ReadBytes(80);
-            int totalTris = reader.ReadInt32();
-            if (totalTris < 0)
-                return fail("binary STL declares a negative number of triangles (" + totalTris + ")");
-
-            Objects = new List<STLSolid>();
-            Objects.Add(new STLSolid());
-            doubleVertices.Clear();
-
-            int tri_size = 50;      // bytes
-            IntPtr bufptr = Marshal.AllocHGlobal(tri_size);
-            stl_triangle tmp = new stl_triangle();
-            Type tri_type = tmp.GetType();
-
-            DVector<short> tri_attribs = new DVector<short>();
-
-            int nRead = 0;
+            activeLimits = options != null ? options.Limits : null;
+            if (activeLimits != null)
+                activeLimits.BeginRead();
+            nAppendedVertices = 0;
+            nAppendedTriangles = 0;
             try {
-                for (int i = 0; i < totalTris; ++i) {
-                    byte[] tri_bytes = reader.ReadBytes(50);
-                    if (tri_bytes.Length < 50)
-                        break;
-                    nRead++;
+                if (options != null && options.CustomFlags != null)
+                    ParseArguments(options.CustomFlags);
 
-                    Marshal.Copy(tri_bytes, 0, bufptr, tri_size);
-                    stl_triangle tri = (stl_triangle)Marshal.PtrToStructure(bufptr, tri_type);
+                if (activeLimits != null && activeLimits.Cancel.IsCancellationRequested)
+                    return activeLimits.CancelRead();
 
-                    if (ReadOptions.RejectsPosition(options, tri.ax, tri.ay, tri.az))
-                        return ReadOptions.NonFinitePosition(tri.ax, tri.ay, tri.az);
-                    if (ReadOptions.RejectsPosition(options, tri.bx, tri.by, tri.bz))
-                        return ReadOptions.NonFinitePosition(tri.bx, tri.by, tri.bz);
-                    if (ReadOptions.RejectsPosition(options, tri.cx, tri.cy, tri.cz))
-                        return ReadOptions.NonFinitePosition(tri.cx, tri.cy, tri.cz);
-                    append_vertex(tri.ax, tri.ay, tri.az);
-                    append_vertex(tri.bx, tri.by, tri.bz);
-                    append_vertex(tri.cx, tri.cy, tri.cz);
-                    tri_attribs.Add(tri.attrib);
+                /*byte[] header = */reader.ReadBytes(80);
+                int totalTris = reader.ReadInt32();
+                if (activeLimits != null) {
+                    uint uTotalTris = unchecked((uint)totalTris);
+                    if (activeLimits.HasTrianglesLimit && uTotalTris > activeLimits.EffectiveTrianglesCap)
+                        return activeLimits.Exceed("binary STL triangle count ({0}) exceeds MaxTriangles ({1})", uTotalTris, activeLimits.EffectiveTrianglesCap);
+                    if (activeLimits.MaxElements > 0 && uTotalTris > activeLimits.MaxElements)
+                        return activeLimits.Exceed("binary STL element count ({0}) exceeds MaxElements ({1})", uTotalTris, activeLimits.MaxElements);
+                    if (RebuildStrategy == Strategy.NoProcessing && activeLimits.HasVerticesLimit && (long)uTotalTris > activeLimits.EffectiveVerticesCap / 3L)
+                        return activeLimits.Exceed("binary STL vertex count ({0}) exceeds MaxVertices ({1})", (long)uTotalTris * 3L, activeLimits.EffectiveVerticesCap);
+                }
+                if (totalTris < 0)
+                    return fail("binary STL declares a negative number of triangles (" + totalTris + ")");
+
+                Objects = new List<STLSolid>();
+                Objects.Add(new STLSolid());
+                doubleVertices.Clear();
+
+                DVector<short> tri_attribs = new DVector<short>();
+                int nRead = 0;
+                try {
+                    Stream baseStream = reader.BaseStream;
+                    long safeTris = totalTris;
+                    if (baseStream.CanSeek) {
+                        long maxFromStream = Math.Max(0L, (baseStream.Length - baseStream.Position) / 50L);
+                        if (safeTris > maxFromStream)
+                            safeTris = maxFromStream;
+                    } else {
+                        const long NonSeekableReserveCap = 4096L;
+                        if (safeTris > NonSeekableReserveCap)
+                            safeTris = NonSeekableReserveCap;
+                    }
+                    long maxTrisForBuffers = DVector<float>.MaxElementsFor(DVector<float>.ElementSizeBytes, DVector<float>.HasHardTwoGbLimit) / 9L;
+                    if (safeTris > maxTrisForBuffers)
+                        safeTris = maxTrisForBuffers;
+                    if (safeTris > 0) {
+                        Objects[0].Vertices.Reserve((int)(safeTris * 3L));
+                        tri_attribs.Reserve((int)safeTris);
+                    }
+
+                    for (int i = 0; i < totalTris; ++i) {
+                        if (activeLimits != null && (i & 255) == 0 && activeLimits.Cancel.IsCancellationRequested)
+                            return activeLimits.CancelRead();
+                        byte[] tri_bytes = reader.ReadBytes(50);
+                        if (tri_bytes.Length < 50)
+                            break;
+                        nRead++;
+
+                        // Binary STL triangle record: 12-byte normal (ignored), 36-byte vertices, 2-byte attribute
+                        float ax = ReadSingleLittleEndian(tri_bytes, 12);
+                        float ay = ReadSingleLittleEndian(tri_bytes, 16);
+                        float az = ReadSingleLittleEndian(tri_bytes, 20);
+                        float bx = ReadSingleLittleEndian(tri_bytes, 24);
+                        float by = ReadSingleLittleEndian(tri_bytes, 28);
+                        float bz = ReadSingleLittleEndian(tri_bytes, 32);
+                        float cx = ReadSingleLittleEndian(tri_bytes, 36);
+                        float cy = ReadSingleLittleEndian(tri_bytes, 40);
+                        float cz = ReadSingleLittleEndian(tri_bytes, 44);
+                        short attrib = ReadInt16LittleEndian(tri_bytes, 48);
+
+                        if (ReadOptions.RejectsPosition(options, ax, ay, az))
+                            return ReadOptions.NonFinitePosition(ax, ay, az);
+                        if (ReadOptions.RejectsPosition(options, bx, by, bz))
+                            return ReadOptions.NonFinitePosition(bx, by, bz);
+                        if (ReadOptions.RejectsPosition(options, cx, cy, cz))
+                            return ReadOptions.NonFinitePosition(cx, cy, cz);
+                        append_vertex(ax, ay, az);
+                        append_vertex(bx, by, bz);
+                        append_vertex(cx, cy, cz);
+                        tri_attribs.Add(attrib);
+                    }
+
+                } catch (Exception e) {
+                    if (activeLimits != null) {
+                        if (activeLimits.Cancelled || activeLimits.Cancel.IsCancellationRequested)
+                            return activeLimits.CancelRead();
+                        if (activeLimits.LimitExceeded)
+                            return new IOReadResult(IOCode.FileParsingError, activeLimits.LimitMessage ?? e.Message);
+                    }
+                    return new IOReadResult(IOCode.GenericReaderError, "exception: " + e.Message);
                 }
 
-            } catch (Exception e) {
-                return new IOReadResult(IOCode.GenericReaderError, "exception: " + e.Message);
+                // bytes after the declared triangles are ignored, with a warning (writers that fill the count in at the end leave
+                // a zero there when they are interrupted)
+                Stream stream = reader.BaseStream;
+                long rest = (nRead == totalTris && stream.CanSeek) ? stream.Length - stream.Position : 0;
+                if (rest > 0)
+                    emit_warning("binary STL: " + rest + " bytes after the " + totalTris + " declared triangles are ignored");
+
+                // (nothing has gone to the builder yet: a damaged file leaves no partial mesh)
+                if (nRead < totalTris)
+                    return fail("binary STL declares " + totalTris + " triangles but the file holds only " + nRead + " (the file is truncated or damaged)");
+
+                if (WantPerTriAttribs == false) {
+                    int nAttributed = 0;
+                    for (int i = 0; i < tri_attribs.Length; ++i) {
+                        if (tri_attribs[i] != 0)
+                            nAttributed++;
+                    }
+                    if (nAttributed > 0)
+                        emit_warning("binary STL: " + nAttributed + " triangles have attribute bytes (some writers store a colour there), "
+                            + "which are not read; STLReader.WantPerTriAttribs reads them");
+                }
+
+                if (Objects.Count == 1)
+                    Objects[0].TriAttribs = tri_attribs;
+
+                foreach (STLSolid solid in Objects) {
+                    check_cancel();
+                    BuildMesh(solid, builder);
+                }
+
+                return new IOReadResult(IOCode.Ok, "");
+            } catch (STLLimitException e) {
+                return new IOReadResult(IOCode.FileParsingError, e.Message);
+            } catch (OperationCanceledException) when (activeLimits != null && (activeLimits.Cancelled || activeLimits.Cancel.IsCancellationRequested)) {
+                return activeLimits.CancelRead();
             } finally {
-                Marshal.FreeHGlobal(bufptr);
+                if (activeLimits != null)
+                    activeLimits.EndRead();
+                activeLimits = null;
             }
-
-            // bytes after the declared triangles are ignored, with a warning (writers that fill the count in at the end leave
-            // a zero there when they are interrupted)
-            Stream stream = reader.BaseStream;
-            long rest = (nRead == totalTris && stream.CanSeek) ? stream.Length - stream.Position : 0;
-            if (rest > 0)
-                emit_warning("binary STL: " + rest + " bytes after the " + totalTris + " declared triangles are ignored");
-
-            // (nothing has gone to the builder yet: a damaged file leaves no partial mesh)
-            if (nRead < totalTris)
-                return fail("binary STL declares " + totalTris + " triangles but the file holds only " + nRead + " (the file is truncated or damaged)");
-
-            if (Objects.Count == 1)
-                Objects[0].TriAttribs = tri_attribs;
-
-            foreach (STLSolid solid in Objects)
-                BuildMesh(solid, builder);
-
-            return new IOReadResult(IOCode.Ok, "");
         }
 
 
@@ -257,123 +388,213 @@ namespace g3
         /// </summary>
         public IOReadResult Read(TextReader reader, ReadOptions options, IMeshBuilder builder)
         {
-            if ( options.CustomFlags != null )
-                ParseArguments(options.CustomFlags);
+            activeLimits = options != null ? options.Limits : null;
+            if (activeLimits != null)
+                activeLimits.BeginRead();
+            nAppendedVertices = 0;
+            nAppendedTriangles = 0;
+            try {
+                if (options != null && options.CustomFlags != null)
+                    ParseArguments(options.CustomFlags);
 
-            // format is just this, with facet repeated N times:
-            //solid "stl_ascii"
-            //  facet normal 0.722390830517 -0.572606861591 0.387650430202
-            //    outer loop
-            //      vertex 0.00659640412778 4.19127035141 -0.244179025292
-            //      vertex -0.0458636470139 4.09951019287 -0.281960010529
-            //      vertex 0.0286951716989 4.14693021774 -0.350856184959
-            //    endloop
-            //  endfacet
-            //endsolid
+                if (activeLimits != null && activeLimits.Cancel.IsCancellationRequested)
+                    return activeLimits.CancelRead();
 
-            bool in_solid = false;
-            bool in_facet = false;
-            int vertices_in_facet = 0;
-            bool saw_endsolid = false;
-            int nTokenLines = 0;
-            //bool in_loop = false;
-            //int vertices_in_loop = 0;
-
-            Objects = new List<STLSolid>();
-            doubleVertices.Clear();
-
-            int nLines = 0;
-            while (reader.Peek() >= 0) {
-
-                string line = reader.ReadLine();
-                nLines++;
-                string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
-                if (tokens.Length == 0)
-                    continue;
-
-                nTokenLines++;
-                if (tokens[0].Equals("vertex", StringComparison.OrdinalIgnoreCase)) {
-                    if (tokens.Length < 4)
-                        return fail("ASCII STL line " + nLines + ": a vertex needs three numbers");
-                    if (in_facet && ++vertices_in_facet > 3)
-                        return fail("ASCII STL line " + nLines + ": a facet has more than three vertices");
-                    double x = MeshIOUtil.ParseDouble(tokens[1]);
-                    double y = MeshIOUtil.ParseDouble(tokens[2]);
-                    double z = MeshIOUtil.ParseDouble(tokens[3]);
-                    if (ReadOptions.RejectsPosition(options, x, y, z))
-                        return ReadOptions.NonFinitePosition(x, y, z);
-                    if (Objects.Count == 0) {       // handle bad STL: a vertex before any solid / facet
-                        Objects.Add(new STLSolid() { Name = "unknown_solid" });
-                        in_solid = true;
-                    }
-                    append_vertex(x, y, z);
-
-                // [RMS] we don't really care about these lines...
-                //} else if (tokens[0].Equals("outer", StringComparison.OrdinalIgnoreCase)) {
-                //    in_loop = true;
-                //    vertices_in_loop = 0;
-
-                //} else if (tokens[0].Equals("endloop", StringComparison.OrdinalIgnoreCase)) {
-                //    in_loop = false;
-                        
-
-                } else if (tokens[0].Equals("facet", StringComparison.OrdinalIgnoreCase)) {
-                    if ( in_solid == false ) {      // handle bad STL
-                        Objects.Add(new STLSolid() { Name = "unknown_solid" });
-                        in_solid = true;
-                    }
-                    if (in_facet && vertices_in_facet != 3)
-                        return fail("ASCII STL line " + nLines + ": the facet before it has " + vertices_in_facet + " vertices, not three");
-                    in_facet = true;
-                    vertices_in_facet = 0;
-                    // ignore facet normal
-
-                } else if (tokens[0].Equals("endfacet", StringComparison.OrdinalIgnoreCase)) {
-                    if (in_facet && vertices_in_facet != 3)
-                        return fail("ASCII STL line " + nLines + ": a facet has " + vertices_in_facet + " vertices, not three");
-                    in_facet = false;
-
-
-                } else if (tokens[0].Equals("solid", StringComparison.OrdinalIgnoreCase)) {
-                    STLSolid newObj = new STLSolid();
-                    if (tokens.Length == 2)
-                        newObj.Name = tokens[1];
-                    else
-                        newObj.Name = "object_" + Objects.Count;
-                    Objects.Add(newObj);
-                    in_solid = true;
-
-
-                } else if (tokens[0].StartsWith("endsolid", StringComparison.OrdinalIgnoreCase)
-                        || (tokens.Length > 1 && tokens[0].Equals("end", StringComparison.OrdinalIgnoreCase)
-                            && tokens[1].Equals("solid", StringComparison.OrdinalIgnoreCase))) {
-                    // done object
-                    if (in_facet && vertices_in_facet != 3)
-                        return fail("ASCII STL line " + nLines + ": a facet has " + vertices_in_facet + " vertices, not three");
-                    in_facet = false;
-                    in_solid = false;
-                    saw_endsolid = true;
+                long solidCap = 0;
+                if (activeLimits != null) {
+                    long maxVT = Math.Max(
+                        activeLimits.HasTrianglesLimit ? activeLimits.EffectiveTrianglesCap : 0L,
+                        activeLimits.HasVerticesLimit ? activeLimits.EffectiveVerticesCap : 0L);
+                    if (activeLimits.HasTrianglesLimit || activeLimits.HasVerticesLimit)
+                        solidCap = Math.Max(1024L, maxVT);
+                    if (activeLimits.MaxElements > 0)
+                        solidCap = solidCap > 0 ? Math.Min(solidCap, activeLimits.MaxElements) : activeLimits.MaxElements;
                 }
+
+                // format is just this, with facet repeated N times:
+                //solid "stl_ascii"
+                //  facet normal 0.722390830517 -0.572606861591 0.387650430202
+                //    outer loop
+                //      vertex 0.00659640412778 4.19127035141 -0.244179025292
+                //      vertex -0.0458636470139 4.09951019287 -0.281960010529
+                //      vertex 0.0286951716989 4.14693021774 -0.350856184959
+                //    endloop
+                //  endfacet
+                //endsolid
+
+                bool in_solid = false;
+                bool in_facet = false;
+                int vertices_in_facet = 0;
+                bool saw_endsolid = false;
+                int nTokenLines = 0;
+                long nAsciiVertices = 0;
+                long nFacets = 0;
+                //bool in_loop = false;
+                //int vertices_in_loop = 0;
+
+                Objects = new List<STLSolid>();
+                doubleVertices.Clear();
+
+                int estAsciiTris = 0;
+                if (reader is StreamReader sr && sr.BaseStream.CanSeek) {
+                    long remBytes = Math.Max(0L, sr.BaseStream.Length - sr.BaseStream.Position);
+                    long est = remBytes / 240L;
+                    if (activeLimits != null) {
+                        if (activeLimits.HasTrianglesLimit && est > activeLimits.EffectiveTrianglesCap)
+                            est = activeLimits.EffectiveTrianglesCap;
+                        if (activeLimits.MaxElements > 0 && est > activeLimits.MaxElements)
+                            est = activeLimits.MaxElements;
+                        if (activeLimits.HasVerticesLimit) {
+                            long vCap = RebuildStrategy == Strategy.NoProcessing
+                                ? activeLimits.EffectiveVerticesCap / 3L
+                                : activeLimits.EffectiveVerticesCap;
+                            if (est > vCap)
+                                est = vCap;
+                        }
+                    }
+                    const long MaxAsciiInitialReserveTris = 65536L;
+                    if (est > MaxAsciiInitialReserveTris)
+                        est = MaxAsciiInitialReserveTris;
+                    estAsciiTris = (int)est;
+                }
+                Action<STLSolid> addSolid = (STLSolid s) => {
+                    Objects.Add(s);
+                };
+
+                int nLines = 0;
+                while (reader.Peek() >= 0) {
+                    if (activeLimits != null && (nLines & 63) == 0 && activeLimits.Cancel.IsCancellationRequested)
+                        return activeLimits.CancelRead();
+
+                    string line = reader.ReadLine();
+                    nLines++;
+                    string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length == 0)
+                        continue;
+
+                    nTokenLines++;
+                    if (tokens[0].Equals("vertex", StringComparison.OrdinalIgnoreCase)) {
+                        if (tokens.Length < 4)
+                            return fail("ASCII STL line " + nLines + ": a vertex needs three numbers");
+                        if (in_facet && ++vertices_in_facet > 3)
+                            return fail("ASCII STL line " + nLines + ": a facet has more than three vertices");
+                        if (activeLimits != null) {
+                            nAsciiVertices++;
+                            if (RebuildStrategy == Strategy.NoProcessing && activeLimits.HasVerticesLimit && nAsciiVertices > activeLimits.EffectiveVerticesCap)
+                                return activeLimits.Exceed("ASCII STL vertex count ({0}) exceeds MaxVertices ({1})", nAsciiVertices, activeLimits.EffectiveVerticesCap);
+                            long trisSoFar = (nAsciiVertices + 2L) / 3L;
+                            if (activeLimits.HasTrianglesLimit && trisSoFar > activeLimits.EffectiveTrianglesCap)
+                                return activeLimits.Exceed("ASCII STL triangle count ({0}) exceeds MaxTriangles ({1})", trisSoFar, activeLimits.EffectiveTrianglesCap);
+                            if (activeLimits.MaxElements > 0 && trisSoFar > activeLimits.MaxElements)
+                                return activeLimits.Exceed("ASCII STL element count ({0}) exceeds MaxElements ({1})", trisSoFar, activeLimits.MaxElements);
+                        }
+                        double x = MeshIOUtil.ParseDouble(tokens[1]);
+                        double y = MeshIOUtil.ParseDouble(tokens[2]);
+                        double z = MeshIOUtil.ParseDouble(tokens[3]);
+                        if (ReadOptions.RejectsPosition(options, x, y, z))
+                            return ReadOptions.NonFinitePosition(x, y, z);
+                        if (Objects.Count == 0) {       // handle bad STL: a vertex before any solid / facet
+                            addSolid(new STLSolid() { Name = "unknown_solid" });
+                            in_solid = true;
+                        }
+                        if (estAsciiTris > 0) {
+                            STLSolid cur = Objects[Objects.Count - 1];
+                            cur.Vertices.Reserve(estAsciiTris * 3);
+                            if (!doubleVertices.TryGetValue(cur, out DVectorArray3d d)) {
+                                d = new DVectorArray3d();
+                                doubleVertices[cur] = d;
+                            }
+                            d.Reserve(estAsciiTris * 3);
+                            estAsciiTris = 0;
+                        }
+                        append_vertex(x, y, z);
+
+                    // [RMS] we don't really care about these lines...
+                    //} else if (tokens[0].Equals("outer", StringComparison.OrdinalIgnoreCase)) {
+                    //    in_loop = true;
+                    //    vertices_in_loop = 0;
+
+                    //} else if (tokens[0].Equals("endloop", StringComparison.OrdinalIgnoreCase)) {
+                    //    in_loop = false;
+                            
+
+                    } else if (tokens[0].Equals("facet", StringComparison.OrdinalIgnoreCase)) {
+                        if ( in_solid == false ) {      // handle bad STL
+                            addSolid(new STLSolid() { Name = "unknown_solid" });
+                            in_solid = true;
+                        }
+                        if (in_facet && vertices_in_facet != 3)
+                            return fail("ASCII STL line " + nLines + ": the facet before it has " + vertices_in_facet + " vertices, not three");
+                        if (activeLimits != null) {
+                            nFacets++;
+                            if (activeLimits.HasTrianglesLimit && nFacets > activeLimits.EffectiveTrianglesCap)
+                                return activeLimits.Exceed("ASCII STL triangle count ({0}) exceeds MaxTriangles ({1})", nFacets, activeLimits.EffectiveTrianglesCap);
+                            if (activeLimits.MaxElements > 0 && nFacets > activeLimits.MaxElements)
+                                return activeLimits.Exceed("ASCII STL element count ({0}) exceeds MaxElements ({1})", nFacets, activeLimits.MaxElements);
+                        }
+                        in_facet = true;
+                        vertices_in_facet = 0;
+                        // ignore facet normal
+
+                    } else if (tokens[0].Equals("endfacet", StringComparison.OrdinalIgnoreCase)) {
+                        if (in_facet && vertices_in_facet != 3)
+                            return fail("ASCII STL line " + nLines + ": a facet has " + vertices_in_facet + " vertices, not three");
+                        in_facet = false;
+
+
+                    } else if (tokens[0].Equals("solid", StringComparison.OrdinalIgnoreCase)) {
+                        if (solidCap > 0 && Objects.Count >= solidCap)
+                            return activeLimits.Exceed("ASCII STL solid count ({0}) exceeds limit ({1}) derived from MaxElements/MaxTriangles/MaxVertices", Objects.Count + 1L, solidCap);
+                        STLSolid newObj = new STLSolid();
+                        if (tokens.Length == 2)
+                            newObj.Name = tokens[1];
+                        else
+                            newObj.Name = "object_" + Objects.Count;
+                        addSolid(newObj);
+                        in_solid = true;
+
+
+                    } else if (tokens[0].StartsWith("endsolid", StringComparison.OrdinalIgnoreCase)
+                            || (tokens.Length > 1 && tokens[0].Equals("end", StringComparison.OrdinalIgnoreCase)
+                                && tokens[1].Equals("solid", StringComparison.OrdinalIgnoreCase))) {
+                        // done object
+                        if (in_facet && vertices_in_facet != 3)
+                            return fail("ASCII STL line " + nLines + ": a facet has " + vertices_in_facet + " vertices, not three");
+                        in_facet = false;
+                        in_solid = false;
+                        saw_endsolid = true;
+                    }
+                }
+
+                // a facet that the file ends in, a solid whose vertices do not make triangles, and a file that holds no facet and no endsolid
+                // (cut off, or not an STL text file: eg a binary file) are errors, not a mesh of the complete part
+                if (in_facet && vertices_in_facet != 3)
+                    return fail("ASCII STL ends inside a facet that has " + vertices_in_facet + " vertices (the file is truncated)");
+                foreach (STLSolid solid in Objects)
+                    if (solid.Vertices.Count % 3 != 0)
+                        return fail("ASCII STL solid " + solid.Name + " has " + solid.Vertices.Count + " vertices, which is not a multiple of three");
+                if (nTokenLines > 0 && saw_endsolid == false && Objects.All(o => o.Vertices.Count == 0))
+                    return fail("ASCII STL has no facet and no endsolid (the file is truncated, or is not an STL text file)");
+                if (in_solid)
+                    emit_warning("ASCII STL ends without endsolid: the file may be truncated");
+                if (nTokenLines == 0)
+                    emit_warning("STL file is empty");
+
+                foreach (STLSolid solid in Objects) {
+                    check_cancel();
+                    BuildMesh(solid, builder);
+                }
+
+                return new IOReadResult(IOCode.Ok, "");
+            } catch (STLLimitException e) {
+                return new IOReadResult(IOCode.FileParsingError, e.Message);
+            } catch (OperationCanceledException) when (activeLimits != null && (activeLimits.Cancelled || activeLimits.Cancel.IsCancellationRequested)) {
+                return activeLimits.CancelRead();
+            } finally {
+                if (activeLimits != null)
+                    activeLimits.EndRead();
+                activeLimits = null;
             }
-
-            // a facet that the file ends in, a solid whose vertices do not make triangles, and a file that holds no facet and no endsolid
-            // (cut off, or not an STL text file: eg a binary file) are errors, not a mesh of the complete part
-            if (in_facet && vertices_in_facet != 3)
-                return fail("ASCII STL ends inside a facet that has " + vertices_in_facet + " vertices (the file is truncated)");
-            foreach (STLSolid solid in Objects)
-                if (solid.Vertices.Count % 3 != 0)
-                    return fail("ASCII STL solid " + solid.Name + " has " + solid.Vertices.Count + " vertices, which is not a multiple of three");
-            if (nTokenLines > 0 && saw_endsolid == false && Objects.All(o => o.Vertices.Count == 0))
-                return fail("ASCII STL has no facet and no endsolid (the file is truncated, or is not an STL text file)");
-            if (in_solid)
-                emit_warning("ASCII STL ends without endsolid: the file may be truncated");
-            if (nTokenLines == 0)
-                emit_warning("STL file is empty");
-
-            foreach (STLSolid solid in Objects)
-                BuildMesh(solid, builder);
-
-            return new IOReadResult(IOCode.Ok, "");
         }
 
 
@@ -385,36 +606,86 @@ namespace g3
         {
             if (RebuildStrategy != Strategy.NoProcessing) {
                 doubledOfWeld = 0;
+                duplicatesOfWeld = 0;
                 repeatedCornersOfWeld = 0;
                 collapsed.Clear();
+                sourceTriangles.Clear();
                 DMesh3 result = RebuildStrategy == Strategy.AutoBestResult ? BuildMesh_Auto(solid)
                     : RebuildStrategy == Strategy.IdenticalVertexWeld ? BuildMesh_IdenticalWeld(solid) : BuildMesh_TolerantWeld(solid, WeldTolerance);
+                if (activeLimits != null) {
+                    check_cancel();
+                    check_vertex_cap(result.VertexCount);
+                    check_triangle_cap(result.TriangleCount);
+                    check_element_cap(result.VertexCount, result.TriangleCount);
+                    nAppendedVertices += result.VertexCount;
+                    nAppendedTriangles += result.TriangleCount;
+                }
                 builder.AppendNewMesh(result);
+                sourceTriangles.TryGetValue(result, out meshSources);
                 // (the weld has a builder of its own)
                 if (builder is DMesh3Builder meshes)
                     meshes.DoubledVertices += doubledOfWeld;
+                if (builder is DMesh3Builder repeats)
+                    repeats.DiscardedDuplicates += duplicatesOfWeld;
                 // triangles that are not in the mesh and that nothing else reports: two corners at one point in the file (any weld),
                 // or welded together by a tolerance that the caller asked for (the Auto weld reports its own in restore_vanished_parts)
                 int nLeftOut = repeatedCornersOfWeld + (RebuildStrategy == Strategy.TolerantVertexWeld ? collapsed.Count : 0);
                 if (nLeftOut > 0)
                     emit_warning("STL: " + nLeftOut + " triangles left out, two of their corners are one vertex after welding");
             } else {
+                meshSources = null;
+                if (activeLimits != null) {
+                    long verts = solid.Vertices.Count;
+                    long tris = verts / 3;
+                    check_vertex_cap(verts);
+                    check_triangle_cap(tris);
+                    check_element_cap(verts, tris);
+                }
                 BuildMesh_NoMerge(solid, builder);
+                if (activeLimits != null) {
+                    nAppendedVertices += solid.Vertices.Count;
+                    nAppendedTriangles += solid.Vertices.Count / 3;
+                }
             }
 
             if (WantPerTriAttribs && solid.TriAttribs != null && builder.SupportsMetaData)
-                builder.AppendMetaData(PerTriAttribMetadataName, solid.TriAttribs);
+                builder.AppendMetaData(PerTriAttribMetadataName, mesh_attributes(solid.TriAttribs, meshSources));
+        }
+
+        // for the welded meshes of one BuildMesh(): the triangle of the file that each triangle comes from, by triangle id
+        readonly Dictionary<DMesh3, List<int>> sourceTriangles = new Dictionary<DMesh3, List<int>>();
+        List<int> meshSources;
+
+        static void record_source(List<int> sources, int tid, int fileTriangle)
+        {
+            if (tid == sources.Count)      // (a repeat returns the id it has, a refused one an id below 0)
+                sources.Add(fileTriangle);
+        }
+
+        // the attributes of the file in the order of the triangles of the mesh: the weld leaves triangles out and appends
+        // restored ones at the end (#3930)
+        static DVector<short> mesh_attributes(DVector<short> fileAttributes, List<int> sources)
+        {
+            if (sources == null)
+                return fileAttributes;
+            var result = new DVector<short>(sources.Count);
+            foreach (int ti in sources)
+                result.Add(fileAttributes[ti]);
+            return result;
         }
 
 
         protected virtual void BuildMesh_NoMerge(STLSolid solid, IMeshBuilder builder)
         {
             /*int meshID = */builder.AppendNewMesh(false, false, false, false);
+            if (builder is DMesh3Builder dmb)
+                dmb.ReserveActiveMesh(solid.Vertices.Count, solid.Vertices.Count / 3, solid.Vertices.Count);
 
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
                 int nTrisD = dv.Count / 3;
                 for (int ti = 0; ti < nTrisD; ++ti) {
+                    if (activeLimits != null && (ti & 255) == 0) check_cancel();
                     Vector3d va = dv[3 * ti], vb = dv[3 * ti + 1], vc = dv[3 * ti + 2];
                     int a = builder.AppendVertex(va.x, va.y, va.z);
                     int b = builder.AppendVertex(vb.x, vb.y, vb.z);
@@ -427,6 +698,7 @@ namespace g3
             DVectorArray3f vertices = solid.Vertices;
             int nTris = vertices.Count / 3;
             for ( int ti = 0; ti < nTris; ++ti ) {
+                if (activeLimits != null && (ti & 255) == 0) check_cancel();
                 Vector3f va = vertices[3 * ti];
                 int a = builder.AppendVertex(va.x, va.y, va.z);
                 Vector3f vb = vertices[3 * ti + 1];
@@ -443,7 +715,7 @@ namespace g3
         protected virtual DMesh3 BuildMesh_Auto(STLSolid solid)
         {
             DMesh3 fastWeldMesh = BuildMesh_IdenticalWeld(solid);
-            int doubledOfFastWeld = doubledOfWeld;
+            int doubledOfFastWeld = doubledOfWeld, duplicatesOfFastWeld = duplicatesOfWeld;
             int fastWeldMesh_bdryCount;
             if (check_for_cracks(fastWeldMesh, out fastWeldMesh_bdryCount, WeldTolerance)) {
                 DMesh3 tolWeldMesh = BuildMesh_TolerantWeld(solid, WeldTolerance);
@@ -462,6 +734,7 @@ namespace g3
                     return tolWeldMesh;
                 }
                 doubledOfWeld = doubledOfFastWeld;
+                duplicatesOfWeld = duplicatesOfFastWeld;
 
             }
 
@@ -485,7 +758,9 @@ namespace g3
         {
             boundary_edge_count = 0;
             MeshVertexSelection boundary_verts = new MeshVertexSelection(mesh);
+            int step = 0;
             foreach ( int eid in mesh.BoundaryEdgeIndices() ) {
+                if (activeLimits != null && (++step & 1023) == 0) check_cancel();
                 Index2i ev = mesh.GetEdgeV(eid);
                 boundary_verts.Select(ev.a); boundary_verts.Select(ev.b);
                 boundary_edge_count++;
@@ -496,7 +771,9 @@ namespace g3
 
             AxisAlignedBox3d bounds = mesh.CachedBounds;
             PointHashGrid3d<int> borderV = new PointHashGrid3d<int>(bounds.MaxDim / 128, -1);
+            step = 0;
             foreach ( int vid in boundary_verts ) {
+                if (activeLimits != null && (++step & 255) == 0) check_cancel();
                 Vector3d v = mesh.GetVertex(vid);
                 var result = borderV.FindNearestInRadius(v, crack_tol, (existing_vid) => {
                     return v.Distance(mesh.GetVertex(existing_vid));
@@ -521,18 +798,32 @@ namespace g3
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
                 int ND = dv.Count;
+                int nTrisD = ND / 3;
                 int[] mapD = new int[ND];
-                var uniqueD = new Dictionary<Vector3d, int>();
+                var uniqueD = new Dictionary<Vector3d, int>(nTrisD / 2 + 16);
+                var uniquePosD = new List<Vector3d>(nTrisD / 2 + 16);
+                long uniqueCount = 0;
                 for (int vi = 0; vi < ND; ++vi) {
+                    if (activeLimits != null && (vi & 255) == 0) check_cancel();
                     Vector3d v = dv[vi];
                     int existing_idx;
                     if (uniqueD.TryGetValue(v, out existing_idx)) {
                         mapD[vi] = existing_idx;
                     } else {
-                        int vid = builder.AppendVertex(v.x, v.y, v.z);
+                        if (activeLimits != null) {
+                            uniqueCount++;
+                            check_vertex_cap(uniqueCount);
+                        }
+                        int vid = uniquePosD.Count;
+                        uniquePosD.Add(v);
                         uniqueD[v] = vid;
                         mapD[vi] = vid;
                     }
+                }
+                builder.ReserveActiveMesh(uniquePosD.Count, nTrisD);
+                for (int i = 0; i < uniquePosD.Count; ++i) {
+                    Vector3d v = uniquePosD[i];
+                    builder.AppendVertex(v.x, v.y, v.z);
                 }
                 append_mapped_triangles(solid, builder, mapD);
                 return builder.Meshes[0];
@@ -540,19 +831,33 @@ namespace g3
 
             DVectorArray3f vertices = solid.Vertices;
             int N = vertices.Count;
+            int nTris = N / 3;
             int[] mapV = new int[N];
 
-            Dictionary<Vector3f, int> uniqueV = new Dictionary<Vector3f, int>();
+            Dictionary<Vector3f, int> uniqueV = new Dictionary<Vector3f, int>(nTris / 2 + 16);
+            var uniquePosF = new List<Vector3f>(nTris / 2 + 16);
+            long uniqueCountF = 0;
             for (int vi = 0; vi < N; ++vi) {
+                if (activeLimits != null && (vi & 255) == 0) check_cancel();
                 Vector3f v = vertices[vi];
                 int existing_idx;
                 if (uniqueV.TryGetValue(v, out existing_idx)) {
                     mapV[vi] = existing_idx;
                 } else {
-                    int vid = builder.AppendVertex(v.x, v.y, v.z);
+                    if (activeLimits != null) {
+                        uniqueCountF++;
+                        check_vertex_cap(uniqueCountF);
+                    }
+                    int vid = uniquePosF.Count;
+                    uniquePosF.Add(v);
                     uniqueV[v] = vid;
                     mapV[vi] = vid;
                 }
+            }
+            builder.ReserveActiveMesh(uniquePosF.Count, nTris);
+            for (int i = 0; i < uniquePosF.Count; ++i) {
+                Vector3f v = uniquePosF[i];
+                builder.AppendVertex(v.x, v.y, v.z);
             }
 
             append_mapped_triangles(solid, builder, mapV);
@@ -566,21 +871,31 @@ namespace g3
         {
             DMesh3Builder builder = new DMesh3Builder();
             builder.AppendNewMesh(false, false, false, false);
+            int nTrisEst = solid.Vertices.Count / 3;
+            builder.ReserveActiveMesh(nTrisEst / 2 + 16, nTrisEst);
 
             DVectorArray3d dv = double_vertices(solid);
             if (dv != null) {
                 int ND = dv.Count;
                 int[] mapD = new int[ND];
                 AxisAlignedBox3d boundsD = AxisAlignedBox3d.Empty;
-                for (int i = 0; i < ND; ++i)
+                for (int i = 0; i < ND; ++i) {
+                    if (activeLimits != null && (i & 1023) == 0) check_cancel();
                     boundsD.Contain(dv[i]);
+                }
                 int binsD = tolerant_weld_bins(ND);
                 var uniqueD = new PointHashGrid3d<int>(boundsD.MaxDim / binsD, -1);
                 Vector3d[] posD = new Vector3d[ND];
+                long uniqueCount = 0;
                 for (int vi = 0; vi < ND; ++vi) {
+                    if (activeLimits != null && (vi & 255) == 0) check_cancel();
                     Vector3d v = dv[vi];
                     var pair = uniqueD.FindNearestInRadius(v, weld_tolerance, (vid) => v.Distance(posD[vid]));
                     if (pair.Key == -1) {
+                        if (activeLimits != null) {
+                            uniqueCount++;
+                            check_vertex_cap(uniqueCount);
+                        }
                         int vid = builder.AppendVertex(v.x, v.y, v.z);
                         uniqueD.InsertPoint(vid, v);
                         mapD[vi] = vid;
@@ -599,8 +914,10 @@ namespace g3
 
 
             AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
-            for (int i = 0; i < N; ++i)
+            for (int i = 0; i < N; ++i) {
+                if (activeLimits != null && (i & 1023) == 0) check_cancel();
                 bounds.Contain(vertices[i]);
+            }
 
             // [RMS] because we are only searching within tiny radius, there is really no downside to
             // using lots of bins here, except memory usage. If we don't, and the mesh has a ton of triangles
@@ -614,13 +931,19 @@ namespace g3
 
             PointHashGrid3d<int> uniqueV = new PointHashGrid3d<int>(bounds.MaxDim / (float)num_bins, -1);
             Vector3f[] pos = new Vector3f[N];
+            long uniqueCountF = 0;
             for (int vi = 0; vi < N; ++vi) {
+                if (activeLimits != null && (vi & 255) == 0) check_cancel();
                 Vector3f v = vertices[vi];
 
                 var pair = uniqueV.FindNearestInRadius(v, weld_tolerance, (vid) => {
                     return v.Distance(pos[vid]);
                 });
                 if (pair.Key == -1) {
+                    if (activeLimits != null) {
+                        uniqueCountF++;
+                        check_vertex_cap(uniqueCountF);
+                    }
                     int vid = builder.AppendVertex(v.x, v.y, v.z);
                     uniqueV.InsertPoint(vid, v);
                     mapV[vi] = vid;
@@ -670,7 +993,9 @@ namespace g3
                 }
                 return v;
             };
+            int step = 0;
             foreach (int ti in collapsed) {
+                if ((++step & 1023) == 0) check_cancel();
                 int a = find(mapV[3 * ti]);
                 parent[a] = a;
                 for (int j = 1; j < 3; ++j) {
@@ -679,9 +1004,12 @@ namespace g3
                 }
             }
             var touching = new HashSet<int>();      // parts that share a vertex with a triangle that stayed
-            foreach (int v in new List<int>(parent.Keys))
+            step = 0;
+            foreach (int v in new List<int>(parent.Keys)) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (mesh.GetVtxEdgeCount(v) > 0)
                     touching.Add(find(v));
+            }
 
             DVectorArray3d dv = double_vertices(solid);
             Func<int, Vector3d> corner = (i) => (dv != null ? dv[i] : (Vector3d)solid.Vertices[i]) + Vector3d.Zero;    // (-0 is 0)
@@ -690,7 +1018,9 @@ namespace g3
             var edgeUses = new Dictionary<Index2i, int>();
             var edgePart = new Dictionary<Index2i, int>();
             var cornersOf = new Dictionary<int, HashSet<int>>();
+            step = 0;
             foreach (int ti in collapsed) {
+                if ((++step & 1023) == 0) check_cancel();
                 int part = find(mapV[3 * ti]);
                 if (WeldTolerance != MathUtil.ZeroTolerancef || touching.Contains(part)) {
                     skip.Add(part);
@@ -712,23 +1042,33 @@ namespace g3
                     edgePart[e] = part;
                 }
             }
-            foreach (var e in edgeUses)
+            step = 0;
+            foreach (var e in edgeUses) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (e.Value != 2)
                     skip.Add(edgePart[e.Key]);
-            foreach (var c in cornersOf)
+            }
+            step = 0;
+            foreach (var c in cornersOf) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (c.Value.Count < 4)      // a sliver and its back side: closed, but flat
                     skip.Add(c.Key);
+            }
 
             var vertexAt = new Dictionary<Vector3d, int>();
             var lost = new List<int>();
+            step = 0;
             foreach (int ti in collapsed) {
+                if ((++step & 1023) == 0) check_cancel();
                 if (skip.Contains(find(mapV[3 * ti])))
                     continue;
                 lost.Add(ti);
                 for (int j = 0; j < 3; ++j)
                     vertexAt[mesh.GetVertex(mapV[3 * ti + j])] = mapV[3 * ti + j];
             }
+            step = 0;
             foreach (int ti in lost) {
+                if ((++step & 1023) == 0) check_cancel();
                 Index3i t = Index3i.Zero;
                 for (int j = 0; j < 3; ++j) {
                     Vector3d p = corner(3 * ti + j);
@@ -736,8 +1076,11 @@ namespace g3
                         vertexAt[p] = vid = mesh.AppendVertex(p);
                     t[j] = vid;
                 }
-                if (mesh.AppendTriangle(t) < 0)     // (a third triangle on an edge, or a repeat: on its own vertices)
-                    mesh.AppendTriangle(mesh.AppendVertex(corner(3 * ti)), mesh.AppendVertex(corner(3 * ti + 1)), mesh.AppendVertex(corner(3 * ti + 2)));
+                int tid = mesh.AppendTriangle(t);
+                if (tid < 0)     // (a third triangle on an edge, or a repeat: on its own vertices)
+                    tid = mesh.AppendTriangle(mesh.AppendVertex(corner(3 * ti)), mesh.AppendVertex(corner(3 * ti + 1)), mesh.AppendVertex(corner(3 * ti + 2)));
+                if (sourceTriangles.TryGetValue(mesh, out List<int> sources))
+                    record_source(sources, tid, ti);
             }
             int nDropped = collapsed.Count - lost.Count;
             if (nDropped > 0)
@@ -761,6 +1104,7 @@ namespace g3
 
         // the vertices that the last weld doubled because they had too many triangles (DMesh3Builder.DoubledVertices)
         int doubledOfWeld = 0;
+        int duplicatesOfWeld = 0;
 
         void append_mapped_triangles(STLSolid solid, DMesh3Builder builder, int[] mapV)
         {
@@ -771,7 +1115,9 @@ namespace g3
             repeatedCornersOfWeld = 0;
             DVectorArray3d dv = double_vertices(solid);
             int nTris = solid.Vertices.Count / 3;
+            List<int> sources = sourceTriangles[builder.Meshes[0]] = new List<int>();
             for (int ti = 0; ti < nTris; ++ti) {
+                if (activeLimits != null && (ti & 255) == 0) check_cancel();
                 int a = mapV[3 * ti];
                 int b = mapV[3 * ti + 1];
                 int c = mapV[3 * ti + 2];
@@ -789,9 +1135,10 @@ namespace g3
                     }
                     continue;
                 }
-                builder.AppendTriangle(a, b, c);
+                record_source(sources, builder.AppendTriangle(a, b, c), ti);
             }
             doubledOfWeld = builder.DoubledVertices;
+            duplicatesOfWeld = builder.DiscardedDuplicates;
         }
 
 

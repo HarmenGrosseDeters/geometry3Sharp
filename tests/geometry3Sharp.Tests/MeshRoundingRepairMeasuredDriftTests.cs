@@ -48,12 +48,14 @@ namespace geometry3Sharp.Tests
                 Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.005 * m.CachedBounds.DiagonalLength, MiterLimit = 4,
                 CanonicalInputOrderEnabled = false
             };
-            // (without it nor the other edit orders of the last run, #2764: one of them may repair the same case)
+            // (without it nor the other edit orders of the last run, #2764, and the cure of leftovers, #4491: they may repair the same case)
             op.BooleanCreatedHook = b => {
                 if (maxPasses >= 0)
                     b.FirstRepairMaxPassesForTests = maxPasses;
-                if (measured == false)
+                if (measured == false) {
                     b.RoundingLastOrders = 0;
+                    b.RoundingLeftoverCure = false;
+                }
             };
             Exec(measured, () => op.Compute());
             return op;
@@ -84,7 +86,7 @@ namespace geometry3Sharp.Tests
                 };
                 op.Distance = 0.005 * op.Mesh.CachedBounds.DiagonalLength;
                 ExactMeshBoolean boolean = null;
-                op.BooleanCreatedHook = b => { b.FirstRepairMaxPassesForTests = 0; boolean = b; };
+                op.BooleanCreatedHook = b => { b.FirstRepairMaxPassesForTests = 0; b.RoundingLeftoverCure = false; boolean = b; };
                 op.Compute();
                 s = boolean.Rounding;
                 return new Case { Start = new DMesh3(s.Mesh), settings = s };
@@ -94,7 +96,7 @@ namespace geometry3Sharp.Tests
             public static Case OfCluster(int k)
             {
                 DMesh3 m = DegenerateFamilies.Make(DegenerateFamilies.Family.Cluster, k, 1, 8);
-                var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { FirstRepairMaxPassesForTests = 0 };
+                var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { FirstRepairMaxPassesForTests = 0, RoundingLeftoverCure = false };
                 op.Compute();
                 return new Case { Start = new DMesh3(op.Rounding.Mesh), settings = op.Rounding };
             }

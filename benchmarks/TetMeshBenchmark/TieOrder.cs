@@ -48,7 +48,7 @@ static class TieOrder
         string tracePath = args.Length > 6 && args[6] != "nohdr" ? args[6] : null;
         if (Parts.Length == 0 || Parts.Any(c => "vtcb".IndexOf(c) < 0)) { Console.Error.WriteLine("G3_TIE_PARTS must be a non-empty subset of vtcb (it is \"" + Parts + "\")"); return 1; }
         var inputs = src == "proc" ? procedural.ToList()
-            : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(Path.GetFileName(src), StandardMeshReader.ReadMesh(src)) };
+            : new List<KeyValuePair<string, DMesh3>> { new KeyValuePair<string, DMesh3>(Path.GetFileName(src), StandardMeshReader.ReadMergedMesh(src)) };
         if (args[args.Length - 1] != "nohdr") Console.WriteLine(Header);
         foreach (var kv in inputs) {
             string head = kv.Key + "," + alpha.ToString("G5", Inv) + "," + floor.ToString("G5", Inv);
@@ -86,7 +86,6 @@ static class TieOrder
         if (tm.BoundarySlideFactor > 0 && input.TriangleCount > 0) {
             imp.InputTree = new DMeshAABBTree3(input, true);
             imp.BoundarySlideLimit = tm.BoundarySlideFactor * tm.UsedOffset;
-            imp.TangentOnly = tm.BoundaryMovesTangentOnly;
         }
         imp.MaxPasses = tm.ImprovePasses; imp.RescuePasses = tm.RescuePasses;
         imp.StallStopPasses = int.Parse(Environment.GetEnvironmentVariable("G3_TIE_STALL") ?? "0", Inv);     // #1154: the opt-in stall stop (0 = off)

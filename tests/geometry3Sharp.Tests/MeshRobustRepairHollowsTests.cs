@@ -220,6 +220,88 @@ namespace geometry3Sharp.Tests
             Assert.Null(PutBack(input, Joined(Box(0, 5, 2), Box(3, 1, 2))));
         }
 
+        // the walls that the repair turns outward come back as bodies, and its rounding may move them by 1e-5 of the mesh. Beside a small wall that is more than 1e-6 of the wall:
+        // the body stayed, crossed the wall that was put back, and the result was refused (#4098)
+        [Fact]
+        public void ASmallWallThatTheRepairTurnedAndMoved_IsPutBack()
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Ball(2.5, 2, false), Ball(-2.5, 0.05, false));
+            double size = input.CachedBounds.DiagonalLength;
+            foreach ((double moved, bool fits) in new[] { (0.0, true), (3e-6, true), (1e-4, false) }) {
+                DMesh3 back = PutBack(input, Joined(Box(0, 5, 2), Ball(2.5, 2, true), Moved(Ball(-2.5, 0.05, true), moved * size)));
+                AssertClean(back);
+                // (what lies too far off for the rounding stays: the space is not put back, but the other one is)
+                Assert.Equal(fits, Math.Abs(Invariance.Volume(back) - Invariance.Volume(input)) < 1e-6);
+                Assert.False(Solid(back, 2.5));
+                Assert.Equal(fits == false, Solid(back, -2.5));
+            }
+            // two copies of it, both moved: which one is the wall is not known, so both stay. With one of them turned, the other one would fill the space
+            DMesh3 one = Moved(Ball(-2.5, 0.05, true), 3e-6 * size), other = Moved(Ball(-2.5, 0.04999, true), 3e-6 * size);
+            foreach (DMesh3 two in new[] { Joined(one, other), Joined(other, one) }) {
+                DMesh3 back = PutBack(input, Joined(Box(0, 5, 2), Ball(2.5, 2, true), two));
+                Assert.Equal(Invariance.Volume(Joined(Box(0, 5, 2), Ball(2.5, 2, false), two)), Invariance.Volume(back), 9);
+            }
+        }
+        // what the rounding moved it away from crosses the wall as the file has it: here the wall below it
+        [Fact]
+        public void ASmallWallThatTheRepairMovedOffAnother_StaysWhereItIsNow()
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Ball(2.5, 2, false), Ball(-2.5, 0.05, false), Ball(-2.4 - 2e-5, 0.05, false));
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(input));
+            DMesh3 result = Joined(Box(0, 5, 2), Ball(2.5, 2, true), Ball(-2.5, 0.05, true), Ball(-2.4 + 3e-5, 0.05, true)), back = PutBack(input, result);
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(input), Invariance.Volume(back), 9);
+        }
+        // every other vertex moved to and fro along x
+        static DMesh3 Moved(DMesh3 m, double by)
+        {
+            foreach (int v in m.VertexIndices().ToArray())
+                m.SetVertex(v, m.GetVertex(v) + (v % 2 == 0 ? by : -by) * Vector3d.AxisX);
+            return m;
+        }
+
+        // a part that lies on a thin wall everywhere but does not cover it, and one that covers it but reaches further, are not the wall
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AShorterOrLongerPlateOnAThinWall_IsNoCopyOfIt(bool longer)
+        {
+            DMesh3 around = Joined(Box(0, 5, 6), Ball(2.5, 2, false)), wide = Bar(new Vector3d(0, 0, -2.5), new Vector3d(1, 1, 1e-4)), narrow = Bar(new Vector3d(-0.4, 0, -2.5 + 5e-5), new Vector3d(0.5, 0.9, 1e-4));
+            DMesh3 wall = longer ? narrow : wide, plate = longer ? wide : narrow;
+            wall.ReverseOrientation();
+            Assert.Equal(wall.TriangleCount, plate.TriangleCount);
+            DMesh3 back = PutBack(Joined(around, wall), Joined(Box(0, 5, 2), Ball(2.5, 2, true), plate));
+            Assert.Equal(Invariance.Volume(around) + Invariance.Volume(plate), Invariance.Volume(back), 9);
+        }
+
+        // the outside of a thin shell is as near to the wall as a moved copy of it, but it stays where the wall fits as it is
+        [Fact]
+        public void TheOutsideOfAThinShell_IsNoCopyOfItsWall()
+        {
+            DMesh3 input = Joined(Ball(0, 3.0001, true), Ball(0, 3, false), Ball(9, 1, true)), back = PutBack(input, Joined(Ball(0, 3.0001, true), Ball(9, 1, true)));
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(input), Invariance.Volume(back), 9);
+            // also beside a wall whose copy was moved: each is tried by itself then
+            input = Joined(Ball(20, 3.0001, true), Ball(20, 3, false), Box(0, 5, 6), Ball(-2.5, 0.05, false));
+            back = PutBack(input, Joined(Ball(20, 3.0001, true), Box(0, 5, 2), Moved(Ball(-2.5, 0.05, true), 3e-6 * input.CachedBounds.DiagonalLength)));
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(input), Invariance.Volume(back), 6);
+        }
+
+        // a thin ball that nearly fills a small hollow space: the wall around the ball, which the result has kept, is as near to the ball's own wall as a moved copy. Turned, it would fill the space
+        [Theory]
+        [InlineData(0.05, 1e-4, 1e-6)]
+        [InlineData(0.01, 1e-5, 3e-7)]
+        public void AThinBallInASmallHollowSpace_IsNoCopyOfItsWall(double radius, double gap, double thickness)
+        {
+            DMesh3 input = Joined(Box(0, 5, 2), Ball(1, radius, false), Ball(1, radius - gap, true), Ball(1, radius - gap - thickness, false), Box(5, 1, 3));
+            var r = new MeshRobustRepair(input);
+            Check(0, 0, r);
+            AssertClean(r.Mesh);
+            Assert.False(Solid(r.Mesh, 1));
+            Assert.True(Solid(r.Mesh, 2));
+        }
+
         [Fact]
         public void AWallWithHolesAndDoubledTriangles_IsRepairedByItself()
         {
@@ -605,6 +687,40 @@ namespace geometry3Sharp.Tests
             // solid in the file as given, but without another side of the wall there: no evidence against the space
             MeshRobustRepairHollows.Count(reading, Box(0, 5, 6), Box(0, 5, 2), out filled, out _);
             Assert.Equal(1, filled);
+        }
+
+        // a pipe in a beam of loose sheets, which the reading has turned inside out: the numbers of the two cancel out, but the pipe runs outward and the file as given is solid there
+        [Fact]
+        public void ABodyInABodyThatTheReadingTurned_IsNoHollowSpace()
+        {
+            DMesh3 body = Box(0, 5, 6), turned = Reversed(Box(0, 5, 6)), pipe = Ball(1, 2, true), result = Box(0, 5, 2);
+            foreach (Similarity sim in Similarity.All()) {
+                Func<DMesh3, DMesh3> at = m => Invariance.Transformed(m, sim);
+                DMesh3 reading = at(Joined(turned, pipe)), given = at(Joined(body, turned, pipe));
+                MeshRobustRepairHollows.Count(reading, given, at(result), out int filled, out _);
+                Assert.True(filled == 0, sim.ToString());
+                Assert.Null(MeshRobustRepairHollows.WithWalls(reading, given, at(result), true, () => false));
+                // (the file as given is empty there: a hollow space of a body that is stored inside out)
+                MeshRobustRepairHollows.Count(reading, reading, at(result), out filled, out _);
+                Assert.True(filled == 1, sim.ToString());
+            }
+        }
+
+        // a body stored inside out with a hollow space whose wall is stored twice: the file as given says 1 in the space, as in a body
+        [Fact]
+        public void AWallStoredTwiceInAnInsideOutBody_IsAHollowSpace()
+        {
+            DMesh3 turned = Reversed(Box(0, 5, 6)), wall = Ball(1, 2, true), result = Box(0, 5, 2);
+            foreach (Similarity sim in Similarity.All()) {
+                Func<DMesh3, DMesh3> at = m => Invariance.Transformed(m, sim);
+                DMesh3 reading = at(Joined(turned, wall)), given = at(Joined(turned, wall, wall));
+                MeshRobustRepairHollows.Count(reading, given, at(result), out int filled, out _);
+                Assert.True(filled == 1, sim.ToString());
+                DMesh3 back = MeshRobustRepairHollows.WithWalls(reading, given, at(result), true, () => false);
+                Assert.True(back != null && MeshRobustRepair.NotCleanReason(back, true) == "", sim.ToString());
+                MeshRobustRepairHollows.Count(reading, given, back, out filled, out _);
+                Assert.True(filled == 0, sim.ToString());
+            }
         }
 
         // the weld may have moved the vertices of the one side a little: the other side is then beside it, not on it

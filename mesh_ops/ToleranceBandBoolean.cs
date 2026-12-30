@@ -686,6 +686,7 @@ namespace g3
                 return false;
             }
 
+#pragma warning disable G3EXP005
             var opOut = new MeshMiteredOffset {
                 Mesh = nominal,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
@@ -722,6 +723,7 @@ namespace g3
                 error = "inward mitered offset failed: " + opIn.Error;
                 return false;
             }
+#pragma warning restore G3EXP005
 
             solid = new ToleranceSolid(ToleranceSolidMode.ExplicitEnvelopes, nominal, inner, opOut.Result, tolerance, miterLimit);
             status = ToleranceBandStatus.Success;
@@ -1011,6 +1013,7 @@ namespace g3
             return false;
         }
 
+#pragma warning disable G3EXP005
         internal static ToleranceBandStatus MapOffsetStatus(MeshMiteredOffset.OffsetStatus status)
         {
             switch (status) {
@@ -1032,6 +1035,7 @@ namespace g3
                     return ToleranceBandStatus.OffsetFailed;
             }
         }
+#pragma warning restore G3EXP005
 
         static ToleranceBandStatus MapPartitionStatus(PartitionStatus status)
         {
@@ -1614,7 +1618,7 @@ namespace g3
         static DMesh3 ExtractPossibleMesh(ExactMeshPartition part)
         {
             if (part.Status != PartitionStatus.Success || part.Complex == null || part.InterfaceMaterials == null)
-                return new DMesh3();
+                return DMesh3.WithoutNormals();
 
             NTMesh3 complex = part.Complex;
             var matTris = new List<Index3i>();

@@ -157,6 +157,13 @@ namespace g3
 			double invalidDist = double.MinValue;
 			bool closedInput = CutFaceSet == null && Mesh.IsClosed();
 			collapsed_vertices.Clear();
+			// (the results of an earlier cut and fill of this instance)
+			CutLoops = null;
+			CutSpans = null;
+			CutLoopsFailed = FoundOpenSpans = false;
+			LoopFillTriangles = null;
+			CapNotClean = false;
+			CutDefects = gs.MeshRobustRepair.Defects.None;
 
             MeshEdgeSelection CutEdgeSet = null;
             MeshVertexSelection CutVertexSet = null;
@@ -281,7 +288,6 @@ namespace g3
 
             bool OnPlane(int vid) => vid >= MaxVID || signs[vid] == 0;    // (a new vertex of an edge split is on the plane)
             on_plane = OnPlane;
-            CutDefects = gs.MeshRobustRepair.Defects.None;
             bool inward = closedInput && faces_inward(bounds);
 
             // remove one-rings of all positive-side vertices. 
@@ -329,6 +335,7 @@ namespace g3
 
 			} catch {
 				CutLoops = new List<EdgeLoop>();
+				CutSpans = new List<EdgeSpan>();
 				CutLoopsFailed = true;
 			}
 
@@ -781,7 +788,7 @@ namespace g3
 					return crossing.Value;
 			}
 
-			DMesh3 near = new DMesh3(), flat = new DMesh3();
+			DMesh3 near = DMesh3.WithoutNormals(), flat = DMesh3.WithoutNormals();
 			Dictionary<int, int> nearVertex = new Dictionary<int, int>(), flatVertex = new Dictionary<int, int>();
 			var nearCap = new HashSet<int>();
 			foreach (int tid in Mesh.TriangleIndices()) {

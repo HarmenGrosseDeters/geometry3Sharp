@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using g3;
 
 // QuadRemesher: this file holds the options, results, Compute() and the stages. Further parts:
@@ -14,6 +15,7 @@ using g3;
 namespace gs
 {
     /// <summary> Result of QuadRemesher.Compute(). </summary>
+    [Experimental("G3EXP004")]
     public enum QuadRemeshStatus
     {
         Success = 0,
@@ -41,10 +43,13 @@ namespace gs
         /// the result has folded faces or is inside out (by default, QuadRemesher.ResultCheck = RefuseFolded, for a closed input); with ResultCheck = Refuse also: it has degenerate faces, lies farther
         /// than MaxResultDistance from the input or could not be checked (Result is that mesh, FoldedFaces and ResultDistance are its measures, and Error says what)
         /// </summary>
-        NotClean = 6
+        NotClean = 6,
+        /// <summary>Computation was cancelled via <see cref="QuadRemesher.Cancellation"/>.</summary>
+        Cancelled = 7
     }
 
     /// <summary> QuadRemesher.ResultCheck: whether the result is checked for folded faces and for its distance to the input (PolyRemeshCheck). </summary>
+    [Experimental("G3EXP004")]
     public enum QuadResultCheckMode
     {
         /// <summary> no check </summary>
@@ -61,6 +66,7 @@ namespace gs
     }
 
     /// <summary> QuadRemesher.SizeAdaptation: what the position field may vary to close up the lattice on a curved surface (IntegrableFrames). </summary>
+    [Experimental("G3EXP004")]
     public enum SizeAdaptationMode
     {
         /// <summary> uniform spacing along the cross field (the default; the output of the stage 2 method) </summary>
@@ -72,6 +78,7 @@ namespace gs
     }
 
     /// <summary> Result of the pure-quad attempt of QuadRemesher (PureQuads): the first check that failed, see PureQuads </summary>
+    [Experimental("G3EXP004")]
     public enum PureQuadStatus
     {
         /// <summary> PureQuads is false (or Compute() failed before the attempt) </summary>
@@ -127,6 +134,7 @@ namespace gs
     /// passes; otherwise Result is the quad-dominant mesh of stage 2 and PureQuadStatus says which check of the first attempt failed
     /// (never silent).
     /// </summary>
+    [Experimental("G3EXP004")]
     public partial class QuadRemesher
     {
         public DMesh3 Mesh;
@@ -142,6 +150,11 @@ namespace gs
         public int Sweeps = 20;
         /// <summary> several threads; the result is the same bit for bit. The runs of RetryNotClean are then made side by side (not with a SizeFunction), which takes up to about three times the processor time where the first of them is already clean; false: one after the other </summary>
         public bool Parallel = true;
+        /// <summary>Optional progress receiver notified per remeshing stage.</summary>
+        public IProgress<OperationProgress> Progress;
+        /// <summary>Optional cooperative cancellation token checked between stages and inside retries.</summary>
+        public CancellationToken Cancellation = default(CancellationToken);
+        internal StageProgressReporter progressReporter;
         /// <summary> faces with more sides are not part of the result (a hole, normally none) </summary>
         public int MaxFaceSides = 6;
         /// <summary> the repairs after the extraction (collapse of short edges, valence 2 vertices, dangling edges) </summary>
@@ -257,6 +270,14 @@ namespace gs
         public double AdaptedEdgeFloor = 0.01;
         /// <summary> of the last Compute(): the target edge of the run that is the result, if it is the run of RetryAdaptedEdge (in the units of the mesh); 0 if the target as asked was used </summary>
         public double AdaptedEdgeLength { get; private set; }
+        /// <summary>
+        /// of the last Compute(): when a closed input is refused (NoFaces or NotClean, with ClosedOutputGuard on and no supplied Field or Frames)
+        /// and twice the area-weighted 5th percentile of its inscribed-sphere wall thickness is positive and at most 0.97 times TargetEdgeLength
+        /// (and does not underflow to 0 in mesh units, and is strictly smaller than any length that just failed under RetryAdaptedEdge),
+        /// a starting point for TargetEdgeLength (in mesh units, not re-run to verify: 3 of 10 refused Thingi10K models close at it, 5 of 10 at it
+        /// or at 0.7 or 0.5 times it), and a dimensionless ratio hint is appended to Error; 0 otherwise (including every Success)
+        /// </summary>
+        public double SuggestedEdgeLength { get; private set; }
         /// <summary>
         /// Opt-in, off by default (#2535, track 5): a closed input that is still refused after everything above is run again with AlignCreases on, one rung of
         /// <see cref="AlignCreasesLadder"/> (the crease angle in degrees) after the other, each a whole run with its own tiers; the first rung that closes as RemeshedRefusal judges it
@@ -386,17 +407,28 @@ namespace gs
         // the result against the caller's mesh, in the unit scale of ComputeScaled where that is used
         QuadRemeshStatus CheckResult()
         {
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             CheckOwnResult();
+            if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             if (!RemeshedCopyKeepsWalls || ResultCheck == QuadResultCheckMode.Off || wallRunsTaken == null || wallRunsTaken[0] == 0) return Status;
             bool clean = Status == QuadRemeshStatus.Success && NotCleanReason == null, pure = !PureQuads || PureQuadStatus == PureQuadStatus.Success;
             if (clean && pure) return Status;
             // (RemeshedCopyKeepsWalls: a run on the copy that keeps walls was taken, but the end is not clean, or not of quads only as asked for: the whole run without
             // the option decides. So with the option the result is clean, or nearer to the input than the one without it, or the one without it; and quads only if that one is)
+            progressReporter?.BeginStage("retry_plain", 0);
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             var plain = (QuadRemesher)MemberwiseClone();
+            plain.Progress = null;
+            plain.progressReporter = null;
             plain.RemeshedCopyKeepsWalls = false;
             try {
                 plain.ComputeCore();
+                if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                 plain.CheckOwnResult();
+                if (plain.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+            } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                ResetResults();
+                return Fail(QuadRemeshStatus.Cancelled, "cancelled");
             } catch {
                 ResetResults();   // (no result after a throw, #1786)
                 throw;
@@ -416,9 +448,15 @@ namespace gs
 
         QuadRemeshStatus CheckOwnResult()
         {
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             if (ResultCheck == QuadResultCheckMode.Off || Status != QuadRemeshStatus.Success) return Status;
+            progressReporter?.BeginStage("check_result", 1);
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             MeasureResult();
+            progressReporter?.CompleteStage("check_result", 1);
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             if (RetryNotClean && NotCleanReason != null && ClosedOutputGuard && Field == null && Frames == null && Mesh.IsClosed()) TryCleanRun();
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             string refused = ResultCheck == QuadResultCheckMode.Refuse ? NotCleanReason : ResultCheck == QuadResultCheckMode.RefuseFolded && ClosedOutputGuard && folded && Mesh.IsClosed() ? NotCleanReason : null;
             return refused != null ? Fail(QuadRemeshStatus.NotClean, "the result is not clean (" + refused + "); Result is that mesh") : Status;
         }
@@ -443,6 +481,8 @@ namespace gs
         {
             Func<Vector3d, double> size = SizeFunction;
             var second = (QuadRemesher)MemberwiseClone();
+            second.Progress = null;
+            second.progressReporter = null;
             second.TargetEdgeLength = TargetEdgeLength * scale;
             if (size != null) second.SizeFunction = p => scale * size(p);
             second.RetryFinerScales = second.RetryAdaptedEdge = second.RetryAlignCreases = false;   // (their edges are other ones)
@@ -453,17 +493,24 @@ namespace gs
         // the finer runs of RetryNotClean, judged against the edge that was asked for; nothing changes unless one is clean
         void TryCleanRun()
         {
+            if (Cancellation.IsCancellationRequested) return;
+            progressReporter?.BeginStage("retry_clean", 0);
+            if (Cancellation.IsCancellationRequested) return;
             Func<Vector3d, double> size = SizeFunction;
             QuadRemesher unfolded = null; double unfoldedScale = 0;
             StartAhead();
             foreach (double scale in CleanRunScales) {
+                if (Cancellation.IsCancellationRequested) return;
                 QuadRemesher second = FinerRun(scale);
                 try {
                     second.ComputeCore();
+                    if (second.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) return;
                     if (second.Status == QuadRemeshStatus.Success) {
                         second.TargetEdgeLength = TargetEdgeLength;
                         second.MeasureResult();
                     }
+                } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                    return;
                 } catch {
                     ResetResults();   // (no result after a throw, #1786)
                     throw;
@@ -537,6 +584,10 @@ namespace gs
         /// </summary>
         public QuadRemeshStatus Compute()
         {
+            if (Cancellation.IsCancellationRequested) {
+                ResetResults();
+                return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+            }
             if (Mesh != null && Mesh.TriangleCount > 0 && Field == null && Frames == null && TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength)) {
                 if (IntrinsicTriangulation.HasEdgeDisparity(Mesh)) {
                     ResetResults();
@@ -547,10 +598,21 @@ namespace gs
             }
             wallRunsTaken = new int[1];
             NewShared();
+            progressReporter = StageProgressReporter.Create(Progress);
             try {
                 ComputeCore();
-                return CheckResult();
+                if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) {
+                    ResetResults();
+                    return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                }
+                CheckResult();
+                SetThinWallHint(0);
+                return Status;
+            } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                ResetResults();
+                return Fail(QuadRemeshStatus.Cancelled, "cancelled");
             } finally {
+                progressReporter = null;
                 StopAhead();
             }
         }
@@ -573,16 +635,27 @@ namespace gs
             Mesh = scaled; TargetEdgeLength = targetU;
             if (size != null)
                 SizeFunction = p => ExactPoint3.ScaleB(size(new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k))), -k);
+            progressReporter = StageProgressReporter.Create(Progress);
             try {
                 wallRunsTaken = new int[1];
                 NewShared();
                 ComputeCore();
+                if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) {
+                    ResetResults();
+                    return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                }
                 CheckResult();
+                SetThinWallHint(k);
+            } catch (OperationCanceledException) when (Cancellation.IsCancellationRequested) {
+                ResetResults();
+                return Fail(QuadRemeshStatus.Cancelled, "cancelled");
             } finally {
+                progressReporter = null;
                 StopAhead();
                 Mesh = caller; TargetEdgeLength = target; SizeFunction = size;
             }
             if (AdaptedEdgeLength > 0) AdaptedEdgeLength = ExactPoint3.ScaleB(AdaptedEdgeLength, k);
+            if (SuggestedEdgeLength > 0) SuggestedEdgeLength = ExactPoint3.ScaleB(SuggestedEdgeLength, k);
             if (Result != null)
                 for (int v = 0; v < Result.VertexCount; ++v) {
                     Vector3d p = Result.GetVertex(v);
@@ -632,11 +705,15 @@ namespace gs
         void StartAhead()
         {
             if (!Parallel || !SharesCopyRuns || sharedScale != 1 || shared.Stop != null || SizeFunction != null /* (the caller's function may not be made for several threads) */ || Environment.ProcessorCount < 2) return;
-            shared.Stop = new CancellationTokenSource();
+            shared.Stop = Cancellation.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(Cancellation)
+                : new CancellationTokenSource();
             CancellationToken stop = shared.Stop.Token;
             DMesh3 mesh = Mesh;
             foreach (double scale in CleanRunScales) {
                 QuadRemesher run = FinerRun(scale);
+                run.Progress = null;
+                run.progressReporter = null;
                 run.ahead = stop;
                 run.startOnly = true;
                 Task<QuadRemesher> start = Task.Run(() => { run.ComputeCore(); run.startOnly = false; return run; }, stop);
@@ -651,6 +728,8 @@ namespace gs
             }
             if (RemeshedCopyKeepsWalls && wallRunsTaken[0] > 0 && !shared.CopyRuns[0].ContainsKey(1)) {
                 var run = (QuadRemesher)MemberwiseClone();
+                run.Progress = null;
+                run.progressReporter = null;
                 run.ahead = stop;
                 shared.Ahead.Add(shared.CopyRuns[0][1] = Task.Run(() => run.CopyRun(mesh, false), stop));
             }
@@ -674,9 +753,11 @@ namespace gs
         void TakeState(QuadRemesher from)
         {
             bool walls = RemeshedCopyKeepsWalls; Func<Vector3d, double> size = SizeFunction; CancellationToken own = ahead;
+            IProgress<OperationProgress> ownProgress = Progress; CancellationToken ownCancel = Cancellation; StageProgressReporter ownReporter = progressReporter;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(from));
             RemeshedCopyKeepsWalls = walls; SizeFunction = size; ahead = own;
+            Progress = ownProgress; Cancellation = ownCancel; progressReporter = ownReporter;
         }
 
         // (a shared run is counted once in the stage times)
@@ -689,7 +770,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; failedAdaptedEdge = 0; SuggestedEdgeLength = 0; cachedWallMesh = null; cachedWallP05 = -1; AlignCreasesRung = 0;
             FoldedFaces = -1; ResultDistance = double.NaN; NotCleanReason = null; folded = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
@@ -697,6 +778,7 @@ namespace gs
         QuadRemeshStatus ComputeCore()
         {
             ResetResults();
+            if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
             if (Mesh == null || Mesh.TriangleCount == 0) return Fail(QuadRemeshStatus.InvalidInput, "no triangles");
             if (!(TargetEdgeLength > 0) || double.IsInfinity(TargetEdgeLength)) return Fail(QuadRemeshStatus.InvalidInput, "TargetEdgeLength must be positive and finite");
             if (!(CornerAngleDegrees >= 0 && CornerAngleDegrees <= 180)) return Fail(QuadRemeshStatus.InvalidInput, "CornerAngleDegrees must be in [0, 180]");
@@ -723,7 +805,11 @@ namespace gs
             bool closed = caller.IsClosed();
             Task<QuadRemesher> start = null;     // (#3308: another run of this Compute() made the steps up to the remeshed copies)
             bool started = closed && !startOnly && Shares && shared.Starts.TryGetValue(sharedScale, out start);
-            if (!started) ComputeStages();
+            if (!started) {
+                ComputeStages();
+                if (Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested)
+                    return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+            }
             // (#2063: an open input whose faces do not cover it, the same cause, is run once more the same way)
             bool suppliedFieldOrFrames = Field != null || Frames != null;
             bool guarded = ClosedOutputGuard && !suppliedFieldOrFrames;
@@ -742,6 +828,8 @@ namespace gs
                 return judgedOpen;
             };
             if (!started && guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && openOf(Result) != null)) : openShort)) {
+                progressReporter?.BeginStage("retry_refine", 0);
+                if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                 // (a throw in the refinement or the second run leaves NotComputed and no Result, not the first run's status, #1786)
                 QuadRemeshStatus firstStatus = Status; DPolyMesh firstResult = Result;
                 Status = QuadRemeshStatus.NotComputed; Result = null;
@@ -750,12 +838,16 @@ namespace gs
                 int splits;
                 DMesh3 fine = RefinedCopy(caller, 0.5 * TargetEdgeLength, out splits);
                 double refineSeconds = sw.Elapsed.TotalSeconds;
+                if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                 if (fine != null) {
                     // the second run on a copy of this instance (the same settings), so that the first run's results stay if it is not better
                     var second = (QuadRemesher)MemberwiseClone();
                     second.Mesh = fine;
+                    second.Progress = null;
+                    second.progressReporter = null;
                     second.ResetResults();
                     second.ComputeStages();
+                    if (second.Status == QuadRemeshStatus.Cancelled || Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                     // taken if it succeeds and is closed (an open input: covers more of it than the first run, by the least over the components and
                     // then by the total, both measured on the caller's mesh as the first run's), or if the first run had no result at all (then the
                     // backstop judges it)
@@ -768,9 +860,11 @@ namespace gs
                     }
                     if (second.Status == QuadRemeshStatus.Success && (better || firstResult == null)) {
                         double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds;
+                        IProgress<OperationProgress> ownProgress = Progress; CancellationToken ownCancel = Cancellation; StageProgressReporter ownReporter = progressReporter;
                         foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                             fi.SetValue(this, fi.GetValue(second));
                         Mesh = caller;
+                        Progress = ownProgress; Cancellation = ownCancel; progressReporter = ownReporter;
                         RefinementSplits = splits;
                         keptTotal = secondTotal;
                         // the times of both runs (and the refinement) are counted
@@ -801,26 +895,31 @@ namespace gs
                 if (startOnly) return Status;
                 if (closed && Shares && RemeshedCopyKeepsWalls) shared.Starts[sharedScale] = Task.FromResult((QuadRemesher)MemberwiseClone());
             }
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             // (the retry on a remeshed copy: only where everything above failed, so a result that closes today is not touched)
             if (guarded && closed && NeedsCopyRun(open) && TryRemeshedRun(caller)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             // (the opt-in last resort: the same input at a finer target)
             if (RetryFinerScales && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryFinerRun(caller, openOf)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             // (the opt-in last resort after that: the target edge adapted to the wall thickness)
             if (RetryAdaptedEdge && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryAdaptedRun(caller, openOf)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             // (the opt-in last resort of all: the same input with the field aligned to its creases)
             if (RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryAlignCreasesLadder(caller, openOf)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
+            if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
             if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
                     + open + ", DroppedFaces " + DroppedFaces + "); Result is the open mesh");
@@ -838,6 +937,7 @@ namespace gs
                     if (Result != null) openOf(Result);
                     Coverage(Result, caller, out cover, out callerComps);
                 }
+                if (Cancellation.IsCancellationRequested) { ResetResults(); return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
@@ -896,14 +996,24 @@ namespace gs
         QuadRemeshStatus ComputeStages()
         {
             ahead.ThrowIfCancellationRequested();
+            if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+            StageProgressReporter rep = progressReporter;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             CrossField cf = Field;
             if (cf == null && Shares) cf = shared.Field;
             if (cf == null) {
+                if (rep != null) {
+                    rep.BeginStage("cross_field", 1);
+                    if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                }
                 cf = new CrossField(Mesh) { CurvatureAlignment = CurvatureAlignment, AlignCreases = AlignCreases || PreserveCreases, CreaseAngleDegrees = CreaseAngleDegrees };
                 cf.Compute();
                 FieldSeconds = sw.Elapsed.TotalSeconds;
                 if (Shares) shared.Field = cf;
+                if (rep != null) {
+                    rep.CompleteStage("cross_field", 1);
+                    if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                }
             }
             FieldStatus = cf.Status;
             if (!cf.Success)
@@ -914,10 +1024,15 @@ namespace gs
             var pf = new PositionField(Mesh, cf) {
                 TargetEdgeLength = TargetEdgeLength, Sweeps = Sweeps, Parallel = Parallel, CornerAngleDegrees = CornerAngleDegrees,
                 MiddleRegularization = MiddleRegularization, PreserveCreases = PreserveCreases,
-                CreaseAngleDegrees = CreaseAngleDegrees, ChunkSize = ChunkSize
+                CreaseAngleDegrees = CreaseAngleDegrees, ChunkSize = ChunkSize,
+                ProgressReporter = rep, ProgressStage = "position_field", Cancellation = Cancellation, AheadCancellation = ahead
             };
             if (SizeAdaptation != SizeAdaptationMode.Off || SizeFunction != null) {
                 if (SizeAdaptation != SizeAdaptationMode.Off && SizeAdaptation != SizeAdaptationMode.Scale && SizeAdaptation != SizeAdaptationMode.ScaleAndRotation) return Fail(QuadRemeshStatus.InvalidInput, "unknown SizeAdaptation");
+                if (rep != null) {
+                    rep.BeginStage("size_adaptation", 1);
+                    if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                }
                 IntegrableFrames fr = Frames ?? new IntegrableFrames(Mesh, cf);
                 fr.Mesh = Mesh; fr.Field = cf; fr.TargetEdgeLength = TargetEdgeLength;
                 fr.UseRotation = SizeAdaptation == SizeAdaptationMode.ScaleAndRotation;
@@ -930,34 +1045,57 @@ namespace gs
                     pf.SpacingFactors = fr.Spacing; pf.RotationAngles = fr.Rotation;
                     SizeAdaptationApplied = true; MinSpacing = fr.MinSpacing; MaxSpacing = fr.MaxSpacing;
                 }
+                if (rep != null) {
+                    rep.CompleteStage("size_adaptation", 1);
+                    if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+                }
             }
             sw.Restart();
             ahead.ThrowIfCancellationRequested();
+            if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
             Positions = pf;
             if (pf.Compute() != PositionFieldStatus.Success) return Fail(QuadRemeshStatus.PositionFieldFailed, pf.Error);
             PositionSeconds = sw.Elapsed.TotalSeconds; sw.Restart();
             ahead.ThrowIfCancellationRequested();
+            if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+            if (rep != null) {
+                rep.BeginStage("extract", 1);
+                if (Cancellation.IsCancellationRequested) return Fail(QuadRemeshStatus.Cancelled, "cancelled");
+            }
             Result = Extract(pf);
             ExtractSeconds = sw.Elapsed.TotalSeconds;
+            if (rep != null) {
+                rep.CompleteStage("extract", 1);
+                if (Cancellation.IsCancellationRequested) { Result = null; return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+            }
             if (Result.FaceCount == 0) { Result = null; return Fail(QuadRemeshStatus.NoFaces, "no face was extracted"); }
             if (PureQuads) {
-                var rep = new QuadFlowRepair(Mesh, cf, pf, TargetEdgeLength) { SignPenalty = SignPenalty };
-                PureQuadRepair = rep;
-                PureQuadStatus = PureQuadFirstStatus = rep.Run();
-                FlowSeconds = rep.FlowSeconds; RepairSeconds = rep.RepairSeconds;
+                if (rep != null) {
+                    rep.BeginStage("pure_quads", 1);
+                    if (Cancellation.IsCancellationRequested) { Result = null; return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                }
+                var repFlow = new QuadFlowRepair(Mesh, cf, pf, TargetEdgeLength) { SignPenalty = SignPenalty };
+                PureQuadRepair = repFlow;
+                PureQuadStatus = PureQuadFirstStatus = repFlow.Run();
+                FlowSeconds = repFlow.FlowSeconds; RepairSeconds = repFlow.RepairSeconds;
                 // the second attempt, only after a first one that is not Success and whose flow has fixed variables (a mesh with a boundary
                 // or a failed setup has none and would fail the same way): the same repair with the fixed variables of the flow freed
                 // (QuadFlowRepair.FreeFrozenEdges). It is used only if it is Success; otherwise everything reported is the first attempt's
-                if (PureQuadRetry && PureQuadStatus != PureQuadStatus.Success && rep.FrozenEdges > 0) {
+                if (PureQuadRetry && PureQuadStatus != PureQuadStatus.Success && repFlow.FrozenEdges > 0) {
+                    if (Cancellation.IsCancellationRequested) { Result = null; return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
                     var second = new QuadFlowRepair(Mesh, cf, pf, TargetEdgeLength) { SignPenalty = SignPenalty, FreeFrozenEdges = true };
                     PureQuadRetried = true;
                     PureQuadStatus secondStatus = second.Run();
                     FlowSeconds += second.FlowSeconds; RepairSeconds += second.RepairSeconds;
-                    if (secondStatus == PureQuadStatus.Success) { rep = second; PureQuadRepair = second; PureQuadStatus = secondStatus; }
+                    if (secondStatus == PureQuadStatus.Success) { repFlow = second; PureQuadRepair = second; PureQuadStatus = secondStatus; }
                 }
-                InvertedTriangles = rep.InvertedTriangles; FlippedQuads = rep.FlippedQuads;
-                PureQuadAreaRatio = rep.AreaRatio; PureQuadAreaRatioAfterFlow = rep.AreaRatioAfterFlow;
-                if (PureQuadStatus == PureQuadStatus.Success) Result = rep.Result;
+                InvertedTriangles = repFlow.InvertedTriangles; FlippedQuads = repFlow.FlippedQuads;
+                PureQuadAreaRatio = repFlow.AreaRatio; PureQuadAreaRatioAfterFlow = repFlow.AreaRatioAfterFlow;
+                if (PureQuadStatus == PureQuadStatus.Success) Result = repFlow.Result;
+                if (rep != null) {
+                    rep.CompleteStage("pure_quads", 1);
+                    if (Cancellation.IsCancellationRequested) { Result = null; return Fail(QuadRemeshStatus.Cancelled, "cancelled"); }
+                }
             }
             Status = QuadRemeshStatus.Success;
             return Status;

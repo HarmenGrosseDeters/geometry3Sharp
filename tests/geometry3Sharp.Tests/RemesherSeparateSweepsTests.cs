@@ -57,14 +57,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DefaultIsOn_ExceptInTheUnmeasuredSubclasses()
+        public void DefaultIsOn_ExceptInTheEdgeLoopRemesher()
         {
             Assert.True(new Remesher(new DMesh3()).SeparateSweeps && new Remesher(new DMesh3()).KeepNarrowGaps);
             DMesh3 tube = Tube();
             int[] region = tube.TriangleIndices().Take(20).ToArray();
-            AssertBothOff(new RemesherPro(tube));
-            AssertBothOff(new RegionRemesher(tube, region));
-            AssertBothOff(new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region));
+            foreach (Remesher r in new Remesher[] { new RemesherPro(tube), new RegionRemesher(tube, region), new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region) })
+                Assert.True(r.SeparateSweeps && r.KeepNarrowGaps);
             tube.RemoveTriangle(0);
             AssertBothOff(new EdgeLoopRemesher(tube, new MeshBoundaryLoops(tube).Loops[0]));
         }
@@ -270,6 +269,41 @@ namespace geometry3Sharp.Tests
                 r.BasicRemeshPass();
                 Assert.Equal(refused, m.FindEdge(0, 2) != DMesh3.InvalidID);
             }
+        }
+
+        // a narrow fan of n + 1 edges around P, the first one fixed, each one shorter than the one before by the factor
+        static Remesher Fan(int n, double factor, bool grade)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(Vector3d.Zero);
+            for (int k = 0; k <= n; ++k) m.AppendVertex(8 * Math.Pow(factor, k) * new Vector3d(Math.Cos(0.02 * k), Math.Sin(0.02 * k), 0));
+            for (int k = 0; k < n; ++k) m.AppendTriangle(0, k + 1, k + 2);
+            var r = new Remesher(m) { GradeFromFixedEdges = grade };
+            r.SetExternalConstraints(new MeshConstraints());
+            r.Constraints.SetOrUpdateEdgeConstraint(m.FindEdge(0, 1), EdgeConstraint.FullyConstrained);
+            return r;
+        }
+
+        // the first edge beside the fixed one is not split; with GradeFromFixedEdges it counts as fixed for the next one, and so on (#4081)
+        [Theory]
+        [InlineData(0.98, false, 1)] [InlineData(0.98, true, 33)]       // (the number of steps is bounded)
+        [InlineData(1, true, 0)] [InlineData(1.02, true, 0)]            // only towards longer edges
+        public void AnEdgeThatStaysLong_CountsAsFixed(double factor, bool grade, int refused)
+        {
+            const int n = 45;
+            Remesher r = Fan(n, factor, grade);
+            for (int k = 1; k <= n; ++k)
+                Assert.True((k <= refused) == r.split_flattens_at_fixed_edge(0, k + 1, k - 1), $"edge {k}");
+            Assert.False(r.split_flattens_at_fixed_edge(0, 2, 1));      // away from the fixed edge
+            r.Constraints.SetOrUpdateEdgeConstraint(r.Mesh.FindEdge(0, 1), EdgeConstraint.Unconstrained);
+            for (int k = 1; k <= n; ++k) Assert.False(r.split_flattens_at_fixed_edge(0, k + 1, k - 1));
+        }
+
+        [Fact]
+        public void GradingFromFixedEdges_IsOffByDefault()
+        {
+            Assert.False(new Remesher(TwoTriangles(1)).GradeFromFixedEdges);
+            Assert.False(new RegionRemesher(TwoTriangles(1), new[] { 0, 1 }).GradeFromFixedEdges);
         }
 
         // V is 1e-8 above (side 1) or below (side -1) the edge PQ, a flat triangle; three good triangles around it face up

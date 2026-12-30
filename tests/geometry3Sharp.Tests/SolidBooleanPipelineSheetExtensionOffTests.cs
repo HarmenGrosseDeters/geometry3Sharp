@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
 
         static SolidBooleanPipeline Make(string name)
         {
-            Func<List<DMesh3>, SolidBooleanPipeline> p = m => new SolidBooleanPipeline(m, D);
+            Func<List<DMesh3>, SolidBooleanPipeline> p = m => new SolidBooleanPipeline(m, D) { RepairOnRefusal = false };
             switch (name) {
                 case "closed tool": return p(new List<DMesh3> { Cube(), SheetGeometry.Box(3, 3, 3, 12, 7, 7) });
                 case "flush rim": return p(new List<DMesh3> { SheetGeometry.Box(T, T, T, T + 10, T + 10, T + 5), FlushCutter() });
@@ -114,7 +114,7 @@ namespace geometry3Sharp.Tests
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
-                if ((f.Name == "LeftOutParts" && p.Report.LeftOutParts.Count == 0) || ((f.Name == "LeftOutVolumeShare" || f.Name == "ClosedOpeningVolumeShare") && 0.0.Equals(f.GetValue(p.Report))) || (f.Name == "UnconfirmedResult" && p.Report.UnconfirmedResult == null))
+                if ((f.Name == "LeftOutParts" && p.Report.LeftOutParts.Count == 0) || ((f.Name == "LeftOutVolumeShare" || f.Name == "ClosedOpeningVolumeShare" || f.Name == "DividedSpaceVolumeShare") && 0.0.Equals(f.GetValue(p.Report))) || (f.Name == "UnconfirmedResult" && p.Report.UnconfirmedResult == null))
                     continue;       // (#1786, likewise)
                 if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise)
@@ -134,8 +134,10 @@ namespace geometry3Sharp.Tests
             switch (name) {
                 case "RepairPath": return MeshRobustRepair.ResultPaths.None.Equals(value);
                 case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
-                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "OpenPartsLost": return 0.Equals(value);
+                case "UnclearHollowSpaces": case "UnclearShellsFilled": case "WallsAcrossBodies": case "WallsUnderAHole": case "OpenPartsLost": return 0.Equals(value);
                 case "OpenPartsLostAreaShare": return 0.0.Equals(value);
+                case "RepairLosses": return MeshRobustRepair.Losses.None.Equals(value);
+                case "LostSurfaceShare": case "LostOpenSurfaceShare": case "ThickenedSurfaceShare": case "WrapMissingVolumeShare": case "DividedSpaceShare": return true;      // (measured in every repair by MeshRobustRepair)
                 case "ClosedSurface": case "HollowSpacesPutBack": case "Reused": return false.Equals(value);
                 case "AddedSurfaceShare": return true;      // (measured in every run with a repair)
                 default: return false;

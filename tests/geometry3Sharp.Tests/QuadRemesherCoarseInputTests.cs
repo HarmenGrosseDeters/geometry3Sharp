@@ -80,13 +80,14 @@ namespace geometry3Sharp.Tests
         }
 
         // a Reducer result with degenerate triangles (the plate of the scenario reduced to a third), and the same plate under other valid tie-breaks
-        // of the Boolean's flat faces (seeds 1 to 8: interior edges flipped where their quad is strictly convex and exactly cocircular, the same
+        // of the Boolean's flat faces (seeds 1 to 9: interior edges flipped where their quad is strictly convex and exactly cocircular, the same
         // exact faces and the same quality). #2338 (known limit, owner 2026-12-07): the extraction's result depends on that tie-break (on master
         // 2026-12-07 seeds 0 and 5 close, seeds 1-4 and 6-8 do not: faces of 8 to 12 sides dropped, faces folded against the normals). The
         // contract is closed as polygons and as triangles, or NoFaces with the reason and the open mesh, never an open Success (a contract test:
         // which seeds close is not pinned, since #2326 changes the plate's tie-breaks and owner 2026-12-07 accepts NoFaces for every seed). One case per seed
+        // (the reduced plate of seed 8 has no degenerate triangle)
         // (the 5 s rule: each run refines the copy by 16k to 22k splits)
-        public static IEnumerable<object[]> PlateSeeds() => Enumerable.Range(0, 9).Select(seed => new object[] { seed });
+        public static IEnumerable<object[]> PlateSeeds() => Enumerable.Range(0, 10).Where(seed => seed != 8).Select(seed => new object[] { seed });
 
         [Theory, MemberData(nameof(PlateSeeds))]
         public void ReducedPlateWithDegenerateTriangles_IsClosedOrRefusedWithAReason(int seed)

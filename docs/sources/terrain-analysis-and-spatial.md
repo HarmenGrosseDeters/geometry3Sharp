@@ -103,7 +103,7 @@ The sources named in the code:
 | Two-sided deviation bound of the reduction (`Reducer.MaxDeviationTwoSided`, `ReducerReverseCoverage`): per input triangle the output triangles it is certified against, re-certified when a collapse changes one of them; the certificate against a candidate list uses the cascading bounds (corner maximum for one convex distance, covering radius, subdivision); `docs/design/BOUNDED_SIMPLIFICATION.md` | own construction (the induction argument is in the class documentation); the maintained correspondence between original and reduced mesh: R. Klein, G. Liebich, W. Straßer, *Mesh reduction with error control*, IEEE Visualization 1996 [from the abstract]; the bounds: L. Sacht, A. Jacobson, *Cascading upper bounds for triangle soup Pompeiu-Hausdorff distance*, SGP 2024. No code read |
 | Regularized optimal collapse point (`Reducer.QuadricRegularization`) | P. Trettner, L. Kobbelt, *Fast and Robust QEF Minimization using Probabilistic Quadrics*, Computer Graphics Forum (Eurographics) 2020 |
 | Reduction on fixed slabs in parallel with frozen borders and confinement (`PartitionedReducer`, `PartitionedReduction`) | own construction (the argument is in the class documentation of `PartitionedReduction`); the approach of partitioned out-of-core simplification: P. Lindstrom, *Out-of-core simplification of large polygonal models*, SIGGRAPH 2000; Ozaki, Kyota, Kanai, Eurographics PGV 2015 (found by search, not read); quadrics: M. Garland, P. Heckbert, SIGGRAPH 1997 | none (no code read) |
-| Paired collapse of coincident twin edges (`Reducer.PairCoincidentVertices`, `SolidBooleanPipeline.PairContacts`): the vertices of one position are one vertex stored twice, an edge whose ends have twins collapses with its twin edge to one position, both sheets checked, the exact check taking the twins' shared position as a shared vertex | own construction (the argument is in the option's documentation: independent one-rings, so the twin's collapse is the same after the edge's, checked beforehand by `Reducer.MeshAcceptsCollapse`); quadrics of both sheets added: M. Garland, P. Heckbert, SIGGRAPH 1997; the guarded collapse: S. Gumhold, P. Borodin, R. Klein, IJSM 2003 | none (no code read) |
+| Paired collapse of coincident twin edges (`Reducer.PairCoincidentVertices`, `SolidBooleanPipeline.PairContactsMode`): the vertices of one position are one vertex stored twice, an edge whose ends have twins collapses with its twin edge to one position, both sheets checked, the exact check taking the twins' shared position as a shared vertex | own construction (the argument is in the option's documentation: independent one-rings, so the twin's collapse is the same after the edge's, checked beforehand by `Reducer.MeshAcceptsCollapse`); quadrics of both sheets added: M. Garland, P. Heckbert, SIGGRAPH 1997; the guarded collapse: S. Gumhold, P. Borodin, R. Klein, IJSM 2003 | none (no code read) |
 | Thin solids of a boolean result (`SolidBooleanPipeline.MinThickness`): the solids are the outer shells with the cavities whose probe point they contain (smallest shell; winding number), measured by 2 volume / area (the thickness of a slab or wall), volumes relative to a vertex of each component; a strict rounding refusal only for components thinner than its bound keeps the rounded result | own construction; winding number for the containment: A. Jacobson, L. Kavan, O. Sorkine-Hornung, SIGGRAPH 2013, fast evaluation: G. Barill et al., SIGGRAPH 2018 (the existing `DMeshAABBTree3.FastWindingNumber`) | none (no code read) |
 | Separation of the self-contacts of a boolean result (`SolidBooleanPipeline.SeparateSelfContacts`): where one solid touches itself (two vertices of one solid, an outer shell with its cavities, at one position), each vertex moves back into its own fan (the area-weighted direction to the centroids of its triangles) by a small distance, at most a quarter of its shortest edge (skipped at or below 16 ulp); a move whose triangles then cross another triangle beyond what they share (vertices at one position counted as one), are degenerate or turn over is put back | own construction; the exact test is the library's `ExactTriangleIntersection.IntersectsBeyondShared`; the practice it follows: a boundary representation (eg OpenCASCADE) only accepts manifold solids, and mesh libraries (Manifold, CGAL `duplicate_non_manifold_vertices`) keep such contacts as duplicated vertices, which a conversion merges again; separating them by a small distance is the usual bridge (approach only, no code read) | none (no code read) |
 | Snap of the boolean inputs to a power-of-two grid (`SolidBooleanPipeline.InputGrid`): every coordinate to the nearest multiple (ties to even), exact because the grid is a power of two, so nearly coincident faces of faceted solids become exactly coincident before the exact boolean | the fixed-precision model of GIS overlay: JTS `PrecisionModel` / `GeometryPrecisionReducer` and GEOS (documentation only); snap rounding: J. Hobby, Comput. Geom. 1999; own construction for the exact power-of-two snap | none (no code read) |
@@ -278,6 +278,15 @@ An optional package on top of Clipper2, whose C# 2.0.0 sources it carries (vendo
 | Filled Minkowski sum from the boundary sweep: A ⊕ B = (∂A ⊕ ∂B) ∪ (a + B) ∪ (A + b) for connected A, B | standard (eg M. de Berg et al., *Computational Geometry*, 3rd ed. 2008, ch. 13); own reasoning for the union with one copy each |
 | Exact 192-bit predicates, error-bounded `double` fast filters, single-pass Hobby integer-grid snap-rounding DCEL repair (`ClipperPlanarRepair`), and Morton spatial tree union (`TryExecuteSpatialTreeUnion`) (#2743) | own implementation from first principles and papers only: single-pass snap rounding after J. D. Hobby, *Computational Geometry* 13(4), 1999 and L. Guibas, D. Marimont, IJCGA 8, 1998; Morton Z-order decomposition |
 
+## Godot 4 adapter (`addons/geometry3Sharp.Godot`: `GodotMathInterop`, `GodotMeshData`, `GodotCollisionData`, `GodotPolygon2dInterop`, `GodotResourceExtensions`)
+
+Optional `net10.0` package providing Godot 4 C# interop. It references (does not vendor) `GodotSharp` 4.8.0; its MIT licence notice ships in the package as `THIRD-PARTY-NOTICES.txt`.
+
+| Part | Source |
+|---|---|
+| Godot 4 C# value types (`Vector2`, `Vector3`, `Vector4`, `Quaternion`, `Basis`, `Transform3D`, `Rect2`, `Aabb`, `Plane`, `Color`) and resource bindings (`ArrayMesh`, `ConvexPolygonShape3D`, `ConcavePolygonShape3D`) | **GodotSharp 4.8.0** (https://www.nuget.org/packages/GodotSharp/4.8.0, https://github.com/godotengine/godot), MIT License; external NuGet package reference, not vendored |
+| Conversion logic, CW/CCW winding handling, multi-surface face-group export, `DPolyMesh` triangulation via existing `DPolyMesh.TriangulateFace`, UTM `OriginOffset` shifting, deterministic vertex welding | own code written against the public Godot 4 C# API documentation (no third-party code copied) |
+
 ## Batch ray and point queries (`spatial/MeshBatchQueries.cs`, #448)
 
 Design references of [BATCH_QUERIES.md](../internal/design/BATCH_QUERIES.md); papers only, no code read or ported (Embree, Apache-2.0,
@@ -392,6 +401,16 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 
 ---
 
+## Core `PbrMaterial` and opt-in glTF material I/O (`io/PbrMaterial.cs`, `io/GLTFReader.cs`, `io/GLTFWriter.cs`)
+
+The core `PbrMaterial` type and opt-in `GLTFReader`/`GLTFWriter` material support have zero external dependencies.
+
+| Part | Source |
+|---|---|
+| Core `PbrMaterial` / `PbrAlphaMode` metallic-roughness factors, alpha modes, emissive factor, `doubleSided`, texture URI properties | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
+
+---
+
 ## Lignite demo surface textures, LiDAR, OSM & NRW groundwater calibration
 
 Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are downloaded at run time into `%LocalAppData%\G3Lignite\`.
@@ -431,15 +450,16 @@ Implemented from the published algorithm (no third-party code read or referenced
 
 ---
 
-## Clean-room uncompressed LAS point-cloud reader (`LasReader`)
+## Clean-room uncompressed LAS reader/writer (`LasReader`, `LasWriter`) and LAZ hook (`ILazDecompressor`)
 
-Implemented from the official ASPRS LAS specifications without reading or copying external LAS/LAZ library code (specifically, `laszip.net`, which is LGPL-2.1, was never read).
+Implemented from the official ASPRS LAS specifications without reading or copying external LAS/LAZ library code (specifically, `laszip.net`, `LAStools`/`LASlib`, and legacy LGPL-2.x `LASzip`, which are LGPL-2.1, were never read).
 
 | Part | Source |
 |---|---|
 | LAS 1.5 public header (393 bytes), VLRs, EVLRs, point data record formats 6–10, OGC WKT CRS (`LASF_Projection`, record ID 2112), superseded VLR (`LASF_Spec`, record ID 7) | American Society for Photogrammetry and Remote Sensing (ASPRS), *LAS Specification 1.5 - R00* (<https://lasformat.org/latest/02.00_definition.html>, <https://github.com/ASPRSorg/LAS/releases>) |
-| Legacy LAS 1.0–1.4 public headers (227/235/375 bytes) and point data record formats 0–5 (3-bit return numbers, 5-bit classes, 3-bit flags, RGB offsets) | ASPRS, *LAS Specification 1.4 - R16* (<https://github.com/ASPRSorg/LAS/releases>) |
-| LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
+| LAS 1.2 (227-byte header, formats 0–3) and LAS 1.0–1.4 public headers (227/235/375 bytes), formats 0–5 and 6–8, Global Encoding WKT bit 4, legacy vs. 64-bit counts (`LasReader`, `LasWriter`) | ASPRS, *LAS Specification 1.2*, *LAS Specification 1.4 - R15* (July 2019), and *R16* (<https://github.com/ASPRSorg/LAS/releases>) |
+| LAZ detection (`Compressed` status: high bit `0x80` on the point data record format byte and/or `laszip encoded` VLR/EVLR record ID 22204) | Public LASzip header convention (confirmed on real LAZ files and via `laspy`, BSD-2-Clause, used strictly as an outside validation tool and not committed) |
+| Stage 0 LAZ decompression license gate ([LAZ_DECOMPRESSION.md](../internal/design/LAZ_DECOMPRESSION.md)): approved permissive references (`laz-rs`, Apache-2.0; `LASzip` 3.x repo only, Apache-2.0 grant 2021-10-18) vs. prohibited LGPL-2.1 `LAStools`/`LASlib`/`laszip.net` | `github.com/laz-rs/laz-rs` (Apache-2.0), `github.com/LASzip/LASzip` (Apache-2.0), rapidlasso *LAZ Specification 1.4 - R1* (<https://downloads.rapidlasso.de/doc/LAZ_Specification_1.4_R1.pdf>) |
 
 ## Terrain contours and height profiles (`TerrainContours`, `TerrainProfile`)
 

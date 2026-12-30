@@ -24,13 +24,16 @@ namespace g3 {
 	/// walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, also with a projection target, three of them without
 	/// any defect in the result. Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
 	/// <see cref="gs.RemeshLoss"/>. PreventNormalFlips is off by default. The default (buffered) parallel smoothing
-	/// gives the same result as the serial one; only EnableSmoothInPlace with parallel smoothing depends on the
-	/// thread timing.
+	/// gives the same result as the serial one; EnableSmoothInPlace always runs on one thread.
 	///
 	/// See <see cref="gs.RemesherPro"/> for a faster variant (queue-based passes and a FastestRemesh/SharpEdgeReprojectionRemesh
 	/// driver), <see cref="RegionRemesher"/> to remesh only part of a mesh, and <see cref="Reducer"/> for
 	/// simplification to a triangle count or error (Remesher only targets edge lengths).
 	///
+    /// The passes do not check their result for self-intersections: with the default settings it can cross itself, and nothing
+    /// reports it. Use GuardedRemesh (checks and repeats), set PreventSelfIntersections, or test the result with
+    /// MeshRepairMetrics.HasSelfIntersections.
+    ///
 	/// Supported input range (docs/internal/QA.md 2.5a): every nonzero coordinate has a magnitude in [2^-200, 2^200]. Measured (sphere):
 	/// works from 2^-250 to 2^500, the mesh turns invalid at 2^700.
 	/// </summary>
@@ -51,18 +54,24 @@ namespace g3 {
 		/// thin walls and bends, and is split again later: with separate sweeps the result has fewer self-intersections, lies closer to the input
 		/// and has fewer edges that are too short after the same number of passes, and needs fewer passes.
 		/// With MinTriangleQuality an edge beside a longer edge that may not be split (a coarse fixed border) is not split if that only flattens the
-		/// triangle there. RegionRemesher, EdgeLoopRemesher and
-		/// RemesherPro (whose own passes keep their queue) start with false: they were not measured with it.
+		/// triangle there. Also on in RegionRemesher and RemesherPro; the queued
+		/// passes of RemesherPro keep one walk and take only the limit on collapses. EdgeLoopRemesher starts with false.
 		/// </summary>
 		public bool SeparateSweeps = true;
 		/// <summary>
 		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness. On by default. Smoothing (with
 		/// SmoothType, not with a CustomSmoothF) moves a vertex only within its tangent plane; a collapse goes to one of the two vertices instead of
 		/// the middle of the edge, and is refused if it would turn a triangle by more than 20 degrees; a flip is refused if a new triangle turns by more than 30 degrees from both old ones. A vertex
-		/// on a knife edge, where two sides meet at less than about 26 degrees (the rim of a flat lens), is not smoothed and does not collapse onto a vertex beside it; one on a crease (two of its edges bend by more than 45 degrees the same way) moves only along it. Needs about an eighth more triangles, as
-		/// some short edges at bends stay. RegionRemesher, EdgeLoopRemesher and RemesherPro start with false: they were not measured with it. No guarantee: count the crossings, or measure the distance, to be sure.
+		/// on a knife edge, where two sides meet at less than about 26 degrees (the rim of a flat lens), is not smoothed and does not collapse onto a vertex beside it; one on a crease (two of its edges bend by more than 45 degrees the same way) moves only along it, and by at most a fifth of the shortest edge length asked for there per collapse (not where edges bend both ways, as at wrinkles). Needs about an eighth more triangles, as
+		/// some short edges at bends stay. Also on in RegionRemesher and RemesherPro; EdgeLoopRemesher starts with false. Noise stays: smooth a noisy mesh after remeshing it, with LaplacianMeshSmoother. No guarantee: count the crossings, or measure the distance, to be sure.
 		/// </summary>
 		public bool KeepNarrowGaps = true;
+		/// <summary>
+		/// Keep the open borders of the mesh where they are: a border vertex without a constraint is not smoothed (unless by a CustomSmoothF), and a collapse keeps it before a
+		/// vertex inside. On by default, also in RegionRemesher and RemesherPro. Border edges are still split and collapsed to the asked length, so a bent border is cut a little
+		/// between its vertices, but not where that would run it through another piece of border (a narrow slit, a hole beside it); MeshConstraintUtil.PreserveBoundaryAndFeatures follows the old curve. Set it to false only to let a border shrink: every pass then moves it inwards.
+		/// </summary>
+		public bool KeepOpenBorders = true;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
 		public bool EnableSmoothing = true;
 
@@ -93,7 +102,7 @@ namespace g3 {
         /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
         /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does.
         /// </summary>
-        public double MinTriangleAreaRelative = 0;
+        internal double MinTriangleAreaRelative = 0;
 
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;
@@ -114,7 +123,7 @@ namespace g3 {
         ///    eighth step, or rejected (the next pass gets closer);
         ///  - the buffered smoothing and projection passes revert the moves of every triangle the moves together
         ///    would still flip; the projection pass is then buffered too, so the result does not depend on the order
-        ///    or thread timing (not with EnableSmoothInPlace, whose parallel pass reads positions being written);
+        ///    or thread timing (not with EnableSmoothInPlace, whose result depends on the order of the vertices);
         ///  - an edge whose triangle pair contains a triangle below this quality is flipped if that at least doubles
         ///    the pair's minimum quality and keeps the orientation;
         ///  - an edge with a flat neighbouring triangle (its opposite vertex on the edge) is not split, which would
@@ -171,7 +180,7 @@ namespace g3 {
         /// a subclass that collapses edges itself (an override of ProcessEdge calling DMesh3.CollapseEdge) is not tracked, so
         /// its reused ids still vote with their old sign. Default true (false in EdgeLoopRemesher).
         /// </summary>
-        public bool RejectInvertingPasses = true;
+        internal bool RejectInvertingPasses = true;
 
         /// <summary>
         /// status: the number of passes rolled back by RejectInvertingPasses so far and not repeated without the parts that turned (InvertingPartsHeld). With GuardedRemesh also those undone because a self-intersection was

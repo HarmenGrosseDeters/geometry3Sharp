@@ -25,8 +25,12 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **Exact-stage SafeRounding options:** Same 7 options as `boolean` (`--rounding-max-displacement`, `--rounding-ulp-factor`, `--rounding-absolute-tolerance`, `--rounding-max-pair-tests`, `--rounding-defect-scale`, `--rounding-max-growth`, `--strict-rounding`). A failing `--strict-rounding` rejects the exact stage (`exact_resolve_reason`) and continues to fallback stages; post-separation rounding uses the relative bound only.
 - **Scale disparity:** If far-apart parts make the clean-check degenerate threshold engulf real triangles, `repair` fails with `operation_failed` (`result_code: "scale_disparity"`) and writes nothing.
 
+- **Options are checked first:** `--min-volume-iou` must be in 0..1, and all repair options must be in range with either method; `--method auto` ignores the robust-only ones and names them in `warnings`.
 - **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). For `--method auto`, if the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>"; `--method robust` refuses unclean results with `operation_failed` (#2733).
+- **Hollow spaces with `--method auto`:** `hollow_spaces_kept`, `hollow_spaces_doubtful` (kept, but maybe solids that are only turned wrong in the file: its other parts are turned both ways, or the wall reaches out of its solid) and `hollow_spaces_unclear` (filled, too little of the wall was left); the last two also give a warning.
 - **`--refuse-filled-hollows`** (default `true`): `--method robust` puts the wall of a hollow space that the repair filled back into the result; where it cannot, it fails with `operation_failed` (`result_code: "hollow_filled"`) and writes nothing. `false` writes the result and only counts them (`hollow_spaces_filled`).
+- **`--wrap-input`** (default `filled_spaces`): which files get an outer shape around their surfaces (the alpha wrap of the file as it is) in place of a repair. `surface_files_and_failures` also takes files that are mostly surfaces without thickness and those whose repair is refused or loses surface; `surface_files` only the first of these; `none` none. The shape closes narrow gaps and can fill rooms with small doors: do not take it for the original solid. Details: [the guide](../../../docs/guides/repair-and-wrapping.md).
+- **`--max-lost-surface-share`** (default `0.1`): `--method robust` fails with `operation_failed` (`result_code: "surface_lost"`) and writes nothing where more than this share of the input's surface is gone; `gone_surface_share` is the share. `1` writes the result in any case.
 - **Clean input:** a `robust` input that is clean as a whole (one or more parts) is returned as it is (`result_path: PassThrough`; `volume_iou` and `phase_milliseconds` are empty) unless `--tolerance` is set.
 
 - **`--refuse-wrap-missing-volume`** (default `false`): refuses an alpha wrap that leaves out more than 5 % of the input's solid (`result_code: "wrap_missing_volume"`), after a try with alpha and offset x2 and x4. The measured share is `wrap_missing_volume_share`.
@@ -38,13 +42,20 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - `result_code` can also be `open_surface_input` or `open_surface_lost`: the library's `RefuseOpenSurfaces`, which no option here sets.
 - `new_surface_needed` (a further `result_code`): only an alpha wrap or a solidify would close the mesh, and `MeshRobustRepair.NewSurfaceFallback` is off. The commands leave it on.
 - A refused `repair` (`operation_failed`) names the separate parts of the input that its result lacks: `lost_part_count`, and `lost_parts` with the 20 largest (`triangles`, `open`, `hollow`, `area_share`, box `min` / `max`). The message has their number and share. Pieces of fewer than 4 triangles, close to the result or touching another piece's box can be lost without being listed; `lost_part_count` is `null` where no parts were looked for (one part, no result).
-- `result_losses`: what the result is known to have lost of the input: `outer_surface` (surface of a solid, eg a thin wall), `open_surface` (eg an open sheet), `body` (a whole closed body), `open_space_filled` (space that the input leaves open may be filled), `thickened_surface` (surface without thickness, eg a flat sheet, became a thin plate; its share of the area is `thickened_surface_share`; or the whole result is a solid around the surfaces of the file, see `input_wrap_reason`), empty if nothing is known. A loss also adds a warning; the exit code stays 0. Limits: [repair guide](../../../docs/guides/repair-and-wrapping.md). `qa` has the same fields in `repair_actions`.
-- `lost_surface_share` / `lost_open_surface_share`: the lost surface's share of the input's area (`null` if not measured).
-- `input_wrap_reason`: why the alpha wrap of the file as given took the place of the repair, eg because the grid had filled a large open space such as an attic; `null` if it did not. It adds a warning. `--alpha-wrap=false` turns this off.
+- `result_losses`: what the result is known to have lost of the input: `outer_surface` (surface of a solid, eg a thin wall), `open_surface` (eg an open sheet), `narrow_space` (a filled gap), `body` (a whole closed body), `open_space_filled` (space that the input leaves open may be filled), `divided_space`, `thickened_surface`, `enclosed_space` and `unclear_hollow_space` (below), or empty. A loss also adds a warning; the exit code stays 0. Limits: [repair guide](../../../docs/guides/repair-and-wrapping.md). `qa` has the same fields in `repair_actions`.
+  - `thickened_surface`: surface without thickness, eg a flat sheet, became a thin plate; its share of the area is `thickened_surface_share`; or the whole result is a solid around the surfaces of the file, see `input_wrap_reason`.
+  - `enclosed_space`: space that the input's surface encloses is empty in an alpha wrap. Its solid is lost, or it was air, eg in a lampshade: look at it. Its share is `wrap_missing_volume_share`.
+  - `divided_space`: a space that the file closes on all sides is partly solid, eg a notch with its own walls and faces over it; at least `divided_space_share` of the volume is wrong.
+  - `unclear_hollow_space`: a closed wall is that of a hollow space or a body stored inside out, and the input does not say which: `walls_across_bodies` of them lie in several bodies together, `walls_under_a_hole` under a hole of the surface around them.
+- `lost_surface_share` / `lost_open_surface_share`: the lost surface's share of the input's area (`null` if not measured). `gone_surface_share`: the part of it that is far from the result (`null` where the lost share is within `--max-lost-surface-share`). A refused `repair` has these fields too.
+- `lost_piece_length` / `filled_piece_length`: the longest connected piece of the input's visible surface that is gone, or that lies inside the result because the space before it was filled, as a share of the input's diagonal (`null` if not measured). From 0.05 on, `result_losses` has `outer_surface` or `open_surface`, or `narrow_space`, and the warning gives the length.
+- `input_wrap_reason`: why the alpha wrap of the file as given took the place of the repair, eg because the grid had filled a large open space such as an attic; `null` if it did not. It adds a warning. `--wrap-input none` turns this off, and so does `--alpha-wrap=false` as long as `--wrap-input` is `filled_spaces`.
+- `next_step`: what to try next where the repair was refused or lost surface because the file has wide openings, open sheets or parts that do not join exactly (`--wrap-input surface_files_and_failures`); `null` otherwise. It adds a warning, or ends the message of the refusal.
 - `exact_resolve_rounding` and `separated_rounding`: SafeRounding counts for the two exact-stage rounding passes.
 - `genus_before` / `genus_after`: warns when exact resolve alters component genus.
 - `bodies_put_back`, `bodies_lost`: closed bodies of the input that the grid stages had lost or left with holes and that were put back, and those missing in the result.
-- `hollow_spaces_put_back`, `hollow_spaces_filled`, `thin_hollow_spaces_filled`, `unclear_shells_filled`: hollow spaces of the input whose walls were put back, those still filled, how many of these are gaps at rounding level (up to 1/100,000 of the body around them, no refusal), and filled inner shells that run the same way as the solid around them (the input does not say which they are).
+- `parts_changed`: separate parts of the input that the result does not have as they were (null: not measured): only a remnant is left, eg of a small box beside a far larger body that came out flat (`body` in `result_losses`, unless lost surface is named there), a very thin plate or pin lost solid (`outer_surface`), or a thin gap is filled (`narrow_space`).
+- `hollow_spaces_put_back`, `hollow_spaces_filled`, `thin_hollow_spaces_filled`, `unclear_shells_filled`, `walls_across_bodies`: hollow spaces of the input whose walls were put back, those still filled, how many of these are gaps at rounding level (up to 1/100,000 of the body around them, no refusal), and filled inner shells that run the same way as the solid around them (the input does not say which they are). The last counts walls that lie in several bodies together: hollow spaces or bodies inside out.
 - `loose_triangles_left_out`: loose triangles beside clean parts that enclose nothing and are not in the result (with a warning).
 - `solidify_resolved`, `lost_parts_put_back`: what completed a result that would have been refused: crossings of the grid contour resolved exactly, and how many missing solids of the input were repaired by themselves and put back.
 - `result_volume_iou` (with `--measure-result-iou`), `robust_options`, `exact_resolve_rounds_used`, `passed_through_triangles`, `used_alpha_wrap`, `alpha_wrap_simplified`, `wrap_reason`, `alpha_wrap_quality_improved`, `alpha_wrap_target` / `alpha_wrap_target_reached` / `alpha_wrap_target_limit`, `alpha_wrap_min_angle` / `alpha_wrap_max_angle` / `alpha_wrap_share_above_170`, `used_input`, `result_reason`, `phase_milliseconds`.
@@ -75,18 +86,19 @@ An input that is not closed (in the winding number sense: every edge used equall
 ### Orientation & SafeRounding Options
 
 - **Orientation (`boolean`):** Closed inputs with flipped faces fail with `inconsistent_orientation` unless `--orientation area_majority` is passed; `--orientation by_nesting` orients an embedded input that is closed modulo 2 by the parity of the crossings of one exact ray per component (the solid is what the surface encloses); `--count-inside-out` reports `boolean.inside_out_cells`.
-- **SafeRounding (on by default):** `--no-safe-rounding` disables repair after rounding (`boolean.rounding: null`). Tuning options: `--rounding-max-displacement` (default `1e-5` of diagonal), `--rounding-ulp-factor` (default `256`, for large/UTM coordinates), `--rounding-absolute-tolerance`, `--rounding-max-pair-tests` (default `5M`), `--rounding-defect-scale` (`20000`), `--rounding-max-growth` (`4`), `--strict-rounding` (fails with `rounding_not_clean` rather than writing defects).
+- **Models stored inside out (`boolean`):** a closed input, or a closed part of it, that is stored inside out fails with `inside_out_input` where the result would lack its solid; `--no-refuse-inside-out` takes the inputs as given (also `at_least` and `xor` do).
+- **SafeRounding (on by default):** `--no-safe-rounding` disables repair after rounding (`boolean.rounding: null`). Tuning options: `--rounding-max-displacement` (default `1e-5` of diagonal), `--rounding-ulp-factor` (default `256`, for large/UTM coordinates), `--rounding-absolute-tolerance`, `--rounding-max-pair-tests` (default `5M`), `--rounding-defect-scale` (`20000`), `--rounding-max-growth` (`4`), `--strict-rounding` (fails with `rounding_not_clean` rather than writing defects). The last stage, which cleans what the repair leaves, has a limit of its own: a result can be clean although `evaluation_limit_reached` is true.
 
 ### Additive Result Fields (`boolean` / `resolve`)
 
-- `boolean.status` (`success`, `open_input`, `invalid_input`, `rounding_not_clean`, `inconsistent_orientation`), `boolean.safe_rounding`, `boolean.rounding_clean`, `boolean.contacts`, `boolean.reoriented_triangles`, `boolean.counts` (`null` on early failure).
+- `boolean.status` (`success`, `open_input`, `invalid_input`, `rounding_not_clean`, `inconsistent_orientation`, `inside_out_input`), `boolean.safe_rounding`, `boolean.rounding_clean`, `boolean.contacts`, `boolean.reoriented_triangles`, `boolean.counts` (`null` on early failure).
 - `boolean.rounding`: `initial_intersections`, `remaining_intersections`, `initial_false_contacts`, `remaining_false_contacts`, `remaining_crossed_contacts`, `vertex_removals`, `max_drift`, `max_length`, `smallest_rejected_drift`, `remaining_defect_at` (`[x, y, z]` or `null`), `scale_disparity`, `scale_not_finite`, `evaluation_limit_reached`.
 - On failure (`operation_failed`): `boolean_status`, `boolean_error`, and the `boolean` object.
 
 ### Volume Gradient (`--volume-gradient`)
 
 `boolean ... --volume-gradient <out.csv|out.json>` also writes the gradient of the volume of the exact result (before
-rounding) with respect to every input vertex (`BooleanVolumeGradient`, [guide](../../../docs/guides/booleans-and-imprint.md#volume-gradient-booleanvolumegradient)).
+rounding) with respect to every input vertex (`BooleanVolumeGradient`, [guide](../../../docs/guides/booleans-more.md#volume-gradient-booleanvolumegradient)).
 The option is off by default; without it the boolean runs as before. It turns on `ExactMeshBoolean.RetainClassification`,
 which does not change the result. Every input must be closed.
 
@@ -142,7 +154,8 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 - A rerun stopped by the budget is followed by reruns with the guard only near the crossings, kept only if clean and not much farther from the input. `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
 - `--keep-gaps` (default true, `false` = off) is `Remesher.KeepNarrowGaps`: narrow gaps stay open and thin walls keep their thickness more often, with about 12 % more triangles (`keep_gaps` in the output).
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
-- `input_distance_found` (the largest distance found from the input to the result), `volume_ratio` (closed meshes, else null), `worst_part_volume_ratio` (closed parts), `worst_part_area_ratio` (open parts), `parts_lost`, `parts_not_measured` and `surface_lost` say whether the result still has the input's shape (`RemeshLoss`). A warning follows unless every point of the input is shown to lie within one edge length of the result, or if the volume of the mesh or of a closed part, or the area of an open part, changed by more than 25 %, eg with `--crease-angle 0` on a thin plate. The exit code stays 0.
+- `input_distance_found` (the largest distance found from the input to the result), `volume_ratio` (closed meshes, else null), `open_area_ratio` (parts with a border, else null), `worst_part_volume_ratio` (closed parts), `worst_part_area_ratio` (open parts), `parts_lost`, `parts_not_measured` and `surface_lost` say whether the result still has the input's shape (`RemeshLoss`).
+- A warning follows unless every point of the input is shown to lie within one edge length of the result, or if the volume of the mesh or of a closed part, or the area of an open part, changed by more than 25 %, eg with `--crease-angle 0` on a thin plate. The exit code stays 0. From 5 % change of `volume_ratio` or `open_area_ratio` on, a warning names the share that is left. A mesh with a border has no `volume_ratio`; for its closed parts look at `worst_part_volume_ratio`.
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`). If the mesh has other parts, only the ones that turned stay as they are (`parts_kept_back`, with a warning) and the rest is remeshed. `unchanged` says that the result is the input (null with `--safe` or `--guard-fallback false`). Warns if target edge length exceeds `4×` estimated wall thickness.
 
 ---
@@ -157,8 +170,9 @@ g3cli simplify scan.ply scan_small.stl --triangles 5000
 g3cli simplify big.ply big_small.ply --max-error 1e-6 --partitioned --threads 4
 ```
 
-- `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; does not preserve boundary shape).
-- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above a `--triangles` target, `warnings` says so (exit code unchanged, 0).
+- `--partitioned` requires `--max-error` (squared distance) and reduces 8 fixed slabs in parallel deterministically across `--threads` (`used_partition: true`; falls back to serial with a warning below 20,000 triangles; boundaries stay near their place, but their vertices move).
+- **Self-intersection check:** if the reduced mesh has more crossings than the input, the input is reduced again with the guard (`Reducer.CheckSelfIntersections`); `self_intersection_check` says `Clean`, `Repeated`, `CrossingsLeft` or `NotChecked`. Not with `--partitioned`.
+- **Warnings (#1836):** the result is checked after the reduction: if it is not clean (exact check) although the input was, or it stays above the `--triangles` or `--ratio` target, or a point of one mesh is found more than 2 % of the model's size away from the other, `warnings` says so (exit code unchanged, 0).
 
 ---
 
@@ -188,16 +202,19 @@ Alpha wrap (`MeshAlphaWrap`) enclosing any mesh or soup in a closed, 2-manifold 
 g3cli wrap scan.obj wrapped.stl                                          # library defaults (diag/20, diag/600)
 g3cli wrap assembly.off wrapped.stl --relative-alpha 40 --relative-offset 1000
 g3cli wrap scan.obj wrapped.stl --alpha 0.5 --offset 0.02 --max-steiner-points 500000
-g3cli wrap part.stl snapped.stl --snap-to-input --pull-pinch-points
+g3cli wrap part.stl wrapped.stl --pull-pinch-points
+g3cli wrap part.stl fitted.stl --relative-alpha 40 --fit-to-input
 g3cli wrap dense.stl budgeted.stl --relative-alpha 100 --max-estimated-triangles 50000 --max-alpha-coarsening 2.0
 ```
 
 - **Opt-in options (library defaults off / `0`):**
-  - `--snap-to-input`: moves result vertices onto the nearest input triangles under exact validity checks, returning `snap_report` with vertex movement counts, refused-move counters, angle metrics, and a certified two-sided Hausdorff interval (`hausdorff_lower`, `hausdorff_upper`, `hausdorff_converged`). If `point_limit_reached` occurs, snapping does not run and an explicit warning is emitted.
+  - `--fit-to-input`: for the model itself (volume, simulation, print) instead of a shell around it (clearance, mould, envelope): the surface moves onto the input and is refined at inner corners and curves. Returns `fit_report` with the mean and largest distances in both directions before and after, the triangle counts and `kept_plain_wrap` (with a warning) if the plain wrap was nearer to the input. The result no longer encloses the input; gaps the wrap closed stay closed. At `point_limit_reached` it does not run (warning).
   - `--pull-pinch-points`: resolves pinch points by pulling projected circumcenters back to separation depth (at most `2 * offset`).
   - `--max-estimated-triangles <n>` & `--max-alpha-coarsening <f>`: raw-size triangle budget coarsening `alpha` and `offset` together (`max_alpha_coarsening` is `0` or `>= 1`, requires `max_estimated_triangles > 0`).
+  - `--measure-lost-surface`: says how much shape the wrap closed over (below), eg to choose alpha. The wrap is the same.
   - `--timeout-ms <ms>`: cooperative cancellation limit wired to `MeshAlphaWrap.CancelF` (`0` = no extra limit; over MCP the server's `--timeout-ms` also applies, shorter wins); expiry returns `cancelled` (exit `5`) without writing `output`.
-- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `snap_report`, counts, and phase timings.
+- **How much shape it closed over (`--measure-lost-surface`):** `lost_surface_share` is the share of the input's visible surface that the wrap does not follow: farther away than the offset plus 0.5 % of the diagonal, or near only on the far side of a wall (`null` if there is no triangle with an area). `lost_surface` is `true` above 0.15 %, with a warning; it says how much was closed, not that it is wrong. At the default alpha (`diag/20`) that is the case for nearly every real part; see the [guide](../../../docs/guides/filling-and-wrapping-reference.md#how-much-shape-the-wrap-closed-over-measurelostsurface).
+- `wrap_status: "point_limit_reached"` succeeds (`ok`) with a warning (valid wrap with less detail); other non-success statuses return `operation_failed` with `wrap_status`. Reports `used_alpha`, `used_offset`, `estimated_triangles`, `alpha_coarsening`, optional `fit_report`, counts, and phase timings.
 
 ---
 
@@ -252,6 +269,7 @@ g3cli quad part.stl part_pure.ply --edge-length 2.5 --pure-quads
   - `--corner-angle <deg>`: boundary corner threshold (`0..180`) for pinning boundary vertices as lattice corners.
 - **`--pure-quads` (closed meshes only):** On fallback, writes the quad-dominant mesh with `pure_quads_fell_back: true`, a warning, and `pure_quad_status` naming the first failed check (open meshes give `flow_infeasible`).
 - **Check of the result:** a result that is folded, has degenerate faces or lies farther from the input than one edge is run again at 0.85 and 0.75 of the edge (`finer_scale` below 1: that run was taken); if it stays folded the command fails with `quad_status: "not_clean"` and writes no file. One that stays too far off or has degenerate faces is written with a warning (`not_clean_reason`, `result_distance_edges`, `folded_faces`).
+- **Thin-wall failure hint:** closed thin-wall refusals (`no_faces` or `not_clean`) include `suggested_edge_length` in failure details when available (a starting point: 3 of 10 refused Thingi10K models close at it, 5 of 10 at it or at 0.7 or 0.5 times it).
 - Reports `quad_status`, `size_adaptation` / `size_adaptation_applied` (`curl_before`, `curl_after`, `min_spacing`, `max_spacing`), `pure_quad_status`, `faces` (`total`, `quads`, `non_quads`, by sides), `irregular_vertices`, `closed`, `manifold`, `quad_quality` (`median`, `p95`, `p99`, `max` for corner deviation and aspect), and `timings_seconds` (including `size_adaptation`).
 
 ---
@@ -269,16 +287,18 @@ g3cli tetmesh part.stl part.msh --final-min-dihedral 15       # better angles: n
 g3cli tetmesh part.stl part.msh --max-volume-error 0.02       # finer wraps until the volume is right within 2 %, or an error
 ```
 
+- **Method (`--method auto`, the default):** a closed input without size or wrap options is meshed without a wrap, within 0.1 % of its diagonal; all others, and one where that is refused, with the alpha wrap. `--method wrap` always uses the wrap, whose tets enclose the input. The result says `method` (`without_wrap` or `wrap`), `without_wrap_refusal` (why the wrap was used although the options allowed the other way) and `small_parts_kept` (`false`, with a warning: parts or hollow spaces below 1 % of the diagonal were lost, added or joined). Without the wrap `wrap_status` is `null` and `used_alpha` is 0.
+- **Scripts that rely on the wrap** need `--method wrap`: an option given with its default value, eg `--relative-alpha 40`, does not count as given.
 - **Formats (writers only):** Medit `.mesh`, Gmsh `.msh`, legacy ASCII VTK `.vtk`.
-- **Enclosed cavities (#2081):** An input with a closed inward shell inside an outward one (a hollow solid) returns `operation_failed` with `tet_status: "cavity_input"` (no `wrap_status`: the wrap did not run); the message names the cavity and its encloser. No file is written. `--fill-enclosed-cavities` meshes it as before, the cavity filled.
-- **Options:** `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--final-min-dihedral` (default `0` = off), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--curvature-sizing-factor` (default `0` = off), `--target-tet-count` (default `0` = off), `--boundary-follows-size` (default `false`), `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
-- **Fidelity:** by default the volume has to be within 5 % of the input's, with the same through holes and parts: up to three finer wraps are tried (the third for thin walls), and if none is, the best one is written with `tet_status: "input_not_followed"` and a warning. With `--max-volume-error` given the command fails instead and writes nothing; `0` turns both checks off.
-- **`fidelity` values:** `volume_drift` (against the signed volume; `0.41` is 41 % more, `null` for an open input), `volume_error` (also for open and overlapping inputs), `surface_distance`, `topology` (`same`, `different`, `not_comparable`) and the largest vertex distances both ways. A distance above 2 % of the diagonal, a filled through hole and joined parts are warnings.
+- **Enclosed cavities (#2081):** Without the wrap they stay empty. With the wrap an input with a closed inward shell inside an outward one (a hollow solid) returns `operation_failed` with `tet_status: "cavity_input"` (no `wrap_status`: the wrap did not run); the message names the cavity and its encloser. No file is written. `--fill-enclosed-cavities` meshes it as before, the cavity filled.
+- **Options:** `--method`, `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--final-min-dihedral` (default `0` = off), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--curvature-sizing-factor` (default `0` = off), `--target-tet-count` (default `0` = off), `--boundary-follows-size` (default `false`), `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
+- **Fidelity:** by default the volume has to be within 5 % of the input's, with the same through holes and parts, and the surfaces at most 2 % of the diagonal apart: up to three finer wraps are tried (the third for thin walls), and if none is, the best one is written with `tet_status: "input_not_followed"` and a warning. With `--max-volume-error` or `--max-surface-distance` (`0.02` = 2 % of the diagonal) given the command fails instead and writes nothing. `--max-volume-error 0` turns all these checks off, `--max-surface-distance 0` the last one (and does not count as given).
+- **`fidelity` values:** `volume_drift` (against the signed volume; `0.41` is 41 % more, `null` for an open input), `volume_error` (also for open and overlapping inputs), `surface_distance` (at the vertices), `whole_surface_distance` (between them too), `topology` (`same`, `different`, `not_comparable`), `solid_topology` (the same for an input whose faces cross, with `shape_note`: what differs, or why it could not be checked) and the largest vertex distances both ways. A distance above 2 % of the diagonal, another number of through holes, parts or hollow spaces are warnings.
 - **Markers & targets:** Boundary triangle refs store `marker + 1` (nearest input group ID or triangle ID) and tet refs store `region + 1` (`0` = unmarked). `targets` reports `min_dihedral_met` and `radius_edge_met` as measured facts; if a target is missed (`targets.met` false) `warnings` says how many tets and how bad (exit code unchanged).
 
 | Size-control flag (all off by default) | Library property | Notes |
 |---|---|---|
-| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `MinSizeFactor * alpha`. |
+| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `0.25 * alpha`. |
 | `--target-tet-count <n>` | `TargetTetCount` | `0..10000000`; volume-based `h` / `alpha` estimate with at most one retry outside `[0.5x, 2x]`. |
 | `--boundary-follows-size` | `BoundaryFollowsSize` | Re-wraps boundary to follow `--target-edge-length` or `--curvature-sizing-factor` (~2–4× time on small/curvature meshes). |
 
@@ -296,13 +316,15 @@ g3cli convert part.3mf part.glb
 g3cli convert part.obj part.stl --binary=false
 ```
 
-`uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
+`uv` reports `atlas_status` (`distortion_limit_exceeded` if `--max-charts` was exhausted; layout remains overlap-free; at the default 1024 such a run can be tried again with 4096, and `chart_limit` is the limit used), and `achieved_padding`, the gap kept between the charts and to the border: when the packer finds no layout with `--padding` (many charts, or a padding near 0.25), it lowers the gap, `padding_lowered` is true and a warning says so.
+
+`convert` preserves vertex normals, colors, UVs, and triangle groups whenever the target format supports them (`obj`, `ply`, `gltf`/`glb`, `g3mesh` for vertex attributes; `obj` and `g3mesh` for triangle groups), and emits a warning in `warnings` when the target format omits attributes present on the input mesh. An attribute that only some parts of a file have, or that has values that are not finite, is left out with a warning; corners of an OBJ file that name no normal or UV where others do, and primitives of one glTF mesh that lack an attribute, get a default, with a warning.
 
 ---
 
 ## `solid_boolean` & `solid_boolean_diagnose`
 
-Wraps `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline.cs`) with exact classification, `SafeRounding`, optional verification (`none`, `no_invented_surface`, `rounding_volume`, `exact_quantities`, `topology_preservation`, `input_intent_guard`, `standard`, or comma-separated combinations), optional `BatchUnion` (`off`, `auto`, `force_batched`), optional `SheetExtension` (`off`, `stated_sheets`, `also_auto_routed_tools`), optional reduction, and strongly-typed `remediations[]` on every refusal or actionable warning.
+Wraps `SolidBooleanPipeline` (`mesh_ops/SolidBooleanPipeline.cs`) with exact classification, `SafeRounding`, optional verification (`none`, `no_invented_surface`, `rounding_volume`, `exact_quantities`, `topology_preservation`, `input_intent_guard`, `standard`, or comma-separated combinations), optional `BatchUnion` (`off`, `auto`, `force_batched`), optional `SheetExtension` (`off`, `stated_sheets`), optional reduction, and strongly-typed `remediations[]` on every refusal or actionable warning.
 
 ```bash
 # Fast read-only O(V+T) pre-flight check (no boolean, no output file)
@@ -320,7 +342,8 @@ g3cli solid_boolean workpiece.obj sheet.obj cut.obj --op difference \
 
 - **Default policies:** `--policy default` on CLI; `--policy strict_agent` by default over MCP (`g3cli mcp`). Under `strict_agent`, `solid_boolean` refuses before writing `output` with `code: "policy_refused"` (exit `1`, MCP `isError: true`) and structured `remediations[]` whenever `result_kind` is `empty_after_rounding` or `solid_not_clean`, `thin_components_kept > 0`, or `inputs_with_winding_outside_zero_one` is non-empty. Two other result kinds are accepted on purpose: exact empty results (`empty_exact`, eg disjoint inputs of an intersection: the right answer) and `solid_with_contacts` (the exact result, valid, whose only defects are contacts where solids touch at points or along edges; `report.only_contacts` is `true`).
 - **`diagnose_only`:** `solid_boolean --diagnose-only` runs `Diagnose()` like `solid_boolean_diagnose`; it refuses `output` and `policy` with `invalid_arguments` (it writes no file and applies no policy). The verification and reduction parameters are not used by `Diagnose()`.
-- **`report.repaired_inputs`:** one entry for each input that `input_repair` closed. `unclear_shells_filled` counts inner shells that run the same way as the solid around them, `hollow_spaces_put_back` says that a filled hollow space was restored, and `unclear_hollow_spaces` counts filled components that may be hollow spaces. The first two come from the robust repair only.
+- **`report.repaired_inputs`:** one entry for each input that `input_repair` closed. `unclear_shells_filled` counts inner shells that run the same way as the solid around them, `hollow_spaces_put_back` says that a filled hollow space was restored, and `unclear_hollow_spaces` counts filled components that may be hollow spaces. `walls_across_bodies` counts walls in several bodies together, `walls_under_a_hole` closed walls under a hole of the surface around them, hollow spaces or bodies inside out. All but `unclear_hollow_spaces` come from the robust repair only.
+  - `result_losses`, `lost_surface_share`, `lost_open_surface_share`, `thickened_surface_share`, `wrap_missing_volume_share` and `divided_space_share` say what the robust repair knows that it lost of the input, as in the answer of `repair`. Each loss is also named in `warnings`. It is a hint about the repaired copy: the result can be right all the same.
 - **`report.inputs_with_filled_hollows`** lists inputs with a hollow space that is filled only because the solid around it is stored more often than its walls; `report.repair_volume_not_confirmed` is `true` then.
 - **`doubled_parts`** (`read_one_side` by default, `report`, `refuse`): what to do with solids stored with both sides of every triangle, which cancel to nothing in a boolean. `report.doubled_inputs` lists them (`parts`, `open_parts`, `nested_parts`, `unclear_sides`, `triangles`, `volume`, `read_one_side`). Look at the result where `report.repair_volume_not_confirmed` is `true`: which side faces out was a guess there.
 - **`input_roles`:** a list in input order (`a`, `b`, then `more`), separated by `,` or `;`; every entry is `solid` or `sheet` (an empty entry such as `solid,,sheet` is `invalid_arguments`). Only trailing entries can be omitted: inputs after the last entry stay unstated, and a Difference auto-routes an open unstated tool (tried as a sheet first).
@@ -332,7 +355,7 @@ g3cli solid_boolean workpiece.obj sheet.obj cut.obj --op difference \
 
 ## `sheet_extend` & `sheet_extend_diagnose`
 
-Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface.
+Wraps `MeshSheetExtension` (`mesh_ops/MeshSheetExtension.cs`) to diagnose or extend the free rim of an open cutting sheet that stops just short of a closed workpiece's surface. **Experimental:** it often refuses on real sheets, and an accepted extension can miss a curved surface ([measured limits](../../../docs/guides/booleans-cutting.md#a-sheet-that-ends-short-of-the-surface)).
 
 ```bash
 # Read-only rim diagnosis (runs[], max_depth_relative, u_relative_to_workpiece)
@@ -373,7 +396,7 @@ g3cli mitered_offset part.stl part_offset.stl --distance 1.0 --mode outward --mi
 g3cli mitered_offset sheet.obj thick.stl --distance 0.5 --mode double_sided
 ```
 
-- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--outward-octree-drop` (default `false`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
+- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
 - **JSON fields:** `input`, `output`, `mode`, `distance`, `miter_limit`, `offset_status`, `polyhedra_count`, `contacts`, `rounding_clean`, `input_mesh`, `mesh`, `warnings`.
 - **Errors:** returns `empty_mesh` (with `offset_status` and `polyhedra_count`) when an inward offset consumes the entire solid; `cancelled` on cancellation; `operation_failed` for other non-success statuses.
 
@@ -402,9 +425,9 @@ Exact multi-material conformal partition of two or more closed solids in a singl
 g3cli partition "a.stl,b.stl" --output-dir out_mats --output-ext obj --rule lowest_index_wins
 ```
 
-- **Flags:** `inputs` (required, comma-separated paths, at least 2), `--output-dir` (optional; created if absent, writes `mat_<id>.<ext>`), `--output-ext` (default `obj`: `obj`, `stl`, `ply`, `off`, `3mf`, `gltf`, `glb`, `g3mesh`), `--rule` (`lowest_index_wins` default or `exact_occupancy_mask`), `--strict-rounding` (default `true`), `--binary`.
-- **JSON fields:** `input_count`, `rule`, `partition_status`, `rounding_clean`, `material_count`, `materials[]` (`material_id`, `triangles`, `vertices`, `volume` as `{min, max}` around the exact volume before the rounding, optional `output`), `interfaces[]` (each wall between two materials once: `material_id`, `other_id` with 0 for the outside, `area` after the rounding, `triangles`), `warnings`.
-- **Errors:** returns `operation_failed` with `partition_status` on library failure.
+- **Flags:** `inputs` (required, comma-separated paths, at least 2), `--output-dir` (optional; created if absent, writes `mat_<id>.<ext>`), `--output-ext` (default `obj`: `obj`, `stl`, `ply`, `off`, `3mf`, `gltf`, `glb`, `g3mesh`), `--walls-output` (optional `.ply`: all materials in one file, each wall once, with the face properties `material_back` and `material_front`, see [File Formats](../../../docs/guides/file-formats.md#several-materials-in-one-file-materialcomplexio)), `--rule` (`lowest_index_wins` default or `exact_occupancy_mask`), `--strict-rounding` (default `true`), `--binary`.
+- **JSON fields:** `input_count`, `rule`, `partition_status`, `rounding_clean`, `material_count`, `materials[]` (`material_id`, `triangles`, `vertices`, `volume` as `{min, max}` around the exact volume before the rounding, optional `output`), `interfaces[]` (each wall between two materials once: `material_id`, `other_id` with 0 for the outside, `area` after the rounding, `triangles`), `walls_output` (only with the flag), `warnings`.
+- **Errors:** returns `operation_failed` with `partition_status` on library failure, and `invalid_arguments` if `--walls-output` has the name of a material's file in `--output-dir`.
 
 ---
 
@@ -417,8 +440,8 @@ g3cli tolerance_boolean a.stl b.stl --op difference --tolerance 0.05 --certain-o
 ```
 
 - **Flags:** `input_a`, `input_b`, `--op` (`difference` default, `union`, `intersection`), `--tolerance` (required, finite `> 0`), `--certain-output`, `--possible-output`, `--strict-rounding` (default `true`), `--binary`.
-- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `possible_output`, `warnings`.
-- **Errors:** returns `operation_failed` with `tolerance_status` on library failure.
+- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `certain_empty`, `possible_output`, `possible_empty`, `warnings`.
+- **Errors:** returns `write_error` upfront if an output directory does not exist, or `operation_failed` with `tolerance_status` on library failure.
 
 ---
 

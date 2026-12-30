@@ -46,22 +46,31 @@ namespace g3
             max_group_id = 0;
 
             normals = (bNormals && copy.normals != null) ? new DVector<float>() : null;
+            NormalsLeftOut = bNormals && copy.NormalsLeftOut;
             colors = (bColors && copy.colors != null) ? new DVector<float>() : null;
             uv = (bUVs && copy.uv != null) ? new DVector<float>() : null;
             triangle_groups = (copy.triangle_groups != null) ? new DVector<int>() : null;
+
+            ReserveCapacity(copy.VertexCount, copy.TriangleCount, copy.EdgeCount);
 
             // [TODO] if we knew some of these were dense we could copy directly...
 
             NewVertexInfo vinfo = new NewVertexInfo();
             int[] mapV = new_vertex_map(copy.MaxVertexID);
-            foreach ( int vid in copy.vertices_refcount ) {
+            int maxV = copy.vertices_refcount.max_index;
+            for (int vid = 0; vid < maxV; ++vid) {
+                if (!copy.vertices_refcount.isValidUnsafe(vid))
+                    continue;
                 copy.GetVertex(vid, ref vinfo, bNormals, bColors, bUVs);
                 mapV[vid] = AppendVertex(vinfo);
             }
 
             // [TODO] would be much faster to explicitly copy triangle & edge data structures!!
 
-            foreach ( int tid in copy.triangles_refcount ) {
+            int maxT = copy.triangles_refcount.max_index;
+            for (int tid = 0; tid < maxT; ++tid) {
+                if (!copy.triangles_refcount.isValidUnsafe(tid))
+                    continue;
                 Index3i t = copy.GetTriangle(tid);
                 t.a = mapV[t.a]; t.b = mapV[t.b]; t.c = mapV[t.c];
                 int g = (copy.HasTriangleGroups) ? copy.GetTriangleGroup(tid) : InvalidID;

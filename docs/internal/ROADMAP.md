@@ -68,12 +68,10 @@ Status of the bullets below: they were last rewritten on 2026-12-08, and later m
 
 ## Open decisions (owner)
 
-Checked on **2026-12-08**. The decisions below are the ones the coordinator has put to the owner, with the question; the week plan ([plans/week-2026-12-08.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/0771d22c91c80a82c1bb369d8b9a28dbaf85cfb5/docs/plans/week-2026-12-08.md) section 3) lists when each becomes ready.
-
-- **Branch deletion (decided, owner action pending; [plan #1252](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/f30fc4b172493fbbe0a9ee4e6cbbd556a96aa0eb/docs/plans/platform-delete-merged-branches.md)):** the coordinator lists merged/superseded remote branches and the owner deletes them (owner 2026-11-17; sessions cannot delete branches; `runs/*` data branches stay).
-- **Exact pipeline review ideas (`#2153`):** items 8-11 (rigid patch translation (`#2148` is merged), exact-coordinate chaining, small-cell agglomeration, Steiner-free tet export) are parked pending owner go / caller demand.
-- **Pilot-to-production inventory (`#1774`):** optional follow-ups (e.g., running-error-bound / parallel reduction for `BooleanVolumeGradient` moments, `SymbolicTaylor` Stage-1.5 filter) wait on owner prioritization.
-- **Output-changing levers, each ready after its lane's measurement:** `#2226` (adaptive window, heap arity, a raw-triangle budget or a size exception; S1/S2/C3/C1 merged and S3/C4/C5 dropped, ready after combined `runtime-watch` re-measurement); `#2409` for 55928 (a size exception or a pieces budget, after levers 1-4); `#2426` only if its lemma can be neither proved nor guarded (an output difference inside the undecided band); R65 (3D distances above 1e-4 rad: the behaviour of the upstream class); rounding at the budget (`#1047`, `#1630`): which lever to build after B2's lever note, region-at-once retriangulation being an owner topic.
+Open decisions are on the one list of open work, which is kept in the project (checked 2026-12-28). Decided on
+2026-12-28: the mesh repair bar of the beta is holes up to 0.1 % of the surface; tetrahedra without a wrap are "Usable
+with stated limits, closed inputs only"; `#3379` is cured before the beta; `Remesher` and `Reducer` count as robust, with
+the time on large models as a named limit (`#4171`). The week plan is [plans/week-2026-12-28.md](plans/week-2026-12-28.md).
 
 Standing rules (not pending): a Phase 5 item that is not small goes to the owner first (owner 2026-11-03); each port from Geogram (BSD-3, may be read and ported, owner 2026-11-03) or another permissive library is a decision with an A/B ([sources-surveys.md](roadmap/sources-surveys.md#open)). Earlier recorded decision logs (2026-11-17, 2026-11-22) live in the topic subpages and [history.md](roadmap/history.md).
 
@@ -108,7 +106,7 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 - **Phase 1 — Foundation** (targets `net10.0`/`netstandard2.0`, CI, PLY/3MF/glTF I/O, compiled examples). [history.md](roadmap/history.md#phase-1-foundation)
 - **Takeover of abandoned work, stages 0–3 (2026-10-31).** [history.md](roadmap/history.md#stages-0-to-3)
 - **Exact Boolean 1.0 (2026-11-01), 2.0/2.1 (2026-11-11), and 3.0 (2026-11-18).** [exact-boolean.md](roadmap/exact-boolean.md)
-- **Alpha Wrap 2.0 (2026-11-09), 3.0 (2026-11-18), `SnapToInput` (`#1988`), and feature-pass K corners (`#2105`).** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
+- **Alpha Wrap 2.0 (2026-11-09), 3.0 (2026-11-18), `FitToInput` (`#4485`; its first step is the snap of `#1988`), and feature-pass K corners (`#2105`).** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
 - **Reducer / Remesher 2.0 (2026-11-09), Phase 2 safe preset (`#1085`), `RemeshQualityPass`, `CertifiedRemesher`, and `QuadRemesher` stages 1–5.** [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md), [QUAD_REMESHING.md](design/QUAD_REMESHING.md)
 - **Phase 3 — Parameterization & Geodesics** (UV atlas, BFF/ARAP/SLIM/Spectral/FoldoverFree, `IntrinsicTriangulation` + integer coordinates `#1311`, heat/exact polyhedral geodesics, FlipOut paths & Bezier curves). [parameterization-geodesics.md](roadmap/parameterization-geodesics.md#done--history)
 - **Phase 4 — CLI / MCP (`g3cli`), analysis metrics, Clipper2 vendored 2.0 (`#851`), browser demos (`demos/G3Demos`).** [platform.md](roadmap/platform.md)

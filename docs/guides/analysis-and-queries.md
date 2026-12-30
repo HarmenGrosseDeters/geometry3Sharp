@@ -4,6 +4,66 @@ This guide covers mesh measurements, 3D spatial trees and batch queries (`DMeshA
 
 ---
 
+## Common tasks
+
+The samples assume `using g3; using gs;`, a `DMesh3 mesh` of your own and a `Vector3d point`.
+
+| I want to | Go to |
+|---|---|
+| Volume and area | [Measure](#volume-and-area) |
+| Nearest point, ray hit, inside test | [Queries](#nearest-triangle-ray-hit-inside) |
+| Wall thickness | [Thickness](#wall-thickness) |
+| The height of a surface over a plan point | [Heights](#all-levels-of-a-surface-over-a-plan-point-meshsheetquery2d-experimental) |
+| Convex hull and tight box | [Hull](#hull-and-oriented-box) |
+| Compare two meshes | [Comparison](#comparison-quality--shape-analysis) |
+| Find when two moving meshes touch | [Collision](#continuous-collision-detection-ccd) |
+
+### Volume and area
+
+```csharp
+Vector2d volumeArea = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex);
+```
+
+`x` is the volume (for a closed mesh), `y` the area.
+
+### Wall thickness
+
+```csharp
+var wt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.Ray };
+if (wt.Compute()) {
+    DeviationStatistics s = wt.Statistics;   // over the triangle values, weighted by area
+    Console.WriteLine($"min {s.Min} median {s.Median} mean {s.Mean} max {s.Max}");
+}
+```
+
+The single values are in `wt.TriangleThickness` (by triangle id) and `wt.VertexThickness` (by vertex id), `NaN` where no ray gave one. `wt.ThinTriangles(1.0)` lists the triangles thinner than 1.
+
+### Nearest triangle, ray hit, inside
+
+```csharp
+var tree = new DMeshAABBTree3(mesh, autoBuild: true);
+int nearest = tree.FindNearestTriangle(point);
+int hit = tree.FindNearestHitTriangle(new Ray3d(point, Vector3d.AxisZ));
+bool inside = tree.IsInside(point);   // closed meshes without self-intersections
+```
+
+`FindNearestHitTriangle` returns `DMesh3.InvalidID` for no hit. More:
+[guarantees of the queries](#important-spatial-query-guarantees).
+
+### Hull and oriented box
+
+```csharp
+var hull = new ConvexHull3(mesh.Vertices().ToList());
+if (hull.Compute()) {
+    DMesh3 result = hull.Result;
+}
+var box = new ContOrientedBox3(mesh.Vertices());
+```
+
+More: [convex hull and oriented box](#exact-3d-convex-hull-convexhull3--oriented-bounding-box-contorientedbox3).
+
+---
+
 ## Core Measurements & 3D Spatial Queries
 
 - **Namespace & classes:** `g3.MeshMeasurements`, `g3.MeshQueries`, `g3.DMeshAABBTree3`, `g3.PointHashGrid3d<T>`, `g3.PointAABBTree3`, `g3.MeshBatchQueries`
@@ -27,7 +87,18 @@ double winding = tree.WindingNumber(point);    // ~1 inside, ~0 outside (works o
 
 - **Watertight exact ray hits (`IntrRay3Triangle3` / `FindNearestHitTriangle`):** Hit/miss decisions use exact `Orient3d` predicates with no parallel epsilon; rays hitting shared edges or vertices never leak through cracks, and ties return the lowest triangle ID (matching linear search and invariant under power-of-two scaling).
 - **Exact parity `IsInside`:** Uses symbolic perturbation (Simulation of Simplicity) so rays passing through edges or vertices count each crossing once. Valid for closed meshes without self-intersections; use `WindingNumber` or `FastWindingNumber` on open or broken meshes.
-- **Exact ray-plus-boundary `WindingNumber` & `MeshWindingNumberGrid`:** Uses an exact symbolically perturbed `+x` ray plus the coupled Antipodal/FEWN exterior-edge boundary sum (`ExactPredicates.Orient2d`/`Orient3d`), returning exact integers in `O(log F)` on closed meshes (including unwelded closed STL soups) for points off the surface, reusing one `+x` line traversal per row in `MeshWindingNumberGrid`, and remaining `2^k` scale-invariant across extreme/mixed exponents. Opt-in exact winding is also available on `WindingNumberOctree` / `MeshWindingNumberSolidify` / `MeshWindingNumberBoolean` (`UseExactWinding = true`), `MeshBatchQueries.IsInsideBatch` (`InsideMethod.ExactWindingNumber`), and `MeshDeviation` (`Signs.ExactWindingNumber`); on a true triangle soup (boundary edges >= triangles and more than 64 triangles) the winding number is the floating-point solid-angle sum, not exact; on an open mesh the value is the integer crossing count plus the boundary angles, each within 2e-13 (also for a point arbitrarily close to an open edge), so a decision `> 0.5` is exact except where the exact winding number is within about `2e-13 * |∂M| / 2π` of 0.5; a point exactly on a triangle of the mesh has the principal value (the mean of the two sides, the limit of the average over a small sphere; independent of the coordinate axes; independent of the order of the triangles and of their corners bit for bit everywhere on the surface, also on creases, corners, cone apexes and open meshes (not on a disconnected triangle soup, |∂M| >= F: there the direct solid-angle sum runs in the tree's triangle order, which follows the input order), and the same bits at every power-of-two scale, also across extreme exponents; the cost is O(n log n) for n triangles through the point): exactly n + 1/2 on a flat face of a closed mesh (inside a triangle and on its inner edges and vertices), however many planes of other bodies pass through the point, 0.25 on a cube edge and 0.125 at its corner (the dihedral and solid-angle fractions, rounded within the bound of the edge angles), 0 on a single triangle or flat sheet, so a threshold `> 0.5` is false on a flat face (Outside, deterministically), `>= 0.5` counts it as inside, reflex edges and corners are above one half and convex ones below (a corner with both kinds of edges can be on either side, eg 0.375 at the end of the reflex edge of an L-prism); on a crease, a corner or an open mesh the value is real-valued and within the same bound as off the surface, an exact tie there is not guaranteed; threshold queries on large-boundary open meshes (`|∂M| >= 500`) automatically use certified hierarchical boundary clustering with exact fallback.
+- **Exact ray-plus-boundary `WindingNumber` & `MeshWindingNumberGrid`:** Uses an exact symbolically perturbed `+x` ray plus the coupled Antipodal/FEWN exterior-edge boundary sum (`ExactPredicates.Orient2d`/`Orient3d`), returning exact integers in `O(log F)` on closed meshes (including unwelded closed STL soups) for points off the surface, reusing one `+x` line traversal per row in `MeshWindingNumberGrid`, and remaining `2^k` scale-invariant across extreme/mixed exponents.
+
+- **Exact winding elsewhere (opt-in):** `UseExactWinding = true` on `WindingNumberOctree`, `MeshWindingNumberSolidify` and `MeshWindingNumberBoolean`; `InsideMethod.ExactWindingNumber` for `MeshBatchQueries.IsInsideBatch`; `Signs.ExactWindingNumber` for `MeshDeviation`.
+- **Where the value is not exact:**
+  - On a true triangle soup (at least as many boundary edges as triangles, and more than 64 triangles) it is a floating-point solid-angle sum.
+  - On an open mesh it is the crossing count plus the boundary angles, each within 2e-13. A decision `> 0.5` is exact except within about `2e-13 * |∂M| / 2π` of 0.5.
+- **A point exactly on a triangle:** you get the mean of the two sides, the same at every power-of-two scale.
+  - On a flat face of a closed mesh it is exactly n + 1/2, so `> 0.5` says outside and `>= 0.5` inside.
+  - It is 0.25 on a cube edge, 0.125 at its corner and 0 on a single triangle or flat sheet. Reflex edges are above one half, convex ones below.
+  - On a crease, a corner or an open mesh an exact tie is not guaranteed.
+  - The order of triangles and corners does not change the value, except on a disconnected soup.
+- **Cost:** O(n log n) for n triangles through the point. On open meshes with `|∂M| >= 500`, threshold queries cluster the boundary, with an exact fallback.
 - **Scale-free `DMeshAABBTree3` & `FastWindingNumber`:** Bounding boxes are stored in `double` (accurate at UTM coordinates) with scale-relative padding (`2^-40`), and `FastWindingNumber` is scale-free across `2^-200..2^200`. Rebuild trees after modifying their mesh. A `TriangleFilterF` holds for every query; the winding numbers then add up the passing triangles one by one, so for many of them build a tree of the submesh.
 - **Batch queries (`MeshBatchQueries`):** Evaluates large sets of rays (of any origins, eg the rays of a pinhole camera for a depth image, which the caller generates), nearest-point queries, and inside tests (`Crossings`, `WindingNumber`, `ExactWindingNumber`) in parallel with deterministic order-independent output.
 
@@ -54,7 +125,11 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 
 - **IDs & mutation:** Bulk IDs match input positions; `Insert` returns a new ID and expands bounds; `Remove` never renumbers IDs or shrinks bounds. Failed validation consumes no ID.
 - **Rectangle & segment queries:** Rectangle queries return exact inclusive AABB hits. Core segment queries test AABBs padded by `0.0002` (candidate filter); `SegmentQuadtree2d.QueryIntersections` tests exact closed-segment intersections including collinear overlaps and touches. Build `SegmentQuadtree2d` from vertices/edges or `Insert(a, b)` when exact endpoint hits matter (`Segment3d` rounds endpoints).
-- **Height interpolation (`TriangleQuadtree2d.TryGetHeight`):** Containment uses exact 2D orientation signs. All exact hits take precedence over tolerance hits; the lowest ID breaks ties, among overlapping exact hits as among tolerance hits (whatever the order of building and inserting); tolerance hits use absolute XY Euclidean distance and clamp to the nearest boundary point so interpolated height stays inside the triangle's `z` range. Zero-area triangles produce no height. A height outside the finite range would throw `ArithmeticException`; it is a guard: the height stays within the triangle's `z` range (up to rounding), so it is finite for finite input.
+- **Height interpolation (`TriangleQuadtree2d.TryGetHeight`):** Containment uses exact 2D orientation signs.
+
+  All exact hits take precedence over tolerance hits; the lowest ID breaks ties, among overlapping exact hits as among tolerance hits (whatever the order of building and inserting); tolerance hits use absolute XY Euclidean distance and clamp to the nearest boundary point so interpolated height stays inside the triangle's `z` range. Zero-area triangles produce no height.
+
+  A height outside the finite range would throw `ArithmeticException`; it is a guard: the height stays within the triangle's `z` range (up to rounding), so it is finite for finite input.
 - **Zero-allocation & concurrency:** Buffer-taking queries clear the output buffer first; pre-size buffers or use struct visitors (`IQuadtreeVisitor2d`) for zero-allocation traversal. Concurrent read-only queries with separate caller-owned buffers are safe; inserts/removals must not overlap queries.
 - **Validation:** Coordinates must be finite, boxes ordered, and tolerances finite and non-negative (`maxDistance` on nearest queries may be `+Infinity`). `parallelBuild` affects build speed only, not query semantics.
 
@@ -91,7 +166,13 @@ SheetQueryStatus status = query.Query(new Vector2d(3, 1), hits, walls);
 
 ### Notes on Key Metrics
 
-- **`MeshWallThickness` and the nesting of closed shells (#1609):** `OrientInvertedParts` (default true) reads the nesting by parity (`MeshPostRepairCleanup.FindInvertedComponents`): a closed shell inside an odd number of others is a cavity and its wall normals are reversed. An outward shell inside another (an insert in a housing) is taken as a cavity too; both readings are legitimate, so nothing is refused and the thicknesses follow the parity one. `ComponentsFlippedByNesting` counts the shells that are outward by their own volume and are reversed (0 for a real cavity, a mesh without a nested shell, and with `OrientInvertedParts` false), so a caller can tell; an insert in a housing with both shells inside-out is not seen (only the housing is flagged, count 0; the limit of `MeshRobustRepair`, #1566). The same count for the references of `MeshRepairMetrics` (`VolumeIoU`, which keeps the parity reading) is `MeshRepairMetrics.ComponentsFlippedByNesting`, and the IoU of the parity reading and the plain union of the shells `MeshRepairMetrics.NestingReadingsIoU`.
+- **`MeshWallThickness` and the nesting of closed shells (#1609):** `OrientInvertedParts` (default true) reads the nesting by parity (`MeshPostRepairCleanup.FindInvertedComponents`): a closed shell inside an odd number of others is a cavity and its wall normals are reversed.
+
+  An outward shell inside another (an insert in a housing) is taken as a cavity too; both readings are legitimate, so nothing is refused and the thicknesses follow the parity one.
+
+  `ComponentsFlippedByNesting` counts the shells that are outward by their own volume and are reversed (0 for a real cavity, a mesh without a nested shell, and with `OrientInvertedParts` false), so a caller can tell; an insert in a housing with both shells inside-out is not seen (only the housing is flagged, count 0; the limit of `MeshRobustRepair`, #1566).
+
+  The same count for the references of `MeshRepairMetrics` (`VolumeIoU`, which keeps the parity reading) is `MeshRepairMetrics.ComponentsFlippedByNesting`, and the IoU of the parity reading and the plain union of the shells `MeshRepairMetrics.NestingReadingsIoU`.
 - **Cost of `InscribedSphere` (#1939):** on a surface that is nearly spherical around the ball's centre, eg a sphere or a ball-like part, no triangle can be pruned. The first ball sits almost at the centre, and every triangle lies close to its surface. Each query then costs O(N) and the whole mesh O(N²): a ball of 17k triangles takes tens of seconds, while `Ray` takes well under a second. Use `CancelF` for a time limit, or `Ray` where a ray thickness suffices. Thin parts (plates, bars, walls) stay local and fast.
 
 - **`MeshFidelityMetrics`:** Catches defects that Hausdorff distance and raw volume IoU miss—such as reversed normal patches, smoothed-away sharp edges, or lost components. Outer volume IoU compares against the solid bounded by the input's outer faces (ignoring interior faces, nested shells, and double-sided sheets).
@@ -112,8 +193,10 @@ SheetQueryStatus status = query.Query(new Vector2d(3, 1), hits, walls);
 - **Overlapping start (`MeshSweepCollision`):** surfaces that cross at `t = 0` are a `Collision` at time 0, decided exactly. `Contacts` lists the crossing edges as `SweepContactKind.EdgeTriangle`, in a self sweep too. A part wholly inside the other mesh's solid touches no surface: set `SolidParts = true` (closed, oriented meshes) to report it as `VertexInSolid`.
 - **First contact or all pairs:** the default (`CollectAll = false`) stops at the first contact and stays fast for motions of many times the mesh size. `CollectAll = true` returns every candidate pair of the whole step, and their number can grow with the product of the triangle counts. `SubSteps` applies to `CollectAll = true` only.
 - **Straight-line translation, diagnostics, and cancellation (`MeshSweepCollision`):** **Experimental:** these members may change. Use `new MeshSweepCollision(movingMesh, translation, stationaryMesh)` (and `SetTranslation`) to sweep one rigidly translating mesh against a stationary mesh without allocating per-vertex end-position arrays, `Error` for the reason behind `InvalidInput` or `Cancelled`, and `CancelF` to stop long sweeps early (`MeshSweepStatus.Cancelled`).
-- **Contact only at the end (`MeshSweepCollision`):** **Experimental.** With `ExactCertification` and `AllowTerminalContact = true`, a sweep whose first contact is exactly at `t = 1` (a part seated flush against its mate) returns `MeshSweepStatus.TerminalContactOnly` instead of `Collision`; `Contacts` holds the touching pairs (with `CollectAll` all candidates; see `ExactTime`). With `SolidParts` it also proves that the solids overlap at no time, `t = 1` included. It needs `Options.TimeLimit == 1`. The answer is for the stored end positions: where `v + translation` is rounded, a flush face can arrive slightly early (`Collision`) or stop short (`NoCollision`).
-- **Benchmark note:** On synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`. On the real-data ToI sample `n-body-simulation/18ee` (41,036 EE queries vs `mma_bool`, independent review, 2026-12-20), conservative CCD had `1` false positive (`q7669`) and exact CCD had `0` FP / `0` FN (`177 ms` max; cost ratio not measured on `18ee`) — worth it only where a single false positive matters.
+- **Contact only at the end (`MeshSweepCollision`):** **Experimental.** With `ExactCertification` and `AllowTerminalContact = true`, a sweep whose first contact is exactly at `t = 1` (a part seated flush against its mate) returns `MeshSweepStatus.TerminalContactOnly` instead of `Collision`; `Contacts` holds the touching pairs (with `CollectAll` all candidates; see `ExactTime`).
+
+  With `SolidParts` it also proves that the solids overlap at no time, `t = 1` included. It needs `Options.TimeLimit == 1`. The answer is for the stored end positions: where `v + translation` is rounded, a flush face can arrive slightly early (`Collision`) or stop short (`NoCollision`).
+- **Which one:** on the benchmarks ([CcdBenchmark](../../benchmarks/CcdBenchmark)), exact certification removed no false positive on synthetic sweeps and cost about 4 to 9 times as much. On one real-data sample the conservative test had one false positive in 41,036 queries and the exact one none. Use it where a single false positive matters.
 - **Further reading:** [CCD.md](../internal/design/CCD.md), [EXACT_CCD.md](../internal/design/EXACT_CCD.md)
 
 ```csharp
