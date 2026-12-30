@@ -55,15 +55,15 @@ Steps for `2.0.0-beta.1`, in this order:
    on it without `batch` (all jobs, the full net48 suite included) and `nightly` ("Run workflow"). Both must be green.
    A docs-only commit after those runs is fine; the tag then goes on the last commit that changed code.
 2. Check the known limits of the [notes](release-notes-draft.md) against the pull requests merged since their last check.
-3. In a clean checkout of that commit:
-   `dotnet pack geometry3Sharp_netstandard.csproj -c Release -o out -p:ContinuousIntegrationBuild=true` and the same
-   for `addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj`. Without the switch the dlls and symbol files
-   hold the path of the build folder. Check: unzip every package file and search for the full path of the checkout
-   (`grep -rla "$PWD" <unzipped>`); nothing may match.
-4. Run both package smoke tests (`tests/PackageSmokeTest`, `tests/Clipper2PackageSmokeTest`; commands in `CLAUDE.md`,
-   with `-p:G3PackageVersion=2.0.0-beta.1`).
-5. Owner (a cloud session may not create tags or releases): create the tag `v2.0.0-beta.1` on that commit and the GitHub release, marked as a pre-release, with the text of the
-   notes; attach the `.nupkg` and `.snupkg` files. Nothing goes to NuGet.
+3. Start the workflow `release` by hand (Actions tab, "Run workflow") with the full commit SHA, the version and `dry_run`
+   on. It checks that the commit is on `master`, that the version matches the csproj files and that tag and release are
+   new; it packs both packages, searches them for the build path, runs both package smoke tests and takes the text of the
+   [notes](release-notes-draft.md) from that commit. Look at the files in the run's artifact `release`.
+4. Start it again with the same inputs and `dry_run` off. It does the same and then creates the tag
+   `v<version>` on the commit and the GitHub pre-release with the text and the package files. Nothing goes to NuGet.
 
-Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. A release
-workflow would be a CI change and is the owner's decision; it is not needed for the first release. Only the owner creates the tag and publishes the release.
+A release by hand, if the workflow cannot publish: `dotnet pack` both projects with
+`-p:ContinuousIntegrationBuild=true`, then create the tag and a pre-release on the release page and attach the files.
+
+Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. The release workflow
+(owner 2026-12-30) is started by hand only; a release is published only on the owner's word.
