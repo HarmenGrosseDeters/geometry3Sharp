@@ -568,19 +568,26 @@ namespace gs
         {
             return WithWalls(reading, given, result, checkSelfIntersections, cancelF, out _, keep: keep);
         }
-        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null)
+        public static DMesh3 WithWalls(DMesh3 reading, DMesh3 given, DMesh3 result, bool checkSelfIntersections, Func<bool> cancelF, out Counts counts, bool ofAWall = false, MeshRobustRepairResolves keep = null, bool closedOnly = false)
         {
             Shell[] shells = judge(reading, given, result, true);
             counts = count(shells);
             var filled = new List<Shell>();
             foreach (Shell s in shells)
-                if (s.Kind == Kinds.HollowFilled)
+                if (s.Kind == Kinds.HollowFilled && (closedOnly == false || is_closed(reading, s.Triangles)))
                     filled.Add(s);
             if (filled.Count == 0)
                 return null;
             // (KeepExactOnLoss asks for the walls of the fallback's result once per refused result, and the end of the repair for those of the one that stands)
-            return keep == null || keep.KeepsPutBack == false ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep)
+            return keep == null || keep.KeepsPutBack == false || closedOnly ? put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep)
                 : keep.PutBack(new[] { reading, given, result }, checkSelfIntersections, ofAWall, cancelF, () => put_walls_back(reading, result, shells, filled, checkSelfIntersections, cancelF, ofAWall, keep));
+        }
+        static bool is_closed(DMesh3 m, int[] triangles)
+        {
+            return Array.TrueForAll(triangles, t => {
+                Index3i e = m.GetTriEdges(t);
+                return m.IsBoundaryEdge(e.a) == false && m.IsBoundaryEdge(e.b) == false && m.IsBoundaryEdge(e.c) == false;
+            });
         }
         // the result with the walls of the filled spaces, those that fit; null: none does
         static DMesh3 put_walls_back(DMesh3 reading, DMesh3 result, Shell[] shells, List<Shell> filled, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
@@ -654,6 +661,10 @@ namespace gs
                 return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, cancelF, ofAWall, keep) == null ? null
                     : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, cancelF, ofAWall, keep);
             });
+            // (those left that touch another part of the input at a point or along edges. Not a torn wall: what closes it can be another shape than the space)
+            List<DMesh3> left = cancelF() ? new List<DMesh3>() : plain.FindAll(wall => done.Contains(wall) == false && is_closed(reading, wallOf[wall]));
+            if (left.Count > 0)
+                put(touching_walls(reading, left, wallOf), (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF, ofAWall, keep, true));
             return cancelF() ? null : all;
         }
         const int MaxTries = 128;
@@ -1121,7 +1132,7 @@ namespace gs
 
         // result without the solids of the walls, but with the bodies in them and the parts (components of reading) that go through them, by an exact boolean; null
         // if that is not clean
-        static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep)
+        static DMesh3 cut_out(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, List<int[]> parts, bool checkSelfIntersections, Func<bool> cancelF, bool ofAWall, MeshRobustRepairResolves keep, bool touching = false)
         {
             if (walls.Count == 0 || cancelF())
                 return null;
@@ -1141,7 +1152,40 @@ namespace gs
             open_faces(opened, result);
             // (two walls of a group are never in each other: put_back finds that not clean. So the hollow space of a body in the space is in hollows, or is cut out after this one)
             var cut = new ExactMeshBoolean(new[] { result, opened, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3]) { ReadOneSide = false, RefuseInsideOutInputs = false, SafeRounding = true };
-            return cut.Compute() && cut.Result.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections) == "" ? cut.Result : null;
+            return cut.Compute() && cut.Result.TriangleCount > 0 ? clean(cut.Result, checkSelfIntersections, touching) : null;
+        }
+
+        // m if it is clean; touching: or with its touching walls taken apart, as the exact resolve does it, if it is clean then. Else null
+        // (a wall that touches the surface around it, or another wall, at a point or along edges, #4098: the two cross there by the exact test)
+        static DMesh3 clean(DMesh3 m, bool checkSelfIntersections, bool touching)
+        {
+            string reason = MeshRobustRepair.NotCleanReason(m, checkSelfIntersections);
+            if (reason == "" || touching == false || reason != "self-intersections")
+                return reason == "" ? m : null;
+            var apart = new DMesh3(m, true);
+            MeshRobustRepair.SeparateTouchingVertices(apart, MeshRobustRepair.DefaultSeparateFraction);
+            return MeshRobustRepair.NotCleanReason(apart, checkSelfIntersections) == "" ? apart : null;
+        }
+
+        // the walls (triangles of m) with a corner at the place of a corner of another component of m
+        static List<DMesh3> touching_walls(DMesh3 m, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
+        {
+            var comps = new MeshConnectedComponents(m);
+            comps.FindConnectedT();
+            var partsAt = new Dictionary<Vector3d, int>();      // (-1: more than one)
+            for (int i = 0; i < comps.Count; ++i) {
+                foreach (int t in comps[i].Indices)
+                    for (int k = 0; k < 3; ++k) {
+                        Vector3d p = m.GetTriVertex(t, k);
+                        partsAt[p] = partsAt.TryGetValue(p, out int other) && other != i ? -1 : i;
+                    }
+            }
+            return walls.FindAll(wall => Array.Exists(wallOf[wall], t => {
+                for (int k = 0; k < 3; ++k)
+                    if (partsAt.TryGetValue(m.GetTriVertex(t, k), out int part) && part == -1)
+                        return true;
+                return false;
+            }));
         }
 
         // Moves the faces of the walls (outward) that lie in the surface of result out of it, by 2^-30 of its size. In one plane up to the rounding of their

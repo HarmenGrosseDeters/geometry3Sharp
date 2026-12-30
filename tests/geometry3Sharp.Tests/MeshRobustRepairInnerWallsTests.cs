@@ -16,11 +16,14 @@ namespace geometry3Sharp.Tests
         sealed class Scene
         {
             public readonly DMesh3 Mesh = new DMesh3();
+            public readonly List<(Vector3d Center, double Half, double SpaceHalf)> Bodies = new List<(Vector3d, double, double)>();
             readonly Random r;
             readonly bool loose;        // each triangle with its own corners
+            readonly double damage;     // times the holes
 
-            public Scene(int seed)
+            public Scene(int seed, double damage = 1)
             {
+                this.damage = damage;
                 r = new Random(seed);
                 DMesh3 outer = Box(Vector3d.Zero, 5, 2 + r.Next(3), false);
                 loose = r.Next(4) != 0;
@@ -39,11 +42,14 @@ namespace geometry3Sharp.Tests
                         Needle(wall, c, r.Next(3) == 0 ? -1 : 1);
                     if (r.Next(4) == 0) continue;
                     double halfBody = half * (0.3 + 0.4 * r.NextDouble());
+                    Bodies.Add((c, halfBody, 0.0));
                     DMesh3 body = Box(c, halfBody, 1 + r.Next(3), false);
                     Tear(body, r.Next(2) == 0 ? 0 : 0.2 * r.NextDouble());
                     if (r.Next(4) != 0) Strip(wall, body);
                     if (r.Next(5) == 0) continue;
-                    DMesh3 space = Box(c, halfBody * (0.3 + 0.4 * r.NextDouble()), 1 + r.Next(3), true);
+                    double halfSpace = halfBody * (0.3 + 0.4 * r.NextDouble());
+                    Bodies[Bodies.Count - 1] = (c, halfBody, halfSpace);
+                    DMesh3 space = Box(c, halfSpace, 1 + r.Next(3), true);
                     Tear(space, r.Next(2) == 0 ? 0 : 0.25 * r.NextDouble());
                     if (r.Next(4) != 0) Strip(body, space);
                     if (r.Next(2) == 0) Strip(wall, space);
@@ -64,7 +70,7 @@ namespace geometry3Sharp.Tests
             {
                 var part = new DMesh3(m);
                 foreach (int t in m.TriangleIndices())
-                    if (r.NextDouble() < share) part.RemoveTriangle(t);
+                    if (r.NextDouble() < damage * share) part.RemoveTriangle(t);
                 if (loose == false) MeshEditor.Append(Mesh, part);
                 else foreach (int t in part.TriangleIndices()) Tri(m.GetTriVertex(t, 0), m.GetTriVertex(t, 1), m.GetTriVertex(t, 2));
             }
@@ -116,6 +122,61 @@ namespace geometry3Sharp.Tests
             Assert.True(ok, r.ResultReason);
             Assert.Equal(0, r.HollowSpacesFilled);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
+        // (#4098: a strip between two walls is closed by itself, and touches a torn wall along an edge. The torn walls that are put back without it are put back with it, too)
+        [Theory]
+        [InlineData(2)]
+        [InlineData(6)]
+        [InlineData(21)]
+        [InlineData(80)]
+        public void StripsBetweenTornWalls_DoNotRefuseTheResult(int seed)
+        {
+            var r = new MeshRobustRepair(new Scene(seed).Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
+        // (what closes the torn wall of a space that touches others is not always the shape of the space: cut out exactly, it was accepted with the space in the body solid)
+        [Fact]
+        public void ATornWallThatTouchesOthers_IsNotCutOut()
+        {
+            var r = new MeshRobustRepair(new Scene(23).Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            Assert.False(r.Apply());
+            Assert.StartsWith(MeshRobustRepair.HollowFilled, r.ResultReason);
+        }
+
+        // (where the sides at an edge are not solid and empty in turn, walls are not told apart: joined all the same, a torn wall became part of another one and its space was called filled)
+        [Fact]
+        public void SidesThatAreNotSolidAndEmptyInTurn_AreNotToldApart()
+        {
+            var r = new MeshRobustRepair(new Scene(111, 0.1).Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(0, r.HollowSpacesFilled);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
+        // (of the reading that takes touching walls apart only the closed ones are put back: a torn one has other triangles at its edges there, and what closes it cut a corner off a body)
+        [Fact]
+        public void TornWalls_ArePutBackAsTheWeldedReadingHasThem()
+        {
+            var scene = new Scene(64);
+            var r = new MeshRobustRepair(scene.Mesh) { ExactResolve = false, SolidifyResolution = 48, AlphaWrapFallback = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            var tree = new DMeshAABBTree3(r.Mesh, true);
+            var at = new Random(1);
+            foreach ((Vector3d center, double half, double spaceHalf) in scene.Bodies) {
+                int asked = 0, solid = 0;
+                while (asked < 400) {
+                    var d = new Vector3d(2 * at.NextDouble() - 1, 2 * at.NextDouble() - 1, 2 * at.NextDouble() - 1) * half;
+                    if (d.MaxAbs < spaceHalf)
+                        continue;
+                    ++asked;
+                    if (tree.WindingNumber(center + d) > 0.5) ++solid;
+                }
+                Assert.InRange(solid, 380, 400);
+            }
         }
     }
 }
