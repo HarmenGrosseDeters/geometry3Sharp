@@ -88,7 +88,7 @@ namespace g3
 
         /// <summary>
         /// Simplifies a general or open mesh copy using <see cref="Reducer"/> with self-intersection prevention enabled
-        /// by default and boundary shape preserved. Never mutates <paramref name="mesh"/>.
+        /// by default and boundary shape preserved, with the warnings of <see cref="SolidOps.Simplify"/>. Never mutates <paramref name="mesh"/>.
         /// </summary>
         public static GeometryResult<DMesh3> Simplify(
             DMesh3 mesh,
