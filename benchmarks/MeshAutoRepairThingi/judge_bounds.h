@@ -273,7 +273,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
         }
     }
 
-    double lost = 0.0, buried = 0.0, lid = 0.0, added = 0.0, emptied = 0.0, filled = 0.0, unopened = 0.0, under = 0.0, walls = 0.0, farthest = 0.0, open = 0.0, area = 0.0;
+    double lost = 0.0, buried = 0.0, lid = 0.0, added = 0.0, emptied = 0.0, filled = 0.0, unopened = 0.0, under = 0.0, walls = 0.0, small = 0.0, farthest = 0.0, open = 0.0, area = 0.0;
     size_t pieces = 0;
     for (const Object& x : obj) {
         const double d = x.box.diag();
@@ -290,18 +290,27 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
             Piece& q = h.far[i];
             q.front = q.seen && outer_behind(q.p, q.n) > 0.5;       // the outer side of the file lies behind it
         });
-        auto top = [&](const std::vector<Piece>& P, auto ok) {
+        // a place of lost or new surface counts only if it reaches deeper than the tolerance of the whole file; a shallower one on a small object is `small`
+        auto counts = [&](const Place& g, const std::vector<Piece>& P, const TriBvh& other) {
+            const double t = kTol * o.diag;
+            for (int i : g.pieces)
+                if (other.nearest_dist2(P[i].p) > t * t) return true;
+            small = std::max(small, g.size);
+            return false;
+        };
+        auto top = [&](const std::vector<Piece>& P, bool deep, auto ok) {
             std::vector<int> u;
             for (size_t i = 0; i < P.size(); ++i)
                 if (P[i].seen && ok(P[i])) u.push_back(static_cast<int>(i));
             double best = 0.0;
-            for (const Place& g : places_of(P, u, d)) best = std::max(best, g.size);
+            for (const Place& g : places_of(P, u, d))
+                if (g.size > best && (!deep || counts(g, P, &P == &f.far ? to : ti))) best = g.size;
             return best;
         };
-        lost = std::max(lost, top(f.far, [](const Piece& q) { return !q.inside; }));
-        buried = std::max(buried, top(f.far, [](const Piece& q) { return q.inside && q.front; }));
-        added = std::max(added, top(h.far, [](const Piece&) { return true; }));
-        lid = std::max(lid, top(h.far, [](const Piece& q) { return q.front; }));
+        lost = std::max(lost, top(f.far, true, [](const Piece& q) { return !q.inside; }));
+        buried = std::max(buried, top(f.far, false, [](const Piece& q) { return q.inside && q.front; }));
+        added = std::max(added, top(h.far, false, [](const Piece&) { return true; }));
+        lid = std::max(lid, top(h.far, true, [](const Piece& q) { return q.front; }));
 
         // 3b. new surface that closes no opening. Added material: the place lies on the outer side of the file, and less than half of its border (pieces hardly farther than
         // the tolerance) runs along an open edge. Taken material: the new surface at a lost place, so that a dent counts by the larger of its two surfaces. A lid through which
@@ -343,7 +352,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
                     a.hi[k] += 2.0 * kTol * d;
                 }
                 for (int i : l.pieces) b.expand(f.far[i].p);
-                if (a.overlaps(b)) under = std::max(under, g.size);
+                if (a.overlaps(b) && g.size > under && counts(g, h.far, ti)) under = g.size;
             }
         for (const Place& g : places_of(h.far, above, d)) {
             double border = 0.0, along = 0.0;
@@ -353,7 +362,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
                 border += q.area;
                 if (by_rim(q.p)) along += q.area;
             }
-            if (2.0 * along < border || border == 0.0) unopened = std::max(unopened, g.size);
+            if ((2.0 * along < border || border == 0.0) && g.size > unopened && counts(g, h.far, ti)) unopened = g.size;
         }
 
         // 5a. walls of hollow spaces that nobody sees from outside: in the file (one side solid, the other empty) and not in the result, or new in the result
@@ -450,7 +459,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
             m = std::max(m, c * norm(e) / d);
         }
     }
-    std::printf("{\"objects\":%zu,\"front\":%.5f,\"lost\":%.5f,\"buried\":%.5f,\"added\":%.5f,\"lid\":%.5f,\"emptied\":%.5f,\"filled\":%.5f,\"unopened\":%.5f,\"under\":%.5f,\"walls\":%.5f,\"farthest\":%.9g,\"farthest_share\":%.5f,\"open\":%.5f,\"pieces\":%zu}\n", obj.size(), seen > 0.0 ? front / seen : 0.0, lost, buried, added, lid,
-                emptied, filled, unopened, under, walls, farthest, farthest / o.diag, open / std::max(area, 1e-300), pieces);
+    std::printf("{\"objects\":%zu,\"front\":%.5f,\"lost\":%.5f,\"buried\":%.5f,\"added\":%.5f,\"lid\":%.5f,\"emptied\":%.5f,\"filled\":%.5f,\"unopened\":%.5f,\"under\":%.5f,\"walls\":%.5f,\"small\":%.5f,\"farthest\":%.9g,\"farthest_share\":%.5f,\"open\":%.5f,\"pieces\":%zu}\n", obj.size(), seen > 0.0 ? front / seen : 0.0, lost, buried, added, lid,
+                emptied, filled, unopened, under, walls, small, farthest, farthest / o.diag, open / std::max(area, 1e-300), pieces);
     return 0;
 }
