@@ -47,19 +47,32 @@ namespace geometry3Sharp.Tests
             Assert.True(UVOverlap.Compute(disc, r.UV).IsInjective, $"{what}: not injective");
         }
 
+        // the largest distance of a vertex of `from` to `to`
+        static double FarthestVertex(DMesh3 from, DMesh3 to)
+        {
+            var tree = new DMeshAABBTree3(to, true);
+            return from.VertexIndices().Max(v => MeshQueries.NearestPointDistance(to, tree, from.GetVertex(v)));
+        }
+
         [Theory]
-        [InlineData(600)]
-        [InlineData(160)]   // aggressive: slivers of the Reducer
-        public void OpenPatch_RemeshDecimate_EveryParameterizerSucceeds(int triangles)
+        [InlineData(600, false)]
+        [InlineData(160, true)]     // aggressive: slivers of the Reducer
+        [InlineData(160, false)]    // the same with the default settings: 160 can't be reached, so the result steps back to keep the shape (#4686)
+        public void OpenPatch_RemeshDecimate_EveryParameterizerSucceeds(int triangles, bool fewest)
         {
             DMesh3 patch = RemeshedPatch();
             Assert.True(ScenarioInputs.Finite(patch));
-            DMesh3 disc = ScenarioInputs.Reduce(patch, triangles, fixBoundary: true);
+            DMesh3 disc = ScenarioInputs.Reduce(patch, triangles, fixBoundary: true, fewest: fewest);
             // the disc has 160 fixed boundary vertices: 158 triangles is the polygon without interior vertices, reached only by stars around a few vertices (before
             // the valence limit of PreventSelfIntersections, #1975: 160 triangles with a star of 142). The limit ends the stars at 64 and the reduction at 164 (a star of 61):
             // the target is reached, or the stars stopped it (the limit's reach, within 8 triangles)
             int maxValence = disc.VertexIndices().Max(v => disc.GetVtxTriangleCount(v));
-            Assert.True(disc.TriangleCount <= triangles + 2 || (maxValence >= 48 && disc.TriangleCount <= triangles + 8), $"reduced to {disc.TriangleCount}, max valence {maxValence}");
+            if (triangles == 160 && fewest == false) {
+                DMesh3 smallest = ScenarioInputs.Reduce(patch, triangles, fixBoundary: true, fewest: true);     // (164; the default result has 170, half as far from the patch)
+                Assert.InRange(disc.TriangleCount, smallest.TriangleCount + 1, (int)(1.25 * smallest.TriangleCount));
+                Assert.True(FarthestVertex(patch, disc) < 0.7 * FarthestVertex(patch, smallest), "not nearer than the fewest triangles");
+            } else
+                Assert.True(disc.TriangleCount <= triangles + 2 || (maxValence >= 48 && disc.TriangleCount <= triangles + 8), $"reduced to {disc.TriangleCount}, max valence {maxValence}");
             Assert.True(MeshDiscCut.IsDiscs(disc, out string why), why);
             foreach (var (name, run) in Parameterizers)
                 AssertParameterization(name, disc, run(disc));
@@ -73,7 +86,7 @@ namespace geometry3Sharp.Tests
         public void OpenPatch_Parameterizers_AreInvariant(string name)
         {
             Similarity s = Similarity.ByName(name);
-            DMesh3 disc = ScenarioInputs.Reduce(RemeshedPatch(), 160, fixBoundary: true);
+            DMesh3 disc = ScenarioInputs.Reduce(RemeshedPatch(), 160, fixBoundary: true, fewest: true);
             DMesh3 moved = Invariance.Transformed(disc, s);
             foreach (var (pname, run) in Parameterizers) {
                 ParameterizationResult a = run(disc), b = run(moved);
