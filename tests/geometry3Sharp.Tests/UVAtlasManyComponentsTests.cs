@@ -46,10 +46,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, gen.ChartsOverLimit);
             Assert.Contains("11 components", gen.Error);
             Assert.Contains("MaxCharts = 10", gen.Error);
+            Assert.Contains("a value above 11 may help", gen.Error);
             Assert.DoesNotContain("is reached, a higher one may help", gen.Error);
+            Assert.Equal(0, gen.Retries);
             Assert.Equal(0, gen.Overlap.OverlappingPairs);
             Assert.Equal(0, gen.Overlap.InvertedTriangles);
             Assert.Equal(0, gen.CollapsedTriangleCount);
+        }
+
+        [Fact]
+        public void ComponentCountEqualToRetryLimit_SkipsRetryAndReportsAdvice()
+        {
+            DMesh3 mesh = ManyFlatTrianglesPlusSpherePatch(9); // 10 components total
+            var gen = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 4,
+                RetryLimitFrom = 4,
+                RetryLimit = 10
+            };
+            Assert.False(gen.Compute());
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, gen.Status);
+            Assert.Equal(10, gen.ComponentCount);
+            Assert.Equal(4, gen.ChartLimit);
+            Assert.Equal(0, gen.Retries);
+            Assert.Contains("10 components", gen.Error);
+            Assert.Contains("a value above 10 may help", gen.Error);
+
+            // Boundary message at MaxCharts == ComponentCount (10 == 10)
+            gen.MaxCharts = 10;
+            gen.RetryLimitFrom = 10;
+            Assert.False(gen.Compute());
+            Assert.Equal(0, gen.Retries);
+            Assert.Contains("10 components", gen.Error);
+            Assert.Contains("MaxCharts = 10", gen.Error);
+            Assert.Contains("a value above 10 may help", gen.Error);
+        }
+
+        [Fact]
+        public void ComponentCountAtMaxChartsButBelowRetryLimit_StillRetriesAndSucceeds()
+        {
+            DMesh3 mesh = ManyFlatTrianglesPlusSpherePatch(10); // 11 components total
+            var gen = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 10,
+                RetryLimitFrom = 10,
+                RetryLimit = 40
+            };
+            Assert.True(gen.Compute(), gen.Error);
+            Assert.Equal(UVAtlasStatus.Success, gen.Status);
+            Assert.Equal(1, gen.Retries);
+            Assert.Equal(40, gen.ChartLimit);
+
+            // Reuse resets Retries to 0.
+            gen.MaxCharts = 10;
+            gen.RetryLimitFrom = 10;
+            gen.RetryLimit = 11;
+            Assert.False(gen.Compute());
+            Assert.Equal(0, gen.Retries);
+        }
+
+        [Fact]
+        public void SingleComponentWithMaxChartsOne_KeepsOrdinaryLimitMessage()
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 6 }.Generate().MakeDMesh();
+            var gen = new UVAtlasGenerator(sphere) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxCharts = 1
+            };
+            Assert.False(gen.Compute());
+            Assert.Equal(UVAtlasStatus.DistortionLimitExceeded, gen.Status);
+            Assert.Equal(1, gen.ComponentCount);
+            Assert.Contains("the chart limit MaxCharts = 1 is reached, a higher one may help", gen.Error);
+            Assert.DoesNotContain("1 components", gen.Error);
         }
 
         [Fact]

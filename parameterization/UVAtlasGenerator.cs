@@ -67,7 +67,8 @@ namespace g3
         /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
         /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
         /// charts mean longer seams and less coverage. At the default, DefaultMaxCharts, a computation that fails at the
-        /// limit is tried once more with four times as many charts (see ChartLimit); any other value is never exceeded
+        /// limit is tried once more with four times as many charts unless the mesh already has 4 * DefaultMaxCharts or
+        /// more components (see ChartLimit); any other value is never exceeded
         /// </summary>
         public int MaxCharts = DefaultMaxCharts;
 
@@ -76,8 +77,9 @@ namespace g3
 
         /// <summary>
         /// the chart limit of the result: MaxCharts, or 4 * DefaultMaxCharts where MaxCharts is the default, the atlas at it
-        /// exceeded the distortion limits with the limit reached and at most a quarter of its charts over them, and the try
-        /// with the higher limit was a Success (#4205). Where that try fails too, the result at MaxCharts is kept
+        /// exceeded the distortion limits with the limit reached, at most a quarter of its charts were over them,
+        /// ComponentCount was below 4 * DefaultMaxCharts, and the try with the higher limit was a Success (#4205, #4727).
+        /// Where that try is skipped or fails too, the result at MaxCharts is kept
         /// </summary>
         public int ChartLimit;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
@@ -220,6 +222,7 @@ namespace g3
 
         public bool Compute()
         {
+            Retries = 0;
             bool limitReached;
             if (computeAtMaxCharts(out limitReached))
                 return true;
@@ -230,6 +233,7 @@ namespace g3
                 || !limitReached || 4L * ChartsOverLimit > ChartCount || ComponentCount >= RetryLimit)
                 return false;
             // a copy computes, so that a failure leaves the result at MaxCharts
+            Retries++;
             var more = (UVAtlasGenerator)MemberwiseClone();
             more.MaxCharts = RetryLimit;
             if (!more.compute(LocalFrom))
@@ -243,6 +247,8 @@ namespace g3
         internal int RetryLimitFrom = DefaultMaxCharts;
         /// <summary> the limit of that try (tests lower it) </summary>
         internal int RetryLimit = 4 * DefaultMaxCharts;
+        /// <summary> number of retry attempts run by the last Compute() call (0 or 1; tests inspect it) </summary>
+        internal int Retries;
 
         // the result of another computation on the same input
         void take(UVAtlasGenerator other)
@@ -1561,8 +1567,8 @@ namespace g3
                 string why;
                 if (Method == Methods.SingleChart)
                     why = "";
-                else if (ComponentCount >= MaxCharts)
-                    why = "; the mesh has " + ComponentCount + " components, which already meets or exceeds MaxCharts = " + MaxCharts + ", so no component could be split";
+                else if (ComponentCount > 1 && ComponentCount >= MaxCharts)
+                    why = "; the mesh has " + ComponentCount + " components, so MaxCharts = " + MaxCharts + " leaves none for splits; a value above " + ComponentCount + " may help";
                 else if (ChartCount >= MaxCharts)
                     why = "; the chart limit MaxCharts = " + MaxCharts + " is reached, a higher one may help";
                 else
