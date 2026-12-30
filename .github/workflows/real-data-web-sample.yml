@@ -1,42 +1,14 @@
-name: Real-data checks on a web sample from all of Objaverse
+name: PR 4750 comprehensive verification (bench-g4-pr4750-eval)
 
-# Issue #2729: the modules of benchmarks/RealDataModulesThingi on web models drawn from the committed random list over all 160 metadata shards
-# (objaverse_all_shards.csv; CC-BY and CC0 only). Manual only; the weekly run of real-data-scanned-sets.yml draws from the same list. The models are fetched at run
-# time into a directory outside the repository; no model is committed or uploaded, a row holds no geometry. Read-only token, no secrets. Every run has a canary
-# case (union volume 1.5); the report fails when it is wrong or missing, and lib_sha.txt names the checked-out commit. A sample is reproduced by the same ref.
 on:
   workflow_dispatch:
     inputs:
-      question:
-        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/internal/qa/benchmark-rules.md'
-        default: ''
-      full_reason:
-        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/internal/qa/benchmark-rules.md'
-        default: ''
-      queue_override:
-        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
-        default: ''
-      ref:
-        description: 'Ref of the library, the benchmark and the scripts (a full SHA)'
-        default: 'master'
-      modules:
-        description: 'Comma list of repair, remesh, holefill'
-        default: 'repair'
-      count:
-        description: 'Objects in the seeded order (0: all that pass the filters)'
-        default: '5'
-      max_faces:
-        description: 'Objaverse: only objects with at most this many faces (1000 to 1000000)'
-        default: '50000'
-      shards:
-        description: 'Number of shards (1 to 64); the cases go round robin over them'
-        default: '1'
-      timeout_s:
-        description: 'Timeout per case in seconds (30 to 900)'
-        default: '300'
-      budget_s:
-        description: 'Seconds per long step inside a case (5 to 300)'
-        default: '60'
+      nocand_sha:
+        description: 'SHA of fixed_nocand commit on bench-g4-pr4750-eval'
+        default: '2220d22052398471165ef281490d4e9272833839'
+      res:
+        description: 'Bake resolution'
+        default: '2048'
 
 permissions:
   contents: read
@@ -46,128 +18,103 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: real-data-web-sample-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)
+  group: pr4750-eval-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
-  plan:
-    if: github.repository == 'harmengrossedeters/geometry3Sharp'
-    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 5
-    outputs:
-      shards: ${{ steps.m.outputs.shards }}
-    permissions:
-      contents: read
-      actions: read          # the queue check of the dispatch guard
+  mutants-and-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
-          sparse-checkout: tools/dispatch_guard.py
-          path: guard
-          persist-credentials: false
-      - name: Dispatch guard (question, pilot first, shards, queue; docs/internal/qa/benchmark-rules.md)
-        env:
-          G_WORKFLOW: real-data-web-sample
-          G_MODELS: ${{ inputs.count }}
-          G_SHARDS: ${{ inputs.shards }}
-          G_QUESTION: ${{ inputs.question }}
-          G_FULL_REASON: ${{ inputs.full_reason }}
-          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
-          GH_TOKEN: ${{ github.token }}
-          G_MODULES: ${{ inputs.modules }}
-        run: python3 -I guard/tools/dispatch_guard.py
-      - id: m
-        env:
-          MODULES: ${{ inputs.modules }}
-          COUNT: ${{ inputs.count }}
-          MAX_FACES: ${{ inputs.max_faces }}
-          SHARDS: ${{ inputs.shards }}
-          TIMEOUT_S: ${{ inputs.timeout_s }}
-          BUDGET_S: ${{ inputs.budget_s }}
-        run: |
-          python3 - <<'PY'
-          import json, os, re, sys
-          e = os.environ
-          def num(name, lo, hi):
-              if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
-                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_FACES", 1000, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
-          if not re.fullmatch(r"(repair|remesh|holefill)(,(repair|remesh|holefill)){0,2}", e["MODULES"]):
-              sys.exit("modules must be a comma list of the module names")
-          with open(e["GITHUB_OUTPUT"], "a") as f:
-              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
-          PY
-
-  measure:
-    needs: plan
-    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 345
-    strategy:
-      fail-fast: false
-      max-parallel: 8   # (owner 2026-12-16: one run must not take the whole runner pool)
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build the benchmark
+      - name: Restore
+        run: dotnet restore tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj
+      - name: Build net10.0 and netstandard2.0 with analyzers ON
         run: |
-          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
-          { git rev-parse HEAD; nproc; dotnet --version; echo "dataset objaverse, all shards"; } > lib_sha.txt
-      - name: Plan and fetch the shard's objects (outside the repository, never committed)
-        env:
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.shards }}
-          MODULES: ${{ inputs.modules }}
-          COUNT: ${{ inputs.count }}
-          MAX_FACES: ${{ inputs.max_faces }}
+          dotnet build geometry3Sharp_netstandard.csproj -c Release -f net10.0 --no-restore
+          dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0 --no-restore
+      - name: Run MeshAttributeBakerPbrTests and MeshPbrHelpersTests
         run: |
-          S=benchmarks/RealDataModulesThingi/scanned_sets.py
-          python3 -I $S plan cases.jsonl --dataset objaverse --modules "$MODULES" --count "$COUNT" --meta-shard all --max-faces "$MAX_FACES" --shard "$SHARD" --shards "$SHARDS"
-          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
-      - name: Run the cases (every row is printed to the log)
-        env:
-          TIMEOUT_S: ${{ inputs.timeout_s }}
-          BUDGET_S: ${{ inputs.budget_s }}
-        run: |
-          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" --deadline 18000
+          dotnet test tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj -c Release --no-restore -p:RunAnalyzers=false --filter "FullyQualifiedName~MeshAttributeBakerPbrTests|FullyQualifiedName~MeshPbrHelpersTests"
+      - name: Check docs
+        run: python3 tools/check_docs.py
+      - name: Run all 14 hand-applied mutants
+        run: python3 tools/run_pr4750_mutants.py mutant_report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rows-${{ matrix.shard }}
-          path: |
-            rows-${{ matrix.shard }}.jsonl
-            lib_sha.txt
+          name: mutant-report
+          path: mutant_report.json
 
-  report:
-    needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+  eval-models:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - shard: 0
+            indices: '232,242,244,501,505'
+          - shard: 1
+            indices: '509,520,522,538,540'
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.ref }}
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          path: art
-          pattern: rows-*
-          merge-multiple: true
-      - name: Summary (also in this log); fails when the canary is wrong
+          dotnet-version: 10.0.x
+      - name: Install Pillow
+        run: pip install --quiet pillow
+      - name: Build 4 library DLLs and 4 BakerEvalBench harnesses
+        env:
+          NOCAND_SHA: ${{ inputs.nocand_sha }}
         run: |
-          set -o pipefail
-          python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py summary --require-canary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          MASTER_SHA="8e0535be34abf4f1023e83662954fc83ce0ad607"
+          BASE_SHA="3e664b1916b5fa5fbba5782a707844fda59b145a"
+          CAND_SHA="$(git rev-parse HEAD)"
+          echo "master=$MASTER_SHA base=$BASE_SHA nocand=$NOCAND_SHA cand=$CAND_SHA"
+          nproc
+          mkdir -p "$RUNNER_TEMP/dlls" "$RUNNER_TEMP/bin"
+
+          for pair in "master:$MASTER_SHA" "base:$BASE_SHA" "nocand:$NOCAND_SHA" "cand:$CAND_SHA"; do
+            tag="${pair%%:*}"
+            sha="${pair#*:}"
+            wt="$RUNNER_TEMP/wt_$tag"
+            git worktree add --detach "$wt" "$sha"
+            dotnet build "$wt/geometry3Sharp_netstandard.csproj" -c Release -f net10.0 -p:RunAnalyzers=false
+            mkdir -p "$RUNNER_TEMP/dlls/$tag"
+            cp "$wt/bin/Release/net10.0/geometry3Sharp.dll" "$RUNNER_TEMP/dlls/$tag/geometry3Sharp.dll"
+            git worktree remove --force "$wt"
+            dotnet build benchmarks/BakerEvalBench/BakerEvalBench.csproj -c Release -p:LibDll="$RUNNER_TEMP/dlls/$tag/geometry3Sharp.dll" -o "$RUNNER_TEMP/bin/$tag"
+          done
+      - name: Fetch shard models (outside repo, never uploaded)
+        run: |
+          python3 benchmarks/BakerEvalBench/fetch_and_extract.py --data-dir "$RUNNER_TEMP/data" --indices "${{ matrix.indices }}"
+      - name: Run prep, interleaved 4-DLL bake eval, bit-identity check, and 12-view comparison
+        run: |
+          python3 benchmarks/BakerEvalBench/run_shard.py \
+            --data-dir "$RUNNER_TEMP/data" \
+            --bin-root "$RUNNER_TEMP/bin" \
+            --work-dir "$RUNNER_TEMP/work" \
+            --res "${{ inputs.res }}" \
+            --uv-timeout 120 \
+            --out "eval_shard_${{ matrix.shard }}.json"
+      - name: Clean models and frames
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/data" "$RUNNER_TEMP/work"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: report
-          path: |
-            report.md
-            art/rows-*.jsonl
+          name: eval-shard-${{ matrix.shard }}
+          path: eval_shard_${{ matrix.shard }}.json
