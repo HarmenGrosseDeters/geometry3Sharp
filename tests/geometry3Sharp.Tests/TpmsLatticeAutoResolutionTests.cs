@@ -170,6 +170,8 @@ namespace geometry3Sharp.Tests
             string vfText = t.RealizedVolumeFraction.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
             Assert.Contains(vfText, t.Message);
             Assert.Contains("loose parts 1", t.Message);
+            Assert.Contains("Result has 1 loose part (", t.Message);
+            Assert.Contains("% of solid volume, largest ", t.Message);
             Assert.Contains("Divisions to at least ", t.Message);
 
             // Reusing the same instance on an accepted explicit TwoLevelSheet clears Message.
