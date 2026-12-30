@@ -259,5 +259,17 @@ namespace geometry3Sharp.Tests
             DMesh3 result = Join(Box(Vector3d.Zero, new Vector3d(10, 10, 20)), Box(new Vector3d(3, 3, 14), new Vector3d(7, 7, 19), true));
             Assert.Equal((0, 1), (MeshRepairDoubtfulSpaces.Count(file(14), result, null), MeshRepairDoubtfulSpaces.Count(file(1), result, null)));
         }
+
+        // a small hollow space in solid material, which the repair left between faces that it closed one by one
+        [Fact]
+        public void AHollowSpaceInSolidMaterial_IsDoubtful()
+        {
+            DMesh3 block(params DMesh3[] more) => Join(more.Prepend(Box(Vector3d.Zero, 20 * Vector3d.One)).ToArray());
+            DMesh3 space = Box(new Vector3d(8, 8, 8), new Vector3d(9, 9, 9), true, 2), small = Box(new Vector3d(8, 8, 8), new Vector3d(8.5, 8.5, 8.5), true, 2);
+            int count(DMesh3 file, DMesh3 result) => MeshRepairDoubtfulSpaces.Count(file, result, null);
+            Assert.Equal((1, 0), (count(block(), block(space)), count(block(), block(small))));      // (6 and 1.5 of 2,400)
+            // the file has it, though not all of its wall
+            Assert.Equal(0, count(block(Without(new DMesh3(space), p => p.z > 8.99)), block(space)));
+        }
     }
 }

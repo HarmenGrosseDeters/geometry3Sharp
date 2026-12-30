@@ -286,7 +286,7 @@ namespace gs
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
-                RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true
+                RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true, Cancellation = Cancellation
             };
             if (resolve.Compute() == false || resolve.Result.TriangleCount == 0)
                 return null;
@@ -335,7 +335,7 @@ namespace gs
         {
             if (not_clean_reason(part, CheckSelfIntersections) != "") {
                 var repair = new MeshRobustRepair(part) {
-                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
+                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF, Cancellation = Cancellation
                 };
                 if (repair.Apply() == false)
                     return null;

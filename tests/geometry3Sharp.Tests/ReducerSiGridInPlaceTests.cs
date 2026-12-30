@@ -27,8 +27,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = DefectFreeReduceTests.UnionQueryMesh(name);
             DMesh3 reference = new DMesh3(input), fast = new DMesh3(input), unchecked_ = new DMesh3(input);
-            new Reducer(reference) { PreventSelfIntersections = true, SelfIntersectionGridInPlace = false }.ReduceToTriangleCount(target);
-            var r = new Reducer(fast) { PreventSelfIntersections = true };
+            new Reducer(reference) { PreventSelfIntersections = true, StepBackError = 0, SelfIntersectionGridInPlace = false }.ReduceToTriangleCount(target);
+            var r = new Reducer(fast) { PreventSelfIntersections = true, StepBackError = 0 };
             Assert.True(r.SelfIntersectionGridInPlace);        // the default
             r.ReduceToTriangleCount(target);
             Assert.Equal("", Invariance.Difference(reference, fast));
@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.TriangleGridDifference());
             Assert.Equal("", r.CandidateStateDifference());
             // the check refuses collapses here: without it the reduction differs
-            new Reducer(unchecked_) { CheckSelfIntersections = false }.ReduceToTriangleCount(target);
+            new Reducer(unchecked_) { CheckSelfIntersections = false, StepBackError = 0 }.ReduceToTriangleCount(target);
             Assert.NotEqual("", Invariance.Difference(unchecked_, fast));
         }
 

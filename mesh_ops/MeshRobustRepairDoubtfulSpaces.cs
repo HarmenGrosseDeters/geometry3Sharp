@@ -38,6 +38,8 @@ namespace gs
         internal const double MixedShare = 0.1;
         /// <summary> the wall goes on behind the lid: along at least this share of the lid's rim </summary>
         internal const double GoesOnShare = 0.5;
+        /// <summary> the input is solid where its winding number is above this: a hole in its surface takes less than a quarter of all directions there </summary>
+        const double SolidWinding = 0.75;
         const int Points = 64, Rays = 128;
 
         /// <summary> 0 if cancelled </summary>
@@ -66,7 +68,7 @@ namespace gs
                 tree = tree ?? new DMeshAABBTree3(given, true);
                 var lid = new List<int>();
                 double turned = against_input(tree, result, parts[k].Indices, near, lid), area = MeshMeasurements.AreaT(result, lid);
-                if (area >= least && (goes_on(tree, result, lid, near) || is_open(tree, result, lid, area))) {
+                if ((area >= least && (goes_on(tree, result, lid, near) || is_open(tree, result, lid, area))) || (lid.Count > 0 && is_solid(tree, result, parts[k].Indices))) {
                     ++count;
                     continue;
                 }
@@ -194,6 +196,25 @@ namespace gs
                     more += found ? length : 0;
                 }
             return rim > 0 && more >= GoesOnShare * rim;
+        }
+
+        // is the middle of the hollow space solid in the input? Then the repair made it, eg between faces that it closed one by one
+        static bool is_solid(DMeshAABBTree3 given, DMesh3 result, int[] wall)
+        {
+            int largest = wall[0];
+            foreach (int t in wall)
+                if (result.GetTriArea(t) > result.GetTriArea(largest))
+                    largest = t;
+            Vector3d from = result.GetTriCentroid(largest), into = result.GetTriNormal(largest);      // (its solid is behind it)
+            double far = double.PositiveInfinity;
+            foreach (int t in wall) {
+                if (t == largest)
+                    continue;
+                var hit = new IntrRay3Triangle3(new Ray3d(from, into, true), new Triangle3d(result.GetTriVertex(t, 0), result.GetTriVertex(t, 1), result.GetTriVertex(t, 2)));
+                if (hit.Find())
+                    far = Math.Min(far, hit.RayParameter);
+            }
+            return far < double.PositiveInfinity && given.WindingNumber(from + 0.5 * far * into) > SolidWinding;
         }
 
         // rays from points spread evenly over the lid, to the side of the result's solid: the way out that the lid closed
