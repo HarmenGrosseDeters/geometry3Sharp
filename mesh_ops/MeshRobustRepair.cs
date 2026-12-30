@@ -1400,14 +1400,24 @@ namespace gs
         }
 
         // An input whose only fault is triangles stored more than once is repaired without the copies (#3654): welded, they take the edges of their real neighbours, a square of the surface falls out
-        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given
+        // and comes back with its other diagonal. Dropped from a copy: where the input stays in Mesh, it stays as given. So are copies that lie a little apart
         bool apply_readings()
         {
             DMesh3 given = Mesh;
-            if (FullReading || plainReadingOnly || KeepRepeatsForTests || MeshRobustRepairRepeats.HasRepeats(given) == false)
+            bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests || (repeats == false && given.IsClosed()))
                 return apply_two_readings();
-            var reduced = new DMesh3(given);
-            int dropped = MeshRobustRepairRepeats.DropMistakes(reduced);
+            DMesh3 reduced = repeats ? new DMesh3(given) : given;
+            int dropped = repeats ? MeshRobustRepairRepeats.DropMistakes(reduced) : 0;
+            // (repeated triangles that DropMistakes kept are there on purpose)
+            List<int> copies = KeepCopiesForTests || (repeats && MeshRobustRepairRepeats.HasRepeats(reduced)) ? null : copies_of(reduced);
+            if (copies != null) {
+                if (ReferenceEquals(reduced, given))
+                    reduced = new DMesh3(given);
+                foreach (int tid in copies)
+                    if (reduced.RemoveTriangle(tid) == MeshResult.Ok)
+                        ++dropped;
+            }
             if (dropped == 0)
                 return apply_two_readings();
             Mesh = reduced;
@@ -2595,7 +2605,7 @@ namespace gs
 
         /// <summary>
         /// the triangles the last Apply() dropped from its input before it read it, because the file stores them more than once (the same three corner
-        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
+        /// positions, bit for bit, or a copy up to a hundredth of its shortest edge apart in a file of loose triangles). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
         /// around them needs exactly one (a sheet without thickness and the face where two solids touch stay)
         /// </summary>
         public int RepeatedTrianglesDropped { get; private set; }
