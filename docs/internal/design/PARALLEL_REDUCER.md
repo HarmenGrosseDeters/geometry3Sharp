@@ -25,6 +25,11 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 7. No round, and no patch of it, goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
    the rest.
 8. A mesh that has become small, and the last few collapses, go to the common queue.
+9. A patch takes no collapse with an error (to the planes) above 1/1600 of the diagonal: a sixteenth of the error that a run which misses its count goes back to
+   (`Reducer.StepBack.cs`). The common queue does those. It matters where many small parts keep most of the triangles and few are left for a large one: a ground of 540,800 triangles
+   under 40,000 tetrahedra, reduced to 1 % above the fewest triangles possible, was 0.065 % of the diagonal off on average with patches, 0.022 % on one core, and is 0.024 % off now, in the same
+   time. On 100 made scenes with parts of mixed sizes that miss their count the ground was over 1.5 times as far off as on one core in 65, now in 6 (nearer in 52). A web model of
+   699,930 triangles and 88,089 parts at 25 %: 1.4 times as far off on average before, 1.07 now. On 12 real models at 10 and 2 % of the triangles, 18 of 24 results are the same bit for bit and the other 6 equally good.
 
 With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
 

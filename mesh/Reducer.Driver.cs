@@ -57,8 +57,10 @@ namespace g3
         readonly object measureLock = new object();     // (two first reads at the same time)
 
         /// <summary>
-        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, every part was reduced as far as it goes, and the result
-        /// can be far from the input (see LargestErrorEstimate): a mesh of many small parts can't have fewer than about 4 triangles for each closed one.
+        /// Output: did the last ReduceToTriangleCount or ReduceToVertexCount get down to its count? If not, some parts can't have fewer triangles (a closed part keeps at least 4), and
+        /// the result is the last one with an error to the planes (see LargestErrorEstimate) at or below 1 % of the diagonal of the mesh, or one with 1.25 times the fewest triangles (vertices) it can be reduced to if that is less.
+        /// Going on would cost the large parts their shape and miss the count all the same. So it can have more triangles than the result for a larger count that is reached: check this before the result is used as the next level of detail.
+        /// With MaxDeviation, and in a derived class, it is the one with the fewest.
         /// True after the other ReduceTo... functions.
         /// </summary>
         public bool TargetReached { get; private set; } = true;
@@ -67,8 +69,7 @@ namespace g3
         void note_error(int vid)
         {
             QuadricError q = vertQuadrics[vid];
-            double weight = q.Axx + q.Ayy + q.Azz;
-            double e = Math.Sqrt(evaluate(ref q, mesh.GetVertex(vid)) / weight) / quadricScale;
+            double e = error_estimate(ref q, mesh.GetVertex(vid));
             if (e > largestError)       // (not for a NaN: no planes, or an error below zero by rounding)
                 largestError = e;
         }
@@ -113,6 +114,12 @@ namespace g3
                     largestError = Math.Max(largestError, Math.Sqrt(sqr));
             }
             inputSamples = null;        // (last: if the tree throws, the next read tries again)
+        }
+
+        double error_estimate(ref QuadricError q, Vector3d p)
+        {
+            double weight = q.Axx + q.Ayy + q.Azz;
+            return Math.Sqrt(evaluate(ref q, p) / weight) / quadricScale;
         }
 
         // an edge whose best point is too far outside goes back into the queue with the best point on itself, which never is
@@ -165,6 +172,8 @@ namespace g3
             }
             ensure_obstacle_deg_cache();
             if (patches) {
+                patchCancelled = false;
+                patchCaller = Environment.CurrentManagedThreadId;
                 setup_in_parallel();
             } else if (replayed == false) {
                 Precompute();
@@ -175,6 +184,7 @@ namespace g3
             }
             if (Cancelled())
                 return;
+            begin_step_back();
             if (patches) {
                 if (reduce_in_patches_checked() == false)
                     return;
@@ -240,6 +250,7 @@ namespace g3
                 if (Cancelled())
                     return;
 
+                Index2i ends = mesh.GetEdgeV(eid);
                 int vKept;
                 ProcessResult result;
                 enforceQuadricBudget = ReduceMode == TargetModes.MaxQuadricError;
@@ -259,11 +270,13 @@ namespace g3
                         pairKept2 = -1;
                         note_error(vKept);
                         note_error(kept2);
+                        log_for_step_back(vKept, pairRemoved1, kept2, pairRemoved2);
                         UpdateNeighbours(vKept);
                         UpdateNeighbours(kept2);
                     } else {
                         vertQuadrics[vKept] = EdgeQuadrics[eid].q;
                         note_error(vKept);
+                        log_for_step_back(vKept, ends.a == vKept ? ends.b : ends.a, -1, -1);
                         UpdateNeighbours(vKept);
                         // (the quadric of an edge at the twin includes this vertex's: its edges are stale now)
                         if (pairTwin != null && pairTwin[vKept] >= 0)
@@ -293,10 +306,13 @@ namespace g3
             if (Cancelled())
                 return;
 
+            step_back_if_missed();
             Reproject();
 
             end_pass();
             } finally {
+                end_step_back();
+                patchCaller = 0;
                 activeProgress = prevProgress;
             }
         }

@@ -76,13 +76,14 @@ namespace g3
 
         // the edges, by position, that more than two triangles share; not those of an open sheet's rim (the
         // triangles do not run through it equally often in both directions)
-        List<ContactEdge> contact_edges()
+        // (open: triangles of whole parts connected by edges. Edges with such a triangle are not wanted, so a position with only those is passed over)
+        List<ContactEdge> contact_edges(HashSet<int> open = null)
         {
             // (a tuple, not a KeyValuePair: the default hash of a KeyValuePair of two points reads the first one only, so all edges at
             // one point shared a hash and a point with thousands of edges made this quadratic)
             var at = new Dictionary<(Vector3d, Vector3d), ContactEdge>();
             foreach (KeyValuePair<Vector3d, List<int>> e in atPosition) {
-                if (e.Value.Count < 2)
+                if (e.Value.Count < 2 || (open != null && e.Value.TrueForAll(v => all_in(v, open))))
                     continue;
                 foreach (int v in e.Value)
                     foreach (int eid in Mesh.VtxEdgesItr(v)) {
@@ -116,6 +117,15 @@ namespace g3
                     result.Add(c);
             }
             return result;
+        }
+
+        // are all triangles at v in this set
+        bool all_in(int v, HashSet<int> set)
+        {
+            foreach (int t in Mesh.VtxTrianglesItr(v))
+                if (set.Contains(t) == false)
+                    return false;
+            return true;
         }
 
         static int compare_positions(Vector3d a, Vector3d b)

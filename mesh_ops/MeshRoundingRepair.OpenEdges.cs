@@ -240,13 +240,16 @@ namespace g3
             sampleContacts.Clear();
             sampleCrossedNow.Clear();
             var crossed = new List<ContactEdge>();
-            List<ContactEdge> edges = contact_edges();
+            // (a search over the whole mesh after each repair: on open models it took half of the time of the cure)
+            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
+            List<ContactEdge> edges = contact_edges(open);
+            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
+                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
+            if (CheckOnThisThread && edges.FindAll(e => e.Tris.Exists(open.Contains) == false).Count != contact_edges().FindAll(e => e.Tris.Exists(open.Contains) == false).Count)
+                throw new InvalidOperationException("MeshRoundingRepair: a contact edge of closed parts was passed over");
             if (edges.Count == 0)
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
-            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
-                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;

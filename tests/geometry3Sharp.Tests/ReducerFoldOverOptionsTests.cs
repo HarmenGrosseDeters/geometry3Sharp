@@ -96,9 +96,9 @@ namespace geometry3Sharp.Tests
             new MergeCoincidentEdges(a).Apply();
             a = new DMesh3(a, true);
             DMesh3 guarded = new DMesh3(a), unguarded = new DMesh3(a), off = new DMesh3(a);
-            new Reducer(guarded) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(194);
-            new Reducer(unguarded) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
-            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
+            new Reducer(guarded) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true }.ReduceToTriangleCount(194);
+            new Reducer(unguarded) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true, ReferenceNormalMinLength = 0 }.ReduceToTriangleCount(194);
+            new Reducer(off) { MinCollapseTriangleAreaRelative = 0, StepBackError = 0, PreventSelfIntersections = true, PreventFoldOver = false }.ReduceToTriangleCount(194);
             Assert.Equal(off.TriangleCount, guarded.TriangleCount);
             Assert.True(unguarded.TriangleCount > guarded.TriangleCount, $"{unguarded.TriangleCount} vs {guarded.TriangleCount}");
         }

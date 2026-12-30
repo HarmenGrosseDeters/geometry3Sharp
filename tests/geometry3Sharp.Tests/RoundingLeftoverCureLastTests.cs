@@ -472,6 +472,101 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", BooleanFuzzCheck.SameBits(plain.Result, scaled.Result, scale));
         }
 
+        static ExactMeshBoolean SceneByDefault(string kind, int seed, double scale = 1)
+        {
+            return new ExactMeshBoolean(BooleanManySolidsCases.Make(kind, seed, out _).Select(m => Moved(m, p => scale * p)).ToList(), w => w.Count(x => x > 0) % 2 == 1);
+        }
+
+        /// <summary> the searches of single vertices come before the stage of whole points: it alone leaves these unclean (#4491) </summary>
+        [Theory]
+        [InlineData("near", 3938)]
+        [InlineData("near", 4261)]
+        [InlineData("hollow", 2578)]
+        public void SingleVerticesFirst_CleanWhatWholePointsLeave(string kind, int seed)
+        {
+            ExactMeshBoolean on = SceneByDefault(kind, seed), without = SceneByDefault(kind, seed);
+            Assert.True(on.Compute());
+            Assert.True(on.RoundingClean);
+            Assert.Equal("", BooleanOracle.CleanReason(on.Result));
+            MeshRoundingRepair.NoConflictSearchOnThisThread = true;
+            try {
+                Assert.True(without.Compute());
+            } finally {
+                MeshRoundingRepair.NoConflictSearchOnThisThread = false;
+            }
+            Assert.False(without.RoundingClean);
+            DMesh3 first = new DMesh3(on.Result);
+            Assert.True(on.Compute());
+            Assert.Equal("", BooleanFuzzCheck.SameBits(first, on.Result, 1));
+            foreach (double scale in new[] { Math.Pow(2, -9), Math.Pow(2, 14) }) {
+                ExactMeshBoolean scaled = SceneByDefault(kind, seed, scale);
+                Assert.True(scaled.Compute());
+                Assert.Equal("", BooleanFuzzCheck.SameBits(first, scaled.Result, scale));
+            }
+        }
+
+        /// <summary> the search for contacts passes over points where only open parts meet, not over those where an open part touches a closed one (in check mode the
+        /// repair compares it with the search over all points) </summary>
+        [Theory]
+        [InlineData(300, .3, false)]
+        [InlineData(410, .01, false)]
+        [InlineData(410, .01, true)]
+        [InlineData(300, .01, true)]
+        [InlineData(420, .01, true)]
+        public void PointsOfOpenParts_ArePassedOverOnlyAlone(int seed, double length, bool sameVertices)
+        {
+            ExactMeshBoolean off = NearlyEqualBodies(seed);
+            off.RoundingLeftoverCure = false;
+            Assert.True(off.Compute());
+            var m = new DMesh3(off.Result);
+            int closed = m.MaxVertexID;
+            Vector3d c = m.CachedBounds.Center;
+            double far = length * m.CachedBounds.DiagonalLength;
+            // open triangles at each point of two or more vertices, away from the middle: one with a vertex of its own, or one at every vertex there
+            foreach (var at in off.Result.VertexIndices().GroupBy(v => off.Result.GetVertex(v)).Where(g => g.Count() > 1).ToList()) {
+                Vector3d d = (at.Key - c).Normalized, e = d.UnitCross(new Vector3d(.3, .5, .8));
+                foreach (int v in sameVertices ? at.ToList() : new List<int> { -1 })
+                    Assert.True(m.AppendTriangle(v >= 0 ? v : m.AppendVertex(at.Key), m.AppendVertex(at.Key + far * d), m.AppendVertex(at.Key + far * d + 1e-3 * far * e)) >= 0);
+            }
+            Assert.True(m.MaxVertexID > closed);
+            Func<int, int> id = off.Rounding.PointIdF;
+            Func<bool, MeshRoundingRepair> run = check => {
+                var r = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = true, MovePointsAtOpenEdges = true, PointIdF = v => v < closed ? id(v) : -1 };
+                MeshRoundingRepair.CheckOnThisThread = check;
+                try { r.Apply(); } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+                return r;
+            };
+            MeshRoundingRepair a = run(true), b = run(false);
+            Assert.True(a.openEdgesTried && a.OpenEdgePairTests > 0);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(a.Mesh, b.Mesh, 1));
+        }
+
+        /// <summary> the call before the first edit: never for a mesh without defects, else once, with the mesh as it was </summary>
+        [Fact]
+        public void BeforeEdits_OnlyWithADefect()
+        {
+            var box = new TrivialBox3Generator().Generate().MakeDMesh();
+            int calls = 0;
+            var repair = new MeshRoundingRepair(box) { BeforeEdits = () => calls++ };
+            Assert.True(repair.Apply());
+            Assert.Equal(0, calls);
+            DMesh3 flat = new DMesh3(box), start = null;
+            Assert.Equal(MeshResult.Ok, flat.PokeTriangle(0, out DMesh3.PokeTriangleInfo poke));
+            Index3i t = box.GetTriangle(0);
+            flat.SetVertex(poke.new_vid, .5 * (box.GetVertex(t.a) + box.GetVertex(t.b)));
+            DMesh3 given = new DMesh3(flat);
+            repair = new MeshRoundingRepair(flat) { BeforeEdits = () => { calls++; start = new DMesh3(flat); } };
+            repair.Apply();
+            Assert.Equal(1, calls);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(given, start, 1));
+            Assert.NotEqual("", BooleanFuzzCheck.SameBits(given, flat, 1));
+            // coarse coordinates can lead to an edit without a defect
+            DMesh3 far = Moved(box, p => p + new Vector3d(1e12, 0, 0));
+            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++ };
+            repair.Apply();
+            Assert.Equal(2, calls);
+        }
+
         static void EveryTime(ExactMeshBoolean b)
         {
             MeshRoundingRepair.NoSampleMemoryOnThisThread = true;
