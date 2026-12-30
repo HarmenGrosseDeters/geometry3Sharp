@@ -2783,5 +2783,18 @@ namespace geometry3Sharp.Tests
             Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
 #pragma warning restore G3EXP006
         }
+
+        [Fact]
+        public void TerrainBuildingPadExample_BalancesCutAndFill()
+        {
+#pragma warning disable G3EXP008
+            TerrainBuildingPad pad = TerrainBuildingPadExample.SolveBalancedPad();
+            Assert.Equal(TerrainBuildingPadStatus.Ok, pad.Status);
+            Assert.True(Math.Abs(pad.PadElevation) < 1e-5);
+            Assert.True(pad.CutVolume > 0.0 && pad.FillVolume > 0.0);
+            Assert.True(Math.Abs(pad.EarthBalance) / pad.FillVolume < 1e-6);
+            Assert.NotNull(pad.ChangedWindow);
+#pragma warning restore G3EXP008
+        }
     }
 }

@@ -486,3 +486,14 @@ Own implementation from standard exact geometric predicates, half-plane clipping
 | Exact curtain side classification and exact rational rounding | Existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `ExactPoint3.ToDouble` |
 | External real-data verification inputs (not committed; fetched to temp storage and deleted after runs) | USGS 3DEP Elevation Program DEM windows (US Government public domain, 17 U.S.C. § 105); public permissive (CC0 / CC-BY) web 3D models |
 
+---
+
+## Balanced building pads (`TerrainBuildingPad`)
+
+Own implementation building on `HeightGrid`, `SlopeSpec`, and `ExactPredicates.Orient2d`; cross-checked against `TerrainVolumeDifference`. No external earthworks or GIS code read or ported.
+
+| Part | Source |
+|---|---|
+| Euclidean cone-envelope side slopes, 8-connected BFS reachability, cancellation-free triangle volume integration, bisection earthwork balancing | Own construction matching the geometry of `TerrainSlopeDesign` and the fixed diagonal triangulation of `HeightGrid` |
+| External real-data verification tiles (not committed; kept outside the repo and deleted after runs) | SRTM 1-arcsecond tiles from `elevation-tiles-prod` (`skadi`, public domain) |
+

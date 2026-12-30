@@ -131,6 +131,19 @@ TerrainTile finest = pyramid.GetTile(0, 0, 0);
 
 ---
 
+## Balanced Building Pads (`TerrainBuildingPad`)
+
+- **Experimental:** needs `#pragma warning disable G3EXP008` (see the README).
+- **Namespace & classes:** `gs.TerrainBuildingPad`, `gs.TerrainBuildingPadStatus`
+- **Example:** [TerrainBuildingPadExample.cs](../examples/TerrainBuildingPadExample.cs)
+- **Inputs:** `Grid` (`HeightGrid`, never mutated), `Polygon` (simple non-self-intersecting `Polygon2d`, >= 3 finite vertices, non-zero area), `CutSlope` / `FillSlope` (`SlopeSpec`, defaults `1:1` and `1:1.5`), optional `FixedElevation`, `SwellFactor` (bank cut to placed fill multiplier, default `1.0`), `ElevationTolerance` (default `1e-6`), and `CancelF`.
+- **Guarantees & limits:**
+  - Cut and fill slopes propagate from the pad seed nodes via 8-connected BFS (`h + s_cut * d` / `h - s_fill * d`), leaving disconnected valleys/hills behind ridges untouched and keeping `FillVolume(h) - CutVolume(h) * SwellFactor` monotonic.
+  - Never silently clips: returns `PadOutOfBounds`, `PadHitsNoData`, `SlopeRunsOffMap`, or `SlopeHitsNoData` if the pad or graded slope leaves valid data.
+  - Integrates exact cut and fill volumes on `HeightGrid`'s fixed `(i, j)-(i+1, j+1)` diagonal triangulation, matching `TerrainVolumeDifference`. Exposes `ChangedWindow`, `ChangedMinI/J/MaxI/J`, `ChangedBounds`, `ApplyTo(HeightGrid)`, and `BuildModifiedGrid(source)`.
+
+---
+
 ## Certified Slope Design (`TerrainSlopeDesign`)
 
 - **Namespace & classes:** `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopePiece`, `SlopeRamp`, `CatchLine`, `TargetHeightLine`
