@@ -1,0 +1,1 @@
+13th Gen Intel(R) Core(TM) i7-13850HX, 32 GB; 28 logical processors; SDK 11.0.101; base 9e3e7403dac5f349daef07c32f1709bb589d9d1e; new 5cd7cb1ab9222411789cced7faadc6b7a433fea8; scripts c520c637c1131af0e9e91e8e74016b6bd508d6bf
