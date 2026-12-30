@@ -65,5 +65,15 @@ Steps for `2.0.0-beta.1`, in this order:
 A release by hand, if the workflow cannot publish: `dotnet pack` both projects with
 `-p:ContinuousIntegrationBuild=true`, then create the tag and a pre-release on the release page and attach the files.
 
+If step 4 fails halfway, a second start can stop with "the release exists" or "the tag exists". Look before starting again:
+
+- A draft release `v<version>` stays when the run was killed or timed out during the upload, or the clean-up failed.
+  Delete the draft on the release page.
+- A tag `v<version>` without a release can stay when publishing succeeded but its answer was lost. Check that the tag is
+  on the intended commit, then delete it.
+
+The workflow never overwrites a tag or a release. From the build to the publishing run, merge no other change under
+`.github/workflows/`: GitHub may then refuse the run's token.
+
 Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. The release workflow
 (owner 2026-12-30) is started by hand only; a release is published only on the owner's word.
