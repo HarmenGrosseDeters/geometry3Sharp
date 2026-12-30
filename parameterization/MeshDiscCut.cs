@@ -73,11 +73,18 @@ namespace g3
                     return fail(ParameterizationStatus.InvalidMesh, "vertex " + vid + " is not finite");
             }
 
-            // split bowtie vertices first: then every vertex has one fan of triangles
+            // split bowtie vertices and inconsistently wound interior edges first: then every vertex has one
+            // consistently oriented fan of triangles (non-orientable surfaces and flipped patches become clean seams)
             int[] wToV, wToT;
-            DMesh3 work = SplitAlongEdges(Mesh, null, out wToV, out wToT);
+            DMesh3 work = SplitAlongEdges(Mesh, eid => HasInconsistentWinding(Mesh, eid), out wToV, out wToT);
             if (work == null)
                 return fail(ParameterizationStatus.InvalidMesh, "could not split the bowtie vertices");
+            foreach (int eid in Mesh.EdgeIndices()) {
+                if (!HasInconsistentWinding(Mesh, eid)) continue;
+                Index2i ev = Mesh.GetEdgeV(eid);
+                SeamEdges.Add(ev);
+                SeamLength += Mesh.GetVertex(ev.a).Distance(Mesh.GetVertex(ev.b));
+            }
             int NV = work.MaxVertexID, NT = work.MaxTriangleID, NE = work.MaxEdgeID;
 
             bool[] required = new bool[NV];
@@ -436,9 +443,30 @@ namespace g3
         }
 
 
+        static int edgeDirection(Index3i t, int a, int b)
+        {
+            for (int j = 0; j < 3; ++j)
+                if (t[j] == a && t[(j + 1) % 3] == b)
+                    return 1;
+            return -1;
+        }
+
         /// <summary>
-        /// true if every connected component of the mesh is a topological disc: one boundary loop and Euler
-        /// characteristic 1 (bowtie vertices are not allowed)
+        /// true if eid is an interior edge whose two incident triangles traverse it in the same direction (inconsistent winding)
+        /// </summary>
+        internal static bool HasInconsistentWinding(DMesh3 mesh, int eid)
+        {
+            Index2i et = mesh.GetEdgeT(eid);
+            if (et.b == DMesh3.InvalidID)
+                return false;
+            Index2i ev = mesh.GetEdgeV(eid);
+            return edgeDirection(mesh.GetTriangle(et.a), ev.a, ev.b) == edgeDirection(mesh.GetTriangle(et.b), ev.a, ev.b);
+        }
+
+
+        /// <summary>
+        /// true if every connected component of the mesh is a consistently oriented topological disc: one boundary
+        /// loop and Euler characteristic 1 (bowtie vertices and inconsistently wound interior edges are not allowed)
         /// </summary>
         public static bool IsDiscs(DMesh3 mesh, out string why)
         {
@@ -448,7 +476,13 @@ namespace g3
             for (int t = 0; t < tparent.Length; ++t) tparent[t] = t;
             foreach (int eid in mesh.EdgeIndices()) {
                 Index2i et = mesh.GetEdgeT(eid);
-                if (et.b != DMesh3.InvalidID) union(tparent, et.a, et.b);
+                if (et.b != DMesh3.InvalidID) {
+                    if (HasInconsistentWinding(mesh, eid)) {
+                        why = "inconsistent triangle winding at edge " + eid;
+                        return false;
+                    }
+                    union(tparent, et.a, et.b);
+                }
             }
             var compOf = new Dictionary<int, int>();
             int[] vcomp = new int[mesh.MaxVertexID];

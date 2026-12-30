@@ -312,7 +312,7 @@ namespace g3
             }
             if (maxCoord > 0)
                 scaleExp = Math.Max(scaleExp, MathUtil.FloorLog2(maxCoord) - 500);
-            work = MeshDiscCut.SplitAlongEdges(Mesh, null, out workToV, out workToT);
+            work = MeshDiscCut.SplitAlongEdges(Mesh, eid => MeshDiscCut.HasInconsistentWinding(Mesh, eid), out workToV, out workToT);
             if (work == null)
                 return fail(UVAtlasStatus.InvalidMesh, "could not split the bowtie vertices");
             if (scaleExp != 0)
