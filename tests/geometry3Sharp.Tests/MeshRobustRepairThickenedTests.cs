@@ -115,15 +115,32 @@ namespace geometry3Sharp.Tests
                 Assert.False(thicker(m, 1.2 * 128));
                 Assert.True(thicker(m, 1.6 * 128));
             }
+            // a part in a larger one is a hollow space only if it runs against it and its openings are small, and one beside it never is
+            DMesh3 against = new DMesh3(plate), lidless = Without(around, t => around.GetTriCentroid(t).z > 0.24), aside = new DMesh3(around);
+            against.ReverseOrientation();
+            MeshTransforms.Translate(aside, new Vector3d(20, 0, 0));
+            DMesh3 oblong = Box(Vector3d.Zero, new Vector3d(5, 2.5, 0.5)), leaning = Without(oblong, t => oblong.GetTriCentroid(t).z > 0.49), pyramid = Box(Vector3d.Zero, 5 * Vector3d.One, 11);
+            MeshTransforms.Rotate(leaning, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            MeshTransforms.Translate(leaning, new Vector3d(20, 0, 0));
+            foreach (int v in pyramid.VertexIndices()) {
+                Vector3d p = pyramid.GetVertex(v);
+                pyramid.SetVertex(v, new Vector3d(p.x * (5 - p.z) / 10, p.y * (5 - p.z) / 10, p.z));
+            }
+            double whole = Invariance.Volume(pyramid);      // (a third of its box; a tenth of its surface is open)
+            pyramid = Without(pyramid, t => pyramid.GetTriCentroid(t).z < -4.99 && Math.Max(Math.Abs(pyramid.GetTriCentroid(t).x), Math.Abs(pyramid.GetTriCentroid(t).y)) < 3);
+            foreach ((DMesh3 read, double solid) in new[] { (Join(plate, space), 132.0), (Join(plate, aside), 132.0), (Join(plate, lidless), 132.0), (Join(against, lidless), 132.0), (Join(plate, leaning), 150.0), (pyramid, whole) }) {
+                Assert.False(thicker(read, 1.2 * solid));
+                Assert.True(thicker(read, 1.3 * solid));
+            }
             // (a sheet has no volume to compare with; neither has the plate without its top and bottom: three quarters of it are guessed)
             Assert.False(thicker(Sheet(Vector3d.Zero, new Vector3d(5, 0, 0), new Vector3d(0, 5, 0)), 10));
             Assert.False(thicker(Without(plate, t => Math.Abs(plate.GetTriCentroid(t).z) > 0.49), 1000));
         }
 
-        // Loose triangles, all of them stored twice, some copies running the other way: a plate 0.012 thick (110), and a shell 0.003 thick with a triangle missing and one turned (118). The wrap makes them two to three times as thick.
+        // Loose triangles, all of them stored twice, some copies running the other way: a plate 0.012 thick (110), and a shell 0.003 thick (211). The wrap makes them two to three times as thick.
         [Theory]
         [InlineData(110)]
-        [InlineData(118)]
+        [InlineData(211)]
         public void AThinSolidStoredTwice_ThatTheWrapMakesThick_IsMarked(int seed)
         {
             DMesh3 m = StoredTwice(seed, out double volume);

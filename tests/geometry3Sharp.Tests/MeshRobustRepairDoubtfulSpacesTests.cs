@@ -204,5 +204,60 @@ namespace geometry3Sharp.Tests
             Assert.True(closed.Apply());
             Assert.Equal((1, 0), (closed.KeptHollowSpaces, closed.DoubtfulHollowSpaces));
         }
+
+        // the questions that the marks of this class ask CancelF, for tests that count them
+        internal static int Questions(DMesh3 given, MeshRobustRepair r)
+        {
+            int n = 1;      // (whether to look at all)
+            Func<bool> ask = () => { ++n; return false; };
+            MeshRepairDoubtfulSpaces.Count(given, r.Mesh, ask);
+            if ((r.ResultLosses & MeshRobustRepair.Losses.NarrowSpace) == 0 && r.ResultPath != MeshRobustRepair.ResultPaths.Solidify && r.ResultPath != MeshRobustRepair.ResultPaths.AlphaWrap)
+                MeshRepairDoubtfulSpaces.IsCutOff(given, r.Mesh, ask);
+            return n;
+        }
+
+        // a block of 20 x 10 x 10 with a bore from the right to x = end
+        static DMesh3 Bore(double end, double half = 2, int n = 3)
+        {
+            var cut = new ExactMeshBoolean(Box(Vector3d.Zero, new Vector3d(20, 10, 10)), Box(new Vector3d(end, 5 - half, 5 - half), new Vector3d(21, 5 + half, 5 + half), false, n), ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute(), cut.Error);
+            return cut.Result;
+        }
+
+        // the result has a lid at x = 9 in the bore: what the file has there decides
+        [Fact]
+        public void ABoreThatIsFilledHalfway_IsCutOff()
+        {
+            DMesh3 file = Bore(4), result = Bore(9);
+            Assert.True(MeshRepairDoubtfulSpaces.IsCutOff(file, result, null));
+            Assert.False(MeshRepairDoubtfulSpaces.IsCutOff(file, file, null));
+            Assert.False(MeshRepairDoubtfulSpaces.IsCutOff(file, result, () => true));
+            // a lid of many small triangles counts as one; one below a thousandth of the surface does not
+            Assert.True(MeshRepairDoubtfulSpaces.IsCutOff(file, Bore(9, 2, 9), null));
+            Assert.False(MeshRepairDoubtfulSpaces.IsCutOff(Bore(4, 0.3), Bore(9, 0.3), null));
+            // what lies behind the lid is still there, as a space of its own
+            Assert.False(MeshRepairDoubtfulSpaces.IsCutOff(file, Join(Bore(9), Box(new Vector3d(4, 3, 3), new Vector3d(8.99, 7, 7), true)), null));
+            // the report of a repair with this result says so
+            foreach (DMesh3 input in new[] { file, result }) {
+                var r = new MeshRobustRepair(new DMesh3(result));
+                Assert.True(r.Apply(), r.ResultReason);
+                r.mark_doubtful_spaces(input);
+                Assert.Equal((0, input == file ? MeshRobustRepair.Losses.NarrowSpace : MeshRobustRepair.Losses.None), (r.DoubtfulHollowSpaces, r.ResultLosses));
+            }
+            // it ends there, the end itself is missing; or it goes on at some of its four sides
+            DMesh3 open = Without(Bore(9), p => p.x > 8.99 && p.x < 9.01 && Math.Abs(p.y - 5) < 2 && Math.Abs(p.z - 5) < 2);
+            for (int sides = 0; sides < 5; ++sides)
+                Assert.Equal((sides, sides > 1), (sides, MeshRepairDoubtfulSpaces.IsCutOff(Join(open, Without(Box(new Vector3d(4, 3, 3), new Vector3d(9, 7, 7), true),
+                    p => p.x < 4.01 || p.x > 8.99 || p.y < 3.01 && sides < 1 || p.z > 6.99 && sides < 2 || p.y > 6.99 && sides < 3 || p.z < 3.01 && sides < 4)), result, null)));
+        }
+
+        // the inner wall of a bottle: it is open at the top and runs against the upper part of the space, so that one half reads as solid and the other as hollow
+        [Fact]
+        public void AnInnerSpaceWithALidAcrossItsWalls_IsDoubtful()
+        {
+            DMesh3 file(double end) => Join(Box(Vector3d.Zero, new Vector3d(10, 10, 20)), Without(Box(new Vector3d(3, 3, end), new Vector3d(7, 7, 19), true), p => p.z < end + 0.01));
+            DMesh3 result = Join(Box(Vector3d.Zero, new Vector3d(10, 10, 20)), Box(new Vector3d(3, 3, 14), new Vector3d(7, 7, 19), true));
+            Assert.Equal((0, 1), (MeshRepairDoubtfulSpaces.Count(file(14), result, null), MeshRepairDoubtfulSpaces.Count(file(1), result, null)));
+        }
     }
 }

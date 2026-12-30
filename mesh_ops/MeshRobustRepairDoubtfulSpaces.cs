@@ -14,13 +14,16 @@ namespace gs
         /// </summary>
         public int DoubtfulHollowSpaces { get; private set; }
 
-        void mark_doubtful_spaces(DMesh3 given)
+        internal void mark_doubtful_spaces(DMesh3 given)
         {
             phase_timer.Restart();
             DoubtfulHollowSpaces = MeshRepairDoubtfulSpaces.Count(given, Mesh, CancelF);
             end_phase("doubtful_spaces");
             if (DoubtfulHollowSpaces > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
+            // (the surface of the grid step and of the wrap is new everywhere)
+            if ((ResultLosses & Losses.NarrowSpace) == 0 && ResultPath != ResultPaths.Solidify && ResultPath != ResultPaths.AlphaWrap && MeshRepairDoubtfulSpaces.IsCutOff(given, Mesh, CancelF))
+                ResultLosses |= Losses.NarrowSpace;
         }
     }
 
@@ -33,6 +36,8 @@ namespace gs
         internal const double OpenShare = 0.01;
         /// <summary> a wall runs against the input as a whole if less than this share of its area does not </summary>
         internal const double MixedShare = 0.1;
+        /// <summary> the wall goes on behind the lid: along at least this share of the lid's rim </summary>
+        internal const double GoesOnShare = 0.5;
         const int Points = 64, Rays = 128;
 
         /// <summary> 0 if cancelled </summary>
@@ -61,7 +66,7 @@ namespace gs
                 tree = tree ?? new DMeshAABBTree3(given, true);
                 var lid = new List<int>();
                 double turned = against_input(tree, result, parts[k].Indices, near, lid), area = MeshMeasurements.AreaT(result, lid);
-                if (area >= least && is_open(tree, result, lid, area)) {
+                if (area >= least && (goes_on(tree, result, lid, near) || is_open(tree, result, lid, area))) {
                     ++count;
                     continue;
                 }
@@ -111,6 +116,84 @@ namespace gs
             foreach (int t in triangles)
                 box.Contain(mesh.GetTriBounds(t));
             return box;
+        }
+
+        /// <summary>
+        /// Did the repair close a space off in the middle, so that its other end is filled: does a new piece of surface of the result (at least SmallLossMarkShare of the input's) have more of the input's surface behind it (goes_on)?
+        /// Eg a bore whose end is stored the other way round: it reads as a solid plug. Unlike those of Count the space can be open to the outside. false if cancelled
+        /// </summary>
+        internal static bool IsCutOff(DMesh3 given, DMesh3 result, Func<bool> cancelF)
+        {
+            double near = Made * MeshRepairMetrics.TriangleBounds(given).DiagonalLength, least = MeshRobustRepair.SmallLossMarkShare * MeshMeasurements.AreaT(given, given.TriangleIndices());
+            bool[] same = new MeshRobustRepairLostArea.Unchanged(given, result).Of(result);
+            var made = new bool[result.MaxTriangleID];
+            DMeshAABBTree3 tree = null;
+            int asked = 0;
+            foreach (int t in result.TriangleIndices()) {
+                if (same[t])
+                    continue;
+                if ((asked++ & 255) == 0 && cancelF != null && cancelF())
+                    return false;
+                tree = tree ?? new DMeshAABBTree3(given, true);
+                made[t] = tree.FindNearestTriangle(result.GetTriCentroid(t), near) == DMesh3.InvalidID;
+            }
+            var piece = new List<int>();
+            foreach (int first in result.TriangleIndices()) {
+                if (made[first] == false)
+                    continue;
+                piece.Clear();
+                piece.Add(first);
+                made[first] = false;
+                double area = 0;
+                for (int i = 0; i < piece.Count; ++i) {
+                    area += result.GetTriArea(piece[i]);
+                    Index3i beside = result.GetTriNeighbourTris(piece[i]);
+                    for (int j = 0; j < 3; ++j)
+                        if (beside[j] != DMesh3.InvalidID && made[beside[j]]) {
+                            made[beside[j]] = false;
+                            piece.Add(beside[j]);
+                        }
+                }
+                if (area >= least && goes_on(tree, result, piece, near))
+                    return true;
+            }
+            return false;
+        }
+
+        // Does the input have more surface at the rim of the lid, on the side of the result's solid? Then the lid did not close a hole but cut the space off: the rest of it was read as something else, eg the end of a bore that is
+        // stored the other way round as a solid plug
+        static bool goes_on(DMeshAABBTree3 given, DMesh3 result, List<int> lid, double near)
+        {
+            var isLid = new HashSet<int>(lid);
+            DMeshAABBTree3 made = null;
+            double rim = 0, more = 0;
+            foreach (int t in lid)
+                for (int j = 0; j < 3; ++j) {
+                    int e = result.GetTriEdge(t, j);
+                    if (isLid.Contains(result.GetEdgeT(e).a) && isLid.Contains(result.GetEdgeT(e).b))
+                        continue;
+                    made = made ?? new DMeshAABBTree3(result, true);
+                    Vector3d p = result.GetEdgePoint(e, 0.5), outward = -result.GetTriNormal(t);
+                    Index2i ends = result.GetEdgeV(e);
+                    Vector3d along = result.GetVertex(ends.b) - result.GetVertex(ends.a);
+                    double length = along.Normalize();
+                    rim += length;
+                    bool found = false;
+                    given.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                        NextBoxDF = (b, depth) => found == false && b.DistanceSquared(p) <= near * near,
+                        NextTriangleF = u => {
+                            if (found || MeshQueries.TriDistanceSqr(given.Mesh, u, p) > near * near)
+                                return;
+                            // (a little way along the triangle, straight away from the rim and to the solid's side)
+                            Vector3d normal = given.Mesh.GetTriNormal(u), into = outward - outward.Dot(normal) * normal;
+                            into -= into.Dot(along) * along;
+                            Vector3d q = p + 10 * near * into.Normalized;
+                            found = given.FindNearestTriangle(q, near) != DMesh3.InvalidID && made.FindNearestTriangle(q, 3 * near) == DMesh3.InvalidID;
+                        }
+                    });
+                    more += found ? length : 0;
+                }
+            return rim > 0 && more >= GoesOnShare * rim;
         }
 
         // rays from points spread evenly over the lid, to the side of the result's solid: the way out that the lid closed
