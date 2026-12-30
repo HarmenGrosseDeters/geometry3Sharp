@@ -291,6 +291,7 @@ namespace gs
             var owners = new Dictionary<(Vector3d, Vector3d, Vector3d), List<int>>();
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
+            var flat = new bool[count];         // the same, but so flat that it is mostly a sliver that the repair made. It counts where it takes a visible share of the solid around it
             var box = new AxisAlignedBox3d[count];
             double near = KeptDistance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             DMeshAABBTree3 givenTree = null;
@@ -395,9 +396,11 @@ namespace gs
                 bool encloses = round[k] > 1e-10 && Math.Abs(way[k]) > 0.01 * area[k];       // (what the repair fills across a thin sliver lies near its other side: both ways)
                 hollow[k] = encloses && (found[k] > 0.75 * area[k] || found[k] > 0.5 * area[k] && round[k] > 0.01);
                 unclear[k] = encloses && !hollow[k] && round[k] > 1e-4;
+                flat[k] = encloses && !hollow[k] && !unclear[k];
             }
             if (Array.TrueForAll(way, w => w >= 0) || Array.TrueForAll(way, w => w <= 0))
                 return 0;
+            Func<int, double> volumeOf = k => round[k] * area[k] * Math.Sqrt(area[k]);
             var trees = new DMeshAABBTree3[count];
             var places = new Dictionary<(Vector3d, Vector3d, Vector3d), int>[count];
             var turn = new List<int>();
@@ -412,8 +415,14 @@ namespace gs
             };
             for (int k = 0; k < count; ++k) {
                 int around = 0;     // the winding number of the input in front of component k
-                for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j)
-                    around += Math.Sign(way[j]) * aroundBy(k, j);
+                bool seen = hollow[k] || unclear[k];
+                for (int j = 0; j < count && (hollow[k] || unclear[k] || flat[k]); ++j) {
+                    int times = Math.Sign(way[j]) * aroundBy(k, j);
+                    around += times;
+                    seen |= times != 0 && volumeOf(k) > MaxFilledShare * volumeOf(j);
+                }
+                if (!seen)
+                    continue;
                 if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
                     continue;
                 if (hollow[k])
@@ -440,6 +449,9 @@ namespace gs
                     repaired.ReverseTriOrientation(t);
             return turn.Count;
         }
+
+        // a flat part inside another one that may be a hollow space is reported from this share of the volume around it
+        const double MaxFilledShare = 1e-4;
 
         // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
         static readonly double[] WeldDistances = { 1e-8, 1e-7, 1e-6 };
