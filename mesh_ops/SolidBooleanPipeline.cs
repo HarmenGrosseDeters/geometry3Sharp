@@ -117,7 +117,7 @@ namespace gs
         public int WallsAcrossBodies;
         /// <summary> with MeshRobustRepair: closed walls that run inward under a hole of the surface around them (MeshRobustRepair.WallsUnderAHole): hollow spaces, or bodies inside out </summary>
         public int WallsUnderAHole;
-        /// <summary> with MeshRobustRepair: hollow spaces of the repaired copy that the input does not clearly have (MeshRobustRepair.DoubtfulHollowSpaces), eg an open cockpit that got a lid </summary>
+        /// <summary> hollow spaces of the repaired copy that the input does not clearly have (DoubtfulHollowSpaces of MeshAutoRepair or MeshRobustRepair), eg an open cockpit that got a lid </summary>
         public int DoubtfulHollowSpaces;
         /// <summary> with MeshRobustRepair: the repair had filled a hollow space and its wall was put back (MeshRobustRepair.HollowSpacesPutBack) </summary>
         public bool HollowSpacesPutBack;

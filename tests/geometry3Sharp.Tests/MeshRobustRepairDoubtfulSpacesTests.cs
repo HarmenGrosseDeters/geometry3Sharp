@@ -180,6 +180,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(doubtful, r.DoubtfulHollowSpaces);
         }
 
+        [Theory]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.AutoRepair)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.Refuse)]      // (repaired by RepairOnRefusal)
+        public void TheReportOfThePipeline_HasTheCount(SolidBooleanPipeline.InputRepairModes mode)
+        {
+            var p = new SolidBooleanPipeline(new[] { Cockpit(true), Box(new Vector3d(4, 4, -2), new Vector3d(6, 6, 2)) }, ExactMeshBoolean.Operations.Union) { InputRepair = mode, RepairOnRefusal = mode == SolidBooleanPipeline.InputRepairModes.Refuse, RepairOnRefusalRefuseNotConfirmed = false };
+            p.Compute();
+            SolidBooleanInputRepair r = p.Report.RepairedInputs.Single(x => x.Index == 0);
+            Assert.Equal((mode == SolidBooleanPipeline.InputRepairModes.Refuse ? "MeshRobustRepair" : "MeshAutoRepair", 1), (r.Method, r.DoubtfulHollowSpaces));
+        }
+
         [Fact]
         public void ThroughHolesOfADiskWithoutFaces_AreDoubtful()
         {

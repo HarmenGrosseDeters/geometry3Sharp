@@ -52,5 +52,24 @@ namespace g3cli.Tests
             Assert.Equal((1, 1), (I(r["hollow_spaces_kept"]), I(r["hollow_spaces_doubtful"])));
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("reaches out of the solid"));
         }
+
+        // two walls with a hole above each other: closed, the space between them and the inside was open before
+        [Theory]
+        [InlineData("auto")]
+        [InlineData("robust")]
+        public void BothMethods_WarnOfASpaceThatGotALid(string method)
+        {
+            var mesh = new DMesh3();
+            Box(mesh, 0, 10, false);
+            Box(mesh, 1, 9, true);
+            foreach (int t in mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).z >= 9).Where(t => mesh.GetTriCentroid(t).x > mesh.GetTriCentroid(t).y).ToArray())
+                if (System.Math.Abs(mesh.GetTriNormal(t).z) > 0.99) mesh.RemoveTriangle(t);
+            string input = m.Path_("hollow_open_" + method + ".obj");
+            StandardMeshWriter.WriteMesh(input, mesh, WriteOptions.Defaults);
+            var (exit, r) = Run("repair", input, m.Path_("hollow_open_out_" + method + ".obj"), "--method", method, "--compact");
+            Assert.Equal(0, exit);
+            Assert.Equal(1, I(r["hollow_spaces_doubtful"]));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("got a lid"));
+        }
     }
 }
