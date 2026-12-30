@@ -146,6 +146,7 @@ namespace g3
         double patchErrorLimit = double.PositiveInfinity;
         /// <summary> the largest error in a patch, as a share of the one that a run which misses its count goes back to (StepBackError); infinite: any (tests) </summary>
         internal double PatchErrorShare = 1.0 / 16;
+        internal bool PatchCountsRefused;       // RUN BRANCH ONLY: collapses over patchErrorLimit count as done (#4714)
 
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
@@ -365,6 +366,14 @@ namespace g3
                     to.Add(errors[(int)((long)(errors.Count - 1) * i / 63)]);
             }
 
+            public int LeftToQueue(double limit)
+            {
+                int n = 0;
+                foreach (int e in mesh.EdgeIndices())
+                    if (!refused.Contains(e) && !(evaluate(ref EdgeQuadrics[e].q, EdgeQuadrics[e].collapse_pt) > limit) && error_estimate(ref EdgeQuadrics[e].q, EdgeQuadrics[e].collapse_pt) > patchErrorLimit)
+                        ++n;
+                return n;
+            }
             /// <summary> how many edges have an error up to the limit </summary>
             public int EdgesBelow(double limit)
             {
@@ -589,18 +598,18 @@ namespace g3
                     goal = Math.Max(1, goal);
                     double factor = 4, levelError = error;
                     int beforeLimit = total, level = total;
-                    var cheap = new int[K]; var held = new bool[K]; var full = new bool[K];
+                    var left = new int[K]; var cheap = new int[K]; var held = new bool[K]; var full = new bool[K];
                     for (int step = 0; step < 200 && total > goal; ++step) {
                         double limit = error;
                         // each patch may take a part of what is left to do that goes by its number of edges below the limit, so the sum never passes the goal
-                        for_each_patch(K, k => { cheap[k] = patches[k].EdgesBelow(limit); });
+                        for_each_patch(K, k => { cheap[k] = patches[k].EdgesBelow(limit); left[k] = PatchCountsRefused ? patches[k].LeftToQueue(limit) : 0; });
                         // A patch that has reached its own lowest count (a dense part of which the whole mesh would keep few triangles) waits for the next round, with
                         // other cuts. What it would still give up to this limit counts as done, else the others would have to give it
                         long sum = 0, waiting = 0;
                         for (int k = 0; k < K; ++k) {
                             full[k] = !nearBorders && patches[k].Triangles <= TrianglesPerBorderVertex * patches[k].seamVertices;
                             if (full[k]) waiting += 2L * cheap[k] / 3;      // (a collapse takes 2 triangles and 3 edges)
-                            else sum += cheap[k];
+                            else { sum += cheap[k]; waiting += 2L * left[k] / 3; }
                         }
                         if (waiting > 0) {
                             wholeWay = false;

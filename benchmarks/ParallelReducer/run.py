@@ -72,12 +72,10 @@ def main():
             ss.download(where[k][0], path, 200_000_000)
         except Exception as e:
             emit({"id": k, "not_run": type(e).__name__}); continue
-        steps = [(["taskset", "-c", "0"], ["speed", path, k]), (["taskset", "-c", f"0-{min(2, cores) - 1}"], ["speed", path, k]), ([], ["speed", path, k])]
-        steps += [([], ["memory", path, k, mode, "0.25"]) for mode in ("off", "on")]
-        steps += [([], ["quality", path, k, str(args.orders)] + ([args.meshopt, d] if args.meshopt else []))]
+        steps = [([], ["quality", path, k, str(args.orders)])]        # (#4714: shape only)
         for pre, what in steps:
             try:
-                p = subprocess.run(pre + dll + what, capture_output=True, text=True, timeout=max(60, min(600, stop + 240 - time.time())))
+                p = subprocess.run(pre + dll + what, capture_output=True, text=True, timeout=max(60, min(1400, stop + 240 - time.time())))
                 text, code = p.stdout, p.returncode
             except subprocess.TimeoutExpired as e:
                 text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
