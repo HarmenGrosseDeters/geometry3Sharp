@@ -572,6 +572,8 @@ namespace gs
                     if (Result != null)
                         ResultDistanceBound = distance_bound(Result, shift);
                 }
+                if (Status == WrapStatus.Cancelled)
+                    Error = "cancelled";
                 return ok;
             } finally {
                 Mesh = meshWorld; Points = pointsWorld; AlphaField = fieldWorld;
@@ -848,7 +850,7 @@ namespace gs
             }
             if (manifold != WrapStatus.Success) {
                 Status = manifold;
-                Error = manifold == WrapStatus.Cancelled ? null : "could not make the result manifold";
+                Error = manifold == WrapStatus.Cancelled ? "cancelled" : "could not make the result manifold";
                 return false;
             }
             end_phase("manifold");

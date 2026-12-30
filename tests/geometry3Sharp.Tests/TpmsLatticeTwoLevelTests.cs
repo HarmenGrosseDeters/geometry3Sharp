@@ -37,6 +37,7 @@ namespace geometry3Sharp.Tests
 
             // marching cubes on |f| - t at the same grid: not one connected wall (fragments, or no valid result at all)
             TpmsLattice one = Make(false, wallInCubes, 10, 1.5, type);
+            one.DisableAutoTwoLevel = true;
             one.Compute();
             Assert.True(one.Status != TpmsStatus.Ok || MeshTopologySummary.Compute(one.Mesh).Components > 1);
         }

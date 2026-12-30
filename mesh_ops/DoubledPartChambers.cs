@@ -43,10 +43,23 @@ namespace gs
                 Join(2 * around[0].Patch, 2 * around[0].Patch + 1);
                 return true;
             }
+            int[] order = Around(a, b, around);
+            if (order == null)
+                return false;
+            for (int i = 0; i < order.Length; ++i) {
+                Wall p = around[order[i]], q = around[order[(i + 1) % order.Length]];
+                // (turning around the axis from p one meets its front if the front sees it run along the axis, and the other side of q)
+                Join(2 * p.Patch + (p.Along ? 0 : 1), 2 * q.Patch + (q.Along ? 1 : 0));
+            }
+            return true;
+        }
+        /// <summary> the walls around the edge a-b in the order in which one meets them turning around the axis from a to b, or null (see Join) </summary>
+        public static int[] Around(Vector3d a, Vector3d b, List<Wall> around)
+        {
             Vector3d axis = MeshAnalysisNormals.Unit(b - a), x = Across(around[0].Third - a, axis), y = axis.Cross(x);
             foreach (Wall w in around)
                 if (OffLine(w.Third, a, b, OnTheLine) == false)
-                    return false;
+                    return null;
             var angle = new double[around.Count];
             var order = new int[around.Count];
             for (int i = 0; i < around.Count; ++i) {
@@ -55,22 +68,18 @@ namespace gs
                 // (grows with the angle, from 0 to 4; no function of the platform's math library)
                 angle[i] = i == 0 ? 0 : v >= 0 ? 1 - t : 3 + t;
                 if (MathUtil.IsFinite(angle[i]) == false)
-                    return false;
+                    return null;
                 order[i] = i;
             }
             Array.Sort(angle, order);
             for (int i = 0; i < order.Length; ++i) {
                 double next = i + 1 < order.Length ? angle[i + 1] : 4;
                 if (!(next - angle[i] > SameDirection))
-                    return false;
+                    return null;
             }
-            for (int i = 0; i < order.Length; ++i) {
-                Wall p = around[order[i]], q = around[order[(i + 1) % order.Length]];
-                // (turning around the axis from p one meets its front if the front sees it run along the axis, and the other side of q)
-                Join(2 * p.Patch + (p.Along ? 0 : 1), 2 * q.Patch + (q.Along ? 1 : 0));
-            }
-            return true;
+            return order;
         }
+
         /// <summary> a wall without area (its triangles lie on edges) that lies in the chamber which wall w sees when one turns on from it: it separates nothing </summary>
         public void Attach(int wall, Wall w)
         {

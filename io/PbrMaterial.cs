@@ -19,6 +19,40 @@ namespace g3
     }
 
     /// <summary>
+    /// Raw encoded image payload (for example PNG or JPEG bytes) carried with a <see cref="PbrMaterial"/>
+    /// for glTF/GLB round-trip without decoding image pixels in the core library.
+    /// </summary>
+    public sealed class PbrImageData
+    {
+        /// <summary> Raw encoded image bytes. Callers should treat this array as read-only after construction. </summary>
+        public byte[] Bytes { get; }
+
+        /// <summary> IANA media type of <see cref="Bytes"/> (for example <c>image/png</c> or <c>image/jpeg</c>). </summary>
+        public string MimeType { get; }
+
+        /// <summary> Optional glTF image name. </summary>
+        public string Name { get; }
+
+        /// <summary>
+        /// Initialize an embedded image payload from raw encoded bytes and a media type.
+        /// </summary>
+        public PbrImageData(byte[] bytes, string mimeType, string name = "")
+        {
+            Bytes = bytes ?? throw new ArgumentNullException(nameof(bytes));
+            MimeType = mimeType ?? throw new ArgumentNullException(nameof(mimeType));
+            Name = name ?? string.Empty;
+        }
+
+        /// <summary>
+        /// Create an independent copy of this image payload with its own byte array.
+        /// </summary>
+        public PbrImageData Clone()
+        {
+            return new PbrImageData((byte[])Bytes.Clone(), MimeType, Name);
+        }
+    }
+
+    /// <summary>
     /// Physically-based metallic-roughness material matching the core glTF 2.0 material model
     /// (zero external dependencies). Defaults match the glTF 2.0 specification.
     /// </summary>
@@ -45,20 +79,35 @@ namespace g3
         /// <summary> True if both front and back faces are rendered (default false). </summary>
         public bool DoubleSided { get; set; } = false;
 
-        /// <summary> Optional base-color texture URI or embedded image key. </summary>
+        /// <summary> Optional base-color texture URI (external relative path). </summary>
         public string? BaseColorTextureUri { get; set; }
 
-        /// <summary> Optional metallic-roughness texture URI or embedded image key. </summary>
+        /// <summary> Optional metallic-roughness texture URI (external relative path). </summary>
         public string? MetallicRoughnessTextureUri { get; set; }
 
-        /// <summary> Optional tangent-space normal texture URI or embedded image key. </summary>
+        /// <summary> Optional tangent-space normal texture URI (external relative path). </summary>
         public string? NormalTextureUri { get; set; }
 
-        /// <summary> Optional ambient occlusion texture URI or embedded image key. </summary>
+        /// <summary> Optional ambient occlusion texture URI (external relative path). </summary>
         public string? OcclusionTextureUri { get; set; }
 
-        /// <summary> Optional emissive texture URI or embedded image key. </summary>
+        /// <summary> Optional emissive texture URI (external relative path). </summary>
         public string? EmissiveTextureUri { get; set; }
+
+        /// <summary> Optional embedded raw base-color image bytes (do not set together with <see cref="BaseColorTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
+        public PbrImageData? BaseColorImage { get; set; }
+
+        /// <summary> Optional embedded raw metallic-roughness image bytes (do not set together with <see cref="MetallicRoughnessTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
+        public PbrImageData? MetallicRoughnessImage { get; set; }
+
+        /// <summary> Optional embedded raw tangent-space normal image bytes (do not set together with <see cref="NormalTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
+        public PbrImageData? NormalImage { get; set; }
+
+        /// <summary> Optional embedded raw ambient occlusion image bytes (do not set together with <see cref="OcclusionTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
+        public PbrImageData? OcclusionImage { get; set; }
+
+        /// <summary> Optional embedded raw emissive image bytes (do not set together with <see cref="EmissiveTextureUri"/>; <see cref="GLTFWriter"/> returns <c>WriterError</c>). </summary>
+        public PbrImageData? EmissiveImage { get; set; }
 
         /// <summary>
         /// Initialize a PBR material with glTF 2.0 default parameters.
@@ -85,7 +134,7 @@ namespace g3
         }
 
         /// <summary>
-        /// Create an independent copy of this material with all properties and texture URIs preserved.
+        /// Create an independent copy of this material with all properties, texture URIs, and embedded images preserved.
         /// </summary>
         public PbrMaterial Clone()
         {
@@ -105,7 +154,12 @@ namespace g3
                 MetallicRoughnessTextureUri = MetallicRoughnessTextureUri,
                 NormalTextureUri = NormalTextureUri,
                 OcclusionTextureUri = OcclusionTextureUri,
-                EmissiveTextureUri = EmissiveTextureUri
+                EmissiveTextureUri = EmissiveTextureUri,
+                BaseColorImage = BaseColorImage?.Clone(),
+                MetallicRoughnessImage = MetallicRoughnessImage?.Clone(),
+                NormalImage = NormalImage?.Clone(),
+                OcclusionImage = OcclusionImage?.Clone(),
+                EmissiveImage = EmissiveImage?.Clone()
             };
         }
     }

@@ -101,7 +101,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tm.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, tm.Status);
             Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, tm.WrapStatus);
-            Assert.Null(tm.Error);
+            Assert.Equal("the alpha wrap failed (InvalidInput): input has non-finite coordinates", tm.Error);
         }
 
         // a cancel set before Compute: Cancelled after the detection, not CavityInput, and no result
@@ -112,7 +112,7 @@ namespace geometry3Sharp.Tests
             Assert.False(tm.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
             Assert.Null(tm.Result);
-            Assert.Null(tm.Error);
+            Assert.Equal("cancelled", tm.Error);
         }
 
         // no cavity: both shells inside out with the same orientation (a box in a box, reversed as a whole), and a flat closed sliver (four

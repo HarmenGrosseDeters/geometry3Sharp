@@ -30,6 +30,15 @@ namespace gs
                 FaceKinds = faceKinds;
             }
 
+            /// <summary> an independent copy without the face kinds </summary>
+            public ConvexPolyhedron Copy()
+            {
+                var faces = new List<List<int>>(Faces.Count);
+                for (int i = 0; i < Faces.Count; ++i)
+                    faces.Add(new List<int>(Faces[i]));
+                return new ConvexPolyhedron(new List<Vector3d>(Verts), faces);
+            }
+
             public static ConvexPolyhedron CreateBox(double b, bool trackKinds = false, byte initialKind = 0)
             {
                 var v = new List<Vector3d>(16) {

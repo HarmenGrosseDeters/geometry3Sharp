@@ -71,6 +71,21 @@ class Summary(unittest.TestCase):
         self.assertIn("oracle-fail / Success / # violations at #d", s)                           # numbers are masked: classes group
         self.assertEqual(s.count("| 1 | 100 |"), 0)                                              # an ok case is not listed
 
+    def test_spikes_are_listed_and_do_not_change_the_verdict(self):
+        rows = [{"case": f"{i}-Outward-0.02", "id": str(i), "mode": "Outward", "fraction": 0.02, "tris": 100, "verdict": "ok", "status": "Success", "ms": 10, "spike": x} for i, x in ((1, 0), (2, 3.75))]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "o.jsonl")
+            with open(p, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.summary([p])
+        s = out.getvalue()
+        self.assertIn("1 of 2 clean results have a vertex", s)
+        self.assertIn("| 2 | 100 | Outward | 0.02 | 3.75 |", s)
+        self.assertNotIn("| 1 | 100 | Outward | 0.02 | 0 |", s)
+        self.assertIn("| Outward | 0.02 | 2 | 2 | 0 | 0 | 0 | 0 |", s)
+
     def test_variant_rows_give_failures_over_the_orders(self):
         def row(v, p, verdict):
             return {"case": f"1-Outward-0.02-{v}-p{p}", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 10, "variant": v, "perm": p, "verdict": verdict, "status": "Success" if verdict == "ok" else "Failed"}

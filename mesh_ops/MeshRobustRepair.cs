@@ -565,7 +565,7 @@ namespace gs
         public double LostAreaMaxDistance = double.NaN;
         /// <summary>
         /// Mark (#3248), on by default: changes no result, and no status or reason but for MaxLostSurfaceShare. Sets a flag in ResultLosses (OuterSurface, OpenSurface) where more than
-        /// LostSurfaceMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
+        /// SmallLossMarkShare of the input's area lies outside the result's solid and farther from the result than LostSurfaceMarkTolerance times the diagonal of
         /// the input's largest part (components whose boxes meet, so that empty space between parts does not hide a lost wall). The measure of LostOutsideShare, but with one tolerance for every path: the derived tolerance of MeasureLostArea is 2 grid cells after a
         /// Solidify (1.6 % of the diagonal), so a wall thinner than that which the grid lost reads as present there. Independent of MeasureLostArea and its outputs.
         /// It says that surface is gone, not what is right; only a loss above MaxLostSurfaceShare makes Apply() false. An open sheet or a fin that a
@@ -576,8 +576,13 @@ namespace gs
         public bool MarkLostSurface = true;
         /// <summary> MarkLostSurface: the distance beyond which surface counts as lost, relative to the diagonal of the input's largest part (components whose boxes meet) </summary>
         public const double LostSurfaceMarkTolerance = 1e-3;
-        /// <summary> MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface </summary>
+        /// <summary> MarkLostSurface: the share of the input's area above which a loss counts as large: further attempts, WrapInput and RefuseOpenSurfaces go by it. ResultLosses names a loss from SmallLossMarkShare on </summary>
         public const double LostSurfaceMarkShare = 0.01;
+        /// <summary>
+        /// MarkLostSurface: the share of the input's area above which ResultLosses has OuterSurface or OpenSurface, eg where many small parts are gone, none of them long enough for LostPieceLength. A mark only: between this
+        /// share and LostSurfaceMarkShare it changes no result, no success and no further step
+        /// </summary>
+        public const double SmallLossMarkShare = 0.001;
         /// <summary>
         /// A result that lacks more of the input's surface than this share is refused (default 0.1): Apply() is false, ResultReason is SurfaceLost, and the clean result stays in Mesh with its marks, for a
         /// caller that wants to look at it. GoneSurfaceShare is compared. Asked is only a result that would be a success, after every attempt that may replace it (RepairLostSurface, WrapInput), and only where
@@ -602,13 +607,13 @@ namespace gs
             None = 0,
             // (1 and 2 are reserved for filled hollow spaces, #3248)
             /// <summary>
-            /// surface of a solid is gone on the outside of the result, eg a thin wall (only with MarkLostSurface; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
+            /// surface of a solid is gone on the outside of the result, eg a thin wall or many small parts (only with MarkLostSurface, from SmallLossMarkShare on; its share is LostSurfaceShare - LostOpenSurfaceShare), or one connected piece of it that is long enough,
             /// eg the flap of a pocket (LostPieceLength)
             /// </summary>
             OuterSurface = 4,
             // (8 is reserved for an orientation that is not settled, #3248)
             /// <summary>
-            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface; its
+            /// surface is gone that bounded no solid of the input, eg an open sheet or a fin: no closed result can keep it as it is (only with MarkLostSurface, from SmallLossMarkShare on; its
             /// share is LostOpenSurfaceShare), or one connected piece of it that is long enough (LostPieceLength). The input's winding number decides, so in a file with contradictory orientations a solid's surface can count here
             /// </summary>
             OpenSurface = 16,
@@ -645,7 +650,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -746,7 +751,7 @@ namespace gs
         /// <summary> the solidify fallback, if it ran (for its statistics); null otherwise </summary>
         public MeshWindingNumberSolidify Solidify;
         /// <summary>
-        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason).
+        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason); "cancelled" if CancelF ended Apply() before it had a reason of its own.
         /// Every Apply() that returns true leaves ResultReason == "" and NotCleanReason(Mesh, CheckSelfIntersections) == "";
         /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
@@ -902,6 +907,16 @@ namespace gs
             if (reversed)
                 given.ReverseOrientation(false);
             bool ok;
+            // (whether CancelF ever said true in this call is remembered, so that it is not asked again and a CancelF that says so only once counts; its answers go through unchanged)
+            Func<bool> userCancel = CancelF;
+            bool cancelSeen = false;
+            if (userCancel != null)
+                CancelF = () => {
+                    bool cancel = userCancel();
+                    if (cancel)
+                        cancelSeen = true;
+                    return cancel;
+                };
             try {
                 ok = apply_unreversed();
             } catch {
@@ -909,6 +924,7 @@ namespace gs
                     given.ReverseOrientation(false);
                 throw;
             } finally {
+                CancelF = userCancel;
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
@@ -922,6 +938,10 @@ namespace gs
                 reversed = false;
             }
             InputReversedAsAWhole = reversed;
+            // (a false without a reason of its own, after a cancel. A refusal that was settled before, eg one that retries could not cure, keeps its reason)
+            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && cancelSeen)
+                ResultReason = "cancelled";
+            CutShortByCancel = ok && cancelSeen;
             return ok;
         }
 
@@ -936,6 +956,12 @@ namespace gs
 
         /// <summary> true if the last Apply() reversed its input as a whole (CheckInsideOut and the input was inside out); false for a failed Apply() that left the input in Mesh </summary>
         public bool InputReversedAsAWhole { get; private set; }
+
+        /// <summary>
+        /// true if the last Apply() returned true although CancelF had said true during it. The result in Mesh is as described, but something after or beside it may be
+        /// missing: a mark in ResultLosses, a measure of a report, or the check that refuses a result as SurfaceLost. To rely on those, run again without a cancel.
+        /// </summary>
+        public bool CutShortByCancel { get; private set; }
 
         bool apply_unreversed()
         {
@@ -1508,6 +1534,44 @@ namespace gs
             return m;
         }
 
+        // the reading for the hollow spaces of an input whose walls touch along edges, or null: welded (see welded_reading) shows them all
+        DMesh3 hollow_reading(DMesh3 input, DMesh3 welded)
+        {
+            DMesh3 full = FullReading ? welded : WeldedOriented(input, CancelF, true, RepeatedTrianglesDropped > 0, out _);
+            DMesh3 apart = full == null || welded == null ? null : MeshRobustRepairTouchingWalls.Separated(full, welded);
+            return apart != null && MeshRobustRepairHollows.HasInnerShell(apart) ? apart : null;
+        }
+
+        // the hollow spaces of result by the reading for them. Where that is givenHollows, givenWelded has a say too: walls can hang together there otherwise, and what one of the two shows as filled is
+        MeshRobustRepairHollows.Counts hollow_counts(DMesh3 reading, DMesh3 input, DMesh3 result)
+        {
+            MeshRobustRepairHollows.Counts counts = MeshRobustRepairHollows.Count(reading, input, result);
+            if (ReferenceEquals(reading, givenHollows) == false || counts.Filled > counts.Thin)
+                return counts;
+            MeshRobustRepairHollows.Counts welded = MeshRobustRepairHollows.Count(givenWelded, input, result);
+            return welded.Filled > welded.Thin ? welded : counts;
+        }
+
+        // result with the walls of the hollow spaces that it fills, null if none is put back; before: the hollow spaces of result (null: ask for them again)
+        DMesh3 with_hollow_walls(DMesh3 reading, DMesh3 input, DMesh3 result, bool ofAWall, out MeshRobustRepairHollows.Counts? before)
+        {
+            DMesh3 with(DMesh3 by, DMesh3 m, bool closedOnly, out MeshRobustRepairHollows.Counts counts) { return MeshRobustRepairHollows.WithWalls(by, input, m, CheckSelfIntersections, CancelF, out counts, ofAWall, resolves, closedOnly); }
+            before = null;
+            if (ReferenceEquals(reading, givenHollows) == false) {
+                DMesh3 one = with(reading, result, false, out MeshRobustRepairHollows.Counts filled);
+                before = filled;
+                return one;
+            }
+            DMesh3 walled = with(reading, result, true, out _);
+            walled = with(givenWelded, walled ?? result, false, out _) ?? walled;
+            if (walled == null || hollow_counts(reading, input, walled).Filled == 0)
+                return walled;
+            // (a loose piece that is a closed wall in givenHollows, eg a strip between two torn walls, can keep one of those from fitting: then the other way round)
+            DMesh3 byWelded = with(givenWelded, result, false, out _);
+            DMesh3 other = byWelded == null ? null : with(reading, byWelded, true, out _) ?? byWelded;
+            return other != null && hollow_counts(reading, input, other).Filled < hollow_counts(reading, input, walled).Filled ? other : walled;
+        }
+
         // the same bit for bit, with its ids and edges
         static bool same_mesh(DMesh3 a, DMesh3 b)
         {
@@ -1678,8 +1742,9 @@ namespace gs
             DMesh3 givenSolid = measures_volume ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
-            DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
-            DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
+            givenHollows = inputTouching ? hollow_reading(Mesh, givenWelded) : null;
+            DMesh3 hollowGiven = givenHollows != null || MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
+            DMesh3 hollowReading = hollowGiven == null ? null : givenHollows ?? givenWelded ?? hollowGiven;
             // (of the input alone: it stays where another attempt takes the place of this one)
             WallsAcrossBodies = MeshRobustRepairWallsAcross.Count(givenWelded ?? Mesh, CancelF);
             DMesh3 nestedReading, nestedUnion;
@@ -1708,7 +1773,7 @@ namespace gs
             MeshRobustRepairHollows.Counts? hollowCounts = null;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
             if (ok && hollowReading != null && NoHollowsPutBack == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF, out MeshRobustRepairHollows.Counts before, RepairsAWall, resolves);
+                DMesh3 withWalls = with_hollow_walls(hollowReading, hollowGiven, Mesh, RepairsAWall, out MeshRobustRepairHollows.Counts? before);
                 if (withWalls == null)
                     hollowCounts = before;      // (the same result: not asked again)
                 HollowSpacesPutBack = withWalls != null;
@@ -1751,8 +1816,8 @@ namespace gs
             }
             // (what could not be put back is refused, owner 2026-12-22)
             if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
-                MeshRobustRepairHollows.Counts counts = hollowCounts ?? MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh);
-                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null;
+                MeshRobustRepairHollows.Counts counts = hollowCounts ?? hollow_counts(hollowReading, hollowGiven, Mesh);
+                HollowsAskedTwice = NoHollowsPutBack == false && hollowCounts == null && givenHollows == null;
                 thinWalls.RemoveAll(counts.HasThin);
                 HollowSpacesFilled = counts.Filled;
                 ThinHollowSpacesFilled = counts.Thin;
@@ -1885,14 +1950,18 @@ namespace gs
                 return;
             LostSurfaceShare = (rep.LostOutsideArea - rep.MovedArea) / rep.InputArea;
             LostOpenSurfaceShare = rep.LostOpenArea / rep.InputArea;
+            ResultLosses |= surface_losses(LostSurfaceMarkShare, ResultLosses);
+        }
+
+        // the flags of LostSurfaceShare and LostOpenSurfaceShare for one limit, beside the flags known already
+        Losses surface_losses(double limit, Losses known)
+        {
             double solid = LostSurfaceShare - LostOpenSurfaceShare;
-            if (solid > LostSurfaceMarkShare)
-                ResultLosses |= Losses.OuterSurface;
-            if (LostOpenSurfaceShare > LostSurfaceMarkShare)
-                ResultLosses |= Losses.OpenSurface;
+            Losses losses = (solid > limit ? Losses.OuterSurface : Losses.None) | (LostOpenSurfaceShare > limit ? Losses.OpenSurface : Losses.None);
             // (both small, together above the limit: the larger one)
-            if (LostSurfaceShare > LostSurfaceMarkShare && ResultLosses == Losses.None)
-                ResultLosses |= solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
+            if (LostSurfaceShare > limit && (known | losses) == Losses.None)
+                losses = solid >= LostOpenSurfaceShare ? Losses.OuterSurface : Losses.OpenSurface;
+            return losses;
         }
 
         // MeasureLostArea (MeshRobustRepairLostArea), in the working frame: the tolerance from the stage of the result, the lengths back to the caller's
@@ -2508,6 +2577,7 @@ namespace gs
         /// welded, consistently oriented input gets null, and so the unchanged behaviour
         /// </summary>
         DMesh3 givenWelded;
+        DMesh3 givenHollows;        // (what givenWelded does not show of the hollow spaces: see hollow_reading; null: it shows them)
         internal DMesh3 givenFor;
         internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
@@ -2571,7 +2641,8 @@ namespace gs
         // these shells, for the check of SolidBooleanPipeline
         internal List<MeshRobustRepairHollows.ShellPoints> UnclearShellPoints, OtherFilledShellPoints;
         /// <summary>
-        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch. Each is that of a
+        /// the number of walls of the last Apply()'s input that lie in several bodies of the other orientation together and in none of them alone, eg across the joint of two bodies that touch, or in one
+        /// of them alone while another one, whose surface runs through the wall, has more than half of it. Each is that of a
         /// hollow space or a body stored inside out; the input does not say which, and Mesh has the one or the other. 0 without a result. Above 0 ResultLosses has UnclearHollowSpace
         /// </summary>
         public int WallsAcrossBodies { get; private set; }
@@ -2625,7 +2696,8 @@ namespace gs
         internal double WrapFillLoopAlphas = RobustRepairWrapHoleFill.MaxLoopAlphas;
 
         /// <summary> how far SeparateTouchingVertices moves a vertex, relative to the distance to the centroid of its neighbours </summary>
-        internal double SeparateFraction = 1e-4;
+        internal double SeparateFraction = DefaultSeparateFraction;
+        internal const double DefaultSeparateFraction = 1e-4;
 
         static readonly KeyValuePair<Defects, string>[] defect_reasons = {
             new KeyValuePair<Defects, string>(Defects.Empty, "empty"),

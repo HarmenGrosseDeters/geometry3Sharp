@@ -71,6 +71,35 @@ namespace geometry3Sharp.Tests
             Assert.True(yes > 1500 && no > 1500 && gaveUp > 200, $"{yes} {no} {gaveUp}");
         }
 
+        /// <summary>
+        /// IsWithinAs: the answers of a walk with PatchBound, which accepts triangles that one look alone leaves open (#2964: 2 of 60,000 questions of a real model, and it got other tets)
+        /// </summary>
+        [Fact]
+        public void SameAnswersAsAWalkWithThePatchBound()
+        {
+            var rnd = new Random(29640);
+            int yes = 0, no = 0, onlyPatch = 0;
+            for (int scene = 0; scene < 60; ++scene) {
+                int n = 6 + scene % 7, depth = 1 + scene % 6;
+                double eps = 0.4 * Math.Pow(0.5, scene % 5);
+                DMesh3 m = Sheet(n, rnd, scene % 2 == 0 ? 0 : 0.3, scene % 3 == 0 ? 0 : 0.15 * rnd.NextDouble(), scene % 4 == 1 ? 2 : 0, scene % 6 == 5);
+                var tree = new DMeshAABBTree3(m, true);
+                TriangleDeviationBounds patch = new TriangleDeviationBounds(m) { PatchBound = true }, look = new TriangleDeviationBounds(m) { PatchBound = true };
+                look.UseOneLook();
+                look.FlatFirst = look.PrepareFlatRegions(eps);
+                var cache = new TriangleDeviationBounds.QueryCache(tree, eps);
+                for (int q = 0; q < 150; ++q) {
+                    Vector3d point() => m.GetVertex(rnd.Next(m.MaxVertexID)) + (q % 3 == 0 ? Vector3d.Zero : new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, 1.02 * eps * rnd.NextDouble()));
+                    Vector3d a = point(), b = point(), c = point();
+                    bool within = patch.IsWithin(tree, a, b, c, eps, depth, null);
+                    Assert.True(within == look.IsWithinAs(patch, tree, a, b, c, eps, depth, cache), $"scene {scene}, triangle {q}: {within} in {depth} levels");
+                    if (within) ++yes; else ++no;
+                    if (within && !look.IsWithin(tree, a, b, c, eps, depth)) ++onlyPatch;
+                }
+            }
+            Assert.True(yes > 500 && no > 500 && onlyPatch > 10, $"{yes} {no} {onlyPatch}");
+        }
+
         /// <summary> tolerances of a few rounding steps of the coordinates, far from the origin: the plain walk measures rounded corners there </summary>
         [Fact]
         public void SameAnswers_ToleranceNearTheRoundingOfTheCoordinates()

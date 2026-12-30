@@ -352,6 +352,27 @@ namespace geometry3Sharp.Tests
             Assert.True(f.FillRise > 0.25);
         }
 
+        // teeth with long flanks: the lean is read over a stretch of the rim that grows with it, so that the flanks do not read the steep side as flat
+        // (the sides stand at 0.31; over one edge to each side they read 0.76, past the 0.6 from which a surface counts as running flat into the hole)
+        [Fact]
+        public void TheLean_OfARimWithLongTeeth_IsThatOfTheSide()
+        {
+            var sphere = new Sphere3Generator_NormalizedCube { EdgeVertices = 32 };
+            sphere.Generate();
+            DMesh3 m = sphere.MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            foreach (int tid in m.TriangleIndices().ToArray()) {
+                Vector3d c = m.GetTriCentroid(tid);
+                if (c.z > 0.83 + 0.15 * Math.Sign(Math.Sin(6 * Math.Atan2(c.y, c.x)))) m.RemoveTriangle(tid);
+            }
+            foreach (int v in m.VertexIndices().ToArray()) {
+                Vector3d p = m.GetVertex(v);
+                m.SetVertex(v, new Vector3d(p.x, p.y, 3.4 * p.z));
+            }
+            EdgeLoop hole = Hole(m);
+            Assert.InRange(new SmoothedHoleFill(m, hole).rim_lean(hole), 0.2, 0.45);
+        }
+
         // a part standing in the opening: the flat mesh would cross it, so it is taken back and the mesh is as before
         [Fact]
         public void TheFlatMesh_ThroughAPartInTheOpening_IsTakenBack()

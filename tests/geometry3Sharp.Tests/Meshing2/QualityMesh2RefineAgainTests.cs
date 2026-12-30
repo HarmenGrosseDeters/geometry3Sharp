@@ -448,7 +448,7 @@ namespace geometry3Sharp.Tests
 
             // SteinerLimit
             var capped = new QualityMesh2 { MinAngle = 25, MaxArea = 0.001, SteinerLimit = 25, Conforming = true }.Refine(tri);
-            Assert.Equal(Triangulation2Status.Success, capped.Status);
+            Assert.Equal(Triangulation2Status.PointLimit, capped.Status);
             Assert.True(capped.Mesh.SteinerLimitReached);
             Assert.True(capped.Mesh.Vertices.Count <= pts.Length + 25);
 

@@ -32,7 +32,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(t.Mesh);
             Assert.True(t.RealizedVolumeFraction > 1);
             Assert.Contains("MinDivisionsForEnclosure: 32", t.Message);
-            var thin = new TpmsLattice { Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1, Divisions = 16, VolumeFraction = 0.1, Box = new AxisAlignedBox3d(Vector3d.Zero, 1) };
+            var thin = new TpmsLattice { Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1, Divisions = 16, VolumeFraction = 0.1, Box = new AxisAlignedBox3d(Vector3d.Zero, 1), DisableAutoTwoLevel = true };
             thin.Compute();
             Assert.Equal(TpmsStatus.NotResolved, thin.Status);
             Assert.True(thin.RealizedVolumeFraction < TpmsLattice.SheetRefusalRatio * 0.1);

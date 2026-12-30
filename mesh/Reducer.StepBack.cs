@@ -10,7 +10,7 @@ namespace g3
         // missed all the same, and the last few percent of the triangles are worth most of the shape. So a run that misses its count goes back to where the
         // shape began to go: before the first collapse with an error above StepBackError, but to no more than StepBackTriangles times the count it got down to
 
-        /// <summary> the error (as LargestErrorEstimate) that a run may reach if it misses its count, as a share of the diagonal of the mesh; 0: any, the old rule (tests) </summary>
+        /// <summary> the error (largestError, to the planes) that a run may reach if it misses its count, as a share of the diagonal of the mesh; 0: any, the old rule (tests) </summary>
         internal double StepBackError = 0.01;
         /// <summary> how many times the fewest triangles (or vertices) a run that misses its count may keep </summary>
         internal double StepBackTriangles = 1.25;
@@ -26,15 +26,15 @@ namespace g3
         {
             public int Keep, Gone, Keep2, Gone2;    // (Keep2, Gone2: the twin edge of PairCoincidentVertices, or -1)
             public Vector3d Position;
-            public double Estimate;     // LargestErrorEstimate after it
+            public double Estimate;     // largestError after it
         }
 
         void begin_step_back()
         {
-            // (a distance limit holds the shape itself, and there a missed count is the usual end. A subclass may keep a state of its own per collapse)
+            // (the box of the triangles: a vertex that none uses may lie anywhere. A distance limit holds the shape itself, and there a missed count is the usual end. A subclass may keep a state of its own per collapse)
             bool applies = (ReduceMode == TargetModes.TriangleCount || ReduceMode == TargetModes.VertexCount) && StepBackError > 0 && GetType() == typeof(Reducer)
                 && !(MaxDeviation > 0) && !(SampleDeviation > 0) && ReplayLog == null;
-            stepBackLimit = applies ? StepBackError * ((mesh.CachedBounds.Diagonal * quadricScale).Length / quadricScale) : double.PositiveInfinity;
+            stepBackLimit = applies ? StepBackError * ((gs.MeshRepairMetrics.TriangleBounds(mesh).Diagonal * quadricScale).Length / quadricScale) : double.PositiveInfinity;
         }
 
         // just before a collapse, after all its checks: the errors asked here are the ones note_error finds after it (the queue's point is not always the one that is used)
@@ -54,14 +54,14 @@ namespace g3
                 return;
             stepBackMesh = new DMesh3(mesh);
             stepBackConstraints = constraints == null ? null : constraints.Copy();
-            stepBackEstimate = LargestErrorEstimate;
+            stepBackEstimate = largestError;
             stepBackLog = new List<StepBackCollapse>();
         }
 
         void log_for_step_back(int keep, int gone, int keep2, int gone2)
         {
             if (stepBackLog != null)
-                stepBackLog.Add(new StepBackCollapse() { Keep = keep, Gone = gone, Keep2 = keep2, Gone2 = gone2, Position = mesh.GetVertex(keep), Estimate = LargestErrorEstimate });
+                stepBackLog.Add(new StepBackCollapse() { Keep = keep, Gone = gone, Keep2 = keep2, Gone2 = gone2, Position = mesh.GetVertex(keep), Estimate = largestError });
         }
 
         // after the last collapse
@@ -91,7 +91,7 @@ namespace g3
                     mesh.Copy(m);
                     if (constraints != null)
                         constraints.CopyFrom(stepBackConstraints);
-                    LargestErrorEstimate = stepBackEstimate;
+                    largestError = stepBackEstimate;
                 }
             }
         }
