@@ -511,7 +511,8 @@ namespace geometry3Sharp.Tests
             double area = MeshMeasurements.AreaT(m, m.TriangleIndices()) / count, diagonal = m.GetBounds().DiagonalLength;
             int small(DMesh3 x) => x.TriangleIndices().Count(t => x.GetTriArea(t) < 0.3 * area && m.GetTriangle(t) != x.GetTriangle(t));
             Action<Reducer> set = r => { r.MinCollapseTriangleAreaRelative = 0.3 * area / (diagonal * diagonal); r.CheckSelfIntersections = false; };
-            int without = small(Reduced(m, count)), with = small(Reduced(m, count, set)), one = small(OnOneCore(m, count, set));
+            Action<Reducer> all = r => r.PatchErrorShare = double.PositiveInfinity;     // (else the common queue does most of it)
+            int without = small(Reduced(m, count, all)), with = small(Reduced(m, count, set + all)), one = small(OnOneCore(m, count, set));
             Assert.True(without > one + 10 && with <= one + 5, $"{without} without the limit, {with} with it, {one} on one core");
         }
 
@@ -583,6 +584,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Bumpy();
             var c = new DMesh3(m);
             Reducer r = Make(c);
+            r.PatchErrorShare = double.PositiveInfinity;        // (else the common queue may take the pushed vertex away)
             bool pushed = false;
             r.AfterPatches = x => { if (pushed) return; pushed = true; int v = x.VertexIndices().First(); x.SetVertex(v, -2 * x.GetVertex(v)); };
             r.ReduceToTriangleCount(m.TriangleCount / 4);
@@ -831,6 +833,33 @@ namespace geometry3Sharp.Tests
             });
             Assert.Equal(new[] { Environment.CurrentManagedThreadId }, threads.Keys);
             Assert.True(threads.Values.Single() > 10);
+        }
+
+        // Pairs of small open cones that touch in their tips. A cut can part the two; each patch then sees a closed fan at the tip and could pull a border vertex
+        // of its cone into it. The whole mesh refuses the second one (an inner edge between two vertices of open borders)
+        [Fact]
+        public void PartsThatTouchInOnePointFitTogether()
+        {
+            const int Rim = 4;
+            for (int seed = 0; seed < 4; ++seed) {
+                var r = new Random(seed);
+                Vector3d random() => new Vector3d(2 * r.NextDouble() - 1, 2 * r.NextDouble() - 1, 2 * r.NextDouble() - 1);
+                DMesh3 m = new Sphere3Generator_NormalizedCube { EdgeVertices = 16, Radius = 1000 }.Generate().MakeDMesh();    // (makes the cones small: their collapses are cheap)
+                for (int k = 0; k < 500; ++k) {
+                    Vector3d tip = random(), x = random().Normalized, y = x.Cross(random()).Normalized, z = x.Cross(y);
+                    int c = m.AppendVertex(tip);
+                    foreach (int side in new[] { 1, -1 }) {
+                        int first = m.MaxVertexID;
+                        for (int i = 0; i < Rim; ++i)
+                            m.AppendVertex(tip + 0.1 * (side * z + 0.3 * PortableMath.Cos(2 * Math.PI * i / Rim) * x + 0.3 * PortableMath.Sin(2 * Math.PI * i / Rim) * y));
+                        for (int i = 0; i < Rim; ++i)
+                            m.AppendTriangle(c, first + i, first + (i + 1) % Rim);
+                    }
+                }
+                DMesh3 reduced = Reduced(m, (int)(0.6 * m.TriangleCount), q => { q.PatchTriangles = 300; q.CheckSelfIntersections = false; });
+                Assert.True(reduced.TriangleCount <= 0.6 * m.TriangleCount);
+                Assert.True(reduced.CheckValidity(true, FailMode.ReturnOnly));
+            }
         }
 
         // a cancelled run leaves nothing behind in the object: the next one runs to its count, and one on another thread can be cancelled

@@ -108,17 +108,15 @@ namespace g3
             return false;
         }
 
-        // a patch: which of its border vertices are on an open border of the whole mesh
-        bool[] seamOpen;
-
         // DMesh3.CollapseEdge refuses two kinds of collapse by triangles that may be in another patch: one that leaves a triangle with all three corners on
-        // the border (the whole mesh may have that triangle, eg in a tetrahedron), and one of an inner edge between two vertices of open borders
+        // the border (the whole mesh may have that triangle, eg in a tetrahedron), and one of an inner edge between two vertices of open borders.
+        // (whether the border vertex is on an open border can change: where two closed fans in two patches meet at it, each patch could pull an open border into it)
         bool collapse_fails_in_whole_mesh(int a, int b, int c, int d)
         {
             if (d == DMesh3.InvalidID || (a >= seamVertices && b >= seamVertices))
                 return false;
             int keep = a < seamVertices ? a : b, gone = a < seamVertices ? b : a;
-            if (seamOpen[keep] && mesh.IsBoundaryVertex(gone))
+            if (mesh.IsBoundaryVertex(gone))
                 return true;
             if (c >= seamVertices || d >= seamVertices)
                 return false;
@@ -147,7 +145,7 @@ namespace g3
         // count can't be reached, the common queue can go back (Reducer.StepBack.cs), the patches can't
         double patchErrorLimit = double.PositiveInfinity;
         /// <summary> the largest error in a patch, as a share of the one that a run which misses its count goes back to (StepBackError); infinite: any (tests) </summary>
-        internal double PatchErrorShare = 1.0 / 16;
+        internal double PatchErrorShare = 1.0 / 64;
 
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
@@ -319,10 +317,8 @@ namespace g3
                 patchErrorLimit = whole.stepBackLimit * whole.PatchErrorShare;
                 seamParts = new int[seamVertices];
                 seamError = new double[seamVertices];
-                seamOpen = new bool[seamVertices];
                 for (int v = 0; v < seamVertices; ++v) {
                     seamParts[v] = seam[vertexOf[v]];
-                    seamOpen[v] = m.IsBoundaryVertex(vertexOf[v]);
                     seamError[v] = evaluate(ref vertQuadrics[v], mesh.GetVertex(v));
                 }
 
