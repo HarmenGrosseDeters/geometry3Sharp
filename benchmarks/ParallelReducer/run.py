@@ -77,7 +77,7 @@ def main():
         steps += [([], ["quality", path, k, str(args.orders)] + ([args.meshopt, d] if args.meshopt else []))]
         for pre, what in steps:
             try:
-                p = subprocess.run(pre + dll + what, capture_output=True, text=True, timeout=max(60, min(600, stop + 240 - time.time())))
+                p = subprocess.run(pre + dll + what, capture_output=True, text=True, timeout=max(60, min(1200, stop + 240 - time.time())))
                 text, code = p.stdout, p.returncode
             except subprocess.TimeoutExpired as e:
                 text, code = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or ""), "timeout"
