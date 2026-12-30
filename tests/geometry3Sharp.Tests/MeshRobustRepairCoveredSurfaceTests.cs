@@ -60,6 +60,15 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.CoveredSurfaceShare, marked ? 0.8 * GrooveShare(m, width, depth, reach) : 0, marked ? 1.2 * GrooveShare(m, width, depth, reach) : MeshRobustRepair.SmallLossMarkShare);
         }
 
+        // (what is left between the wrap and the floor is as large as the inaccuracy of the wrap)
+        [Fact]
+        public void ALittleMoreThanAThousandth_HasAMark()
+        {
+            MeshRobustRepair r = Wrapped(Grooved(0.05, 1.4));
+            Assert.InRange(r.CoveredSurfaceShare, 0.0015, 0.0045);
+            Assert.True(Filled(r));
+        }
+
         [Fact]
         public void EveryFrame_ASecondRun_AndOneThread_GiveTheSameShare()
         {
@@ -87,6 +96,11 @@ namespace geometry3Sharp.Tests
             r.MarkLostSurface = false;
             Assert.True(r.Apply());
             Assert.True(double.IsNaN(r.CoveredSurfaceShare) && Filled(r) == false);
+            // (a wrap that the caller asked for closes gaps on purpose)
+            MeshRobustRepair asked = New(m, x => { x.AlphaWrapFallback = false; x.WrapInput = MeshRobustRepair.InputWraps.SurfaceFilesAndFailures; });
+            Assert.True(asked.Apply());
+            Assert.NotEqual("", asked.InputWrapReason);
+            Assert.True(double.IsNaN(asked.CoveredSurfaceShare) && Filled(asked) == false);
             var plain = new MeshRobustRepair(new DMesh3(m));
             Assert.True(plain.Apply());
             Assert.True(double.IsNaN(plain.CoveredSurfaceShare) && Filled(plain) == false);

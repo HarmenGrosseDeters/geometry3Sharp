@@ -10,7 +10,8 @@ namespace gs
         /// <summary>
         /// MarkLostSurface: the hollow spaces of the result that the input does not clearly have; with one or more, ResultLosses has UnclearHollowSpace. Either the space could be looked into from outside
         /// and the repair closed the opening, eg an open cockpit, or a through-hole that got a lid on each rim (counted if the lid is at least SmallLossMarkShare of the input's surface). Or its wall runs outward
-        /// in the input like that of a solid, and it is hollow only because most of the shell around it runs inward, though not all: which of the two is turned wrong is not known
+        /// in the input like that of a solid, and it is hollow only because most of the shell around it runs inward, though not all: which of the two is turned wrong is not known. Or more of the input's surface goes
+        /// on behind a lid that the repair made: it cut the space in two and filled the other end. Or the repair made a part of the wall, and the input is solid in the middle of the space (winding number above 0.75)
         /// </summary>
         public int DoubtfulHollowSpaces { get; private set; }
 
@@ -49,7 +50,7 @@ namespace gs
             parts.FindConnectedT();
             if (parts.Count < 2 || given.TriangleCount == 0)
                 return 0;
-            DMeshAABBTree3 tree = null;
+            DMeshAABBTree3 tree = null, solid = null;       // (of given and of result)
             double near = Made * MeshRepairMetrics.TriangleBounds(given).DiagonalLength, least = MeshRobustRepair.SmallLossMarkShare * MeshMeasurements.AreaT(given, given.TriangleIndices());
             var volume = new double[parts.Count];
             for (int k = 0; k < volume.Length; ++k)
@@ -68,14 +69,14 @@ namespace gs
                 tree = tree ?? new DMeshAABBTree3(given, true);
                 var lid = new List<int>();
                 double turned = against_input(tree, result, parts[k].Indices, near, lid), area = MeshMeasurements.AreaT(result, lid);
-                if ((area >= least && (goes_on(tree, result, lid, near) || is_open(tree, result, lid, area))) || (lid.Count > 0 && is_solid(tree, result, parts[k].Indices))) {
+                if ((area >= least && (goes_on(tree, result, lid, near, ref solid) || is_open(tree, result, lid, area))) || (lid.Count > 0 && is_solid(tree, result, parts[k].Indices))) {
                     ++count;
                     continue;
                 }
                 if (turned < 1 - MixedShare)
                     continue;
                 box = box ?? Array.ConvertAll(parts.Components.ToArray(), c => box_of(result, c.Indices));
-                int around = shell_around(box, volume, k);
+                int around = shell_around(result, parts, box, volume, k);
                 if (around < 0)
                     continue;
                 if (against[around] < 0)
@@ -103,14 +104,26 @@ namespace gs
             return turned > 0 ? turned / (same + turned) : 0;
         }
 
-        // the smallest solid part around the hollow space k, or -1
-        static int shell_around(AxisAlignedBox3d[] box, double[] volume, int k)
+        // the smallest solid part around the hollow space k, or -1. Of several with a larger box, one can be a frame or a cage that does not enclose the space
+        static int shell_around(DMesh3 result, MeshConnectedComponents parts, AxisAlignedBox3d[] box, double[] volume, int k)
         {
-            int best = -1;
+            var around = new List<int>();
             for (int j = 0; j < box.Length; ++j)
-                if (volume[j] > 0 && (best < 0 || volume[j] < volume[best]) && box[j].Contains(box[k]))
-                    best = j;
-            return best;
+                if (volume[j] > 0 && box[j].Contains(box[k]))
+                    around.Add(j);
+            if (around.Count > 1) {
+                around.Sort((i, j) => volume[i] != volume[j] ? volume[i].CompareTo(volume[j]) : i.CompareTo(j));
+                Vector3d corner = result.GetTriVertex(parts[k].Indices[0], 0);
+                around.RemoveRange(0, Math.Max(0, around.FindIndex(j => encloses(result, parts[j].Indices, corner))));
+            }
+            return around.Count > 0 ? around[0] : -1;
+        }
+        static bool encloses(DMesh3 mesh, int[] part, Vector3d p)
+        {
+            double angle = 0;
+            foreach (int t in part)
+                angle += MathUtil.TriSolidAngle(mesh.GetTriVertex(t, 0), mesh.GetTriVertex(t, 1), mesh.GetTriVertex(t, 2), ref p);
+            return Math.Abs(angle) > 2 * Math.PI;
         }
         static AxisAlignedBox3d box_of(DMesh3 mesh, int[] triangles)
         {
@@ -129,7 +142,7 @@ namespace gs
             double near = Made * MeshRepairMetrics.TriangleBounds(given).DiagonalLength, least = MeshRobustRepair.SmallLossMarkShare * MeshMeasurements.AreaT(given, given.TriangleIndices());
             bool[] same = new MeshRobustRepairLostArea.Unchanged(given, result).Of(result);
             var made = new bool[result.MaxTriangleID];
-            DMeshAABBTree3 tree = null;
+            DMeshAABBTree3 tree = null, solid = null;
             int asked = 0;
             foreach (int t in result.TriangleIndices()) {
                 if (same[t])
@@ -156,25 +169,24 @@ namespace gs
                             piece.Add(beside[j]);
                         }
                 }
-                if (area >= least && goes_on(tree, result, piece, near))
+                if (area >= least && goes_on(tree, result, piece, near, ref solid))
                     return true;
             }
             return false;
         }
 
         // Does the input have more surface at the rim of the lid, on the side of the result's solid? Then the lid did not close a hole but cut the space off: the rest of it was read as something else, eg the end of a bore that is
-        // stored the other way round as a solid plug
-        static bool goes_on(DMeshAABBTree3 given, DMesh3 result, List<int> lid, double near)
+        // stored the other way round as a solid plug. solid: the tree of result, built once for all lids
+        static bool goes_on(DMeshAABBTree3 given, DMesh3 result, List<int> lid, double near, ref DMeshAABBTree3 solid)
         {
             var isLid = new HashSet<int>(lid);
-            DMeshAABBTree3 made = null;
+            DMeshAABBTree3 made = solid = solid ?? new DMeshAABBTree3(result, true);
             double rim = 0, more = 0;
             foreach (int t in lid)
                 for (int j = 0; j < 3; ++j) {
                     int e = result.GetTriEdge(t, j);
                     if (isLid.Contains(result.GetEdgeT(e).a) && isLid.Contains(result.GetEdgeT(e).b))
                         continue;
-                    made = made ?? new DMeshAABBTree3(result, true);
                     Vector3d p = result.GetEdgePoint(e, 0.5), outward = -result.GetTriNormal(t);
                     Index2i ends = result.GetEdgeV(e);
                     Vector3d along = result.GetVertex(ends.b) - result.GetVertex(ends.a);

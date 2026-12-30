@@ -155,6 +155,42 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.DoubtfulHollowSpaces);
         }
 
+        // such a block in a frame: that has a larger box and less volume than the block, but it is not what encloses the space
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AWholeBlockInsideOut_InAFrame_HasAClearSpace(bool cage)
+        {
+            DMesh3 frame = Box(-8 * Vector3d.One, 8 * Vector3d.One, false, 2);
+            for (int axis = cage ? 0 : 2; axis < 3; ++axis) {
+                Vector3d half = 7.2 * Vector3d.One;
+                half[axis] = 9;
+                var cut = new ExactMeshBoolean(frame, Box(-half, half, false, 2), ExactMeshBoolean.Operations.Difference);
+                Assert.True(cut.Compute(), cut.Error);
+                frame = cut.Result;
+            }
+            double volume = 936 + Invariance.Volume(frame);
+            var r = new MeshRobustRepair(Join(Box(-5 * Vector3d.One, 5 * Vector3d.One, true, 2), Box(-2 * Vector3d.One, 2 * Vector3d.One, false, 2), frame));
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(volume, Invariance.Volume(r.Mesh), 6);
+            Assert.Equal((0, MeshRobustRepair.Losses.None), (r.DoubtfulHollowSpaces, r.ResultLosses));
+        }
+
+        // a wall of which only a part runs against the file is not turned: 7 of 12 triangles
+        [Fact]
+        public void AWallThatIsTurnedInPart_IsNotDoubtful()
+        {
+            DMesh3 turned(DMesh3 m, int count)
+            {
+                foreach (int t in m.TriangleIndices().Take(count).ToArray()) m.ReverseTriOrientation(t);
+                return m;
+            }
+            DMesh3 outer() => Box(Vector3d.Zero, 2 * Vector3d.One, false, 2);
+            DMesh3 inner(bool inward) => Box(0.5 * Vector3d.One, 1.5 * Vector3d.One, inward, 2);
+            int count(int turnedTriangles) => MeshRepairDoubtfulSpaces.Count(Join(turned(outer(), 10), turned(inner(true), turnedTriangles)), Join(outer(), inner(true)), null);
+            Assert.Equal((0, 1), (count(7), count(12)));
+        }
+
         // (a lid on a solid is no hollow space)
         [Fact]
         public void TwoOpenBoxes_HaveNone()
@@ -189,6 +225,18 @@ namespace geometry3Sharp.Tests
             p.Compute();
             SolidBooleanInputRepair r = p.Report.RepairedInputs.Single(x => x.Index == 0);
             Assert.Equal((mode == SolidBooleanPipeline.InputRepairModes.Refuse ? "MeshRobustRepair" : "MeshAutoRepair", 1), (r.Method, r.DoubtfulHollowSpaces));
+        }
+
+        // the same where every closed copy lost another body of the file (its cracks are wider than each weld), far from the operation
+        [Fact]
+        public void TheReportOfThePipeline_HasTheCount_OfACopyWithLosses()
+        {
+            DMesh3 ball = new Sphere3Generator_NormalizedCube { Radius = 10, EdgeVertices = 8, NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, 40, 0, 0);
+            var p = new SolidBooleanPipeline(Join(Cockpit(true), SolidBooleanPipelineAutoRepairLossTests.Cracked(ball, 1e-3, 1)), Box(new Vector3d(4, 4, -2), new Vector3d(6, 6, 2)), ExactMeshBoolean.Operations.Intersection) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair };
+            Assert.True(p.Compute(), p.Error);
+            SolidBooleanInputRepair r = p.Report.RepairedInputs.Single(x => x.Index == 0);
+            Assert.Equal(("MeshAutoRepair", 1), (r.Method, r.DoubtfulHollowSpaces));
         }
 
         [Fact]
@@ -251,6 +299,28 @@ namespace geometry3Sharp.Tests
                     p => p.x < 4.01 || p.x > 8.99 || p.y < 3.01 && sides < 1 || p.z > 6.99 && sides < 2 || p.y > 6.99 && sides < 3 || p.z < 3.01 && sides < 4)), result, null)));
         }
 
+        // the file goes on at one of the two long sides of the lid: 40 % of its rim
+        [Fact]
+        public void ABoreThatGoesOnAtLessThanHalfOfTheRim_IsNotCutOff()
+        {
+            Vector3d min = new Vector3d(9, 3, 4.5), max = new Vector3d(21, 7, 5.5);
+            var cut = new ExactMeshBoolean(Box(Vector3d.Zero, new Vector3d(20, 10, 10)), Box(min, max), ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute(), cut.Error);
+            DMesh3 open = Without(new DMesh3(cut.Result), p => p.x > 8.99 && p.x < 9.01 && Math.Abs(p.y - 5) < 2 && Math.Abs(p.z - 5) < 0.5);
+            bool cutOff(int sides) => MeshRepairDoubtfulSpaces.IsCutOff(Join(open, Without(Box(new Vector3d(4, 3, 4.5), new Vector3d(9, 7, 5.5), true),
+                p => p.x < 4.01 || p.x > 8.99 || p.y < 3.01 || p.y > 6.99 || p.z > 5.49 && sides < 2)), cut.Result, null);
+            Assert.Equal((false, true), (cutOff(1), cutOff(2)));
+        }
+
+        // the grid step makes all of the surface anew: that it lies apart from the file says nothing
+        [Fact]
+        public void AResultOfTheGridStep_IsNotAskedForNewSurface()
+        {
+            var r = new MeshRobustRepair(Join(Box(Vector3d.Zero, 10 * Vector3d.One), Without(Box(new Vector3d(3, 3, 3), new Vector3d(7, 7, 10), true), p => p.z < 3.01 || p.z > 9.99))) { RepairF = x => new DMesh3(), ExactResolve = false };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal((MeshRobustRepair.ResultPaths.Solidify, MeshRobustRepair.Losses.None), (r.ResultPath, r.ResultLosses & MeshRobustRepair.Losses.NarrowSpace));
+        }
+
         // the inner wall of a bottle: it is open at the top and runs against the upper part of the space, so that one half reads as solid and the other as hollow
         [Fact]
         public void AnInnerSpaceWithALidAcrossItsWalls_IsDoubtful()
@@ -272,6 +342,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, count(block(space, Box(new Vector3d(7, 7, 7), new Vector3d(10, 10, 10))), block(space)));
             // the file has it, though not all of its wall
             Assert.Equal(0, count(block(Without(new DMesh3(space), p => p.z > 8.99)), block(space)));
+            // two of its six sides are missing: in the middle the file is a third solid
+            DMesh3 wide = Box(8 * Vector3d.One, 12 * Vector3d.One, true, 2);
+            Assert.Equal(0, count(block(Without(new DMesh3(wide), p => p.z > 11.99 || p.z < 8.01)), block(wide)));
         }
     }
 }
