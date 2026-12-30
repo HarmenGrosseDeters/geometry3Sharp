@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
         // (keepRepeats: a closed box with copies that run the other way fits together without them, and is no case for a second reading. Kept, they are one)
         static MeshRobustRepair Repaired(DMesh3 input, bool plainOnly = false, bool keepRepeats = false)
         {
-            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats, MaxLostSurfaceShare = 1 };
+            var r = new MeshRobustRepair(new DMesh3(input)) { SolidifyResolution = 32, plainReadingOnly = plainOnly, KeepRepeatsForTests = keepRepeats, KeepCopiesForTests = keepRepeats, MaxLostSurfaceShare = 1 };
             r.Apply();
             return r;
         }
