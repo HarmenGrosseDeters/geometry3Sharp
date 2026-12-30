@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using g3;
@@ -18,7 +19,7 @@ static class Program
 {
     static readonly HashSet<string> ValidModes = new HashSet<string>
     {
-        "default", "cleanup", "cleanup_liepa", "robust"
+        "default", "cleanup", "cleanup_liepa", "robust", "two"
     };
 
     static readonly HashSet<string> ValidTransforms = new HashSet<string>
@@ -138,13 +139,14 @@ static class Program
 
         var sw = Stopwatch.StartNew();
         try {
-            if (modeName == "robust") {
-                var robust = new MeshRobustRepair(mesh);   // (library defaults)
+            if (modeName == "robust" || modeName == "two") {
+                var robust = new MeshRobustRepair(mesh) { TwoAnswers = modeName == "two" };
                 applyOk = robust.Apply();
                 mesh = robust.Mesh;
                 path = robust.ResultPath.ToString();
                 marks = robust.ResultLosses.ToString();
                 reason = Sanitize(robust.ResultReason);
+                Console.Error.WriteLine("phases|" + string.Join(" ", robust.PhaseMilliseconds.Select(k => k.Key + "=" + k.Value)) + "|kept=" + robust.ExactKeptOnLoss + "|wrapreason=" + robust.InputWrapReason);
                 if (mesh != null)
                     outIsClosed = mesh.IsClosed();
             } else {

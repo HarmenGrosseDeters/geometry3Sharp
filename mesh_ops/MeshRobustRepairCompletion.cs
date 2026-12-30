@@ -79,13 +79,14 @@ namespace gs
             guardParts = null;
             farPartInput = null;
             secondRefused = null;
-            bool completes = NoCompletion == false && MinVolumeIoU > 0, ok;
+            bool completes = NoCompletion == false && TwoAnswers == false && MinVolumeIoU > 0, ok;
+            fileWrap = TwoAnswers ? new FileWrap() : null;
             InputWraps wrapInput = WrapInput;
             bool measureFilled = MeasureFilledSpace;
             bool markLostSurface = MarkLostSurface;
             inputWrapFailed = wrapOfFileFailed = false;
             bool wrapsFilled = wrapInput != InputWraps.None && AlphaWrapFallback, wrapsSurfaces = wrapInput == InputWraps.SurfaceFiles || wrapInput == InputWraps.SurfaceFilesAndFailures;
-            DMesh3 given = completes || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? copy_to_read() : null;
+            DMesh3 given = completes || TwoAnswers || RepairLostSurface || MeasureAddedSurface || MeasureFilledSpace || wrapsFilled || wrapInput == InputWraps.SurfaceFilesAndFailures ? copy_to_read() : null;
             if (given == null && markLostSurface)
                 given = copy_to_read();
             // (before any repair. A finished wrap is complete, as after the attempts below)
@@ -114,6 +115,8 @@ namespace gs
             }
             if (wrapped == false && wrapInput == InputWraps.SurfaceFilesAndFailures && wrap_failed_input(given, ok))
                 ok = true;
+            if (TwoAnswers && ok == false && CancelF() == false)
+                ok = take_second_answer(given);
             double filledShare = double.NaN;
             if (ok && wrapped == false && wrapsFilled)
                 wrap_filled_space(given, out filledShare);
@@ -142,7 +145,7 @@ namespace gs
             }
             // (with RefuseOpenSurfaces its reasons come first)
             if (ok && RefuseOpenSurfaces == false && lost_too_much(given))
-                ok = false;
+                ok = TwoAnswers && InputWrapReason == "" && take_second_answer(given);
             // (not where the result is refused: the reason says more, and the search takes longest where much is lost)
             if (ok && markLostSurface && NoLostPieces == false && UsedAlphaWrap == false && ResultPath != ResultPaths.PassThrough && Mesh.TriangleCount > 0 && CancelF() == false)
                 mark_lost_solid(given);
