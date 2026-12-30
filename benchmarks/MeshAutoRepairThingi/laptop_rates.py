@@ -122,7 +122,8 @@ def repair(mode, src, td):
     if d.get("reason"):
         row["reason"] = d["reason"]
     if crashed:
-        row["error"] = str(d.get("exception") or d.get("crash") or "no answer").split(":")[0]     # (the type only)
+        said = str(d.get("exception") or d.get("crash") or "no answer")
+        row["error"] = "OutOfMemory" if "OutOfMemory" in said else said.split(":")[0]     # (the type only)
     if "library" in d:
         row["library"] = str(d["library"])[-40:]
     if isinstance(j, dict) and "out_signed_volume" in j:
@@ -217,7 +218,7 @@ def run(a):
         sys.exit("--data must be outside the repository")
     os.makedirs(data, exist_ok=True)
     ra.JUDGE_BIN = os.path.abspath(a.judge)
-    os.environ.setdefault("DOTNET_GCHeapHardLimit", "0x60000000")      # (1.5 GB for one repair)
+    os.environ.setdefault("DOTNET_GCHeapHardLimit", "0x100000000")     # (4 GB for one repair: one of the first 40 files needed more than 1.5 GB)
     with open(a.list, newline="", encoding="utf-8") as f:
         cases = list(csv.DictReader(f))
     canary(data)
@@ -240,7 +241,7 @@ def run(a):
     def work(w):
         with tempfile.TemporaryDirectory(prefix="g3lr_", dir=data) as td:
             while not STOP.is_set() and time.monotonic() < end:
-                while free_gb() < 1.5 and not STOP.is_set():
+                while free_gb() < 2.5 and not STOP.is_set():
                     STOP.wait(5)
                 try:
                     case = todo.get_nowait()
