@@ -126,7 +126,7 @@ namespace g3
         public TpmsStatus Status;
         /// <summary>
         /// Why the status is not Ok, or for NotResolved what to change (an Enclosure that fills at least <see cref="EnclosureRefusalFraction"/> of the box grown by the margin; a Sheet that realized less than <see cref="SheetRefusalRatio"/> of the requested fraction: a wall thinner than about two cubes, see TwoLevelSheet).
-        /// Can also be non-empty when Status is Ok: when <see cref="LoosePartCount"/> &gt; 0 it reports the loose part count and share of positive-shell volume (on domains with several positive-volume bodies, counted and weighed per domain body or intersecting solid piece, alongside the overall count beyond the largest shell; cavities are not subtracted), and when <see cref="TwoLevelSheet"/> = true explicitly puts a plain sheet outside the 5 % volume-fraction or loose-part acceptance rule, it includes both that diagnostic and the loose-part summary when present. Empty otherwise.
+        /// Can also be non-empty when Status is Ok: when at least one domain piece has a loose part it reports the loose part count and share of positive-shell volume (on domains with several positive-volume bodies, counted and weighed per domain piece—merging intersecting, touching within 1e-6 of the domain diagonal, or solid-nested bodies—alongside the overall count beyond the largest shell; cavities are not subtracted), and when <see cref="TwoLevelSheet"/> = true explicitly puts a plain sheet outside the 5 % volume-fraction or loose-part acceptance rule, it includes both that diagnostic and the loose-part summary when present. Empty otherwise.
         /// </summary>
         public string Message = "";
         /// <summary> The lattice mesh in world coordinates; null unless Status == Ok. </summary>
@@ -419,7 +419,7 @@ namespace g3
                 PassOutcome twoExplicit = RunContourPass(true, box, tree, domainVolume, domainBodies, fraction, level, level2, k, map, gradMax, phaseMax, hybrid, blendTermSum, wmax, levelAt, h, cells, kmin, cancel);
                 if (plainConstantSheet && twoExplicit.Status == TpmsStatus.Ok && !IsSheetAccepted(in twoExplicit, domainBodies, fraction)) {
                     string advice = FormatTwoCellAdvice(Divisions, minDivisionsForTwoCells, wallInCubes, WallThickness > 0, includeFallback: false);
-                    string looseNote = twoExplicit.LoosePartCount > 0 ? "; " + twoExplicit.Message : "";
+                    string looseNote = !string.IsNullOrEmpty(twoExplicit.Message) ? "; " + twoExplicit.Message : "";
                     twoExplicit.Message = "TwoLevelSheet: kept with Status Ok, but outside sheet acceptance (realized volume fraction "
                         + Inv(twoExplicit.RealizedVolumeFraction) + " vs requested " + Inv(fraction)
                         + ", loose parts " + twoExplicit.LoosePartCount + ", domain bodies " + domainBodies + ")"

@@ -881,5 +881,22 @@ namespace geometry3Sharp.Tests
             Assert.Contains("Result has 10 loose parts within 2 domain bodies (", separate.Message);
             Assert.Contains("11 beyond largest overall", separate.Message);
         }
+
+        [Fact]
+        public void LooseParts_ExplicitTwoLevelSheet_NoTrailingSemicolonWhenMessageEmpty()
+        {
+            DMesh3 twoBoxes = MakeBoxMesh(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            MeshEditor.Append(twoBoxes, MakeBoxMesh(new Vector3d(3, 0, 0), new Vector3d(4, 1, 1)));
+            var lat = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1.0, Divisions = 8, VolumeFraction = 0.30,
+                DomainMesh = twoBoxes, TwoLevelSheet = true, VerifySelfIntersections = false
+            };
+            lat.Compute();
+            Assert.Equal(TpmsStatus.Ok, lat.Status);
+            Assert.True(lat.LoosePartCount > 0, $"expected LoosePartCount > 0, got {lat.LoosePartCount}");
+            Assert.Contains("outside sheet acceptance", lat.Message);
+            Assert.False(lat.Message.EndsWith("; "), $"unexpected trailing '; ' in Message: {lat.Message}");
+            Assert.False(lat.Message.TrimEnd().EndsWith(";"), $"unexpected trailing ';' in Message: {lat.Message}");
+        }
     }
 }
