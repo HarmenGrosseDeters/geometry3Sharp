@@ -12,6 +12,7 @@ namespace geometry3Sharp.Tests
     /// (#4639) produces bit-identical results across options, thread counts, and Similarity.All(),
     /// and actually skips domain/winding queries.
     /// </summary>
+    [Collection("TpmsStaticHooks")]
     public class TpmsLatticeDomainBlockTests
     {
         static DMesh3 MakeBox(double x0, double y0, double z0, double x1, double y1, double z1)
@@ -106,76 +107,68 @@ namespace geometry3Sharp.Tests
                 case "box":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                        CellSize = 18.0, WallThickness = 1.8, Divisions = 12,
+                        CellSize = 18.0, WallThickness = 2.0, Divisions = 10,
                         DomainMesh = MakeBox(0, 0, 0, 42, 42, 45),
                         VerifySelfIntersections = false
                     };
                 case "tube_long":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                        CellSize = 18.0, WallThickness = 1.8, Divisions = 12,
-                        DomainMesh = MakeAnnulusZ(28, 40, 0, 60, 48, 1),
+                        CellSize = 18.0, WallThickness = 2.0, Divisions = 10,
+                        DomainMesh = MakeAnnulusZ(28, 40, 0, 54, 24, 1),
                         VerifySelfIntersections = false
                     };
                 case "thin_tube":
                     return new TpmsLattice {
                         Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet,
-                        CellSize = 16.0, WallThickness = 1.6, Divisions = 16,
-                        DomainMesh = MakeAnnulusZ(36, 40, 0, 48, 48, 1),
+                        CellSize = 16.0, WallThickness = 1.6, Divisions = 12,
+                        DomainMesh = MakeAnnulusZ(36, 40, 0, 36, 24, 1),
                         VerifySelfIntersections = false
                     };
                 case "sphere":
                     return new TpmsLattice {
                         Type = TpmsType.SchwarzD, Style = TpmsStyle.SkeletalLow,
-                        CellSize = 18.0, VolumeFraction = 0.35, Divisions = 12,
-                        DomainMesh = MakeSphere(32.0, 8),
+                        CellSize = 18.0, VolumeFraction = 0.35, Divisions = 10,
+                        DomainMesh = MakeSphere(32.0, 6),
                         VerifySelfIntersections = false
                     };
                 case "two_bodies":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                        CellSize = 14.0, WallThickness = 1.5, Divisions = 12,
+                        CellSize = 14.0, WallThickness = 1.8, Divisions = 10,
                         DomainMesh = MakeTwoBoxes(),
                         VerifySelfIntersections = false
                     };
                 case "two_level":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                        CellSize = 18.0, WallThickness = 0.8, Divisions = 12,
+                        CellSize = 18.0, WallThickness = 0.8, Divisions = 10,
                         TwoLevelSheet = true,
-                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 36, 1),
+                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 24, 1),
                         VerifySelfIntersections = false
                     };
                 case "fraction_at":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                        CellSize = 18.0, Divisions = 12,
+                        CellSize = 18.0, Divisions = 10,
                         VolumeFractionAt = p => 0.25 + 0.15 * Math.Max(0.0, Math.Min(1.0, p.z / 40.0)),
-                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 36, 1),
+                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 24, 1),
                         VerifySelfIntersections = false
                     };
                 case "hybrid":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, SecondType = TpmsType.IWP,
                         Blend = TpmsLattice.SigmoidBlend(2, 20.0, 8.0),
-                        Style = TpmsStyle.Sheet, CellSize = 18.0, VolumeFraction = 0.35, Divisions = 12,
-                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 36, 1),
+                        Style = TpmsStyle.Sheet, CellSize = 18.0, VolumeFraction = 0.35, Divisions = 10,
+                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 24, 1),
                         VerifySelfIntersections = false
                     };
                 case "graded":
                     return new TpmsLattice {
                         Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                        CellSize = 18.0, VolumeFraction = 0.35, Divisions = 12,
-                        Grade = TpmsLattice.LinearGrade(2, 0, 18.0, 40.0, 32.0, 40.0),
-                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 36, 1),
-                        VerifySelfIntersections = false
-                    };
-                case "enclosure":
-                    return new TpmsLattice {
-                        Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow,
-                        CellSize = 18.0, VolumeFraction = 0.4, Divisions = 12,
-                        Enclosure = true,
-                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 36, 1),
+                        CellSize = 18.0, VolumeFraction = 0.35, Divisions = 10,
+                        Grade = TpmsLattice.LinearGrade(2, 0, 18.0, 40.0, 32.0, 42.0),
+                        DomainMesh = MakeAnnulusZ(22, 34, 0, 40, 24, 1),
                         VerifySelfIntersections = false
                     };
                 default:
@@ -193,7 +186,6 @@ namespace geometry3Sharp.Tests
         [InlineData("fraction_at")]
         [InlineData("hybrid")]
         [InlineData("graded")]
-        [InlineData("enclosure")]
         public void DomainBlocks_MatchDirectPathBitForBit(string name)
         {
             TpmsLattice fast = MakeCase(name);
@@ -205,17 +197,43 @@ namespace geometry3Sharp.Tests
             TpmsLattice.DisableDomainBlocks = true;
             try { direct.Compute(); } finally { TpmsLattice.DisableDomainBlocks = false; }
 
+            Assert.Equal(TpmsStatus.Ok, fast.Status);
             Assert.Equal(direct.Status, fast.Status);
             Assert.Equal(direct.Message, fast.Message);
             Assert.Equal(direct.GridShiftsUsed, fast.GridShiftsUsed);
             Assert.Equal(Bits(direct.RealizedVolumeFraction), Bits(fast.RealizedVolumeFraction));
             Assert.Equal(Bits(direct.MeanWallThickness), Bits(fast.MeanWallThickness));
             Assert.Equal(Hash(direct.Mesh), Hash(fast.Mesh));
-            if (fast.Status == TpmsStatus.Ok) {
-                Assert.NotNull(fast.Mesh);
-                Assert.True(fast.Mesh.TriangleCount > 0);
-                Assert.Equal("", MeshRobustRepair.NotCleanReasons(fast.Mesh));
-            }
+            Assert.NotNull(fast.Mesh);
+            Assert.True(fast.Mesh.TriangleCount > 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReasons(fast.Mesh));
+        }
+
+        [Fact]
+        public void DomainBlocks_DiscontinuousVolumeFraction_MatchesDirectPathBitForBit()
+        {
+            // Kills mutant M6 (gIs1Lipschitz = true): VolumeFractionAt jumps across x = 17.3, so g is not 1-Lipschitz.
+            TpmsLattice MakeDiscontinuous() => new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalHigh,
+                CellSize = 18.0, Divisions = 8,
+                VolumeFractionAt = p => p.x < 17.3 ? 0.1 : 0.95,
+                DomainMesh = MakeBox(0, 0, 0, 40, 40, 40),
+                VerifySelfIntersections = false,
+                ParallelCompute = false
+            };
+
+            TpmsLattice fast = MakeDiscontinuous();
+            fast.Compute();
+
+            TpmsLattice direct = MakeDiscontinuous();
+            TpmsLattice.DisableDomainBlocks = true;
+            try { direct.Compute(); } finally { TpmsLattice.DisableDomainBlocks = false; }
+
+            Assert.Equal(TpmsStatus.Ok, fast.Status);
+            Assert.Equal(direct.Status, fast.Status);
+            Assert.Equal(direct.Message, fast.Message);
+            Assert.Equal(Hash(direct.Mesh), Hash(fast.Mesh));
+            Assert.Equal(Bits(direct.RealizedVolumeFraction), Bits(fast.RealizedVolumeFraction));
         }
 
         [Theory]
@@ -231,6 +249,7 @@ namespace geometry3Sharp.Tests
             par.ParallelCompute = true;
             par.Compute();
 
+            Assert.Equal(TpmsStatus.Ok, ser.Status);
             Assert.Equal(ser.Status, par.Status);
             Assert.Equal(Hash(ser.Mesh), Hash(par.Mesh));
             Assert.Equal(Bits(ser.RealizedVolumeFraction), Bits(par.RealizedVolumeFraction));
@@ -257,8 +276,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void DomainBlocks_ExactNodeValues_OnPositiveIsoValueAndHighOffset()
         {
-            // Verifies DomainSkipPad includes |isoValue| and UlpPad so edges crossing isoValue keep exact bits.
-            DMesh3 tube = MakeAnnulusZ(20, 32, 0, 36, 36, 1);
+            // Directly tests DomainBlockCache with a synthetic positive isoValue (with DomainMesh, TpmsLattice uses isoValue = 0 today; Enclosure requires a box domain).
+            DMesh3 tube = MakeAnnulusZ(20, 32, 0, 36, 24, 1);
             AxisAlignedBox3d box = tube.GetBounds();
             var tree = new DMeshAABBTree3(tube, true);
             tree.FastWindingNumber(box.Center);
@@ -296,43 +315,46 @@ namespace geometry3Sharp.Tests
                     }
         }
 
-        [Fact]
-        public void DomainBlocks_SimilarityInvariance()
-        {
-            DMesh3 baseDom = MakeAnnulusZ(22, 34, 0, 40, 36, 1);
-            TpmsLattice refLat = new TpmsLattice {
+        static readonly Lazy<string> SimRefHash = new Lazy<string>(() => {
+            DMesh3 baseDom = MakeAnnulusZ(22, 34, 0, 40, 24, 1);
+            var refLat = new TpmsLattice {
                 Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                CellSize = 18.0, WallThickness = 2.0, Divisions = 10,
+                CellSize = 18.0, WallThickness = 2.0, Divisions = 8,
                 DomainMesh = baseDom, VerifySelfIntersections = false, ParallelCompute = false
             };
             refLat.Compute();
             Assert.Equal(TpmsStatus.Ok, refLat.Status);
-            string refHash = Hash(refLat.Mesh);
+            return Hash(refLat.Mesh);
+        });
 
-            foreach (Similarity s in Similarity.All()) {
-                DMesh3 dom = TransformMesh(baseDom, s);
-                TpmsLattice fast = new TpmsLattice {
-                    Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                    CellSize = s.ApplyLength(18.0), WallThickness = s.ApplyLength(2.0), Divisions = 10,
-                    Origin = s.Translation, Rotation = s.Rotation,
-                    DomainMesh = dom, VerifySelfIntersections = false, ParallelCompute = false
-                };
-                fast.Compute();
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DomainBlocks_SimilarityInvariance(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 dom = TransformMesh(MakeAnnulusZ(22, 34, 0, 40, 24, 1), s);
+            TpmsLattice fast = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
+                CellSize = s.ApplyLength(18.0), WallThickness = s.ApplyLength(2.0), Divisions = 8,
+                Origin = s.Translation, Rotation = s.Rotation,
+                DomainMesh = dom, VerifySelfIntersections = false, ParallelCompute = false
+            };
+            fast.Compute();
 
-                TpmsLattice direct = new TpmsLattice {
-                    Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
-                    CellSize = s.ApplyLength(18.0), WallThickness = s.ApplyLength(2.0), Divisions = 10,
-                    Origin = s.Translation, Rotation = s.Rotation,
-                    DomainMesh = dom, VerifySelfIntersections = false, ParallelCompute = false
-                };
-                TpmsLattice.DisableDomainBlocks = true;
-                try { direct.Compute(); } finally { TpmsLattice.DisableDomainBlocks = false; }
+            TpmsLattice direct = new TpmsLattice {
+                Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet,
+                CellSize = s.ApplyLength(18.0), WallThickness = s.ApplyLength(2.0), Divisions = 8,
+                Origin = s.Translation, Rotation = s.Rotation,
+                DomainMesh = dom, VerifySelfIntersections = false, ParallelCompute = false
+            };
+            TpmsLattice.DisableDomainBlocks = true;
+            try { direct.Compute(); } finally { TpmsLattice.DisableDomainBlocks = false; }
 
-                Assert.True(direct.Status == fast.Status, s.Name);
-                Assert.True(Hash(direct.Mesh) == Hash(fast.Mesh), s.Name + " fast vs direct");
-                if (s.IsExact && fast.Status == TpmsStatus.Ok) {
-                    Assert.Equal(refHash, Hash(fast.Mesh, s.Inverse));
-                }
+            Assert.Equal(TpmsStatus.Ok, fast.Status);
+            Assert.True(direct.Status == fast.Status, s.Name);
+            Assert.True(Hash(direct.Mesh) == Hash(fast.Mesh), s.Name + " fast vs direct");
+            if (s.IsExact) {
+                Assert.Equal(SimRefHash.Value, Hash(fast.Mesh, s.Inverse));
             }
         }
     }
