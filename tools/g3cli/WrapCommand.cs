@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -40,7 +41,7 @@ namespace g3cli
                     "moves onto the input and is refined at inner corners and curves; returns fit_report with the distances before and after), pull_pinch_points (resolves pinch points within 2*offset), max_estimated_triangles " +
                     "(raw-size budget coarsening alpha and offset together) and max_alpha_coarsening (cap on that coarsening). Result: wrap_status " +
                     "(success, or point_limit_reached: a valid wrap with less detail than requested, with a warning), used_alpha, used_offset, " +
-                    "estimated_triangles, alpha_coarsening, optional fit_report, Steiner counts and mesh metrics. " +
+                    "estimated_triangles, alpha_coarsening, with measure_lost_surface lost_surface_share (share of the input's visible surface that the wrap closed over) and lost_surface (true above " + (100 * MeshAlphaWrap.LostSurfaceMarkShare).ToString(CultureInfo.InvariantCulture) + " %, with a warning), optional fit_report, Steiner counts and mesh metrics. " +
                     "Other statuses fail with operation_failed and wrap_status; nothing is written then.",
             };
             c.Params.Add(Input());
@@ -56,6 +57,7 @@ namespace g3cli
             c.Params.Add(new Param("pull_pinch_points", ParamType.Boolean, "pull projected circumcenters back to separation depth (at most 2*offset) at pinch points (MeshAlphaWrap.PullPinchPoints; library default false)"));
             c.Params.Add(new Param("max_estimated_triangles", ParamType.Integer, "raw-size triangle budget: coarsen alpha and offset together when the pre-carving estimate exceeds this (0 = off; MeshAlphaWrap.MaxEstimatedTriangles; library default 0)"));
             c.Params.Add(new Param("max_alpha_coarsening", ParamType.Number, "upper limit on the coarsening factor applied by max_estimated_triangles (0 = no cap, or >= 1; requires max_estimated_triangles > 0; MeshAlphaWrap.MaxAlphaCoarsening; library default 0)"));
+            c.Params.Add(new Param("measure_lost_surface", ParamType.Boolean, "measure how much of the input's visible surface the wrap closed over (lost_surface_share, lost_surface and its warning), eg to choose alpha; the wrap is the same (MeshAlphaWrap.MeasureLostSurface; library default false)"));
             c.Params.Add(Deviation());
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -89,6 +91,7 @@ namespace g3cli
                     wrapper.RefineMinAngleDegrees = a;
                 }
                 if (args.Has("fit_to_input")) wrapper.FitToInput = args.Bool("fit_to_input");
+                if (args.Has("measure_lost_surface")) wrapper.MeasureLostSurface = args.Bool("measure_lost_surface");
                 if (args.Has("pull_pinch_points")) wrapper.PullPinchPoints = args.Bool("pull_pinch_points");
                 if (args.Has("max_estimated_triangles")) {
                     int budget = args.Integer("max_estimated_triangles");
@@ -140,6 +143,12 @@ namespace g3cli
                 o["used_offset"] = Val(wrapper.UsedOffset);
                 o["estimated_triangles"] = Val(wrapper.EstimatedTriangles);
                 o["alpha_coarsening"] = Val(wrapper.AlphaCoarsening);
+                if (wrapper.MeasureLostSurface) {
+                    o["lost_surface_share"] = Val(wrapper.LostSurfaceShare);
+                    o["lost_surface"] = wrapper.LostSurface;
+                }
+                if (wrapper.LostSurface)
+                    warnings.Add("the wrap closed over " + (100 * wrapper.LostSurfaceShare).ToString("0.0#", CultureInfo.InvariantCulture) + " % of the input's visible surface (gaps narrower than about 2 * alpha, rounded inner corners, also seams between parts that touch). That can be what you want; if that shape matters, look at the result and use a smaller alpha");
                 if (wrapper.FitReport != null) {
                     MeshAlphaWrap.FitToInputReport fr = wrapper.FitReport;
                     o["fit_report"] = new JsonObject() {
