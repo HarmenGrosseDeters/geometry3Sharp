@@ -205,7 +205,10 @@ namespace g3
         /// <summary>Alpha coverage mode (default <see cref="PbrAlphaMode.Opaque"/>).</summary>
         public PbrAlphaMode AlphaMode { get; set; } = PbrAlphaMode.Opaque;
 
-        /// <summary>Alpha cutoff threshold when <see cref="AlphaMode"/> is <see cref="PbrAlphaMode.Mask"/> (default 0.5).</summary>
+        /// <summary>
+        /// Alpha cutoff threshold validated for <see cref="PbrAlphaMode.Mask"/> (finite, non-negative, default 0.5).
+        /// Currently validated only and not applied to discard cutout texels during baking.
+        /// </summary>
         public float AlphaCutoff { get; set; } = 0.5f;
 
         /// <summary>Optional base-color texture (sRGB RGB + linear alpha when <see cref="BakeTexture.IsSrgb"/> is true).</summary>
@@ -231,6 +234,7 @@ namespace g3
         /// <summary>
         /// Experimental (#4634): optional double-precision per-corner UVs for <see cref="HighPoly"/>
         /// (length &gt;= <c>3 * HighPoly.MaxTriangleID</c>), enabling UV seams without splitting vertices.
+        /// Source UVs are read top-down (glTF convention); bottom-up sources (e.g. OBJ) produce vertically mirrored textures unless flipped first.
         /// </summary>
         public Vector2d[]? HighPolyCornerUVs { get; set; }
 
@@ -269,7 +273,10 @@ namespace g3
         /// <summary>Actual gutter dilation pass count used by the last <see cref="Compute"/>.</summary>
         public int EffectiveDilationPixels { get; private set; }
 
-        /// <summary>Actual match / ray distance limit used by the last <see cref="Compute"/> in input world units.</summary>
+        /// <summary>
+        /// Actual PBR match distance limit (or geometric ray limit when no PBR channels are requested)
+        /// used by the last <see cref="Compute"/> in input world units.
+        /// </summary>
         public double EffectiveMaxMatchDistance { get; private set; }
 
         /// <summary>
@@ -283,15 +290,18 @@ namespace g3
         public bool[] RasterizedMask { get; private set; } = Array.Empty<bool>();
 
         /// <summary>
-        /// Uncertain match mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for matched rasterized texels whose closest-point hit
-        /// fell beyond <see cref="EffectiveCertainMatchDistance"/> (within <see cref="EffectiveMaxMatchDistance"/>).
+        /// Uncertain match mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for matched rasterized PBR texels whose
+        /// closest-point hit fell beyond <see cref="EffectiveCertainMatchDistance"/> (within <see cref="EffectiveMaxMatchDistance"/>),
+        /// or hit a back-facing source triangle while a same-facing triangle exists within <see cref="EffectiveMaxMatchDistance"/>.
         /// Output colour is preserved, and these texels are excluded from <see cref="CoverageMask"/> and <see cref="CoveredTexelCount"/>.
+        /// Inverted single-sided sources with no same-facing alternative stay certain; wrong-side hits where the right side lies beyond the match limit are not detected.
         /// </summary>
         public bool[] UncertainMask { get; private set; } = Array.Empty<bool>();
 
         /// <summary>
         /// Unmatched mask (length <c>EffectiveWidth * EffectiveHeight</c>): true for texels inside a low-poly UV triangle
-        /// with no source match within <see cref="EffectiveMaxMatchDistance"/> (never silently filled by gutter dilation).
+        /// with no source match within <see cref="EffectiveMaxMatchDistance"/>. Never silently filled by gutter dilation when PBR channels are baked;
+        /// geometric-only bakes (without PBR channels) still dilate into all uncovered texels.
         /// </summary>
         public bool[] UnmatchedMask { get; private set; } = Array.Empty<bool>();
 
@@ -590,11 +600,29 @@ namespace g3
             public int Tid;
         }
 
-        static double FencedTailLimit(double q75, double q95, double q98, double workDiag)
+        static double ComputeMatchScaleLocal(DMesh3 lowWork, int numLowTris, double workDiag)
+        {
+            double totalArea = 0.0;
+            for (int tid = 0; tid < numLowTris; ++tid) {
+                Index3i tv = lowWork.GetTriangle(tid);
+                Vector3d v0 = lowWork.GetVertex(tv.a);
+                Vector3d v1 = lowWork.GetVertex(tv.b);
+                Vector3d v2 = lowWork.GetVertex(tv.c);
+                double area = 0.5 * (v1 - v0).Cross(v2 - v0).Length;
+                if (area > 0.0 && MathUtil.IsFinite(area))
+                    totalArea += area;
+            }
+            if (!(totalArea > 0.0) || !MathUtil.IsFinite(totalArea))
+                return workDiag;
+            double areaScale = Math.Sqrt(0.5 * totalArea);
+            return (areaScale > 0.0 && MathUtil.IsFinite(areaScale)) ? Math.Min(workDiag, areaScale) : workDiag;
+        }
+
+        static double FencedTailLimit(double q75, double q95, double q98, double matchScale)
         {
             double tailRef = Math.Min(q95, 6.0 * q75);
             double continuousRef = Math.Min(q98, 10.0 * q75);
-            return Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 2e-3 * workDiag));
+            return Math.Max(2.5 * tailRef, Math.Max(1.5 * continuousRef, 2e-3 * matchScale));
         }
 
         static double AreaQuantile(DistSample[] sorted, double totalArea, double p)
@@ -613,7 +641,7 @@ namespace g3
             DMesh3 lowWork,
             int numLowTris,
             DMeshAABBTree3 highTree,
-            double workDiag,
+            double matchScale,
             out double certainMatchDistLocal)
         {
             int count = Math.Min(numLowTris, MaxAutoDistSamples);
@@ -629,8 +657,8 @@ namespace g3
                 double area = 0.5 * (v1 - v0).Cross(v2 - v0).Length;
                 if (!(area > 0.0) || !MathUtil.IsFinite(area))
                     area = 0.0;
-                int hit = highTree.FindNearestTriangle(c, out double dSqr, workDiag);
-                double d = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : workDiag;
+                int hit = highTree.FindNearestTriangle(c, out double dSqr, matchScale);
+                double d = hit != DMesh3.InvalidID ? Math.Sqrt(Math.Max(0.0, dSqr)) : matchScale;
                 samples[i] = new DistSample { Dist = d, Area = area, Tid = tid };
                 totalArea += area;
             }
@@ -639,8 +667,8 @@ namespace g3
                 return cmp != 0 ? cmp : x.Tid.CompareTo(y.Tid);
             });
             double cntQ75 = samples[(count * 3) / 4].Dist;
-            if (cntQ75 < 1e-4 * workDiag) {
-                double repairLimit = Math.Max(5.0 * cntQ75, 1e-3 * workDiag);
+            if (cntQ75 < 1e-4 * matchScale) {
+                double repairLimit = Math.Max(5.0 * cntQ75, 1e-3 * matchScale);
                 certainMatchDistLocal = repairLimit;
                 return repairLimit;
             }
@@ -653,19 +681,19 @@ namespace g3
             // are flagged in UncertainMask so larger decimation errors are never counted silently as matched.
             double cntQ95 = samples[(count * 19) / 20].Dist;
             double cntQ98 = samples[(count * 49) / 50].Dist;
-            double cntCandidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, workDiag);
+            double cntCandidate = FencedTailLimit(cntQ75, cntQ95, cntQ98, matchScale);
             double candidate = cntCandidate;
 
             if (totalArea > 0.0 && MathUtil.IsFinite(totalArea)) {
                 double areaQ75 = AreaQuantile(samples, totalArea, 0.75);
-                if (areaQ75 >= 1e-4 * workDiag) {
+                if (areaQ75 >= 1e-4 * matchScale) {
                     double areaQ95 = AreaQuantile(samples, totalArea, 0.95);
                     double areaQ98 = AreaQuantile(samples, totalArea, 0.98);
-                    candidate = Math.Max(candidate, FencedTailLimit(areaQ75, areaQ95, areaQ98, workDiag));
+                    candidate = Math.Max(candidate, FencedTailLimit(areaQ75, areaQ95, areaQ98, matchScale));
                 }
             }
-            certainMatchDistLocal = MathUtil.Clamp(cntCandidate, 1e-4 * workDiag, 0.05 * workDiag);
-            return MathUtil.Clamp(candidate, 1e-4 * workDiag, 0.05 * workDiag);
+            certainMatchDistLocal = MathUtil.Clamp(cntCandidate, 1e-4 * matchScale, 0.05 * matchScale);
+            return MathUtil.Clamp(candidate, 1e-4 * matchScale, 0.05 * matchScale);
         }
 
         static double NormZero(double v) => v == 0.0 ? 0.0 : v;
@@ -759,6 +787,31 @@ namespace g3
             }
         }
 
+        struct SameFacingExistsVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 HighWork;
+            public Vector3d[] HighFaceNormals;
+            public Vector3d PLow;
+            public Vector3d NLow;
+            public double MaxDistSqr;
+            public bool Found;
+
+            public bool NextBox(ref AxisAlignedBox3d box, int depth)
+            {
+                return !Found && box.DistanceSquared(PLow) <= MaxDistSqr;
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Found)
+                    return;
+                if (MeshQueries.TriDistanceSqr(HighWork, tid, PLow) > MaxDistSqr)
+                    return;
+                if (HighFaceNormals[tid].Dot(NLow) > 0.0)
+                    Found = true;
+            }
+        }
+
         static int FindClosestSourceTriangle(
             DMesh3 highWork,
             DMeshAABBTree3 highTree,
@@ -766,9 +819,11 @@ namespace g3
             Vector3d pLow,
             Vector3d nLow,
             double maxMatchDistLocal,
-            double workDiag,
-            out double hitDistLocal)
+            double matchScale,
+            out double hitDistLocal,
+            out bool wrongSideWithSameFacingAlt)
         {
+            wrongSideWithSameFacingAlt = false;
             int bestId = highTree.FindNearestTriangle(pLow, out double dMinSqr, maxMatchDistLocal);
             if (bestId == DMesh3.InvalidID) {
                 hitDistLocal = double.MaxValue;
@@ -780,7 +835,7 @@ namespace g3
                 return bestId;
             }
 
-            double dTie = Math.Min(Math.Max(dMin * 1.05, dMin + 1e-4 * workDiag), maxMatchDistLocal);
+            double dTie = Math.Min(Math.Max(dMin * 1.05, dMin + 1e-4 * matchScale), maxMatchDistLocal);
             double dTieSqr = dTie < 1e150 ? dTie * dTie : double.MaxValue;
             var visitor = new ClosestOrientationVisitor {
                 HighWork = highWork,
@@ -798,7 +853,21 @@ namespace g3
                 return visitor.BestTid;
             }
 
-            // Never reject the closest match solely because source winding faces backwards.
+            // Never reject the closest match solely because source winding faces backwards,
+            // but flag it uncertain if a same-facing triangle exists within the match limit.
+            if (highFaceNormals[bestId].Dot(nLow) < 0.0) {
+                double maxDistSqr = maxMatchDistLocal < 1e150 ? maxMatchDistLocal * maxMatchDistLocal : double.MaxValue;
+                var altVisitor = new SameFacingExistsVisitor {
+                    HighWork = highWork,
+                    HighFaceNormals = highFaceNormals,
+                    PLow = pLow,
+                    NLow = nLow,
+                    MaxDistSqr = maxDistSqr,
+                    Found = false
+                };
+                highTree.DoTraversal(ref altVisitor);
+                wrongSideWithSameFacingAlt = altVisitor.Found;
+            }
             hitDistLocal = dMin;
             return bestId;
         }

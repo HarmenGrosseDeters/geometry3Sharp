@@ -446,6 +446,19 @@ namespace g3
                         compactHighTriMats[ct] = matIdx;
                     }
                 }
+                if (compactHighCornerUvs == null && !highWork.HasVertexUVs) {
+#pragma warning disable G3EXP007
+                    for (int ct = 0; ct < numHighTris; ++ct) {
+                        int matIdx = compactHighTriMats != null ? compactHighTriMats[ct] : 0;
+                        BakeMaterial mat = sourceMats![matIdx];
+                        bool needsUv = (wantBaseColor && mat.BaseColorTexture != null)
+                                    || (wantMr && mat.MetallicRoughnessTexture != null)
+                                    || (wantEmissive && mat.EmissiveTexture != null);
+                        if (needsUv)
+                            return Fail(MeshAttributeBakerStatus.InvalidInput, $"SourceMaterials[{matIdx}] uses a texture for a requested channel, but HighPoly has no vertex UVs or HighPolyCornerUVs.");
+                    }
+#pragma warning restore G3EXP007
+                }
             }
 
             if (CheckCancelled(cancel, cancelGate, ref cancelled))
@@ -473,34 +486,47 @@ namespace g3
             if (!(workDiag > 0.0) || !MathUtil.IsFinite(workDiag))
                 workDiag = 1.0;
 
+            bool wantGeom = wantTsNorm || wantOsNorm || wantAo || wantHeight || wantCurvature;
             bool useCage = CageOffset > 0.0;
-            bool useClosestPoint = wantPbr && !useCage && !ForceRayMatchForPbr;
+            bool usePbrClosest = wantPbr && !useCage && !ForceRayMatchForPbr;
+            bool separateGeomRays = wantGeom && usePbrClosest;
+            bool lowHasSuppliedNormals = lowCornerNormalsIn != null || lowInput.HasVertexNormals;
 
             double cageOffsetLocal = MeshTangents.ScalePow2(CageOffset, scaleExp);
             if (!MathUtil.IsFinite(cageOffsetLocal))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled CageOffset overflowed finite double precision.");
+            double geomRayDistLocal;
+            if (MaxRayDistance > 0.0) {
+                geomRayDistLocal = MeshTangents.ScalePow2(MaxRayDistance, scaleExp);
+            } else if (useCage) {
+                geomRayDistLocal = 2.0 * cageOffsetLocal;
+            } else {
+                geomRayDistLocal = 0.25 * workDiag;
+            }
+            if (!MathUtil.IsFinite(geomRayDistLocal))
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled MaxRayDistance overflowed finite double precision.");
+
+            double matchScale = usePbrClosest ? ComputeMatchScaleLocal(lowWork, numLowTris, workDiag) : workDiag;
             double maxRayDistLocal;
             double certainMatchDistLocal;
             if (MaxRayDistance > 0.0) {
-                maxRayDistLocal = MeshTangents.ScalePow2(MaxRayDistance, scaleExp);
-                certainMatchDistLocal = maxRayDistLocal;
-            } else if (useClosestPoint) {
-                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, workDiag, out certainMatchDistLocal);
-            } else if (useCage) {
-                maxRayDistLocal = 2.0 * cageOffsetLocal;
-                certainMatchDistLocal = maxRayDistLocal;
+                maxRayDistLocal = geomRayDistLocal;
+                certainMatchDistLocal = geomRayDistLocal;
+            } else if (usePbrClosest) {
+                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, matchScale, out certainMatchDistLocal);
             } else {
-                maxRayDistLocal = 0.25 * workDiag;
-                certainMatchDistLocal = maxRayDistLocal;
+                maxRayDistLocal = geomRayDistLocal;
+                certainMatchDistLocal = geomRayDistLocal;
             }
             if (!MathUtil.IsFinite(maxRayDistLocal) || !MathUtil.IsFinite(certainMatchDistLocal))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled MaxRayDistance overflowed finite double precision.");
             double effectiveMaxMatchDistWorld = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp);
             double effectiveCertainMatchDistWorld = MeshTangents.ScalePow2(certainMatchDistLocal, -scaleExp);
+            double geomRayDistWorld = MeshTangents.ScalePow2(geomRayDistLocal, -scaleExp);
             int conflictingMatTris = (wantPbr && compactHighTriMats != null && sourceMats!.Count > 1)
                 ? CountConflictingMaterialTriangles(highWork, compactHighTriMats)
                 : 0;
-            double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + maxRayDistLocal : 2.0 * cageOffsetLocal;
+            double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + geomRayDistLocal : 2.0 * cageOffsetLocal;
             if (!MathUtil.IsFinite(cageRayLimit))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled cage ray limit overflowed finite double precision.");
             double aoMaxDistLocal = AoMaxDistance > 0.0
@@ -519,7 +545,7 @@ namespace g3
                 // Symmetric range [-CageOffset, +CageOffset] for default cage shoot distance 2 * CageOffset.
                 worldAutoRange = CageOffset * HeightScale;
             } else {
-                worldAutoRange = effectiveMaxMatchDistWorld * HeightScale;
+                worldAutoRange = geomRayDistWorld * HeightScale;
             }
             lastAutoHeightRange = worldAutoRange > 0.0 && MathUtil.IsFinite(worldAutoRange) ? worldAutoRange : 1.0;
 
@@ -573,7 +599,7 @@ namespace g3
             var triNormA = new Vector3d[numLowTris];
             var triNormB = new Vector3d[numLowTris];
             var triNormC = new Vector3d[numLowTris];
-            Vector3d[]? lowFaceNormals = useClosestPoint ? new Vector3d[numLowTris] : null;
+            Vector3d[]? lowFaceNormals = usePbrClosest ? new Vector3d[numLowTris] : null;
             var triTanA = new Vector4f[numLowTris];
             var triTanB = new Vector4f[numLowTris];
             var triTanC = new Vector4f[numLowTris];
@@ -663,6 +689,7 @@ namespace g3
 
             // Allocate output buffers with deterministic neutral defaults.
             var coverage = new bool[pixelCount];
+            var geomCoverage = separateGeomRays ? new bool[pixelCount] : coverage;
             var uncertain = wantPbr ? new bool[pixelCount] : Array.Empty<bool>();
             var rasterized = new bool[pixelCount];
             var tsNormals = wantTsNorm ? new float[pixelCount * 3] : Array.Empty<float>();
@@ -819,7 +846,8 @@ namespace g3
                         int localPix = localRow + x;
                         int gPix = globalRow + x;
 
-                        int texelHits = 0;
+                        int texelPbrHits = 0;
+                        int texelGeomHits = 0;
                         bool texelUncertain = false;
                         bool anyRaster = false;
                         Vector3d sumTs = Vector3d.Zero;
@@ -852,196 +880,215 @@ namespace g3
                             if (nLow == Vector3d.Zero)
                                 nLow = Vector3d.AxisY;
 
-                            int hitTid = DMesh3.InvalidID;
-                            double hitT = 0.0;
-                            double signedDistLocal = 0.0;
-                            Vector3d hitOrigin = Vector3d.Zero;
-                            Vector3d hitDir = Vector3d.Zero;
-                            Vector3d pHit = Vector3d.Zero;
-                            Vector3d hw = Vector3d.Zero;
-                            bool haveClosestBary = false;
+                            int pbrHitTid = DMesh3.InvalidID;
+                            Vector3d pbrHw = Vector3d.Zero;
+                            int geomHitTid = DMesh3.InvalidID;
+                            double geomHitT = 0.0;
+                            double geomSignedDistLocal = 0.0;
+                            Vector3d geomHitOrigin = Vector3d.Zero;
+                            Vector3d geomHitDir = Vector3d.Zero;
 
-                            if (useClosestPoint) {
+                            if (usePbrClosest) {
                                 Vector3d matchNormal = lowFaceNormals![tid];
                                 if (matchNormal == Vector3d.Zero)
                                     matchNormal = nLow;
-                                hitTid = FindClosestSourceTriangle(
-                                    highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, workDiag, out double hitDistLocal);
-                                if (hitTid != DMesh3.InvalidID) {
-                                    if (hitDistLocal > certainMatchDistLocal)
+                                else if (lowHasSuppliedNormals && matchNormal.Dot(nLow) < 0.0)
+                                    matchNormal = -matchNormal;
+                                pbrHitTid = FindClosestSourceTriangle(
+                                    highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
+                                    out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
+                                if (pbrHitTid != DMesh3.InvalidID) {
+                                    if (hitDistLocal > certainMatchDistLocal || wrongSideWithSameFacingAlt)
                                         texelUncertain = true;
-                                    DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, hitTid, pLow);
-                                    pHit = q.TriangleClosest;
-                                    hw = q.TriangleBaryCoords;
-                                    if (MeshTangents.IsFinite(hw))
-                                        haveClosestBary = true;
-                                    signedDistLocal = (pHit - pLow).Dot(nLow) >= 0.0 ? hitDistLocal : -hitDistLocal;
-                                }
-                            } else if (useCage) {
-                                Vector3d ro = pLow + cageOffsetLocal * nLow;
-                                Vector3d rd = -nLow;
-                                var ray = new Ray3d(ro, rd);
-                                int hId = highTree.FindNearestHitTriangle(ray, cageRayLimit);
-                                if (hId != DMesh3.InvalidID) {
-                                    double rt = HitParameter(highWork, hId, ref ray);
-                                    if (MathUtil.IsFinite(rt) && rt <= cageRayLimit) {
-                                        hitTid = hId;
-                                        hitT = rt;
-                                        hitOrigin = ro;
-                                        hitDir = rd;
-                                        signedDistLocal = cageOffsetLocal - rt;
+                                    DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, pbrHitTid, pLow);
+                                    Vector3d pbrHit = q.TriangleClosest;
+                                    if (MeshTangents.IsFinite(q.TriangleBaryCoords)) {
+                                        pbrHw = q.TriangleBaryCoords;
+                                    } else {
+                                        Index3i ph = highWork.GetTriangle(pbrHitTid);
+                                        pbrHw = MeshAttributeTransfer.LocalBarycentric(pbrHit, highWork.GetVertex(ph.a), highWork.GetVertex(ph.b), highWork.GetVertex(ph.c), clamp: true);
                                     }
                                 }
-                            } else {
-                                var rayOut = new Ray3d(pLow, nLow);
-                                var rayIn = new Ray3d(pLow, -nLow);
-                                int idOut = highTree.FindNearestHitTriangle(rayOut, maxRayDistLocal);
-                                int idIn = highTree.FindNearestHitTriangle(rayIn, maxRayDistLocal);
-                                double tOut = idOut != DMesh3.InvalidID ? HitParameter(highWork, idOut, ref rayOut) : double.MaxValue;
-                                double tIn = idIn != DMesh3.InvalidID ? HitParameter(highWork, idIn, ref rayIn) : double.MaxValue;
-                                bool validOut = idOut != DMesh3.InvalidID && MathUtil.IsFinite(tOut) && tOut <= maxRayDistLocal;
-                                bool validIn = idIn != DMesh3.InvalidID && MathUtil.IsFinite(tIn) && tIn <= maxRayDistLocal;
+                            }
 
-                                if (validOut && (!validIn || tOut <= tIn)) {
-                                    hitTid = idOut;
-                                    hitT = tOut;
-                                    hitOrigin = pLow;
-                                    hitDir = nLow;
-                                    signedDistLocal = tOut;
-                                } else if (validIn) {
-                                    hitTid = idIn;
-                                    hitT = tIn;
-                                    hitOrigin = pLow;
-                                    hitDir = -nLow;
-                                    signedDistLocal = -tIn;
+                            if (!usePbrClosest || separateGeomRays) {
+                                if (useCage) {
+                                    Vector3d ro = pLow + cageOffsetLocal * nLow;
+                                    Vector3d rd = -nLow;
+                                    var ray = new Ray3d(ro, rd);
+                                    int hId = highTree.FindNearestHitTriangle(ray, cageRayLimit);
+                                    if (hId != DMesh3.InvalidID) {
+                                        double rt = HitParameter(highWork, hId, ref ray);
+                                        if (MathUtil.IsFinite(rt) && rt <= cageRayLimit) {
+                                            geomHitTid = hId;
+                                            geomHitT = rt;
+                                            geomHitOrigin = ro;
+                                            geomHitDir = rd;
+                                            geomSignedDistLocal = cageOffsetLocal - rt;
+                                        }
+                                    }
+                                } else {
+                                    var rayOut = new Ray3d(pLow, nLow);
+                                    var rayIn = new Ray3d(pLow, -nLow);
+                                    int idOut = highTree.FindNearestHitTriangle(rayOut, geomRayDistLocal);
+                                    int idIn = highTree.FindNearestHitTriangle(rayIn, geomRayDistLocal);
+                                    double tOut = idOut != DMesh3.InvalidID ? HitParameter(highWork, idOut, ref rayOut) : double.MaxValue;
+                                    double tIn = idIn != DMesh3.InvalidID ? HitParameter(highWork, idIn, ref rayIn) : double.MaxValue;
+                                    bool validOut = idOut != DMesh3.InvalidID && MathUtil.IsFinite(tOut) && tOut <= geomRayDistLocal;
+                                    bool validIn = idIn != DMesh3.InvalidID && MathUtil.IsFinite(tIn) && tIn <= geomRayDistLocal;
+
+                                    if (validOut && (!validIn || tOut <= tIn)) {
+                                        geomHitTid = idOut;
+                                        geomHitT = tOut;
+                                        geomHitOrigin = pLow;
+                                        geomHitDir = nLow;
+                                        geomSignedDistLocal = tOut;
+                                    } else if (validIn) {
+                                        geomHitTid = idIn;
+                                        geomHitT = tIn;
+                                        geomHitOrigin = pLow;
+                                        geomHitDir = -nLow;
+                                        geomSignedDistLocal = -tIn;
+                                    }
                                 }
-                            }
-
-                            if (hitTid == DMesh3.InvalidID) {
-                                misses++;
-                                continue;
-                            }
-
-                            hits++;
-                            texelHits++;
-
-                            Index3i htv = highWork.GetTriangle(hitTid);
-                            if (!haveClosestBary) {
-                                pHit = hitOrigin + hitT * hitDir;
-                                Vector3d ha = highWork.GetVertex(htv.a);
-                                Vector3d hb = highWork.GetVertex(htv.b);
-                                Vector3d hc = highWork.GetVertex(htv.c);
-                                hw = MeshAttributeTransfer.LocalBarycentric(pHit, ha, hb, hc, clamp: true);
+                                if (!usePbrClosest && wantPbr && geomHitTid != DMesh3.InvalidID) {
+                                    pbrHitTid = geomHitTid;
+                                    Vector3d pHitRay = geomHitOrigin + geomHitT * geomHitDir;
+                                    Index3i htvRay = highWork.GetTriangle(geomHitTid);
+                                    pbrHw = MeshAttributeTransfer.LocalBarycentric(pHitRay, highWork.GetVertex(htvRay.a), highWork.GetVertex(htvRay.b), highWork.GetVertex(htvRay.c), clamp: true);
+                                }
                             }
 
                             if (wantPbr) {
-                                if (Volatile.Read(ref srcTriHit[hitTid]) == 0)
-                                    Volatile.Write(ref srcTriHit[hitTid], 1);
-                                Vector2d suv;
-                                if (compactHighCornerUvs != null) {
-                                    int sb = 3 * hitTid;
-                                    suv = hw.x * compactHighCornerUvs[sb]
-                                        + hw.y * compactHighCornerUvs[sb + 1]
-                                        + hw.z * compactHighCornerUvs[sb + 2];
-                                } else if (highWork.HasVertexUVs) {
-                                    suv = hw.x * (Vector2d)highWork.GetVertexUV(htv.a)
-                                        + hw.y * (Vector2d)highWork.GetVertexUV(htv.b)
-                                        + hw.z * (Vector2d)highWork.GetVertexUV(htv.c);
-                                } else {
-                                    suv = Vector2d.Zero;
-                                }
-                                int matIdx = compactHighTriMats != null ? compactHighTriMats[hitTid] : 0;
-#pragma warning disable G3EXP007
-                                EvaluateSourceMaterial(
-                                    sourceMats![matIdx], suv, wantBaseColor, wantMr, wantEmissive,
-                                    out Vector4d bc, out double rough, out double metal, out Vector3d em);
-#pragma warning restore G3EXP007
-                                if (wantBaseColor) {
-                                    sumBcRgbPremul += new Vector3d(bc.x * bc.w, bc.y * bc.w, bc.z * bc.w);
-                                    sumBcRgbRaw += new Vector3d(bc.x, bc.y, bc.z);
-                                    sumBcA += bc.w;
-                                }
-                                if (wantMr) {
-                                    sumRough += rough;
-                                    sumMetal += metal;
-                                }
-                                if (wantEmissive)
-                                    sumEm += em;
-                            }
-
-                            if (wantOsNorm || wantTsNorm || wantAo) {
-                                Vector3d nHigh = MeshTangents.NormalizeSafe(
-                                    hw.x * highWorkNormals[htv.a] +
-                                    hw.y * highWorkNormals[htv.b] +
-                                    hw.z * highWorkNormals[htv.c]);
-                                if (nHigh == Vector3d.Zero)
-                                    nHigh = highFaceNormals[hitTid];
-                                if (nHigh == Vector3d.Zero)
-                                    nHigh = nLow;
-
-                                if (wantOsNorm)
-                                    sumOs += nHigh;
-
-                                if (wantTsNorm) {
-                                    Vector4f tfa = triTanA[tid];
-                                    Vector4f tfb = triTanB[tid];
-                                    Vector4f tfc = triTanC[tid];
-                                    Vector3d tRaw = new Vector3d(
-                                        w0 * tfa.x + w1 * tfb.x + w2 * tfc.x,
-                                        w0 * tfa.y + w1 * tfb.y + w2 * tfc.y,
-                                        w0 * tfa.z + w1 * tfb.z + w2 * tfc.z);
-                                    Vector3d tLow = MeshTangents.ProjectOrthoNormalized(tRaw, nLow);
-                                    if (tLow == Vector3d.Zero)
-                                        tLow = MeshTangents.OrthonormalTangent(nLow);
-
-                                    // Pick handedness sign from the dominant barycentric corner (ties break to lowest corner index).
-                                    float bSign = tfa.w;
-                                    if (w1 > w0 && w1 >= w2) bSign = tfb.w;
-                                    else if (w2 > w0 && w2 > w1) bSign = tfc.w;
-                                    Vector3d bLow = (bSign >= 0.0f ? 1.0 : -1.0) * nLow.Cross(tLow);
-
-                                    double tsx = nHigh.Dot(tLow);
-                                    double tsy = nHigh.Dot(bLow) * greenSign;
-                                    double tsz = nHigh.Dot(nLow);
-                                    Vector3d ts = MeshTangents.NormalizeSafe(new Vector3d(tsx, tsy, tsz));
-                                    if (ts == Vector3d.Zero)
-                                        ts = Vector3d.AxisZ;
-                                    sumTs += ts;
-                                }
-
-                                if (wantAo && aoLocalDirs != null) {
-                                    Vector3d uAxis = MeshTangents.OrthonormalTangent(nHigh);
-                                    Vector3d vAxis = nHigh.Cross(uAxis);
-                                    Vector3d aoOrigin = pHit + aoBiasLocal * nHigh;
-                                    int occluded = 0;
-                                    for (int ai = 0; ai < aoLocalDirs.Length; ++ai) {
-                                        Vector3d l = aoLocalDirs[ai];
-                                        Vector3d dir = MeshTangents.NormalizeSafe(l.x * uAxis + l.y * vAxis + l.z * nHigh);
-                                        if (dir == Vector3d.Zero)
-                                            continue;
-                                        var aoRay = new Ray3d(aoOrigin, dir);
-                                        if (highTree.FindNearestHitTriangle(aoRay, aoMaxDistLocal) != DMesh3.InvalidID)
-                                            occluded++;
+                                if (pbrHitTid != DMesh3.InvalidID) {
+                                    hits++;
+                                    texelPbrHits++;
+                                    if (Volatile.Read(ref srcTriHit[pbrHitTid]) == 0)
+                                        Volatile.Write(ref srcTriHit[pbrHitTid], 1);
+                                    Index3i htv = highWork.GetTriangle(pbrHitTid);
+                                    Vector2d suv;
+                                    if (compactHighCornerUvs != null) {
+                                        int sb = 3 * pbrHitTid;
+                                        suv = pbrHw.x * compactHighCornerUvs[sb]
+                                            + pbrHw.y * compactHighCornerUvs[sb + 1]
+                                            + pbrHw.z * compactHighCornerUvs[sb + 2];
+                                    } else if (highWork.HasVertexUVs) {
+                                        suv = pbrHw.x * (Vector2d)highWork.GetVertexUV(htv.a)
+                                            + pbrHw.y * (Vector2d)highWork.GetVertexUV(htv.b)
+                                            + pbrHw.z * (Vector2d)highWork.GetVertexUV(htv.c);
+                                    } else {
+                                        suv = Vector2d.Zero;
                                     }
-                                    sumAo += 1.0 - (double)occluded / aoLocalDirs.Length;
+                                    int matIdx = compactHighTriMats != null ? compactHighTriMats[pbrHitTid] : 0;
+#pragma warning disable G3EXP007
+                                    EvaluateSourceMaterial(
+                                        sourceMats![matIdx], suv, wantBaseColor, wantMr, wantEmissive,
+                                        out Vector4d bc, out double rough, out double metal, out Vector3d em);
+#pragma warning restore G3EXP007
+                                    if (wantBaseColor) {
+                                        sumBcRgbPremul += new Vector3d(bc.x * bc.w, bc.y * bc.w, bc.z * bc.w);
+                                        sumBcRgbRaw += new Vector3d(bc.x, bc.y, bc.z);
+                                        sumBcA += bc.w;
+                                    }
+                                    if (wantMr) {
+                                        sumRough += rough;
+                                        sumMetal += metal;
+                                    }
+                                    if (wantEmissive)
+                                        sumEm += em;
+                                } else {
+                                    misses++;
                                 }
                             }
 
-                            if (wantHeight) {
-                                sumHeight += MeshTangents.ScalePow2(signedDistLocal, -scaleExp) * heightMul;
-                            }
+                            if (wantGeom) {
+                                if (geomHitTid != DMesh3.InvalidID) {
+                                    if (!wantPbr)
+                                        hits++;
+                                    texelGeomHits++;
+                                    Index3i htv = highWork.GetTriangle(geomHitTid);
+                                    Vector3d pHit = geomHitOrigin + geomHitT * geomHitDir;
+                                    Vector3d ha = highWork.GetVertex(htv.a);
+                                    Vector3d hb = highWork.GetVertex(htv.b);
+                                    Vector3d hc = highWork.GetVertex(htv.c);
+                                    Vector3d hw = MeshAttributeTransfer.LocalBarycentric(pHit, ha, hb, hc, clamp: true);
 
-                            if (wantCurvature && highVertCurvature != null) {
-                                sumCurv += hw.x * highVertCurvature[htv.a]
-                                         + hw.y * highVertCurvature[htv.b]
-                                         + hw.z * highVertCurvature[htv.c];
+                                    if (wantOsNorm || wantTsNorm || wantAo) {
+                                        Vector3d nHigh = MeshTangents.NormalizeSafe(
+                                            hw.x * highWorkNormals[htv.a] +
+                                            hw.y * highWorkNormals[htv.b] +
+                                            hw.z * highWorkNormals[htv.c]);
+                                        if (nHigh == Vector3d.Zero)
+                                            nHigh = highFaceNormals[geomHitTid];
+                                        if (nHigh == Vector3d.Zero)
+                                            nHigh = nLow;
+
+                                        if (wantOsNorm)
+                                            sumOs += nHigh;
+
+                                        if (wantTsNorm) {
+                                            Vector4f tfa = triTanA[tid];
+                                            Vector4f tfb = triTanB[tid];
+                                            Vector4f tfc = triTanC[tid];
+                                            Vector3d tRaw = new Vector3d(
+                                                w0 * tfa.x + w1 * tfb.x + w2 * tfc.x,
+                                                w0 * tfa.y + w1 * tfb.y + w2 * tfc.y,
+                                                w0 * tfa.z + w1 * tfb.z + w2 * tfc.z);
+                                            Vector3d tLow = MeshTangents.ProjectOrthoNormalized(tRaw, nLow);
+                                            if (tLow == Vector3d.Zero)
+                                                tLow = MeshTangents.OrthonormalTangent(nLow);
+
+                                            // Pick handedness sign from the dominant barycentric corner (ties break to lowest corner index).
+                                            float bSign = tfa.w;
+                                            if (w1 > w0 && w1 >= w2) bSign = tfb.w;
+                                            else if (w2 > w0 && w2 > w1) bSign = tfc.w;
+                                            Vector3d bLow = (bSign >= 0.0f ? 1.0 : -1.0) * nLow.Cross(tLow);
+
+                                            double tsx = nHigh.Dot(tLow);
+                                            double tsy = nHigh.Dot(bLow) * greenSign;
+                                            double tsz = nHigh.Dot(nLow);
+                                            Vector3d ts = MeshTangents.NormalizeSafe(new Vector3d(tsx, tsy, tsz));
+                                            if (ts == Vector3d.Zero)
+                                                ts = Vector3d.AxisZ;
+                                            sumTs += ts;
+                                        }
+
+                                        if (wantAo && aoLocalDirs != null) {
+                                            Vector3d uAxis = MeshTangents.OrthonormalTangent(nHigh);
+                                            Vector3d vAxis = nHigh.Cross(uAxis);
+                                            Vector3d aoOrigin = pHit + aoBiasLocal * nHigh;
+                                            int occluded = 0;
+                                            for (int ai = 0; ai < aoLocalDirs.Length; ++ai) {
+                                                Vector3d l = aoLocalDirs[ai];
+                                                Vector3d dir = MeshTangents.NormalizeSafe(l.x * uAxis + l.y * vAxis + l.z * nHigh);
+                                                if (dir == Vector3d.Zero)
+                                                    continue;
+                                                var aoRay = new Ray3d(aoOrigin, dir);
+                                                if (highTree.FindNearestHitTriangle(aoRay, aoMaxDistLocal) != DMesh3.InvalidID)
+                                                    occluded++;
+                                            }
+                                            sumAo += 1.0 - (double)occluded / aoLocalDirs.Length;
+                                        }
+                                    }
+
+                                    if (wantHeight)
+                                        sumHeight += MeshTangents.ScalePow2(geomSignedDistLocal, -scaleExp) * heightMul;
+
+                                    if (wantCurvature && highVertCurvature != null) {
+                                        sumCurv += hw.x * highVertCurvature[htv.a]
+                                                 + hw.y * highVertCurvature[htv.b]
+                                                 + hw.z * highVertCurvature[htv.c];
+                                    }
+                                } else if (!wantPbr) {
+                                    misses++;
+                                }
                             }
                         }
 
                         if (anyRaster)
                             rasterized[gPix] = true;
 
-                        if (texelHits > 0) {
+                        if (wantPbr && texelPbrHits > 0) {
                             if (texelUncertain) {
                                 uncertain[gPix] = true;
                                 uncertainCount++;
@@ -1049,7 +1096,36 @@ namespace g3
                                 coverage[gPix] = true;
                                 covered++;
                             }
-                            double inv = 1.0 / texelHits;
+                            double inv = 1.0 / texelPbrHits;
+                            if (wantBaseColor) {
+                                int bi = 4 * gPix;
+                                Vector3d rgb = sumBcA > 0.0 ? sumBcRgbPremul / sumBcA : sumBcRgbRaw * inv;
+                                baseColorBuf[bi] = ClampToFiniteFloat(rgb.x);
+                                baseColorBuf[bi + 1] = ClampToFiniteFloat(rgb.y);
+                                baseColorBuf[bi + 2] = ClampToFiniteFloat(rgb.z);
+                                baseColorBuf[bi + 3] = ClampToFiniteFloat(sumBcA * inv);
+                            }
+                            if (wantMr) {
+                                int bi = 2 * gPix;
+                                mrBuf[bi] = ClampToFiniteFloat(sumRough * inv);
+                                mrBuf[bi + 1] = ClampToFiniteFloat(sumMetal * inv);
+                            }
+                            if (wantEmissive) {
+                                int bi = 3 * gPix;
+                                emissiveBuf[bi] = ClampToFiniteFloat(sumEm.x * inv);
+                                emissiveBuf[bi + 1] = ClampToFiniteFloat(sumEm.y * inv);
+                                emissiveBuf[bi + 2] = ClampToFiniteFloat(sumEm.z * inv);
+                            }
+                        }
+
+                        if (wantGeom && texelGeomHits > 0) {
+                            if (!wantPbr) {
+                                coverage[gPix] = true;
+                                covered++;
+                            } else if (separateGeomRays) {
+                                geomCoverage[gPix] = true;
+                            }
+                            double inv = 1.0 / texelGeomHits;
                             if (wantTsNorm) {
                                 Vector3d n = MeshTangents.NormalizeSafe(sumTs);
                                 if (n == Vector3d.Zero) n = Vector3d.AxisZ;
@@ -1072,25 +1148,6 @@ namespace g3
                                 heightBuf[gPix] = ClampToFiniteFloat(sumHeight * inv);
                             if (wantCurvature)
                                 curvBuf[gPix] = ClampToFiniteFloat(sumCurv * inv * curvScale);
-                            if (wantBaseColor) {
-                                int bi = 4 * gPix;
-                                Vector3d rgb = sumBcA > 0.0 ? sumBcRgbPremul / sumBcA : sumBcRgbRaw * inv;
-                                baseColorBuf[bi] = ClampToFiniteFloat(rgb.x);
-                                baseColorBuf[bi + 1] = ClampToFiniteFloat(rgb.y);
-                                baseColorBuf[bi + 2] = ClampToFiniteFloat(rgb.z);
-                                baseColorBuf[bi + 3] = ClampToFiniteFloat(sumBcA * inv);
-                            }
-                            if (wantMr) {
-                                int bi = 2 * gPix;
-                                mrBuf[bi] = ClampToFiniteFloat(sumRough * inv);
-                                mrBuf[bi + 1] = ClampToFiniteFloat(sumMetal * inv);
-                            }
-                            if (wantEmissive) {
-                                int bi = 3 * gPix;
-                                emissiveBuf[bi] = ClampToFiniteFloat(sumEm.x * inv);
-                                emissiveBuf[bi + 1] = ClampToFiniteFloat(sumEm.y * inv);
-                                emissiveBuf[bi + 2] = ClampToFiniteFloat(sumEm.z * inv);
-                            }
                         }
                     }
                 }
@@ -1147,7 +1204,41 @@ namespace g3
 
             int dilatedCount = 0;
             int totalMatched = totalCovered + totalUncertain;
-            if (effectiveDilation > 0 && totalMatched > 0 && totalMatched < pixelCount) {
+            if (separateGeomRays) {
+                int geomCoveredCount = 0;
+                for (int i = 0; i < pixelCount; ++i)
+                    if (geomCoverage[i]) geomCoveredCount++;
+                if (effectiveDilation > 0 && geomCoveredCount > 0 && geomCoveredCount < pixelCount) {
+                    ApplyGutterDilation(
+                        geomCoverage, null, w, h, effectiveDilation,
+                        wantTsNorm ? tsNormals : null,
+                        wantOsNorm ? osNormals : null,
+                        wantAo ? aoBuf : null,
+                        wantHeight ? heightBuf : null,
+                        wantCurvature ? curvBuf : null,
+                        null, null, null,
+                        cancel, cancelGate, ref cancelled);
+                    if (Volatile.Read(ref cancelled) != 0)
+                        return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+                }
+                if (effectiveDilation > 0 && totalMatched > 0 && totalMatched < pixelCount) {
+                    bool[] dilateSeed = coverage;
+                    if (totalUncertain > 0) {
+                        dilateSeed = new bool[pixelCount];
+                        for (int i = 0; i < pixelCount; ++i)
+                            dilateSeed[i] = coverage[i] || uncertain[i];
+                    }
+                    dilatedCount = ApplyGutterDilation(
+                        dilateSeed, unmatched, w, h, effectiveDilation,
+                        null, null, null, null, null,
+                        wantBaseColor ? baseColorBuf : null,
+                        wantMr ? mrBuf : null,
+                        wantEmissive ? emissiveBuf : null,
+                        cancel, cancelGate, ref cancelled);
+                    if (Volatile.Read(ref cancelled) != 0)
+                        return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+                }
+            } else if (effectiveDilation > 0 && totalMatched > 0 && totalMatched < pixelCount) {
                 bool[] dilateSeed = coverage;
                 if (wantPbr && totalUncertain > 0) {
                     dilateSeed = new bool[pixelCount];
