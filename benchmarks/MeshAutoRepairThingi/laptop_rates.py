@@ -300,8 +300,10 @@ def classes(mode, r):
         return "right" if silent else "right, marked"
     if v == "refused":
         return "refused"
-    if v in ("timeout", "crash"):
-        return "no result"
+    if v == "timeout":
+        return "timed out"     # (the process was ended from outside after REPAIR_S)
+    if v == "crash":
+        return "crashed"
     if v == "not_judged":
         return "not judged"
     if v in rr.LOOK:
@@ -309,7 +311,7 @@ def classes(mode, r):
     return "WRONG, silent" if silent else "wrong, marked"
 
 
-COLUMNS = ("right", "right, marked", "refused", "wrong, marked", "WRONG, silent", "judge unsure, silent", "judge unsure, marked", "no result", "not judged")
+COLUMNS = ("right", "right, marked", "refused", "wrong, marked", "WRONG, silent", "judge unsure, silent", "judge unsure, marked", "timed out", "crashed", "not judged")
 
 
 def interval(k, n):
