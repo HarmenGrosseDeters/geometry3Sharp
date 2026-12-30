@@ -177,7 +177,8 @@ namespace g3
 			Failed_NotAnEdge = 7,
 			Ignored_ExceedsDeviation = 8,
 			Ignored_CreatesIntersection = 9,
-            Ignored_ExceedsQuadricError = 10
+            Ignored_ExceedsQuadricError = 10,
+            Ignored_TooFarOutside = 11
 		};
 
 		protected virtual ProcessResult CollapseEdge(int edgeID, Vector3d vNewPos, out int collapseToV) 
@@ -204,12 +205,16 @@ namespace g3
 			bool bIsBoundaryEdge = (t1 == DMesh3.InvalidID);
             if (is_flat_triangle(t0) || is_flat_triangle(t1))
                 return ProcessResult.Ignored_Constrained;
+            if (seamVertices > 0 && collapse_touches_seam(a, b))
+                return ProcessResult.Ignored_Constrained;
 
 			// look up 'other' verts c (from t0) and d (from t1, if it exists)
 			Index3i T0tv = mesh.GetTriangle(t0);
 			int c = IndexUtil.find_tri_other_vtx(a, b, T0tv);
 			Index3i T1tv = (bIsBoundaryEdge) ? DMesh3.InvalidTriangle : mesh.GetTriangle(t1);
 			int d = (bIsBoundaryEdge) ? DMesh3.InvalidID : IndexUtil.find_tri_other_vtx( a, b, T1tv );
+            if (seamVertices > 0 && collapse_fails_in_whole_mesh(a, b, c, d))
+                return ProcessResult.Ignored_Constrained;
 
 			Vector3d vA = mesh.GetVertex(a);
 			Vector3d vB = mesh.GetVertex(b);
@@ -218,6 +223,7 @@ namespace g3
 			if (edge_len_sqr > MinEdgeLength * MinEdgeLength || double.IsNaN(MinEdgeLength))
 				return ProcessResult.Ignored_EdgeTooLong;
 
+            Vector3d vWanted = vNewPos;
             begin_collapse();
 
             // check if we should collapse, and also find which vertex we should collapse to,
@@ -236,7 +242,9 @@ namespace g3
                         return ProcessResult.Ignored_Constrained;
                 }
                 bool ba = IsBoundaryV(a), bb = IsBoundaryV(b);
-                if (ba && bb)
+                if (ba && bb && (a < seamVertices || b < seamVertices))
+                    collapse_to = a < seamVertices ? a : b;     // (a patch: its border stays)
+                else if (ba && bb)
                     collapse_to = (vNewPos.DistanceSquared(vA) < vNewPos.DistanceSquared(vB)) ? a : b;  // as chosen in OptimalPoint()
                 else if (bb)
                     collapse_to = b;
@@ -314,10 +322,20 @@ namespace g3
             } else
                 vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
-            // Constraints can change the queued optimum, so certify the point that will actually be kept.
-            if (enforceQuadricBudget && !(evaluate(ref EdgeQuadrics[edgeID].q, vNewPos) <= frame_error_limit(MaxQuadricError))) {
-                retVal = ProcessResult.Ignored_ExceedsQuadricError;
+            if (patchErrorLimit < double.PositiveInfinity && error_estimate(ref EdgeQuadrics[edgeID].q, vNewPos) > patchErrorLimit) {
+                retVal = ProcessResult.Ignored_Constrained;
                 goto skip_to_end;
+            }
+
+            // Constraints can change the queued optimum, so certify the point that will actually be kept.
+            if (enforceQuadricBudget) {
+                double limit = frame_error_limit(MaxQuadricError);
+                if (iKeep < seamVertices)
+                    limit = seam_error_limit(iKeep, limit);
+                if (!(evaluate(ref EdgeQuadrics[edgeID].q, vNewPos) <= limit)) {
+                    retVal = ProcessResult.Ignored_ExceedsQuadricError;
+                    goto skip_to_end;
+                }
             }
 
             // check if this collapse will create a normal flip. Also checks
@@ -390,6 +408,12 @@ namespace g3
                 goto skip_to_end;
             }
 
+            // (after all other checks: only a collapse that would be done gets another point, see DoReduce)
+            if (collapse_to == -1 && too_far_outside(vWanted, vA, vB)) {
+                retVal = ProcessResult.Ignored_TooFarOutside;
+                goto skip_to_end;
+            }
+
             bool touchLocalGrid = false;
             if (localSiVerts != null && triangleGrid != null) {
                 touchLocalGrid = checkSiHere || ring_touches_local_si(a, b, ref vNewPos, twinEdge >= 0 ? ta : -1, tb);
@@ -407,6 +431,7 @@ namespace g3
             // lots of cases where we cannot collapse, but we should just let
             // mesh sort that out, right?
             COUNT_COLLAPSES++;
+            hold_before_large_error(edgeID, iKeep, iCollapse, twinEdge < 0 ? -1 : iKeep == b ? tb : ta, twinEdge < 0 ? -1 : iKeep == b ? ta : tb, vNewPos);
 			DMesh3.EdgeCollapseInfo collapseInfo;
 			MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 			if ( result == MeshResult.Ok ) {
@@ -591,7 +616,7 @@ skip_to_end:
             if (constraints != null) {
                 VertexConstraint vc = constraints.GetVertexConstraint(vid);
                 if (vc.Target != null) 
-                    return vc.Target.Project(vNewPos, vid);
+                    return vc.Target.Project(vNewPos, vertexOf == null ? vid : vertexOf[vid]);
                 if (vc.Fixed)
                     return vNewPos;
             }

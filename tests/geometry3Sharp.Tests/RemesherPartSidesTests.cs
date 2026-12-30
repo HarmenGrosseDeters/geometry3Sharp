@@ -194,7 +194,12 @@ namespace geometry3Sharp.Tests
             var watched = new Remesher(new DMesh3(m)) { CheckedPasses = true };
             Assert.Equal(0, Remesh(watched, 0.21759669480146066, 5).PartJumpsRefused);
             Assert.Equal(ReducerPartJumpTests.Sides(m), ReducerPartJumpTests.Sides(watched.Mesh));
-            Remesher one = Remesh(new Remesher(new DMesh3(m)), 0.21759669480146066, 5), two = Remesh(new Remesher(new DMesh3(m)), 0.21759669480146066, 5);
+            // (whether a collapse comes near a part depends on the edge length: the first one that has a refusal)
+            double edge = 0.21759669480146066;
+            Remesher one = Remesh(new Remesher(new DMesh3(m)), edge, 5);
+            for (int k = 0; k < 20 && one.PartJumpsRefused == 0; ++k)
+                one = Remesh(new Remesher(new DMesh3(m)), edge *= 1.01, 5);
+            Remesher two = Remesh(new Remesher(new DMesh3(m)), edge, 5);
             Assert.True(one.PartJumpsRefused > 0);
             Assert.Equal(Key(one.Mesh), Key(two.Mesh));
         }

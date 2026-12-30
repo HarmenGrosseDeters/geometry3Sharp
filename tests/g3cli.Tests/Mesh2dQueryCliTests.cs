@@ -678,11 +678,12 @@ namespace g3cli.Tests
             Assert.Equal(0, D(r["boolean"]["rounding_ulp_factor"]));
             Assert.True(B(r["mesh"]["clean"]));
 
-            // without the ulp term: written, but not clean, within a smaller bound
+            // without the ulp term: within a smaller bound; what the rounding leaves there is cleaned by its last stage (#4491)
             (exit, r) = Run("resolve", input, m.Path_("utm_noulp.g3mesh"), "--rounding-ulp-factor", "0");
             AssertOk(exit, r);
-            Assert.False(B(r["boolean"]["rounding_clean"]));
-            Assert.Equal(3, r["boolean"]["rounding"]["remaining_defect_at"].AsArray().Count);   // where the defect left is
+            Assert.True(B(r["boolean"]["rounding_clean"]));
+            Assert.True(B(r["mesh"]["clean"]), r["mesh"].ToJsonString());
+            Assert.Null(r["boolean"]["rounding"]["remaining_defect_at"]);
             Assert.True(D(r["boolean"]["rounding"]["max_length"]) < bound);
 
             // an absolute tolerance sets the bound
@@ -701,13 +702,14 @@ namespace g3cli.Tests
             Assert.Equal(1, I(r["mesh"]["components"]));
             Assert.True(B(r["mesh"]["closed"]), r["mesh"].ToJsonString());
 
-            // the effort budget: at a tiny one the repair stops at the limit and writes the result with its defects
+            // the effort budget: at a tiny one the repair stops at the limit; the last stage has a limit of its own and cleans what is left (#4491)
             (exit, r) = Run("resolve", input, m.Path_("utm_budget.g3mesh"), "--rounding-max-pair-tests", "10");
             AssertOk(exit, r);
             Assert.Equal(10, D(r["boolean"]["rounding_max_pair_tests"]));
             Assert.Equal(10, D(r["boolean"]["rounding"]["max_pair_tests"]));
             Assert.True(B(r["boolean"]["rounding"]["evaluation_limit_reached"]));
-            Assert.False(B(r["boolean"]["rounding_clean"]));
+            Assert.True(B(r["boolean"]["rounding_clean"]));
+            Assert.True(B(r["mesh"]["clean"]), r["mesh"].ToJsonString());
             (exit, r) = Run("resolve", input, m.Path_("utm_budget.g3mesh"), "--rounding-max-pair-tests", "-1");
             Assert.Equal(ResultCodes.InvalidArguments, S(r["code"]));
 

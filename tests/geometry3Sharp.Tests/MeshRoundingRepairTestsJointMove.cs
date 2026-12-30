@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
         internal static ExactMeshBoolean Run(bool joint, bool strict = false, Similarity s = null, bool serial = false)
         {
             Inputs(out DMesh3 a, out DMesh3 b, s);
-            var op = new ExactMeshBoolean(a, b, Difference) { StrictRounding = strict };
+            var op = new ExactMeshBoolean(a, b, Difference) { StrictRounding = strict, RoundingLeftoverCure = false };
             bool sampleBefore = MeshRoundingRepair.NoJointSampleOnThisThread;
             MeshRoundingRepair.NoJointSearchOnThisThread = joint == false;
             MeshRoundingRepair.NoJointSampleOnThisThread |= joint == false;        // (the sample repairs it as well)
@@ -305,7 +305,7 @@ namespace geometry3Sharp.Tests
 
         // (surface, grid n, extra cells dn, thickness t, turn e, ratio of the second turn, shift of both inputs, which one is cut)
         internal static ExactMeshBoolean RunPlates(Func<double, double, double> h, int n, int dn, double t, double e, double ratio, double shift, bool coarseMinusFine,
-            Similarity s = null, bool joint = true, bool check = false, bool serial = false, int skipRounds = 0)
+            Similarity s = null, bool joint = true, bool check = false, bool serial = false, int skipRounds = 0, bool? leftoverCure = false)
         {
             Func<Vector3d, Vector3d> sh = p => p + new Vector3d(shift, shift * 0.5, -shift * 0.25);
             DMesh3 coarse = Plate(n, t, sh, h), fine = Plate(n + dn, t, p => sh(Rotated(p, e, ratio * e)), h);
@@ -314,7 +314,7 @@ namespace geometry3Sharp.Tests
                 a = Invariance.Transformed(a, s);
                 b = Invariance.Transformed(b, s);
             }
-            var op = new ExactMeshBoolean(a, b, Difference);
+            var op = new ExactMeshBoolean(a, b, Difference) { RoundingLeftoverCure = leftoverCure };
             MeshRoundingRepair.NoJointSearchOnThisThread = joint == false;
             MeshRoundingRepair.SkipJointRoundsOnThisThread = skipRounds;
             MeshRoundingRepair.CheckOnThisThread = check;
@@ -368,7 +368,7 @@ namespace geometry3Sharp.Tests
         internal static ExactMeshBoolean RunCluster(int k, bool joint, long pairTests = 5000000, int skipRounds = 0)
         {
             DMesh3 m = DegenerateFamilies.Make(DegenerateFamilies.Family.Cluster, k, 1, 8);
-            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = pairTests };
+            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = pairTests, RoundingLeftoverCure = false };
             MeshRoundingRepair.NoJointSearchOnThisThread = joint == false;
             MeshRoundingRepair.SkipJointRoundsOnThisThread = skipRounds;
             try {
@@ -717,7 +717,7 @@ namespace geometry3Sharp.Tests
                 a = Invariance.Transformed(a, s);
                 b = Invariance.Transformed(b, s);
             }
-            return new ExactMeshBoolean(a, b, Difference) { StrictRounding = true };
+            return new ExactMeshBoolean(a, b, Difference) { StrictRounding = true, RoundingLeftoverCure = false };
         }
 
         internal static ExactMeshBoolean RunPlatesStrict(string name, int n, int dn, double t, double e, double ratio, double shift, bool diff, int skipRounds, Similarity s = null, bool serial = false)
@@ -1104,7 +1104,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = DegenerateFamilies.Make(DegenerateFamilies.Family.Cluster, 36, 1, 8);
             if (s != null)
                 m = Invariance.Transformed(m, s);
-            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 5000000 };
+            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 5000000, RoundingLeftoverCure = false };
             MeshRoundingRepair.WastedProposalsDivisorOnThisThread = proposals;
             MeshRoundingRepair.WastedProbesDivisorOnThisThread = probes;
             gParallel.SerialOnThisThread = serial;

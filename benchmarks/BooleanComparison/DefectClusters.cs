@@ -73,7 +73,8 @@ static class DefectClusters
         }
         var opKind = args[1] == "union" ? ExactMeshBoolean.Operations.Union : args[1] == "intersection" ? ExactMeshBoolean.Operations.Intersection
             : ExactMeshBoolean.Operations.Difference;
-        var op = new ExactMeshBoolean(a, b, opKind);
+        // (what the rounding leaves at its budget: the cure of such leftovers has a limit of its own and would take them away, #4491)
+        var op = new ExactMeshBoolean(a, b, opKind) { RoundingLeftoverCure = false };
         if (args.Length > 2)
             op.RoundingMaxPairTests = long.Parse(args[2]);
         var sw = System.Diagnostics.Stopwatch.StartNew();

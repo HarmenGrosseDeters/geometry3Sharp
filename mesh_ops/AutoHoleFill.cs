@@ -17,6 +17,9 @@ namespace gs
     /// intersections with the mesh; a true Apply() has none (a false one leaves the mesh's triangles as they were).
     /// Using MinimalHoleFill directly is equivalent except for the fallbacks.
     ///
+    /// A true Apply() does not say that the fill has the shape that was there before: what a large hole held cannot be
+    /// known from its boundary.
+    ///
     /// Also contains prototype of filler that decomposes hole into spans based on normals and
     /// then uses PlanarSpansFiller. See comments, is not really functional.
     /// 
@@ -49,6 +52,10 @@ namespace gs
 
         /// <summary> the filler that made the fill of the last Apply(): "minimal", "liepa" or "smoothed" ("" after a false one) </summary>
         public string UsedFill = "";
+
+        /// <summary> "" after a true Apply(), otherwise why every filler that was tried gave up </summary>
+        public string FailureReason { get; private set; } = "";
+        readonly List<string> failures = new List<string>();
 
         /// <summary> the fill of the last Apply() is a smoothed one whose smoothing failed (see <see cref="SmoothedHoleFill.SmoothingFailed"/>): sound, but it can be less smooth </summary>
         public bool SmoothingFailed { get; private set; }
@@ -85,6 +92,8 @@ namespace gs
         {
             UseFillType type = classify_hole();
             UsedFill = "";
+            FailureReason = "";
+            failures.Clear();
             SmoothingFailed = false;
             FillEdgeLength = FillRise = double.NaN;
 
@@ -114,7 +123,15 @@ namespace gs
                 if (bResult) UsedFill = "smoothed";
             }
 
+            if (bResult == false)
+                FailureReason = failures.Count > 0 ? string.Join("; ", failures) : "no filler could fill the hole";
             return bResult;
+        }
+
+        bool failed(string filler, string reason)
+        {
+            failures.Add(filler + ": " + (string.IsNullOrEmpty(reason) ? "failed" : reason));
+            return false;
         }
 
 
@@ -161,7 +178,7 @@ namespace gs
         {
             LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
             if (LiepaMaxLoopVertices.HasValue) liepa.MaxLoopVertices = LiepaMaxLoopVertices.Value;
-            return liepa.Apply();
+            return liepa.Apply() || failed("liepa fill", liepa.FailureReason);
         }
 
 
@@ -176,7 +193,7 @@ namespace gs
             SmoothingFailed = fill.SmoothingFailed;
             FillEdgeLength = fill.FillEdgeLength;
             FillRise = fill.FillRise;
-            return ok;
+            return ok || failed("smoothed fill", fill.FailureReason);
         }
 
 
@@ -198,7 +215,7 @@ namespace gs
             filler.SetPlane(c, n);
 
             bool bOK = filler.Fill();
-            return bOK;
+            return bOK || failed("planar fill", "");
         }
 
 
@@ -208,7 +225,7 @@ namespace gs
             if (SkipMinimal) return false;
             MinimalHoleFill minfill = new MinimalHoleFill(Mesh, FillLoop);
             bool bOK = minfill.Apply();
-            return bOK;
+            return bOK || failed("minimal fill", minfill.FailureReason);
         }
 
 

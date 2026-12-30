@@ -395,7 +395,7 @@ namespace gs
         public int FidelityRetries = 3;
 
         public TetStatus Status;
-        /// <summary> the reason of a refusal (CavityInput: which component encloses which); null otherwise </summary>
+        /// <summary> the whole reason after a false Compute() (eg CavityInput: which component encloses which; "cancelled"), also with PointLimitReached, where Result is valid; null otherwise </summary>
         public string Error;
         /// <summary>
         /// an input with an enclosed cavity (a closed inward shell inside an outward one, MeshPostRepairCleanup's nesting test) is refused with

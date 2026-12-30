@@ -629,7 +629,7 @@ namespace gs
                 return true;
                 }
             } else
-                WrapReason = AlphaWrap.Status + (AlphaWrap.Error != null ? ": " + AlphaWrap.Error : "");
+                WrapReason = AlphaWrap.Status + (AlphaWrap.Error != null && AlphaWrap.Status != MeshAlphaWrap.WrapStatus.Cancelled ? ": " + AlphaWrap.Error : "");
             return null;
         }
 

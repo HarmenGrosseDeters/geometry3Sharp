@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(b, new Vector3d(20, 0, 0));
             new MeshEditor(a).AppendMesh(b);
             Assert.Equal(1944, a.TriangleCount);
-            new Reducer(a) { PreventSelfIntersections = true }.ReduceToTriangleCount(194);
+            new Reducer(a) { PreventSelfIntersections = true, StepBackError = 0 }.ReduceToTriangleCount(194);
             Assert.Equal(540, a.TriangleCount);
             Assert.True(a.CheckValidity(false, FailMode.ReturnOnly));
         }

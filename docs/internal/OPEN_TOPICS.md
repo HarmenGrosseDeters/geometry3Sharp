@@ -1,6 +1,6 @@
 # Open topics
 
-The open issues of geometry3Sharp by area, one line each, as of 2026-12-29 (Berlin). The issue holds the state and the
+The open issues of geometry3Sharp by area, one line each, as of 2026-12-30 (Berlin). The issue holds the state and the
 numbers. A session that opens or closes an issue updates its line here. The earlier board, with its history per topic, is
 [at 4d423f74](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/4d423f74f/docs/internal/OPEN_TOPICS.md).
 The plan for the current week is in [plans/](plans/week-2026-12-28.md).
@@ -19,7 +19,8 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4547 Options to finish: ExactMeshBoolean.RoundingRetryOrders and RoundingConflictSearch
 - #4537 Booleans of open meshes run nearly serially: the largest pieces of work all go to one thread
 - #4496 Option to finish: SolidBooleanPipeline.BatchUnion
-- #4491 Option to finish: ExactMeshBoolean.RoundingLeftoverCure
+- #4682 ExactMeshBoolean: collapsing a tiny box's bump drags a unit face into a tent/pit (FixedVertexF prefers input ...
+- #4688 ExactMeshBoolean: MeshRoundingRepair destroys a clean disjoint tiny cube into a tetrahedron (vertex moved 2.1x s) ...
 
 ## Repair
 
@@ -35,13 +36,25 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4191 SmoothedHoleFill: the smoothing undoes OffsetDistance almost completely
 - #4388 MeshRobustRepair refuses a right result for a body inside a solid with cracks
 - #4386 MeshRobustRepair: a small far part comes out flat and is accepted without a mark
-- #4579 NaN or infinite input is not refused by auto repair, Remesher, Reducer and two hole fillers
 - #4576 MeshRobustRepair: hollow of a thin-walled box that crosses a larger box is filled without a mark
 - #4497 Options to finish or drop: repair checks without a passed test
 - #4494 Option to finish: MeshRobustRepair.KeepExactOnLoss
 - #4467 Experiment registration: run the two orientation readings of MeshRobustRepair side by side
 - #4428 MeshRobustRepair: the check for lost pieces takes most of the time of small repairs (a test takes 23.5 s)
 - #4425 20 s rule: MeshRobustRepair takes 30 s to 3 minutes on three web files (exact winding numbers when sorting lost ...
+- #4630 MeshRobustRepair.PartsChanged misses plates pressed flat and some shortened blocks
+- #4675 MeshAutoRepair: MeshRepairOrientation skips clean closed inverted components when scene diagonal is much larger
+- #4676 MeshAutoRepair: collapse_degenerate_edges destroys and inverts a clean closed small component without a mark
+- #4677 MeshAutoRepair: TurnCavitiesBack silently fills a flat hollow cavity (round &lt;= 1e-4, &lt;= 75% kept area) with ...
+- #4678 MeshAutoRepair: SolveGlobalOrientation leaves near-planar closed sliver shells inside-out without a mark
+- #4679 MeshAutoRepair: fill_any_holes caps outer and inner rims of a disk with through-holes independently, sealing the ...
+- #4680 MeshRobustRepair: WeldedOriented (0.01 * edge) collapses thin walls and cavities in the reference, so Repair ...
+- #4681 MeshRobustRepair: AlphaWrap fallback balloons a thin wafer (0.001) to 514x thickness (807x volume) with ...
+- #4684 Alpha wrap loss mark: seams between touching parts as a rule of their own (after the beta)
+- #4696 MeshSlicer: IsRingInsideRing nests identical duplicate rings as holes using rounded midpoints (0.5*(a+b))
+- #4698 MeshRobustRepair: majority-area OrientComponents + nonzero rule silently hollows out nested solid (two-box case)
+- #4699 MeshAutoRepair: TurnCavitiesBack + OrientComponents silently hollows out nested solid (two-box case)
+- #4711 MeshRobustRepair: output 12 to 23 times the input's triangles; Solidify leaves hundreds of specks
 
 ## Offsets
 
@@ -54,17 +67,19 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4495 Option to finish: MeshMiteredOffset.RepairRetryOrders
 - #4492 Option to finish: MeshOffset.RefineUncertified and FallbackToFinerCell
 - #4477 MeshMiteredOffset: single corner polyhedron dropped at MiterLimit &lt;= 16.0 (235279) + 1224387 clean_models.csv ...
+- #4700 MeshOffset: OverlapsItself uses OrientationModes.AreaMajority on inconsistent closed inputs
+- #4708 Alpha wrap: use the measured loss to choose alpha inside the library, refine only where detail is missed (after ...
 
 ## Terrain
 
 - #3852 Later: route search with a slope limit on a height grid (from the lignite demo)
 - #2971 Terrain routing: no grade-limited geodesic (surface-shortest path violates 6-10 degree limits by 8-54 degrees)
 - #4480 GeoTiffReader returns positions in degrees without saying so; terrain tools then give nonsense
+- #4635 Stage 0: Tiled multi-LOD terrain — prior art, design, predictions & checks
 
 ## Meshing, remeshing and reduction
 
 - #4622 Reducer moves single vertices far outside the model without a report (4 of 84 fresh web models)
-- #4081 SmoothedHoleFill: 71 s on a rim of 374 short edges, six remeshed fills are thrown away for a few triangles at ...
 - #3297 Tet meshing: follow the input with far fewer tets (successor of #2736)
 - #3308 QuadRemesher: the second try of the default check takes up to 58 s on one input (20 s rule)
 - #2964 MeshTetrahedralization: thin slab (seam) gets 15 % volume drift and 9 m boundary deviation at default alpha, ...
@@ -80,6 +95,20 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4520 Reducer and Remesher lose volume at low triangle counts
 - #4502 QualityMesh2: diagnose 33 Steiner-limit blow-ups and 46 bad-triangle cases from #4451
 - #4493 Option to finish: Reducer.MaxDeviationTwoSided
+- #4639 TpmsLattice: DomainMesh takes minutes (distance query at every grid node)
+- #4640 TpmsLattice: Ok result with loose parts, nothing reports them
+- #4641 Reducer.LargestErrorEstimate can be near 0 for a result that is far away (thin sheets with two sides slightly ...
+- #4644 Reducer takes minutes on a large exactly flat area: collapses pile up on one vertex (190 s instead of 6 s)
+- #4646 TpmsLattice: two-level fallback can replace a sound wall (follow-ups of #4521)
+- #4647 MeshWallThickness (option InscribedSphere, not default ShapeDiameter): convex 90° edges read 0.67 mm on 3 mm fins ...
+- #4648 Part 3: FEA check of default wrap-free tet meshes (heat & strength with scikit-fem)
+- #4655 MeshEnvelopeTetrahedralization: interior element size control without alpha wrap (after the beta)
+- #4663 Reducer with fixed vertices loses the shape of flat-faced solids without a word
+- #4671 Reducer: edges at bowtie vertices and at vertices with a twin are ranked by a point the collapse does not use
+- #4683 AutoHoleFill filled 0 of 65 loops across 6 Thingi10K STLs (plus SmoothedHoleFill mismatch & Debug.Assert)
+- #4686 Reducer moves far from the original at 25% on multi-part meshes (vs meshoptimizer)
+- #4689 Remesher default-settings hunt: 40 web models (rows 7600–7999) vs PMP
+- #4695 MeshEnvelopeTetrahedralization: majority-area triangle turning hollows out a nested solid without a warning (48% ...
 
 ## Other modules
 
@@ -100,18 +129,16 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4500 Options to label experimental: wrap features without a success rate
 - #4499 Options to measure or remove: no real-model result found
 - #4463 MeshLoopClosure.CloseStraight: crossing check of a tall wall takes 46 s (quadratic in the rows)
+- #4634 Textures onto changed meshes (Stage 0 audit and pre-registration)
+- #4656 IO: export TetMesh3 to VTK unstructured grid (after the beta)
+- #4669 Point clouds: choose between wrap and bypass by blocked sight lines
+- #4710 MeshConvexDecomposition: fails on 8 of 35 small web models where CoACD finishes (no-overlap rule, large repaired ...
 
 ## Tests, bug hunt and checks
 
 - #3555 Silent-error search: modules without a real-data rate
 - #3968 Quick test selection skips the RobustRepair test classes for a change in MeshRobustRepair
-- #3954 Bug hunt (curve, spatial, intersection, EdgeLoop): files 1-12 done (78 red tests), files 13-17 unread
-- #3947 Bug hunt (math module, lane G2): 11 of 22 files completed (129 red tests)
-- #3930 Bug hunt waves: rules, file lists and who takes what
-- #3926 BugHuntG4: containers, grids, serialization and small mesh helpers (19 classes)
-- #3916 Bug hunt G5 (Wave 1): 15 files in distance/ and intersection/ (93 confirmed bugs, 38 open-contract)
 - #3900 Study: run only the tests a change can affect (measurement, no CI change)
-- #3898 Bug hunt class by class: pilot on 20 little-reviewed classes (pre-registration)
 - #3849 Test quality: would the unit tests notice a wrong result?
 - #3138 OpenSCAD comparison (Manifold & CGAL): pre-registered 50-model benchmark and .csg evaluator
 - #1786 Stabilisation phase: dogfood scenarios, pipeline fuzzer, contract audit
@@ -124,6 +151,9 @@ The plan for the current week is in [plans/](plans/week-2026-12-28.md).
 - #4453 Silent-error search: cut classes, spatial queries, hull, skin weights, skeleton and roofs
 - #4451 Audit: non-core features at plain defaults on real and hard inputs at 0ceb275d
 - #4431 Runtime watch: outliers
+- #4631 Options to finish: five kept settings without a test so far
+- #4690 Silent-error audit: MeshTetrahedralization, SolidPlaneCut, and QualityMesh2 at defaults (da8b5b698674)
+- #4691 Say why a call failed and honour a cancel: gaps left after #4653 and #4654
 
 ## Demos
 

@@ -45,7 +45,9 @@ namespace g3.Examples
 
             var qm = new QualityMesh2 { MinAngle = 25, MaxArea = 2.0 };
             ConstrainedTriangulation2Result res = qm.Compute(input);
-            mesh3d = res.Status == Triangulation2Status.Success ? res.Mesh.ToDMesh3(labelsAsGroups: true) : null;
+            // PointLimit: a usable mesh, but refinement stopped early and triangles can miss the bounds
+            bool usable = res.Status == Triangulation2Status.Success || res.Status == Triangulation2Status.PointLimit;
+            mesh3d = usable ? res.Mesh.ToDMesh3(labelsAsGroups: true) : null;
             return res;
         }
 

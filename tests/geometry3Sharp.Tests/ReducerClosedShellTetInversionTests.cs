@@ -381,7 +381,7 @@ namespace geometry3Sharp.Tests
             int boxBefore = box.TriangleCount;
             MeshEditor.Append(m, box);
 
-            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
+            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0, StepBackError = 0 };
             r.SetExternalConstraints(cons);
             r.ReduceToTriangleCount(8);
             var mcc = new MeshConnectedComponents(m);

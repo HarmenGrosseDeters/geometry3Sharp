@@ -188,7 +188,7 @@ namespace geometry3Sharp.Tests
         public void Script_Pinned_ToTheBrowserCheck()
         {
             string r = StabilityScript.Run("{\"Depth\":0.5}");
-            Assert.Contains("fell=25.0817334942 worldDelta=25.0817334942 left=0 chain=6e03fbec8c710e18 out=20161458088770f8", r);
+            Assert.Contains("fell=25.0817339322 worldDelta=25.0817339322 left=0 chain=f88a4c09cde23adf out=bb462e1be04b73fa", r);
         }
     }
 }

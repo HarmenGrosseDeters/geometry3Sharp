@@ -1125,6 +1125,12 @@ namespace g3cli
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
                         (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
                         "; use a smaller edge length, or --keep-gaps and --crease-angle if they are off");
+                double openArea = Remesher.OpenAreaOf(input), openAreaRatio = openArea > 0 ? Remesher.OpenAreaOf(mesh) / openArea : double.NaN;
+                var changed = new List<string>();
+                if (Math.Abs(loss.VolumeRatio - 1) > 0.05) changed.Add($"{percent(loss.VolumeRatio)} of the input's volume");
+                if (Math.Abs(openAreaRatio - 1) > 0.05) changed.Add($"{percent(openAreaRatio)} of the area of the input's open parts");
+                if (changed.Count > 0 && loss.SurfaceLost == false)
+                    warnings.Add("the result has " + string.Join(" and ", changed) + ": a smaller edge length keeps more");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };
@@ -1142,6 +1148,7 @@ namespace g3cli
                 o["unchanged"] = report != null ? report.Value.Unchanged : null;
                 o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
                 o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
+                o["open_area_ratio"] = MathUtil.IsFinite(openAreaRatio) ? openAreaRatio : null;
                 o["parts_lost"] = report != null ? loss.PartsLost : null;
                 o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
                 o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
@@ -1171,7 +1178,7 @@ namespace g3cli
             c.Params.Add(new Param("edge_length", ParamType.Number, "collapse edges shorter than this"));
             c.Params.Add(new Param("preserve_boundary", ParamType.Boolean, "keep the shape of boundary loops") { Default = true });
             c.Params.Add(new Param("crease_angle", ParamType.Number, "keep edges whose dihedral angle exceeds this (degrees, 0 = off)") { Default = 0.0 });
-            c.Params.Add(new Param("partitioned", ParamType.Boolean, "use PartitionedReducer: the mesh is cut into 8 slabs that are reduced in parallel and then stitched; the result is deterministic and independent of 'threads', but not the result of one serial run. Needs the target max_error; the boundary shape is not preserved and normals, colours, UVs and groups are dropped. Meshes below 20000 triangles run serially") { Default = false });
+            c.Params.Add(new Param("partitioned", ParamType.Boolean, "use PartitionedReducer: the mesh is cut into 8 slabs that are reduced in parallel and then stitched; the result is deterministic and independent of 'threads', but not the result of one serial run. Needs the target max_error; boundaries stay near their place, but their vertices are not kept, and normals, colours, UVs and groups are dropped. Meshes below 20000 triangles run serially") { Default = false });
             c.Params.Add(new Param("threads", ParamType.Integer, "partitioned: threads for the slabs (0 = platform default, 1 = serial); never changes the result") { Default = 0 });
             c.Params.Add(Deviation());
             c.Params.Add(SelfIntersections());
@@ -1205,7 +1212,7 @@ namespace g3cli
                     mesh = pr.Reduce(input, args.Number("max_error"));
                     usedPartition = pr.UsedPartition;
                     if (MeshIterators.BoundaryEdges(input).Any())
-                        warnings.Add("partitioned: the shape of boundary loops is not preserved");
+                        warnings.Add("partitioned: boundary loops stay near their place, but their vertices are not kept");
                     if (usedPartition == false)
                         warnings.Add("partitioned: the mesh is below 20000 triangles or the slabs could not be kept apart: one serial run was used");
                 }
@@ -1245,10 +1252,16 @@ namespace g3cli
                     if (notClean != "")
                         warnings.Add("the simplified mesh is not clean (" + notClean + ") although the input was; the target may be too small for this shape");
                 }
-                if (targets[0] == "triangles" && mesh.TriangleCount > args.Integer("triangles"))
-                    warnings.Add($"the triangle target {args.Integer("triangles")} was not reached: {mesh.TriangleCount} triangles remain");
+                int asked = targets[0] == "triangles" ? args.Integer("triangles") : targets[0] == "ratio" ? Math.Max(1, (int)Math.Round(args.Number("ratio") * input.TriangleCount)) : int.MaxValue;
+                if (mesh.TriangleCount > asked)
+                    warnings.Add($"the triangle target {asked} was not reached: {mesh.TriangleCount} triangles remain");
                 if (partitioned) o["used_partition"] = usedPartition;
-                else o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
+                else {
+                    o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
+                    o["largest_error_estimate"] = r.LargestErrorEstimate;
+                    if (SimplifiedShape.Warning(input, mesh) is string lost)
+                        warnings.Add(lost);
+                }
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);
                 o["warnings"] = Warnings(warnings);

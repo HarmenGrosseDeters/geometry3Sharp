@@ -91,7 +91,7 @@ namespace geometry3Sharp.Tests
         public void NoInput_IsTheAnswerOfTheWrap(string empty)
         {
             DMesh3 m = empty == null ? null : new DMesh3(); MeshTetrahedralization t = Tets(m), w = Wrapped(m);
-            Assert.Equal((w.Status, w.WrapStatus, w.Error), (t.Status, t.WrapStatus, t.Error)); Assert.Null(t.Result); Assert.NotEqual(TetStatus.Success, t.Status);
+            Assert.Equal((w.Status, w.WrapStatus, empty == null ? w.Error : w.Error + ". Without a wrap: " + t.EnvelopeRefusal), (t.Status, t.WrapStatus, t.Error)); Assert.Null(t.Result); Assert.NotEqual(TetStatus.Success, t.Status);
         }
 
         // whatever the first way refuses, the wrap answers as if it had been asked alone

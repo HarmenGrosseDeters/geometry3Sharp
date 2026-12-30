@@ -761,6 +761,9 @@ namespace g3
         // the id of the exact point of a vertex (vertices of one exact point have the same id), -1 if not known;
         // ExactMeshBoolean sets it (see InitialFalseContacts)
         internal Func<int, int> PointIdF = null;
+
+        // called once before the first edit for a defect, not for a mesh without any: for a caller that needs the mesh as it was
+        internal Action BeforeEdits = null;
         /// <summary>
         /// closed components that would have been removed as thin (thinner than the bound, which is relative to the largest
         /// component's diagonal) but hold real volume for their area (|V| at least 1e-3 times area^1.5): kept, and the
@@ -1292,6 +1295,10 @@ namespace g3
             ConflictSearchProposals = 0;
             JointSampleRepairs = JointSampleMoves = PointWalkRepairs = 0;
             OpenEdgePairTests = 0;
+            SmallerMoves = 0;
+            SmallestMovePairTests = 0;
+            openEdgesLeft = openEdgesTried = false;
+            PointTrianglesRemoved = 0;
             JointSampleProposals = 0;
             JointSampleLastTry = -1;
             InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
@@ -1490,7 +1497,7 @@ namespace g3
             pendingFromMesh = PendingBoxesFromMeshOnThisThread;
             DirtyTreeBuilds = 0;
             MaxPendingScanned = 0;
-            FullPairSearches = IncrementalPairSearches = UnchangedPairSearches = 0;
+            FullPairSearches = IncrementalPairSearches = UnchangedPairSearches = KeptTreeSearches = 0;
             ProposalsPastTheLimit = 0;
             PairTestsChecked = FilterDecisions = 0;
             checkedThreads.Clear();
@@ -1517,6 +1524,9 @@ namespace g3
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
             pairBudget = part_pair_budget(pairs, bad);
+            // (an edit without them, eg of a crossed contact or a misplaced part, needs no way back)
+            if (initialDefects > 0 || anyCoarse)
+                BeforeEdits?.Invoke();
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
@@ -1603,14 +1613,19 @@ namespace g3
                 && (pairs.Count > 0 || (bad.Count > 0 && (JointSampleDegenerateOnly || (InitialFalseContacts > 0 && false_contacts().Count > 0)))))
                 joint_sample_stage(ref pairs, ref bad);
             // the same with whole points, those at open edges too (only where asked for)
-            if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || (PointIdF != null && false_contacts().Count > 0)))
-                open_edge_stage(ref pairs, ref bad, false);
+            // (every part is thinner than the rounding: no move makes this clean, and one can turn a part inside out, #4715)
+            if (KeptWhenEmptied > 0)
+                openEdgesLeft = true;
+            else if (MovePointsAtOpenEdges && MaxPasses > 0 && atPosition != null && (pairs.Count > 0 || bad.Count > 0 || has_false_contacts()))
+                open_edges(ref pairs, ref bad);
             // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
             // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
             if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage(bad.Count == 0);
-            if ((MovePointsAtOpenEdges || CureCrossedContacts) && MaxPasses > 0 && pairs.Count == 0 && crossed_left() > 0
-                && (bad.Count == 0 || (MovePointsAtOpenEdges == false && CureCrossedBesideDegenerate))) {
+            if (LeaveCrossedToOthers && openEdgesTried == false && crossed_left() > 0)
+                openEdgesLeft = true;
+            if ((moves_open_edges() || CureCrossedContacts) && MaxPasses > 0 && pairs.Count == 0 && crossed_left() > 0
+                && (bad.Count == 0 || (moves_open_edges() == false && CureCrossedBesideDegenerate))) {
                 int before = InitialCrossedContacts;
                 open_edge_stage(ref pairs, ref bad, true);
                 contact_order_stage(false);
@@ -1627,6 +1642,9 @@ namespace g3
                 measure_now();
             measureDue = false;
             drop_snapshot();
+            // last what no move of points can cure (only where asked for): no vertex moves after it
+            if (moves_open_edges() && MaxPasses > 0 && bad.Count > 0 && stopped == false)
+                take_out_point_triangles(pairs, bad);
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
             degenerateLeft = bad;

@@ -53,10 +53,11 @@ A *quadric* measures, for a point, the sum of squared distances to a set of plan
 ```
 for each triangle t:      Q_t = plane quadric of t;  add area(t) * Q_t to its three vertices
 for each boundary edge:   add a plane through the edge, perpendicular to its triangle, with a large weight
+for each rim edge:        the same
 if FeatureAngle > 0:      at edges sharper than it, add the planes of both triangles with a large weight
 ```
 
-`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default.
+`AreaWeightedQuadrics` (default on) weights by area. `PreserveBoundaryShape` (default on) adds the boundary planes with `BoundaryQuadricWeight` (100). `FeatureAngle` is 0 (off) by default. A *rim* is the edge where the two sides of a sheet meet: its two triangles lie back to back (the normals' dot product is below -0.99), and another vertex lies at the place of one of the third vertices (within 1 % of its distance from the edge), in the same connected part, facing the other way and not joined to it by an edge. A fold in a closed mesh and the thin edge of a solid are no rims: there no vertex has a double. In a body stored twice every vertex has one, but in the other copy. A rim is held whatever `PreserveBoundaryShape` says. `PartitionedReducer` adds the boundary planes but lets the vertices move, because its cuts are boundaries too.
 
 **Names**: `InitializeVertexQuadrics`, `AreaWeightedQuadrics`, `BoundaryQuadricWeight`, `FeatureAngle`, `FeatureQuadricWeight`, `QuadricError`.
 
@@ -72,9 +73,15 @@ scale all errors by one power of two, so that float priorities keep their resolu
 sort, then insert
 ```
 
-The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6); if that fails, the best of the two ends and the midpoint. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
+The best position is the minimum of the quadric, pulled slightly to the edge's midpoint (`QuadricRegularization`, 1e-6). If there is no minimum, the best of the two ends and the midpoint is taken. The same happens, with the edge put back into the queue, when a collapse that passed all checks would place its vertex outside the box of the input by more than a tenth of the box's diagonal. It is asked only then: queued points far outside are common beside flattish faces, are hardly ever used, and give the right order. A boundary vertex keeps its place when `PreserveBoundaryShape` is on.
 
-**Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `IndexPriorityQueue`, `QuadricRegularization`.
+An error of 0 or less counts as no error (below zero it is rounding). Such edges go first, and among them the one whose two vertices have the fewest edges, so the collapses spread over a flat area instead of building one vertex with thousands of edges (#4644).
+
+**Names**: `InitializeQueue`, `edge_quadric`, `OptimalPoint`, `priority_scale_for`, `queue_priority`, `IndexPriorityQueue`, `QuadricRegularization`.
+
+**Pitfall.** The error must be that of the point the collapse will use. With a fixed vertex that is this vertex, not the best point: ranked by the best point, an edge from a crease to a fixed vertex inside a flat face counts as free, is taken first and pulls the crease into the face (`ReducerPinnedOrderTests`).
+
+**Pitfall.** A quadric measures the distance to planes, not to triangles. Nearly parallel planes meet far outside the mesh at almost no error: the limit stops that. A sheet with two sides (front and back, welded at the rim) has no boundary edge, and all planes at its rim are its own: without the rim planes it shrinks and slides away at no error (#4622).
 
 **Pitfall.** Equal priorities come out in an order that depends only on the data but is not the order of the edge ids.
 
@@ -89,7 +96,20 @@ The loop ends at the triangle count or vertex count, or when the cheapest error 
 
 An edge that a test rejects leaves the queue. It comes back only if a collapse nearby updates it (R6), so a call can stop above its target.
 
-**Names**: `Reducer.DoReduce`, `Dequeue`, `CollapseEdge`.
+**A count that can't be reached (#4686).** Some parts can't give up their triangles: a closed part keeps 4, a net of bars most of what it has. The queue goes on with what is left, the large parts, until these are at their last triangles too, and the count is missed all the same.
+
+```
+before the first collapse with an error estimate above 1 % of the diagonal (at the point it really uses): copy the mesh; from then on log the collapses
+at the end, if the count is missed:
+    from the copy, repeat logged collapses while the estimate stays at or below 1 %
+    or the mesh has more than 1.25 times the lowest count
+```
+
+So the result is a state the run went through, the same bit for bit as asking for that count. It costs one copy of the mesh and no second run. It is not done with `MaxDeviation`, which holds the shape itself, and not in derived classes, which may keep a state of their own.
+
+**Names**: `Reducer.DoReduce`, `Dequeue`, `CollapseEdge`, `hold_before_large_error`, `step_back_if_missed`, `StepBackError`, `StepBackTriangles`.
+
+**Pitfall.** A count just above the lowest possible one is reached, and then costs the shape as before. `LargestErrorEstimate` says so.
 
 ## 5. R4 Collapse tests
 
@@ -203,7 +223,7 @@ Moves are collected first and applied together, because several good single move
 
 **Names**: `ComputeSmoothedVertexPos`, `FullSmoothPass_Buffer`, `FullSmoothPass_InPlace`, `FullProjectionPass`, `guarded_projection`, `move_degrades`, `ApplyVertexBuffer`, `revert_flipping_moves`, `revert_band_leaving_moves`, `apply_moves_without_intersections`, `end_inversion_guard`, `RejectInvertingPasses`, `InvertingPartsHeld`, `EnableSmoothInPlace`.
 
-**Volume loss** is reported, never changed: `ClosedVolumeRatio` and `LostVolume` (more than 25 % change), and `RemeshLoss`, which also checks that the input still lies within one target edge length of the result.
+**Volume loss** is reported, never changed: `ClosedVolumeRatio` and `LostVolume` (more than 25 % change), `OpenAreaRatio` for the parts with a border, and `RemeshLoss`, which also checks that the input still lies within one target edge length of the result.
 
 **Pitfalls.** `EnableSmoothInPlace` (off by default) applies moves one by one and then runs no SI check. A smoothing move can turn a sliver by less than 90 degrees, which passes the flip test; over several passes thin rims can fold this way.
 

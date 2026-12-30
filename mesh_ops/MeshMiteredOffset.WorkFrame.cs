@@ -907,6 +907,8 @@ namespace gs
                     booleanOp.OnlyAskCovers = true;
                     surfaces_apart = () => {
                         booleanOp = shell_boolean(outer, DMesh3.WithoutNormals(), ExactMeshBoolean.Operations.Union);
+                        if (trackProv)
+                            booleanOp.KeepArrangementTouch = true;
                         innerOp = shell_boolean(solids, CancelExactOppositeTriangles(null, polyhedraInside, out _), ExactMeshBoolean.Operations.Difference);
                         // (the shell is judged as a whole, and the inner surface is smaller than the outer one, with a far sheet much smaller)
                         innerOp.RoundingDegenerateDiagonal = safe_diag(outer.CachedBounds);
@@ -962,6 +964,8 @@ namespace gs
                 if (inputChecked && !twoSided)
                     leave_out_covered(booleanOp, combined, Mode);
             }
+            if (trackProv)
+                booleanOp.KeepArrangementTouch = true;
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = run_boolean(booleanOp, workMesh, dWork);
             if (!booleanOk && surfaces_apart != null && booleanOp.UsedCovers) {

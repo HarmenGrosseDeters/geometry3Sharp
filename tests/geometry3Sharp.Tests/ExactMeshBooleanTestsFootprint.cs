@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
         static ExactBooleanBoundValueTests.Fixture Coplanar()
         {
             DMesh3 box(Vector3d lo, Vector3d hi) { return new TrivialBox3Generator() { Box = new Box3d((lo + hi) * 0.5, (hi - lo) * 0.5) }.Generate().MakeDMesh(); }
-            var op = new ExactMeshBoolean(box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1)), box(new Vector3d(0.5, 0.25, 0), new Vector3d(1.5, 1.25, 1)), Ops.Union);
+            var op = new ExactMeshBoolean(box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1)), box(new Vector3d(0.5, 0.25, 0), new Vector3d(1.5, 1.25, 1)), Ops.Union) { KeepArrangementTouch = true };
             Assert.True(op.Compute(), op.Error);
             var arr = (ExactMeshArrangement)ExactBooleanBoundValueTests.Field(typeof(ExactMeshBoolean), "arr").GetValue(op);
             return new ExactBooleanBoundValueTests.Fixture { Op = op, Arr = arr };
