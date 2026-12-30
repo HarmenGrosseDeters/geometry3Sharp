@@ -352,6 +352,8 @@ namespace geometry3Sharp.Tests
             }
             DMesh3 m = grid(0, 2);
             MeshEditor.Append(m, grid(0.01, 0));
+            if (loose)
+                Assert.Equal(m.TriangleCount, MeshRobustRepair.OrientedReference(LooseIf(true, m)).TriangleCount);
             var repair = new MeshRobustRepair(LooseIf(loose, m));
             repair.Apply();
             Assert.Equal(0, repair.RepeatedTrianglesDropped);
@@ -371,6 +373,8 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(shell, Box(0.04 * Vector3d.One, 9.96 * Vector3d.One, false));
             MeshEditor.Append(partly, Box(new Vector3d(0.001, 0.001, 0.001), new Vector3d(9.999, 9.999, 12), false));
             foreach (DMesh3 m in new[] { filled, shell, partly }) {
+                if (loose)
+                    Assert.Equal(36 - (m == partly ? 12 : 0), MeshRobustRepair.OrientedReference(LooseIf(true, m)).TriangleCount);
                 var repair = new MeshRobustRepair(LooseIf(loose, m));
                 repair.Apply();
                 Assert.Equal(0, repair.RepeatedTrianglesDropped);
