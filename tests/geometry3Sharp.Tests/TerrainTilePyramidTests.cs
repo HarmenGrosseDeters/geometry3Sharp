@@ -1571,6 +1571,13 @@ namespace geometry3Sharp.Tests
             Assert.True(rs.RescuePasses >= 1);
             Assert.True(rs.RebuiltTiles > ps.LevelCount);
             AssertBitIdenticalToFullRebuild(ps, gs, 16, 3, 0.25, wallLocked: false);
+
+            // Reverting the spike tears down HadRescueH[1][0,1] and matches a fresh Compute() bit-for-bit (kills ResetInteriorSeams H mutant).
+            gs[11, 13] -= 4.0;
+            TerrainTileUpdateResult rsBack = ps.UpdateRegion(11, 13, 11, 13);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rsBack.Status);
+            Assert.False(ps.HadRescueH[1][0, 1]);
+            AssertBitIdenticalToFullRebuild(ps, gs, 16, 3, 0.25, wallLocked: false);
         }
 
         static HeightGrid MakeDyadicGrid(int nx, int ny, int seed)
@@ -1637,6 +1644,49 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void UpdateRegion_HorizontalSeamWallAndMaskOnlyChange_RebuildsNeighborWallsReusingSurface()
+        {
+            // Case A: SeamBottomH-only change on horizontal seam H[0,1] (y=16, 17x33 grid) without changing BaseSeamsH.
+            var gBot = new HeightGrid(new double[17 * 33], 17, 33, 0, 0, 1.0);
+            gBot[8, 16] = -5.0;
+            gBot[8, 15] = double.NaN;
+            TerrainTilePyramid pBot = Run(gBot, tileSize: 16, levels: 2, eps: 0.1);
+            Assert.Equal(-0.8, pBot.SeamBottomH[0, 1]);
+            TerrainTile north0 = pBot.GetTile(0, 1, 0);
+
+            gBot[8, 15] = 0.0;
+            TerrainTileUpdateResult rBot = pBot.UpdateRegion(8, 15, 8, 15);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rBot.Status);
+            Assert.Equal(0, rBot.ChangedSeams);
+            Assert.Equal(2, rBot.RebuiltTiles);
+            Assert.Equal(4, rBot.RebuiltWallMeshes);
+            Assert.Equal(-5.8, pBot.SeamBottomH[0, 1]);
+            Assert.Same(north0.SurfaceMesh, pBot.GetTile(0, 1, 0).SurfaceMesh);
+            Assert.NotSame(north0.MeshWithWalls, pBot.GetTile(0, 1, 0).MeshWithWalls);
+            AssertBitIdenticalToFullRebuild(pBot, gBot, 16, 2, 0.1);
+
+            // Case B: _seamBothSidesH mask-only flip with SeamBottomH[0,1] pinned at -6.8 by s=0.
+            var gMask = new HeightGrid(new double[17 * 33], 17, 33, 0, 0, 1.0);
+            for (int j = 15; j <= 17; ++j) { gMask[0, j] = -6.0; gMask[1, j] = -6.0; }
+            gMask[8, 16] = -5.0;
+            gMask[8, 15] = double.NaN;
+            TerrainTilePyramid pMask = Run(gMask, tileSize: 16, levels: 2, eps: 0.1);
+            Assert.Equal(-6.8, pMask.SeamBottomH[0, 1]);
+            TerrainTile northHole = pMask.GetTile(0, 1, 0);
+
+            gMask[8, 15] = 0.0;
+            TerrainTileUpdateResult rMask = pMask.UpdateRegion(8, 15, 8, 15);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rMask.Status);
+            Assert.Equal(0, rMask.ChangedSeams);
+            Assert.Equal(-6.8, pMask.SeamBottomH[0, 1]);
+            Assert.Equal(2, rMask.RebuiltTiles);
+            Assert.Equal(4, rMask.RebuiltWallMeshes);
+            Assert.Same(northHole.SurfaceMesh, pMask.GetTile(0, 1, 0).SurfaceMesh);
+            Assert.NotSame(northHole.MeshWithWalls, pMask.GetTile(0, 1, 0).MeshWithWalls);
+            AssertBitIdenticalToFullRebuild(pMask, gMask, 16, 2, 0.1);
+        }
+
+        [Fact]
         public void UpdateRegion_RescueCapFailure_RollsBackAtomically()
         {
             HeightGrid gs = MakeDyadicGrid(33, 33, 40);
@@ -1646,13 +1696,15 @@ namespace geometry3Sharp.Tests
             ps.MaxRescuePassesOverride = 1;
             TerrainTileUpdateResult rFail = ps.UpdateRegion(11, 13, 11, 13);
             Assert.Equal(TerrainTilePyramidStatus.Failed, rFail.Status);
+            Assert.Contains("rescue pass limit", rFail.Message);
             Assert.Equal(TerrainTilePyramidStatus.Ok, ps.Status);
             Assert.Equal(beforeHash, HashFullState(ps));
 
-            // Raising the cap and retrying on the same instance succeeds and matches a fresh Compute().
-            ps.MaxRescuePassesOverride = 0;
+            // Exact cap boundary: cap == 2 succeeds with RescuePasses == 2 (kills > vs >=).
+            ps.MaxRescuePassesOverride = 2;
             TerrainTileUpdateResult rOk = ps.UpdateRegion(11, 13, 11, 13);
             Assert.Equal(TerrainTilePyramidStatus.Ok, rOk.Status);
+            Assert.Equal(2, rOk.RescuePasses);
             AssertBitIdenticalToFullRebuild(ps, gs, 16, 3, 0.25, wallLocked: false);
         }
 
@@ -1785,7 +1837,7 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
 
             // Infinite and huge finite world boxes clamp cleanly instead of overflowing index conversion (F3).
-            // (CellSize=1e-150 underflows DMesh3.GetTriArea, so skip area check on gTiny; fullCheck runs on gNorm.)
+            // (CellSize=1e-150 underflows DMesh3.GetTriArea, so skip area check on gTiny; fullCheck runs on gNeg.)
             var gTiny = new HeightGrid(new double[17 * 17], 17, 17, 0, 0, 1e-150);
             TerrainTilePyramid pTiny = Run(gTiny, tileSize: 8, levels: 2, eps: 0.1);
             gTiny[8, 8] = 1.0;
@@ -1799,6 +1851,37 @@ namespace geometry3Sharp.Tests
             gNeg[8, 8] = 1.0;
             Assert.Equal(TerrainTilePyramidStatus.Ok, pNeg.UpdateRegion(AxisAlignedBox2d.Infinite).Status);
             AssertBitIdenticalToFullRebuild(pNeg, gNeg, 8, 2, 0.1, fullCheck: true);
+
+            // Step 5 (wall build) cancellation on a pinned dyadic tilted plane (totalPolls == 8; poll 8 is inside wallJobs).
+            bool prevS5 = gParallel.SerialOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = true;
+                var gp = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+                for (int j = 0; j < 33; ++j)
+                    for (int i = 0; i < 33; ++i)
+                        gp[i, j] = 0.125 * i - 0.0625 * j;
+                TerrainTilePyramid pp = Run(gp, tileSize: 16, levels: 1, eps: 0.1);
+                ulong hBeforeS5 = HashFullState(pp);
+                gp[20, 20] -= 1.0;
+                int s5Total = 0;
+                pp.CancelF = () => { Interlocked.Increment(ref s5Total); return false; };
+                Assert.Equal(TerrainTilePyramidStatus.Ok, pp.UpdateRegion(20, 20, 20, 20).Status);
+                Assert.Equal(8, s5Total);
+
+                // Reset and verify cancelling at poll 8 aborts inside Step 5 wall building without mutating prior state.
+                gp[20, 20] += 1.0;
+                pp.CancelF = null;
+                Assert.True(pp.Compute());
+                hBeforeS5 = HashFullState(pp);
+                gp[20, 20] -= 1.0;
+                int s5Polls = 0;
+                pp.CancelF = () => Interlocked.Increment(ref s5Polls) >= 8;
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, pp.UpdateRegion(20, 20, 20, 20).Status);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, pp.Status);
+                Assert.Equal(hBeforeS5, HashFullState(pp));
+            } finally {
+                gParallel.SerialOnThisThread = prevS5;
+            }
 
             // Determinism across parallel, serial forward, reverse, and shuffled order.
             p.CancelF = null;

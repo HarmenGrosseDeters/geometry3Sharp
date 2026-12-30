@@ -77,12 +77,20 @@ static class Program
         int runs = args.Length > 4 ? int.Parse(args[4]) : 3;
         if (runs <= 0) { Console.WriteLine("runs must be >= 1."); return 1; }
 
+        if (tileSize < 2 || n < 2 * tileSize + 1) {
+            Console.WriteLine($"Require tileSize >= 2 and n >= 2 * tileSize + 1 (got n={n}, tileSize={tileSize}).");
+            return 1;
+        }
         Console.WriteLine($"TerrainTileDigBenchmark: n={n}x{n}, tileSize={tileSize}, levels={levels}, eps={eps}, runs={runs}, processorCount={Environment.ProcessorCount}");
 
+        int anchor = ((n - 1) / 2 / tileSize) * tileSize;
+        int dig = Math.Min(16, Math.Max(1, tileSize / 2));
+        int half = dig / 2;
+        int off = Math.Min(40, Math.Max(1, tileSize / 2 - dig));
         var cases = new (string name, int i0, int j0, int i1, int j1, double depth)[] {
-            ("interior_16x16", tileSize * 8 + 40, tileSize * 8 + 40, tileSize * 8 + 55, tileSize * 8 + 55, 2.5),
-            ("seam_16x16", tileSize * 8 - 8, tileSize * 8 + 40, tileSize * 8 + 7, tileSize * 8 + 55, 2.5),
-            ("corner_16x16", tileSize * 8 - 8, tileSize * 8 - 8, tileSize * 8 + 7, tileSize * 8 + 7, 2.5),
+            ($"interior_{dig}x{dig}", anchor + off, anchor + off, anchor + off + dig - 1, anchor + off + dig - 1, 2.5),
+            ($"seam_{dig}x{dig}", anchor - half, anchor + off, anchor - half + dig - 1, anchor + off + dig - 1, 2.5),
+            ($"corner_{dig}x{dig}", anchor - half, anchor - half, anchor - half + dig - 1, anchor - half + dig - 1, 2.5),
         };
 
         // Warmup on a small grid.

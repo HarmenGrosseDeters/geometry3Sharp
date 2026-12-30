@@ -15,9 +15,9 @@ dotnet benchmarks/TerrainTileDigBenchmark/bin/Release/net10.0/TerrainTileDigBenc
 
 Optional positional arguments: `<n> <tileSize> <levels> <eps> <runs>`.
 
-## Measured results (Windows, AMD Ryzen 5 3500U, `net10.0`, `processorCount=4`)
+## Measured results (Windows, AMD Ryzen 5 3500U, `net10.0`, `processorCount=4`, commit `4d9a8d7a7`)
 
-Command: `TerrainTileDigBenchmark.dll 2049 128 4 0.1 3` (interleaved full vs incremental order across 3 runs):
+Command: `TerrainTileDigBenchmark.dll 2049 128 4 0.1 3` (interleaved full vs incremental order across 3 runs; measured before the small `531ae8f81` `BothSidesHaveDataStep` mask check and live rescued-counter scan):
 
 | Case | Full median (ms) | Incremental median (ms) | Speedup | Ideal tile ratio (`total / rebuilt`) | Rebuilt tiles | Rebuilt / changed seams | Walls | Rescues | Bit-identical |
 |---|---|---|---|---|---|---|---|---|---|
