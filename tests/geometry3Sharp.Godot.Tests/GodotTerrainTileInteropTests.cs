@@ -148,6 +148,22 @@ namespace geometry3Sharp.Godot.Tests
             TerrainTilePyramid? nullP = null;
             Assert.Throws<ArgumentNullException>(() => nullP!.ToGodotMeshData(0, 0, 0));
             Assert.Throws<InvalidOperationException>(() => new TerrainTilePyramid().ToGodotMeshData(0, 0, 0));
+
+            HeightGrid g = MakeHills(33, 33, withNoData: true);
+            var p = new TerrainTilePyramid { Grid = g, TileSize = 16, LevelCount = 2, HeightError = 0.15 };
+            Assert.True(p.Compute(), p.Status + ": " + p.Message);
+
+            // Empty tile (0,0,0) and non-empty tile (1,1,0) must both reject non-finite originOffset.
+            Assert.Throws<ArgumentException>(() => p.ToGodotMeshData(0, 0, 0, originOffset: new Vector3d(double.NaN, 0, 0)));
+            Assert.Throws<ArgumentException>(() => p.ToGodotMeshData(0, 0, 0, originOffset: new Vector3d(0, double.PositiveInfinity, 0)));
+            Assert.Throws<ArgumentException>(() => p.ToGodotMeshData(1, 1, 0, originOffset: new Vector3d(double.NaN, 0, 0)));
+            Assert.Throws<ArgumentException>(() => p.ToGodotMeshData(1, 1, 0, originOffset: new Vector3d(0, double.PositiveInfinity, 0)));
+
+            // Out-of-range tile and level indices throw ArgumentOutOfRangeException.
+            Assert.Throws<ArgumentOutOfRangeException>(() => p.ToGodotMeshData(-1, 0, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => p.ToGodotMeshData(p.TilesX, 0, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => p.ToGodotMeshData(0, p.TilesY, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => p.ToGodotMeshData(0, 0, p.LevelCount));
         }
 
         [Fact]

@@ -486,3 +486,15 @@ Own implementation from standard exact geometric predicates, half-plane clipping
 | Exact curtain side classification and exact rational rounding | Existing `ExactPredicates.Orient2d` (Shewchuk 1997) and `ExactPoint3.ToDouble` |
 | External real-data verification inputs (not committed; fetched to temp storage and deleted after runs) | USGS 3DEP Elevation Program DEM windows (US Government public domain, 17 U.S.C. § 105); public permissive (CC0 / CC-BY) web 3D models |
 
+---
+
+## Tiled multi-LOD terrain and 3D Tiles 1.1 export (`TerrainTilePyramid`, `TerrainTileNormals`, `TerrainTile3DTilesWriter`)
+
+Implemented from public specifications and existing library triangulation (`TerrainGridTin`) and glTF writing (`GLTFWriter`); no external terrain-tiling or 3D Tiles library code read or ported.
+
+| Part | Source |
+|---|---|
+| 3D Tiles 1.1 `tileset.json` hierarchy, `REPLACE` refinement, `geometricError`, Z-up `boundingVolume.box`, direct `.glb` tile content | Open Geospatial Consortium, *3D Tiles 1.1 Specification* (`OGC 22-025r4`, <https://docs.ogc.org/cs/22-025r4/22-025r4.html>) |
+| Binary glTF 2.0 (`.glb`) tile geometry, Y-up frame convention via `-90°` X-rotation (`(x, y, z) -> (x, z, -y)`), per-vertex normals | Khronos Group, *glTF 2.0 Specification* (ISO/IEC 12113:2022, <https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html>) |
+| Symmetric two-cell seam pre-pass, common-bottom crack-closure walls, cross-edge area-weighted shared normals | Own construction building on `TerrainGridTin` ([TERRAIN_DGM_TO_TIN.md](../internal/design/TERRAIN_DGM_TO_TIN.md)) |
+

@@ -76,8 +76,10 @@ namespace gs
         /// <summary>
         /// Writes <c>tileset.json</c> and one <c>.glb</c> file per non-empty <c>(tile, level)</c> into
         /// <paramref name="outputDirectory"/>, creating the directory only once a tile is ready to write.
-        /// Newly created files are removed on cancellation or failure; when overwriting an existing tileset,
-        /// previously existing files are left untouched.
+        /// All <c>.glb</c> files and <c>tileset.json</c> are staged to temporary files in
+        /// <paramref name="outputDirectory"/> and moved/replaced into place only after all tiles and
+        /// <c>tileset.json</c> succeed; on cancellation or generation/staging failure, temporary files
+        /// (and a newly created empty directory) are removed while previously existing files remain untouched.
         /// </summary>
         public TerrainTile3DTilesResult Write(TerrainTilePyramid pyramid, string outputDirectory)
         {
@@ -106,7 +108,9 @@ namespace gs
             }
 
             var writtenFiles = new List<string>();
-            var newlyCreatedPaths = new List<string>();
+            var stagedTempPaths = new List<string>();
+            var stagedPairs = new List<(string tempPath, string finalPath)>();
+            string stageSuffix = ".g3tmp." + Guid.NewGuid().ToString("N");
             bool dirCreated = false;
             var gltfWriter = new GLTFWriter { CenterNodes = true, WriteMaterials = false };
             var writeOpts = new WriteOptions {
@@ -130,7 +134,7 @@ namespace gs
                 for (int ty = 0; ty < pyramid.TilesY; ++ty) {
                     for (int tx = 0; tx < pyramid.TilesX; ++tx) {
                         if (IsCancelled()) {
-                            CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
+                            CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
                             return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
                         }
 
@@ -143,19 +147,20 @@ namespace gs
 
                         DMesh3 yUp = ToLocalGlTFYUp(zUpShared, rootOrigin, out AxisAlignedBox3d localZUpBox);
                         if (!localZUpBox.Min.IsFinite || !localZUpBox.Max.IsFinite) {
-                            CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
+                            CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
                             return Fail(TerrainTilePyramidStatus.Failed, $"Tile ({tx},{ty}) level {l} has non-finite bounds.");
                         }
 
                         string fileName = string.Format(CultureInfo.InvariantCulture, "L{0}_{1}_{2}.glb", l, tx, ty);
                         string filePath = Path.Combine(fullDir, fileName);
+                        string tempPath = filePath + stageSuffix;
                         var writeMeshes = new List<WriteMesh> { new WriteMesh(yUp, string.Format(CultureInfo.InvariantCulture, "tile_L{0}_{1}_{2}", l, tx, ty)) };
 
                         byte[] glbBytes;
                         using (var ms = new MemoryStream()) {
                             IOWriteResult wr = gltfWriter.WriteGLB(ms, writeMeshes, writeOpts);
                             if (wr.code != IOCode.Ok) {
-                                CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
+                                CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
                                 return Fail(TerrainTilePyramidStatus.Failed, $"GLB write failed for {fileName}: {wr.message}");
                             }
                             glbBytes = ms.ToArray();
@@ -166,11 +171,11 @@ namespace gs
                                 Directory.CreateDirectory(fullDir);
                                 dirCreated = true;
                             }
-                            bool existed = File.Exists(filePath);
-                            if (!existed) newlyCreatedPaths.Add(filePath);
-                            File.WriteAllBytes(filePath, glbBytes);
+                            stagedTempPaths.Add(tempPath);
+                            File.WriteAllBytes(tempPath, glbBytes);
+                            stagedPairs.Add((tempPath, filePath));
                         } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) {
-                            CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
+                            CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
                             return Fail(TerrainTilePyramidStatus.Failed, $"Cannot write {fileName}: {ex.Message}");
                         }
 
@@ -203,20 +208,40 @@ namespace gs
             double maxLevelError = pyramid.LevelErrors[levelCount - 1];
             double rootGeometricError = Math.Max(maxLevelError * 2.0, rootBox.DiagonalLength);
             if (!IsFinite(rootGeometricError)) {
-                CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
+                CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
                 return Fail(TerrainTilePyramidStatus.Failed, "Root geometricError overflowed finite double range.");
+            }
+
+            if (IsCancelled()) {
+                CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
+                return Fail(TerrainTilePyramidStatus.Cancelled, "cancelled");
             }
 
             string json = BuildTilesetJson(pyramid, levelCount, rootOrigin, rootBox, rootGeometricError, tileHasFile, tileBoxesZUp, tileFileNames);
             string tilesetPath = Path.Combine(fullDir, "tileset.json");
+            string tilesetTempPath = tilesetPath + stageSuffix;
             byte[] jsonBytes = new UTF8Encoding(false).GetBytes(json);
             try {
-                bool existed = File.Exists(tilesetPath);
-                if (!existed) newlyCreatedPaths.Add(tilesetPath);
-                File.WriteAllBytes(tilesetPath, jsonBytes);
+                stagedTempPaths.Add(tilesetTempPath);
+                File.WriteAllBytes(tilesetTempPath, jsonBytes);
+                stagedPairs.Add((tilesetTempPath, tilesetPath));
             } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) {
-                CleanupCreated(newlyCreatedPaths, dirCreated ? fullDir : null);
+                CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
                 return Fail(TerrainTilePyramidStatus.Failed, "Cannot write tileset.json: " + ex.Message);
+            }
+
+            try {
+                for (int i = 0; i < stagedPairs.Count; ++i) {
+                    string src = stagedPairs[i].tempPath;
+                    string dst = stagedPairs[i].finalPath;
+                    if (File.Exists(dst))
+                        File.Replace(src, dst, null);
+                    else
+                        File.Move(src, dst);
+                }
+            } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) {
+                CleanupStaged(stagedTempPaths, dirCreated ? fullDir : null);
+                return Fail(TerrainTilePyramidStatus.Failed, "Cannot commit staged tileset files: " + ex.Message);
             }
 
             writtenFiles.Add("tileset.json");
@@ -226,7 +251,7 @@ namespace gs
                 tileFileCount, totalBytes, writtenFiles.AsReadOnly());
         }
 
-        static void CleanupCreated(List<string> paths, string createdDir)
+        static void CleanupStaged(List<string> paths, string createdDir)
         {
             for (int i = 0; i < paths.Count; ++i) {
                 try { if (File.Exists(paths[i])) File.Delete(paths[i]); } catch { }

@@ -9,6 +9,7 @@ Optional Godot 4 C# interop package for [geometry3Sharp](https://github.com/Harm
 - **Collision helpers (`GodotCollisionData`):** pure managed extraction of convex hull point arrays from `ConvexHull3` and `MeshConvexDecomposition` / convex `DMesh3` pieces, plus `DMesh3Buffers`-backed flat triangle-soup arrays for `ConcavePolygonShape3D`.
 - **2D polygon and path helpers (`GodotPolygon2dInterop`):** bidirectional conversions for `Polygon2d`, `GeneralPolygon2d` (`GodotPolygonWithHoles`), `PolyLine2d`, `AxisAlignedBox2f/2d`, `Visibility2dResult`, and `NavPathResult` with optional `flipY` and `originOffset`.
 - **Runtime resource glue (`GodotResourceExtensions`):** thin extensions turning `GodotMeshData` / `DMesh3` into `ArrayMesh` (and back), updating an existing `ArrayMesh` in place (`UpdateArrayMesh`), and building `ConvexPolygonShape3D[]` / `ConcavePolygonShape3D`.
+- **Tiled terrain export (`GodotTerrainTileInterop`, `[Experimental("G3EXP006")]`):** `ToGodotMeshData` exports `TerrainTilePyramid` tiles with bit-identical cross-edge vertex normals, CW winding, and double-precision `OriginOffset` subtraction.
 
 ## Coordinate, Winding & Precision Conventions
 

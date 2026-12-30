@@ -20,6 +20,8 @@ namespace gs
         /// their stitched terrain normals while bottom wall vertices receive outward horizontal wall normals.
         /// Uses the grid dimensions/origin/cell size captured at <see cref="TerrainTilePyramid.Compute"/> time and
         /// a single level-wide power-of-two scale factor so normals remain finite and scale-invariant across extreme ranges.
+        /// Extreme single-tile height spikes spanning more than ~150 orders of magnitude above <c>CellSize</c> can
+        /// underflow surface cross products on ordinary neighbor tiles to <c>(0, 0, 1)</c>.
         /// </summary>
         public static DMesh3 BuildTileMeshWithSharedNormals(
             TerrainTilePyramid pyramid, int tileX, int tileY, int level, bool includeWalls = true)

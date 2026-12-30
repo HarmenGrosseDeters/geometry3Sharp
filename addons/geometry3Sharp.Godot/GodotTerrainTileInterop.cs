@@ -42,13 +42,16 @@ namespace g3
             TerrainTile tile = pyramid.GetTile(tileX, tileY, level);
             if (tile == null)
                 throw new InvalidOperationException($"Tile ({tileX},{tileY}) at level {level} is unavailable.");
+            Vector3d effectiveOffset = originOffset ?? tile.TileOrigin;
+            if (!effectiveOffset.IsFinite)
+                throw new ArgumentException("OriginOffset must be finite.", nameof(originOffset));
             if (!tile.HasData)
                 return new GodotMeshData(Array.Empty<GodotSurfaceData>());
 
             DMesh3 withNormals = TerrainTileNormals.BuildTileMeshWithSharedNormals(pyramid, tileX, tileY, level, includeWalls);
             var options = new GodotMeshExportOptions {
                 FlipWinding = true,
-                OriginOffset = originOffset ?? tile.TileOrigin,
+                OriginOffset = effectiveOffset,
                 SplitByFaceGroups = false,
                 IncludeNormals = true,
                 IncludeUVs = false,

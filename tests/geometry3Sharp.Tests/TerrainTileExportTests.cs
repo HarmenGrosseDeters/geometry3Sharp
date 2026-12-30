@@ -445,11 +445,62 @@ namespace geometry3Sharp.Tests
 
             string dir = Path.Combine(Path.GetTempPath(), "g3_3dt_nw_" + Guid.NewGuid().ToString("N"));
             try {
-                // Cancel AFTER >= 1 tile has been written and verify newly created files/dir are cleaned up (F4).
+                // Cancel AFTER >= 1 tile has been staged and verify newly created files/dir are cleaned up (F4).
                 int calls = 0;
                 writer.CancelF = () => Interlocked.Increment(ref calls) >= 3;
                 Assert.Equal(TerrainTilePyramidStatus.Cancelled, writer.Write(p, dir).Status);
                 Assert.False(Directory.Exists(dir));
+
+                // Overwriting an existing tileset and cancelling mid-write leaves all existing files intact (F1).
+                writer.CancelF = null;
+                TerrainTile3DTilesResult rOld = writer.Write(p, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, rOld.Status);
+                string unrelatedPath = Path.Combine(dir, "unrelated.txt");
+                File.WriteAllText(unrelatedPath, "keep-me");
+                string firstGlbPath = Path.Combine(dir, "L1_0_0.glb");
+                byte[] oldGlbBytes = File.ReadAllBytes(firstGlbPath);
+                byte[] oldJsonBytes = File.ReadAllBytes(rOld.TilesetPath);
+
+                var gNew = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+                for (int j = 0; j < 33; ++j)
+                    for (int i = 0; i < 33; ++i)
+                        gNew[i, j] = 50.0 + 1.5 * i + 0.75 * j;
+                TerrainTilePyramid pNew = Run(gNew, tileSize: 16, levels: 2, eps: 0.2);
+
+                int owCalls = 0;
+                writer.CancelF = () => Interlocked.Increment(ref owCalls) >= 3;
+                Assert.Equal(TerrainTilePyramidStatus.Cancelled, writer.Write(pNew, dir).Status);
+                Assert.Equal(oldGlbBytes, File.ReadAllBytes(firstGlbPath));
+                Assert.Equal(oldJsonBytes, File.ReadAllBytes(rOld.TilesetPath));
+                Assert.Equal("keep-me", File.ReadAllText(unrelatedPath));
+                Assert.Empty(Directory.GetFiles(dir, "*.g3tmp.*"));
+
+                // Completing the overwrite replaces target files cleanly with zero leftover temp files.
+                writer.CancelF = null;
+                TerrainTile3DTilesResult rNew = writer.Write(pNew, dir);
+                Assert.Equal(TerrainTilePyramidStatus.Ok, rNew.Status);
+                Assert.NotEqual(oldGlbBytes, File.ReadAllBytes(firstGlbPath));
+                Assert.NotEqual(oldJsonBytes, File.ReadAllBytes(rNew.TilesetPath));
+                Assert.Equal("keep-me", File.ReadAllText(unrelatedPath));
+                Assert.Empty(Directory.GetFiles(dir, "*.g3tmp.*"));
+
+                // Pre-tileset.json cancellation on a 1-tile pyramid removes staged temp files and created directory (N4).
+                var gOne = new HeightGrid(new double[17 * 17], 17, 17, 0, 0, 1.0);
+                for (int j = 0; j < 17; ++j)
+                    for (int i = 0; i < 17; ++i)
+                        gOne[i, j] = 0.25 * i - 0.5 * j;
+                TerrainTilePyramid pOne = Run(gOne, tileSize: 16, levels: 1, eps: 0.1);
+                string lateDir = Path.Combine(Path.GetTempPath(), "g3_3dt_late_" + Guid.NewGuid().ToString("N"));
+                try {
+                    int lateCalls = 0;
+                    writer.CancelF = () => Interlocked.Increment(ref lateCalls) >= 3;
+                    Assert.Equal(TerrainTilePyramidStatus.Cancelled, writer.Write(pOne, lateDir).Status);
+                    Assert.False(Directory.Exists(lateDir));
+                    writer.CancelF = null;
+                    Assert.Equal(TerrainTilePyramidStatus.Ok, writer.Write(pOne, lateDir).Status);
+                } finally {
+                    if (Directory.Exists(lateDir)) Directory.Delete(lateDir, true);
+                }
 
                 writer.CancelF = null;
                 writer.IncludeWalls = false;

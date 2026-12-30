@@ -139,7 +139,7 @@ function selectNodes(node, eye, h, fovY, maxSse, out, level) {
   const cY = [b[0], b[2], -b[1]];
   const d = Math.max(1e-3, Math.hypot(eye[0]-cY[0], eye[1]-cY[1], eye[2]-cY[2]));
   const sse = node.geometricError * h / (2 * d * Math.tan(fovY / 2));
-  if (node.children && node.children.length > 0 && sse > maxSse) {
+  if (node.children && node.children.length > 0 && (!node.content || sse > maxSse)) {
     for (const ch of node.children) selectNodes(ch, eye, h, fovY, maxSse, out, level + 1);
   } else if (node.content && node.content.uri) {
     out.push({ uri: node.content.uri, level });
