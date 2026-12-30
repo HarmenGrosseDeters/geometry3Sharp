@@ -9,6 +9,12 @@ on:
       res:
         description: 'Bake resolution'
         default: '2048'
+      skip_eval:
+        description: 'Skip eval-models shards'
+        default: 'false'
+      only_mutants:
+        description: 'Optional comma-separated mutant ID prefixes'
+        default: ''
 
 permissions:
   contents: read
@@ -36,6 +42,7 @@ jobs:
       - name: Restore
         run: dotnet restore tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj
       - name: Build net10.0 and netstandard2.0 with analyzers ON
+        if: inputs.only_mutants == ''
         run: |
           dotnet build geometry3Sharp_netstandard.csproj -c Release -f net10.0 --no-restore
           dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0 --no-restore
@@ -44,8 +51,8 @@ jobs:
           dotnet test tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj -c Release --no-restore -p:RunAnalyzers=false --filter "FullyQualifiedName~MeshAttributeBakerPbrTests|FullyQualifiedName~MeshPbrHelpersTests"
       - name: Check docs
         run: python3 tools/check_docs.py
-      - name: Run all 14 hand-applied mutants
-        run: python3 tools/run_pr4750_mutants.py mutant_report.json
+      - name: Run hand-applied mutants
+        run: python3 tools/run_pr4750_mutants.py mutant_report.json "${{ inputs.only_mutants }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -53,6 +60,7 @@ jobs:
           path: mutant_report.json
 
   eval-models:
+    if: inputs.skip_eval != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

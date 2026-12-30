@@ -1976,12 +1976,13 @@ namespace geometry3Sharp.Tests
         {
             // Mutant: dropping customBary and falling back to closest-point barycentrics on outer.Tid.
             // Flat red base at z = 0, tilted 45-degree outer quad spanning y in [0.2, 0.208], z in [0.002, 0.010].
-            // At texel (128, 52) (y = 52.5/256 = 0.205078), normal-line hit has v = 0.635 (blue),
-            // whereas closest point on the tilted plane has v = 0.192 (green).
+            // At texel (64, 52) (x = 64.5/256 = 0.25195, y = 52.5/256 = 0.20508), pLow lies above diagonal a->c
+            // (y_diag = 0.20202) in tri (a,c,d). Normal-line hit has v = 0.635 (fy = 9.66, blue),
+            // whereas closest point on tri (a,c,d) clamps to diagonal v = 0.252 (fy = 3.53, green).
             var rgba = new byte[16 * 4];
             for (int r = 0; r < 16; ++r)
             {
-                bool blue = r >= 6;
+                bool blue = r >= 8;
                 rgba[4 * r] = 0;
                 rgba[4 * r + 1] = blue ? (byte)0 : (byte)255;
                 rgba[4 * r + 2] = blue ? (byte)255 : (byte)0;
@@ -2013,7 +2014,7 @@ namespace geometry3Sharp.Tests
                 HighPolyTriangleMaterialIds = new[] { 0, 0, 1, 1 }
             };
             Assert.True(b.Compute(), b.Error);
-            int idx = 52 * 256 + 128;
+            int idx = 52 * 256 + 64;
             Assert.True(b.UncertainMask[idx], "Expected tilted outer quad texel to be marked uncertain.");
             Assert.True(b.BaseColor[4 * idx + 2] > 0.8f && b.BaseColor[4 * idx + 1] < 0.1f,
                 $"Expected normal-line blue hit (customBary), got ({b.BaseColor[4 * idx]:F2},{b.BaseColor[4 * idx + 1]:F2},{b.BaseColor[4 * idx + 2]:F2})");
@@ -2143,6 +2144,46 @@ namespace geometry3Sharp.Tests
             Assert.Equal(serColor, b.BaseColor);
             Assert.Equal(serUnc, b.UncertainMask);
             Assert.Equal(serCov, b.CoverageMask);
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_OverlappingSourceLayers_TwoTrianglesExact()
+        {
+            // Exactly 2 same-facing overlapping source triangles (sCount == 2), killing sCount <= 2 fast-path mutant.
+            var hi = new DMesh3(MeshComponents.VertexUVs);
+            int r0 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int r1 = hi.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int r2 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            hi.AppendTriangle(r0, r1, r2);
+            int b0 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0.001)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int b1 = hi.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0.001)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int b2 = hi.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0.001)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            hi.AppendTriangle(b0, b1, b2);
+
+            var lo = new DMesh3(MeshComponents.VertexUVs);
+            int l0 = lo.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, 0)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+            int l1 = lo.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, 0)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+            int l2 = lo.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, 0)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+            lo.AppendTriangle(l0, l1, l2);
+
+            var mats = new[]
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var b = new MeshAttributeBaker(hi, lo)
+            {
+                Channels = BakeChannels.BaseColor,
+                Width = 32, Height = 32, DilationPixels = 0,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = new[] { 0, 1 }
+            };
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(0, b.CoveredTexelCount);
+            Assert.True(b.UncertainTexelCount > 400);
+            int idx = 4 * 32 + 4;
+            Assert.True(b.UncertainMask[idx]);
+            Assert.True(b.BaseColor[4 * idx + 2] > 0.9f && b.BaseColor[4 * idx] < 0.1f);
         }
     }
 }

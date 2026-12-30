@@ -119,10 +119,12 @@ def run(cmd):
 
 def main():
     out_json = sys.argv[1] if len(sys.argv) > 1 else "mutant_report.json"
+    only = [x.strip() for x in sys.argv[2].split(",") if x.strip()] if len(sys.argv) > 2 else []
+    selected = [m for m in MUTANTS if not only or any(m[0].startswith(p) for p in only)]
     results = []
     survivors = 0
 
-    for mid, desc, rel_path, target, repl in MUTANTS:
+    for mid, desc, rel_path, target, repl in selected:
         abs_path = os.path.join(ROOT, rel_path)
         with open(abs_path, "r", encoding="utf-8") as f:
             orig = f.read()
@@ -157,7 +159,7 @@ def main():
                 f.write(orig)
 
     # Restore clean state check
-    summary = {"total": len(MUTANTS), "killed": len(MUTANTS) - survivors, "survivors": survivors, "mutants": results}
+    summary = {"total": len(selected), "killed": len(selected) - survivors, "survivors": survivors, "mutants": results}
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     print(f"MUTANT SUMMARY: {summary['killed']}/{summary['total']} killed, {survivors} survived")
