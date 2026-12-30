@@ -111,8 +111,38 @@ jobs:
           if [ "$WHAT" = 3mf ] && [ "$COUNT" != 180 ] && [ "$COUNT" -gt 70 ]; then echo "3mf: count must be 1 to 70, or 180 for the whole list"; exit 1; fi
           echo "shards=[$(seq -s, 0 $((SHARDS - 1)))]" >> "$GITHUB_OUTPUT"
 
+  # (this branch only: the block for the laptop, tried as it is on COUNT files of wide_thingi.csv; its upload goes to a folder on this machine)
+  laptop:
+    needs: plan
+    if: inputs.what == 'repair' && inputs.list == 'thingi'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - shell: powershell
+        env:
+          REF: ${{ inputs.ref }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          git init -q --bare D:/push.git
+          $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "url.D:/push.git.pushInsteadOf"; $env:GIT_CONFIG_VALUE_0 = "https://github.com/HarmenGrosseDeters/geometry3Sharp.git"
+          (Get-Content -Raw benchmarks/MeshAutoRepairThingi/laptop/block-two.ps1).Replace("COMMIT", $env:REF).Replace('$jobs = 14', '$jobs = 2') | Set-Content -Encoding ascii D:/block.ps1
+          $g3files = [int]$env:COUNT; $g3hours = 0.2
+          . D:/block.ps1
+          $b = git -C D:/push.git branch --list "runs/*" --format "%(refname:short)"; "branch: $b"
+          if (-not $b) { exit 1 }
+          git -C D:/push.git show "${b}:repair-two-answers/summary.md"; git -C D:/push.git show "${b}:repair-two-answers/environment.txt"; git -C D:/push.git log -1 --format="%an %ae" $b
+          git -C D:/push.git show "${b}:repair-two-answers/rows.jsonl"
+
   measure:
     needs: plan
+    if: inputs.what != 'repair' || inputs.list != 'thingi'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 30
     strategy:
@@ -186,7 +216,7 @@ jobs:
 
   report:
     needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
