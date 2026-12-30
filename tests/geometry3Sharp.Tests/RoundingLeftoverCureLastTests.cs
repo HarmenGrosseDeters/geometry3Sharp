@@ -477,7 +477,7 @@ namespace geometry3Sharp.Tests
             return new ExactMeshBoolean(BooleanManySolidsCases.Make(kind, seed, out _).Select(m => Moved(m, p => scale * p)).ToList(), w => w.Count(x => x > 0) % 2 == 1);
         }
 
-        /// <summary> with few defects the searches of single vertices come before the stage of whole points: it alone leaves these unclean (#4491) </summary>
+        /// <summary> the searches of single vertices come before the stage of whole points: it alone leaves these unclean (#4491) </summary>
         [Theory]
         [InlineData("near", 3938)]
         [InlineData("near", 4261)]
@@ -488,7 +488,6 @@ namespace geometry3Sharp.Tests
             Assert.True(on.Compute());
             Assert.True(on.RoundingClean);
             Assert.Equal("", BooleanOracle.CleanReason(on.Result));
-            Assert.Equal(0, on.Rounding.SearchesGivenUp);
             MeshRoundingRepair.NoConflictSearchOnThisThread = true;
             try {
                 Assert.True(without.Compute());
@@ -504,89 +503,6 @@ namespace geometry3Sharp.Tests
                 Assert.True(scaled.Compute());
                 Assert.Equal("", BooleanFuzzCheck.SameBits(first, scaled.Result, scale));
             }
-        }
-
-        static int DefectsBefore(MeshRoundingRepair r) { return r.pairsBeforeOpenEdges + r.badBeforeOpenEdges + r.contactsBeforeOpenEdges; }
-
-        static ExactMeshBoolean InARow(string kind, int seed, int count)
-        {
-            var parts = BooleanManySolidsCases.Make(kind, seed, out _).ToList();
-            double step = Math.Ceiling(1.25 * (parts.Max(m => m.CachedBounds.Max.x) - parts.Min(m => m.CachedBounds.Min.x)));
-            return new ExactMeshBoolean(parts.Select(m => {
-                var row = new DMesh3();
-                for (int k = 0; k < count; k++)
-                    MeshEditor.Append(row, Moved(m, p => p + new Vector3d(k * step, 0, 0)));
-                return row;
-            }).ToList(), w => w.Count(x => x > 0) % 2 == 1);
-        }
-
-        // the repair with the cure on what a boolean leaves without it; more than most defects: a search gives up after giveUp pair tests without a repair
-        static Func<int, long, MeshRoundingRepair> GivingUp(ExactMeshBoolean off)
-        {
-            off.RoundingLeftoverCure = false;
-            Assert.True(off.Compute());
-            return (most, giveUp) => {
-                var r = new MeshRoundingRepair(new DMesh3(off.Result)) { SharedPositionsTouch = true, MovePointsAtOpenEdges = true, PointIdF = off.Rounding.PointIdF, PatientSearchMostDefects = most, GiveUpPairTests = giveUp };
-                r.Apply();
-                return r;
-            };
-        }
-
-        static int DefectsLeft(MeshRoundingRepair r) { return r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts; }
-
-        /// <summary> exactly at the limit a search does not give up, one defect above it it does; crossings, degenerate triangles and contacts count </summary>
-        [Fact]
-        public void ASearch_GivesUpOnlyWithManyDefects()
-        {
-            Func<int, long, MeshRoundingRepair> run = GivingUp(SceneByDefault("hollow", 2578));
-            MeshRoundingRepair any = run(0, 1);
-            Assert.True(any.pairsBeforeOpenEdges > 0 && any.badBeforeOpenEdges > 0 && any.contactsBeforeOpenEdges > 0);
-            MeshRoundingRepair above = run(DefectsBefore(any) - 1, 1), at = run(DefectsBefore(any), 1);
-            Assert.True(above.SearchesGivenUp > 0 && above.IsClean == false);
-            Assert.True(at.SearchesGivenUp == 0 && at.IsClean);
-        }
-
-        /// <summary> each repair gives the search its whole stretch again: here the stretch is shorter than the work of the whole search, and the result is that of a search that never gives up </summary>
-        [Fact]
-        public void ARepair_GivesTheSearchNewPatience()
-        {
-            Func<int, long, MeshRoundingRepair> run = GivingUp(InARow("near", 3938, 6));
-            MeshRoundingRepair some = run(0, 75000), little = run(0, 1000);
-            Assert.True(some.IsClean, some.NotCleanReason);
-            Assert.True(some.SearchesGivenUp == 0 && some.JointSampleRepairs > 1);
-            Assert.True(little.SearchesGivenUp == 1 && little.JointSampleRepairs < some.JointSampleRepairs);
-            Assert.Equal("", BooleanFuzzCheck.SameBits(run(1000, 1).Mesh, some.Mesh, 1));
-        }
-
-        /// <summary> a search that repairs nothing more ends early: the same number of defects for less than two thirds of the work </summary>
-        [Fact]
-        public void GivingUp_SavesWork()
-        {
-            Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 20));
-            long stretch = new MeshRoundingRepair(new DMesh3()).GiveUpPairTests;
-            MeshRoundingRepair patient = run(1000, stretch), some = run(0, stretch);
-            Assert.True(some.SearchesGivenUp > 0 && 3 * some.ExactPairTests < 2 * patient.ExactPairTests, some.ExactPairTests + " of " + patient.ExactPairTests);
-            Assert.Equal(DefectsLeft(patient), DefectsLeft(some));
-        }
-
-        /// <summary> the conflict stage does not give up: with a stretch of one pair test it makes the same moves </summary>
-        [Fact]
-        public void TheConflictStage_DoesNotGiveUp()
-        {
-            Func<int, long, MeshRoundingRepair> run = GivingUp(NearlyEqualBodiesInARow(410, 10));
-            MeshRoundingRepair patient = run(1000, 1), some = run(0, 1);
-            Assert.True(patient.ConflictMoves > 0 && some.ConflictMoves == patient.ConflictMoves && some.ConflictSearchProposals == patient.ConflictSearchProposals);
-        }
-
-        /// <summary> by default: more than 100 defects, which whole points alone leave as they are, and a clean result </summary>
-        [Fact]
-        public void WithManyDefects_TheSearchesStillCome()
-        {
-            ExactMeshBoolean on = InARow("near", 3564, 52);
-            Assert.True(on.Compute());
-            Assert.True(DefectsBefore(on.Rounding) > 100);
-            Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
-            Assert.Equal("", BooleanOracle.CleanReason(on.Result));
         }
 
         /// <summary> the search for contacts passes over points where only open parts meet, not over those where an open part touches a closed one (in check mode the
@@ -646,10 +562,9 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual("", BooleanFuzzCheck.SameBits(given, flat, 1));
             // coarse coordinates can lead to an edit without a defect
             DMesh3 far = Moved(box, p => p + new Vector3d(1e12, 0, 0));
-            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++, SearchesGivenUp = 5 };
+            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++ };
             repair.Apply();
             Assert.Equal(2, calls);
-            Assert.Equal(0, repair.SearchesGivenUp);
         }
 
         static void EveryTime(ExactMeshBoolean b)

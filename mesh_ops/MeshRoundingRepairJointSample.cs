@@ -380,8 +380,6 @@ namespace g3
         {
             // (a budget of its own, as the measured stage: the steps before may have used up the repair's)
             samplePairTestsEnd = pairTests + (samplePoints ? (moves_open_edges() ? OpenEdgeMaxPairTests : CrossedContactMaxPairTests) - OpenEdgePairTests : part_pair_budget(pairs, bad) / JointSamplePairTestsDivisor);
-            long most = samplePairTestsEnd;
-            samplePairTestsEnd = give_up_at(most);
             int[] rounds = sample_small_first() ? CrossedContactRounds : samplePoints ? OpenEdgeRounds : new[] { Math.Min(JointSampleFirstTries, JointSampleTries), JointSampleTries };
             var insideOut = new Dictionary<int, bool>();
             sampleOpenParts = null;
@@ -427,11 +425,8 @@ namespace g3
                 if (any) {
                     pairs = intersecting_pairs();
                     bad = degenerate_triangles();
-                    samplePairTestsEnd = give_up_at(most);
                 }
             }
-            if (samplePairTestsEnd < most && pairTests >= samplePairTestsEnd)
-                SearchesGivenUp++;
         }
 
         List<int> sample_corners(int a, int b) { return sample_corners(new List<int>() { a, b }); }
