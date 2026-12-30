@@ -4,6 +4,9 @@ List of 2026-12-22 for the owner; nothing here has been released. Direction (own
 [week-2026-12-21.md, section 13](week-2026-12-21.md#13-core-first-owner-2026-12-22). Checked on master `7fba879ef`: `dotnet pack` works (API check against 1.0.324 included), there is no release
 of the library (the tags are the five old `nuget-*` ones and a pre-release that only holds test data).
 
+**2026-12-30:** the owner releases the beta today with named limits. A green full build of the released commit is the
+gate; open measurements follow in beta 2.
+
 ## 1. Before a release
 
 | Id | Missing | Why | Who |
@@ -48,19 +51,29 @@ The rates are in the assessment of 2026-12-22 (project files) and partly on #178
 
 Steps for `2.0.0-beta.1`, in this order:
 
-1. Fix the release commit: a commit on `master` with a nightly run that is green on exactly it (Actions, `nightly`,
-   "Run workflow").
-2. Check the known limits of the [notes](release-notes-draft.md) against the reports closed and opened since their last
-   check. A docs-only commit after the green run is fine; the tag then goes on the last commit that changed code.
-3. In a clean checkout of that commit:
-   `dotnet pack geometry3Sharp_netstandard.csproj -c Release -o out -p:ContinuousIntegrationBuild=true` and the same
-   for `addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj`. Without the switch the dlls and symbol files
-   hold the path of the build folder. Check: unzip every package file and search for the full path of the checkout
-   (`grep -rla "$PWD" <unzipped>`); nothing may match.
-4. Run both package smoke tests (`tests/PackageSmokeTest`, `tests/Clipper2PackageSmokeTest`; commands in `CLAUDE.md`,
-   with `-p:G3PackageVersion=2.0.0-beta.1`).
-5. Owner: tag `v2.0.0-beta.1` on that commit, create the GitHub release as a pre-release with the text below the line of
-   the notes, and attach the `.nupkg` and `.snupkg` files. Nothing goes to NuGet.
+1. Fix the release commit: the `master` commit that holds the last code change and the final notes. Run `ci.yml` by hand
+   on it without `batch` (all jobs, the full net48 suite included) and `nightly` ("Run workflow"). Both must be green.
+   A docs-only commit after those runs is fine; the tag then goes on the last commit that changed code.
+2. Check the known limits of the [notes](release-notes-draft.md) against the pull requests merged since their last check.
+3. Start the workflow `release` by hand (Actions tab, "Run workflow") with the full commit SHA, the version and `dry_run`
+   on. It checks that the commit is on `master`, that the version matches the csproj files and that tag and release are
+   new; it packs both packages, searches them for the build path, runs both package smoke tests and takes the text of the
+   [notes](release-notes-draft.md) from that commit. Look at the files in the run's artifact `release`.
+4. Start it again with the same inputs and `dry_run` off. It does the same and then creates the tag
+   `v<version>` on the commit and the GitHub pre-release with the text and the package files. Nothing goes to NuGet.
 
-Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. A release
-workflow would be a CI change and is the owner's decision; it is not needed for the first release. Only the owner creates the tag and publishes the release.
+A release by hand, if the workflow cannot publish: `dotnet pack` both projects with
+`-p:ContinuousIntegrationBuild=true`, then create the tag and a pre-release on the release page and attach the files.
+
+If step 4 fails halfway, a second start can stop with "the release exists" or "the tag exists". Look before starting again:
+
+- A draft release `v<version>` stays when the run was killed or timed out during the upload, or the clean-up failed.
+  Delete the draft on the release page.
+- A tag `v<version>` without a release can stay when publishing succeeded but its answer was lost. Check that the tag is
+  on the intended commit, then delete it.
+
+The workflow never overwrites a tag or a release. From the build to the publishing run, merge no other change under
+`.github/workflows/`: GitHub may then refuse the run's token.
+
+Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. The release workflow
+(owner 2026-12-30) is started by hand only; a release is published only on the owner's word.

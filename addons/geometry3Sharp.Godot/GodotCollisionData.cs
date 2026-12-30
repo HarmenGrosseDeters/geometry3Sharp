@@ -71,6 +71,7 @@ namespace g3
         /// missed vertex caps, or concavity above the threshold). Pass <paramref name="allowBestEffort"/> = <c>true</c>
         /// to explicitly accept <see cref="ConvexDecompositionStatus.BudgetExceeded"/> best-effort hulls;
         /// <c>NotComputed</c>, <c>InvalidInput</c>, <c>NotCleanInput</c>, <c>CutFailed</c>, and <c>Cancelled</c> always throw.
+        /// A <c>Success</c> with <see cref="MeshConvexDecomposition.UsedOverlapFallback"/> is returned as it is: its hulls may overlap.
         /// </summary>
         public static Vector3[][] FromConvexDecomposition(
             MeshConvexDecomposition decomposition,

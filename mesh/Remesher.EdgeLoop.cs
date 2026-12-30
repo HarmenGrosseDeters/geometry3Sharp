@@ -135,15 +135,31 @@ namespace g3 {
                     iKeep = a; iCollapse = b;
                     vNewPos = vA;
                 } else if (KeepNarrowGaps) {
-                    vNewPos = vB;
-                    // a vertex on a knife edge stays: the one beside it goes instead. (Most collapses fail in both directions, which costs less to see than the edge)
-                    nearTested = collapse_stays_near(a, b, ref vB, maxEdgeLen);
-                    if (nearTested == false && collapse_stays_near(b, a, ref vA, maxEdgeLen) == false)
+                    // either end may go. Where both collapses are allowed, the end stays whose edges come out shorter. (With one fixed end to stay, a short edge
+                    // would be left wherever that collapse is refused, although the other one is allowed.) By a clear margin: in an even mesh both are often equal,
+                    // and the last digits would choose
+                    bool aCanGo = collapse_stays_near(a, b, ref vB, maxEdgeLen), bCanGo = collapse_stays_near(b, a, ref vA, maxEdgeLen);
+                    if (aCanGo == false && bCanGo == false)
                         goto abort_collapse;
-                    if (GapRulesAtBends && on_knife_edge(mesh, a) && on_knife_edge(mesh, b) == false) {
-                        iKeep = a; iCollapse = b;
-                        vNewPos = vA; nearTested = false;
+                    bool keepA = false;
+                    if (GapRulesAtBends) {
+                        keepA = aCanGo == false || (bCanGo && longest_edge_after(b, a, ref vA) < 0.999999 * longest_edge_after(a, b, ref vB));
+                        // a corner stays before a crease, a crease before the faces beside it. (The turn of
+                        // the triangles does not see it all: a tall triangle turns little when its short side moves off the crease)
+                        int creasesA = creases_at(mesh, a), creasesB = creases_at(mesh, b);
+                        if (creasesA != creasesB)
+                            keepA = creasesA > creasesB;
+                        // (among equals the short edges of a small step or of the rim of a thin plate would go one by one, and take its corners with them.
+                        // Not where edges bend both ways: on a noisy surface those are wrinkles, which would stay and keep their crossings)
+                        if ((keepA ? creasesB : creasesA) > 0 && bends_one_way(mesh, keepA ? b : a)
+                                && cut_squared(keepA ? b : a, keepA ? a : b, false) > MaxCut * MaxCut * minEdgeLen * minEdgeLen)
+                            goto abort_collapse;
                     }
+                    if (keepA) {
+                        iKeep = a; iCollapse = b;
+                    }
+                    vNewPos = keepA ? vA : vB;
+                    nearTested = keepA ? bCanGo : aCanGo;
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
@@ -165,6 +181,10 @@ namespace g3 {
                         iKeep = b; iCollapse = a;
                         vNewPos = vB;
                     }
+                    // (now that either end may go, a bend of the border would go wherever one of the two collapses is allowed)
+                    if (KeepNarrowGaps && bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0
+                            && cut_squared(iCollapse, iKeep, true) > MaxCut * MaxCut * minEdgeLen * minEdgeLen)
+                        goto abort_collapse;
                     // (the border may be cut short across a corner, but not through another piece of border there)
                     if (bIsBoundaryEdge && (iCollapse == a ? borderA : borderB) > 0 && border_would_cross(iCollapse, iKeep))
                         goto abort_collapse;
@@ -197,6 +217,9 @@ namespace g3 {
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
                     goto abort_collapse;
 
+                if (KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && collapse_folds_over_neighbours(iCollapse, iKeep, ref vNewPos))
+                    goto abort_collapse;
+
                 if (PreventSelfIntersections && collapse_creates_intersection(a, b, iKeep, vNewPos)) {
                     SelfIntersectionsRejected++;
                     goto abort_collapse;
@@ -222,6 +245,7 @@ namespace g3 {
 				MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 				if ( result == MeshResult.Ok ) {
 					mesh.SetVertex(iKeep, vNewPos);
+                    forget_folds_back(iKeep);
                     if (guardRemovedVertices != null && iCollapse < guardRemovedVertices.Length)
                         guardRemovedVertices[iCollapse] = true;
                     if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
@@ -280,6 +304,9 @@ namespace g3 {
                 if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && flip_turns_triangle(a, b, c, d))
                     bTryFlip = false;
 
+                if (bTryFlip && KeepNarrowGaps && GapRulesAtBends && PreventSelfIntersections == false && flip_folds_over_neighbours(a, b, c, d, t0, t1))
+                    bTryFlip = false;
+
                 if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
                     bTryFlip = false;
 
@@ -303,6 +330,7 @@ namespace g3 {
                     COUNT_FLIPS++;
 					MeshResult result = mesh.FlipEdge(edgeID, out flipInfo);
 					if ( result == MeshResult.Ok ) {
+                        forget_folds_back(a); forget_folds_back(b); forget_folds_back(c); forget_folds_back(d);
                         if (PreventSelfIntersections)
                             update_triangle_grid(t0, t1);
                         DoDebugChecks();
@@ -330,8 +358,10 @@ namespace g3 {
                 COUNT_SPLITS++;
 				MeshResult result = mesh.SplitEdge(edgeID, out splitInfo);
 				if ( result == MeshResult.Ok ) {
+                    partLoss?.AddVertex(splitInfo.vNew, a, b, c);
                     if (PartOfVertex != null)
                         set_part_of_split(splitInfo.vNew, a, b, c);
+                    forget_folds_back(splitInfo.vNew);
                     Vector3d vMid = mesh.GetVertex(splitInfo.vNew);
                     update_after_split(edgeID, a, b, ref splitInfo);
                     if (PreventSelfIntersections)
@@ -390,6 +420,17 @@ namespace g3 {
         // neighbourhood keeps good triangles. The edges compared grow from step to step; GradeDepth bounds the steps
         internal bool GradeFromFixedEdges = false;
         const int GradeDepth = 32;
+
+        // the longest edge that v's neighbours have after the collapse of v onto its neighbour other, at p (squared)
+        double longest_edge_after(int v, int other, ref Vector3d p)
+        {
+            double longest = 0;
+            foreach (int nbr in mesh.VtxVerticesFast(v)) {
+                if (nbr != other)
+                    longest = Math.Max(longest, mesh.GetVertex(nbr).DistanceSquared(p));
+            }
+            return longest;
+        }
 
         // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)

@@ -622,7 +622,7 @@ namespace g3
         /// (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate triangles and crossed contacts are removed by moving points, also those at open edges, which the
         /// repair otherwise keeps, within RoundingMaxDisplacement; triangles with two corners at one exact point are taken out. It comes after every other step (RoundingRetryOrders,
         /// RoundingLastOrders, the cure of crossed contacts), with the searches of RoundingConflictSearch for what it leaves. A result that is clean without it is the same with it, bit for
-        /// bit; one that stays unclean can have fewer defects. null (the default, #4491): on, unless RoundingConflictSearch is false. Set it to false where a rim must keep
+        /// bit; one that stays unclean can have fewer defects. A result whose parts are all thinner than the rounding stays as it is without it (#4715): no move makes that clean. null (the default, #4491): on, unless RoundingConflictSearch is false. Set it to false where a rim must keep
         /// its points exactly: no point at an open edge moves then
         /// </summary>
         public bool? RoundingLeftoverCure = null;
@@ -1917,7 +1917,7 @@ namespace g3
                     crossed_orders(beforeRepair);
                 if (leftover_cure_on) {
                     Counts["rounding_leftover_pair_tests"] = first.OpenEdgePairTests;
-                    if (beforeRepair != null && first.OpenEdgesLeftToOthers && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
+                    if (beforeRepair != null && first.OpenEdgesLeftToOthers && first.KeptWhenEmptied == 0 && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
                         leftover_cure(beforeRepair);
                 }
                 if (ResultExactVertices != null)

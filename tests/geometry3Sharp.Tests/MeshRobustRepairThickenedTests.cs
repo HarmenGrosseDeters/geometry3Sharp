@@ -72,6 +72,120 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.ResultPath, r.ResultPath);
         }
 
+        // a thin wafer with an open flat space inside became a plate hundreds of times as thick, without a mark (#4681)
+        [Theory]
+        [InlineData(1)]
+        [InlineData(4)]
+        [InlineData(0.25)]
+        public void AWaferThatTheWrapMakesThick_IsMarked(double scale)
+        {
+            DMesh3 space = Box(new Vector3d(5.1, 5.1, 0.0005), new Vector3d(5, 5, 0.0002), 2);
+            space.ReverseOrientation();
+            DMesh3 m = Join(Box(new Vector3d(5.1, 5.1, 0.0005), new Vector3d(5.1, 5.1, 0.0005), 2), Without(space, t => space.GetTriCentroid(t).z > 0.00069));
+            MeshTransforms.Scale(m, scale);
+            var r = new MeshRobustRepair(m);
+            if (r.Apply() && Math.Abs(Invariance.Volume(r.Mesh)) > 0.2 * scale * scale * scale)
+                Assert.Equal(Thickened, r.ResultLosses & Thickened);
+            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
+        }
+
+        // the volume of the solids is that of the closed parts, a rim closed flat, without the hollow spaces, whichever way the parts run
+        [Fact]
+        public void MuchThicker_IsMoreThanAQuarterOverTheSolids()
+        {
+            DMesh3 plate = Box(Vector3d.Zero, new Vector3d(5, 5, 0.5)), space = Box(Vector3d.Zero, new Vector3d(4, 4, 0.25));      // 100 and 32
+            DMesh3 around = new DMesh3(space);
+            around.ReverseOrientation();
+            DMesh3 shell = Join(plate, around), turned = new DMesh3(shell), beside = Join(plate, Box(new Vector3d(20, 0, 0), new Vector3d(5, 5, 0.5)));
+            turned.ReverseOrientation();
+            bool thicker(DMesh3 read, double volume) => MeshRobustRepairThickened.IsMuchThicker(read, Box(Vector3d.Zero, new Vector3d(5, 5, volume / 200)));
+            foreach ((DMesh3 read, double solid) in new[] { (plate, 100.0), (shell, 68.0), (turned, 68.0), (beside, 200.0),
+                (Without(plate, t => plate.GetTriCentroid(t).z > 0.49 && plate.GetTriCentroid(t).x > 0), 100.0),      // half of the top gone, 20 % of the area
+                (Without(plate, t => plate.GetTriCentroid(t).z > 0.49 && plate.GetTriCentroid(t).x > 3 || plate.GetTriCentroid(t).z < -0.49 && plate.GetTriCentroid(t).x < -3), 100.0),      // two openings: each has its own middle
+                (Without(beside, t => Math.Abs(beside.GetTriCentroid(t).x - 20) < 4 && beside.GetTriCentroid(t).z > 0.49 || beside.GetTriCentroid(t).z < -0.49 && beside.GetTriCentroid(t).x < 0), 200.0) }) {
+                Assert.False(thicker(read, 1.2 * solid));
+                Assert.True(thicker(read, 1.3 * solid));
+            }
+            // of a second cube only three faces are left: it can be a whole one. Its volume is not known, but it is at most that of its box, in every direction
+            DMesh3 two = Join(Box(Vector3d.Zero, 2 * Vector3d.One), Box(new Vector3d(9, 0, 0), 2 * Vector3d.One));
+            DMesh3 corner = Without(two, t => two.GetTriCentroid(t).x > 10.99 || two.GetTriCentroid(t).x > 5 && Math.Max(two.GetTriCentroid(t).y, two.GetTriCentroid(t).z) > 1.99);
+            foreach (double angle in new[] { 0.0, 37 }) {
+                DMesh3 m = new DMesh3(corner);
+                MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, angle));
+                Assert.False(thicker(m, 1.2 * 128));
+                Assert.True(thicker(m, 1.6 * 128));
+            }
+            // a part in a larger one is a hollow space only if it runs against it and its openings are small, and one beside it never is
+            DMesh3 against = new DMesh3(plate), lidless = Without(around, t => around.GetTriCentroid(t).z > 0.24), aside = new DMesh3(around);
+            against.ReverseOrientation();
+            MeshTransforms.Translate(aside, new Vector3d(20, 0, 0));
+            DMesh3 oblong = Box(Vector3d.Zero, new Vector3d(5, 2.5, 0.5)), leaning = Without(oblong, t => oblong.GetTriCentroid(t).z > 0.49), pyramid = Box(Vector3d.Zero, 5 * Vector3d.One, 11);
+            MeshTransforms.Rotate(leaning, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            MeshTransforms.Translate(leaning, new Vector3d(20, 0, 0));
+            foreach (int v in pyramid.VertexIndices()) {
+                Vector3d p = pyramid.GetVertex(v);
+                pyramid.SetVertex(v, new Vector3d(p.x * (5 - p.z) / 10, p.y * (5 - p.z) / 10, p.z));
+            }
+            double whole = Invariance.Volume(pyramid);      // (a third of its box; a tenth of its surface is open)
+            pyramid = Without(pyramid, t => pyramid.GetTriCentroid(t).z < -4.99 && Math.Max(Math.Abs(pyramid.GetTriCentroid(t).x), Math.Abs(pyramid.GetTriCentroid(t).y)) < 3);
+            foreach ((DMesh3 read, double solid) in new[] { (Join(plate, space), 132.0), (Join(plate, aside), 132.0), (Join(plate, lidless), 132.0), (Join(against, lidless), 132.0), (Join(plate, leaning), 150.0), (pyramid, whole) }) {
+                Assert.False(thicker(read, 1.2 * solid));
+                Assert.True(thicker(read, 1.3 * solid));
+            }
+            // (a sheet has no volume to compare with; neither has the plate without its top and bottom: three quarters of it are guessed)
+            Assert.False(thicker(Sheet(Vector3d.Zero, new Vector3d(5, 0, 0), new Vector3d(0, 5, 0)), 10));
+            Assert.False(thicker(Without(plate, t => Math.Abs(plate.GetTriCentroid(t).z) > 0.49), 1000));
+        }
+
+        // Loose triangles, all of them stored twice, some copies running the other way: a shell 0.003 thick (211). The wrap makes it more than twice as thick.
+        [Theory]
+        [InlineData(211)]
+        public void AThinSolidStoredTwice_ThatTheWrapMakesThick_IsMarked(int seed)
+        {
+            DMesh3 m = StoredTwice(seed, out double volume);
+            var r = new MeshRobustRepair(m) { WrapInput = MeshRobustRepair.InputWraps.None, SolidifyResolution = 16, WrapRelativeAlpha = 80, WrapRelativeOffset = 800 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(Math.Abs(Invariance.Volume(r.Mesh)) > 1.5 * volume);
+            Assert.Equal(Thickened, r.ResultLosses & Thickened);
+        }
+
+        // cubes (kind 0), shells (1) and plates (2) of 10, as loose triangles with rounding, copies, missing and turned ones
+        static DMesh3 StoredTwice(int seed, out double volume)
+        {
+            var random = new Random(seed * 31 + 7);
+            int n = 1 + random.Next(3), kind = seed % 3;
+            double wall = new[] { 0.003, 0.012, 0.12, 1 }[random.Next(4)], edge = 10.0 / n;
+            double noise = edge * new[] { 0, 1e-10, 1e-7, 3e-6, 1e-4, 1e-3 }[random.Next(6)], apart = edge * new[] { 1e-10, 1e-7, 1e-5, 3.5e-4, 3e-3 }[random.Next(5)], share = new[] { 0, 0.1, 0.4, 1 }[random.Next(4)];
+            int missing = random.Next(3), turned = random.Next(4) == 0 ? 1 : 0;
+            DMesh3 body = Box(Vector3d.Zero, new Vector3d(5, 5, kind == 2 ? wall / 2 : 5), n + 1);
+            volume = kind == 2 ? 100 * wall : 1000;
+            if (kind == 1) {
+                DMesh3 inner = Box(Vector3d.Zero, (5 - wall) * Vector3d.One, n + 1);
+                inner.ReverseOrientation();
+                MeshEditor.Append(body, inner);
+                volume -= Math.Pow(10 - 2 * wall, 3);
+            }
+            if (kind > 0) noise = Math.Min(noise, 1e-3 * wall);
+            if (seed % 2 == 1) MeshTransforms.Rotate(body, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            Vector3d move() => 2 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+            int[] ids = body.TriangleIndices().ToArray();
+            int other = turned == 0 ? -1 : ids[random.Next(ids.Length)];
+            int[] gone = ids.OrderBy(t => random.Next()).Take(missing).ToArray();
+            var loose = new DMesh3();
+            foreach (int t in ids) {
+                Vector3d[] p = Enumerable.Range(0, 3).Select(j => body.GetTriVertex(t, j) + noise * move()).ToArray();
+                if (t == other) (p[0], p[1]) = (p[1], p[0]);
+                bool twice = random.NextDouble() < share;
+                Vector3d by = twice ? apart * move().Normalized : Vector3d.Zero;
+                if (gone.Contains(t)) continue;
+                loose.AppendTriangle(loose.AppendVertex(p[0]), loose.AppendVertex(p[1]), loose.AppendVertex(p[2]));
+                if (twice == false) continue;
+                int a = loose.AppendVertex(p[0] + by), b = loose.AppendVertex(p[1] + by), c = loose.AppendVertex(p[2] + by);
+                if (seed % 5 == 0 && t % 2 == 0) loose.AppendTriangle(b, a, c); else loose.AppendTriangle(a, b, c);
+            }
+            return loose;
+        }
+
         // under 1 % of the area: in the number, without a mark
         [Fact]
         public void ASmallSheet_IsInTheNumberOnly()

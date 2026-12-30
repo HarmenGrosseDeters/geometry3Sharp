@@ -110,6 +110,15 @@ namespace gs
             new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
             m = new DMesh3(m, true); DMesh3 solid = m;          // (before parts are joined: the volumes are compared with the input as given)
             if (CancelF()) return cancelled();
+            if (m.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(m) > 0) {
+                MeshEnvelopeTetrahedralization.OrientClosedShells(m, out _, out string orientRefusal);
+                if (orientRefusal != null) {
+                    Status = TetStatus.InputNotSupported;
+                    Error = orientRefusal;
+                    SurfaceToleranceRefusal = orientRefusal;
+                    return false;
+                }
+            }
             double d = SurfaceTolerance * ExactPoint3.ScaleB(diagonal, -exponent);
             if (MeshRepairMetrics.HasSelfIntersections(m)) {
                 if (!TetMeshFidelity.ResolveCancellable(m, cancel_or_null(), out DMesh3 joined)) return cancelled();
