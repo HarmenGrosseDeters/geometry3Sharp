@@ -705,13 +705,6 @@ namespace g3
                 for (int tid = 0; tid < numLowTris; ++tid)
                     lowFaceNormals[tid] = -lowFaceNormals[tid];
             }
-            LayerCandidateIndex? layerCandidateIndex = null;
-            if (layerDistLocal > 0.0 && lowFaceNormals != null && (long)w * h * SuperSampling * SuperSampling >= 4L * numLowTris) {
-                layerCandidateIndex = BuildLayerCandidateIndex(
-                    highWork, highTree, highFaceNormals,
-                    triPosA, triPosB, triPosC, lowFaceNormals, numLowTris,
-                    layerDistLocal, matchScale);
-            }
             double curvScale = (wantCurvature && lowWorkArea > 0.0 && MathUtil.IsFinite(lowWorkArea))
                 ? Math.Sqrt(lowWorkArea / Math.PI)
                 : 1.0;
@@ -936,7 +929,7 @@ namespace g3
                                     if (tileLayerHits != null) {
                                         ResolveOverlappingSourceLayers(
                                             highWork, highTree, highFaceNormals,
-                                            lowWork, lowTree!, lowFaceNormals!, tid, layerCandidateIndex,
+                                            lowWork, lowTree!, lowFaceNormals!, tid,
                                             compactHighCornerUvs, compactHighTriMats, sourceMats!,
                                             wantBaseColor, wantMr, wantEmissive,
                                             pLow, matchNormal, layerDistLocal, matchScale,
