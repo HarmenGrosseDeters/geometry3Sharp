@@ -646,7 +646,7 @@ namespace gs
 			componentsStamp = Mesh.ShapeTimestamp;      // (the parts are still the same)
 		}
 
-		// By the rays. Without any evidence (all triangles of c are too small for the size of the whole mesh) they are asked again at its own size. A closed part whose two sides lie on each other up to the
+		// By the rays. Without any evidence (all triangles of c are too small for the size of the whole mesh), or where c is thinner than the rounding of rays that start that far away, they are asked again at its own size. A closed part whose two sides lie on each other up to the
 		// rounding goes by the exact sign of its volume: rays meet one side or the other by chance there
 		bool is_inward(Component c, double wholeDiag)
 		{
@@ -656,7 +656,7 @@ namespace gs
 				if (sign != 0)
 					return sign < 0;
 			}
-			if (c.inFacing == 0 && c.outFacing == 0 && bounds.DiagonalLength < wholeDiag) {
+			if (bounds.DiagonalLength < wholeDiag && ((c.inFacing == 0 && c.outFacing == 0) || is_flat(c, wholeDiag))) {
 				finiteBounds = bounds;		// (the next ComputeStatistics sets both for the whole mesh again)
 				areaDiag = bounds.DiagonalLength;
 				compute_statistics(c, FullSumsForTests == false);
