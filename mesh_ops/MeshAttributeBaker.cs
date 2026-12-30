@@ -43,7 +43,13 @@ namespace g3
         SignedHeight = 1 << 3,
         /// <summary>Scale-normalized signed mean curvature estimate (<c>float[W * H]</c>, convex &gt; 0, concave &lt; 0).</summary>
         Curvature = 1 << 4,
-        /// <summary>All supported baking channels.</summary>
+        /// <summary>Experimental (#4634): linear RGBA base color (<c>float[W * H * 4]</c>).</summary>
+        BaseColor = 1 << 5,
+        /// <summary>Experimental (#4634): linear metallic-roughness (<c>float[W * H * 2]</c>, layout <c>(roughness, metallic)</c>).</summary>
+        MetallicRoughness = 1 << 6,
+        /// <summary>Experimental (#4634): linear RGB emissive (<c>float[W * H * 3]</c>).</summary>
+        Emissive = 1 << 7,
+        /// <summary>All legacy geometric baking channels (unchanged default mask).</summary>
         All = TangentSpaceNormal | ObjectSpaceNormal | AmbientOcclusion | SignedHeight | Curvature
     }
 
@@ -52,7 +58,8 @@ namespace g3
     /// <see cref="DMeshAABBTree3"/>, <see cref="MeshAttributeTransfer.LocalBarycentric"/>, and <see cref="MeshTangents"/>.
     /// Supports tangent-space normals (OpenGL/Godot +Y or DirectX -Y), object-space normals, cosine-weighted
     /// Fibonacci hemisphere ambient occlusion, signed height, signed mean curvature, inline 2x2 supersampling,
-    /// and deterministic multi-pass BFS gutter dilation.
+    /// deterministic multi-pass BFS gutter dilation, and experimental PBR texture transfer
+    /// (<see cref="BakeChannels.BaseColor"/>, <see cref="BakeChannels.MetallicRoughness"/>, <see cref="BakeChannels.Emissive"/>).
     /// </summary>
     /// <remarks>
     /// Uses <see cref="DMesh3Buffers"/> for compact geometry extraction and normalized working-mesh construction.
@@ -71,7 +78,7 @@ namespace g3
     /// <see cref="SignedHeight"/> and <see cref="Curvature"/> float32 outputs are clamped to <c>[-float.MaxValue, float.MaxValue]</c>
     /// so extreme double scales (e.g. <c>2^540</c>) and near-zero slivers never produce <c>±Infinity</c> or <c>NaN</c>.
     /// </remarks>
-    public sealed class MeshAttributeBaker
+    public sealed partial class MeshAttributeBaker
     {
         /// <summary>Maximum allowed texture width or height (and <c>Width * Height &lt;= MaxResolution^2</c>).</summary>
         public const int MaxResolution = 8192;
@@ -94,22 +101,22 @@ namespace g3
         public DMesh3? HighPoly { get; set; }
         /// <summary>UV-mapped low-poly target mesh (never modified).</summary>
         public DMesh3? LowPoly { get; set; }
-        /// <summary>Output texture width in texels (<c>1..MaxResolution</c>, default <c>512</c>).</summary>
+        /// <summary>Output texture width in texels (<c>1..MaxResolution</c>, or <c>0</c> for automatic sizing when baking PBR texture channels; default <c>512</c>).</summary>
         public int Width { get; set; } = 512;
-        /// <summary>Output texture height in texels (<c>1..MaxResolution</c>, default <c>512</c>).</summary>
+        /// <summary>Output texture height in texels (<c>1..MaxResolution</c>, or <c>0</c> for automatic sizing when baking PBR texture channels; default <c>512</c>).</summary>
         public int Height { get; set; } = 512;
         /// <summary>Inline per-texel supersampling factor (<c>1</c> or <c>2</c>, default <c>1</c>).</summary>
         public int SuperSampling { get; set; } = 1;
         /// <summary>
         /// Outward cage offset along the interpolated low-poly normal before shooting inward rays.
-        /// When <c>0</c> (default), rays are cast symmetrically in <c>+N</c> and <c>-N</c> and the nearer hit wins.
+        /// When <c>0</c> (default), legacy geometric channels cast rays in <c>+N</c>/<c>-N</c> and PBR texture channels use closest-point matching with bounded orientation tie-breaking.
         /// </summary>
         public double CageOffset { get; set; } = 0.0;
         /// <summary>
-        /// Maximum ray travel distance in input units (<c>0</c> selects an automatic scale-relative distance).
+        /// Maximum ray or closest-point match distance in input units (<c>0</c> selects an automatic scale-relative or bulk-separation distance).
         /// </summary>
         public double MaxRayDistance { get; set; } = 0.0;
-        /// <summary>Number of deterministic BFS gutter dilation rings around covered texels (<c>0..MaxDilationPixels</c>, default <c>8</c>).</summary>
+        /// <summary>Number of deterministic BFS gutter dilation rings around covered texels (<c>0..MaxDilationPixels</c>, or <c>-1</c> for <c>max(4, EffectiveWidth / 128)</c> when baking PBR texture channels; default <c>8</c>).</summary>
         public int DilationPixels { get; set; } = 8;
         /// <summary>Green-channel convention for tangent-space normal maps (default <see cref="NormalMapConvention.OpenGL"/>).</summary>
         public NormalMapConvention NormalConvention { get; set; } = NormalMapConvention.OpenGL;
@@ -217,17 +224,33 @@ namespace g3
             if (lowCornerNormalsIn != null && lowCornerNormalsIn.Length < reqLowCornerLen)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "LowPolyCornerNormals length must be at least 3 * LowPoly.MaxTriangleID.");
 
-            if (Width < 1 || Width > MaxResolution || Height < 1 || Height > MaxResolution)
-                return Fail(MeshAttributeBakerStatus.InvalidInput, "Width and Height must be in range 1..MaxResolution.");
-            long pixelCountLong = (long)Width * (long)Height;
-            if (pixelCountLong > (long)MaxResolution * (long)MaxResolution)
+            bool wantTsNorm = (Channels & BakeChannels.TangentSpaceNormal) != 0;
+            bool wantOsNorm = (Channels & BakeChannels.ObjectSpaceNormal) != 0;
+            bool wantAo = (Channels & BakeChannels.AmbientOcclusion) != 0;
+            bool wantHeight = (Channels & BakeChannels.SignedHeight) != 0;
+            bool wantCurvature = (Channels & BakeChannels.Curvature) != 0;
+            bool wantBaseColor = (Channels & BakeChannels.BaseColor) != 0;
+            bool wantMr = (Channels & BakeChannels.MetallicRoughness) != 0;
+            bool wantEmissive = (Channels & BakeChannels.Emissive) != 0;
+            bool wantPbr = wantBaseColor || wantMr || wantEmissive;
+            if (!wantTsNorm && !wantOsNorm && !wantAo && !wantHeight && !wantCurvature && !wantPbr)
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "At least one bake channel must be selected.");
+
+            int minDim = wantPbr ? 0 : 1;
+            if (Width < minDim || Width > MaxResolution || Height < minDim || Height > MaxResolution)
+                return Fail(MeshAttributeBakerStatus.InvalidInput, wantPbr
+                    ? "Width and Height must be in range 0..MaxResolution (0 selects automatic resolution)."
+                    : "Width and Height must be in range 1..MaxResolution.");
+            if (Width > 0 && Height > 0 && (long)Width * (long)Height > (long)MaxResolution * (long)MaxResolution)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Total pixel count exceeds MaxResolution * MaxResolution.");
-            int pixelCount = (int)pixelCountLong;
 
             if (SuperSampling != 1 && SuperSampling != 2)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "SuperSampling must be 1 or 2.");
-            if (DilationPixels < 0 || DilationPixels > MaxDilationPixels)
-                return Fail(MeshAttributeBakerStatus.InvalidInput, "DilationPixels must be in range 0..MaxDilationPixels.");
+            int minDil = wantPbr ? -1 : 0;
+            if (DilationPixels < minDil || DilationPixels > MaxDilationPixels)
+                return Fail(MeshAttributeBakerStatus.InvalidInput, wantPbr
+                    ? "DilationPixels must be in range -1..MaxDilationPixels (-1 selects automatic gutter dilation)."
+                    : "DilationPixels must be in range 0..MaxDilationPixels.");
             if (!MathUtil.IsFinite(CageOffset) || CageOffset < 0.0)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "CageOffset must be finite and non-negative.");
             if (!MathUtil.IsFinite(MaxRayDistance) || MaxRayDistance < 0.0)
@@ -243,16 +266,24 @@ namespace g3
             if (UvOrigin != UvOrigin.BottomLeft && UvOrigin != UvOrigin.TopLeft)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Unsupported UvOrigin value.");
 
-            bool wantTsNorm = (Channels & BakeChannels.TangentSpaceNormal) != 0;
-            bool wantOsNorm = (Channels & BakeChannels.ObjectSpaceNormal) != 0;
-            bool wantAo = (Channels & BakeChannels.AmbientOcclusion) != 0;
-            bool wantHeight = (Channels & BakeChannels.SignedHeight) != 0;
-            bool wantCurvature = (Channels & BakeChannels.Curvature) != 0;
-            if (!wantTsNorm && !wantOsNorm && !wantAo && !wantHeight && !wantCurvature)
-                return Fail(MeshAttributeBakerStatus.InvalidInput, "At least one bake channel must be selected.");
-
             if (wantAo && (AoSampleCount < 1 || AoSampleCount > MaxAoSampleCount))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "AoSampleCount must be in range 1..MaxAoSampleCount.");
+
+            Vector2d[]? highCornerUvsIn = HighPolyCornerUVs;
+            int[]? highTriMatIdsIn = HighPolyTriangleMaterialIds;
+#pragma warning disable G3EXP007
+            IReadOnlyList<BakeMaterial>? sourceMats = SourceMaterials;
+#pragma warning restore G3EXP007
+            if (wantPbr) {
+                string? matErr = ValidateSourceMaterials(sourceMats);
+                if (matErr != null)
+                    return Fail(MeshAttributeBakerStatus.InvalidInput, matErr);
+                long reqHighTri = highInput.MaxTriangleID;
+                if (highCornerUvsIn != null && highCornerUvsIn.Length < 3L * reqHighTri)
+                    return Fail(MeshAttributeBakerStatus.InvalidInput, "HighPolyCornerUVs length must be at least 3 * HighPoly.MaxTriangleID.");
+                if (highTriMatIdsIn != null && highTriMatIdsIn.Length < reqHighTri)
+                    return Fail(MeshAttributeBakerStatus.InvalidInput, "HighPolyTriangleMaterialIds length must be at least HighPoly.MaxTriangleID.");
+            }
 
             ProgressCancel? cancel = Cancel;
             object cancelGate = new object();
@@ -368,21 +399,67 @@ namespace g3
 
             CompactMeshBuffersDouble highCompact = DMesh3Buffers.ToCompactBuffersDouble(highInput, new MeshBufferExportOptions {
                 IncludeNormals = true,
-                IncludeUVs = false,
+                IncludeUVs = wantPbr && highCornerUvsIn == null && highInput.HasVertexUVs,
                 IncludeColors = false,
                 IncludeFaceGroups = false,
-                IncludeIdMaps = false,
+                IncludeIdMaps = wantPbr,
                 OmitUnusedVertices = true
             });
             if (CheckCancelled(cancel, cancelGate, ref cancelled))
                 return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             DMesh3 highWork = BuildNormalizedCopy(
-                highCompact, origin, scaleExp, copyUvs: false,
+                highCompact, origin, scaleExp, copyUvs: wantPbr && highCornerUvsIn == null && highCompact.UVs != null,
                 cancel, cancelGate, ref cancelled, out Vector3d[] highWorkNormals, out string? highErr);
             if (Volatile.Read(ref cancelled) != 0)
                 return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             if (highErr != null)
                 return Fail(MeshAttributeBakerStatus.InvalidInput, highErr);
+
+            // Remap optional per-corner UVs and per-triangle material IDs for high-poly PBR sampling.
+            int numHighTris = highCompact.TriangleCount;
+            Vector2d[]? compactHighCornerUvs = null;
+            int[]? compactHighTriMats = null;
+            if (wantPbr) {
+                int[] highCompactToOrigTri = highCompact.CompactToMeshTriangleId!;
+                if (highCornerUvsIn != null) {
+                    compactHighCornerUvs = new Vector2d[3 * numHighTris];
+                    for (int ct = 0; ct < numHighTris; ++ct) {
+                        if ((ct & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
+                            return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+                        int origBase = 3 * highCompactToOrigTri[ct];
+                        int dstBase = 3 * ct;
+                        for (int k = 0; k < 3; ++k) {
+                            Vector2d uv = highCornerUvsIn[origBase + k];
+                            if (!MeshTangents.IsFinite(uv))
+                                return Fail(MeshAttributeBakerStatus.InvalidInput, "HighPolyCornerUVs contains non-finite coordinates.");
+                            compactHighCornerUvs[dstBase + k] = uv;
+                        }
+                    }
+                }
+                if (highTriMatIdsIn != null) {
+                    compactHighTriMats = new int[numHighTris];
+                    int matCount = sourceMats!.Count;
+                    for (int ct = 0; ct < numHighTris; ++ct) {
+                        int matIdx = highTriMatIdsIn[highCompactToOrigTri[ct]];
+                        if (matIdx < 0 || matIdx >= matCount)
+                            return Fail(MeshAttributeBakerStatus.InvalidInput, $"HighPolyTriangleMaterialIds[{highCompactToOrigTri[ct]}] = {matIdx} is out of range 0..{matCount - 1}.");
+                        compactHighTriMats[ct] = matIdx;
+                    }
+                }
+                if (compactHighCornerUvs == null && !highWork.HasVertexUVs) {
+#pragma warning disable G3EXP007
+                    for (int ct = 0; ct < numHighTris; ++ct) {
+                        int matIdx = compactHighTriMats != null ? compactHighTriMats[ct] : 0;
+                        BakeMaterial mat = sourceMats![matIdx];
+                        bool needsUv = (wantBaseColor && mat.BaseColorTexture != null)
+                                    || (wantMr && mat.MetallicRoughnessTexture != null)
+                                    || (wantEmissive && mat.EmissiveTexture != null);
+                        if (needsUv)
+                            return Fail(MeshAttributeBakerStatus.InvalidInput, $"SourceMaterials[{matIdx}] uses a texture for a requested channel, but HighPoly has no vertex UVs or HighPolyCornerUVs.");
+                    }
+#pragma warning restore G3EXP007
+                }
+            }
 
             if (CheckCancelled(cancel, cancelGate, ref cancelled))
                 return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
@@ -409,15 +486,47 @@ namespace g3
             if (!(workDiag > 0.0) || !MathUtil.IsFinite(workDiag))
                 workDiag = 1.0;
 
+            bool wantGeom = wantTsNorm || wantOsNorm || wantAo || wantHeight || wantCurvature;
+            bool useCage = CageOffset > 0.0;
+            bool usePbrClosest = wantPbr && !useCage && !ForceRayMatchForPbr;
+            bool separateGeomRays = wantGeom && usePbrClosest;
+            bool lowHasSuppliedNormals = lowCornerNormalsIn != null || lowInput.HasVertexNormals;
+
             double cageOffsetLocal = MeshTangents.ScalePow2(CageOffset, scaleExp);
             if (!MathUtil.IsFinite(cageOffsetLocal))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled CageOffset overflowed finite double precision.");
-            double maxRayDistLocal = MaxRayDistance > 0.0
-                ? MeshTangents.ScalePow2(MaxRayDistance, scaleExp)
-                : (CageOffset > 0.0 ? 2.0 * cageOffsetLocal : 0.25 * workDiag);
-            if (!MathUtil.IsFinite(maxRayDistLocal))
+            double geomRayDistLocal;
+            if (MaxRayDistance > 0.0) {
+                geomRayDistLocal = MeshTangents.ScalePow2(MaxRayDistance, scaleExp);
+            } else if (useCage) {
+                geomRayDistLocal = 2.0 * cageOffsetLocal;
+            } else {
+                geomRayDistLocal = 0.25 * workDiag;
+            }
+            if (!MathUtil.IsFinite(geomRayDistLocal))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled MaxRayDistance overflowed finite double precision.");
-            double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + maxRayDistLocal : 2.0 * cageOffsetLocal;
+
+            double matchScale = usePbrClosest ? ComputeMatchScaleLocal(lowWork, numLowTris, workDiag) : workDiag;
+            double maxRayDistLocal;
+            double certainMatchDistLocal;
+            if (MaxRayDistance > 0.0) {
+                maxRayDistLocal = geomRayDistLocal;
+                certainMatchDistLocal = geomRayDistLocal;
+            } else if (usePbrClosest) {
+                maxRayDistLocal = ComputeAutoMatchDistanceLocal(lowWork, numLowTris, highTree, matchScale, out certainMatchDistLocal);
+            } else {
+                maxRayDistLocal = geomRayDistLocal;
+                certainMatchDistLocal = geomRayDistLocal;
+            }
+            if (!MathUtil.IsFinite(maxRayDistLocal) || !MathUtil.IsFinite(certainMatchDistLocal))
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled MaxRayDistance overflowed finite double precision.");
+            double effectiveMaxMatchDistWorld = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp);
+            double effectiveCertainMatchDistWorld = MeshTangents.ScalePow2(certainMatchDistLocal, -scaleExp);
+            double geomRayDistWorld = MeshTangents.ScalePow2(geomRayDistLocal, -scaleExp);
+            int conflictingMatTris = (wantPbr && compactHighTriMats != null && sourceMats!.Count > 1)
+                ? CountConflictingMaterialTriangles(highWork, compactHighTriMats)
+                : 0;
+            double cageRayLimit = MaxRayDistance > 0.0 ? cageOffsetLocal + geomRayDistLocal : 2.0 * cageOffsetLocal;
             if (!MathUtil.IsFinite(cageRayLimit))
                 return Fail(MeshAttributeBakerStatus.InvalidInput, "Scaled cage ray limit overflowed finite double precision.");
             double aoMaxDistLocal = AoMaxDistance > 0.0
@@ -436,7 +545,7 @@ namespace g3
                 // Symmetric range [-CageOffset, +CageOffset] for default cage shoot distance 2 * CageOffset.
                 worldAutoRange = CageOffset * HeightScale;
             } else {
-                worldAutoRange = MeshTangents.ScalePow2(maxRayDistLocal, -scaleExp) * HeightScale;
+                worldAutoRange = geomRayDistWorld * HeightScale;
             }
             lastAutoHeightRange = worldAutoRange > 0.0 && MathUtil.IsFinite(worldAutoRange) ? worldAutoRange : 1.0;
 
@@ -461,11 +570,27 @@ namespace g3
                     return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             }
 
+            // Resolve automatic PBR output resolution and gutter dilation before raster binning.
+            int w = Width;
+            int h = Height;
+            if (wantPbr && (w == 0 || h == 0)) {
+#pragma warning disable G3EXP007
+                int autoRes = ComputeAutoResolution(highWork, compactHighCornerUvs, compactHighTriMats, sourceMats!, lowWork, tangents.ResolvedCornerUVs);
+#pragma warning restore G3EXP007
+                if (w == 0) w = autoRes;
+                if (h == 0) h = autoRes;
+            }
+            long pixelCountLong = (long)w * (long)h;
+            if (pixelCountLong > (long)MaxResolution * (long)MaxResolution)
+                return Fail(MeshAttributeBakerStatus.InvalidInput, "Total pixel count exceeds MaxResolution * MaxResolution.");
+            int pixelCount = (int)pixelCountLong;
+            int effectiveDilation = DilationPixels < 0 ? Math.Max(4, w / 128) : DilationPixels;
+
             // Precompute deterministic cosine-weighted Fibonacci hemisphere samples for AO (zero RNG).
             Vector3d[]? aoLocalDirs = wantAo ? BuildCosineHemisphereSamples(AoSampleCount) : null;
 
             // Bin low-poly UV triangles into horizontal tiles (strictly ascending triangle IDs inside each tile).
-            int tileCount = (Height + TileHeight - 1) / TileHeight;
+            int tileCount = (h + TileHeight - 1) / TileHeight;
             var tileTris = new List<int>[tileCount];
             var rasterTris = new List<UvRasterTri>(numLowTris);
             var triPosA = new Vector3d[numLowTris];
@@ -474,16 +599,17 @@ namespace g3
             var triNormA = new Vector3d[numLowTris];
             var triNormB = new Vector3d[numLowTris];
             var triNormC = new Vector3d[numLowTris];
+            Vector3d[]? lowFaceNormals = usePbrClosest ? new Vector3d[numLowTris] : null;
             var triTanA = new Vector4f[numLowTris];
             var triTanB = new Vector4f[numLowTris];
             var triTanC = new Vector4f[numLowTris];
 
-            int w = Width;
-            int h = Height;
             bool flipV = FlipV;
             bool wrapUvs = WrapUVs;
             int outOfUnitCount = 0;
             double lowWorkArea = 0.0;
+            double totalLowArea2 = 0.0;
+            double disagreeLowArea2 = 0.0;
             for (int tid = 0; tid < numLowTris; ++tid) {
                 if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
@@ -494,15 +620,27 @@ namespace g3
                 triPosA[tid] = vA;
                 triPosB[tid] = vB;
                 triPosC[tid] = vC;
-                if (wantCurvature) {
-                    double triArea2 = (vB - vA).Cross(vC - vA).Length;
-                    if (triArea2 > 0.0 && MathUtil.IsFinite(triArea2))
-                        lowWorkArea += 0.5 * triArea2;
-                }
+                if (lowFaceNormals != null)
+                    lowFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(vA, vB, vC);
                 int s0 = 3 * tid;
                 triNormA[tid] = tangents.ResolvedCornerNormals[s0];
                 triNormB[tid] = tangents.ResolvedCornerNormals[s0 + 1];
                 triNormC[tid] = tangents.ResolvedCornerNormals[s0 + 2];
+                if (wantCurvature || (lowFaceNormals != null && lowHasSuppliedNormals)) {
+                    double triArea2 = (vB - vA).Cross(vC - vA).Length;
+                    if (triArea2 > 0.0 && MathUtil.IsFinite(triArea2)) {
+                        if (wantCurvature)
+                            lowWorkArea += 0.5 * triArea2;
+                        if (lowFaceNormals != null && lowHasSuppliedNormals) {
+                            totalLowArea2 += triArea2;
+                            if (lowFaceNormals[tid] != Vector3d.Zero) {
+                                Vector3d avgSupplied = triNormA[tid] + triNormB[tid] + triNormC[tid];
+                                if (lowFaceNormals[tid].Dot(avgSupplied) < 0.0)
+                                    disagreeLowArea2 += triArea2;
+                            }
+                        }
+                    }
+                }
                 triTanA[tid] = tangents.CornerTangents[s0];
                 triTanB[tid] = tangents.CornerTangents[s0 + 1];
                 triTanC[tid] = tangents.CornerTangents[s0 + 2];
@@ -555,6 +693,10 @@ namespace g3
                     }
                 }
             }
+            if (lowFaceNormals != null && lowHasSuppliedNormals && disagreeLowArea2 > 0.5 * totalLowArea2) {
+                for (int tid = 0; tid < numLowTris; ++tid)
+                    lowFaceNormals[tid] = -lowFaceNormals[tid];
+            }
             double curvScale = (wantCurvature && lowWorkArea > 0.0 && MathUtil.IsFinite(lowWorkArea))
                 ? Math.Sqrt(lowWorkArea / Math.PI)
                 : 1.0;
@@ -563,11 +705,18 @@ namespace g3
 
             // Allocate output buffers with deterministic neutral defaults.
             var coverage = new bool[pixelCount];
+            var geomCoverage = separateGeomRays ? new bool[pixelCount] : coverage;
+            var uncertain = wantPbr ? new bool[pixelCount] : Array.Empty<bool>();
+            var rasterized = new bool[pixelCount];
             var tsNormals = wantTsNorm ? new float[pixelCount * 3] : Array.Empty<float>();
             var osNormals = wantOsNorm ? new float[pixelCount * 3] : Array.Empty<float>();
             var aoBuf = wantAo ? new float[pixelCount] : Array.Empty<float>();
             var heightBuf = wantHeight ? new float[pixelCount] : Array.Empty<float>();
             var curvBuf = wantCurvature ? new float[pixelCount] : Array.Empty<float>();
+            var baseColorBuf = wantBaseColor ? new float[pixelCount * 4] : Array.Empty<float>();
+            var mrBuf = wantMr ? new float[pixelCount * 2] : Array.Empty<float>();
+            var emissiveBuf = wantEmissive ? new float[pixelCount * 3] : Array.Empty<float>();
+            var srcTriHit = wantPbr ? new byte[highWork.MaxTriangleID] : Array.Empty<byte>();
 
             if (wantTsNorm) {
                 for (int i = 0; i < pixelCount; ++i)
@@ -581,8 +730,13 @@ namespace g3
                 for (int i = 0; i < pixelCount; ++i)
                     aoBuf[i] = 1.0f;
             }
+            if (wantMr) {
+                for (int i = 0; i < pixelCount; ++i)
+                    mrBuf[2 * i] = 1.0f;
+            }
 
             var tileCovered = new int[tileCount];
+            var tileUncertain = new int[tileCount];
             var tileHits = new int[tileCount];
             var tileMisses = new int[tileCount];
             var tileOverlapTexels = new int[tileCount];
@@ -590,7 +744,6 @@ namespace g3
 
             int ss = SuperSampling;
             double greenSign = NormalConvention == NormalMapConvention.DirectX ? -1.0 : 1.0;
-            bool useCage = CageOffset > 0.0;
             double heightMul = HeightScale;
 
             Action<int> processTile = tileIdx => {
@@ -696,6 +849,7 @@ namespace g3
                 }
 
                 int covered = 0;
+                int uncertainCount = 0;
                 int hits = 0;
                 int misses = 0;
 
@@ -708,18 +862,28 @@ namespace g3
                         int localPix = localRow + x;
                         int gPix = globalRow + x;
 
-                        int texelHits = 0;
+                        int texelPbrHits = 0;
+                        int texelGeomHits = 0;
+                        bool texelUncertain = false;
+                        bool anyRaster = false;
                         Vector3d sumTs = Vector3d.Zero;
                         Vector3d sumOs = Vector3d.Zero;
                         double sumAo = 0.0;
                         double sumHeight = 0.0;
                         double sumCurv = 0.0;
+                        Vector3d sumBcRgbPremul = Vector3d.Zero;
+                        Vector3d sumBcRgbRaw = Vector3d.Zero;
+                        double sumBcA = 0.0;
+                        double sumRough = 0.0;
+                        double sumMetal = 0.0;
+                        Vector3d sumEm = Vector3d.Zero;
 
                         for (int s = 0; s < samplesPerTexel; ++s) {
                             int sIdx = localPix * samplesPerTexel + s;
                             int tid = winTri[sIdx];
                             if (tid < 0)
                                 continue;
+                            anyRaster = true;
 
                             double w0 = winW0[sIdx];
                             double w1 = winW1[sIdx];
@@ -732,138 +896,250 @@ namespace g3
                             if (nLow == Vector3d.Zero)
                                 nLow = Vector3d.AxisY;
 
-                            int hitTid = DMesh3.InvalidID;
-                            double hitT = 0.0;
-                            double signedDistLocal = 0.0;
-                            Vector3d hitOrigin = Vector3d.Zero;
-                            Vector3d hitDir = Vector3d.Zero;
+                            int pbrHitTid = DMesh3.InvalidID;
+                            Vector3d pbrHw = Vector3d.Zero;
+                            int geomHitTid = DMesh3.InvalidID;
+                            double geomHitT = 0.0;
+                            double geomSignedDistLocal = 0.0;
+                            Vector3d geomHitOrigin = Vector3d.Zero;
+                            Vector3d geomHitDir = Vector3d.Zero;
 
-                            if (useCage) {
-                                Vector3d ro = pLow + cageOffsetLocal * nLow;
-                                Vector3d rd = -nLow;
-                                var ray = new Ray3d(ro, rd);
-                                int hId = highTree.FindNearestHitTriangle(ray, cageRayLimit);
-                                if (hId != DMesh3.InvalidID) {
-                                    double rt = HitParameter(highWork, hId, ref ray);
-                                    if (MathUtil.IsFinite(rt) && rt <= cageRayLimit) {
-                                        hitTid = hId;
-                                        hitT = rt;
-                                        hitOrigin = ro;
-                                        hitDir = rd;
-                                        signedDistLocal = cageOffsetLocal - rt;
+                            if (usePbrClosest) {
+                                Vector3d matchNormal = lowFaceNormals![tid];
+                                if (matchNormal == Vector3d.Zero)
+                                    matchNormal = nLow;
+                                pbrHitTid = FindClosestSourceTriangle(
+                                    highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
+                                    out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
+                                if (pbrHitTid != DMesh3.InvalidID) {
+                                    if (hitDistLocal > certainMatchDistLocal || wrongSideWithSameFacingAlt)
+                                        texelUncertain = true;
+                                    DistPoint3Triangle3 q = MeshQueries.TriangleDistance(highWork, pbrHitTid, pLow);
+                                    Vector3d pbrHit = q.TriangleClosest;
+                                    if (MeshTangents.IsFinite(q.TriangleBaryCoords)) {
+                                        pbrHw = q.TriangleBaryCoords;
+                                    } else {
+                                        Index3i ph = highWork.GetTriangle(pbrHitTid);
+                                        pbrHw = MeshAttributeTransfer.LocalBarycentric(pbrHit, highWork.GetVertex(ph.a), highWork.GetVertex(ph.b), highWork.GetVertex(ph.c), clamp: true);
                                     }
                                 }
-                            } else {
-                                var rayOut = new Ray3d(pLow, nLow);
-                                var rayIn = new Ray3d(pLow, -nLow);
-                                int idOut = highTree.FindNearestHitTriangle(rayOut, maxRayDistLocal);
-                                int idIn = highTree.FindNearestHitTriangle(rayIn, maxRayDistLocal);
-                                double tOut = idOut != DMesh3.InvalidID ? HitParameter(highWork, idOut, ref rayOut) : double.MaxValue;
-                                double tIn = idIn != DMesh3.InvalidID ? HitParameter(highWork, idIn, ref rayIn) : double.MaxValue;
-                                bool validOut = idOut != DMesh3.InvalidID && MathUtil.IsFinite(tOut) && tOut <= maxRayDistLocal;
-                                bool validIn = idIn != DMesh3.InvalidID && MathUtil.IsFinite(tIn) && tIn <= maxRayDistLocal;
+                            }
 
-                                if (validOut && (!validIn || tOut <= tIn)) {
-                                    hitTid = idOut;
-                                    hitT = tOut;
-                                    hitOrigin = pLow;
-                                    hitDir = nLow;
-                                    signedDistLocal = tOut;
-                                } else if (validIn) {
-                                    hitTid = idIn;
-                                    hitT = tIn;
-                                    hitOrigin = pLow;
-                                    hitDir = -nLow;
-                                    signedDistLocal = -tIn;
+                            if (!usePbrClosest || separateGeomRays) {
+                                if (useCage) {
+                                    Vector3d ro = pLow + cageOffsetLocal * nLow;
+                                    Vector3d rd = -nLow;
+                                    var ray = new Ray3d(ro, rd);
+                                    int hId = highTree.FindNearestHitTriangle(ray, cageRayLimit);
+                                    if (hId != DMesh3.InvalidID) {
+                                        double rt = HitParameter(highWork, hId, ref ray);
+                                        if (MathUtil.IsFinite(rt) && rt <= cageRayLimit) {
+                                            geomHitTid = hId;
+                                            geomHitT = rt;
+                                            geomHitOrigin = ro;
+                                            geomHitDir = rd;
+                                            geomSignedDistLocal = cageOffsetLocal - rt;
+                                        }
+                                    }
+                                } else {
+                                    var rayOut = new Ray3d(pLow, nLow);
+                                    var rayIn = new Ray3d(pLow, -nLow);
+                                    int idOut = highTree.FindNearestHitTriangle(rayOut, geomRayDistLocal);
+                                    int idIn = highTree.FindNearestHitTriangle(rayIn, geomRayDistLocal);
+                                    double tOut = idOut != DMesh3.InvalidID ? HitParameter(highWork, idOut, ref rayOut) : double.MaxValue;
+                                    double tIn = idIn != DMesh3.InvalidID ? HitParameter(highWork, idIn, ref rayIn) : double.MaxValue;
+                                    bool validOut = idOut != DMesh3.InvalidID && MathUtil.IsFinite(tOut) && tOut <= geomRayDistLocal;
+                                    bool validIn = idIn != DMesh3.InvalidID && MathUtil.IsFinite(tIn) && tIn <= geomRayDistLocal;
+
+                                    if (validOut && (!validIn || tOut <= tIn)) {
+                                        geomHitTid = idOut;
+                                        geomHitT = tOut;
+                                        geomHitOrigin = pLow;
+                                        geomHitDir = nLow;
+                                        geomSignedDistLocal = tOut;
+                                    } else if (validIn) {
+                                        geomHitTid = idIn;
+                                        geomHitT = tIn;
+                                        geomHitOrigin = pLow;
+                                        geomHitDir = -nLow;
+                                        geomSignedDistLocal = -tIn;
+                                    }
+                                }
+                                if (!usePbrClosest && wantPbr && geomHitTid != DMesh3.InvalidID) {
+                                    pbrHitTid = geomHitTid;
+                                    Vector3d pHitRay = geomHitOrigin + geomHitT * geomHitDir;
+                                    Index3i htvRay = highWork.GetTriangle(geomHitTid);
+                                    pbrHw = MeshAttributeTransfer.LocalBarycentric(pHitRay, highWork.GetVertex(htvRay.a), highWork.GetVertex(htvRay.b), highWork.GetVertex(htvRay.c), clamp: true);
                                 }
                             }
 
-                            if (hitTid == DMesh3.InvalidID) {
-                                misses++;
-                                continue;
-                            }
-
-                            hits++;
-                            texelHits++;
-
-                            Vector3d pHit = hitOrigin + hitT * hitDir;
-                            Index3i htv = highWork.GetTriangle(hitTid);
-                            Vector3d ha = highWork.GetVertex(htv.a);
-                            Vector3d hb = highWork.GetVertex(htv.b);
-                            Vector3d hc = highWork.GetVertex(htv.c);
-                            Vector3d hw = MeshAttributeTransfer.LocalBarycentric(pHit, ha, hb, hc, clamp: true);
-
-                            Vector3d nHigh = MeshTangents.NormalizeSafe(
-                                hw.x * highWorkNormals[htv.a] +
-                                hw.y * highWorkNormals[htv.b] +
-                                hw.z * highWorkNormals[htv.c]);
-                            if (nHigh == Vector3d.Zero)
-                                nHigh = highFaceNormals[hitTid];
-                            if (nHigh == Vector3d.Zero)
-                                nHigh = nLow;
-
-                            if (wantOsNorm)
-                                sumOs += nHigh;
-
-                            if (wantTsNorm) {
-                                Vector4f tfa = triTanA[tid];
-                                Vector4f tfb = triTanB[tid];
-                                Vector4f tfc = triTanC[tid];
-                                Vector3d tRaw = new Vector3d(
-                                    w0 * tfa.x + w1 * tfb.x + w2 * tfc.x,
-                                    w0 * tfa.y + w1 * tfb.y + w2 * tfc.y,
-                                    w0 * tfa.z + w1 * tfb.z + w2 * tfc.z);
-                                Vector3d tLow = MeshTangents.ProjectOrthoNormalized(tRaw, nLow);
-                                if (tLow == Vector3d.Zero)
-                                    tLow = MeshTangents.OrthonormalTangent(nLow);
-
-                                // Pick handedness sign from the dominant barycentric corner (ties break to lowest corner index).
-                                float bSign = tfa.w;
-                                if (w1 > w0 && w1 >= w2) bSign = tfb.w;
-                                else if (w2 > w0 && w2 > w1) bSign = tfc.w;
-                                Vector3d bLow = (bSign >= 0.0f ? 1.0 : -1.0) * nLow.Cross(tLow);
-
-                                double tsx = nHigh.Dot(tLow);
-                                double tsy = nHigh.Dot(bLow) * greenSign;
-                                double tsz = nHigh.Dot(nLow);
-                                Vector3d ts = MeshTangents.NormalizeSafe(new Vector3d(tsx, tsy, tsz));
-                                if (ts == Vector3d.Zero)
-                                    ts = Vector3d.AxisZ;
-                                sumTs += ts;
-                            }
-
-                            if (wantHeight) {
-                                sumHeight += MeshTangents.ScalePow2(signedDistLocal, -scaleExp) * heightMul;
-                            }
-
-                            if (wantCurvature && highVertCurvature != null) {
-                                sumCurv += hw.x * highVertCurvature[htv.a]
-                                         + hw.y * highVertCurvature[htv.b]
-                                         + hw.z * highVertCurvature[htv.c];
-                            }
-
-                            if (wantAo && aoLocalDirs != null) {
-                                Vector3d uAxis = MeshTangents.OrthonormalTangent(nHigh);
-                                Vector3d vAxis = nHigh.Cross(uAxis);
-                                Vector3d aoOrigin = pHit + aoBiasLocal * nHigh;
-                                int occluded = 0;
-                                for (int ai = 0; ai < aoLocalDirs.Length; ++ai) {
-                                    Vector3d l = aoLocalDirs[ai];
-                                    Vector3d dir = MeshTangents.NormalizeSafe(l.x * uAxis + l.y * vAxis + l.z * nHigh);
-                                    if (dir == Vector3d.Zero)
-                                        continue;
-                                    var aoRay = new Ray3d(aoOrigin, dir);
-                                    if (highTree.FindNearestHitTriangle(aoRay, aoMaxDistLocal) != DMesh3.InvalidID)
-                                        occluded++;
+                            if (wantPbr) {
+                                if (pbrHitTid != DMesh3.InvalidID) {
+                                    hits++;
+                                    texelPbrHits++;
+                                    if (Volatile.Read(ref srcTriHit[pbrHitTid]) == 0)
+                                        Volatile.Write(ref srcTriHit[pbrHitTid], 1);
+                                    Index3i htv = highWork.GetTriangle(pbrHitTid);
+                                    Vector2d suv;
+                                    if (compactHighCornerUvs != null) {
+                                        int sb = 3 * pbrHitTid;
+                                        suv = pbrHw.x * compactHighCornerUvs[sb]
+                                            + pbrHw.y * compactHighCornerUvs[sb + 1]
+                                            + pbrHw.z * compactHighCornerUvs[sb + 2];
+                                    } else if (highWork.HasVertexUVs) {
+                                        suv = pbrHw.x * (Vector2d)highWork.GetVertexUV(htv.a)
+                                            + pbrHw.y * (Vector2d)highWork.GetVertexUV(htv.b)
+                                            + pbrHw.z * (Vector2d)highWork.GetVertexUV(htv.c);
+                                    } else {
+                                        suv = Vector2d.Zero;
+                                    }
+                                    int matIdx = compactHighTriMats != null ? compactHighTriMats[pbrHitTid] : 0;
+#pragma warning disable G3EXP007
+                                    EvaluateSourceMaterial(
+                                        sourceMats![matIdx], suv, wantBaseColor, wantMr, wantEmissive,
+                                        out Vector4d bc, out double rough, out double metal, out Vector3d em);
+#pragma warning restore G3EXP007
+                                    if (wantBaseColor) {
+                                        sumBcRgbPremul += new Vector3d(bc.x * bc.w, bc.y * bc.w, bc.z * bc.w);
+                                        sumBcRgbRaw += new Vector3d(bc.x, bc.y, bc.z);
+                                        sumBcA += bc.w;
+                                    }
+                                    if (wantMr) {
+                                        sumRough += rough;
+                                        sumMetal += metal;
+                                    }
+                                    if (wantEmissive)
+                                        sumEm += em;
+                                } else {
+                                    misses++;
                                 }
-                                sumAo += 1.0 - (double)occluded / aoLocalDirs.Length;
+                            }
+
+                            if (wantGeom) {
+                                if (geomHitTid != DMesh3.InvalidID) {
+                                    if (!wantPbr)
+                                        hits++;
+                                    texelGeomHits++;
+                                    Index3i htv = highWork.GetTriangle(geomHitTid);
+                                    Vector3d pHit = geomHitOrigin + geomHitT * geomHitDir;
+                                    Vector3d ha = highWork.GetVertex(htv.a);
+                                    Vector3d hb = highWork.GetVertex(htv.b);
+                                    Vector3d hc = highWork.GetVertex(htv.c);
+                                    Vector3d hw = MeshAttributeTransfer.LocalBarycentric(pHit, ha, hb, hc, clamp: true);
+
+                                    if (wantOsNorm || wantTsNorm || wantAo) {
+                                        Vector3d nHigh = MeshTangents.NormalizeSafe(
+                                            hw.x * highWorkNormals[htv.a] +
+                                            hw.y * highWorkNormals[htv.b] +
+                                            hw.z * highWorkNormals[htv.c]);
+                                        if (nHigh == Vector3d.Zero)
+                                            nHigh = highFaceNormals[geomHitTid];
+                                        if (nHigh == Vector3d.Zero)
+                                            nHigh = nLow;
+
+                                        if (wantOsNorm)
+                                            sumOs += nHigh;
+
+                                        if (wantTsNorm) {
+                                            Vector4f tfa = triTanA[tid];
+                                            Vector4f tfb = triTanB[tid];
+                                            Vector4f tfc = triTanC[tid];
+                                            Vector3d tRaw = new Vector3d(
+                                                w0 * tfa.x + w1 * tfb.x + w2 * tfc.x,
+                                                w0 * tfa.y + w1 * tfb.y + w2 * tfc.y,
+                                                w0 * tfa.z + w1 * tfb.z + w2 * tfc.z);
+                                            Vector3d tLow = MeshTangents.ProjectOrthoNormalized(tRaw, nLow);
+                                            if (tLow == Vector3d.Zero)
+                                                tLow = MeshTangents.OrthonormalTangent(nLow);
+
+                                            // Pick handedness sign from the dominant barycentric corner (ties break to lowest corner index).
+                                            float bSign = tfa.w;
+                                            if (w1 > w0 && w1 >= w2) bSign = tfb.w;
+                                            else if (w2 > w0 && w2 > w1) bSign = tfc.w;
+                                            Vector3d bLow = (bSign >= 0.0f ? 1.0 : -1.0) * nLow.Cross(tLow);
+
+                                            double tsx = nHigh.Dot(tLow);
+                                            double tsy = nHigh.Dot(bLow) * greenSign;
+                                            double tsz = nHigh.Dot(nLow);
+                                            Vector3d ts = MeshTangents.NormalizeSafe(new Vector3d(tsx, tsy, tsz));
+                                            if (ts == Vector3d.Zero)
+                                                ts = Vector3d.AxisZ;
+                                            sumTs += ts;
+                                        }
+
+                                        if (wantAo && aoLocalDirs != null) {
+                                            Vector3d uAxis = MeshTangents.OrthonormalTangent(nHigh);
+                                            Vector3d vAxis = nHigh.Cross(uAxis);
+                                            Vector3d aoOrigin = pHit + aoBiasLocal * nHigh;
+                                            int occluded = 0;
+                                            for (int ai = 0; ai < aoLocalDirs.Length; ++ai) {
+                                                Vector3d l = aoLocalDirs[ai];
+                                                Vector3d dir = MeshTangents.NormalizeSafe(l.x * uAxis + l.y * vAxis + l.z * nHigh);
+                                                if (dir == Vector3d.Zero)
+                                                    continue;
+                                                var aoRay = new Ray3d(aoOrigin, dir);
+                                                if (highTree.FindNearestHitTriangle(aoRay, aoMaxDistLocal) != DMesh3.InvalidID)
+                                                    occluded++;
+                                            }
+                                            sumAo += 1.0 - (double)occluded / aoLocalDirs.Length;
+                                        }
+                                    }
+
+                                    if (wantHeight)
+                                        sumHeight += MeshTangents.ScalePow2(geomSignedDistLocal, -scaleExp) * heightMul;
+
+                                    if (wantCurvature && highVertCurvature != null) {
+                                        sumCurv += hw.x * highVertCurvature[htv.a]
+                                                 + hw.y * highVertCurvature[htv.b]
+                                                 + hw.z * highVertCurvature[htv.c];
+                                    }
+                                } else if (!wantPbr) {
+                                    misses++;
+                                }
                             }
                         }
 
-                        if (texelHits > 0) {
-                            coverage[gPix] = true;
-                            covered++;
-                            double inv = 1.0 / texelHits;
+                        if (anyRaster)
+                            rasterized[gPix] = true;
+
+                        if (wantPbr && texelPbrHits > 0) {
+                            if (texelUncertain) {
+                                uncertain[gPix] = true;
+                                uncertainCount++;
+                            } else {
+                                coverage[gPix] = true;
+                                covered++;
+                            }
+                            double inv = 1.0 / texelPbrHits;
+                            if (wantBaseColor) {
+                                int bi = 4 * gPix;
+                                Vector3d rgb = sumBcA > 0.0 ? sumBcRgbPremul / sumBcA : sumBcRgbRaw * inv;
+                                baseColorBuf[bi] = ClampToFiniteFloat(rgb.x);
+                                baseColorBuf[bi + 1] = ClampToFiniteFloat(rgb.y);
+                                baseColorBuf[bi + 2] = ClampToFiniteFloat(rgb.z);
+                                baseColorBuf[bi + 3] = ClampToFiniteFloat(sumBcA * inv);
+                            }
+                            if (wantMr) {
+                                int bi = 2 * gPix;
+                                mrBuf[bi] = ClampToFiniteFloat(sumRough * inv);
+                                mrBuf[bi + 1] = ClampToFiniteFloat(sumMetal * inv);
+                            }
+                            if (wantEmissive) {
+                                int bi = 3 * gPix;
+                                emissiveBuf[bi] = ClampToFiniteFloat(sumEm.x * inv);
+                                emissiveBuf[bi + 1] = ClampToFiniteFloat(sumEm.y * inv);
+                                emissiveBuf[bi + 2] = ClampToFiniteFloat(sumEm.z * inv);
+                            }
+                        }
+
+                        if (wantGeom && texelGeomHits > 0) {
+                            if (!wantPbr) {
+                                coverage[gPix] = true;
+                                covered++;
+                            } else if (separateGeomRays) {
+                                geomCoverage[gPix] = true;
+                            }
+                            double inv = 1.0 / texelGeomHits;
                             if (wantTsNorm) {
                                 Vector3d n = MeshTangents.NormalizeSafe(sumTs);
                                 if (n == Vector3d.Zero) n = Vector3d.AxisZ;
@@ -891,6 +1167,7 @@ namespace g3
                 }
 
                 tileCovered[tileIdx] = covered;
+                tileUncertain[tileIdx] = uncertainCount;
                 tileHits[tileIdx] = hits;
                 tileMisses[tileIdx] = misses;
                 tileOverlapTexels[tileIdx] = overlapTexels;
@@ -908,39 +1185,117 @@ namespace g3
                 return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
 
             int totalCovered = 0;
+            int totalUncertain = 0;
             int totalHits = 0;
             int totalMisses = 0;
             int totalOverlapTexels = 0;
             int totalOverlapSamples = 0;
             for (int ti = 0; ti < tileCount; ++ti) {
                 totalCovered += tileCovered[ti];
+                totalUncertain += tileUncertain[ti];
                 totalHits += tileHits[ti];
                 totalMisses += tileMisses[ti];
                 totalOverlapTexels += tileOverlapTexels[ti];
                 totalOverlapSamples += tileOverlapSamples[ti];
             }
 
+            var unmatched = new bool[pixelCount];
+            int unmatchedCount = 0;
+            for (int i = 0; i < pixelCount; ++i) {
+                if (rasterized[i] && !coverage[i] && !(wantPbr && uncertain[i])) {
+                    unmatched[i] = true;
+                    unmatchedCount++;
+                }
+            }
+
+            int unhitSrcCount = 0;
+            if (wantPbr) {
+                for (int tid = 0; tid < highWork.MaxTriangleID; ++tid) {
+                    if (highWork.IsTriangle(tid) && srcTriHit[tid] == 0)
+                        unhitSrcCount++;
+                }
+            }
+
             int dilatedCount = 0;
-            if (DilationPixels > 0 && totalCovered > 0 && totalCovered < pixelCount) {
+            int totalMatched = totalCovered + totalUncertain;
+            if (separateGeomRays) {
+                int geomCoveredCount = 0;
+                for (int i = 0; i < pixelCount; ++i)
+                    if (geomCoverage[i]) geomCoveredCount++;
+                if (effectiveDilation > 0 && geomCoveredCount > 0 && geomCoveredCount < pixelCount) {
+                    ApplyGutterDilation(
+                        geomCoverage, null, w, h, effectiveDilation,
+                        wantTsNorm ? tsNormals : null,
+                        wantOsNorm ? osNormals : null,
+                        wantAo ? aoBuf : null,
+                        wantHeight ? heightBuf : null,
+                        wantCurvature ? curvBuf : null,
+                        null, null, null,
+                        cancel, cancelGate, ref cancelled);
+                    if (Volatile.Read(ref cancelled) != 0)
+                        return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+                }
+                if (effectiveDilation > 0 && totalMatched > 0 && totalMatched < pixelCount) {
+                    bool[] dilateSeed = coverage;
+                    if (totalUncertain > 0) {
+                        dilateSeed = new bool[pixelCount];
+                        for (int i = 0; i < pixelCount; ++i)
+                            dilateSeed[i] = coverage[i] || uncertain[i];
+                    }
+                    dilatedCount = ApplyGutterDilation(
+                        dilateSeed, unmatched, w, h, effectiveDilation,
+                        null, null, null, null, null,
+                        wantBaseColor ? baseColorBuf : null,
+                        wantMr ? mrBuf : null,
+                        wantEmissive ? emissiveBuf : null,
+                        cancel, cancelGate, ref cancelled);
+                    if (Volatile.Read(ref cancelled) != 0)
+                        return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
+                }
+            } else if (effectiveDilation > 0 && totalMatched > 0 && totalMatched < pixelCount) {
+                bool[] dilateSeed = coverage;
+                if (wantPbr && totalUncertain > 0) {
+                    dilateSeed = new bool[pixelCount];
+                    for (int i = 0; i < pixelCount; ++i)
+                        dilateSeed[i] = coverage[i] || uncertain[i];
+                }
                 dilatedCount = ApplyGutterDilation(
-                    coverage, w, h, DilationPixels,
+                    dilateSeed, wantPbr ? unmatched : null, w, h, effectiveDilation,
                     wantTsNorm ? tsNormals : null,
                     wantOsNorm ? osNormals : null,
                     wantAo ? aoBuf : null,
                     wantHeight ? heightBuf : null,
                     wantCurvature ? curvBuf : null,
+                    wantBaseColor ? baseColorBuf : null,
+                    wantMr ? mrBuf : null,
+                    wantEmissive ? emissiveBuf : null,
                     cancel, cancelGate, ref cancelled);
                 if (Volatile.Read(ref cancelled) != 0)
                     return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
             }
 
             CoverageMask = coverage;
+            RasterizedMask = rasterized;
+            UncertainMask = uncertain;
+            UnmatchedMask = unmatched;
             TangentSpaceNormals = tsNormals;
             ObjectSpaceNormals = osNormals;
             AmbientOcclusion = aoBuf;
             SignedHeight = heightBuf;
             Curvature = curvBuf;
+            BaseColor = baseColorBuf;
+            MetallicRoughness = mrBuf;
+            Emissive = emissiveBuf;
+            EffectiveWidth = w;
+            EffectiveHeight = h;
+            EffectiveDilationPixels = effectiveDilation;
+            EffectiveMaxMatchDistance = effectiveMaxMatchDistWorld;
+            EffectiveCertainMatchDistance = effectiveCertainMatchDistWorld;
             CoveredTexelCount = totalCovered;
+            UncertainTexelCount = totalUncertain;
+            UnmatchedTexelCount = unmatchedCount;
+            UnhitSourceTriangleCount = unhitSrcCount;
+            ConflictingMaterialTriangleCount = conflictingMatTris;
             HitCount = totalHits;
             MissCount = totalMisses;
             DilatedTexelCount = dilatedCount;
@@ -1022,21 +1377,21 @@ namespace g3
         public byte[] EncodeTangentSpaceNormalsRgba8()
         {
             EnsureChannelReady(TangentSpaceNormals, BakeChannels.TangentSpaceNormal);
-            return EncodeNormalRgba8(TangentSpaceNormals, Width, Height);
+            return EncodeNormalRgba8(TangentSpaceNormals, EffectiveWidth, EffectiveHeight);
         }
 
         /// <summary>Encodes <see cref="ObjectSpaceNormals"/> into RGBA8 bytes.</summary>
         public byte[] EncodeObjectSpaceNormalsRgba8()
         {
             EnsureChannelReady(ObjectSpaceNormals, BakeChannels.ObjectSpaceNormal);
-            return EncodeNormalRgba8(ObjectSpaceNormals, Width, Height);
+            return EncodeNormalRgba8(ObjectSpaceNormals, EffectiveWidth, EffectiveHeight);
         }
 
         /// <summary>Encodes <see cref="AmbientOcclusion"/> (<c>[0, 1]</c>) into grayscale RGBA8 bytes.</summary>
         public byte[] EncodeAoRgba8()
         {
             EnsureChannelReady(AmbientOcclusion, BakeChannels.AmbientOcclusion);
-            return EncodeScalarRgba8(AmbientOcclusion, Width, Height, 0.0, 1.0);
+            return EncodeScalarRgba8(AmbientOcclusion, EffectiveWidth, EffectiveHeight, 0.0, 1.0);
         }
 
         /// <summary>Encodes <see cref="SignedHeight"/> linearly over <c>[-range, +range]</c> into grayscale RGBA8 bytes.</summary>
@@ -1044,7 +1399,7 @@ namespace g3
         {
             EnsureChannelReady(SignedHeight, BakeChannels.SignedHeight);
             double r = HeightRange > 0.0 ? HeightRange : lastAutoHeightRange;
-            return EncodeScalarRgba8(SignedHeight, Width, Height, -r, r);
+            return EncodeScalarRgba8(SignedHeight, EffectiveWidth, EffectiveHeight, -r, r);
         }
 
         /// <summary>Encodes <see cref="Curvature"/> linearly over <c>[-range, +range]</c> into grayscale RGBA8 bytes.</summary>
@@ -1053,7 +1408,7 @@ namespace g3
             EnsureChannelReady(Curvature, BakeChannels.Curvature);
             if (!MathUtil.IsFinite(range) || range <= 0.0)
                 throw new ArgumentOutOfRangeException(nameof(range), "range must be finite and positive.");
-            return EncodeScalarRgba8(Curvature, Width, Height, -range, range);
+            return EncodeScalarRgba8(Curvature, EffectiveWidth, EffectiveHeight, -range, range);
         }
 
         void EnsureChannelReady(float[] buf, BakeChannels ch)
@@ -1082,6 +1437,7 @@ namespace g3
             OverlappingUvSampleCount = 0;
             OutOfUnitUvTriangleCount = 0;
             lastAutoHeightRange = 1.0;
+            ResetPbrState();
         }
 
         readonly struct UvRasterTri
@@ -1453,6 +1809,7 @@ namespace g3
 
         static int ApplyGutterDilation(
             bool[] coverage,
+            bool[]? blockFillMask,
             int w,
             int h,
             int passes,
@@ -1461,6 +1818,9 @@ namespace g3
             float[]? aoBuf,
             float[]? heightBuf,
             float[]? curvBuf,
+            float[]? baseColorBuf,
+            float[]? mrBuf,
+            float[]? emissiveBuf,
             ProgressCancel? cancel,
             object cancelGate,
             ref int cancelled)
@@ -1472,7 +1832,7 @@ namespace g3
             for (int i = 0; i < n; ++i)
                 seenPass[i] = -1;
 
-            // Seed initial frontier with covered texels bordering at least one unfilled 8-neighbor.
+            // Seed initial frontier with covered texels bordering at least one fillable unfilled 8-neighbor.
             var frontier = new List<int>();
             for (int y = 0; y < h; ++y) {
                 if ((y & 63) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
@@ -1482,7 +1842,7 @@ namespace g3
                     int idx = row + x;
                     if (!filled[idx])
                         continue;
-                    if (HasUnfilledNeighbor(filled, x, y, w, h))
+                    if (HasUnfilledNeighbor(filled, blockFillMask, x, y, w, h))
                         frontier.Add(idx);
                 }
             }
@@ -1506,7 +1866,7 @@ namespace g3
                             int nx = x + dx;
                             if (nx < 0 || nx >= w) continue;
                             int nIdx = nrow + nx;
-                            if (filled[nIdx] || seenPass[nIdx] == p)
+                            if (filled[nIdx] || (blockFillMask != null && blockFillMask[nIdx]) || seenPass[nIdx] == p)
                                 continue;
                             seenPass[nIdx] = p;
                             nextFrontier.Add(nIdx);
@@ -1524,17 +1884,25 @@ namespace g3
                 float[]? ringAo = aoBuf != null ? new float[ringCount] : null;
                 float[]? ringHeight = heightBuf != null ? new float[ringCount] : null;
                 float[]? ringCurv = curvBuf != null ? new float[ringCount] : null;
+                float[]? ringBc = baseColorBuf != null ? new float[ringCount * 4] : null;
+                float[]? ringMr = mrBuf != null ? new float[ringCount * 2] : null;
+                float[]? ringEm = emissiveBuf != null ? new float[ringCount * 3] : null;
 
                 for (int i = 0; i < ringCount; ++i) {
                     int nIdx = nextFrontier[i];
                     int nx = nIdx % w;
                     int ny = nIdx / w;
-                    int cTs = 0, cOs = 0, cAo = 0, cH = 0, cC = 0;
+                    int cTs = 0, cOs = 0, cAo = 0, cH = 0, cC = 0, cBc = 0, cMr = 0, cEm = 0;
                     Vector3d sumTs = Vector3d.Zero;
                     Vector3d sumOs = Vector3d.Zero;
                     double sumAo = 0.0;
                     double sumH = 0.0;
                     double sumC = 0.0;
+                    Vector3d sumBcPremul = Vector3d.Zero;
+                    Vector3d sumBcRaw = Vector3d.Zero;
+                    double sumBcA = 0.0;
+                    double sumR = 0.0, sumM = 0.0;
+                    Vector3d sumEm = Vector3d.Zero;
 
                     for (int dy = -1; dy <= 1; ++dy) {
                         int yy = ny + dy;
@@ -1575,6 +1943,33 @@ namespace g3
                                 sumC += curvBuf[srcIdx];
                                 cC++;
                             }
+                            if (baseColorBuf != null) {
+                                int bi = 4 * srcIdx;
+                                float cr = baseColorBuf[bi], cg = baseColorBuf[bi + 1], cb = baseColorBuf[bi + 2], ca = baseColorBuf[bi + 3];
+                                if (MathUtil.IsFinite(cr) && MathUtil.IsFinite(cg) && MathUtil.IsFinite(cb) && MathUtil.IsFinite(ca)) {
+                                    sumBcPremul += new Vector3d((double)cr * ca, (double)cg * ca, (double)cb * ca);
+                                    sumBcRaw += new Vector3d(cr, cg, cb);
+                                    sumBcA += ca;
+                                    cBc++;
+                                }
+                            }
+                            if (mrBuf != null) {
+                                int bi = 2 * srcIdx;
+                                float rv = mrBuf[bi], mv = mrBuf[bi + 1];
+                                if (MathUtil.IsFinite(rv) && MathUtil.IsFinite(mv)) {
+                                    sumR += rv;
+                                    sumM += mv;
+                                    cMr++;
+                                }
+                            }
+                            if (emissiveBuf != null) {
+                                int bi = 3 * srcIdx;
+                                float er = emissiveBuf[bi], eg = emissiveBuf[bi + 1], eb = emissiveBuf[bi + 2];
+                                if (MathUtil.IsFinite(er) && MathUtil.IsFinite(eg) && MathUtil.IsFinite(eb)) {
+                                    sumEm += new Vector3d(er, eg, eb);
+                                    cEm++;
+                                }
+                            }
                         }
                     }
 
@@ -1595,6 +1990,22 @@ namespace g3
                     if (ringAo != null) ringAo[i] = cAo > 0 ? ClampToFiniteFloat(sumAo / cAo) : 1.0f;
                     if (ringHeight != null) ringHeight[i] = cH > 0 ? ClampToFiniteFloat(sumH / cH) : 0.0f;
                     if (ringCurv != null) ringCurv[i] = cC > 0 ? ClampToFiniteFloat(sumC / cC) : 0.0f;
+                    if (ringBc != null && cBc > 0) {
+                        Vector3d rgb = sumBcA > 0.0 ? sumBcPremul / sumBcA : sumBcRaw / cBc;
+                        ringBc[4 * i] = ClampToFiniteFloat(rgb.x);
+                        ringBc[4 * i + 1] = ClampToFiniteFloat(rgb.y);
+                        ringBc[4 * i + 2] = ClampToFiniteFloat(rgb.z);
+                        ringBc[4 * i + 3] = ClampToFiniteFloat(sumBcA / cBc);
+                    }
+                    if (ringMr != null) {
+                        ringMr[2 * i] = cMr > 0 ? ClampToFiniteFloat(sumR / cMr) : 1.0f;
+                        ringMr[2 * i + 1] = cMr > 0 ? ClampToFiniteFloat(sumM / cMr) : 0.0f;
+                    }
+                    if (ringEm != null && cEm > 0) {
+                        ringEm[3 * i] = ClampToFiniteFloat(sumEm.x / cEm);
+                        ringEm[3 * i + 1] = ClampToFiniteFloat(sumEm.y / cEm);
+                        ringEm[3 * i + 2] = ClampToFiniteFloat(sumEm.z / cEm);
+                    }
                 }
 
                 for (int i = 0; i < ringCount; ++i) {
@@ -1615,6 +2026,24 @@ namespace g3
                     if (aoBuf != null && ringAo != null) aoBuf[nIdx] = ringAo[i];
                     if (heightBuf != null && ringHeight != null) heightBuf[nIdx] = ringHeight[i];
                     if (curvBuf != null && ringCurv != null) curvBuf[nIdx] = ringCurv[i];
+                    if (baseColorBuf != null && ringBc != null) {
+                        int d = 4 * nIdx;
+                        baseColorBuf[d] = ringBc[4 * i];
+                        baseColorBuf[d + 1] = ringBc[4 * i + 1];
+                        baseColorBuf[d + 2] = ringBc[4 * i + 2];
+                        baseColorBuf[d + 3] = ringBc[4 * i + 3];
+                    }
+                    if (mrBuf != null && ringMr != null) {
+                        int d = 2 * nIdx;
+                        mrBuf[d] = ringMr[2 * i];
+                        mrBuf[d + 1] = ringMr[2 * i + 1];
+                    }
+                    if (emissiveBuf != null && ringEm != null) {
+                        int d = 3 * nIdx;
+                        emissiveBuf[d] = ringEm[3 * i];
+                        emissiveBuf[d + 1] = ringEm[3 * i + 1];
+                        emissiveBuf[d + 2] = ringEm[3 * i + 2];
+                    }
                 }
 
                 totalDilated += ringCount;
@@ -1624,7 +2053,7 @@ namespace g3
             return totalDilated;
         }
 
-        static bool HasUnfilledNeighbor(bool[] filled, int x, int y, int w, int h)
+        static bool HasUnfilledNeighbor(bool[] filled, bool[]? blockFillMask, int x, int y, int w, int h)
         {
             for (int dy = -1; dy <= 1; ++dy) {
                 int ny = y + dy;
@@ -1634,7 +2063,8 @@ namespace g3
                     if (dx == 0 && dy == 0) continue;
                     int nx = x + dx;
                     if (nx < 0 || nx >= w) continue;
-                    if (!filled[nrow + nx])
+                    int nIdx = nrow + nx;
+                    if (!filled[nIdx] && (blockFillMask == null || !blockFillMask[nIdx]))
                         return true;
                 }
             }
