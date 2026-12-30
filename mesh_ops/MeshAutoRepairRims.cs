@@ -86,7 +86,8 @@ namespace gs
             int step = a.AreaVector().Dot(b.AreaVector()) < 0 ? -1 : 1;
             var atB = new double[m + 1];
             var order = new int[m];
-            // (from the corner of b nearest to the first of a, so that the places along a grow)
+            // (from the corner of b nearest to the first of a; a place is taken at the end of a that is near the one before, or it starts at the wrong end.
+            // A corner whose place lies behind the one before needs nothing: the strip takes the corners of b in their order in any case)
             int b0 = 0;
             for (int j = 1; j < m; ++j) {
                 if (a.Points[0].DistanceSquared(b.Points[j]) < a.Points[0].DistanceSquared(b.Points[b0]))
@@ -97,13 +98,12 @@ namespace gs
                 order[j] = ((b0 + step * j) % m + m) % m;
                 double at = a.Place(b.Points[order[j]], atA);
                 double before = j > 0 ? atB[j - 1] : 0;
-                // (the place nearest to the one before, round the rim; never back)
-                at += length * Math.Round((before - at) / length);
-                atB[j] = j > 0 ? Math.Max(at, before) : at;
+                atB[j] = at + length * Math.Round((before - at) / length);
             }
             atB[m] = atB[0] + length;
             var added = new List<int>(n + m);
             int group = Mesh.AllocateTriangleGroup();
+            // (each turn takes one corner more of a or of b: n + m triangles, then it ends)
             for (int i = 0, j = 0; i < n || j < m;) {
                 int va = a.Vertices[i % n], vb = b.Vertices[order[j % m]];
                 // (a is an edge of its triangle from corner to next corner, so the strip runs it the other way)
