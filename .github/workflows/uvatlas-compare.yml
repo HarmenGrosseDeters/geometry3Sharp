@@ -149,7 +149,7 @@ jobs:
 
       - name: Build branch UVAtlasBenchmark
         run: |
-          dotnet build benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -v q
+          dotnet build benchmarks/UVAtlasBenchmark/UVAtlasBenchmark.csproj -c Release -p:RunAnalyzers=false -v q
 
       - name: Build origin/master library and harness (compare mode)
         if: inputs.mode == 'compare'
@@ -221,6 +221,7 @@ jobs:
 
       - name: Install dotnet-trace (profile mode)
         if: inputs.mode == 'profile'
+        working-directory: ${{ runner.temp }}
         run: |
           dotnet tool install --tool-path "$RUNNER_TEMP/tools" dotnet-trace
 
