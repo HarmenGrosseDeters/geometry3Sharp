@@ -126,6 +126,11 @@ namespace g3
         /// <summary> UV triangles of zero area whose surface triangle is not degenerate (0 unless Status is Failed) </summary>
         public int CollapsedTriangleCount;
         /// <summary>
+        /// with Pack = true, triangles whose UVs had exact zero area before packing (UVPacker.ZeroAreaInputTriangles, which includes collapsed triangles on non-degenerate surface triangles when Status is Failed);
+        /// with Pack = false, Overlap.DegenerateTriangles minus CollapsedTriangleCount (excludes collapsed triangles)
+        /// </summary>
+        public int ZeroAreaInputTriangles;
+        /// <summary>
         /// the same test of the UVs as stored in AtlasMesh (rounded to float). Rounding moves each UV by at most
         /// half a float ulp (6e-8 in the packed [0,1]^2; relative to the chart size with Pack = false), so its
         /// overlaps are at most that deep; they are reported, not failed.
@@ -246,7 +251,7 @@ namespace g3
         internal int RetryLimit = 4 * DefaultMaxCharts;
 
         // the result of another computation on the same input
-        void take(UVAtlasGenerator other)
+        internal void take(UVAtlasGenerator other)
         {
             Status = other.Status; Error = other.Error; AtlasMesh = other.AtlasMesh; UV = other.UV;
             AtlasToInputVertex = other.AtlasToInputVertex; AtlasToInputTriangle = other.AtlasToInputTriangle;
@@ -254,7 +259,7 @@ namespace g3
             ChartLimit = other.ChartLimit; ConeCount = other.ConeCount; ComponentCount = other.ComponentCount;
             InconsistentWindingEdges = other.InconsistentWindingEdges;
             ConeComponents = other.ConeComponents; SeamLength = other.SeamLength;
-            CollapsedTriangleCount = other.CollapsedTriangleCount; StoredOverlap = other.StoredOverlap;
+            CollapsedTriangleCount = other.CollapsedTriangleCount; ZeroAreaInputTriangles = other.ZeroAreaInputTriangles; StoredOverlap = other.StoredOverlap;
             FloatRoundingDefects = other.FloatRoundingDefects; Overlap = other.Overlap; Distortion = other.Distortion;
             Coverage = other.Coverage; AchievedPadding = other.AchievedPadding; PaddingLowered = other.PaddingLowered;
             Charts = other.Charts; ConeAttempts = other.ConeAttempts; SlimSkipped = other.SlimSkipped;
@@ -288,7 +293,7 @@ namespace g3
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null; ChartLimit = MaxCharts; limitStopped = false;
             UsedOutlinePacking = false;
-            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
+            ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = InconsistentWindingEdges = CollapsedTriangleCount = ZeroAreaInputTriangles = FloatRoundingDefects = 0; SlimSkipped = DistanceSplits = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
             Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
@@ -1463,6 +1468,7 @@ namespace g3
             Vector2d[] unitUV = null;           // unpacked UVs at unit scale, for Distortion (both sides of it at unit scale)
             UVOverlap preOverlap = null;
             int preCollapsed = 0;
+            int? packZeroArea = null;
             ParameterizationDistortion preDistortion = null;
             if (Pack) {
                 var packer = new UVPacker(atlas) { UV = UV, Padding = Padding, ScaleChartsToSurfaceArea = true };
@@ -1473,6 +1479,7 @@ namespace g3
                     Coverage = packer.Coverage;
                     AchievedPadding = packer.AchievedPadding;
                     PaddingLowered = !pr.Converged;
+                    packZeroArea = packer.ZeroAreaInputTriangles;
                     if (Method != Methods.SingleChart && Method != Methods.Cones) {
                         List<Chart> sCharts; DMesh3 sAtlas; Vector2d[] sBaseUV, sUV; int[] sToV, sToT, sChartOf; List<int[]> sDiscToT; List<ChartInfo> sInfos;
                         int sOverLimit; double sCov, sPad; bool sPadLow; UVOverlap sOv; UVPacker sPacker; ParameterizationResult sPr;
@@ -1497,6 +1504,7 @@ namespace g3
                             precomputedOverlap = sOv;
                             packer = sPacker;
                             pr = sPr;
+                            packZeroArea = sPacker.ZeroAreaInputTriangles;
                         }
                     }
                     if (UseOutlinePacking) {
@@ -1551,6 +1559,7 @@ namespace g3
                 }
             }
             CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
+            ZeroAreaInputTriangles = Pack ? (packZeroArea ?? 0) : Overlap.DegenerateTriangles - CollapsedTriangleCount;
             FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);
             bool overflow = false;
             foreach (int v in atlas.VertexIndices()) {
