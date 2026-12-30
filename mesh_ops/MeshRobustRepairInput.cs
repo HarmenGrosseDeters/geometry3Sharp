@@ -80,7 +80,7 @@ namespace gs
                     return null;
                 limit *= WeldSteps;
                 // (before the originals reach farther: closed ones do not, and their copies would stay behind as loose sheets)
-                if (first && keepCopies == false && still_open(input, rep, copy, onBoundary))
+                if (first && keepCopies == false)
                     find_copies(input, rep, tol, copy);
                 first = false;
             } while (limit < WeldSteps * tol && still_open(input, rep, copy, onBoundary));
@@ -164,7 +164,7 @@ namespace gs
             var copy = new bool[input.MaxTriangleID];
             bool welded = false;
             double limit = first_distance(input, tol);
-            if (weld_vertices(input, open, shortest, limit, rep, ref welded) == false || still_open(input, rep, copy, open) == false)
+            if (weld_vertices(input, open, shortest, limit, rep, ref welded) == false)
                 return null;
             find_copies(input, rep, tol, copy, false);
             List<int> found = input.TriangleIndices().Where(tid => copy[tid]).ToList();
@@ -316,7 +316,8 @@ namespace gs
             return i;
         }
 
-        // copy: the triangles of open pieces that lie within limit and a hundredth of their shortest edge of a triangle of a closed or larger piece and run the same way. The walls of a hollow space or a thin solid, which are
+        // copy: the triangles of open pieces that lie within limit and a hundredth of their shortest edge of a triangle of a closed or larger piece and run the same way, and closed pieces all of whose triangles do so
+        // beside an earlier closed one: the wall of a hollow space that is stored twice, eg, is none with both. The walls of a hollow space or a thin solid, which are
         // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is. Of several walls that close (a box in a box) every second one runs the same way again,
         // so a copy also has none that runs against it nearer than the one it repeats (on the other side there can be one, where the wall between has a hole), and no wall between the two, however that is cut into triangles
         static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy, bool bothWays = true)
@@ -332,17 +333,21 @@ namespace gs
             foreach (int tid in sides.Values)
                 if (tid >= 0)
                     open[piece[tid]] = true;
+            bool[] asked = closed_twins(input, piece, size, open, limit);
+            foreach (int tid in input.TriangleIndices())
+                asked[piece[tid]] |= open[piece[tid]];
             // (cells of the farthest distance asked for: with those of limit, all of a small model beside one far vertex would be in one)
             var near = new double[copy.Length];
             double farthest = 0;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero, x = Vector3d.Zero, y = Vector3d.Zero, z = Vector3d.Zero;
-            foreach (int tid in input.TriangleIndices())
-                if (open[piece[tid]]) {
-                    input.GetTriVertices(tid, ref a, ref b, ref c);
-                    near[tid] = Math.Min(limit, 0.01 * Math.Min(a.Distance(b), Math.Min(b.Distance(c), c.Distance(a))));
-                    if (near[tid] > farthest)       // (not for NaN)
-                        farthest = near[tid];
-                }
+            foreach (int tid in input.TriangleIndices()) {
+                if (asked[piece[tid]] == false)
+                    continue;
+                input.GetTriVertices(tid, ref a, ref b, ref c);
+                near[tid] = Math.Min(limit, 0.01 * Math.Min(a.Distance(b), Math.Min(b.Distance(c), c.Distance(a))));
+                if (near[tid] > farthest)       // (not for NaN)
+                    farthest = near[tid];
+            }
             if (!(farthest > 0))
                 return;
             var cells = new Dictionary<(long x, long y, long z), List<int>>();
@@ -356,7 +361,7 @@ namespace gs
             DMeshAABBTree3 tree = null;
             foreach (int tid in input.TriangleIndices()) {
                 int of = piece[tid], like = -1;
-                if (open[of] == false)
+                if (asked[of] == false)
                     continue;
                 input.GetTriVertices(tid, ref a, ref b, ref c);
                 (long x, long y, long z) at = cell(input.GetTriCentroid(tid));
@@ -366,7 +371,7 @@ namespace gs
                         continue;
                     foreach (int other in list) {
                         int o = piece[other];
-                        bool stays = o != of && (open[o] == false || size[o] > size[of] || (size[o] == size[of] && o < of));
+                        bool stays = o != of && (open[o] != open[of] ? open[of] : (open[of] && size[o] > size[of]) || (size[o] == size[of] && o < of));
                         input.GetTriVertices(other, ref x, ref y, ref z);
                         double alike = stays ? corner_distance(a, b, c, x, y, z) : double.PositiveInfinity, turned = corner_distance(a, b, c, x, z, y);
                         if (alike < same) {
@@ -374,7 +379,7 @@ namespace gs
                             like = other;
                         }
                         against = Math.Min(against, turned);
-                        if (bothWays && stays && turned <= BothWays * near[tid]) {
+                        if (bothWays && open[of] && stays && turned <= BothWays * near[tid]) {
                             copy[tid] = true;
                             break;
                         }
@@ -383,6 +388,40 @@ namespace gs
                 if (copy[tid] == false && same <= near[tid] && same <= against)
                     copy[tid] = wall_between(tree = tree ?? new DMeshAABBTree3(input, true), tid, like) == false;
             }
+            // (without some of its triangles a closed piece would be open)
+            var stay = new bool[copy.Length];
+            foreach (int tid in input.TriangleIndices())
+                stay[piece[tid]] |= copy[tid] == false && open[piece[tid]] == false;
+            foreach (int tid in input.TriangleIndices())
+                copy[tid] &= stay[piece[tid]] == false;
+        }
+
+        // the closed pieces that have as many triangles as another one and, up to limit, the same box: only they can be copies as a whole
+        static bool[] closed_twins(DMesh3 input, int[] piece, int[] size, bool[] open, double limit)
+        {
+            var twin = new bool[piece.Length];
+            var box = new Dictionary<int, AxisAlignedBox3d>();
+            foreach (int tid in input.TriangleIndices()) {
+                int of = piece[tid];
+                if (open[of])
+                    continue;
+                if (box.TryGetValue(of, out AxisAlignedBox3d b) == false)
+                    b = AxisAlignedBox3d.Empty;
+                b.Contain(input.GetTriBounds(tid));
+                box[of] = b;
+            }
+            // (in an oblique direction: many equal bodies often stand in rows along the axes. Fewer than four triangles close nothing)
+            var along = new Vector3d(1, 0.618, 0.382);
+            List<int> pieces = box.Keys.Where(i => size[i] > 3).OrderBy(i => size[i]).ThenBy(i => box[i].Min.Dot(along)).ThenBy(i => i).ToList();
+            for (int i = 0; i < pieces.Count; ++i)
+                for (int j = i + 1; j < pieces.Count && size[pieces[j]] == size[pieces[i]]; ++j) {
+                    AxisAlignedBox3d b = box[pieces[i]], c = box[pieces[j]];
+                    if (!(c.Min.Dot(along) - b.Min.Dot(along) <= 2 * limit))
+                        break;
+                    if ((c.Min - b.Min).MaxAbs <= limit && (c.Max - b.Max).MaxAbs <= limit)
+                        twin[pieces[i]] = twin[pieces[j]] = true;
+                }
+            return twin;
         }
 
         // does a triangle that runs against tid lie between it and like? Asked at its middle and near its corners: the wall can have a hole there too

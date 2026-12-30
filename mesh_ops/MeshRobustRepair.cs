@@ -1376,7 +1376,7 @@ namespace gs
         {
             DMesh3 given = Mesh;
             bool repeats = MeshRobustRepairRepeats.HasRepeats(given);
-            if (FullReading || plainReadingOnly || KeepRepeatsForTests || (repeats == false && given.IsClosed()))
+            if (FullReading || plainReadingOnly || KeepRepeatsForTests)
                 return apply_two_readings();
             DMesh3 reduced = repeats ? new DMesh3(given) : given;
             int dropped = repeats ? MeshRobustRepairRepeats.DropMistakes(reduced) : 0;
@@ -2576,7 +2576,7 @@ namespace gs
 
         /// <summary>
         /// the triangles the last Apply() dropped from its input before it read it, because the file stores them more than once (the same three corner
-        /// positions, bit for bit, or a copy up to a hundredth of its shortest edge apart in a file of loose triangles that is closed without the copies). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
+        /// positions, bit for bit, or a copy up to a hundredth of its shortest edge apart in a file that is closed without the copies: single loose triangles, or a whole closed wall). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
         /// around them needs exactly one (a sheet without thickness and the face where two solids touch stay)
         /// </summary>
         public int RepeatedTrianglesDropped { get; private set; }

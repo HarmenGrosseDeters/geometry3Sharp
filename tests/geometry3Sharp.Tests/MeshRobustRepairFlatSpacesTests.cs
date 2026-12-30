@@ -279,6 +279,104 @@ namespace geometry3Sharp.Tests
             Assert.Equal(48, MeshRobustRepair.OrientedReference(Doubled(walls, t => t < 12, 0.01, 0, t => false, false)).TriangleCount);
         }
 
+        static DMesh3 LooseIf(bool loose, DMesh3 m) => loose ? Doubled(m, t => false, 0, 0, t => false, false) : m;
+
+        // both walls close, and none of them is the wall of the space if both are read: the space came out filled
+        [Theory]
+        [InlineData(1e-6, true)]
+        [InlineData(1e-6, false)]
+        [InlineData(0.02, true)]
+        [InlineData(0.02, false)]
+        [InlineData(-0.02, true)]
+        [InlineData(-0.02, false)]
+        public void AHollowSpaceWhoseWallIsStoredTwice_StaysHollow(double apart, bool loose)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+                MeshEditor.Append(m, Box(Vector3d.One, 9 * Vector3d.One, true));
+                MeshEditor.Append(m, Box((1 + apart) * Vector3d.One, (9 - apart) * Vector3d.One, true));
+                MeshRobustRepair repair = Repaired(Invariance.Transformed(LooseIf(loose, m), s));
+                Assert.InRange(Invariance.Volume(Invariance.MappedBack(repair.Mesh, s)), 487.9, 488.1);
+                Assert.Equal((12, MeshRobustRepair.Losses.None), (repair.RepeatedTrianglesDropped, repair.ResultLosses));
+            }
+        }
+
+        [Theory]
+        [InlineData(0.02, true)]
+        [InlineData(0.02, false)]
+        [InlineData(-0.02, true)]
+        [InlineData(-0.02, false)]
+        public void ABodyWhoseOuterWallIsStoredTwice_IsRight(double apart, bool loose)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            MeshEditor.Append(m, Box(apart * Vector3d.One, (10 - apart) * Vector3d.One, false));
+            MeshEditor.Append(m, Box(3 * Vector3d.One, 7 * Vector3d.One, true));
+            MeshRobustRepair repair = Repaired(LooseIf(loose, m));
+            Assert.InRange(Invariance.Volume(repair.Mesh), 935.9, 936.1);
+            Assert.Equal((12, MeshRobustRepair.Losses.None), (repair.RepeatedTrianglesDropped, repair.ResultLosses));
+        }
+
+        // one triangle is stored twice bit for bit, and the wall a little apart
+        [Fact]
+        public void BothKindsOfCopies_AreLeftOut()
+        {
+            DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            MeshEditor.Append(m, Box(Vector3d.One, 9 * Vector3d.One, true));
+            MeshEditor.Append(m, Box(1.02 * Vector3d.One, 8.98 * Vector3d.One, true));
+            MeshRobustRepair repair = Repaired(Doubled(m, t => t == 0, 0, 0, t => false, false));
+            Assert.InRange(Invariance.Volume(repair.Mesh), 487.9, 488.1);
+            Assert.Equal((13, MeshRobustRepair.Losses.None), (repair.RepeatedTrianglesDropped, repair.ResultLosses));
+        }
+
+        // the reading knows them, but in the mesh they can be the other side of a sheet
+        [Fact]
+        public void CopiesThatRunTheOtherWay_StayInTheMesh()
+        {
+            MeshRobustRepair repair = Repaired(Doubled(Box(Vector3d.Zero, 10 * Vector3d.One, false), t => t < 3, 1e-6, 0, t => false, true));
+            Assert.InRange(Invariance.Volume(repair.Mesh), 999.9, 1000.1);
+            Assert.Equal(0, repair.RepeatedTrianglesDropped);
+        }
+
+        // the same box and as many triangles, and most of them have a near one in the other body
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AClosedBodyThatIsPartlyLikeAnother_IsNoCopy(bool loose)
+        {
+            DMesh3 grid(double inset, double dent)
+            {
+                DMesh3 g = new DMesh3(new GridBox3Generator { Box = new Box3d(5 * Vector3d.One, (5 - inset) * Vector3d.One), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh(), false, MeshComponents.None);
+                int top = g.VertexIndices().First(v => g.GetVertex(v).Distance(new Vector3d(5, 5, 10 - inset)) < 1e-9);
+                g.SetVertex(top, g.GetVertex(top) - dent * Vector3d.AxisZ);
+                return g;
+            }
+            DMesh3 m = grid(0, 2);
+            MeshEditor.Append(m, grid(0.01, 0));
+            var repair = new MeshRobustRepair(LooseIf(loose, m));
+            repair.Apply();
+            Assert.Equal(0, repair.RepeatedTrianglesDropped);
+            Assert.InRange(Invariance.Volume(repair.Mesh), 990, 1000);
+        }
+
+        // a body that fills the space, two bodies of which one is longer, and a thin shell are no copies
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AClosedBodyBesideAnother_IsNoCopy(bool loose)
+        {
+            DMesh3 filled = Box(Vector3d.Zero, 10 * Vector3d.One, false), shell = Box(Vector3d.Zero, 10 * Vector3d.One, false), partly = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            MeshEditor.Append(filled, Box(Vector3d.One, 9 * Vector3d.One, true));
+            MeshEditor.Append(filled, Box(1.000001 * Vector3d.One, 8.999999 * Vector3d.One, false));
+            MeshEditor.Append(shell, Box(0.02 * Vector3d.One, 9.98 * Vector3d.One, true));
+            MeshEditor.Append(shell, Box(0.04 * Vector3d.One, 9.96 * Vector3d.One, false));
+            MeshEditor.Append(partly, Box(new Vector3d(0.001, 0.001, 0.001), new Vector3d(9.999, 9.999, 12), false));
+            foreach (DMesh3 m in new[] { filled, shell, partly }) {
+                var repair = new MeshRobustRepair(LooseIf(loose, m));
+                repair.Apply();
+                Assert.Equal(0, repair.RepeatedTrianglesDropped);
+            }
+        }
+
         // two cubes that touch along a face, loose triangles with noise at their corners, some stored twice a little apart
         static DMesh3 TouchingCubes(int cells, int every, double apart, double noise)
         {
