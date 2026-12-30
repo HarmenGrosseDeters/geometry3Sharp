@@ -379,5 +379,49 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(par.UV[i].y), BitConverter.DoubleToInt64Bits(ser.UV[i].y));
             }
         }
+
+        [Fact]
+        public void ChartMerge_ScaleCapGuardPreventsAtlasCoverageCollapse()
+        {
+            // Disconnected 1x1x1 box plus a slender hinged 16-panel ribbon (1.0 x 0.05 panels, alternating 25 deg folds).
+            // Merging the ribbon panels creates a long strip whose area-normalized length exceeds 1.25 * usableSide and
+            // caps the scale of the entire atlas (lowering coverage well below the guarded layout).
+            DMesh3 mesh = ScaledBox(1.0, 1.0, 1.0, 2);
+            double panelLen = 1.0, panelW = 0.05, x = 3.0, z = 0.0;
+            int prev0 = mesh.AppendVertex(new Vector3d(x, 0.0, z));
+            int prev1 = mesh.AppendVertex(new Vector3d(x, panelW, z));
+            for (int p = 0; p < 16; ++p) {
+                double ang = (p % 2 == 0 ? 1.0 : -1.0) * 25.0 * Math.PI / 180.0;
+                x += panelLen * Math.Cos(ang);
+                z += panelLen * Math.Sin(ang);
+                int next0 = mesh.AppendVertex(new Vector3d(x, 0.0, z));
+                int next1 = mesh.AppendVertex(new Vector3d(x, panelW, z));
+                mesh.AppendTriangle(prev0, next0, next1);
+                mesh.AppendTriangle(prev0, next1, prev1);
+                prev0 = next0;
+                prev1 = next1;
+            }
+
+            var unguarded = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxNormalAngle = 20,
+                UseMergeScaleGuard = false
+            };
+            var guarded = new UVAtlasGenerator(mesh) {
+                Method = UVAtlasGenerator.Methods.Charts,
+                MaxNormalAngle = 20,
+                UseMergeScaleGuard = true
+            };
+
+            Assert.True(unguarded.Compute(), unguarded.Error);
+            Assert.True(guarded.Compute(), guarded.Error);
+
+            Assert.True(guarded.Coverage > unguarded.Coverage + 0.05,
+                $"expected scale-cap guard to prevent coverage collapse: guarded={guarded.Coverage:F4} vs unguarded={unguarded.Coverage:F4}");
+            Assert.Equal(0, guarded.Overlap.OverlappingPairs);
+            Assert.Equal(0, guarded.Overlap.InvertedTriangles);
+            Assert.Equal(0, guarded.CollapsedTriangleCount);
+            Assert.True(MeshDiscCut.IsDiscs(guarded.AtlasMesh, out string why), why);
+        }
     }
 }
