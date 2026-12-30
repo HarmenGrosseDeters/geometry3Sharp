@@ -40,7 +40,7 @@ namespace g3
         double frame_error_limit(double limit)
         {
             // (no limit stays no limit: MaxValue multiplied by a small scale four times would become 0)
-            if (quadricScale == 1 || !(limit < double.MaxValue))
+            if (limitInFrame || quadricScale == 1 || !(limit < double.MaxValue))
                 return limit;
             int powers = AreaWeightedQuadrics ? 4 : 2;
             for (int i = 0; i < powers; i++)

@@ -163,7 +163,7 @@ namespace geometry3Sharp.Tests
             SolidBooleanReport q = Run(byError);
             Assert.Equal(SolidBooleanStopReason.TargetReached, q.StopReason);
             Assert.Equal(0, q.TargetTriangles);
-            Assert.Equal(2222, q.ResultTriangles);     // (from 2220 for #4644; over 100 slightly moved spheres 12 results have fewer triangles and 1, this one, more)
+            Assert.Equal(2222, q.ResultTriangles);     // (from 2220 for #4644: over 500 slightly moved spheres the counts differ by 0.003 % on average)
             Assert.Equal("criterion reached", q.StopDetail);
         }
 

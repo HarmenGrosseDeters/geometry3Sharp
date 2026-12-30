@@ -17,6 +17,7 @@ namespace g3
             NonFiniteVertices = 0;
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            reset_patch_status();
             largestError = 0;
             inputSamples = null;
             TargetReached = true;
@@ -121,6 +122,16 @@ namespace g3
             return Math.Sqrt(evaluate(ref q, p) / weight) / quadricScale;
         }
 
+        // an edge whose best point is too far outside goes back into the queue with the best point on itself, which never is
+        void queue_with_point_on_edge(int eid)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            QuadricError q = EdgeQuadrics[eid].q;
+            Vector3d onEdge = best_on_edge(ref q, ev.a, ev.b);
+            EdgeQuadrics[eid] = new QEdge(eid, ref q, ref onEdge);
+            EdgeQueue.Insert(eid, queue_priority(eid, evaluate(ref q, onEdge)));
+        }
+
         void count_non_finite()
         {
             int n = 0;
@@ -153,11 +164,18 @@ namespace g3
             init_localized_masks();
 
             begin_setup();
+            bool patches = use_patches();
             ensure_deviation_reference();
-            ensure_triangle_grid();
-            ensure_parts();
+            if (patches == false) {
+                ensure_triangle_grid();
+                ensure_parts();
+            }
             ensure_obstacle_deg_cache();
-            if (replayed == false) {
+            if (patches) {
+                patchCancelled = false;
+                patchCaller = Environment.CurrentManagedThreadId;
+                setup_in_parallel();
+            } else if (replayed == false) {
                 Precompute();
                 ensure_reference_normals();
                 if (Cancelled())
@@ -166,6 +184,20 @@ namespace g3
             }
             if (Cancelled())
                 return;
+            begin_step_back();
+            if (patches) {
+                if (reduce_in_patches_checked() == false)
+                    return;
+                if (ReduceMode == TargetModes.TriangleCount && mesh.TriangleCount <= TargetCount) {
+                    end_setup();
+                    Reproject();
+                    end_pass();
+                    return;
+                }
+                // (what is left: a few collapses, or those at the borders of the last patches)
+                ensure_triangle_grid();
+                ensure_parts();
+            }
             InitializeQueue();
             if (Cancelled())
                 return;
@@ -193,7 +225,6 @@ namespace g3
                     return;
             }
             int collapsedOps = 0;
-            begin_step_back();
             bowtieState = new sbyte[mesh.MaxVertexID];
             bowtieStamp = mesh.ShapeTimestamp;
             try {
@@ -229,12 +260,7 @@ namespace g3
                     enforceQuadricBudget = false;
                 }
                 if (result == ProcessResult.Ignored_TooFarOutside) {
-                    // (back into the queue with the best point on the edge, which is never too far outside)
-                    Index2i ev = mesh.GetEdgeV(eid);
-                    QuadricError q = EdgeQuadrics[eid].q;
-                    Vector3d onEdge = best_on_edge(ref q, ev.a, ev.b);
-                    EdgeQuadrics[eid] = new QEdge(eid, ref q, ref onEdge);
-                    EdgeQueue.Insert(eid, queue_priority(eid, evaluate(ref q, onEdge)));
+                    queue_with_point_on_edge(eid);
                 } else if (result == ProcessResult.Ok_Collapsed) {
                     if (pairKept2 >= 0) {
                         // an edge and its twin edge: each kept vertex gets the quadrics of its own sheet
@@ -286,6 +312,7 @@ namespace g3
             end_pass();
             } finally {
                 end_step_back();
+                patchCaller = 0;
                 activeProgress = prevProgress;
             }
         }
@@ -368,6 +395,7 @@ namespace g3
             // (this pass is not checked: nothing of an earlier reduction is left standing)
             CheckStatus = ReducerCheckStatus.NotChecked;
             CrossingPairsLeft = 0;
+            reset_patch_status();
             largestError = 0;
             inputSamples = null;
             TargetReached = true;
