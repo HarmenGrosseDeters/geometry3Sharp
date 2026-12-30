@@ -123,7 +123,10 @@ namespace g3
         public double SeamLength;
         /// <summary> UV triangles of zero area whose surface triangle is not degenerate (0 unless Status is Failed) </summary>
         public int CollapsedTriangleCount;
-        /// <summary> triangles whose UVs had exact zero area before packing (UVPacker.ZeroAreaInputTriangles), or without packing (Overlap.DegenerateTriangles minus CollapsedTriangleCount) </summary>
+        /// <summary>
+        /// with Pack = true, triangles whose UVs had exact zero area before packing (UVPacker.ZeroAreaInputTriangles, which includes collapsed triangles on non-degenerate surface triangles when Status is Failed);
+        /// with Pack = false, Overlap.DegenerateTriangles minus CollapsedTriangleCount (excludes collapsed triangles)
+        /// </summary>
         public int ZeroAreaInputTriangles;
         /// <summary>
         /// the same test of the UVs as stored in AtlasMesh (rounded to float). Rounding moves each UV by at most
@@ -246,7 +249,7 @@ namespace g3
         internal int RetryLimit = 4 * DefaultMaxCharts;
 
         // the result of another computation on the same input
-        void take(UVAtlasGenerator other)
+        internal void take(UVAtlasGenerator other)
         {
             Status = other.Status; Error = other.Error; AtlasMesh = other.AtlasMesh; UV = other.UV;
             AtlasToInputVertex = other.AtlasToInputVertex; AtlasToInputTriangle = other.AtlasToInputTriangle;

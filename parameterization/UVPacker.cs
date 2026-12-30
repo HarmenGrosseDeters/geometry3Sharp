@@ -311,7 +311,7 @@ namespace g3
 
         // UV triangles of the placed charts that overlap (within a chart), flip or collapse, but do not in the
         // input UVs: defects of the input itself (overlapping or mirrored input charts) are not the packer's
-        class Defects
+        internal class Defects
         {
             public List<Index2i> Pairs = new List<Index2i>();
             public List<int> Triangles = new List<int>();
@@ -322,7 +322,7 @@ namespace g3
         // orientation of each triangle in the input UVs (during Compute)
         int[] inputOrientation;
 
-        Defects roundingDefects(IList<Vector2d> uv, Vector2d[] outUV)
+        internal Defects roundingDefects(IList<Vector2d> uv, Vector2d[] outUV)
         {
             var d = new Defects();
             // single triangles: the orientation changed (mirrored, clockwise input charts included)
@@ -343,6 +343,8 @@ namespace g3
                 // A zero-area input triangle that rounds to negative orientation fails exact overlap checks
                 // (eg 84131.stl: collinear 3D triangle rotated by ContMinBox2). Unrotate/repair it; a positive
                 // non-overlapping rounding is harmless unless it overlaps another triangle in the chart.
+                // Note: a lone collinear triangle chart that still rounds negative honestly reports RemainingDefects > 0
+                // because restoreSides skips a == b when want == 0.
                 if (s != 0 ? so != s : so < 0)
                     d.Triangles.Add(tid);
             }
@@ -384,7 +386,7 @@ namespace g3
         // the vertices of each defect triangle (pair) that changed sides relative to an edge of the other (or the
         // opposite edge of its own) triangle are moved back to their side in uv, a few ulps at a time, checked with
         // exact predicates. A round that does not reduce the defects is undone.
-        int repairRounding(IList<Vector2d> uv, Vector2d[] outUV, Defects defects)
+        internal int repairRounding(IList<Vector2d> uv, Vector2d[] outUV, Defects defects)
         {
             for (int round = 0; round < 8 && defects.Total > 0; ++round) {
                 Vector2d[] before = (Vector2d[])outUV.Clone();
