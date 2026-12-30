@@ -132,12 +132,12 @@ jobs:
         run: |
           git init -q --bare D:/push.git
           $env:GIT_CONFIG_COUNT = "1"; $env:GIT_CONFIG_KEY_0 = "url.D:/push.git.pushInsteadOf"; $env:GIT_CONFIG_VALUE_0 = "https://github.com/HarmenGrosseDeters/geometry3Sharp.git"
-          (Get-Content -Raw benchmarks/MeshAutoRepairThingi/laptop/block-two.ps1).Replace("COMMIT", $env:REF).Replace('$jobs = 14', '$jobs = 2') | Set-Content -Encoding ascii D:/block.ps1
+          (Get-Content -Raw benchmarks/MeshAutoRepairThingi/laptop/block-two.ps1).Replace("@SHA@", $env:REF).Replace('$jobs = 14', '$jobs = 2') | Set-Content -Encoding ascii D:/block.ps1
           $g3files = [int]$env:COUNT; $g3hours = 0.2
           . D:/block.ps1
           $b = git -C D:/push.git branch --list "runs/*" --format "%(refname:short)"; "branch: $b"
           if (-not $b) { exit 1 }
-          git -C D:/push.git show "${b}:repair-two-answers/summary.md"; git -C D:/push.git show "${b}:repair-two-answers/environment.txt"; git -C D:/push.git log -1 --format="%an %ae" $b
+          git -C D:/push.git show "${b}:repair-two-answers/summary.md"; git -C D:/push.git show "${b}:repair-two-answers/environment.txt"; git -C D:/push.git log -1 --format="%an %ae %cn %ce" $b
           git -C D:/push.git show "${b}:repair-two-answers/rows.jsonl"
 
   measure:

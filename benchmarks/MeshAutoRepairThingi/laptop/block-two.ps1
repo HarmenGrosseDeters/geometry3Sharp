@@ -1,6 +1,6 @@
 & {
 $g = "D:/g3"; $jobs = 14; $hours = $(if ($g3hours) { $g3hours } else { 3 }); $files = $(if ($g3files) { $g3files } else { 0 })      # $hours: how long it runs. $files: 0 = as many as fit
-$commit = "COMMIT"      # both versions of the repair and the scripts
+$commit = "@SHA@"      # both versions of the repair and the scripts
 New-Item -ItemType Directory -Force "$g/tmp", "$g/two" | Out-Null
 $env:TEMP = "$g/tmp"; $env:TMP = "$g/tmp"
 $env:NUGET_PACKAGES = "$g/nuget"; $env:NUGET_HTTP_CACHE_PATH = "$g/nuget-http"; $env:NUGET_PLUGINS_CACHE_PATH = "$g/nuget-plugins"
