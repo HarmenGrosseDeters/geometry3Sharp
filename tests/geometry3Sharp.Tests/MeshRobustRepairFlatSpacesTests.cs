@@ -174,8 +174,9 @@ namespace geometry3Sharp.Tests
                 Vector3d a = m.GetTriVertex(t, 0) + noise * move(), b = m.GetTriVertex(t, 1) + noise * move(), c = m.GetTriVertex(t, 2) + noise * move(), by = apart * move().Normalized;
                 loose.AppendTriangle(loose.AppendVertex(a), loose.AppendVertex(b), loose.AppendVertex(c));
                 if (twice(t) == false) continue;
-                if (turned) loose.AppendTriangle(loose.AppendVertex(b + by), loose.AppendVertex(a + by), loose.AppendVertex(c + by));
-                else loose.AppendTriangle(loose.AppendVertex(a + by), loose.AppendVertex(b + by), loose.AppendVertex(c + by));
+                if (turned) (a, b) = (b, a);
+                for (int first = t % 3; first > 0; --first) (a, b, c) = (b, c, a);      // (a copy can begin at another corner)
+                loose.AppendTriangle(loose.AppendVertex(a + by), loose.AppendVertex(b + by), loose.AppendVertex(c + by));
             }
             return loose;
         }
@@ -195,16 +196,160 @@ namespace geometry3Sharp.Tests
             return loose;
         }
 
-        // and the ids that the reading gives are still those of its triangles
-        [Fact]
-        public void TheReading_LeavesOutCopies_AndKnowsItsTriangles()
+        // of walls that lie close behind each other every second one runs the same way: a wall that is open in the file (corners a little apart, or without one triangle) is still no copy of the next but one
+        [Theory]
+        [InlineData(1e-5, -1, false)]
+        [InlineData(0, 3, true)]        // (refused at every thickness of the walls: a hole in one of the outer two leaves the nesting open)
+        [InlineData(0, 51, true)]
+        [InlineData(0, 100, false)]
+        [InlineData(0, 150, false)]
+        public void AThinBoxInAThinBox_KeepsAllItsWalls(double noise, int missing, bool refused)
         {
-            DMesh3 input = WithCopies(Box(Vector3d.Zero, 20 * Vector3d.One, false), 3, 1e-9, -1, -1);
+            var walls = new DMesh3();
+            double volume = 0;
+            for (int i = 0; i < 4; ++i) {       // (48 triangles each)
+                double half = 5 - 0.005 * i;
+                var box = new DMesh3(new GridBox3Generator { Box = new Box3d(Vector3d.Zero, half * Vector3d.One), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh(), false, MeshComponents.None);
+                Assert.Equal(48, box.TriangleCount);
+                if (Invariance.Volume(box) < 0 != (i % 2 == 1)) box.ReverseOrientation();
+                MeshEditor.Append(walls, box);
+                volume += (i % 2 == 0 ? 8 : -8) * half * half * half;
+            }
+            var repair = new MeshRobustRepair(Loose(walls, noise, missing));
+            Assert.Equal(refused == false, repair.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.InRange(Invariance.Volume(repair.Mesh), volume - 0.05, volume + 0.05);
+        }
+
+        // and the ids that the reading gives are still those of its triangles
+        [Theory]
+        [InlineData(1e-9)]      // (left out by without_repeats)
+        [InlineData(1e-3)]      // (by find_copies)
+        public void TheReading_LeavesOutCopies_AndKnowsItsTriangles(double apart)
+        {
+            DMesh3 input = WithCopies(Box(Vector3d.Zero, 20 * Vector3d.One, false), 3, apart, -1, -1);
             DMesh3 read = MeshRobustRepair.OrientedReference(input, out int[] ids);
             Assert.True(read.IsClosed());
             Assert.Equal(12, read.TriangleCount);
             foreach (int t in read.TriangleIndices())
-                Assert.True(read.GetTriCentroid(t).Distance(input.GetTriCentroid(ids[t])) < 1e-6);
+                Assert.True(read.GetTriCentroid(t).Distance(input.GetTriCentroid(ids[t])) < 1e-6 + 2 * apart);
+        }
+
+        // nothing to weld in the closed body: the copy beside it is left out all the same
+        [Fact]
+        public void ACopyBesideABodyWithSharedCorners_IsLeftOut()
+        {
+            DMesh3 input = Box(Vector3d.Zero, 20 * Vector3d.One, false);
+            Vector3d by = new Vector3d(1e-3, 2e-3, 1e-3);
+            input.AppendTriangle(input.AppendVertex(input.GetTriVertex(5, 0) + by), input.AppendVertex(input.GetTriVertex(5, 1) + by), input.AppendVertex(input.GetTriVertex(5, 2) + by));
+            DMesh3 read = MeshRobustRepair.OrientedReference(input);
+            Assert.Equal(12, read.TriangleCount);
+            Assert.True(read.IsClosed());
+        }
+
+        // how near a copy lies goes by its own size: the last triangles of the file are those of a small open box
+        [Fact]
+        public void ALargeCopyInAFileThatEndsWithSmallTriangles_IsLeftOut()
+        {
+            DMesh3 input = Doubled(Box(Vector3d.Zero, 20 * Vector3d.One, false), t => t == 4, 0.1, 0, t => false, false);
+            MeshEditor.Append(input, Loose(Box(new Vector3d(30, 0, 0), new Vector3d(30.5, 0.5, 0.5), false), 0, 3));
+            Assert.Equal(12 + 11, MeshRobustRepair.OrientedReference(input).TriangleCount);
+        }
+
+        // copies that are left out do not say what is still open: their corners would draw those of the hole's rim to the other wall
+        [Theory]
+        [InlineData(4)]
+        [InlineData(1)]
+        public void CopiesBesideAHoleInAThinWall_MoveNothing(int every)
+        {
+            DMesh3 cube = Cube("wall", 0.05);
+            Func<int, bool> gone = t => t == 13 || t == 14;
+            DMesh3 read = MeshRobustRepair.OrientedReference(Doubled(cube, t => t % every == 0, 1e-3, 1e-5, gone, false));
+            Assert.Equal(22, read.TriangleCount);
+            Assert.Equal(Invariance.Volume(MeshRobustRepair.OrientedReference(Doubled(cube, t => false, 0, 1e-5, gone, false))), Invariance.Volume(read), 1);
+        }
+
+        // a wall that runs the other way is a copy only within a millionth of the edges: this one is at 4 millionths
+        [Fact]
+        public void AWallAgainstAnother_IsNoCopy()
+        {
+            Assert.Equal(23, MeshRobustRepair.OrientedReference(Loose(Cube("wall", 5e-5), 0, 13)).TriangleCount);
+        }
+
+        // the wall between two that run the same way can be of the same open plate, or of a smaller open piece
+        [Fact]
+        public void TheWallBetween_CountsAlsoInAnOpenPiece()
+        {
+            DMesh3 plates = Box(Vector3d.Zero, new Vector3d(20, 20, 0.02), false);
+            MeshEditor.Append(plates, Box(new Vector3d(0, 0, 0.04), new Vector3d(20, 20, 0.06), false));
+            foreach (int t in plates.TriangleIndices().Where(t => t >= 12 && Math.Abs(plates.GetTriNormal(t).z) > 0.9))
+                Assert.Equal(23, MeshRobustRepair.OrientedReference(Loose(plates, 0, t)).TriangleCount);
+            // (a plate close under the top of a body: its other side, here cut into the same triangles, is nearer than that, though not between the two)
+            DMesh3 under = Box(Vector3d.Zero, 20 * Vector3d.One, false), plate = Box(new Vector3d(0, 0, 19.89), new Vector3d(20, 20, 19.94), false);
+            foreach (int t in plate.TriangleIndices().ToArray()) {
+                if (plate.GetTriNormal(t).z < -0.9) plate.RemoveTriangle(t);
+                if (plate.IsTriangle(t) == false || plate.GetTriNormal(t).z < 0.9) continue;
+                Vector3d down = new Vector3d(0, 0, -0.05);
+                plate.AppendTriangle(plate.AppendVertex(plate.GetTriVertex(t, 0) + down), plate.AppendVertex(plate.GetTriVertex(t, 2) + down), plate.AppendVertex(plate.GetTriVertex(t, 1) + down));
+            }
+            MeshEditor.Append(under, plate);
+            Assert.Equal(23, MeshRobustRepair.OrientedReference(Loose(under, 0, under.TriangleIndices().First(t => t >= 12 && Math.Abs(under.GetTriNormal(t).x) > 0.9))).TriangleCount);
+            // (three walls, the second without its top, the third without half its bottom: only behind the missing top nothing shows that the third is no copy of the first)
+            DMesh3 walls = Cube("wall", 0.01);
+            MeshEditor.Append(walls, Box(0.02 * Vector3d.One, 19.98 * Vector3d.One, false));
+            int[] missing = walls.TriangleIndices().Where(t => t >= 12 && t < 24 && walls.GetTriCentroid(t).z > 19.9).Append(walls.TriangleIndices().First(t => t >= 24 && walls.GetTriCentroid(t).z < 0.1)).ToArray();
+            Assert.Equal(12 + 10 + 9, MeshRobustRepair.OrientedReference(Loose(walls, 0, missing)).TriangleCount);
+            // with a fourth wall, open too, there is one that runs against the third as near on its other side (the fourth itself has none behind the half that the third lacks)
+            MeshEditor.Append(walls, Box(0.03 * Vector3d.One, 19.97 * Vector3d.One, true));
+            missing = missing.Concat(walls.TriangleIndices().Where(t => t >= 36 && walls.GetTriCentroid(t).x < 0.1)).ToArray();
+            Assert.Equal(12 + 10 + 11 + 9, MeshRobustRepair.OrientedReference(Loose(walls, 0, missing)).TriangleCount);
+        }
+
+        // and it can be cut into other triangles, some of them missing in front of the middle or everywhere else
+        [Theory]
+        [InlineData(0, 2, 0)]
+        [InlineData(2, 99, 1)]      // (nothing is left before the other half of the top)
+        public void TheWallBetween_CountsAlsoWithOtherTriangles(double from, double to, int lost)
+        {
+            DMesh3 walls = Box(Vector3d.Zero, 20 * Vector3d.One, false), second = new GridBox3Generator { Box = new Box3d(10 * Vector3d.One, 9.99 * Vector3d.One), EdgeVertices = 5, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(second) > 0) second.ReverseOrientation();
+            MeshEditor.Append(walls, second);
+            int first = walls.TriangleCount;
+            MeshEditor.Append(walls, Box(0.02 * Vector3d.One, 19.98 * Vector3d.One, false));
+            Vector3d middle = walls.GetTriCentroid(walls.TriangleIndices().First(t => t >= first && walls.GetTriCentroid(t).z > 19.9));
+            int[] missing = walls.TriangleIndices().Where(t => t >= 12 && t < first && walls.GetTriCentroid(t).z > 19.9 && walls.GetTriCentroid(t).Distance(middle) >= from && walls.GetTriCentroid(t).Distance(middle) < to).Append(walls.TriangleIndices().First(t => t >= first && walls.GetTriCentroid(t).z < 0.1)).ToArray();
+            Assert.InRange(missing.Length, 2, first - 13);
+            Assert.Equal(walls.TriangleCount - missing.Length - lost, MeshRobustRepair.OrientedReference(Loose(walls, 0, missing)).TriangleCount);
+        }
+
+        // nor does a sheet that runs across count, eg a rib
+        [Fact]
+        public void ACopyBesideARib_IsLeftOut()
+        {
+            DMesh3 input = Loose(Box(Vector3d.Zero, 20 * Vector3d.One, false));
+            int top = input.TriangleIndices().First(t => input.GetTriCentroid(t).z > 19.9);
+            Vector3d by = new Vector3d(0.1, 0, 0), c = input.GetTriCentroid(top) + 0.5 * by;
+            input.AppendTriangle(input.AppendVertex(input.GetTriVertex(top, 0) + by), input.AppendVertex(input.GetTriVertex(top, 1) + by), input.AppendVertex(input.GetTriVertex(top, 2) + by));
+            input.AppendTriangle(input.AppendVertex(c + new Vector3d(0, -3, -3)), input.AppendVertex(c + new Vector3d(0, 3, -3)), input.AppendVertex(c + new Vector3d(0, 0, 3)));
+            Assert.Equal(12 + 1, MeshRobustRepair.OrientedReference(input).TriangleCount);
+        }
+
+        // a face of a second body that touches there is no wall between a triangle and its copy
+        [Fact]
+        public void ACopyWhereAnotherBodyTouches_IsLeftOut()
+        {
+            DMesh3 two = Box(Vector3d.Zero, 20 * Vector3d.One, false);
+            MeshEditor.Append(two, Box(new Vector3d(20, 0, 0), new Vector3d(40, 20, 20), false));
+            Assert.Equal(MeshRobustRepair.OrientedReference(Loose(two)).TriangleCount, MeshRobustRepair.OrientedReference(Doubled(two, t => t < 12, 0.01, 0, t => false, false)).TriangleCount);
+        }
+
+        // farther apart than a hundredth of the edges two walls that run the same way are two walls, also without one between them
+        [Fact]
+        public void AWallFartherAwayThanAHundredth_IsNoCopy()
+        {
+            DMesh3 two = Box(Vector3d.Zero, 20 * Vector3d.One, false);
+            MeshEditor.Append(two, Box(0.3 * Vector3d.One, 19.7 * Vector3d.One, false));
+            Assert.Equal(23, MeshRobustRepair.OrientedReference(Loose(two, 0, 13)).TriangleCount);
         }
     }
 }
