@@ -183,7 +183,10 @@ Cases where the library reports success and the result can be wrong:
 - `MeshRobustRepair` can remove thin walls of web and game models (up to 10 % of the surface) and still report success.
   `ResultLosses` says so from 0.1 % of the input's surface on (`SmallLossMarkShare`); smaller losses have no mark.
 - `MeshRobustRepair` reads walls or copies that lie very near each other as one and can fill the space between them, or
-  give a very thin plate many times its thickness, without a mark ([#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680), [#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)).
+  give a very thin plate many times its thickness ([#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680), [#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)). Such a result is marked
+  `ThickenedSurface` or `NarrowSpace` where it has more than 1.25 times the volume of the solids in a careful reading of
+  the file. Most are marked, some are not (11 of 64 wrong results on built files); smaller fills and results that lose
+  volume have no mark. Seen on built files only.
 - `MeshRobustRepair` and `MeshAutoRepair` can close a space that was open to the outside and make it a hollow space. It is marked
   (`UnclearHollowSpace`, `NarrowSpace`, `DoubtfulHollowSpaces`) where the lid has at least 0.1 % of the surface; smaller ones are not
   ([#4679](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4679)).
@@ -245,4 +248,4 @@ For `<Description>` of `geometry3Sharp_netstandard.csproj` (now "C# library for 
 
 ## Before publishing (not part of the notes)
 
-The steps are in [release-github.md](release-github.md), section 4. Limits last checked on 2026-12-30 against `d1665b1b`.
+The steps are in [release-github.md](release-github.md), section 4. Limits last checked on 2026-12-30 against `3ecfd45d8` and pull request #4740 (`891acefa`).
