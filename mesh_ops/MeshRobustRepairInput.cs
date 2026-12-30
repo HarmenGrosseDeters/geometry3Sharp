@@ -269,7 +269,7 @@ namespace gs
 
         // copy: the triangles of open pieces that lie within limit and a hundredth of their shortest edge of a triangle of a closed or larger piece and run the same way. The walls of a hollow space or a thin solid, which are
         // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is. Of several walls that close (a box in a box) every second one runs the same way again,
-        // so a copy also has none that runs against it nearer than the one it repeats
+        // so a copy also has none that runs against it nearer than the one it repeats (on the other side there can be one, where the wall between has a hole), and no wall between the two, however that is cut into triangles
         static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy)
         {
             var piece = new int[copy.Length];
@@ -304,8 +304,9 @@ namespace gs
                     cells[at] = list = new List<int>();
                 list.Add(tid);
             }
+            DMeshAABBTree3 tree = null;
             foreach (int tid in input.TriangleIndices()) {
-                int of = piece[tid];
+                int of = piece[tid], like = -1;
                 if (open[of] == false)
                     continue;
                 input.GetTriVertices(tid, ref a, ref b, ref c);
@@ -318,20 +319,44 @@ namespace gs
                         int o = piece[other];
                         bool stays = o != of && (open[o] == false || size[o] > size[of] || (size[o] == size[of] && o < of));
                         input.GetTriVertices(other, ref x, ref y, ref z);
-                        double turned = corner_distance(a, b, c, x, z, y);
-                        if (stays)
-                            same = Math.Min(same, corner_distance(a, b, c, x, y, z));
-                        // (nothing is nearer than the same place)
-                        if (same == 0 || (stays && turned <= BothWays * near[tid])) {
-                            copy[tid] = near[tid] >= 0;
-                            break;
+                        double alike = stays ? corner_distance(a, b, c, x, y, z) : double.PositiveInfinity, turned = corner_distance(a, b, c, x, z, y);
+                        if (alike < same) {
+                            same = alike;
+                            like = other;
                         }
                         against = Math.Min(against, turned);
+                        if (stays && turned <= BothWays * near[tid]) {
+                            copy[tid] = true;
+                            break;
+                        }
                     }
                 }
-                if (same <= near[tid] && same <= against)
-                    copy[tid] = true;
+                if (copy[tid] == false && same <= near[tid] && same <= against)
+                    copy[tid] = wall_between(tree = tree ?? new DMeshAABBTree3(input, true), tid, like) == false;
             }
+        }
+
+        // does a triangle that runs against tid lie between it and like? Asked at its middle and near its corners: the wall can have a hole there too
+        static bool wall_between(DMeshAABBTree3 tree, int tid, int like)
+        {
+            DMesh3 m = tree.Mesh;
+            Vector3d way = m.GetTriCentroid(like) - m.GetTriCentroid(tid), n = m.GetTriNormal(tid);
+            double far = way.Normalize();
+            var hits = new List<int>();
+            for (int i = 0; i < 4 && far > 0; ++i) {
+                double u = i == 0 ? 0.8 : i == 3 ? 1.0 / 3 : 0.1, v = i == 1 ? 0.8 : i == 3 ? 1.0 / 3 : 0.1;
+                Vector3d p = m.GetTriBaryPoint(tid, u, v, 1 - u - v);
+                hits.Clear();
+                tree.FindAllHitTriangles(new Ray3d(p, way, true), hits, far);
+                foreach (int hit in hits) {
+                    // (not one that lies on either of the two, eg the face of a second body that touches there)
+                    Vector3d turned = m.GetTriNormal(hit);
+                    double at = turned.Dot(m.GetTriCentroid(hit) - p) / turned.Dot(way);
+                    if (turned.Dot(n) < -0.5 && at > 0.001 * far && at < 0.999 * far)
+                        return true;
+                }
+            }
+            return false;
         }
 
         // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
