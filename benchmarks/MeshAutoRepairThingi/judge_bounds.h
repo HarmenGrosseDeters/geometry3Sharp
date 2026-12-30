@@ -114,6 +114,40 @@ static std::vector<Place> places_of(const std::vector<Piece>& P, const std::vect
     return out;
 }
 
+// Solid or empty by the crossings of rays with the file: every crossing counts +1 (leaving) or -1 (entering), crossings of the same kind closer than `same` count once
+// (surface that is stored twice), and a ray says solid if its sum is not 0. The answer is what three of four rays say, so that some turned faces or a small hole do not decide.
+struct RaySolid {
+    const Mesh& M;
+    const TriBvh& tree;
+    double same;
+
+    // crossings of the line from o along d, sorted, copies removed
+    std::vector<std::pair<double, int>> crossings(const Vec3& o, const Vec3& d) const {
+        std::vector<std::pair<double, int>> all, out;
+        tree.ray_hits(o, d, nullptr, &all);
+        std::sort(all.begin(), all.end());
+        double last[2] = {-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+        for (auto [t, k] : all) {
+            const Tri& f = M.F[k];
+            int side = dot(cross(M.V[f.b] - M.V[f.a], M.V[f.c] - M.V[f.a]), d) > 0.0 ? 1 : 0;
+            if (t - last[side] > same) out.push_back({t, side ? 1 : -1});
+            last[side] = t;
+        }
+        return out;
+    }
+    // 1 solid, 0 empty, -1 unclear
+    static int answer(int solid, int rays) { return 4 * solid >= 3 * rays ? 1 : 4 * solid <= rays ? 0 : -1; }
+    int at(const Vec3& p, const std::vector<Vec3>& dirs) const {
+        int solid = 0;
+        for (const Vec3& d : dirs) {
+            int sum = 0;
+            for (auto& x : crossings(p, d)) sum += x.second;
+            solid += sum != 0;
+        }
+        return answer(solid, static_cast<int>(dirs.size()));
+    }
+};
+
 static int run_bounds(const Mesh& In, const Mesh& Out) {
     constexpr double kTol = 0.005;
     constexpr int kCells = 80;      // of the grid for the inside, along the diagonal of an object
@@ -132,8 +166,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
     TriBvh ti, to;
     ti.build(In);
     to.build(Out);
-    FastWinding wi, wo;
-    wi.build(ti);
+    FastWinding wo;
     wo.build(to);
 
     // objects
@@ -159,22 +192,45 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
                 again = true;
             }
     }
-    for (size_t t = 0; t < Out.F.size(); ++t) {       // a triangle of the result belongs to the object whose box is nearest, the smaller one if there are two
+    std::vector<int> object_of(In.F.size()), near_to(Out.F.size(), 0);      // a triangle of the result belongs to the object that has the nearest triangle of the file
+    for (size_t i = 0; i < obj.size(); ++i)
+        for (int t : obj[i].in) object_of[t] = static_cast<int>(i);
+    parallel_for(Out.F.size(), 16, [&](size_t t, int) {
         const Tri& f = Out.F[t];
-        Vec3 c = (Out.V[f.a] + Out.V[f.b] + Out.V[f.c]) * (1.0 / 3.0);
-        size_t best = 0;
-        std::pair<double, double> at{std::numeric_limits<double>::infinity(), 0.0};
-        for (size_t i = 0; i < obj.size(); ++i) {
-            std::pair<double, double> d{obj[i].box.dist2_point(c), obj[i].box.diag()};
-            if (d < at) {
-                at = d;
-                best = i;
+        ti.nearest_dist2((Out.V[f.a] + Out.V[f.b] + Out.V[f.c]) * (1.0 / 3.0), -1, &near_to[t]);
+    });
+    for (size_t t = 0; t < Out.F.size(); ++t) obj[object_of[near_to[t]]].out.push_back(static_cast<int>(t));
+
+    // points of the open edges: only one triangle has the edge (corners at the same place taken as one), and no other surface lies there (the two sides of a cut close each other)
+    std::vector<Vec3> rim;
+    {
+        std::map<std::tuple<long long, long long, long long>, int> at;
+        std::map<std::pair<int, int>, std::array<int, 4>> edge;      // (triangles, the last one, its corners)
+        double g = 1e-6 * o.diag;
+        auto id = [&](int v) {
+            const Vec3& p = In.V[v];
+            return at.emplace(std::make_tuple(std::llround(p.x / g), std::llround(p.y / g), std::llround(p.z / g)), static_cast<int>(at.size())).first->second;
+        };
+        for (size_t t = 0; t < In.F.size(); ++t) {
+            const Tri& f = In.F[t];
+            const int v[3] = {f.a, f.b, f.c}, w[3] = {id(f.a), id(f.b), id(f.c)};
+            for (int k = 0; k < 3; ++k) {
+                auto& e = edge[std::minmax(w[k], w[(k + 1) % 3])];
+                e = {e[0] + 1, static_cast<int>(t), v[k], v[(k + 1) % 3]};
             }
         }
-        obj[best].out.push_back(static_cast<int>(t));
+        for (auto& [k, e] : edge) {
+            if (e[0] != 1 || k.first == k.second) continue;
+            Vec3 a = In.V[e[2]], b = In.V[e[3]];
+            int n = 1 + static_cast<int>(norm(b - a) / (0.0025 * o.diag));
+            const double near = std::min(1e-4 * o.diag, 0.25 * norm(b - a) / n);
+            for (int i = 0; i < n; ++i) {
+                Vec3 p = a + (b - a) * ((i + 0.5) / n);
+                if (ti.nearest_dist2(p, e[1]) > near * near) rim.push_back(p);
+            }
+        }
     }
-
-    auto outer_sides = [&](const Vec3& p, const Vec3& n) {      // share of the rays into the half space against n that first meet a side of the file that points outward
+    auto outer_behind = [&](const Vec3& p, const Vec3& n) {      // share of the rays into the half space against n that first meet a side of the file that points outward
         int hit = 0, outer = 0, t = -1;
         for (const Vec3& d : o.dirs) {
             if (dot(d, n) > -0.1 || !ti.ray_hits(p, d, &t)) continue;
@@ -217,7 +273,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
         }
     }
 
-    double lost = 0.0, buried = 0.0, lid = 0.0, added = 0.0, emptied = 0.0, filled = 0.0, open = 0.0, area = 0.0;
+    double lost = 0.0, buried = 0.0, lid = 0.0, added = 0.0, emptied = 0.0, filled = 0.0, unopened = 0.0, under = 0.0, walls = 0.0, farthest = 0.0, open = 0.0, area = 0.0;
     size_t pieces = 0;
     for (const Object& x : obj) {
         const double d = x.box.diag();
@@ -230,7 +286,10 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
         area += f.area + h.area;
         pieces += f.far.size() + h.far.size();
         parallel_for(f.far.size(), 16, [&](size_t i, int) { if (f.far[i].seen) f.far[i].inside = std::fabs(wo.at(f.far[i].p)) >= 0.5; });
-        parallel_for(h.far.size(), 16, [&](size_t i, int) { h.far[i].front = h.far[i].seen && outer_sides(h.far[i].p - h.far[i].n * (1e-6 * o.diag), h.far[i].n) > 0.5; });
+        parallel_for(h.far.size(), 16, [&](size_t i, int) {
+            Piece& q = h.far[i];
+            q.front = q.seen && outer_behind(q.p, q.n) > 0.5;       // the outer side of the file lies behind it
+        });
         auto top = [&](const std::vector<Piece>& P, auto ok) {
             std::vector<int> u;
             for (size_t i = 0; i < P.size(); ++i)
@@ -244,18 +303,125 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
         added = std::max(added, top(h.far, [](const Piece&) { return true; }));
         lid = std::max(lid, top(h.far, [](const Piece& q) { return q.front; }));
 
-        // 5. space that the file says is clearly solid or clearly empty, and the result says the opposite
+        // 3b. new surface that closes no opening. Added material: the place lies on the outer side of the file, and less than half of its border (pieces hardly farther than
+        // the tolerance) runs along an open edge. Taken material: the new surface at a lost place, so that a dent counts by the larger of its two surfaces. A lid through which
+        // other parts run has no clean border, but only inner sides behind it and no lost surface: that is no fault.
+        std::map<std::tuple<long, long, long>, std::vector<Vec3>> open_at;
+        const double reach = 2.5 * kTol * d;
+        auto key = [&](const Vec3& p) { return std::make_tuple(std::lround(std::floor(p.x / reach)), std::lround(std::floor(p.y / reach)), std::lround(std::floor(p.z / reach))); };
+        for (const Vec3& p : rim) open_at[key(p)].push_back(p);
+        auto by_rim = [&](const Vec3& p) {
+            auto [a, b, c] = key(p);
+            for (long u = a - 1; u <= a + 1; ++u)
+                for (long v = b - 1; v <= b + 1; ++v)
+                    for (long w = c - 1; w <= c + 1; ++w) {
+                        auto it = open_at.find({u, v, w});
+                        if (it == open_at.end()) continue;
+                        for (const Vec3& q : it->second)
+                            if (norm2(q - p) <= reach * reach) return true;
+                    }
+            return false;
+        };
+        std::vector<int> above, below, hidden;
+        for (size_t i = 0; i < h.far.size(); ++i) {
+            const Piece& q = h.far[i];
+            if (!q.seen) hidden.push_back(static_cast<int>(i));
+            if (q.front) above.push_back(static_cast<int>(i));
+            if (q.seen && !q.front) below.push_back(static_cast<int>(i));
+        }
+        std::vector<int> gone;
+        for (size_t i = 0; i < f.far.size(); ++i)
+            if (f.far[i].seen && !f.far[i].inside) gone.push_back(static_cast<int>(i));
+        std::vector<Place> lost_places = places_of(f.far, gone, d);
+        for (const Place& g : places_of(h.far, below, d))
+            for (const Place& l : lost_places) {
+                if (2.0 * l.size < g.size || l.size > g.size) continue;       // (the two surfaces of a dent are about equally large)
+                Box3 a = Box3::empty(), b = Box3::empty();
+                for (int i : g.pieces) a.expand(h.far[i].p);
+                for (int k = 0; k < 3; ++k) {       // (they are at least the tolerance apart)
+                    a.lo[k] -= 2.0 * kTol * d;
+                    a.hi[k] += 2.0 * kTol * d;
+                }
+                for (int i : l.pieces) b.expand(f.far[i].p);
+                if (a.overlaps(b)) under = std::max(under, g.size);
+            }
+        for (const Place& g : places_of(h.far, above, d)) {
+            double border = 0.0, along = 0.0;
+            for (int i : g.pieces) {
+                const Piece& q = h.far[i];
+                if (std::sqrt(ti.nearest_dist2(q.p)) > 1.5 * kTol * d) continue;
+                border += q.area;
+                if (by_rim(q.p)) along += q.area;
+            }
+            if (2.0 * along < border || border == 0.0) unopened = std::max(unopened, g.size);
+        }
+
+        // 5a. walls of hollow spaces that nobody sees from outside: in the file (one side solid, the other empty) and not in the result, or new in the result
+        RaySolid rs{In, ti, kTol * d};
+        for (const Place& g : places_of(h.far, hidden, d)) walls = std::max(walls, g.size);
+        hidden.clear();
+        for (size_t i = 0; i < f.far.size(); ++i)
+            if (!f.far[i].seen) hidden.push_back(static_cast<int>(i));
+        std::vector<char> real(f.far.size(), 0);
+        std::map<std::tuple<long, long, long, int>, std::vector<int>> near_by;       // one piece speaks for its neighbours that face the same way (cells of twice the tolerance)
+        for (int i : hidden) {
+            const Piece& q = f.far[i];
+            double g = 2.0 * kTol * d;
+            near_by[{std::lround(q.p.x / g), std::lround(q.p.y / g), std::lround(q.p.z / g), (q.n.x > 0) + 2 * (q.n.y > 0) + 4 * (q.n.z > 0)}].push_back(i);
+        }
+        std::vector<const std::vector<int>*> groups;
+        for (auto& [k, v] : near_by) groups.push_back(&v);
+        parallel_for(groups.size(), 4, [&](size_t i, int) {
+            const Piece& q = f.far[(*groups[i])[groups[i]->size() / 2]];
+            int a = rs.at(q.p + q.n * (0.2 * kTol * d), o.dirs), b = rs.at(q.p - q.n * (0.2 * kTol * d), o.dirs);
+            if (a >= 0 && b >= 0 && a != b)
+                for (int k : *groups[i]) real[k] = 1;
+        });
+        hidden.erase(std::remove_if(hidden.begin(), hidden.end(), [&](int i) { return !real[i]; }), hidden.end());
+        for (const Place& g : places_of(f.far, hidden, d)) walls = std::max(walls, g.size);
+
+        // the largest distance as a length, of what can be seen (between the bounds of the pieces; below the tolerance only "at most the tolerance" is known)
+        for (const auto* P : {&f.far, &h.far})
+            for (const Piece& q : *P)
+                if (q.seen) farthest = std::max(farthest, std::sqrt((P == &f.far ? to : ti).nearest_dist2(q.p)));
+
+        // 5b. space that the file says is solid or empty, and the result says the opposite. The 26 rays of a point run along lines of the grid, so a line is followed once.
         const double c = d / kCells;
         int n[3];
         for (int k = 0; k < 3; ++k) n[k] = static_cast<int>((x.box.hi[k] - x.box.lo[k]) / c) + 3;
-        std::vector<signed char> diff(static_cast<size_t>(n[0]) * n[1] * n[2], 0);
-        parallel_for(diff.size(), 64, [&](size_t i, int) {
-            int a = static_cast<int>(i % n[0]), b = static_cast<int>(i / n[0] % n[1]), e = static_cast<int>(i / n[0] / n[1]);
-            Vec3 p{x.box.lo[0] + (a - 0.63) * c, x.box.lo[1] + (b - 0.59) * c, x.box.lo[2] + (e - 0.57) * c};
-            double w = std::fabs(wi.at(p));
+        const size_t cells = static_cast<size_t>(n[0]) * n[1] * n[2];
+        auto place = [&](int a, int b, int e) { return Vec3{x.box.lo[0] + (a - 0.63) * c, x.box.lo[1] + (b - 0.59) * c, x.box.lo[2] + (e - 0.57) * c}; };
+        std::vector<std::atomic<unsigned char>> votes(cells);
+        std::vector<std::array<int, 6>> line;       // first cell and step
+        for (int w = 14; w < 27; ++w) {
+            int s[3] = {w % 3 - 1, w / 3 % 3 - 1, w / 9 - 1};
+            for (int e = 0; e < n[2]; ++e)
+                for (int b = 0; b < n[1]; ++b)
+                    for (int a = 0; a < n[0]; ++a) {
+                        int q[3] = {a - s[0], b - s[1], e - s[2]};
+                        if (q[0] < 0 || q[1] < 0 || q[2] < 0 || q[0] >= n[0] || q[1] >= n[1] || q[2] >= n[2]) line.push_back({a, b, e, s[0], s[1], s[2]});
+                    }
+        }
+        parallel_for(line.size(), 16, [&](size_t i, int) {
+            auto [a, b, e, u, v, w] = line[i];
+            Vec3 p = place(a, b, e), step = Vec3{u * c, v * c, w * c};
+            const double l = norm(step), before = 4.0 * o.diag;
+            auto hits = rs.crossings(p - step * (before / l), step * (1.0 / l));
+            int all_sum = 0, passed = 0;
+            for (auto& q : hits) all_sum += q.second;
+            size_t at = 0;
+            for (int k = 0; a >= 0 && b >= 0 && e >= 0 && a < n[0] && b < n[1] && e < n[2]; ++k, a += u, b += v, e += w) {
+                while (at < hits.size() && hits[at].first < before + k * l) passed += hits[at++].second;
+                votes[a + n[0] * (b + static_cast<size_t>(n[1]) * e)] += static_cast<unsigned char>((all_sum != passed) + (passed != 0));
+            }
+        });
+        std::vector<signed char> diff(cells, 0);
+        parallel_for(cells, 64, [&](size_t i, int) {
+            int says = RaySolid::answer(votes[i], 26);
+            if (says < 0) return;
+            Vec3 p = place(static_cast<int>(i % n[0]), static_cast<int>(i / n[0] % n[1]), static_cast<int>(i / n[0] / n[1]));
             bool solid = std::fabs(wo.at(p)) >= 0.5;
-            if (solid ? w > 0.25 : w < 0.75) return;
-            if (ti.nearest_dist2(p) > kTol * kTol * d * d) diff[i] = solid ? 1 : -1;
+            if (solid != (says == 1) && ti.nearest_dist2(p) > kTol * kTol * d * d) diff[i] = solid ? 1 : -1;
         });
         for (size_t s = 0; s < diff.size(); ++s) {
             if (!diff[s]) continue;
@@ -284,7 +450,7 @@ static int run_bounds(const Mesh& In, const Mesh& Out) {
             m = std::max(m, c * norm(e) / d);
         }
     }
-    std::printf("{\"objects\":%zu,\"front\":%.5f,\"lost\":%.5f,\"buried\":%.5f,\"added\":%.5f,\"lid\":%.5f,\"emptied\":%.5f,\"filled\":%.5f,\"open\":%.5f,\"pieces\":%zu}\n", obj.size(), seen > 0.0 ? front / seen : 0.0, lost, buried, added, lid,
-                emptied, filled, open / std::max(area, 1e-300), pieces);
+    std::printf("{\"objects\":%zu,\"front\":%.5f,\"lost\":%.5f,\"buried\":%.5f,\"added\":%.5f,\"lid\":%.5f,\"emptied\":%.5f,\"filled\":%.5f,\"unopened\":%.5f,\"under\":%.5f,\"walls\":%.5f,\"farthest\":%.9g,\"farthest_share\":%.5f,\"open\":%.5f,\"pieces\":%zu}\n", obj.size(), seen > 0.0 ? front / seen : 0.0, lost, buried, added, lid,
+                emptied, filled, unopened, under, walls, farthest, farthest / o.diag, open / std::max(area, 1e-300), pieces);
     return 0;
 }

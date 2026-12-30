@@ -117,7 +117,7 @@ static class Program
         DMeshAABBTree3 tg = new DMeshAABBTree3(good, true), tr = new DMeshAABBTree3(res, true);
         double lost = Places(good, tr, objects), added = Places(res, tg, objects), space = 0;
         foreach (AxisAlignedBox3d o in objects) space = Math.Max(space, Space(o, tg, tr));
-        var h = new MeshHausdorffDistance(good, res) { RelativeTolerance = 1e-3 };
+        var h = new MeshHausdorffDistance(good, res) { RelativeTolerance = 1e-5 };
         bool done = h.Compute();
         double diag = good.GetBounds().Diagonal.Length;
         Console.WriteLine($"{{\"objects\":{objects.Count},\"lost\":{lost:F5},\"added\":{added:F5},\"space\":{space:F5},\"hausdorff\":{(done ? h.UpperBound / diag : -1):F6},\"counts\":\"{Counts(good)}\",\"counts_result\":\"{Counts(res)}\"}}");

@@ -846,7 +846,7 @@ struct TriBvh {
         query_box(q, [&](int tid) { out.push_back(tid); });
     }
 
-    double nearest_dist2(const Vec3& p) const {
+    double nearest_dist2(const Vec3& p, int skip = -1, int* which = nullptr) const {      // skip: a triangle that does not count; which: the nearest one
         if (nodes.empty()) return std::numeric_limits<double>::infinity();
         double best = std::numeric_limits<double>::infinity();
         std::vector<std::pair<double, int>> stack;
@@ -860,10 +860,13 @@ struct TriBvh {
             if (nd.count > 0) {
                 for (int i = nd.start; i < nd.start + nd.count; ++i) {
                     int tid = tids[i];
-                    if (tboxes[tid].dist2_point(p) >= best) continue;
+                    if (tid == skip || tboxes[tid].dist2_point(p) >= best) continue;
                     const Tri& t = mesh->F[tid];
                     double td = point_tri_dist2(p, mesh->V[t.a], mesh->V[t.b], mesh->V[t.c]);
-                    if (td < best) best = td;
+                    if (td < best) {
+                        best = td;
+                        if (which) *which = tid;
+                    }
                 }
             } else {
                 double dl = nodes[nd.left].box.dist2_point(p);
@@ -881,8 +884,8 @@ struct TriBvh {
     }
 
     // true if a triangle lies on the open ray o + t * d (t > 0, d of length 1); two-sided, a ray in the plane of a triangle does not hit it
-    // with `first`: the nearest triangle that the ray meets, -1 if none
-    bool ray_hits(const Vec3& o, const Vec3& d, int* first = nullptr) const {
+    // with `first`: the nearest triangle that the ray meets, -1 if none; with `every`: all of them, as (way along d, triangle)
+    bool ray_hits(const Vec3& o, const Vec3& d, int* first = nullptr, std::vector<std::pair<double, int>>* every = nullptr) const {
         double near = std::numeric_limits<double>::infinity();
         if (first) *first = -1;
         if (nodes.empty()) return false;
@@ -925,6 +928,10 @@ struct TriBvh {
                 double v = dot(d, q) / det;
                 double along = dot(e2, q) / det;
                 if (!(v >= 0.0 && u + v <= 1.0 && along > 0.0)) continue;
+                if (every) {
+                    every->push_back({along, tids[i]});
+                    continue;
+                }
                 if (!first) return true;
                 if (along < near) {
                     near = along;
@@ -932,7 +939,7 @@ struct TriBvh {
                 }
             }
         }
-        return first && *first >= 0;
+        return every ? !every->empty() : first && *first >= 0;
     }
 };
 

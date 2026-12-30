@@ -28,10 +28,12 @@ def verdict(r, faults=()):
         return "wrong", ["a visible place of the surface is lost"]
     if r["lid"] >= LID and not turned:
         return "wrong", ["new surface closes open space"]
+    if max(r["unopened"], r["under"]) >= PLACE and not turned:
+        return "wrong", ["new surface where the file has no opening"]
     why = [text for bad, text in ((r["added"] >= LID and turned, "new surface, and the file's directions cannot be trusted"), (r["buried"] >= PLACE, "surface lies inside the result")) if bad]
     if why:
         return "undecided", why
-    why = [text for bad, text in ((r["filled"] >= PLACE, "empty space is filled"), (r["emptied"] >= PLACE, "solid space is empty")) if bad]
+    why = [text for bad, text in ((r["filled"] >= PLACE, "empty space is filled"), (r["emptied"] >= PLACE, "solid space is empty"), (r["walls"] >= PLACE, "the wall of a hollow space is gone or new")) if bad]
     return ("inside", why) if why else ("right", [])
 
 
