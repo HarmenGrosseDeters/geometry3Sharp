@@ -53,6 +53,7 @@ Steps for `2.0.0-beta.1`, in this order:
 
 1. Fix the release commit: the `master` commit that holds the last code change and the final notes. Run `ci.yml` by hand
    on it without `batch` (all jobs, the full net48 suite included) and `nightly` ("Run workflow"). Both must be green.
+   A docs-only commit after those runs is fine; the tag then goes on the last commit that changed code.
 2. Check the known limits of the [notes](release-notes-draft.md) against the pull requests merged since their last check.
 3. In a clean checkout of that commit:
    `dotnet pack geometry3Sharp_netstandard.csproj -c Release -o out -p:ContinuousIntegrationBuild=true` and the same
@@ -61,7 +62,7 @@ Steps for `2.0.0-beta.1`, in this order:
    (`grep -rla "$PWD" <unzipped>`); nothing may match.
 4. Run both package smoke tests (`tests/PackageSmokeTest`, `tests/Clipper2PackageSmokeTest`; commands in `CLAUDE.md`,
    with `-p:G3PackageVersion=2.0.0-beta.1`).
-5. Create the tag `v2.0.0-beta.1` on that commit and the GitHub release, marked as a pre-release, with the text of the
+5. Owner (a cloud session may not create tags or releases): create the tag `v2.0.0-beta.1` on that commit and the GitHub release, marked as a pre-release, with the text of the
    notes; attach the `.nupkg` and `.snupkg` files. Nothing goes to NuGet.
 
 Prior art: Manifold [publishes on GitHub](https://github.com/elalish/manifold/releases) with a tag, a list of changes and a few files. The smallest version of that here is a tag, the notes of G6 and the two files that `dotnet pack` already makes, uploaded by hand. A release
