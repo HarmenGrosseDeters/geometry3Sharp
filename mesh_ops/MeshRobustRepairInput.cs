@@ -166,7 +166,7 @@ namespace gs
             double limit = first_distance(input, tol);
             if (weld_vertices(input, open, shortest, limit, rep, ref welded) == false)
                 return null;
-            find_copies(input, rep, tol, copy, false);
+            find_copies(input, rep, tol, copy, false, input.IsClosed());
             List<int> found = input.TriangleIndices().Where(tid => copy[tid]).ToList();
             if (found.Count == 0)
                 return null;
@@ -320,7 +320,7 @@ namespace gs
         // beside an earlier closed one: the wall of a hollow space that is stored twice, eg, is none with both. The walls of a hollow space or a thin solid, which are
         // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is. Of several walls that close (a box in a box) every second one runs the same way again,
         // so a copy also has none that runs against it nearer than the one it repeats (on the other side there can be one, where the wall between has a hole), and no wall between the two, however that is cut into triangles
-        static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy, bool bothWays = true)
+        static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy, bool bothWays = true, bool wallsOnly = false)
         {
             var piece = new int[copy.Length];
             var size = new int[copy.Length];
@@ -333,7 +333,7 @@ namespace gs
             foreach (int tid in sides.Values)
                 if (tid >= 0)
                     open[piece[tid]] = true;
-            bool[] asked = closed_twins(input, piece, size, open, limit);
+            bool[] asked = closed_twins(input, piece, size, open, limit, wallsOnly);
             foreach (int tid in input.TriangleIndices())
                 asked[piece[tid]] |= open[piece[tid]];
             // (cells of the farthest distance asked for: with those of limit, all of a small model beside one far vertex would be in one)
@@ -396,11 +396,13 @@ namespace gs
                 copy[tid] &= stay[piece[tid]] == false;
         }
 
-        // the closed pieces that have as many triangles as another one and, up to limit, the same box: only they can be copies as a whole
-        static bool[] closed_twins(DMesh3 input, int[] piece, int[] size, bool[] open, double limit)
+        // the closed pieces that have as many triangles as another one and, up to limit, the same box: only they can be copies as a whole. wallsOnly (a file with shared corners throughout): only those that run
+        // inward. Of two bodies that nearly coincide the union is exact there, and one of them alone is not
+        static bool[] closed_twins(DMesh3 input, int[] piece, int[] size, bool[] open, double limit, bool wallsOnly)
         {
             var twin = new bool[piece.Length];
             var box = new Dictionary<int, AxisAlignedBox3d>();
+            var volume = new double[wallsOnly ? piece.Length : 0];      // (six times, from the first corner of each piece)
             foreach (int tid in input.TriangleIndices()) {
                 int of = piece[tid];
                 if (open[of])
@@ -409,10 +411,14 @@ namespace gs
                     b = AxisAlignedBox3d.Empty;
                 b.Contain(input.GetTriBounds(tid));
                 box[of] = b;
+                if (wallsOnly) {
+                    Vector3d from = input.GetTriVertex(of, 0);
+                    volume[of] += (input.GetTriVertex(tid, 0) - from).Dot((input.GetTriVertex(tid, 1) - from).Cross(input.GetTriVertex(tid, 2) - from));
+                }
             }
             // (in an oblique direction: many equal bodies often stand in rows along the axes. Fewer than four triangles close nothing)
             var along = new Vector3d(1, 0.618, 0.382);
-            List<int> pieces = box.Keys.Where(i => size[i] > 3).OrderBy(i => size[i]).ThenBy(i => box[i].Min.Dot(along)).ThenBy(i => i).ToList();
+            List<int> pieces = box.Keys.Where(i => size[i] > 3 && (wallsOnly == false || volume[i] < 0)).OrderBy(i => size[i]).ThenBy(i => box[i].Min.Dot(along)).ThenBy(i => i).ToList();
             for (int i = 0; i < pieces.Count; ++i)
                 for (int j = i + 1; j < pieces.Count && size[pieces[j]] == size[pieces[i]]; ++j) {
                     AxisAlignedBox3d b = box[pieces[i]], c = box[pieces[j]];

@@ -302,18 +302,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.02, true)]
-        [InlineData(0.02, false)]
-        [InlineData(-0.02, true)]
-        [InlineData(-0.02, false)]
-        public void ABodyWhoseOuterWallIsStoredTwice_IsRight(double apart, bool loose)
+        [InlineData(0.02)]
+        [InlineData(-0.02)]
+        public void ABodyWhoseOuterWallIsStoredTwice_IsRight(double apart)
         {
             DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
             MeshEditor.Append(m, Box(apart * Vector3d.One, (10 - apart) * Vector3d.One, false));
             MeshEditor.Append(m, Box(3 * Vector3d.One, 7 * Vector3d.One, true));
-            MeshRobustRepair repair = Repaired(LooseIf(loose, m));
+            MeshRobustRepair repair = Repaired(LooseIf(true, m));
             Assert.InRange(Invariance.Volume(repair.Mesh), 935.9, 936.1);
             Assert.Equal((12, MeshRobustRepair.Losses.None), (repair.RepeatedTrianglesDropped, repair.ResultLosses));
+        }
+
+        // with shared corners the union of the two is exact, and one of them alone would be too small or too large
+        [Fact]
+        public void TwoBodiesThatNearlyCoincide_AreUnited()
+        {
+            DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            MeshEditor.Append(m, Box(0.02 * Vector3d.One, 10.02 * Vector3d.One, false));
+            MeshRobustRepair repair = Repaired(m);
+            Assert.Equal(0, repair.RepeatedTrianglesDropped);
+            Assert.InRange(Invariance.Volume(repair.Mesh), 1005.98, 1006);
         }
 
         // one triangle is stored twice bit for bit, and the wall a little apart
