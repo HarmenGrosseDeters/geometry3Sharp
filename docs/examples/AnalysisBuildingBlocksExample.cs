@@ -9,7 +9,10 @@ namespace g3.Examples
     /// </summary>
     public static class AnalysisBuildingBlocksExample
     {
-        /// <summary> Measures wall thickness of a slab of thickness 0.4 along Z using inward rays. </summary>
+        /// <summary>
+        /// Measures wall thickness of a slab of thickness 0.4 along Z using inward rays. The summary is in Statistics
+        /// (area weighted, eg Statistics.Min, .Median, .Mean, .Max), the single values in TriangleThickness and VertexThickness.
+        /// </summary>
         public static MeshWallThickness MeasureSlabThickness()
         {
             DMesh3 slab = new GridBox3Generator() { EdgeVertices = 4, Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 0.2)) }.Generate().MakeDMesh();

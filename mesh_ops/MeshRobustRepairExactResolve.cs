@@ -137,7 +137,7 @@ namespace gs
                     SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                     RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                     RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
-                    RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, Cancellation = Cancellation,
                     RoundingConflictSearch = false,     // (what the rounding leaves goes to the next round, and then to the wrap: as before)
                     // (every round's mesh is closed: the first by the IsWindingClosed check above, a later one because the round
                     // before continues only with a result whose NotCleanReason, without the self-intersection check, is empty. The

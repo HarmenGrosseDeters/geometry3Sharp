@@ -618,15 +618,17 @@ namespace g3
         /// </summary>
         public bool? RoundingConflictSearch = null;
         /// <summary>
-        /// Experimental (#4491: on by default, or gone, once it is decided). SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges
+        /// SafeRounding's cure for a result that everything else leaves unclean, mostly one with open edges
         /// (MeshRoundingRepair.MovePointsAtOpenEdges, #3913): crossings, degenerate triangles and crossed contacts are removed by moving points, also those at open edges, which the
         /// repair otherwise keeps, within RoundingMaxDisplacement; triangles with two corners at one exact point are taken out. It comes after every other step (RoundingRetryOrders,
         /// RoundingLastOrders, the cure of crossed contacts), with the searches of RoundingConflictSearch for what it leaves. A result that is clean without it is the same with it, bit for
-        /// bit; one that stays unclean can have fewer defects. false (the default): no point at an open edge moves
+        /// bit; one that stays unclean can have fewer defects. null (the default, #4491): on, unless RoundingConflictSearch is false. Set it to false where a rim must keep
+        /// its points exactly: no point at an open edge moves then
         /// </summary>
-        public bool RoundingLeftoverCure = false;
+        public bool? RoundingLeftoverCure = null;
+        bool leftover_cure_on { get { return RoundingLeftoverCure ?? RoundingConflictSearch != false; } }
         /// <summary> the work limit of RoundingLeftoverCure (MeshRoundingRepair.OpenEdgeMaxPairTests), on top of RoundingMaxPairTests: most of the time of a cure that fails </summary>
-        public long RoundingLeftoverCureMaxPairTests = 1000000;
+        public long RoundingLeftoverCureMaxPairTests = 300000;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         // (tests) the other orders of the last run that make no pass, one bit per number: so that a later one is the first clean one (#3697)
@@ -1844,11 +1846,11 @@ namespace g3
                 bool cure = RoundingConflictSearch != false && repeats_a_point(pointId);
                 // (the leftover cure goes on where this repair ends. Only what one of these can answer it leaves to them, and comes after them, in a repair of its own: a result
                 // that is clean without it stays the same)
-                DMesh3 beforeRepair = RoundingRetryOrders > 0 || last || cure || RoundingLeftoverCure ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
+                DMesh3 beforeRepair = RoundingRetryOrders > 0 || last || cure ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     RemoveMisplacedParts = true,
-                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding, MovePointsAtOpenEdges = RoundingLeftoverCure,
+                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding, MovePointsAtOpenEdges = leftover_cure_on,
                     OpenEdgeMaxPairTests = RoundingLeftoverCureMaxPairTests,
                     LeaveDegenerateToOthers = last ? LastOrdersMostDegenerate : RoundingRetryOrders > 0 ? RetryMostDegenerate : 0, LeaveCrossedToOthers = cure,
                     CureCrossedContacts = RoundingConflictSearch != false, CureCrossedBesideDegenerate = cure && RoundingRetryOrders <= 0 && last == false,
@@ -1869,9 +1871,13 @@ namespace g3
                     Rounding.MaxPasses = FirstRepairMaxPassesForTests;
                 if (FirstRepairMaxDisplacementForTests >= 0)
                     Rounding.MaxDisplacement = FirstRepairMaxDisplacementForTests;
+                // (for the leftover cure alone only where the rounding left a defect: most results have none)
+                if (leftover_cure_on && beforeRepair == null)
+                    Rounding.BeforeEdits = () => beforeRepair = new DMesh3(Result, false, MeshComponents.VertexNormals);
                 Rounding.Apply();
+                Rounding.BeforeEdits = null;
                 MeshRoundingRepair first = Rounding;
-                if (RoundingLeftoverCure && first.OpenEdgesLeftAnotherKind && Cancellation.IsCancellationRequested == false)
+                if (leftover_cure_on && beforeRepair != null && first.OpenEdgesLeftAnotherKind && Cancellation.IsCancellationRequested == false)
                     without_leftover_cure(beforeRepair);
                 // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
                 // or a contact, the only runs that the search can change, run once more with it)
@@ -1907,11 +1913,11 @@ namespace g3
                     }
                 }
                 // (what the leftover cure left is no case for these five repairs: it had crossings or contacts before, and the cure's own search tried the crossed sheets)
-                if (cure && (RoundingLeftoverCure == false || first.OpenEdgesLeftToOthers) && crossed_only(Rounding) && Cancellation.IsCancellationRequested == false)
+                if (cure && (leftover_cure_on == false || first.OpenEdgesLeftToOthers) && crossed_only(Rounding) && Cancellation.IsCancellationRequested == false)
                     crossed_orders(beforeRepair);
-                if (RoundingLeftoverCure) {
+                if (leftover_cure_on) {
                     Counts["rounding_leftover_pair_tests"] = first.OpenEdgePairTests;
-                    if (first.OpenEdgesLeftToOthers && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
+                    if (beforeRepair != null && first.OpenEdgesLeftToOthers && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
                         leftover_cure(beforeRepair);
                 }
                 if (ResultExactVertices != null)

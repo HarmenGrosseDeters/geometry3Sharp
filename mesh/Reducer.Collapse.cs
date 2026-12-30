@@ -415,6 +415,7 @@ namespace g3
             // lots of cases where we cannot collapse, but we should just let
             // mesh sort that out, right?
             COUNT_COLLAPSES++;
+            hold_before_large_error(edgeID, iKeep, iCollapse, twinEdge < 0 ? -1 : iKeep == b ? tb : ta, twinEdge < 0 ? -1 : iKeep == b ? ta : tb, vNewPos);
 			DMesh3.EdgeCollapseInfo collapseInfo;
 			MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 			if ( result == MeshResult.Ok ) {

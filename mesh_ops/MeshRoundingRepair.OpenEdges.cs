@@ -16,7 +16,7 @@ namespace g3
         /// </summary>
         public bool MovePointsAtOpenEdges = false;
         /// <summary> the work limit of that stage (MovePointsAtOpenEdges): exact pair tests, with the box neighbours as in MaxPairTests, on top of that limit </summary>
-        public long OpenEdgeMaxPairTests = 1000000;
+        public long OpenEdgeMaxPairTests = 300000;
         /// <summary> what of OpenEdgeMaxPairTests the last Apply used; 0 if the stage did not run </summary>
         public long OpenEdgePairTests { get; private set; }
 
@@ -232,16 +232,24 @@ namespace g3
         readonly HashSet<ContactEdge> sampleSeen = new HashSet<ContactEdge>();
         readonly Dictionary<Vector3d, Vector3d> samplePlaces = new Dictionary<Vector3d, Vector3d>();
 
+        // (the triangles of open parts, over the whole mesh: they stay the same while only points move, so a stage finds them once and not after each of its repairs)
+        HashSet<int> sampleOpenParts;
+
         List<ContactEdge> sample_find_contacts()
         {
             sampleContacts.Clear();
             sampleCrossedNow.Clear();
             var crossed = new List<ContactEdge>();
-            List<ContactEdge> edges = contact_edges();
+            // (a search over the whole mesh after each repair: on open models it took half of the time of the cure)
+            HashSet<int> open = sampleOpenParts = sampleOpenParts ?? triangles_of_open_parts();
+            List<ContactEdge> edges = contact_edges(open);
+            if (CheckOnThisThread && open.SetEquals(triangles_of_open_parts()) == false)
+                throw new InvalidOperationException("MeshRoundingRepair: the open parts changed within a stage");
+            if (CheckOnThisThread && edges.FindAll(e => e.Tris.Exists(open.Contains) == false).Count != contact_edges().FindAll(e => e.Tris.Exists(open.Contains) == false).Count)
+                throw new InvalidOperationException("MeshRoundingRepair: a contact edge of closed parts was passed over");
             if (edges.Count == 0)
                 return crossed;
             var none = new Vector3d(double.NaN, double.NaN, double.NaN);
-            HashSet<int> open = triangles_of_open_parts();
             foreach (ContactEdge e in edges) {
                 if (e.Tris.Exists(open.Contains))
                     continue;

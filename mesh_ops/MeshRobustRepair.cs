@@ -210,6 +210,11 @@ namespace gs
         /// <summary> return true to cancel (checked after the repair stage, during solidify, the alpha wrap and its simplification) </summary>
         public Func<bool> CancelF = () => { return false; };
         /// <summary>
+        /// a token that ends Apply() as CancelF does, and sooner: the exact resolves also stop inside their run (not yet those that put hollow spaces back). CancelF is asked only between the stages, so it can lag
+        /// by the length of one exact resolve (3 to 4 s on a damaged mesh of 45,000 triangles). Either one cancels.
+        /// </summary>
+        public System.Threading.CancellationToken Cancellation;
+        /// <summary>
         /// before solidifying: resolve the self-intersections exactly (the solid where the winding number is
         /// positive, ExactMeshBoolean.Resolve); used if the result is clean and its volume agrees with the input.
         /// Only for meshes that are closed in the winding number sense (exact winding numbers).
@@ -751,7 +756,7 @@ namespace gs
         /// <summary> the solidify fallback, if it ran (for its statistics); null otherwise </summary>
         public MeshWindingNumberSolidify Solidify;
         /// <summary>
-        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason).
+        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason); "cancelled" if CancelF ended Apply() before it had a reason of its own.
         /// Every Apply() that returns true leaves ResultReason == "" and NotCleanReason(Mesh, CheckSelfIntersections) == "";
         /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
@@ -907,6 +912,18 @@ namespace gs
             if (reversed)
                 given.ReverseOrientation(false);
             bool ok;
+            // (whether CancelF ever said true in this call is remembered, so that it is not asked again and a CancelF that says so only once counts; its answers go through unchanged)
+            Func<bool> userCancel = CancelF;
+            System.Threading.CancellationToken token = Cancellation;
+            bool cancelSeen = false;
+            // (Cancellation counts as a cancel also in the stages that only ask CancelF)
+            if (userCancel != null || token.CanBeCanceled)
+                CancelF = () => {
+                    bool cancel = token.IsCancellationRequested || (userCancel != null && userCancel());
+                    if (cancel)
+                        cancelSeen = true;
+                    return cancel;
+                };
             try {
                 ok = apply_unreversed();
             } catch {
@@ -914,6 +931,7 @@ namespace gs
                     given.ReverseOrientation(false);
                 throw;
             } finally {
+                CancelF = userCancel;
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
@@ -927,6 +945,11 @@ namespace gs
                 reversed = false;
             }
             InputReversedAsAWhole = reversed;
+            // (a false without a reason of its own, after a cancel. A refusal that was settled before, eg one that retries could not cure, keeps its reason)
+            cancelSeen |= token.IsCancellationRequested;      // (an exact resolve that the token ended may be the last thing that ran)
+            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && cancelSeen)
+                ResultReason = "cancelled";
+            CutShortByCancel = ok && cancelSeen;
             return ok;
         }
 
@@ -941,6 +964,12 @@ namespace gs
 
         /// <summary> true if the last Apply() reversed its input as a whole (CheckInsideOut and the input was inside out); false for a failed Apply() that left the input in Mesh </summary>
         public bool InputReversedAsAWhole { get; private set; }
+
+        /// <summary>
+        /// true if the last Apply() returned true although CancelF had said true during it. The result in Mesh is as described, but something after or beside it may be
+        /// missing: a mark in ResultLosses, a measure of a report, or the check that refuses a result as SurfaceLost. To rely on those, run again without a cancel.
+        /// </summary>
+        public bool CutShortByCancel { get; private set; }
 
         bool apply_unreversed()
         {

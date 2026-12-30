@@ -270,7 +270,8 @@ namespace geometry3Sharp.Tests
         // every field of the instance that a passed retry takes over (all but the ones that belong to the run as a whole)
         static readonly string[] OwnFields = { "farPartInput", "guardParts", "secondRefused", "PhaseMilliseconds", "phase_timer", "applyCache", "resolves", "readings", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
             "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput", "wrapEntry",
-            "ApplyCacheOrientedCopyHits" };       // (counted by the cache of the whole run)
+            "ApplyCacheOrientedCopyHits",         // (counted by the cache of the whole run)
+            "CancelF" };                          // (a setting: Apply() of the outer instance watches it through a delegate of its own, which the retry gets)
         // what Apply() lets go at its end, so that an instance that is kept holds no copy of the input: the retry ran without Apply(), so it still has them
         static readonly string[] ReleasedFields = { "readCopy", "readCopyOf", "inputSolid", "inputSolidOf", "coreReference", "repairedMesh" };
         static string Differences(MeshRobustRepair a, MeshRobustRepair b)

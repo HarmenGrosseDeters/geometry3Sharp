@@ -30,7 +30,7 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.CheckOnThisThread = check;
             MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
             try {
-                ExactMeshBoolean op = reuse ?? new ExactMeshBoolean(new DMesh3(m[0]), new DMesh3(m[1]), Ops.Union) { RoundingMaxPairTests = budget };
+                ExactMeshBoolean op = reuse ?? new ExactMeshBoolean(new DMesh3(m[0]), new DMesh3(m[1]), Ops.Union) { RoundingMaxPairTests = budget, RoundingLeftoverCure = false };
                 Assert.True(op.Compute(), op.Error);
                 MeshRoundingRepair r = op.Rounding;
                 return new Ledger {
