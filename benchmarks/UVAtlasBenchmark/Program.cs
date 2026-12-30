@@ -416,12 +416,26 @@ static class Program
 
     static int WebDiagnose(string[] args)
     {
-        if (args.Length < 3) { Console.Error.WriteLine("usage: web-diagnose in.glb out_atlas.obj|- [--timeout sec]"); return 2; }
+        if (args.Length < 3) { Console.Error.WriteLine("usage: web-diagnose in.glb out_atlas.obj|- [--timeout sec] [--out-json path]"); return 2; }
         string glb = args[1];
         string outAtlas = args[2];
+        string outJsonPath = null;
         int timeoutSec = 120;
         for (int i = 3; i + 1 < args.Length; i += 2) {
             if (args[i] == "--timeout") timeoutSec = int.Parse(args[i + 1]);
+            else if (args[i] == "--out-json") outJsonPath = args[i + 1];
+        }
+        void WriteDiag(object o)
+        {
+            string line = JsonSerializer.Serialize(o, new JsonSerializerOptions {
+                NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
+            if (!string.IsNullOrEmpty(outJsonPath)) {
+                string dir = Path.GetDirectoryName(Path.GetFullPath(outJsonPath));
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(outJsonPath, line + "\n");
+            }
+            Console.WriteLine(line);
+            Console.Out.Flush();
         }
         var r = new Dictionary<string, object> { ["file"] = Path.GetFileName(glb), ["timeout_s"] = timeoutSec };
         try {
@@ -430,7 +444,7 @@ static class Program
             r["load_ms"] = swLoad.Elapsed.TotalMilliseconds;
             if (w == null) {
                 r["status"] = "load_failed"; r["failing_step"] = "load_failed"; r["error"] = loadErr;
-                Emit(r); Console.Out.Flush(); return 0;
+                WriteDiag(r); return 0;
             }
             AddTopologyStats(r, w, srcTris, rawVerts, nmSkip);
 
@@ -453,8 +467,7 @@ static class Program
                 r["failing_step"] = "timeout";
                 r["error"] = $"timeout_{timeoutSec}s";
                 r["usable"] = false;
-                Emit(r);
-                Console.Out.Flush();
+                WriteDiag(r);
                 Environment.Exit(0);
             }
             if (runEx != null) {
@@ -462,8 +475,7 @@ static class Program
                 r["failing_step"] = "exception";
                 r["error"] = runEx.GetType().Name + ": " + runEx.Message;
                 r["usable"] = false;
-                Emit(r);
-                Console.Out.Flush();
+                WriteDiag(r);
                 Environment.Exit(0);
             }
 
@@ -509,8 +521,7 @@ static class Program
             r["error"] = e.GetType().Name + ": " + e.Message;
             r["usable"] = false;
         }
-        Emit(r);
-        Console.Out.Flush();
+        WriteDiag(r);
         Environment.Exit(0);
         return 0;
     }

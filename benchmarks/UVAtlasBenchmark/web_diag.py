@@ -170,6 +170,8 @@ def run_xatlas(xatlas_bin, eval_dll, welded_obj, xa_obj, res, pad, timeout_s):
 
 
 def classify_frame(name):
+    if "SplitAlongEdges" in name or "triangleComponents" in name or "EdgeExponent" in name:
+        return "preprocess_bowtie"
     if "UVOverlap" in name or "ExactPredicates" in name or "IsDiscs" in name or "StoredOverlap" in name:
         return "checks"
     if "UVPacker" in name or "UVOutlinePacker" in name or "trySplitLongCharts" in name or "assemble(" in name or ".assemble" in name:
@@ -184,9 +186,17 @@ def classify_frame(name):
             or "ConjugateGradient" in name or "LinearSolver" in name or "LeastSquares" in name
             or "SpectralConformal" in name):
         return "flattening"
-    if "SplitAlongEdges" in name or "triangleComponents" in name or "EdgeExponent" in name:
-        return "preprocess_bowtie"
     return None
+
+
+def _unit_to_ms(unit):
+    return {
+        "nanoseconds": 1e-6,
+        "microseconds": 1e-3,
+        "milliseconds": 1.0,
+        "seconds": 1e3,
+        "none": 1.0,
+    }.get((unit or "milliseconds").lower(), 1.0)
 
 
 def analyze_speedscope(path, wall_ms):
@@ -198,64 +208,83 @@ def analyze_speedscope(path, wall_ms):
     total_all_weight = 0.0
     leaf_in_bucket = {}
     chain_in_bucket = {}
+    profile_types = Counter()
+    num_events = 0
 
-    for prof in data.get("profiles", []):
-        samples = prof.get("samples") or []
-        weights = prof.get("weights") or [1.0] * len(samples)
-        for stack, w in zip(samples, weights):
-            if not stack:
-                continue
-            w = float(w)
-            total_all_weight += w
-            names = [frames[i] for i in stack if 0 <= i < len(frames)]
-            # Speedscope evented profile lists stack root->leaf (outer->inner).
-            # Check if UVAtlasGenerator is on stack; ignore idle/IO threads outside Compute().
-            uv_idx = -1
-            for i, nm in enumerate(names):
-                if "UVAtlasGenerator" in nm or "MeshChartSegmentation" in nm or "MeshDiscCut" in nm or "UVPacker" in nm or "UVOutlinePacker" in nm or "ConeFlattening" in nm:
-                    uv_idx = i
-                    break
-            if uv_idx < 0:
-                continue
-            # Walk from leaf (innermost) back to root to assign the most specific step bucket.
-            # If flattenCones is anywhere on the stack and leaf isn't checks/packing/cutting_charts, attribute to cones.
-            on_cones = any("flattenCones" in nm or "ConeFlattening" in nm for nm in names)
-            bucket = None
-            for nm in reversed(names[uv_idx:]):
-                b = classify_frame(nm)
-                if b is not None:
-                    if b == "flattening" and on_cones:
-                        bucket = "cones"
-                    else:
-                        bucket = b
-                    break
-            if bucket is None:
-                bucket = "other_or_gc"
-            bucket_weights[bucket] += w
-            total_uv_weight += w
+    def attribute(stack, w):
+        nonlocal total_uv_weight, total_all_weight
+        if not stack or w <= 0:
+            return
+        total_all_weight += w
+        names = [frames[i] for i in stack if 0 <= i < len(frames)]
+        uv_idx = -1
+        for i, nm in enumerate(names):
+            if ("UVAtlasGenerator" in nm or "MeshChartSegmentation" in nm or "MeshDiscCut" in nm
+                    or "UVPacker" in nm or "UVOutlinePacker" in nm or "ConeFlattening" in nm):
+                uv_idx = i
+                break
+        if uv_idx < 0:
+            return
+        on_cones = any("flattenCones" in nm or "ConeFlattening" in nm for nm in names)
+        bucket = None
+        for nm in reversed(names[uv_idx:]):
+            b = classify_frame(nm)
+            if b is not None:
+                if b == "flattening" and on_cones:
+                    bucket = "cones"
+                else:
+                    bucket = b
+                break
+        if bucket is None:
+            bucket = "other_or_gc"
+        bucket_weights[bucket] += w
+        total_uv_weight += w
 
-            # Track leaf (skipping trivial runtime frames if a managed frame exists)
-            leaf = names[-1]
-            for nm in reversed(names[uv_idx:]):
-                if nm and not nm.startswith("UNMANAGED_CODE_TIME"):
-                    leaf = nm
-                    break
-            lb = leaf_in_bucket.setdefault(bucket, Counter())
-            lb[leaf] += w
+        leaf = names[-1]
+        for nm in reversed(names[uv_idx:]):
+            if nm and not nm.startswith("UNMANAGED_CODE_TIME") and nm != "MISSING_SYMBOLS":
+                leaf = nm
+                break
+        leaf_in_bucket.setdefault(bucket, Counter())[leaf] += w
 
-            # Short call chain (up to 4 innermost relevant frames)
-            short_chain = [nm for nm in names[uv_idx:] if nm and not nm.startswith("UNMANAGED_CODE_TIME")][-4:]
-            ck = " -> ".join(c.split("(")[0].split("!")[-1] for c in short_chain)
-            cb = chain_in_bucket.setdefault(bucket, Counter())
-            cb[ck] += w
+        short_chain = [nm for nm in names[uv_idx:] if nm and not nm.startswith("UNMANAGED_CODE_TIME")][-4:]
+        ck = " -> ".join(c.split("(")[0].split("!")[-1] for c in short_chain)
+        chain_in_bucket.setdefault(bucket, Counter())[ck] += w
+
+    profiles = data.get("profiles", [])
+    for prof in profiles:
+        ptype = prof.get("type", "unknown")
+        profile_types[ptype] += 1
+        scale = _unit_to_ms(prof.get("unit", "milliseconds"))
+        if ptype == "evented":
+            events = prof.get("events") or []
+            num_events += len(events)
+            stack = []
+            prev_t = None
+            for ev in events:
+                t = float(ev.get("at", 0.0)) * scale
+                if prev_t is not None and stack and t > prev_t:
+                    attribute(stack, t - prev_t)
+                et = ev.get("type")
+                if et == "O":
+                    stack.append(ev.get("frame", -1))
+                elif et == "C" and stack:
+                    stack.pop()
+                prev_t = t
+        elif ptype == "sampled":
+            samples = prof.get("samples") or []
+            weights = prof.get("weights") or [1.0] * len(samples)
+            num_events += len(samples)
+            for stack, w in zip(samples, weights):
+                attribute(stack, float(w) * scale)
 
     steps = {}
     for b, w in bucket_weights.most_common():
         frac = (w / total_uv_weight) if total_uv_weight > 0 else 0.0
         steps[b] = {
-            "weight": round(w, 2),
+            "cpu_ms": round(w, 2),
             "pct": round(100.0 * frac, 2),
-            "est_ms": round(wall_ms * frac, 1) if wall_ms is not None else None,
+            "est_wall_ms": round(wall_ms * frac, 1) if wall_ms is not None else None,
         }
     slowest = max(bucket_weights, key=lambda k: bucket_weights[k]) if bucket_weights else None
     top_leaves = []
@@ -267,6 +296,9 @@ def analyze_speedscope(path, wall_ms):
         for ck, w in chain_in_bucket.get(slowest, Counter()).most_common(8):
             top_chains.append({"chain": ck[:260], "pct_of_step": round(100.0 * w / sw, 2), "pct_of_total": round(100.0 * w / total_uv_weight, 2)})
     return {
+        "profile_types": dict(profile_types),
+        "num_profiles": len(profiles),
+        "num_events": num_events,
         "total_all_weight": round(total_all_weight, 2),
         "total_uv_weight": round(total_uv_weight, 2),
         "steps": steps,
@@ -369,6 +401,8 @@ def main():
                     print(f"[{tag}] ISOLATE " + " ".join(f"{k}={v.get('status')}" for k, v in res.items()), flush=True)
 
                 elif args.mode == "profile":
+                    diag_json = os.path.join(args.work, f"diag_{tag}.json")
+                    rm_quiet(diag_json)
                     print(f"[{tag}] profiling with dotnet-trace (timeout {args.timeout_s}s)...", flush=True)
                     cmd = [
                         args.dotnet_trace, "collect",
@@ -376,11 +410,22 @@ def main():
                         "--buffersize", "256",
                         "--output", trace_net,
                         "--",
-                        "dotnet", args.branch_dll, "web-diagnose", glb, "-", "--timeout", str(args.timeout_s),
+                        "dotnet", args.branch_dll, "web-diagnose", glb, "-",
+                        "--timeout", str(args.timeout_s),
+                        "--out-json", diag_json,
                     ]
                     rc, out, err, wall_ms = run_cmd(cmd, timeout=args.timeout_s + 180)
-                    diag = last_json(out)
+                    diag = None
+                    if os.path.exists(diag_json):
+                        try:
+                            with open(diag_json, encoding="utf-8") as df:
+                                diag = json.loads(df.read().strip())
+                        except Exception:
+                            diag = None
+                    if diag is None:
+                        diag = last_json(out)
                     row["branch"] = diag or {"status": f"trace_exit_{rc}", "ms": wall_ms, "error": (err or out)[-400:]}
+                    rm_quiet(diag_json)
                     if os.path.exists(trace_net):
                         crc, cout, cerr, _ = run_cmd(
                             [args.dotnet_trace, "convert", "--format", "Speedscope", "--output", trace_base, trace_net],
@@ -397,7 +442,7 @@ def main():
                         row["profile_error"] = f"no_nettrace rc={rc} {(err or out)[-300:]}"
                         print(f"[{tag}] NO_NETTRACE: {row['profile_error']}", flush=True)
             finally:
-                rm_quiet(glb, welded_obj, xa_obj, trace_net, trace_ss)
+                rm_quiet(glb, welded_obj, xa_obj, trace_net, trace_ss, os.path.join(args.work, f"diag_{tag}.json"))
 
             wf.write(json.dumps(row) + "\n")
             wf.flush()
