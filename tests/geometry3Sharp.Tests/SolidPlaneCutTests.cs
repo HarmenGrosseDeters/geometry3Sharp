@@ -1026,6 +1026,9 @@ namespace geometry3Sharp.Tests
             var keptOnly = new SolidPlaneCut(openTop, center, up) { ComputeRemoved = false };
             Assert.False(keptOnly.Compute());
             Assert.Equal(CutStatus.OpenInput, keptOnly.Status);
+            // and it says what to do next
+            Assert.Contains("repair it first (MeshRobustRepair)", keptOnly.Error);
+            Assert.Contains("MeshPlaneCut", keptOnly.Error);
             // the same with a top triangle that faces the wrong way
             DMesh3 turned = Box(0, 0, 0, 1, 1, 1);
             int top = turned.TriangleIndices().First(t => turned.GetTriNormal(t).z > 0.5);

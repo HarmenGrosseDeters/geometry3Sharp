@@ -23,6 +23,7 @@ namespace geometry3Sharp.Tests
         static double Wave(double x, double y) { return 0.05 * g3.CoreMathPort.CoreMath.Sin(3 * x + 1) * g3.CoreMathPort.CoreMath.Cos(2 * y); }
 
         // the reduced reproducer (search --count 4000 --seed 3 --tiny of benchmarks/BooleanInputOrder, case 3270)
+        // (without the cure of the rounding leftovers, on by default (#4491): it answers this state)
         static ExactMeshBoolean Neck(Similarity s = null)
         {
             return MeshRoundingRepairTestsJointMove.RunPlates(Wave, 2, 2, 0.2, 1.8692150461303523E-09, 0.3, 0.0, true, s);

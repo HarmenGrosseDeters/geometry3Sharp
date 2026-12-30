@@ -100,6 +100,7 @@ Implemented from the papers, no code taken over.
 | Minimum-area bounding rectangle of a chart | existing `ContMinBox2` (rotating calipers, WildMagic port) |
 | BFF disk mode: exterior angles of the boundary polygon inscribed in a circle (inscribed angle theorem, the longest edge on the major arc if the center lies outside) | elementary geometry; own derivation |
 | ARAP and SLIM with degenerate triangles: mollified cotangents and a flat layout along the longest edge (ARAP), unit springs on the current UV edges in the SLIM proxy | own adaptation of the intrinsic mollification of Sharp & Crane 2020 (see Intrinsic triangulations); the rotations as Procrustes over the edges, O. Sorkine, M. Alexa, *As-Rigid-As-Possible Surface Modeling*, SGP 2007 |
+| Outline-based chart packing (`UVOutlinePacker`, #4508): 64-bit occupancy bitmask grid with Minkowski dilation and 0/90/180/270 degree rotations | idea from `jpcy/xatlas` (`https://github.com/jpcy/xatlas`, MIT License; no code copied); C# implementation written from scratch with conservative triangle-AABB rasterization, Euclidean disc dilation (3×3 fast path for `0 < Padding * G <= 1`), proper `det = +1` rotations, exact `UVOverlap` validation, and fallback to `UVPacker` |
 
 ## Fixed-boundary untangling (`FoldoverFreeParameterization`)
 

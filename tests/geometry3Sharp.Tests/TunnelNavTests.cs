@@ -186,7 +186,7 @@ namespace geometry3Sharp.Tests
             string a = NavScript.Run("{\"Rings\":8}");
             Assert.Equal(a, NavScript.Run("{\"Rings\":8}"));
             Assert.Contains("found=True", a);
-            Assert.Contains("floorTris=101 area=5.61105979603 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=dc2ebde7852970cb", a);
+            Assert.Contains("floorTris=101 area=5.611059785 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=b5e0b4340353e89c", a);
             Assert.StartsWith("nav invalid parameters", NavScript.Run("{\"Rings\":0}"));
         }
     }

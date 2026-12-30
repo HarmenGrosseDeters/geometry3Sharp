@@ -35,6 +35,7 @@ namespace geometry3Sharp.Tests
         public void ThinSheetWall_ReportsTheLostMaterial_AndTwoLevelSheetDoesNot()
         {
             var thin = Sheet(0.1);
+            thin.DisableAutoTwoLevel = true;
             thin.Compute();
             Assert.Equal(TpmsStatus.NotResolved, thin.Status);
             Assert.Null(thin.Mesh);
@@ -60,16 +61,25 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Message_IsReusable_AndParallelEqualsSerial()
         {
-            var t = Sheet(0.1);
+            // SchwarzP sheet at VF = 0.5, Divisions = 12 stays on marching cubes (wall >= 2 cubes),
+            // and a 0.25-period box lies between the walls so it triggers NotResolved without DisableAutoTwoLevel.
+            TpmsLattice SmallBox(bool parallel = true) => new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, CellSize = 1, Divisions = 12, VolumeFraction = 0.5,
+                Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25)), ParallelCompute = parallel
+            };
+            var t = SmallBox();
             t.Compute();
+            Assert.Equal(TpmsStatus.NotResolved, t.Status);
+            Assert.False(t.TwoLevelSheetUsed);
             string first = t.Message;
             Assert.NotEqual("", first);
             t.Compute();
             Assert.Equal(first, t.Message);
-            t.VolumeFraction = 0.3;   // the Message of the previous run must not stay
+            t.Box = new AxisAlignedBox3d(Vector3d.Zero, Vector3d.One);   // the Message of the previous run must not stay
             t.Compute();
+            Assert.Equal(TpmsStatus.Ok, t.Status);
             Assert.Equal("", t.Message);
-            var serial = Sheet(0.1, parallel: false);
+            var serial = SmallBox(parallel: false);
             serial.Compute();
             Assert.Equal(first, serial.Message);
         }
@@ -80,12 +90,13 @@ namespace geometry3Sharp.Tests
             string reference = null;
             foreach (Similarity s in Similarity.All()) {
                 var t = new TpmsLattice {
-                    Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, VolumeFraction = 0.1, CellSize = s.Scale, Divisions = 12,
-                    Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 1) * s.Scale),
+                    Type = TpmsType.SchwarzP, Style = TpmsStyle.Sheet, VolumeFraction = 0.5, CellSize = s.Scale, Divisions = 12,
+                    Box = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.25) * s.Scale),
                     Origin = s.Apply(Vector3d.Zero), Rotation = s.Rotation
                 };
                 t.Compute();
                 Assert.True(t.Status == TpmsStatus.NotResolved, s.Name + ": " + t.Status + ": " + t.Message);
+                Assert.False(t.TwoLevelSheetUsed, s.Name);
                 if (reference == null) { reference = t.Message; Assert.NotEqual("", reference); continue; }
                 if (s.IsExact) Assert.Equal(reference, t.Message);
                 else Assert.NotEqual("", t.Message);

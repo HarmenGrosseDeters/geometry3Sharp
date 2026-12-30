@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Computed(DMesh3 a, DMesh3 b, Ops op, bool local)
         {
-            var s = new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true, LocalTriangulationFilters = local };
+            var s = new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true, LocalTriangulationFilters = local, KeepArrangementTouch = true };
             Assert.True(s.Compute(), s.Error);
             return s;
         }

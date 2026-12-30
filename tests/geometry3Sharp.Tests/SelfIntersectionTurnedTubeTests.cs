@@ -34,6 +34,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expected, pairs);
             Assert.True(work < 20L * mesh.TriangleCount, $"box pairs: {work} (without the frame {plainWork})");
             Assert.True(plainWork > 10 * work, $"the case is not slow without the frame: {plainWork}");
+
+            // the rounding repair asks the same join (#4018)
+            try {
+                MeshRepairMetrics.LastJoinWork = -1;
+                var rounding = new MeshRoundingRepair(new DMesh3(mesh)) { MaxPasses = 0, RemoveTinyComponents = false };
+                rounding.Apply();
+                Assert.Equal(expected.Count, rounding.InitialIntersections);
+                Assert.InRange(MeshRepairMetrics.LastJoinWork, 1, 20L * mesh.TriangleCount);
+            } finally {
+                MeshRepairMetrics.LastJoinWork = 0;
+            }
         }
 
         // The tube's triangles are the outliers here and stored after the other part, so their place in the list of outliers is not their index; a long

@@ -54,7 +54,7 @@ The work items are in a fixed order (the tasks of the join of the triangles with
 ## 8. Not in this step
 
 - **Long thin triangles in general** (done for one common direction: section 9). A cylinder with the caps in a zigzag (every vertex of degree at most 6) is as quadratic: 0.2 % of its 93 M box pairs share a vertex. Splitting each triangle in 16 slabs cuts the exact tests 16 times and keeps the traversal quadratic. A tighter volume or a second-level filter is the open question of #2230.
-- **The arrangement's join** (`ExactMeshArrangement.self_pairs`, `touch_only`) and the rounding's per-triangle `Query` (`MeshRoundingRepair`) enumerate the same pairs. Both have the grouping since (`self_pairs_hubs`, `intersecting_pairs_all_hubs`), and the aligned boxes of section 9.
+- **The arrangement's join** (`ExactMeshArrangement.self_pairs`, `touch_only`) and the rounding's per-triangle `Query` (`MeshRoundingRepair`) enumerate the same pairs. Both have the grouping since (`self_pairs_hubs`, `intersecting_pairs_all_hubs`), and the aligned boxes of section 9; section 11 says when the rounding uses the join of the metrics itself.
 - **An exact sweep** (Shamos and Hoey 1976, with exact predicates of degree 3 or 4 on the sphere around the hub) would certify a clean star without the double prefilter; it is only worth it if the prefilter's candidate count becomes the cost.
 
 ## 9. Boxes aligned to the mesh (step 2)
@@ -95,3 +95,39 @@ Measured (a bar with k corners per long side, turned by 30 degrees, 4 cores; res
 | 4,000 | 12.7 s to 1.3 s | 21 s to 1.3 s | 1.2 s to 0.2 s |
 
 Limits: thin fins in two directions (250 fins, 98,500 triangles) still take 1.1 s per check instead of 1.8 s, as one frame fits one direction. A long thin face split into many fans (100 triangles each) stays quadratic, as before: 0.2 s per check with 2,000 corners per side, 0.7 s with 4,000. Tests: `StraightRimFanTests`, `StraightRimFanSamePairsTests`.
+
+## 11. One search for the metrics and the rounding (#4018)
+
+`MeshRoundingRepair` looks for the crossing pairs of the whole mesh in two situations.
+
+- **The caller knows exact triangles** (`ExactVertexF`, as after a boolean): only the triangles that moved ask, against all others. That search stays its own.
+- **Nothing is known** (Minkowski sums, sweeps, mitered offsets, convex pieces, partition walls): this is the join of `MeshRepairMetrics` with another pair test. It now calls `self_intersection_pairs` with its own test, which knows corners at one position (`SharedPositionsTouch`). So it also gets the join for close layers, which only the metrics had.
+
+The separating axes, which the rounding computed for all triangles and tested before each pair, are now computed only for a triangle that was asked about more than 32 others (`axes_if_often_asked`). Balls, terrains and pipes stay below that or lose no time, and there the filter of the pair test alone is cheaper. A flat ring of thin triangles needs the axes: many boxes meet in one plane and no two triangles do. Without them a ring of 48,000 triangles took 567 ms instead of 194 ms.
+
+**Work side by side.** The work items of the join are in the order of the tree, so where two bundles of long triangles cross, the costly items are neighbours. `ForRange` gives a thread up to an eighth of all items at once, and one thread got nearly all of the work (2.4 s of time for 2.6 s of processor time on 4 cores). `gParallel.ForRangeLargestFirst` hands them out one at a time. This also helps the metrics (`HasSelfIntersections`, `SelfIntersections`).
+
+Measured (4 cores, least of 2 times 4 runs, both versions in turn, `SelfIntersectionBenchmark -- rounding`; the same pairs in all cases):
+
+| Mesh | Triangles | `MeshRoundingRepair` | `MeshRepairMetrics.SelfIntersections` |
+|---|---:|---|---|
+| ball | 303,372 | 229 to 160 ms | 95 to 88 ms |
+| two crossing balls | 149,784 | 128 to 95 ms | 65 to 64 ms |
+| turned pipe | 40,000 | 67 to 52 ms | 49 to 39 ms |
+| turned pipe beside a ball | 30,252 | 1,136 to 51 ms | 38 to 39 ms |
+| two crossing turned pipes | 48,000 | 773 to 644 ms | 1,764 to 583 ms |
+| 24 close layers | 152,352 | 314 to 218 ms | 147 to 161 ms |
+| 24 close layers, one turned | 103,968 | 264 to 224 ms | 185 to 172 ms |
+| washer | 4,096 | 7 to 10 ms | 6 to 6 ms |
+| large washer | 48,000 | 201 to 262 ms | 341 to 303 ms |
+| large washer, turned | 48,000 | 189 to 186 ms | 183 to 184 ms |
+| open flat disk of four rings | 48,000 | 195 to 315 ms | 391 to 356 ms |
+| the same disk, turned | 48,000 | 184 to 224 ms | 229 to 219 ms |
+
+The pipe beside a ball shows why one search is better than two: the metrics had learned this case (#2230) and the rounding had not. With a longer pipe of 32,000 triangles the rounding took 46 s, now 0.14 s.
+
+Limit: flat rings of thin triangles, small or large, take the rounding up to 1.6 times as long as before (up to 1.4 times the work on one processor); large turned ones hardly more. The rest is the join itself (large washer: 163 ms with a pair test that does nothing), which was always this slow in the metrics: it leaves 13.6 million pairs there and 3.9 million on the turned ring.
+
+Ten web models of 24,000 to 250,000 triangles with 3 to 1.15 million pairs: 3,640 to 3,230 ms for all full searches of the rounding, the same pairs.
+
+Tests: `RoundingSharedPairSearchTests` (the pairs of the plain search in every frame of `Similarity.All()`, on every path and on flat rings), `GParallelLargestFirstTests`.

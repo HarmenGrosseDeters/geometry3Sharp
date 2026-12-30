@@ -17,14 +17,14 @@ namespace geometry3Sharp.Tests
         static bool Rule(string name, int set, int n) => name == "any" ? set != 0 : name == "all" ? set == (1 << n) - 1 : (Bits(set) & 1) == 1;
         static int Bits(int set) { int n = 0; for (; set != 0; set &= set - 1) ++n; return n; }
 
-        static ExactMeshBoolean Run(IEnumerable<DMesh3> solids, string rule, bool? search = null)
+        static ExactMeshBoolean Run(IEnumerable<DMesh3> solids, string rule, bool? search = null, bool? leftoverCure = false)
         {
             List<DMesh3> copies = solids.Select(m => new DMesh3(m)).ToList();
             var b = new ExactMeshBoolean(copies, w => {
                 int set = 0;
                 for (int i = 0; i < w.Length; ++i) if (w[i] > 0) set |= 1 << i;
                 return Rule(rule, set, w.Length);
-            }) { RoundingConflictSearch = search };
+            }) { RoundingConflictSearch = search, RoundingLeftoverCure = leftoverCure };
             Assert.True(b.Compute(), b.Status + " " + b.Error);
             return b;
         }

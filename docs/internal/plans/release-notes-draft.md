@@ -42,7 +42,7 @@ nothing fails. "Clean" means closed, manifold, no self-intersection, no degenera
 | `SolidBooleanPipeline` | 100 random pairs of web models: 122 of 204 judged operations right, none known wrong | Refuses 4 of 10 judged operations on web models (see below) |
 | `MeshRobustRepair` | **[open: fresh random files, by degree of damage, beside MeshFix]** | 17 of 300 web results are wrong without a mark. Can lose thin walls; some files take more than 20 s |
 | `MeshAlphaWrap` | **[open: comparison run beside CGAL]** | Goes inside through wide openings. Through a gap narrower than the ball it can still reach a space thinner than twice `Alpha`; `GuardNarrowPassages` does nothing where `Alpha` is at most twice `Offset` |
-| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (`SteinerLimitReached`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
+| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (status `PointLimit`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | Near the surface of self-intersecting models a few points differ |
 
 **Booleans of damaged files:** `SolidBooleanPipeline` repairs a defective input by itself, checks the result against the

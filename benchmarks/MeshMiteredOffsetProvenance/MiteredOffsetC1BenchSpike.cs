@@ -431,6 +431,8 @@ namespace MeshMiteredOffsetProvenance
                 };
             }
 
+            if (collectProvenance)
+                booleanOp.KeepArrangementTouch = true;
             bool ok = booleanOp.Compute();
             sw.Stop();
 

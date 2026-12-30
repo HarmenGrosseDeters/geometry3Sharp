@@ -268,6 +268,7 @@ namespace gs
             var givenF = givenFor;
             var givenS = givenStamp;
             var givenW = givenWelded;
+            var givenH = givenHollows;
             int calls = LostPartCallsRun + c.LostPartCallsRun;
             long work = RetryCountedWork;
             long prior = retryPriorWork;
@@ -279,6 +280,7 @@ namespace gs
             c.givenFor = givenF;
             c.givenStamp = givenS;
             c.givenWelded = givenW;
+            c.givenHollows = givenH;
             c.LostPartCallsRun = calls;
             c.RetryCountedWork = work;
             c.retryPriorWork = prior;

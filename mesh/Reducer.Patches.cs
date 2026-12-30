@@ -455,7 +455,7 @@ namespace g3
             if (finished == false || Cancelled())
                 return false;
             PatchStatus = ReducerPatchStatus.PatchesCrossed;
-            LargestErrorEstimate = 0;
+            largestError = 0;
             setup_in_parallel();
             return !Cancelled();
         }

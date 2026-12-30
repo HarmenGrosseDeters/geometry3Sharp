@@ -44,7 +44,8 @@ namespace g3.Examples
         {
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
             var op = new MeshOffset(box, distance) { RelativeCellSize = 0.35 };
-            op.Compute();
+            if (!op.Compute() || op.ResultStatus != MeshOffset.Status.Success)
+                throw new InvalidOperationException("MeshOffset failed: " + op.ResultStatus);
             return op;
         }
     }

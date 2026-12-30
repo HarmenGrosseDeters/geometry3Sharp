@@ -37,7 +37,7 @@ namespace geometry3Sharp.Tests
             if (s != null)
                 m = Invariance.Transformed(m, s);
             return With(conflict, () => {
-                var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true };
+                var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true, RoundingLeftoverCure = false };
                 op.Compute();
                 return op;
             }, serial, check);
@@ -169,7 +169,10 @@ namespace geometry3Sharp.Tests
                 d *= s.Scale;
             }
             return With(conflict, () => {
-                var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = 4.0, MaxPieces = 1500000 };
+                var op = new MeshMiteredOffset {
+                    Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = 4.0, MaxPieces = 1500000,
+                    BooleanCreatedHook = b => b.RoundingLeftoverCure = false
+                };
                 op.Compute();
                 return op;
             }, serial);

@@ -88,12 +88,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0)]
-        [InlineData(30)]
-        public void TheSearchOfTheRoundingRepair_GrowsWithTheSizeNotItsSquare(double degrees)
+        [InlineData(0, false)]
+        [InlineData(30, false)]
+        [InlineData(0, true)]
+        [InlineData(30, true)]
+        public void TheSearchOfTheRoundingRepair_GrowsWithTheSizeNotItsSquare(double degrees, bool exactGiven)
         {
             GrowsWithTheSize(k => {
-                var r = new MeshRoundingRepair(Bar(k, degrees)) { MaxPasses = 0, RemoveTinyComponents = false };
+                // (with ExactVertexF the search in which only triangles that are not exact ask, here all; without it the one of MeshRepairMetrics)
+                var r = new MeshRoundingRepair(Bar(k, degrees)) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = exactGiven };
+                if (exactGiven) r.ExactVertexF = v => false;
                 MeshRoundingRepair.NoLocalFirstSearchOnThisThread = true;
                 try {
                     Assert.True(r.Apply());
@@ -102,7 +106,7 @@ namespace geometry3Sharp.Tests
                 }
                 Assert.Equal(0, r.InitialIntersections);
                 Assert.Equal(1, r.LastFullSearchHubs);
-                return r.AxisApartPairs;
+                return exactGiven ? r.AxisApartPairs : gs.MeshRepairMetrics.LastJoinWork;
             }, 60);
         }
     }

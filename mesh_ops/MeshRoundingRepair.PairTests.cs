@@ -23,14 +23,17 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs()
         {
-            if (tree == null || dirty.Count > 0)
+            // (the open edge stage asks after every single repair, up to hundreds of them on a large mesh: a new tree each time was most of its time. near knows the triangles
+            // that changed since the tree was built)
+            bool keepTree = samplePoints && moves_open_edges() && tree != null && lastPairs != null && dirty.Count > 0 && dirty.Count <= OpenEdgeKeepTree && pairsStale.Count <= treeTids.Count / 4;
+            if (tree == null || (dirty.Count > 0 && keepTree == false))
                 rebuild_tree();
             List<Index2i> pairs;
             if (lastPairs != null && pairsStale.Count == 0) {
                 pairs = new List<Index2i>(lastPairs);
                 UnchangedPairSearches++;
             } else if (lastPairs != null && pairsStale.Count <= treeTids.Count / 4) {
-                pairs = intersecting_pairs_of_changed();
+                pairs = keepTree ? intersecting_pairs_near_changed() : intersecting_pairs_of_changed();
                 IncrementalPairSearches++;
             } else {
                 pairs = intersecting_pairs_all();
@@ -38,7 +41,7 @@ namespace g3
             }
             if (check) {
                 // (also the full search with the exact pairs skipped, against one that tests every pair)
-                List<Index2i> full = intersecting_pairs_all(skipExact: false);
+                List<Index2i> full = keepTree ? intersecting_pairs_of_new_tree() : intersecting_pairs_all(skipExact: false);
                 bool same = full.Count == pairs.Count;
                 for (int i = 0; same && i < full.Count; ++i)
                     same = full[i] == pairs[i];
@@ -169,21 +172,24 @@ namespace g3
         {
             int[] tris = treeTids.ToArray();
             bool skip = skipExact && exactAtStart != null;
+            if (skipExact && skip == false && useAxes)
+                return intersecting_pairs_shared();
+            // (with exact triangles only those that moved ask, below; the shared search has no such order of work)
             // (#2230 Step 1) hub-star decomposition: replace O(d^2) within-star box pairs with MeshStarIntersections,
             // composing with OutlierBoxPartition (#2448) on the hubless triangles. skipExact == false stays the plain
             // ground-truth reference for CheckOnThisThread; near() is untouched so effort budgeting is unchanged.
             int hubDegree = HubDegreeOverrideOnThisThread > 0 ? Math.Max(2, HubDegreeOverrideOnThisThread) : DefaultHubDegree;
-            if (skipExact && DisableHubJoinOnThisThread == false && tris.Length >= hubDegree) {
+            if (skip && DisableHubJoinOnThisThread == false && tris.Length >= hubDegree) {
                 int[] hubVertices = find_hub_vertices(tris, hubDegree);
                 if (hubVertices != null)
-                    return intersecting_pairs_all_hubs(tris, hubVertices, skip);
+                    return intersecting_pairs_all_hubs(tris, hubVertices);
             }
             // (#2359 Stage 1) selective outlier partition + BVH node-slab culling for meshes with long rotated strips.
             // Only active for normal runs with axes enabled (skipExact == false stays the ground-truth reference for
             // CheckOnThisThread; NoSeparatingAxesOnThisThread stays the axes-off reference). near() is untouched so
             // effort / MaxPairTests budgeting on budget-capped runs is unchanged.
             AxisAlignedBox3d[] aligned = null;
-            if (skipExact && useAxes && OutlierBoxPartition.DisableOnThisThread == false && tris.Length >= 2) {
+            if (skip && useAxes && OutlierBoxPartition.DisableOnThisThread == false && tris.Length >= 2) {
                 var triBoxes = new AxisAlignedBox3d[tris.Length];
                 gParallel.ForRange((tris.Length + TriangleBlock - 1) / TriangleBlock, (b) => {
                     int end = Math.Min(tris.Length, (b + 1) * TriangleBlock);
@@ -196,7 +202,7 @@ namespace g3
                 };
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tris.Length, triBoxes, getTri);
                 if (part != null)
-                    return intersecting_pairs_all_partitioned(tris, triBoxes, part, getTri, skip);
+                    return intersecting_pairs_all_partitioned(tris, triBoxes, part);
                 // (#2230 step 2) as in the search with hubs, MeshRepairMetrics and ExactMeshArrangement.self_pairs: long thin
                 // triangles tilted against the axes get boxes in a frame aligned to them, the same pairs
                 aligned = aligned_boxes(tris, triBoxes, out _);
@@ -208,7 +214,7 @@ namespace g3
             // (docs/research/ROUNDING_COST_2026-11.md section 5). Not for the full search of the check, which tests
             // every pair. The mesh does not change during the search (no edit is pending: the tree is the mesh)
             double[] axes = null;
-            if (skipExact && useAxes && tris.Length <= MaxAxesTriangles) {
+            if (skip && useAxes && tris.Length <= max_axes_triangles()) {
                 axes = new double[TriangleSeparatingAxes.Stride * tris.Length];
                 gParallel.ForRange((tris.Length + TriangleBlock - 1) / TriangleBlock, (b) => {
                     int end = Math.Min(tris.Length, (b + 1) * TriangleBlock);
@@ -284,6 +290,58 @@ namespace g3
             return pairs;
         }
 
+        // the intersecting pairs of the whole mesh where no triangle is known to be exact: the search of MeshRepairMetrics (stars of hubs, long thin
+        // triangles, close layers) with the pair test of this class. A triangle that is asked about many others (a flat ring of thin triangles, where
+        // many boxes meet and no two triangles do) gets its separating axes, which take most of these pairs faster than the filter of the pair test;
+        // for the others that filter alone is faster
+        List<Index2i> intersecting_pairs_shared()
+        {
+            int hubDegree = DisableHubJoinOnThisThread ? int.MaxValue : HubDegreeOverrideOnThisThread > 0 ? HubDegreeOverrideOnThisThread : DefaultHubDegree;
+            var asked = new int[Mesh.MaxTriangleID];
+            var axesOf = new double[Mesh.MaxTriangleID][];
+            List<Index2i> pairs = gs.MeshRepairMetrics.self_intersection_pairs(Mesh, int.MaxValue, (ta, tb) => {
+                Index3i ib = Mesh.GetTriangle(tb);
+                Triangle3d B = triangle(ib);
+                double[] axes = axes_if_often_asked(ta, asked, axesOf);
+                bool apart = axes != null && TriangleSeparatingAxes.Apart(axes, 0, B.V0, B.V1, B.V2);
+                if (apart && check == false)
+                    return false;
+                Index3i ia = Mesh.GetTriangle(ta);
+                Triangle3d A = triangle(ia);
+                if (apart == false) {
+                    axes = axes_if_often_asked(tb, asked, axesOf);
+                    apart = axes != null && TriangleSeparatingAxes.Apart(axes, 0, A.V0, A.V1, A.V2);
+                }
+                // (CheckOnThisThread: the pair test must agree)
+                if (apart && check && intersects(ia, ref A, ib, ref B))
+                    throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                return apart == false && intersects(ia, ref A, ib, ref B);
+            }, hubDegree: hubDegree);
+            LastFullSearchHubs = gs.MeshRepairMetrics.LastJoinHubs;
+            LastFullSearchStarsAllPairs = gs.MeshRepairMetrics.LastJoinStarsAllPairs;
+            LastSharedSearchAxes = 0;
+            foreach (double[] axes in axesOf)
+                if (axes != null) LastSharedSearchAxes++;
+            return pairs;
+        }
+
+        // the pairs of a triangle that are tested without its axes (32: balls, terrains and pipes stay below or lose no time)
+        const int PairsBeforeAxes = 32;
+
+        // the separating axes of triangle t once it was asked about more than PairsBeforeAxes others, else null. Threads may ask for one triangle at the
+        // same time: a lost count or axes computed twice only change the time, as the axes never decide a pair differently from the pair test
+        double[] axes_if_often_asked(int t, int[] asked, double[][] axesOf)
+        {
+            double[] axes = System.Threading.Volatile.Read(ref axesOf[t]);
+            if (axes != null || ++asked[t] <= PairsBeforeAxes)
+                return axes;
+            axes = new double[TriangleSeparatingAxes.Stride];
+            Triangle3d T = triangle(Mesh.GetTriangle(t));
+            TriangleSeparatingAxes.Compute(T.V0, T.V1, T.V2, axes, 0);
+            System.Threading.Volatile.Write(ref axesOf[t], axes);
+            return axes;
+        }
+
         // the boxes of the triangles in a frame aligned to them (ExactMeshAlignedBoxes), or null where the given ones do
         AxisAlignedBox3d[] aligned_boxes(int[] tris, AxisAlignedBox3d[] triBoxes, out Matrix3d frame)
         {
@@ -294,12 +352,11 @@ namespace g3
             return aligned == null ? null : aligned.ToArray();
         }
 
-        // (#2359 Stage 1) partitioned full pair search for meshes with long rotated strips: disjoint (N,N), (O,N), (O,O)
-        // when skip == false, or non-exact queries against NormTree (with QueryAgainstAxes for outliers) + OutTree when
-        // skip == true. Produces the exact same sorted pair list as the unpartitioned search; near() is untouched.
+        // (#2359 Stage 1) partitioned search for meshes with long rotated strips, with exact triangles: queries of the others against
+        // NormTree (with QueryAgainstAxes for outliers) + OutTree. Produces the exact same sorted pair list as the unpartitioned search; near() is untouched.
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs_all_partitioned(int[] tris, AxisAlignedBox3d[] triBoxes,
-            OutlierBoxPartition part, OutlierBoxPartition.GetTriangleDelegate getTri, bool skip)
+            OutlierBoxPartition part)
         {
             int[] normIdx = part.NormalIndices;
             int[] outIdx = part.OutlierIndices;
@@ -307,125 +364,6 @@ namespace g3
             double[] outAxes = part.OutlierAxes;
             var pairs = new List<Index2i>();
 
-            if (skip == false) {
-                long apartTotal = 0;
-                // 1) Normal-Normal self-join
-                if (part.NormTree != null) {
-                    List<Index2i> normTasks = part.NormTree.SelfPairTasks(256);
-                    var normFound = new List<Index2i>[normTasks.Count];
-                    gParallel.ForRange(normTasks.Count, (k) => {
-                        List<Index2i> local = null;
-                        part.NormTree.SelfPairs(normTasks[k], (ni, nj) => {
-                            int ta = tris[normIdx[ni]], tb = tris[normIdx[nj]];
-                            if (ta > tb) { int tmp = ta; ta = tb; tb = tmp; }
-                            Index3i ia = Mesh.GetTriangle(ta), ib = Mesh.GetTriangle(tb);
-                            Triangle3d A = triangle(ia), B = triangle(ib);
-                            if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B))
-                                return true;
-                            if (intersects(ia, ref A, ib, ref B)) {
-                                if (local == null) local = new List<Index2i>();
-                                local.Add(new Index2i(ta, tb));
-                            }
-                            return true;
-                        });
-                        normFound[k] = local;
-                    });
-                    foreach (List<Index2i> local in normFound)
-                        if (local != null) pairs.AddRange(local);
-
-                    // 2) Outlier -> Normal BVH node-slab culled queries + vertex-level Apart
-                    int outCount = outIdx.Length;
-                    var outNormFound = new List<Index2i>[outCount];
-                    var outApart = new int[outCount];
-                    gParallel.ForRange(outCount, () => new List<int>(), (oi, hits) => {
-                        int ta = tris[outIdx[oi]];
-                        Index3i ia = Mesh.GetTriangle(ta);
-                        Triangle3d A = triangle(ia);
-                        if (ExactTriangleIntersection.IsDegenerate(ref A))
-                            return;
-                        hits.Clear();
-                        if (check)
-                            part.NormTree.Query(outBoxes[oi], hits);
-                        else
-                            part.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, hits);
-                        List<Index2i> local = null;
-                        int apartHere = 0;
-                        for (int h = 0; h < hits.Count; ++h) {
-                            int nidx = normIdx[hits[h]];
-                            int tb = tris[nidx];
-                            Index3i ib = Mesh.GetTriangle(tb);
-                            Triangle3d B = triangle(ib);
-                            if (check) {
-                                AxisAlignedBox3d bb = triBoxes[nidx];
-                                if (TriangleSeparatingAxes.BoxApart(outAxes, TriangleSeparatingAxes.Stride * oi, bb.Min.x, bb.Min.y, bb.Min.z, bb.Max.x, bb.Max.y, bb.Max.z)) {
-                                    if (ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
-                                        throw new InvalidOperationException("MeshRoundingRepair: box apart along a separating axis intersects");
-                                    continue;
-                                }
-                            }
-                            if (TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oi, B.V0, B.V1, B.V2)) {
-                                apartHere++;
-                                if (check && ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
-                                    throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
-                                continue;
-                            }
-                            if (ExactTriangleIntersection.IsDegenerate(ref B)) continue;
-                            bool hit = ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A);
-                            if (hit) {
-                                if (local == null) local = new List<Index2i>();
-                                local.Add(new Index2i(Math.Min(ta, tb), Math.Max(ta, tb)));
-                            }
-                        }
-                        outNormFound[oi] = local;
-                        outApart[oi] = apartHere;
-                    });
-                    foreach (List<Index2i> local in outNormFound)
-                        if (local != null) pairs.AddRange(local);
-                    foreach (int c in outApart) apartTotal += c;
-                }
-
-                // 3) Outlier-Outlier (already axis-filtered and canonically deduplicated; in check mode verify dropped pairs too)
-                long[] ooCands = part.CollectOutlierOutlierCandidates(getTri, out _, filterAxes: !check);
-                if (ooCands.Length > 0) {
-                    const int Block = 1024;
-                    int blocks = (ooCands.Length + Block - 1) / Block;
-                    var ooFound = new List<Index2i>[blocks];
-                    gParallel.ForRange(blocks, (b) => {
-                        int end = Math.Min(ooCands.Length, (b + 1) * Block);
-                        List<Index2i> local = null;
-                        for (int q = b * Block; q < end; ++q) {
-                            long pr = ooCands[q];
-                            int oi = (int)(pr >> 32), oj = (int)(uint)pr;
-                            int ta = tris[outIdx[oi]], tb = tris[outIdx[oj]];
-                            if (ta > tb) { int tmp = ta; ta = tb; tb = tmp; int t2 = oi; oi = oj; oj = t2; }
-                            Index3i ia = Mesh.GetTriangle(ta), ib = Mesh.GetTriangle(tb);
-                            Triangle3d A = triangle(ia), B = triangle(ib);
-                            if (check && (TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oi, B.V0, B.V1, B.V2)
-                                || TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oj, A.V0, A.V1, A.V2))) {
-                                if (ExactTriangleIntersection.IsDegenerate(ref A) == false && ExactTriangleIntersection.IsDegenerate(ref B) == false && intersects(ia, ref A, ib, ref B))
-                                    throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
-                                continue;
-                            }
-                            if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B))
-                                continue;
-                            if (intersects(ia, ref A, ib, ref B)) {
-                                if (local == null) local = new List<Index2i>();
-                                local.Add(new Index2i(ta, tb));
-                            }
-                        }
-                        ooFound[b] = local;
-                    });
-                    foreach (List<Index2i> local in ooFound)
-                        if (local != null) pairs.AddRange(local);
-                }
-
-                AxisApartPairs += apartTotal;
-                pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
-                return pairs;
-            }
-
-            // skip == true: only non-exact triangles initiate queries (pairs of two exact triangles are skipped,
-            // matching intersecting_pairs_all)
             int[] outSlotOf = part.OutlierSlotOf;
             var found = new List<Index2i>[tris.Length];
             var skippedAt = new bool[tris.Length];
@@ -563,25 +501,12 @@ namespace g3
 
         struct RoundingHubItem
         {
-            // 0: withoutHub self (!skip), 1: hub group vs withoutHub, 2: hub group g vs hub group g2,
-            // 3: star candidates, 4: star fallback all-pairs, 5: withoutHub O->N (!skip), 6: withoutHub O-O (!skip),
-            // 7: non-exact withoutHub -> withoutHub (skip), 8: non-exact withoutHub -> exact in hub group g (skip),
-            // 9: non-exact in hub group g2 -> exact in hub group g (skip)
+            // 1: non-exact in a hub group -> withoutHub, 2: non-exact in hub group g -> hub group g2,
+            // 3: star candidates, 4: star fallback all-pairs,
+            // 7: non-exact withoutHub -> withoutHub, 8: non-exact withoutHub -> exact in hub group g,
+            // 9: non-exact in hub group g2 -> exact in hub group g
             public int Kind;
             public int A, B, From, To;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static int shared_hub_raw(Index3i x, Index3i y, int[] hubIndex)
-        {
-            int best = int.MaxValue;
-            int h = hubIndex[x.a];
-            if (h >= 0 && h < best && (x.a == y.a || x.a == y.b || x.a == y.c)) best = h;
-            h = hubIndex[x.b];
-            if (h >= 0 && h < best && (x.b == y.a || x.b == y.b || x.b == y.c)) best = h;
-            h = hubIndex[x.c];
-            if (h >= 0 && h < best && (x.c == y.a || x.c == y.b || x.c == y.c)) best = h;
-            return best == int.MaxValue ? -1 : best;
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -633,31 +558,28 @@ namespace g3
             }
         }
 
-        // (#2230 Step 1) hub-star full pair search, composing with OutlierBoxPartition (#2448) on withoutHub.
+        // (#2230 Step 1) hub-star search with exact triangles, composing with OutlierBoxPartition (#2448) on withoutHub.
         // Produces the exact same sorted pair list (and SkippedExactQueries) as the unaccelerated intersecting_pairs_all.
         [MethodImpl(JitHints.Optimize)]
-        List<Index2i> intersecting_pairs_all_hubs(int[] tris, int[] hubVertices, bool skip)
+        List<Index2i> intersecting_pairs_all_hubs(int[] tris, int[] hubVertices)
         {
             const int HubChunkTriangles = 2048, HubChunkKeys = 4096, HubChunkPairs = 1 << 18, SkipNoHubChunk = 256;
             int n = tris.Length, nh = hubVertices.Length;
 
             // Count SkippedExactQueries over all tris[k] (including degenerate exact triangles, matching intersecting_pairs_all)
-            bool[] isExact = null;
-            if (skip) {
-                isExact = new bool[n];
-                long skipped = 0;
-                for (int k = 0; k < n; ++k) {
-                    if (exact_triangle(tris[k])) {
-                        isExact[k] = true;
-                        skipped++;
-                    }
+            var isExact = new bool[n];
+            long skipped = 0;
+            for (int k = 0; k < n; ++k) {
+                if (exact_triangle(tris[k])) {
+                    isExact[k] = true;
+                    skipped++;
                 }
-                SkippedExactQueries += skipped;
             }
+            SkippedExactQueries += skipped;
 
             var triBoxes = new AxisAlignedBox3d[n];
             var isDeg = new bool[n];
-            double[] triAxes = (useAxes && n <= MaxAxesTriangles) ? new double[TriangleSeparatingAxes.Stride * n] : null;
+            double[] triAxes = (useAxes && n <= max_axes_triangles()) ? new double[TriangleSeparatingAxes.Stride * n] : null;
             gParallel.ForRange((n + TriangleBlock - 1) / TriangleBlock, (b) => {
                 int end = Math.Min(n, (b + 1) * TriangleBlock);
                 for (int k = b * TriangleBlock; k < end; ++k) {
@@ -680,12 +602,12 @@ namespace g3
                 hubIndex[hubVertices[h]] = h;
 
             var members = new List<int>[nh];
-            var groupNonExact = skip ? new List<int>[nh] : null;
-            var groupHasExact = skip ? new bool[nh] : null;
+            var groupNonExact = new List<int>[nh];
+            var groupHasExact = new bool[nh];
             var starLists = new List<int>[nh];
-            var starHasNonExact = skip ? new bool[nh] : null;
+            var starHasNonExact = new bool[nh];
             var withoutHub = new List<int>();
-            var noHubNonExact = skip ? new List<int>() : null;
+            var noHubNonExact = new List<int>();
 
             for (int k = 0; k < n; ++k) {
                 if (isDeg[k])
@@ -693,39 +615,36 @@ namespace g3
                 Index3i tv = Mesh.GetTriangle(tris[k]);
                 int h0 = hubIndex[tv.a], h1 = hubIndex[tv.b], h2 = hubIndex[tv.c];
                 int g = int.MaxValue;
-                bool nonEx = skip == false || isExact[k] == false;
+                bool nonEx = isExact[k] == false;
                 if (h0 >= 0) {
                     if (h0 < g) g = h0;
                     (starLists[h0] ?? (starLists[h0] = new List<int>())).Add(k);
-                    if (skip && nonEx) starHasNonExact[h0] = true;
+                    if (nonEx) starHasNonExact[h0] = true;
                 }
                 if (h1 >= 0 && h1 != h0) {
                     if (h1 < g) g = h1;
                     (starLists[h1] ?? (starLists[h1] = new List<int>())).Add(k);
-                    if (skip && nonEx) starHasNonExact[h1] = true;
+                    if (nonEx) starHasNonExact[h1] = true;
                 }
                 if (h2 >= 0 && h2 != h0 && h2 != h1) {
                     if (h2 < g) g = h2;
                     (starLists[h2] ?? (starLists[h2] = new List<int>())).Add(k);
-                    if (skip && nonEx) starHasNonExact[h2] = true;
+                    if (nonEx) starHasNonExact[h2] = true;
                 }
                 if (g == int.MaxValue) {
                     int wi = withoutHub.Count;
                     withoutHub.Add(k);
-                    if (skip && nonEx) noHubNonExact.Add(wi);
+                    if (nonEx) noHubNonExact.Add(wi);
                 } else {
                     (members[g] ?? (members[g] = new List<int>())).Add(k);
-                    if (skip) {
-                        if (nonEx) (groupNonExact[g] ?? (groupNonExact[g] = new List<int>())).Add(k);
-                        else groupHasExact[g] = true;
-                    }
+                    if (nonEx) (groupNonExact[g] ?? (groupNonExact[g] = new List<int>())).Add(k);
+                    else groupHasExact[g] = true;
                 }
             }
 
             bool useTighterBv = useAxes && OutlierBoxPartition.DisableOnThisThread == false;
             TriangleBoxTree treeN = null;
             OutlierBoxPartition partN = null;
-            long[] ooCandsN = null;
             if (withoutHub.Count > 0) {
                 var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                 for (int wi = 0; wi < withoutHub.Count; ++wi)
@@ -736,8 +655,6 @@ namespace g3
                         v0 = t.V0; v1 = t.V1; v2 = t.V2;
                     };
                     partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
-                    if (partN != null && skip == false)
-                        ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out _, filterAxes: !check);
                 }
             }
             // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the
@@ -774,7 +691,7 @@ namespace g3
             var starAll = new bool[nh];
             gParallel.ForRange(nh, (h) => {
                 List<int> list = starLists[h];
-                if (list == null || list.Count < 2 || (skip && starHasNonExact[h] == false)) {
+                if (list == null || list.Count < 2 || starHasNonExact[h] == false) {
                     starTris[h] = new int[0];
                     starKeys[h] = new long[0];
                     return;
@@ -805,77 +722,28 @@ namespace g3
             LastFullSearchStarsAllPairs = allPairsStars;
 
             var items = new List<RoundingHubItem>();
-            List<Index2i> tasksN = null;
-            if (skip == false) {
-                TriangleBoxTree selfTree = partN != null ? partN.NormTree : treeN;
-                tasksN = selfTree != null ? selfTree.SelfPairTasks(256) : null;
-                if (tasksN != null)
-                    for (int k = 0; k < tasksN.Count; ++k)
-                        items.Add(new RoundingHubItem { Kind = 0, A = k });
-                if (partN != null) {
-                    if (partN.NormTree != null) {
-                        const int OutBlock = 16;
-                        for (int from = 0; from < partN.OutlierIndices.Length; from += OutBlock)
-                            items.Add(new RoundingHubItem { Kind = 5, From = from, To = Math.Min(partN.OutlierIndices.Length, from + OutBlock) });
-                    }
-                    if (ooCandsN != null && ooCandsN.Length > 0) {
-                        const int OoBlock = 1024;
-                        for (int from = 0; from < ooCandsN.Length; from += OoBlock)
-                            items.Add(new RoundingHubItem { Kind = 6, From = from, To = Math.Min(ooCandsN.Length, from + OoBlock) });
-                    }
-                }
-                for (int g = 0; g < nh; ++g) {
-                    if (members[g] == null) continue;
-                    if (treeN != null || partN != null)
-                        for (int from = 0; from < members[g].Count; from += HubChunkTriangles)
-                            items.Add(new RoundingHubItem { Kind = 1, A = g, From = from, To = Math.Min(members[g].Count, from + HubChunkTriangles) });
-                }
-            } else {
-                if (noHubNonExact.Count > 0)
-                    for (int from = 0; from < noHubNonExact.Count; from += SkipNoHubChunk)
-                        items.Add(new RoundingHubItem { Kind = 7, From = from, To = Math.Min(noHubNonExact.Count, from + SkipNoHubChunk) });
-                for (int g = 0; g < nh; ++g) {
-                    if (members[g] == null) continue;
-                    if ((treeN != null || partN != null) && groupNonExact[g] != null)
-                        for (int from = 0; from < groupNonExact[g].Count; from += HubChunkTriangles)
-                            items.Add(new RoundingHubItem { Kind = 1, A = g, From = from, To = Math.Min(groupNonExact[g].Count, from + HubChunkTriangles) });
-                    if (groupHasExact[g] && noHubNonExact.Count > 0)
-                        for (int from = 0; from < noHubNonExact.Count; from += HubChunkTriangles)
-                            items.Add(new RoundingHubItem { Kind = 8, A = g, From = from, To = Math.Min(noHubNonExact.Count, from + HubChunkTriangles) });
-                }
+            if (noHubNonExact.Count > 0)
+                for (int from = 0; from < noHubNonExact.Count; from += SkipNoHubChunk)
+                    items.Add(new RoundingHubItem { Kind = 7, From = from, To = Math.Min(noHubNonExact.Count, from + SkipNoHubChunk) });
+            for (int g = 0; g < nh; ++g) {
+                if (members[g] == null) continue;
+                if ((treeN != null || partN != null) && groupNonExact[g] != null)
+                    for (int from = 0; from < groupNonExact[g].Count; from += HubChunkTriangles)
+                        items.Add(new RoundingHubItem { Kind = 1, A = g, From = from, To = Math.Min(groupNonExact[g].Count, from + HubChunkTriangles) });
+                if (groupHasExact[g] && noHubNonExact.Count > 0)
+                    for (int from = 0; from < noHubNonExact.Count; from += HubChunkTriangles)
+                        items.Add(new RoundingHubItem { Kind = 8, A = g, From = from, To = Math.Min(noHubNonExact.Count, from + HubChunkTriangles) });
             }
 
             // hub-group pairs whose AABBs touch, sorted ascending (g, g2)
-            var gids = new List<int>();
-            var gboxes = new List<AxisAlignedBox3d>();
-            for (int g = 0; g < nh; ++g)
-                if (members[g] != null) { gids.Add(g); gboxes.Add(boxG[g]); }
-            var touching = new List<Index2i>();
-            if (gids.Count > 1) {
-                var gTree = new TriangleBoxTree(gboxes);
-                var gPairs = new List<Index2i>();
-                foreach (Index2i task in gTree.SelfPairTasks(1))
-                    gTree.SelfPairs(task, gPairs);
-                foreach (Index2i pr in gPairs) {
-                    int x = gids[pr.a], y = gids[pr.b];
-                    touching.Add(x < y ? new Index2i(x, y) : new Index2i(y, x));
-                }
-                touching.Sort((u, v) => u.a != v.a ? u.a.CompareTo(v.a) : u.b.CompareTo(v.b));
-            }
-            foreach (Index2i pr in touching) {
+            foreach (Index2i pr in gs.MeshRepairMetrics.touching_groups(members, boxG)) {
                 int g = pr.a, g2 = pr.b;
-                if (skip == false) {
-                    int q = members[g].Count <= members[g2].Count ? g : g2, t = q == g ? g2 : g;
-                    for (int from = 0; from < members[q].Count; from += HubChunkTriangles)
-                        items.Add(new RoundingHubItem { Kind = 2, A = q, B = t, From = from, To = Math.Min(members[q].Count, from + HubChunkTriangles) });
-                } else {
-                    if (groupNonExact[g] != null)
-                        for (int from = 0; from < groupNonExact[g].Count; from += HubChunkTriangles)
-                            items.Add(new RoundingHubItem { Kind = 2, A = g, B = g2, From = from, To = Math.Min(groupNonExact[g].Count, from + HubChunkTriangles) });
-                    if (groupHasExact[g] && groupNonExact[g2] != null)
-                        for (int from = 0; from < groupNonExact[g2].Count; from += HubChunkTriangles)
-                            items.Add(new RoundingHubItem { Kind = 9, A = g2, B = g, From = from, To = Math.Min(groupNonExact[g2].Count, from + HubChunkTriangles) });
-                }
+                if (groupNonExact[g] != null)
+                    for (int from = 0; from < groupNonExact[g].Count; from += HubChunkTriangles)
+                        items.Add(new RoundingHubItem { Kind = 2, A = g, B = g2, From = from, To = Math.Min(groupNonExact[g].Count, from + HubChunkTriangles) });
+                if (groupHasExact[g] && groupNonExact[g2] != null)
+                    for (int from = 0; from < groupNonExact[g2].Count; from += HubChunkTriangles)
+                        items.Add(new RoundingHubItem { Kind = 9, A = g2, B = g, From = from, To = Math.Min(groupNonExact[g2].Count, from + HubChunkTriangles) });
             }
             for (int h = 0; h < nh; ++h) {
                 int d = starTris[h].Length;
@@ -902,61 +770,8 @@ namespace g3
                 int apartHere = 0;
                 long boxesFound = 0;
                 switch (it.Kind) {
-                    case 0: {
-                        if (partN == null) {
-                            treeN.SelfPairs(tasksN[it.A], (i, j) => {
-                                test_hub_pair(tris, withoutHub[i], withoutHub[j], triAxes, ref local, ref apartHere);
-                                return true;
-                            });
-                        } else {
-                            int[] normIdx = partN.NormalIndices;
-                            partN.NormTree.SelfPairs(tasksN[it.A], (ni, nj) => {
-                                test_hub_pair(tris, withoutHub[normIdx[ni]], withoutHub[normIdx[nj]], triAxes, ref local, ref apartHere);
-                                return true;
-                            });
-                        }
-                        break;
-                    }
-                    case 5: {
-                        int[] normIdx = partN.NormalIndices;
-                        int[] outIdx = partN.OutlierIndices;
-                        AxisAlignedBox3d[] outBoxes = partN.OutlierBoxes;
-                        double[] outAxes = partN.OutlierAxes;
-                        for (int oi = it.From; oi < it.To; ++oi) {
-                            int ki = withoutHub[outIdx[oi]];
-                            sc.NormHits.Clear();
-                            if (check)
-                                partN.NormTree.Query(outBoxes[oi], sc.NormHits);
-                            else
-                                partN.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, sc.NormHits);
-                            for (int h = 0; h < sc.NormHits.Count; ++h) {
-                                int kj = withoutHub[normIdx[sc.NormHits[h]]];
-                                if (check) {
-                                    AxisAlignedBox3d bb = triBoxes[kj];
-                                    if (TriangleSeparatingAxes.BoxApart(outAxes, TriangleSeparatingAxes.Stride * oi, bb.Min.x, bb.Min.y, bb.Min.z, bb.Max.x, bb.Max.y, bb.Max.z)) {
-                                        Index3i ia = Mesh.GetTriangle(tris[ki]), ib = Mesh.GetTriangle(tris[kj]);
-                                        Triangle3d A = triangle(ia), B = triangle(ib);
-                                        if (tris[ki] < tris[kj] ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A))
-                                            throw new InvalidOperationException("MeshRoundingRepair: box apart along a separating axis intersects");
-                                        continue;
-                                    }
-                                }
-                                test_hub_pair(tris, ki, kj, triAxes, ref local, ref apartHere);
-                            }
-                        }
-                        break;
-                    }
-                    case 6: {
-                        int[] outIdx = partN.OutlierIndices;
-                        for (int q = it.From; q < it.To; ++q) {
-                            long pr = ooCandsN[q];
-                            int ki = withoutHub[outIdx[(int)(pr >> 32)]], kj = withoutHub[outIdx[(int)(uint)pr]];
-                            test_hub_pair(tris, ki, kj, triAxes, ref local, ref apartHere);
-                        }
-                        break;
-                    }
                     case 7: {
-                        // skip == true: non-exact withoutHub -> withoutHub
+                        // non-exact withoutHub -> withoutHub
                         if (partN != null) {
                             int[] normIdx = partN.NormalIndices;
                             int[] outIdx = partN.OutlierIndices;
@@ -1030,8 +845,8 @@ namespace g3
                         break;
                     }
                     case 1: {
-                        // hub group (all if !skip, non-exact if skip) vs withoutHub
-                        List<int> mine = skip ? groupNonExact[it.A] : members[it.A];
+                        // the non-exact of a hub group vs withoutHub
+                        List<int> mine = groupNonExact[it.A];
                         if (partN != null) {
                             int[] normIdx = partN.NormalIndices;
                             int[] outIdx = partN.OutlierIndices;
@@ -1094,7 +909,7 @@ namespace g3
                         break;
                     }
                     case 8: {
-                        // skip == true: non-exact withoutHub -> exact triangles in hub group it.A
+                        // non-exact withoutHub -> exact triangles in hub group it.A
                         TriangleBoxTree targetTree = treeG[it.A];
                         List<int> targetMembers = members[it.A];
                         for (int pos = it.From; pos < it.To; ++pos) {
@@ -1111,8 +926,8 @@ namespace g3
                     }
                     case 2:
                     case 9: {
-                        // hub group it.A -> hub group it.B (Kind 9: skip == true reverse direction, exact in it.B only)
-                        List<int> mine = (skip || it.Kind == 9) ? groupNonExact[it.A] : members[it.A];
+                        // hub group it.A -> hub group it.B (Kind 9: reverse direction, exact in it.B only)
+                        List<int> mine = groupNonExact[it.A];
                         TriangleBoxTree targetTree = treeG[it.B];
                         List<int> targetMembers = members[it.B];
                         bool exactTargetOnly = it.Kind == 9;
@@ -1123,7 +938,7 @@ namespace g3
                             for (int h = 0; h < sc.NormHits.Count; ++h) {
                                 int kj = targetMembers[sc.NormHits[h]];
                                 if (exactTargetOnly && isExact[kj] == false) continue;
-                                if (shared_hub_raw(ia, Mesh.GetTriangle(tris[kj]), hubIndex) >= 0) continue;
+                                if (gs.MeshRepairMetrics.shared_hub(ia, Mesh.GetTriangle(tris[kj]), hubIndex) >= 0) continue;
                                 test_hub_pair(tris, ki, kj, triAxes, ref local, ref apartHere);
                             }
                         }
@@ -1134,8 +949,8 @@ namespace g3
                         long[] keys = starKeys[it.A];
                         for (int q = it.From; q < it.To; ++q) {
                             int ki = star[(int)(keys[q] >> 32)], kj = star[(int)(uint)keys[q]];
-                            if (skip && isExact[ki] && isExact[kj]) continue;
-                            if (shared_hub_raw(Mesh.GetTriangle(tris[ki]), Mesh.GetTriangle(tris[kj]), hubIndex) != it.A) continue;
+                            if (isExact[ki] && isExact[kj]) continue;
+                            if (gs.MeshRepairMetrics.shared_hub(Mesh.GetTriangle(tris[ki]), Mesh.GetTriangle(tris[kj]), hubIndex) != it.A) continue;
                             test_hub_pair(tris, ki, kj, triAxes, ref local, ref apartHere);
                         }
                         break;
@@ -1144,12 +959,12 @@ namespace g3
                         int[] star = starTris[it.A];
                         for (int i = it.From; i < it.To; ++i) {
                             int ki = star[i];
-                            bool exI = skip && isExact[ki];
+                            bool exI = isExact[ki];
                             Index3i ia = Mesh.GetTriangle(tris[ki]);
                             for (int j = i + 1; j < star.Length; ++j) {
                                 int kj = star[j];
                                 if (exI && isExact[kj]) continue;
-                                if (shared_hub_raw(ia, Mesh.GetTriangle(tris[kj]), hubIndex) != it.A) continue;
+                                if (gs.MeshRepairMetrics.shared_hub(ia, Mesh.GetTriangle(tris[kj]), hubIndex) != it.A) continue;
                                 test_hub_pair(tris, ki, kj, triAxes, ref local, ref apartHere);
                             }
                         }
@@ -1174,10 +989,9 @@ namespace g3
             return pairs;
         }
 
-        [MethodImpl(JitHints.Optimize)]
-        List<Index2i> intersecting_pairs_of_changed()
+        // the triangles that changed since the last search, in the order of their ids, and (pairs) the pairs found then that they are no part of
+        List<int> changed_triangles(List<Index2i> pairs)
         {
-            var pairs = new List<Index2i>();
             foreach (Index2i p in lastPairs)
                 if (pairsStale.Contains(p.a) == false && pairsStale.Contains(p.b) == false)
                     pairs.Add(p);
@@ -1186,6 +1000,62 @@ namespace g3
                 if (Mesh.IsTriangle(t))
                     changedTris.Add(t);
             changedTris.Sort();
+            return changedTris;
+        }
+
+        // more changed triangles than this: a new tree
+        const int OpenEdgeKeepTree = 1024;
+        // for tests: the searches of the last Apply that kept the tree
+        internal int KeptTreeSearches;
+
+        // the pairs that intersecting_pairs_of_changed finds, with the tree as it is
+        List<Index2i> intersecting_pairs_near_changed()
+        {
+            var pairs = new List<Index2i>();
+            var around = new List<int>();
+            KeptTreeSearches++;
+            foreach (int ta in changed_triangles(pairs)) {
+                Index3i ia = Mesh.GetTriangle(ta);
+                Triangle3d A = triangle(ia);
+                if (ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                near(box(ia), around);
+                foreach (int tb in around) {
+                    if (tb == ta || (tb < ta && pairsStale.Contains(tb)))
+                        continue;
+                    Index3i ib = Mesh.GetTriangle(tb);
+                    Triangle3d B = triangle(ib);
+                    if (ExactTriangleIntersection.IsDegenerate(ref B))
+                        continue;
+                    if (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A))
+                        pairs.Add(new Index2i(Math.Min(ta, tb), Math.Max(ta, tb)));
+                }
+            }
+            pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+            return pairs;
+        }
+
+        // (check) every pair, with a tree of the mesh as it is; the one in use stays
+        List<Index2i> intersecting_pairs_of_new_tree()
+        {
+            TriangleBoxTree oldTree = tree, oldDirtyTree = dirtyTree;
+            List<int> oldTids = treeTids, wasDirty = new List<int>(dirty), wasPending = new List<int>(pending);
+            rebuild_tree();
+            List<Index2i> all = intersecting_pairs_all(skipExact: false);
+            tree = oldTree;
+            treeTids = oldTids;
+            dirtyTree = oldDirtyTree;
+            dirty.UnionWith(wasDirty);
+            pending.AddRange(wasPending);
+            pendingSet.UnionWith(wasPending);
+            return all;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        List<Index2i> intersecting_pairs_of_changed()
+        {
+            var pairs = new List<Index2i>();
+            List<int> changedTris = changed_triangles(pairs);
             int[] tris = treeTids.ToArray();
             var found = new List<Index2i>[changedTris.Count];
             gParallel.ForRangeSmall(changedTris.Count, (k) => {

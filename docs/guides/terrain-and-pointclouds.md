@@ -97,6 +97,40 @@ More: [point cloud processing](#point-cloud-processing).
 
 ---
 
+## Tiled Multi-LOD Terrain (`TerrainTilePyramid`)
+
+- **Experimental:** needs `#pragma warning disable G3EXP006` (see the README).
+- **Namespace & classes:** `gs.TerrainTilePyramid`, `gs.TerrainTile`, `gs.TerrainTilePyramidStatus`
+- **Example:** [TerrainTilePyramidExample.cs](../examples/TerrainTilePyramidExample.cs)
+- **Settings:** `Grid` (`NX, NY >= 2`, `NX * NY <= 2^26`, finite origin and positive finite `CellSize` within double-precision seam resolution), `TileSize` (cells per edge, `>= 2`, default `128`, remainder tiles allowed on East/North), `LevelCount` (`>= 1`, default `4`, with finite `HeightError * 4^(LevelCount - 1)` and `2 * maxLevelError`), `HeightError` (level-0 bound, `> 0`, finite, default `0.1`), and `CancelF`. Level `l` targets error `HeightError * 4^l` with no extra schedule option.
+- **Guarantees & limits:**
+  - Reuses `TerrainGridTin` with no second triangulator. Shared interior seams are computed from the symmetric two-cell strip around each seam with its outer boundary nodes pre-selected using global grid indices, so adjacent tiles at the same level share bit-identical seam vertices and edges regardless of build order or thread count.
+  - Whenever an interior point still forces a diagonal flip across a corner or border strip and prevents convergence, a synchronous monotone seam rescue pass adds the missing integer seam nodes on both neighbours and rebuilds the affected pair until every valid tile meets `SurfaceError <= GuaranteedError` with `Status == Ok` (or returns `Failed` if `TerrainGridTin` fails, rescue makes no seam progress, or the rescue-pass limit is exceeded).
+  - Each `TerrainTile` exposes `SurfaceMesh` (pure terrain surface for error checks, collision, and height queries) and `MeshWithWalls` (edge-manifold surface plus downward walls on shared interior seams with data on both sides; NoData diagonal checkerboards can produce bowtie vertices, matching `SurfaceMesh`). Walls drop to `minZ(seam) - 2 * maxLevelError` (corners at the minimum of their two incident seams), closing cracks across any pair of adjacent levels without knowing the neighbour's level.
+  - `TileOrigin` places XY at the tile center and Z at the shared `SharedDatumZ` midpoint of valid cells so 32-bit exports preserve precision at large (e.g. UTM) coordinates.
+  - Outer map borders and one-sided coastlines (missing data) carry no walls; empty tiles report `HasData == false`. Non-finite heights (`NaN`, `±Infinity`) are treated as missing data, matching `HeightGrid`. Unused orphan nodes surrounded by missing data do not affect `SharedDatumZ` or wall bottoms.
+  - Results are bit-identical across parallel and serial execution (`gParallel`). Away from the index-space rounding-margin floor, mesh vertices and triangles are bit-identical under power-of-two scaling (scaling `HeightError` and any non-zero origin by the same `2^k`); reported `SurfaceError` bounds include a non-homogeneous `1 + zmax` rounding term. `CancelF` may be invoked concurrently from worker threads and must be thread-safe.
+
+```csharp
+using g3;
+using gs;
+
+#pragma warning disable G3EXP006
+var pyramid = new TerrainTilePyramid {
+    Grid = grid,
+    TileSize = 128,
+    LevelCount = 4,
+    HeightError = 0.1
+};
+if (!pyramid.Compute())
+    Console.WriteLine($"{pyramid.Status}: {pyramid.Message}");
+TerrainTile finest = pyramid.GetTile(0, 0, 0);
+// finest.SurfaceMesh (terrain only), finest.MeshWithWalls (crack-free render mesh)
+#pragma warning restore G3EXP006
+```
+
+---
+
 ## Certified Slope Design (`TerrainSlopeDesign`)
 
 - **Namespace & classes:** `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopePiece`, `SlopeRamp`, `CatchLine`, `TargetHeightLine`
@@ -363,6 +397,8 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 
 - **Experimental:** needs `#pragma warning disable G3EXP001` (see the README).
 - **Namespace & class:** `gs.PointCloudSurface`
-- **How it works:** Estimates outward normals with `PointCloudNormals`, extracts the `0.5` iso-surface of the density-weighted fast winding number via `MarchingCubes` (`CubeSize` default `spacing / 2.5`) near the points, and seamlessly switches to the alpha wrap's signed distance across holes/gaps (`HoleFactor = 1.5` spacings) so holes close watertight.
+- **How it works:** Estimates outward normals with `PointCloudNormals`, extracts the `0.5` iso-surface of the density-weighted fast winding number via `MarchingCubes` (`CubeSize` default `spacing / 2.5`) near the points, and seamlessly switches to the alpha wrap's signed distance across holes/gaps (`HoleFactor = 1.5` spacings) so holes close watertight. `WrapAreaFraction` reports the part of the result area away from the points (whether the wrap was used or bypassed).
+- **Scanner wrap bypass:** When `ScannerPositions` is set, `PointCloudNormals` skips escalating `Alpha`, so the wrap can enter a gap instead of enclosing the solid. If sampled points just inside the winding surface fall outside the wrap, the winding number is used throughout; if over `5%` of that surface's area has triangle centroids farther than `3.7 * Spacing` from the nearest point, it is rebuilt with the wrap. Read-only `WrapBypassed` reports whether the final result bypassed the wrap.
+  - **Limits of the bypass:** A hollow or open thin-walled part can still come out solid with several times its volume (especially where scans miss inner surfaces); `WrapAreaFraction` does not show this, and a large unseen face can trigger the fallback and still give the hollow skin.
 - **Surfaces away from the points:** The field is only followed from the cells around the points. A surface that no point is near is usually not built, whatever its size or `MinComponentAreaFraction`, and is not counted in `ComponentsRemoved`; a cloud that would be `NotClean` only because of it is a `Success`.
 - **Filtering & limits:** Removes small noise bubbles below `MinComponentAreaFraction` (`ComponentsRemoved`, `RemovedAreaFraction`). Returns `Success` for a single closed manifold component covering the points (`DataDropped` if `> MaxUncoveredFraction = 1%` of points sit farther than `CoverFactor = 4` spacings away). Memory: 8 bytes per grid node, about 162 MB for a cubic grid at the default `MaxGridNodes = 20_000_000`, and up to 1.5 times that for a flat one.

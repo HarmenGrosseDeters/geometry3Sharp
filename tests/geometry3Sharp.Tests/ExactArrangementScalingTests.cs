@@ -162,7 +162,7 @@ namespace geometry3Sharp.Tests
             // Analytical union volume: slab 5*5*1 = 25, plus 16 pins each protruding 0.3 above and 0.3 below (0.7*0.7*0.6 = 0.294).
             const double expectedVol = 25.0 + 16 * 0.7 * 0.7 * 0.6;
 
-            var op = new ExactMeshBoolean(meshes, Ops.Union);
+            var op = new ExactMeshBoolean(meshes, Ops.Union) { KeepArrangementTouch = true };
             Assert.True(op.Compute(), op.Error);
             DMesh3 first = new DMesh3(op.Result);
             ResultChecks.AssertClean(first);
@@ -264,7 +264,7 @@ namespace geometry3Sharp.Tests
                 for (int iy = 0; iy < 4; ++iy)
                     meshes.Add(Box(2 * ix + 0.3, 2 * iy + 0.3, -0.5, 2 * ix + 1.1, 2 * iy + 1.1, 2.5));
 
-            var withClip = new ExactMeshBoolean(meshes, Ops.Union) { RegionClipping = true };
+            var withClip = new ExactMeshBoolean(meshes, Ops.Union) { RegionClipping = true, KeepArrangementTouch = true };
             var noClip = new ExactMeshBoolean(meshes, Ops.Union) { RegionClipping = false };
             Assert.True(withClip.Compute(), withClip.Error);
             Assert.True(noClip.Compute(), noClip.Error);
@@ -339,7 +339,7 @@ namespace geometry3Sharp.Tests
             // so no triangle materializes exact EdgePlanes and every segment is canonically ordered.
             var boxA = Box(0, 0, 0, 4, 4, 2);
             var boxB = Box(1, 1, 0, 5, 3, 2);
-            var copOp = new ExactMeshBoolean(boxA, boxB, ExactMeshBoolean.Operations.Union);
+            var copOp = new ExactMeshBoolean(boxA, boxB, ExactMeshBoolean.Operations.Union) { KeepArrangementTouch = true };
             Assert.True(copOp.Compute(), copOp.Error);
             ResultChecks.AssertClean(copOp.Result);
             // Analytical union volume: 4*4*2 + 4*2*2 - 3*2*2 = 32 + 16 - 12 = 36.
@@ -656,7 +656,7 @@ namespace geometry3Sharp.Tests
             }
             double expectedVol = 16.0 + extraPinVol;
 
-            var op = new ExactMeshBoolean(meshes, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+            var op = new ExactMeshBoolean(meshes, Ops.Union) { ArrangementLinearCoplanarPairs = false, KeepArrangementTouch = true };
             Assert.True(op.Compute(), op.Error);
             DMesh3 first = new DMesh3(op.Result);
             ResultChecks.AssertClean(first);
@@ -724,7 +724,7 @@ namespace geometry3Sharp.Tests
                 Box(0, 0, 0, 4, 4, 1),
                 o1Box,
                 Box(0, 1.5, 0.75, 2.0, 2.0, 1.75)  // north wall diagonal crosses z=1 at x=1.5: real segment (0,2)-(1.5,2) shares (0,2) with ghost (0,2)-(1,2)
-            }, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+            }, Ops.Union) { ArrangementLinearCoplanarPairs = false, KeepArrangementTouch = true };
             Assert.True(o1Op.Compute(), o1Op.Error);
             ResultChecks.AssertClean(o1Op.Result);
             bool foundO1Point = false;
@@ -769,7 +769,7 @@ namespace geometry3Sharp.Tests
                 Box(0, 0, 0, 4, 4, 1),
                 o2Box,
                 Box(2.0, 2.0, 0.75, 4.0, 2.5, 1.75)  // south wall diagonal crosses z=1 at x=2.5: real segment (2.5,2)-(4,2) shares (4,2) with ghost (3,2)-(4,2)
-            }, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+            }, Ops.Union) { ArrangementLinearCoplanarPairs = false, KeepArrangementTouch = true };
             Assert.True(o2Op.Compute(), o2Op.Error);
             ResultChecks.AssertClean(o2Op.Result);
             bool foundO2Point = false;

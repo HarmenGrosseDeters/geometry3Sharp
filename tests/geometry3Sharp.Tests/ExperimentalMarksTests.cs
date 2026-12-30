@@ -41,6 +41,11 @@ namespace geometry3Sharp.Tests
 
             // G3EXP005: mitered offset (nested OffsetModes and OffsetStatus inherit the mark)
             { typeof(MeshMiteredOffset), "G3EXP005" },
+
+            // G3EXP006: tiled multi-LOD terrain
+            { typeof(TerrainTilePyramid), "G3EXP006" },
+            { typeof(TerrainTile), "G3EXP006" },
+            { typeof(TerrainTilePyramidStatus), "G3EXP006" },
         };
 
         static string GetExperimentalDiagnosticId(MemberInfo member)
