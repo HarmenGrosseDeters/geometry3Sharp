@@ -20,10 +20,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: The block as it is, with 20 files and 4 jobs
-        shell: pwsh
+      - name: The pinned block in Windows PowerShell 5.1, with 20 files and 4 jobs
+        shell: powershell
         run: |
-          $h = git rev-parse HEAD
-          $b = (Get-Content -Raw benchmarks/MeshAutoRepairThingi/laptop/block.ps1).Replace('HARNESS_SHA', $h).Replace('$jobs = 16', '$jobs = 4').Replace('$files = 0 ', '$files = 20 ')
-          Set-Content "$env:RUNNER_TEMP/b.ps1" $b
-          & "$env:RUNNER_TEMP/b.ps1"
+          $b = irm https://raw.githubusercontent.com/HarmenGrosseDeters/geometry3Sharp/ff78ca71df348db866f380550996733ce250ddb8/benchmarks/MeshAutoRepairThingi/laptop/block-run.ps1
+          "PowerShell $($PSVersionTable.PSVersion)"
+          iex ($b.Replace('$jobs = 16', '$jobs = 4').Replace('$files = 0 ', '$files = 20 '))
