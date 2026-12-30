@@ -978,6 +978,7 @@ namespace geometry3Sharp.Tests
                 ConcavityThreshold = 0.9,
                 MaxVerticesPerHull = 8,
                 PreventHullOverlap = true,
+                AllowOverlapFallback = false,
                 MergeHulls = false,
                 CertifyConcavity = false
             };

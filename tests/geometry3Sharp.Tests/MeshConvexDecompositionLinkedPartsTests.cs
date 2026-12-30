@@ -239,7 +239,7 @@ namespace geometry3Sharp.Tests
         [InlineData(7)]
         public void HingeChain_SecondAttemptFails_KeepsTheEarlierResult(int maxHulls)
         {
-            var d = new MeshConvexDecomposition(HingeChain(3, 6)) { MaxHulls = maxHulls, MctsIterations = 0, SamplePointCount = 256 };
+            var d = new MeshConvexDecomposition(HingeChain(3, 6)) { MaxHulls = maxHulls, MctsIterations = 0, SamplePointCount = 256, AllowOverlapFallback = false };
             Assert.False(d.Compute());
             Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
             Assert.Equal(maxHulls, d.Hulls.Count);
