@@ -145,7 +145,7 @@ namespace gs
             return finite.Count > 0 ? 0.01 * finite[finite.Count / 2] : 0;
         }
 
-        // the triangles that the reading of the file leaves out as copies of others (find_copies), null if there are none. The repaired mesh is better without them too: welded to the solid, a copy takes the edges
+        // the triangles that the reading of the file leaves out as copies of others (find_copies), if they are its only fault (nothing is open without them, as for exact repeats), else null. The repaired mesh is better without them too: welded to the solid, a copy takes the edges
         // of its neighbours, and the repair needs the grid for a file that it repairs exactly without it. Not those that run the other way: they can be the other side of a sheet, or the face at which two solids touch
         static List<int> copies_of(DMesh3 input)
         {
@@ -163,11 +163,21 @@ namespace gs
                 rep[vid] = vid;
             var copy = new bool[input.MaxTriangleID];
             bool welded = false;
-            if (weld_vertices(input, open, shortest, first_distance(input, tol), rep, ref welded) == false || still_open(input, rep, copy, open) == false)
+            double limit = first_distance(input, tol);
+            if (weld_vertices(input, open, shortest, limit, rep, ref welded) == false || still_open(input, rep, copy, open) == false)
                 return null;
             find_copies(input, rep, tol, copy, false);
             List<int> found = input.TriangleIndices().Where(tid => copy[tid]).ToList();
-            return found.Count > 0 ? found : null;
+            if (found.Count == 0)
+                return null;
+            while (still_open(input, rep, copy, open)) {
+                if (limit >= tol)
+                    return null;
+                limit = Math.Min(WeldSteps * limit, tol);
+                if (weld_vertices(input, open, shortest, limit, rep, ref welded) == false)
+                    return null;
+            }
+            return found;
         }
 
         // corners nearer than this are welded first
