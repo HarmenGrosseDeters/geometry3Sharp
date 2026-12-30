@@ -21,7 +21,12 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            try { return ComputeWithFallback() && ReportOnResult(); }
+            try {
+                bool ok = ComputeWithFallback() && ReportOnResult();
+                if (Status == TetStatus.Cancelled)
+                    Error = "cancelled";
+                return ok;
+            }
             finally { InputStructuresBuilt = shared.Built; shared = null; }
         }
 
@@ -31,8 +36,8 @@ namespace gs
         {
             if (!LimitsOnTheInput || Fidelity == null || Result == null) return true;
             if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || LimitOn(MaxWholeDistance) || MeasureWholeDistance())) return true;
-            if (KeepInputSurface || Counts.ContainsKey("surface_tolerance")) { Result = null; Targets = null; }
-            Status = TetStatus.Cancelled; return false;
+            if (KeepInputSurface || Counts.ContainsKey("surface_tolerance") || Counts.ContainsKey("envelope")) { Result = null; Targets = null; SmallPartsKept = null; }
+            Status = TetStatus.Cancelled; Error = "cancelled"; return false;
         }
         bool CompareSolid()
         {
@@ -49,8 +54,39 @@ namespace gs
 
         bool ComputeWithFallback()
         {
-            SurfaceToleranceRefusal = null;
-            if (KeepInputSurface || !LimitOn(SurfaceTolerance)) return ComputeJudged();
+            bool ok = ComputeEitherWay();
+            if (!ok) TellWhy();
+            return ok;
+        }
+
+        // after a false Compute(), Error alone says the whole reason; EnvelopeRefusal, SurfaceToleranceRefusal and WrapStatus stay as the details
+        void TellWhy()
+        {
+            if (Status == TetStatus.Cancelled) Error = "cancelled";
+            else if (string.IsNullOrEmpty(Error)) {
+                if (Status == TetStatus.WrapFailed)
+                    Error = "the alpha wrap failed (" + WrapStatus + ")" + (string.IsNullOrEmpty(Wrap?.Error) ? "" : ": " + Wrap.Error);
+                else if (Status == TetStatus.PointLimitReached)
+                    Error = "MaxSteinerPoints or the work bound was reached: Result is valid but not fully refined";
+                else
+                    Error = "the tetrahedralization failed (" + Status + ")";
+            }
+            if (Status == TetStatus.Cancelled) return;
+            if (EnvelopeRefusal != null && !Error.Contains(EnvelopeRefusal)) Error += ". Without a wrap: " + EnvelopeRefusal;
+            if (SurfaceToleranceRefusal != null && !Error.Contains(SurfaceToleranceRefusal)) Error += ". Within SurfaceTolerance: " + SurfaceToleranceRefusal;
+        }
+
+        bool ComputeEitherWay()
+        {
+            SurfaceToleranceRefusal = null; EnvelopeRefusal = null; SmallPartsKept = null;
+            if (KeepInputSurface) return ComputeJudged();
+            if (!LimitOn(SurfaceTolerance)) {
+                Status = TetStatus.Success; if (ComputeWithoutWrap(out bool ran)) return true;
+                if (Status == TetStatus.Cancelled) return false;
+                bool wrapped = ComputeJudged(); if (!ran) return wrapped;
+                Counts["envelope_fallback"] = 1;
+                return wrapped;
+            }
             if (ComputeWithinTolerance()) return true;
             if (Status == TetStatus.Cancelled) return false;
             bool ok = ComputeJudged();
@@ -142,11 +178,15 @@ namespace gs
         }
         // (cavities that are to be filled are no error; KeepInputSurface never fills them)
         // false: cancelled during the exact volumes (Fidelity then has the numbers of the samples)
-        bool Judge()
+        bool Judge(bool volumesToo = true)
         {
             DMesh3 solid = SolidToFollow();
             if (ReferenceEquals(solid, Mesh)) Fidelity.Judge(Result, Mesh, shared); else Fidelity.JudgeAgainst(Result, solid);
             if (RequireSameSolid && !CompareSolid() || LimitOn(MaxWholeDistance) && !MeasureWholeDistance()) return false;
+            return !volumesToo || JudgeVolumes(solid);
+        }
+        bool JudgeVolumes(DMesh3 solid)
+        {
             // samples scatter (0.4 % at 5 %) and are wrong near triangles that are turned over, so they alone do not refuse a result: a closed input is measured exactly first.
             // Near the limit more samples come first, as an exact boolean can take longer than the tets; it decides on a closed input that is still in doubt
             bool over() { return !(Fidelity.VolumeError <= MaxVolumeError); }
@@ -167,21 +207,29 @@ namespace gs
             return true;
         }
         // the same checks for tets of another method (MeshEnvelopeTetrahedralization): Fidelity, and what they miss of the limits, distance among them. false: cancelled
-        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, out List<string> misses, out bool distance)
+        // sideBySide: the exact volumes, which take longest, are measured on another thread beside the rest
+        internal bool JudgeOther(TetMesh3 tets, TetInputStructures structures, bool sideBySide, out List<string> misses, out bool distance)
         {
-            misses = null; distance = false; shared = structures;
+            misses = null; distance = false; shared = structures; Func<bool> cancel = cancel_or_null(); SideWork<bool> beside = null;
             try {
-                Result = tets; Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared);
+                Result = tets;
                 // (tets that can lie inside the input as well as outside of it: the drift would let one cancel the other)
-                var volumes = new TetMeshFidelity(); if (LimitOn(MaxVolumeError) && !volumes.MeasureVolumesExactly(tets, Mesh, cancel_or_null()) || !Judge()) return false;
-                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes);
+                var volumes = new TetMeshFidelity();
+                if (LimitOn(MaxVolumeError)) {
+                    DMesh3[] sides = shared.Sides(Mesh, cancel); if (sides == null) return false;
+                    if (sideBySide) beside = new SideWork<bool>(stopped => volumes.MeasureVolumesExactly(tets, Mesh, stopped, sides));
+                    else if (!volumes.MeasureVolumesExactly(tets, Mesh, cancel, sides)) return false;
+                }
+                Fidelity = TetMeshFidelity.Measure(tets, Mesh, shared); if (!Judge(volumesToo: false)) return false;
+                if (beside != null && !beside.Wait(cancel, out _)) return false;
+                if (!double.IsNaN(volumes.VolumeError)) Fidelity.TakeVolumes(volumes); else if (!JudgeVolumes(SolidToFollow())) return false;
                 misses = Misses(Fidelity, smallOnesCount: false); distance = LimitOn(MaxWholeDistance) && !(Fidelity.WholeSurfaceDistance <= MaxWholeDistance * Mesh.GetBounds().DiagonalLength);
                 return true;
             }
-            finally { Result = null; shared = null; }
+            finally { beside?.Stop(); Result = null; shared = null; }
         }
         bool LimitsOnTheInput { get { return LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || LimitOn(MaxWholeDistance) || RequireSameTopology || RequireSameSolid; } }
-        static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
+        internal static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
 
         static bool same_counts(TetMeshFidelity f) { return f.SolidTopology == TetMeshFidelity.TopologyResult.Same && f.InputShape.HasValue && f.InputShape.Value.ToString() == f.ResultShape.ToString(); }
         // what the result misses of the limits, in words (whole: false: without RequireSameSolid and MaxWholeDistance; smallOnesCount: false: RequireSameTopology goes by the parts, holes and hollow spaces of SolidTopology
@@ -256,8 +304,17 @@ namespace gs
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : FollowAdvice(finerTryStopped));
             return false;
+        }
+
+        // what to do about tets that do not follow the input: an open input is to be closed first, a finer wrap does not make it a solid
+        string FollowAdvice(string finerTryStopped)
+        {
+            var m = new DMesh3(Mesh, true);
+            new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
+            if (m.IsClosed()) return finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely";
+            return "the surface is open, so what is inside is a guess there: close it first, eg with MeshRobustRepair" + (finerTryStopped == null ? "" : "; " + finerTryStopped);
         }
 
         // how much finer the offset must be for a volume within the limit, with the alpha of the second try; NaN if that cannot help. The wrap lies the offset outside the surface, which

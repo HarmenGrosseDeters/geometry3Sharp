@@ -25,6 +25,11 @@ making them on one core keeps the result bit for bit, but was only 1.04 to 1.27 
 7. No round, and no patch of it, goes below 4 triangles for each held vertex, and a round ends when the limit rises 4,096 times for less than 2 % of the triangles. One queue does
    the rest.
 8. A mesh that has become small, and the last few collapses, go to the common queue.
+9. A patch takes no collapse with an error (to the planes) above 1/1600 of the diagonal: a sixteenth of the error that a run which misses its count goes back to
+   (`Reducer.StepBack.cs`). The common queue does those. It matters where many small parts keep most of the triangles and few are left for a large one: a ground of 540,800 triangles
+   under 40,000 tetrahedra, reduced to 1 % above the fewest triangles possible, was 0.065 % of the diagonal off on average with patches, 0.022 % on one core, and is 0.024 % off now, in the same
+   time. On 100 made scenes with parts of mixed sizes that miss their count the ground was over 1.5 times as far off as on one core in 65, now in 6 (nearer in 52). A web model of
+   699,930 triangles and 88,089 parts at 25 %: 1.4 times as far off on average before, 1.07 now. On 12 real models at 10 and 2 % of the triangles, 18 of 24 results are the same bit for bit and the other 6 equally good.
 
 With `PreventSelfIntersections` each patch checks itself, and the whole result is checked at the end. If two patches crossed, the input is reduced again on one core.
 
@@ -60,3 +65,15 @@ stays on one core where a collapse asks a projection target: that is the caller'
 - The largest distance of one run is noisy. One place decides it, and random points miss it, so measure it with `MeshHausdorffDistance`. On one core, moving each
   vertex by up to a thousandth of an edge changed it by up to 1.17 times on two web models, and a count 1 % smaller by up to 1.6 times. Another order of the
   triangles changes nothing on one core and so hides this. Averaged over eight moved copies the patches were at 1.00 to 1.05 times that of one core.
+
+## Measured on large models (2026-12-29)
+
+40 real models of 500,000 to 1,500,000 triangles that no run had used before, three copies each, GitHub runners with 4 cores (#2229). Medians of 39 models; one, known before, is counted apart.
+
+| Kept | 1 core | 2 cores | 4 cores | Mean distance against one core |
+|---|---|---|---|---|
+| 50 % | 0.78x | 1.06x | 1.48x | 1.03 (0.99 without one outlier) |
+| 25 % | 0.91x | 1.19x | 1.67x | 1.00 |
+| 10 % | 0.99x | 1.25x | 1.82x | 1.00 |
+
+The same bits on 1, 2 and 4 cores, no new crossings and no new defects. One damaged model got more needles at 50 %. More than 4 cores are not measured.

@@ -153,6 +153,7 @@ namespace g3.Examples
             Vector3d shift = origin ?? Vector3d.Zero;
 
             // <snippet:lightweight_part_gyroid_infill>
+            #pragma warning disable G3EXP005
             var inset = new MeshMiteredOffset {
                 Mesh = solidBracket,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
@@ -161,6 +162,7 @@ namespace g3.Examples
             };
             if (!inset.Compute() || !inset.RoundingClean || inset.Result == null)
                 throw new InvalidOperationException("Inward mitered shell failed: " + inset.Error);
+            #pragma warning restore G3EXP005
 
             AxisAlignedBox3d coreLocalBox = new AxisAlignedBox3d(
                 new Vector3d(2.5, 2.5, 2.5) * scale,

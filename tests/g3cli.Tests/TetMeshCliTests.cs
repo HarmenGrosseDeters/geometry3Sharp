@@ -198,6 +198,38 @@ namespace g3cli.Tests
             Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("max_steiner_points"));
         }
 
+        // which of the two ways gave the tets, and why
+        [Fact]
+        public void Method_SaysHowTheTetsWereMade()
+        {
+            var (exit, r) = Run("tetmesh", m.Cube, m.Path_("m_auto.mesh"), "--compact");
+            Assert.Equal((0, "without_wrap"), (exit, S(r["method"]))); Assert.Null(r["wrap_status"]); Assert.Equal(0, D(r["used_alpha"])); Assert.Null(r["without_wrap_refusal"]); Assert.True(B(r["small_parts_kept"])); Assert.True(B(r["valid"])); Assert.Equal(1, I(r["steps"]["envelope"]));
+            Assert.InRange(Math.Abs(D(r["fidelity"]["volume_drift"])), 0, 0.01);
+            foreach (string[] asked in new[] { new[] { "--method", "wrap", "--max-volume-error", "0" }, new[] { "--relative-alpha", "10", "--relative-offset", "200" } }) {
+                (exit, r) = Run(new[] { "tetmesh", m.Cube, m.Path_("m_wrap.mesh"), "--compact" }.Concat(asked).ToArray());
+                Assert.Equal((0, "wrap", "success"), (exit, S(r["method"]), S(r["wrap_status"]))); Assert.True(D(r["used_alpha"]) > 0); Assert.Null(r["without_wrap_refusal"]); Assert.Null(r["small_parts_kept"]);
+            }
+        }
+
+        // an open input is refused without a wrap, a tiny box beside a large one gets lost: the result says both
+        [Fact]
+        public void Method_ItsRefusal_AndLostSmallParts_AreSaid()
+        {
+            DMesh3 box(double x, double size) { var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 0, 0), 0.5 * size * Vector3d.One) }; g.Generate(); return g.MakeDMesh(); }
+            (int, JsonObject) run(string name, params DMesh3[] parts)
+            {
+                string file = m.Path_(name + ".obj"); Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(file, parts.Select(p => new WriteMesh(p)).ToList(), WriteOptions.Defaults).code);
+                return Run("tetmesh", file, m.Path_(name + ".mesh"), "--compact");
+            }
+            var loose = new DMesh3(); loose.AppendTriangle(loose.AppendVertex(new Vector3d(-1, -1, 0)), loose.AppendVertex(new Vector3d(1, -1, 0)), loose.AppendVertex(new Vector3d(0, 1, 0)));
+            var (exit, r) = run("m_open", box(0, 10), loose);
+            Assert.Equal((0, "wrap"), (exit, S(r["method"]))); Assert.Contains("open", S(r["without_wrap_refusal"])); Assert.Null(r["small_parts_kept"]);
+            (exit, r) = run("m_tiny", box(0, 10), box(5.1, 1e-4));
+            Assert.Equal((0, "without_wrap"), (exit, S(r["method"]))); Assert.False(B(r["small_parts_kept"])); Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("1 % of the"));
+            (exit, r) = run("m_large", box(0, 10));
+            Assert.True(B(r["small_parts_kept"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("1 % of the"));
+        }
+
         /// <summary> an input the wrap refuses (coordinates outside the supported range, not invalid parameters) fails with operation_failed
         /// and both statuses, and writes nothing </summary>
         [Fact]
@@ -375,7 +407,7 @@ namespace g3cli.Tests
             // the third try makes the offset as fine as needed, at most 20 times
             (exit, r) = Run("tetmesh", plate, output, "--compact", "--relative-alpha", "5", "--relative-offset", "20");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.Equal(3, I(r["steps"]["fidelity_retries"]));
-            (exit, r) = Run("tetmesh", plate, output, "--compact");
+            (exit, r) = Run("tetmesh", plate, output, "--compact", "--method", "wrap");
             Assert.Equal(0, exit); Assert.Equal("success", S(r["tet_status"])); Assert.True(D(r["fidelity"]["volume_drift"]) <= 0.05);
             Assert.Equal(1, I(r["steps"]["fidelity_retries"])); Assert.DoesNotContain(r["warnings"].AsArray(), w => S(w).Contains("do not follow"));
             File.Delete(output);

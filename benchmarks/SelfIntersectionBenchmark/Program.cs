@@ -22,7 +22,7 @@ static class Program
         var A = args.Select(a => a.Split('=', 2)).ToDictionary(a => a[0], a => a.Length > 1 ? a[1] : "");
         int runs = A.ContainsKey("runs") ? int.Parse(A["runs"]) : 3;
         var only = A.ContainsKey("only") ? new Regex(A["only"]) : null;
-        bool all = !A.ContainsKey("reducer") && !A.ContainsKey("remesher") && !A.ContainsKey("boolean") && !A.ContainsKey("metric");
+        bool all = !A.ContainsKey("reducer") && !A.ContainsKey("remesher") && !A.ContainsKey("boolean") && !A.ContainsKey("metric") && !A.ContainsKey("rounding");
         Console.WriteLine($"| case | triangles in | out | rejected | time ms (min of {runs}) | all runs ms | fingerprint |");
         Console.WriteLine("|---|---:|---:|---:|---:|---|---|");
         if (all || A.ContainsKey("reducer")) {
@@ -54,6 +54,8 @@ static class Program
             Boolean("boolean_difference_box_sphere", GridBox(30), Moved(Scaled(BumpySphere(40), 4), new Vector3d(9, 8, 7)), ExactMeshBoolean.Operations.Difference, runs, only);
             Boolean("boolean_union_tilted_plates_coplanar", Tilted(Slab(JitterPlate(40, 0.3, 1))), Tilted(Moved(Slab(JitterPlate(40, 0.3, 2)), new Vector3d(10.5, 10.5, 0))), ExactMeshBoolean.Operations.Union, runs, only);
         }
+        if (A.ContainsKey("rounding"))
+            RoundingSearch.Run(runs, A.ContainsKey("file") ? A["file"] : null);
         if (A.ContainsKey("s2chain")) {
             // the ScenarioS2 chain through SolidBooleanPipeline with and without the certificates of the clean results (#2273)
             S2Chain.Run(A.ContainsKey("runs") ? runs : 5);

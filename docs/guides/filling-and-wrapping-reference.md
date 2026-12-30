@@ -41,6 +41,12 @@ The `TargetEdgeLength` of `SmoothedHoleFill` and `AutoHoleFill` is 0 by default:
 
 At the default settings, a smooth fill that sticks out as a horn is replaced by the faired one of `RefineAndFair` if that stays within 0.25 of the hole's size beyond the rim (`RefinedAndFaired` is then true). A horn is a fill rising more than 0.25 where the surface beside the rim runs nearly flat into the hole, or more than 1 where it does not lean into the hole (the open end of a tube). Otherwise the smooth fill stays. With a `TargetEdgeLength` of your own nothing is replaced.
 
+The open end of a tube is therefore filled with a dome, as a smooth continuation of its walls; for a flat lid set `EnableLaplacianSmooth = false` or use `PlanarHoleFiller`.
+
+With `OffsetDistance`, a fill whose remeshing grows beyond 200,000 triangles, and beyond ten times what a flat fill of the hole and a wall of `OffsetDistance` on its rim need, is ended: the next attempt follows where there is one, else `Apply()` returns false and `FailureReason` says so. A longer `TargetEdgeLength` gives fewer triangles.
+
+Two kinds of fill can take minutes: a fine fill with `OffsetDistance` of a hole with about 1,000 rim edges or more, and a flat hole with another part of the mesh inside its opening.
+
 A hole of 400 or more rim edges inside a flat face is meshed in the plane of its rim at once (`FilledInPlane`): under a second for 1,000 rim edges, where remeshing takes half a minute. This needs the default settings, a rim flat to a tenth of its mean edge, no vertex colours or texture coordinates and at most 2 million triangles (about 3,000 rim edges around a round hole).
 
 For a hole in a flat face, or a missing flat lid, set `SmoothedHoleFill.EnableLaplacianSmooth = false`: the fill then stays in the plane of the rim and still gets triangles of `TargetEdgeLength`. The smoothing can bend a fill out of a flat face. On 929 holes cut into flat faces of 118 real models, 199 fills were more than 5 % of the hole's diameter off, and 2 without smoothing.
@@ -127,6 +133,61 @@ if (wrap.Compute()) {
 } else
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
+
+### Choosing alpha
+
+There is no alpha that is right for everyone: it depends on the input and on what the wrap is for. The wrap closes gaps narrower than about `2 * Alpha`; that can be the aim or a loss. For straight slots the limit is lower, see below the table. The default is a coarse start value, not a recommendation.
+
+| Purpose | `Alpha` | What real files showed (Thingi10K and web models) |
+|---|---|---|
+| Rough hull, closed gaps are wanted | diagonal / 20 (default) or larger | Closes gaps below about a tenth of the diagonal: 21 % and 29 % of the visible surface on the median file. |
+| Close gaps up to a known width | at least two thirds of that width | Half is not enough for straight slots, see below |
+| Keep the overall shape, close small gaps | diagonal / 100 | Closes gaps below about a fiftieth of the diagonal: 1.0 % and 4.0 % on the median file |
+| Keep the shape for 3D printing | at most 0.25 mm | Closes gaps below about 0.5 mm: 0 and 0.6 % on the median file |
+
+On built blocks with a slot or hole through them, at the default ratio of offset to alpha: slots up to `1.5 * Alpha` wide stayed closed, from about `1.6 * Alpha` on the wrap went in, and from about `1.8 * Alpha` on it went through most of the depth. Round and square holes stayed closed up to nearly `2 * Alpha`. Above about `2 * (Alpha + Offset)` both stay open.
+
+A smaller alpha costs time and triangles, both roughly with `1 / Alpha²`. The shares are `LostSurfaceShare`, on the files of the table below.
+
+### How much shape the wrap closed over (`MeasureLostSurface`)
+
+A wrap closes what is narrower than about `2 * Alpha` and rounds inner corners. That is its purpose, so `Compute()` still returns `true`. With `MeasureLostSurface = true` (default `false`), `LostSurfaceShare` says how much was closed over; whether that matters only you can tell. It is meant for tuning `Alpha`, and for code that uses a wrap as a step and has to know what it closed.
+
+- **The value:** the share of the input's surface, of what one can see from outside, that `Result` does not follow: it is farther away than the offset plus 0.5 % of the diagonal (`LostSurfaceDepth`), or near only on the far side of a wall, as in a thin box that was filled. `0`: no such place. `0.08`: 8 % of the visible surface is closed over, eg the walls of a slot. `NaN`: not measured (not asked for, a point cloud, or cancelled after the wrap was finished).
+- **The mark:** `LostSurface` is `true` above 0.15 % (`LostSurfaceMarkShare`).
+- **A hint to look, no verdict:** closed gaps can be what you want. The mark also names seams between parts that touch or overlap, which the wrap closes and nobody misses. Files put together from many parts often have it for that reason.
+- **Off (default)** it takes no time, the value is `NaN` and the mark `false`. The wrap is the same either way.
+- **What to do:** if the shape matters, set a smaller `Alpha` and read the value again. `FitToInput` brings back rounded corners, but not a slot that was closed.
+- **Hidden surface does not count,** eg a closed hollow, parts inside a housing, or the bottom of a hole more than about ten times as deep as wide. The value says nothing about those, nor about a solid that comes out hollow because the wrap went in through an opening.
+- **Expect the mark at a coarse alpha.** At the default, a twentieth of the diagonal, nearly every real part has it, and rightly so. The value then tells a rounded corner (a few percent) from a lost shape.
+- **Not seen:** a loss that is less deep than 0.5 % of the diagonal, eg fine relief, and one below 0.15 % of the visible surface, eg a single small hole in a large part. No mark does not prove that nothing is lost.
+- **Not seen either: a filled space inside a single sheet,** eg a box modelled without wall thickness that the wrap turns into a block. The sheet counts as kept as soon as the wrap follows one of its two sides, so the value is `0` or too low. For such models compare the volume of `Result` with what you expect. At a fine alpha that happened unnoticed on 1 of 91 web models and on none of 197 Thingi10K files; a coarse alpha fills more.
+- **Cost:** 0.1 to 0.6 s on the median file, up to 6 s where much surface is hidden, on one thread. At a coarse alpha the wrap itself takes no longer than that, so the time about doubles (last column).
+
+```csharp
+var wrap = new MeshAlphaWrap(mesh) { RelativeAlpha = 100, MeasureLostSurface = true };
+if (wrap.Compute() && wrap.LostSurface)
+    Console.WriteLine($"{wrap.LostSurfaceShare:P1} of the visible surface is closed over: try a smaller alpha");
+```
+
+Real files ([#4466](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466), 197 random Thingi10K files and 91 web models):
+
+| `Alpha` | Files with the mark | Median `LostSurfaceShare` | Time on top, all files together | Time on top, median file |
+|---|---|---|---|---|
+| diagonal / 20 (default) | 97 % and 98 % | 21 % and 29 % | 80 % and 77 % | 133 % and 150 % |
+| diagonal / 100 | 80 % and 88 % | 1.0 % and 4.0 % | 34 % and 52 % | 28 % and 52 % |
+| at most 0.25 mm, for 3D printing | 32 % and 64 % | 0 and 0.6 % | 3 % and 8 % | 5 % and 12 % |
+
+In the last row an independent comparison of the shapes had judged each file: the mark was on 85 of 94 files that had lost shape and on 5 of 150 right ones. The limit was chosen on these files.
+
+Files read for the first time, at the same fine alpha (0.25 mm):
+
+| Check | Lost shape, with the mark | Right shape, with the mark | of these, closed files | open files |
+|---|---:|---:|---:|---:|
+| 400 files, before a fault of the view directions was cured | 123 of 133 (92 %) | 18 of 191 (9.4 %) | 3 of 140 | 15 of 51 |
+| 400 other files, as it is now | 107 of 127 (84 %) | 15 of 209 (7.2 %) | 4 of 151 | 11 of 58 |
+
+So in the second check 86 % of the results with the mark had lost shape, and 9 % of those without it. In the right results with the mark that were opened, the wrap had mostly filled narrow gaps or seams.
 
 ### Narrow gaps (`GuardNarrowPassages`, default `true`)
 

@@ -46,8 +46,9 @@ namespace g3
         [ThreadStatic] internal static long Activations;
 
         /// <summary> the boxes of the triangles in a frame aligned to them, or null where the given boxes should be used (frame: that of the world axes then).
-        /// alongEdges: where the frame across the largest faces does not pay, also try one along the long edges; only the self-intersection
-        /// check asks for it, the searches of repair and boolean can be slower with it (#2230, #4050) </summary>
+        /// alongEdges: where the frame across the largest faces does not pay, also try one along the long edges; only the
+        /// self-intersection check asks for it (and the rounding repair where it uses that search, #4018), the other searches of repair and
+        /// boolean can be slower with it (#2230, #4050) </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static List<AxisAlignedBox3d> TryBuild(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, out Matrix3d frame, bool alongEdges = false)
         {

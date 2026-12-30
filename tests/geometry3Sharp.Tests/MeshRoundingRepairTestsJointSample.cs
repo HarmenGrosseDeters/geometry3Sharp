@@ -118,7 +118,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Operation(DMesh3[] ab)
         {
-            return new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Difference) { StrictRounding = true, RoundingMaxDisplacement = 1e-6 };
+            return new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Difference) { StrictRounding = true, RoundingMaxDisplacement = 1e-6, RoundingLeftoverCure = false };
         }
 
         // the pairs of triangles that meet beyond what they share, vertices at one position taken as shared: all pairs, exact, without the repair's structures

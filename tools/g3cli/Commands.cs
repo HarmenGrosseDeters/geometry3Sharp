@@ -1125,6 +1125,12 @@ namespace g3cli
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
                         (loss.PartsLost == 0 ? "" : $"; the volume (or the area, if open) of {loss.PartsLost} parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %; the worst closed part has {percent(loss.WorstPartVolumeRatio)} of its volume, the worst open one {percent(loss.WorstPartAreaRatio)} of its area") +
                         "; use a smaller edge length, or --keep-gaps and --crease-angle if they are off");
+                double openArea = Remesher.OpenAreaOf(input), openAreaRatio = openArea > 0 ? Remesher.OpenAreaOf(mesh) / openArea : double.NaN;
+                var changed = new List<string>();
+                if (Math.Abs(loss.VolumeRatio - 1) > 0.05) changed.Add($"{percent(loss.VolumeRatio)} of the input's volume");
+                if (Math.Abs(openAreaRatio - 1) > 0.05) changed.Add($"{percent(openAreaRatio)} of the area of the input's open parts");
+                if (changed.Count > 0 && loss.SurfaceLost == false)
+                    warnings.Add("the result has " + string.Join(" and ", changed) + ": a smaller edge length keeps more");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
                 var o = new JsonObject() { ["input"] = args.String("input"), ["output"] = args.String("output") };
@@ -1142,6 +1148,7 @@ namespace g3cli
                 o["unchanged"] = report != null ? report.Value.Unchanged : null;
                 o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
                 o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
+                o["open_area_ratio"] = MathUtil.IsFinite(openAreaRatio) ? openAreaRatio : null;
                 o["parts_lost"] = report != null ? loss.PartsLost : null;
                 o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
                 o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
@@ -1252,9 +1259,8 @@ namespace g3cli
                 else {
                     o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                     o["largest_error_estimate"] = r.LargestErrorEstimate;
-                    double share = r.LargestErrorEstimate / input.GetBounds().DiagonalLength;
-                    if (share > 0.02)
-                        warnings.Add($"parts of the mesh have lost their shape: a vertex is about {share * 100:F0} % of the model's size away from the surface it stands for; ask for more triangles");
+                    if (SimplifiedShape.Warning(input, mesh) is string lost)
+                        warnings.Add(lost);
                 }
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);

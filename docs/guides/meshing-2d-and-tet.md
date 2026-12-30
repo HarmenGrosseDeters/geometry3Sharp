@@ -64,12 +64,14 @@ More: [straight skeleton and roofs](#2d-straight-skeleton-and-roof-generation-st
 ### Tetrahedra in a solid
 
 ```csharp
-var tet = new MeshTetrahedralization(mesh) { RelativeAlpha = 10, RelativeOffset = 200 };
+var tet = new MeshTetrahedralization(mesh);   // Automatic: closed meshes are meshed directly, others are wrapped
 if (!tet.Compute())
-    Console.WriteLine(tet.Error);   // eg the result does not follow the input closely enough
+    Console.WriteLine($"{tet.Status}: {tet.Error}");
+else
+    Console.WriteLine($"{tet.Result.Tets.Count} tets");
 ```
 
-More: [tetrahedral meshing](#3d-tetrahedral-meshing-meshtetrahedralization).
+Setting `RelativeAlpha` or `RelativeOffset` overrides `Automatic` and forces the alpha wrap (see [method selection](tet-and-volume-meshing-reference.md#3d-tetrahedral-meshing-meshtetrahedralization)). More: [tetrahedral meshing](#3d-tetrahedral-meshing-meshtetrahedralization).
 
 
 ---
@@ -163,13 +165,14 @@ Full text: [2D meshing reference](meshing-2d-reference.md#loop-nesting--2d-conve
 
 ## 3D Tetrahedral Meshing (`MeshTetrahedralization`)
 
-Fills a mesh with tetrahedra. By default it meshes a wrap near the input, and succeeds only if the result has the input's volume (within 5 %), parts and holes, and surface (within 2 % of the diagonal).
+Fills a mesh with tetrahedra. It succeeds only if the result has the input's volume (within 5 %), parts and holes, and surface (within 2 % of the diagonal).
 
+- A closed mesh is filled up to 0.1 % of the diagonal from its surface, with few, large tets; hollow spaces stay empty. Where that is refused, and for open meshes, the tets fill a wrap around the input.
+- `Method = AlphaWrap` always takes the wrap: the tets enclose the input, and slow models are done in seconds. Setting a size or wrap option selects it too.
 - Thin walls make the wrap add volume, so they are the usual reason for `InputNotFollowed`. `Error` names the limit that was missed.
 - `KeepInputSurface = true` fills the input itself, for clean solids up to 400 vertices.
-- `SurfaceTolerance = 0.001` keeps within 0.1 % of the diagonal and gives fewer tets.
 - Angles are not guaranteed.
-- Enclosed cavities are refused by the default mesher.
+- The wrap refuses enclosed cavities.
 
 Full text: [Tetrahedra and volume meshing reference](tet-and-volume-meshing-reference.md#3d-tetrahedral-meshing-meshtetrahedralization).
 

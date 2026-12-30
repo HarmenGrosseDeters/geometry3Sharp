@@ -31,6 +31,8 @@ using g3;
 
 // One mesh per object of the file; the handler gets the warnings
 List<DMesh3> objects = StandardMeshReader.ReadMeshes("scene.glb", (msg, _) => Console.WriteLine(msg));
+if (objects == null)
+    Console.WriteLine("failed to read scene.glb");
 
 // Or everything as one mesh
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
@@ -38,6 +40,8 @@ if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
     if (res.code != IOCode.Ok)
         Console.WriteLine(res.message);
+} else {
+    Console.WriteLine("failed to read scan.glb");
 }
 
 // Write several named parts into one .3mf file (read back with StandardMeshReader.ReadMeshes)
@@ -53,7 +57,23 @@ reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
 IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
 if (readRes.code == IOCode.Ok)
     Console.WriteLine($"{builder.Meshes.Count} meshes");      // the result is in the builder
+else
+    Console.WriteLine(readRes.message);
 ```
+
+### GLB meshes are often open
+
+glTF and GLB store a corner once per normal, texture coordinate or colour, so a box with sharp edges loads with 24 vertices and is not closed. `SolidPlaneCut`, `MeshOffset` (hollowing) and other solid operations refuse such a mesh. Repair each object before them:
+
+```csharp
+var repair = new MeshRobustRepair(mesh);
+if (repair.Apply())
+    mesh = repair.Mesh;   // closed, equal corners joined
+else
+    Console.WriteLine(repair.ResultReason);
+```
+
+`new MergeCoincidentEdges(mesh).Apply()` only joins equal corners and keeps the triangles. That is enough for a box, but many models stay open or cross themselves, so check `MeshRobustRepair.NotCleanReason(mesh)` after it. Either way, a joined corner keeps only one of its normals, texture coordinates and colours, so sharp edges and texture seams can look wrong afterwards. Where the repair has to change the surface, it can also fill openings, remove inner surfaces and drop these attributes altogether: compare the result with the file. More: [Repair a broken file](repair-and-wrapping.md#repair-a-broken-file).
 
 ### Which files `ReadMesh` reads
 
@@ -110,7 +130,9 @@ Use `ReadMeshes` or `ReadMergedMesh` for a refused file. Up to 1.0.324, `ReadMes
 ### glTF / GLB
 
 - **glTF / GLB (`GLTFReader` / `GLTFWriter`):** glTF stores `float32` vertex positions. To preserve precision at large coordinates (such as UTM), `GLTFWriter` writes vertices relative to each mesh's bounding-box center and stores the center in the node translation. `GLTFReader` applies the node transform in `double`. Coordinates are not axis-converted (glTF is Y-up in meters). Draco and meshopt are not supported.
-- **glTF PBR materials (`ReadOptions.ReadMaterials` / `WriteOptions.bWriteMaterials`):** ignored unless opted in (`GLTFReader.ReadMaterials`, `GLTFWriter.WriteMaterials`), preserving `PbrMaterial` factors and image URIs. Embedded (`bufferView`) images, `texCoord` != 0, `KHR_texture_transform`, and samplers are not read (first three emit warnings); damaged material entries or fields warn and are skipped so the mesh is still read. `GLTFWriter` refuses textured `PbrMaterial`s without `TEXCOORD_0` UVs (`IOCode.WriterError`) and skips non-`PbrMaterial` entries (e.g. `OBJMaterial`) with an `IOCode.Ok` message.
+- **glTF PBR materials (`ReadOptions.ReadMaterials` / `WriteOptions.bWriteMaterials`):** opt-in (`GLTFReader.ReadMaterials`, `GLTFWriter.WriteMaterials`). Preserves `PbrMaterial` factors, external URIs, and embedded `bufferView` / `data:` URI images as raw `PbrImageData` bytes (no pixel decoding; `data:` URI images are returned in `*Image`, not `*TextureUri`). Repeated `bufferView` ranges share one `byte[]` and total copied image bytes are bounded by total buffer bytes (warn and skip beyond). `texCoord` != 0 and `KHR_texture_transform` warn and are ignored; samplers are skipped; damaged or missing images warn and keep the mesh.
+
+  `GLTFWriter` deduplicates shared images by reference then content, refuses invalid `PbrImageData` (empty bytes, or `MimeType` containing `,`, `;`, or whitespace; core glTF allows only `image/png` and `image/jpeg`), refuses slots setting both `*TextureUri` and `*Image`, and returns `IOCode.WriterError` for textured materials without `TEXCOORD_0` (including `WriteOptions.Defaults`, where `bPerVertexUVs` is off). Non-`PbrMaterial` entries are skipped with an `IOCode.Ok` message.
 
 ### 3MF
 

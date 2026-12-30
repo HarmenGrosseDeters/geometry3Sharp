@@ -12,6 +12,7 @@ The samples assume `using g3; using gs;` and a closed `DMesh3 mesh` of your own.
 | I want to | Go to |
 |---|---|
 | Make a shell or inset at a fixed distance | [Offset a solid](#offset-a-solid) |
+| Hollow a closed solid | [Hollow a part](#hollow-a-part) |
 | Offset and keep flat faces and sharp corners, or thicken a sheet | [Mitered offset](#mitered-offset-and-thickening) |
 | Turn a distance function into a mesh | [Iso-surface](#mesh-a-distance-function) |
 | Fill a part with a gyroid or another lattice | [Lattice](#lattice) |
@@ -21,14 +22,42 @@ The samples assume `using g3; using gs;` and a closed `DMesh3 mesh` of your own.
 ### Offset a solid
 
 A positive distance grows the solid, a negative one shrinks it.
+The mesh must be closed, and [GLB files often load open](file-formats.md#glb-meshes-are-often-open).
 
 ```csharp
 var offset = new MeshOffset(mesh, 0.1) { RelativeCellSize = 0.35 };
 if (offset.Compute())
     Console.WriteLine($"{offset.Result.TriangleCount} triangles");
+else
+    Console.WriteLine($"offset failed: {offset.Error}");
 ```
 
-More: [certified mesh offset](#certified-mesh-offset-meshoffset).
+After a false `Compute()`, `Error` says why, and `ResultStatus` (`MeshOffset.Status`) is the same as a value. On `NotClosed`, or an `InvalidInput` for an overlap, repair the mesh first ([Repair a broken file](repair-and-wrapping.md#repair-a-broken-file)). Repair changes nothing for a shell inside another of the same orientation: remove the inner shell, or reverse it (`ReverseOrientation`) if it is meant as a hollow space. More: [certified mesh offset](#certified-mesh-offset-meshoffset).
+
+### Hollow a part
+
+Subtract a certified inward offset from the closed solid. Check `Compute()` and `BandCertified` separately before taking the difference (and check `ExactMeshBoolean.Error` if the boolean refuses):
+
+```csharp
+double w = 0.1;   // wall thickness
+var inner = new MeshOffset(mesh, -w) { RelativeCellSize = 0.35 };
+if (!inner.Compute()) {
+    Console.WriteLine($"offset failed: {inner.Error}");
+} else if (!inner.BandCertified) {
+    Console.WriteLine($"inner wall is not certified (deviation {inner.BandDeviation}); try a smaller RelativeCellSize");
+} else {
+    var hollow = new ExactMeshBoolean(mesh, inner.Result, ExactMeshBoolean.Operations.Difference);
+    if (!hollow.Compute()) {
+        Console.WriteLine($"difference failed: {hollow.Status}: {hollow.Error}");
+    } else if (!hollow.RoundingClean) {
+        Console.WriteLine("not clean after rounding");
+    } else {
+        Console.WriteLine($"{hollow.Result.TriangleCount} triangles");
+    }
+}
+```
+
+For flat faces and sharp corners, see [Mitered offset](#mitered-offset-and-thickening) and use `Mode = MeshMiteredOffset.OffsetModes.Inward` with a positive `Distance`.
 
 ### Mitered offset and thickening
 
@@ -180,8 +209,8 @@ Full text: [Contouring, lofting and lattices reference](contouring-reference.md#
 
 Fills a box or a closed mesh with a gyroid or another periodic lattice. `Ok` means closed, manifold and free of crossings.
 
-- A sheet wall needs about two cells. For thinner walls set `TwoLevelSheet = true`.
-- `NotResolved` means: raise `Divisions`.
+- A sheet wall needs about two cells. For thinner walls, plain constant-fraction sheets fall back automatically to `TwoLevelMarchingTetrahedra` when marching cubes fails acceptance; set `TwoLevelSheet = true` to force it directly.
+- `NotResolved` means: raise `Divisions` (or use a thicker wall / smaller `CellSize` when more than `512` divisions would be needed).
 
 Full text: [Contouring, lofting and lattices reference](contouring-reference.md#tpms-lattices-tpmslattice).
 

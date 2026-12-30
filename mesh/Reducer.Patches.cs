@@ -78,6 +78,17 @@ namespace g3
         /// <summary> (tests) after a reduction: the error of a vertex at its place, as ReduceToMaxQuadricError limits it </summary>
         internal double VertexErrorForTests(int v) { return evaluate(ref vertQuadrics[v], mesh.GetVertex(v)) / frame_error_limit(1); }
 
+        /// <summary> (tests) after a reduction: the largest error_estimate of a vertex at its place </summary>
+        internal double LargestVertexErrorForTests()
+        {
+            double largest = 0;
+            foreach (int v in mesh.VertexIndices()) {
+                double e = error_estimate(ref vertQuadrics[v], mesh.GetVertex(v));
+                if (e > largest) largest = e;       // (not for a NaN, see note_error)
+            }
+            return largest;
+        }
+
         // a patch: the first seamVertices vertices are its border. No collapse moves or removes them, and none makes an edge between two of them, as the
         // whole mesh may have that edge in another patch
         int seamVertices = 0;
@@ -130,6 +141,13 @@ namespace g3
 
         // a patch: the ids of its vertices in the whole mesh (a constraint target is asked with them); else null
         int[] vertexOf;
+
+        // A patch: the largest error (error_estimate) of a collapse, else infinite. The collapses above it are left to the common queue. Where many small parts keep most of the
+        // triangles, few are left for a large one, and which ones decides its shape: patches would take dear collapses inside while cheap ones wait at their borders. And if the
+        // count can't be reached, the common queue can go back (Reducer.StepBack.cs), the patches can't
+        double patchErrorLimit = double.PositiveInfinity;
+        /// <summary> the largest error in a patch, as a share of the one that a run which misses its count goes back to (StepBackError); infinite: any (tests) </summary>
+        internal double PatchErrorShare = 1.0 / 16;
 
         // the error limit is already in the frame of the quadrics
         bool limitInFrame;
@@ -194,6 +212,20 @@ namespace g3
             return true;
         }
 
+        // The caller's cancel function may keep a state, so only the thread that started the reduction asks it; the others see what it was told. (It works on patches
+        // too, and looks again between two steps)
+        int patchCaller;                // the id of that thread in a reduction with patches, else 0
+        volatile bool patchCancelled;
+        /// <summary> (as in the base class; in a reduction with patches the caller's function is asked on the caller's thread only) </summary>
+        protected override bool Cancelled()
+        {
+            if (patchCaller == 0)
+                return base.Cancelled();
+            if (Environment.CurrentManagedThreadId == patchCaller && patchCancelled == false && base.Cancelled())
+                patchCancelled = true;
+            return patchCancelled;
+        }
+
         // every setting that a collapse asks for (the test ReducerPatchTests.EverySettingReachesThePatches holds the list complete)
         internal void CopySettingsTo(Reducer r)
         {
@@ -221,10 +253,14 @@ namespace g3
 
         sealed class PatchReducer : Reducer
         {
+            readonly Reducer of;
+            protected override bool Cancelled() { return of.Cancelled(); }
+
             HashSet<int> refused;           // edges whose collapse went over the limit of a step: tried again at the next
 
             public PatchReducer(Reducer whole, int[] all, Index2i range, int[] seam, int[] localOf) : base(DMesh3.WithoutNormals())
             {
+                of = whole;
                 whole.CopySettingsTo(this);
                 target = whole.target;
                 DMesh3 m = whole.mesh;
@@ -280,6 +316,7 @@ namespace g3
                 }
                 HaveBoundary = true;
                 PreserveBoundaryShape = true;
+                patchErrorLimit = whole.stepBackLimit * whole.PatchErrorShare;
                 seamParts = new int[seamVertices];
                 seamError = new double[seamVertices];
                 seamOpen = new bool[seamVertices];
@@ -455,7 +492,7 @@ namespace g3
             if (finished == false || Cancelled())
                 return false;
             PatchStatus = ReducerPatchStatus.PatchesCrossed;
-            LargestErrorEstimate = 0;
+            largestError = 0;
             setup_in_parallel();
             return !Cancelled();
         }
@@ -654,7 +691,7 @@ namespace g3
                         ++edges;
                 }
             }
-            if (2 * edges / 3 <= Math.Max(Few, TargetCount / 200))      // (a collapse takes 2 triangles and 3 edges)
+            if (2 * edges / 3 <= Math.Max(Few, TargetCount / 2000))      // (a collapse takes 2 triangles and 3 edges)
                 return;
             int[] near = PatchCuts.Near(mesh, PatchBorder, Steps);
             var owner = new int[mesh.MaxTriangleID];

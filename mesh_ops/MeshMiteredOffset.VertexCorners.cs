@@ -300,7 +300,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, ref int tipCuts, double tipFactor, bool shell = false, bool openSheet = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, OpenRims rims = null)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, ref int tipCuts, double tipFactor, bool shell = false, bool openSheet = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, OpenRims rims = null, OffsetPlanesAt surface = null)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -684,6 +684,10 @@ namespace gs
             if (!cut_beyond_envelope(poly, v, umbrella, tris, workVerts, d, miterLimit, clip_corner, clipEps, outerKind))
                 return false;
 
+            // 8. No vertex of the corner stands out past the offset of the faces nearest to it: the steps above look at the faces around v only
+            if (surface != null && !cut_spikes(poly, v, umbrella, surface, vPos, rawEdgePlanes, d, side, shell, clip_corner, clipEps, outerKind))
+                return false;
+
             if (absOps != null) {
                 var ab = ConvexPolyhedron.CreateBox(B * d, trackKinds: outTriKinds != null, initialKind: outerKind);
                 for (int i = 0; i < ab.Verts.Count; ++i) ab.Verts[i] = ab.Verts[i] + vPos;
@@ -852,7 +856,7 @@ namespace gs
 
         const double CutTipsTolerance = 1.005;      // (a corner may be longer than its reach by this factor after cut_tips)
 
-        delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
+        internal delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
 
         /// <summary>
         /// The longest miter length (in units of d) of the edges of v that are ridges as seen from this side: sqrt(2 / (1 + n0 . n1)), 1 if there is none.

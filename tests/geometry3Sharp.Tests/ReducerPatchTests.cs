@@ -72,6 +72,16 @@ namespace geometry3Sharp.Tests
             return c;
         }
 
+        // every vertex moved by a tiny part of an edge
+        static DMesh3 Moved(DMesh3 m, int seed)
+        {
+            var r = new DMesh3(m);
+            var random = new Random(seed);
+            foreach (int v in r.VertexIndices())
+                r.SetVertex(v, r.GetVertex(v) + 4e-4 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
+            return r;
+        }
+
         // ids, positions and triangles, bit for bit
         static void AssertSame(DMesh3 a, DMesh3 b, double scale = 1)
         {
@@ -124,8 +134,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(one.TriangleCount, patches.TriangleCount);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(patches));
             Assert.True(patches.CheckValidity(eFailMode: FailMode.ReturnOnly));
-            MeshFidelityMetrics a = Fidelity(m, one), b = Fidelity(m, patches);
-            Assert.True(Mean(b) <= 1.05 * Mean(a), $"mean {Mean(b)} against {Mean(a)}");
+            double a = Mean(Fidelity(m, one)), b = Mean(Fidelity(m, patches));
+            for (int k = 0; k < 3; ++k) {               // (one input alone is off by up to 6 % either way)
+                DMesh3 moved = Moved(m, k);
+                a += Mean(Fidelity(moved, OnOneCore(moved, count)));
+                b += Mean(Fidelity(moved, Reduced(moved, count)));
+            }
+            Assert.True(b <= 1.05 * a, $"mean {b / 4} against {a / 4}");
         }
 
         [Theory]
@@ -136,12 +151,9 @@ namespace geometry3Sharp.Tests
         {
             // one place decides it, and which collapses come first there is chance on one core too: so the average over inputs that differ by a tiny part of an edge
             double log = 0;
-            const int Inputs = 5;
+            const int Inputs = 10;
             for (int k = 0; k < Inputs; ++k) {
-                DMesh3 m = Bumpy(28);
-                var random = new Random(k);
-                foreach (int v in m.VertexIndices())
-                    m.SetVertex(v, m.GetVertex(v) + 4e-4 * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5));
+                DMesh3 m = Moved(Bumpy(28), k);
                 int count = (int)(m.TriangleCount * share);
                 Action<Reducer> set = r => { r.CheckSelfIntersections = false; r.PatchTriangles = 1000; };
                 log += Math.Log(Hausdorff(m, Reduced(m, count, set)) / Hausdorff(m, OnOneCore(m, count, set)));
@@ -511,7 +523,7 @@ namespace geometry3Sharp.Tests
             var constraints = new MeshConstraints();
             foreach (int v in m.VertexIndices())
                 if (v % 5 == 0) constraints.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
-            Reduced(m, count, x => { x.SetExternalConstraints(constraints); x.AfterPatches = c => after = c.TriangleCount; });
+            Reduced(m, count, x => { x.SetExternalConstraints(constraints); x.AfterPatches = c => after = c.TriangleCount; x.PatchErrorShare = double.PositiveInfinity; });     // (else the common queue takes the dear ones)
             Assert.InRange(after, count - 1, count + count / 100);
         }
 
@@ -725,6 +737,102 @@ namespace geometry3Sharp.Tests
             Assert.True(r.TakenWithoutCut > 100);
         }
 
+        // 3,000 tetrahedra that keep their 12,000 triangles, above a wavy ground of 28,800
+        static DMesh3 GroundUnderSmallParts(double turn)
+        {
+            DMesh3 m = DMesh3.WithoutNormals();
+            const int n = 120, tets = 55;
+            double cos = PortableMath.Cos(turn), sin = PortableMath.Sin(turn);
+            int Add(double x, double y, double z) { return m.AppendVertex(new Vector3d(x * cos - z * sin, y, x * sin + z * cos)); }
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i) {
+                    double x = 20.0 * i / n - 10, z = 20.0 * j / n - 10;
+                    Add(x, PortableMath.Sin(0.9 * x) * PortableMath.Cos(0.7 * z) + 0.3 * PortableMath.Sin(3 * x + z), z);
+                }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int a = j * (n + 1) + i;
+                    m.AppendTriangle(a, a + n + 1, a + n + 2);
+                    m.AppendTriangle(a, a + n + 2, a + 1);
+                }
+            for (int i = 0; i < 3000; ++i) {
+                double x = (i % tets) * 0.33 - 9, z = (i / tets) * 0.33 - 9;
+                int a = Add(x, 3, z), b = Add(x + 0.13, 3, z), c = Add(x, 3.13, z), d = Add(x, 3, z + 0.13);
+                m.AppendTriangle(a, c, b); m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); m.AppendTriangle(a, d, c);
+            }
+            return m;
+        }
+
+        // Few triangles are left for the large part, so it matters which: without the limit in the patches the ground was 1.5 (count missed) and 4 times (count reached) as far off as on one core
+        [Theory]
+        [InlineData(6000, false)]
+        [InlineData(12600, true)]
+        public void ALargePartAmongManySmallOnesKeepsItsShapeAsOnOneCore(int count, bool reached)
+        {
+            double one = 0, patches = 0, without = 0;
+            for (int k = 0; k < 4; ++k) {
+                DMesh3 m = GroundUnderSmallParts(0.13 * (k + 1));
+                double Off(DMesh3 to) { return Mean(Fidelity(m, to)); }
+                one += Off(OnOneCore(m, count, r => r.CheckSelfIntersections = false));
+                Reducer used = null;
+                DMesh3 c = Reduced(m, count, r => { used = r; r.PatchTriangles = 1000; });
+                Assert.Equal(reached, used.TargetReached);
+                Assert.True(c.CheckValidity(eFailMode: FailMode.ReturnOnly));
+                patches += Off(c);
+                without += Off(Reduced(m, count, r => { r.PatchTriangles = 1000; r.PatchErrorShare = double.PositiveInfinity; }));
+            }
+            string what = $"one core {one}, patches {patches}, without the limit {without}";
+            Assert.True(patches <= 1.2 * one, what);
+            Assert.True(without > 1.35 * one, what);        // (else the case shows nothing)
+        }
+
+        [Fact]
+        public void ACountThatIsMissedGivesTheSameWithAnyNumberOfThreadsAndAtEveryScale()
+        {
+            DMesh3 m = GroundUnderSmallParts(0.13);
+            void Set(Reducer r) { r.PatchTriangles = 1000; }
+            DMesh3 first = Reduced(m, 6000, Set);
+            try {
+                foreach (int threads in new[] { 1, 3 }) {
+                    gParallel.MaxThreadsOnThisThread = threads;
+                    AssertSame(first, Reduced(m, 6000, Set));
+                }
+            } finally { gParallel.MaxThreadsOnThisThread = 0; }
+            foreach (double scale in new[] { 1024, 1.0 / 1024, 1.0 / (1L << 40) }) {
+                var scaled = new DMesh3(m);
+                MeshTransforms.Scale(scaled, scale);
+                AssertSame(first, Reduced(scaled, 6000, Set), scale);
+            }
+        }
+
+        // the needles of the bottom are free to go, but not more of them than were asked for
+        [Fact]
+        public void NeedlesDoNotGoBelowTheCount()
+        {
+            DMesh3 m = Relief(1200, 16);
+            foreach (double share in new[] { 0.8, 0.7 }) {
+                int count = (int)(m.TriangleCount * share);
+                Reducer used = null;
+                DMesh3 r = Reduced(m, count, x => used = x);
+                Assert.True(used.TakenWithoutCut > 100);
+                Assert.InRange(r.TriangleCount, count - 1, count);
+            }
+        }
+
+        // a cancel function may keep a state (the documentation asks for one that works on several threads, but one core never needed it)
+        [Fact]
+        public void TheCancelFunctionIsAskedOnTheCallersThreadOnly()
+        {
+            DMesh3 m = Bumpy(60);
+            var threads = new System.Collections.Concurrent.ConcurrentDictionary<int, int>();
+            Reduced(m, m.TriangleCount / 10, r => {
+                r.CheckSelfIntersections = false;
+                r.Progress = new ProgressCancel(() => { threads.AddOrUpdate(Environment.CurrentManagedThreadId, 1, (k, n) => n + 1); return false; });
+            });
+            Assert.Equal(new[] { Environment.CurrentManagedThreadId }, threads.Keys);
+            Assert.True(threads.Values.Single() > 10);
+        }
+
         // the outputs of the reduction on one core say the same with patches
         [Fact]
         public void EstimateAndTargetReachedAreSet()
@@ -738,6 +846,12 @@ namespace geometry3Sharp.Tests
             Assert.True(patches.TargetReached);
             Assert.True(patches.LargestErrorEstimate > one.LargestErrorEstimate / 3 && patches.LargestErrorEstimate < 3 * one.LargestErrorEstimate,
                 $"{one.LargestErrorEstimate} {patches.LargestErrorEstimate}");
+            foreach (double share in new[] { 0.8, 0.5, 0.1 }) {
+                Reducer r = Make(new DMesh3(m));
+                r.ErrorSamples = 0;         // (the errors to the planes alone)
+                r.ReduceToTriangleCount((int)(share * m.TriangleCount));
+                Assert.True(r.LargestErrorEstimate >= r.LargestVertexErrorForTests(), $"{r.LargestErrorEstimate} {r.LargestVertexErrorForTests()}");
+            }
         }
 
         [Fact]

@@ -96,7 +96,20 @@ The loop ends at the triangle count or vertex count, or when the cheapest error 
 
 An edge that a test rejects leaves the queue. It comes back only if a collapse nearby updates it (R6), so a call can stop above its target.
 
-**Names**: `Reducer.DoReduce`, `Dequeue`, `CollapseEdge`.
+**A count that can't be reached (#4686).** Some parts can't give up their triangles: a closed part keeps 4, a net of bars most of what it has. The queue goes on with what is left, the large parts, until these are at their last triangles too, and the count is missed all the same.
+
+```
+before the first collapse with an error estimate above 1 % of the diagonal (at the point it really uses): copy the mesh; from then on log the collapses
+at the end, if the count is missed:
+    from the copy, repeat logged collapses while the estimate stays at or below 1 %
+    or the mesh has more than 1.25 times the lowest count
+```
+
+So the result is a state the run went through, the same bit for bit as asking for that count. It costs one copy of the mesh and no second run. It is not done with `MaxDeviation`, which holds the shape itself, and not in derived classes, which may keep a state of their own.
+
+**Names**: `Reducer.DoReduce`, `Dequeue`, `CollapseEdge`, `hold_before_large_error`, `step_back_if_missed`, `StepBackError`, `StepBackTriangles`.
+
+**Pitfall.** A count just above the lowest possible one is reached, and then costs the shape as before. `LargestErrorEstimate` says so.
 
 ## 5. R4 Collapse tests
 
@@ -210,7 +223,7 @@ Moves are collected first and applied together, because several good single move
 
 **Names**: `ComputeSmoothedVertexPos`, `FullSmoothPass_Buffer`, `FullSmoothPass_InPlace`, `FullProjectionPass`, `guarded_projection`, `move_degrades`, `ApplyVertexBuffer`, `revert_flipping_moves`, `revert_band_leaving_moves`, `apply_moves_without_intersections`, `end_inversion_guard`, `RejectInvertingPasses`, `InvertingPartsHeld`, `EnableSmoothInPlace`.
 
-**Volume loss** is reported, never changed: `ClosedVolumeRatio` and `LostVolume` (more than 25 % change), and `RemeshLoss`, which also checks that the input still lies within one target edge length of the result.
+**Volume loss** is reported, never changed: `ClosedVolumeRatio` and `LostVolume` (more than 25 % change), `OpenAreaRatio` for the parts with a border, and `RemeshLoss`, which also checks that the input still lies within one target edge length of the result.
 
 **Pitfalls.** `EnableSmoothInPlace` (off by default) applies moves one by one and then runs no SI check. A smoothing move can turn a sliver by less than 90 degrees, which passes the flip test; over several passes thin rims can fold this way.
 

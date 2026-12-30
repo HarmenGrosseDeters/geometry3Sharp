@@ -2765,5 +2765,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(result, checkSelfIntersections: true));
             Assert.Equal(10.0, summary.Volume, 6);
         }
+
+        [Fact]
+        public void TerrainTilePyramidExample_BuildsValidPyramidAndWalls()
+        {
+#pragma warning disable G3EXP006
+            TerrainTilePyramid pyramid = TerrainTilePyramidExample.BuildPyramid();
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pyramid.Status);
+            Assert.Equal(4, pyramid.TilesX);
+            Assert.Equal(4, pyramid.TilesY);
+            Assert.Equal(3, pyramid.LevelCount);
+            TerrainTile t = pyramid.GetTile(1, 1, 0);
+            Assert.True(t.HasData);
+            Assert.True(t.SurfaceError <= t.GuaranteedError);
+            Assert.True(t.SurfaceMesh.TriangleCount > 0);
+            Assert.True(t.MeshWithWalls.TriangleCount > t.SurfaceMesh.TriangleCount);
+            Assert.True(t.MeshWithWalls.CheckValidity(false, FailMode.ReturnOnly));
+#pragma warning restore G3EXP006
+        }
     }
 }

@@ -322,6 +322,11 @@ namespace g3
             } else
                 vNewPos = get_projected_collapse_position(iKeep, vNewPos);
 
+            if (patchErrorLimit < double.PositiveInfinity && error_estimate(ref EdgeQuadrics[edgeID].q, vNewPos) > patchErrorLimit) {
+                retVal = ProcessResult.Ignored_Constrained;
+                goto skip_to_end;
+            }
+
             // Constraints can change the queued optimum, so certify the point that will actually be kept.
             if (enforceQuadricBudget) {
                 double limit = frame_error_limit(MaxQuadricError);
@@ -426,6 +431,7 @@ namespace g3
             // lots of cases where we cannot collapse, but we should just let
             // mesh sort that out, right?
             COUNT_COLLAPSES++;
+            hold_before_large_error(edgeID, iKeep, iCollapse, twinEdge < 0 ? -1 : iKeep == b ? tb : ta, twinEdge < 0 ? -1 : iKeep == b ? ta : tb, vNewPos);
 			DMesh3.EdgeCollapseInfo collapseInfo;
 			MeshResult result = mesh.CollapseEdge(iKeep, iCollapse, out collapseInfo);
 			if ( result == MeshResult.Ok ) {

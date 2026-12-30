@@ -14,7 +14,8 @@ using g3.CoreMathPort;
 namespace gs
 {
     /// <summary>
-    /// Tetrahedral mesh of any input (docs/algorithms/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
+    /// Tetrahedral mesh of any input. A closed one without size or wrap options is meshed without a wrap (Method, MeshEnvelopeTetrahedralization); all others, and one where that refuses, as follows.
+    /// With the wrap (docs/algorithms/TET_MESHING.md, stage 1): the alpha wrap (MeshAlphaWrap), whose inside
     /// cells are already a valid tet mesh of the wrap surface, refined inside by Delaunay refinement (Shewchuk, "Tetrahedral mesh
     /// generation by Delaunay refinement", SoCG 1998; Cheng, Dey, Shewchuk, "Delaunay Mesh Generation", 2012): a bad inside tet
     /// (radius-edge ratio above MaxRadiusEdgeRatio, or circumradius above MaxCircumradius) gets its circumcentre.
@@ -394,7 +395,7 @@ namespace gs
         public int FidelityRetries = 3;
 
         public TetStatus Status;
-        /// <summary> the reason of a refusal (CavityInput: which component encloses which); null otherwise </summary>
+        /// <summary> the whole reason after a false Compute() (eg CavityInput: which component encloses which; "cancelled"), also with PointLimitReached, where Result is valid; null otherwise </summary>
         public string Error;
         /// <summary>
         /// an input with an enclosed cavity (a closed inward shell inside an outward one, MeshPostRepairCleanup's nesting test) is refused with
