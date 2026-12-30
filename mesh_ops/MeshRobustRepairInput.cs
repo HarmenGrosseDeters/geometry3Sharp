@@ -149,6 +149,9 @@ namespace gs
         // of its neighbours, and the repair needs the grid for a file that it repairs exactly without it. Not those that run the other way: they can be the other side of a sheet, or the face at which two solids touch
         static List<int> copies_of(DMesh3 input)
         {
+            bool closed = input.IsClosed();
+            if (closed && may_have_twins(input) == false)
+                return null;
             double tol = weld_distance(input, out double[] shortest);
             if (!(tol > 0 && tol < double.PositiveInfinity))
                 return null;
@@ -166,7 +169,7 @@ namespace gs
             double limit = first_distance(input, tol);
             if (weld_vertices(input, open, shortest, limit, rep, ref welded) == false)
                 return null;
-            find_copies(input, rep, tol, copy, false, input.IsClosed());
+            find_copies(input, rep, tol, copy, false, closed);
             List<int> found = input.TriangleIndices().Where(tid => copy[tid]).ToList();
             if (found.Count == 0)
                 return null;
@@ -396,8 +399,37 @@ namespace gs
                 copy[tid] &= stay[piece[tid]] == false;
         }
 
-        // the closed pieces that have as many triangles as another one and, up to limit, the same box: only they can be copies as a whole. wallsOnly (a file with shared corners throughout): only those that run
-        // inward. Of two bodies that nearly coincide the union is exact there, and one of them alone is not
+        // for a mesh without open edges, ahead of the reading, which takes a quarter of the time of a clean file: can find_copies find something there? Only if two of its pieces run inward (or have a volume near zero, whose
+        // sign depends on the order) and have as many triangles as each other, or if a piece has fewer than four (two triangles back to back, which count as open there)
+        static bool may_have_twins(DMesh3 input)
+        {
+            var piece = new int[input.MaxTriangleID];
+            var size = new int[piece.Length];
+            var volume = new double[piece.Length];
+            var all = new double[piece.Length];
+            for (int i = 0; i < piece.Length; ++i)
+                piece[i] = i;
+            foreach (int eid in input.EdgeIndices()) {
+                Index2i t = input.GetEdgeT(eid);
+                piece[root(piece, t.a)] = root(piece, t.b);
+            }
+            foreach (int tid in input.TriangleIndices()) {
+                int of = root(piece, tid);
+                Vector3d from = input.GetTriVertex(of, 0);
+                double v = (input.GetTriVertex(tid, 0) - from).Dot((input.GetTriVertex(tid, 1) - from).Cross(input.GetTriVertex(tid, 2) - from));
+                ++size[of];
+                volume[of] += v;
+                all[of] += Math.Abs(v);
+            }
+            var sizes = new HashSet<int>();
+            for (int i = 0; i < piece.Length; ++i)
+                if (size[i] > 0 && (size[i] < 4 || (!(volume[i] > 1e-6 * all[i]) && sizes.Add(size[i]) == false)))
+                    return true;
+            return false;
+        }
+
+        // the closed pieces that have as many triangles as another one and, up to limit, the same box: only they can be copies as a whole. wallsOnly (a file with shared corners throughout): none if no wall of a
+        // hollow space is among them. Of two bodies that nearly coincide the union is exact there, and one of them alone is not
         static bool[] closed_twins(DMesh3 input, int[] piece, int[] size, bool[] open, double limit, bool wallsOnly)
         {
             var twin = new bool[piece.Length];
@@ -418,7 +450,7 @@ namespace gs
             }
             // (in an oblique direction: many equal bodies often stand in rows along the axes. Fewer than four triangles close nothing)
             var along = new Vector3d(1, 0.618, 0.382);
-            List<int> pieces = box.Keys.Where(i => size[i] > 3 && (wallsOnly == false || volume[i] < 0)).OrderBy(i => size[i]).ThenBy(i => box[i].Min.Dot(along)).ThenBy(i => i).ToList();
+            List<int> pieces = box.Keys.Where(i => size[i] > 3).OrderBy(i => size[i]).ThenBy(i => box[i].Min.Dot(along)).ThenBy(i => i).ToList();
             for (int i = 0; i < pieces.Count; ++i)
                 for (int j = i + 1; j < pieces.Count && size[pieces[j]] == size[pieces[i]]; ++j) {
                     AxisAlignedBox3d b = box[pieces[i]], c = box[pieces[j]];
@@ -427,6 +459,9 @@ namespace gs
                     if ((c.Min - b.Min).MaxAbs <= limit && (c.Max - b.Max).MaxAbs <= limit)
                         twin[pieces[i]] = twin[pieces[j]] = true;
                 }
+            // (where one is, all go, eg if a whole hollow body is stored twice: with only its inner wall left out the space would lie in two bodies and one wall, and be filled)
+            if (wallsOnly && pieces.Any(i => twin[i] && volume[i] < 0) == false)
+                Array.Clear(twin, 0, twin.Length);
             return twin;
         }
 

@@ -301,6 +301,43 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // both walls doubled: with only the inner one left out the space lay in two bodies and one wall, and was filled
+        [Theory]
+        [InlineData(1e-6, true)]
+        [InlineData(1e-6, false)]
+        [InlineData(0.01, true)]
+        [InlineData(0.01, false)]
+        [InlineData(-0.01, false)]
+        public void AWholeHollowBodyStoredTwice_StaysHollow(double apart, bool loose)
+        {
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+                MeshEditor.Append(m, Box(Vector3d.One, 9 * Vector3d.One, true));
+                var moved = new DMesh3(m);
+                MeshTransforms.Translate(moved, apart * new Vector3d(1, 0.7, 0.3));
+                MeshEditor.Append(m, moved);
+                MeshRobustRepair repair = Repaired(Invariance.Transformed(LooseIf(loose, m), s));
+                Assert.InRange(Invariance.Volume(Invariance.MappedBack(repair.Mesh, s)), 487.9, 488.1);
+                Assert.Equal((24, MeshRobustRepair.Losses.None), (repair.RepeatedTrianglesDropped, repair.ResultLosses));
+            }
+        }
+
+        // the wall of the space is doubled in one body, and the outer one of another body
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ADoubledHollowSpaceBesideADoubledBody_StaysHollow(bool loose)
+        {
+            DMesh3 m = Box(Vector3d.Zero, 10 * Vector3d.One, false);
+            foreach (double apart in new[] { 0, 0.01 }) {
+                MeshEditor.Append(m, Box((1 + apart) * Vector3d.One, (9 - apart) * Vector3d.One, true));
+                MeshEditor.Append(m, Box((12 + apart) * Vector3d.One, (20 - apart) * Vector3d.One, false));
+            }
+            MeshRobustRepair repair = Repaired(LooseIf(loose, m));
+            Assert.InRange(Invariance.Volume(repair.Mesh), 999.9, 1000.1);
+            Assert.Equal((24, MeshRobustRepair.Losses.None), (repair.RepeatedTrianglesDropped, repair.ResultLosses));
+        }
+
         [Theory]
         [InlineData(0.02)]
         [InlineData(-0.02)]
