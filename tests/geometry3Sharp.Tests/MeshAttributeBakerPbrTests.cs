@@ -1040,5 +1040,151 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, clampRgba[px]);
             Assert.Equal(255, clampRgba[px + 2]);
         }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_ThinWallAveragedSuppliedNormals_KeepsFrontWallCertain()
+        {
+            // Two opposite-facing parallel source walls separated by a thin gap:
+            // red front (+Z) at z = +0.00105, blue back (-Z) at z = -0.00100.
+            // Because the back wall is slightly closer, flipping the front triangle's face normal
+            // makes it match the blue back wall and still report certain.
+            DMesh3 src = new DMesh3();
+            src.EnableVertexUVs(Vector2f.Zero);
+            int AddSrcQuad(double z, bool flip)
+            {
+                int a = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, z)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+                int b = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, z)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+                int c = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, z)) { bHaveUV = true, uv = new Vector2f(1, 1) });
+                int d = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, z)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+                if (!flip) { src.AppendTriangle(a, b, c); src.AppendTriangle(a, c, d); }
+                else { src.AppendTriangle(a, c, b); src.AppendTriangle(a, d, c); }
+                return src.MaxTriangleID - 2;
+            }
+            int redStart = AddSrcQuad(0.00105, flip: false);
+            int blueStart = AddSrcQuad(-0.00100, flip: true);
+            var triMats = new int[src.MaxTriangleID];
+            triMats[redStart] = 0; triMats[redStart + 1] = 0;
+            triMats[blueStart] = 1; triMats[blueStart + 1] = 1;
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+
+            static DMesh3 BuildThinWallLow(int backFlapCount)
+            {
+                var low = new DMesh3();
+                low.EnableVertexNormals(-Vector3f.AxisZ);
+                low.EnableVertexUVs(Vector2f.Zero);
+                int AddTri(Vector3d p0, Vector3d p1, Vector3d p2, Vector2f u0, Vector2f u1, Vector2f u2)
+                {
+                    int a = low.AppendVertex(new NewVertexInfo(p0, -Vector3f.AxisZ, Vector3f.One, u0));
+                    int b = low.AppendVertex(new NewVertexInfo(p1, -Vector3f.AxisZ, Vector3f.One, u1));
+                    int c = low.AppendVertex(new NewVertexInfo(p2, -Vector3f.AxisZ, Vector3f.One, u2));
+                    return low.AppendTriangle(a, b, c);
+                }
+                // One front (+Z) triangle whose supplied normals point -Z (as averaged normals do).
+                AddTri(
+                    new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0),
+                    new Vector2f(0.05f, 0.05f), new Vector2f(0.45f, 0.05f), new Vector2f(0.05f, 0.45f));
+                for (int i = 0; i < backFlapCount; ++i)
+                {
+                    float vBase = i == 0 ? 0.55f : 0.05f;
+                    AddTri(
+                        new Vector3d(0, 0, 0), new Vector3d(0, 1, 0), new Vector3d(1, 0, 0),
+                        new Vector2f(0.55f, vBase), new Vector2f(0.55f, vBase + 0.40f), new Vector2f(0.95f, vBase));
+                }
+                return low;
+            }
+
+            // 2 back flaps (-Z) + 1 front triangle (+Z): 1/3 of area disagrees (<= 1/2),
+            // and 1 back flap + 1 front triangle: exact 1/2 disagrees (must not flip either).
+            foreach (int backFlaps in new[] { 2, 1 })
+            {
+                DMesh3 low = BuildThinWallLow(backFlaps);
+                var baker = new MeshAttributeBaker(src, low)
+                {
+                    Width = 64, Height = 64, DilationPixels = 0,
+                    Channels = BakeChannels.BaseColor,
+                    SourceMaterials = mats,
+                    HighPolyTriangleMaterialIds = triMats
+                };
+                Assert.True(baker.Compute(), baker.Error);
+                Assert.Equal(0, baker.UnmatchedTexelCount);
+                Assert.Equal(0, baker.UncertainTexelCount);
+
+                int idx = 10 * 64 + 10; // inside front (+Z) triangle
+                Assert.True(baker.CoverageMask[idx]);
+                Assert.False(baker.UncertainMask[idx]);
+                Assert.True(baker.BaseColor[4 * idx] > 0.9f, $"backFlaps={backFlaps}: expected red front wall, got ({baker.BaseColor[4 * idx]:F2},{baker.BaseColor[4 * idx + 1]:F2},{baker.BaseColor[4 * idx + 2]:F2})");
+                Assert.True(baker.BaseColor[4 * idx + 2] < 0.1f);
+            }
+        }
+
+        [Fact]
+        public void MeshAttributeBaker_Pbr_InvertedSourceWithLargeMaxRayDistance_BoundsWrongSideSearch()
+        {
+            // Case 1: closed inverted box with MaxRayDistance = 10 (far larger than box extent).
+            // Same-facing search must stay bounded to 0.05 * matchScale so the opposite wall
+            // (~1.0 away) does not flag every texel uncertain on an inverted single-sided source.
+            DMesh3 invertedBox = MakeDisplacedUvBox(skipTopFace: false);
+            invertedBox.ReverseOrientation(bFlipNormals: false);
+            DMesh3 outwardBox = MakeDisplacedUvBox(skipTopFace: false);
+            var redMat = new List<BakeMaterial> { new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) } };
+
+            var bInv = new MeshAttributeBaker(invertedBox, outwardBox)
+            {
+                Width = 32, Height = 32, DilationPixels = 0,
+                MaxRayDistance = 10.0,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = redMat
+            };
+            Assert.True(bInv.Compute(), bInv.Error);
+            int rasterCount = 0;
+            for (int i = 0; i < bInv.RasterizedMask.Length; ++i)
+                if (bInv.RasterizedMask[i]) rasterCount++;
+            Assert.True(rasterCount > 0);
+            Assert.Equal(0, bInv.UncertainTexelCount);
+            Assert.Equal(rasterCount, bInv.CoveredTexelCount);
+            Assert.Equal(0, bInv.UnmatchedTexelCount);
+
+            // Case 2: thin plate where MaxRayDistance (0.02) is smaller than 0.05 * matchScale (~0.071)
+            // and smaller than the distance to the same-facing wall (0.025). The search must still respect
+            // min(maxMatchDistLocal, 0.05 * matchScale) and stay certain.
+            DMesh3 src = new DMesh3();
+            src.EnableVertexUVs(Vector2f.Zero);
+            int AddSrcQuad(double z, bool flip)
+            {
+                int a = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 0, z)) { bHaveUV = true, uv = new Vector2f(0, 0) });
+                int b = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 0, z)) { bHaveUV = true, uv = new Vector2f(1, 0) });
+                int c = src.AppendVertex(new NewVertexInfo(new Vector3d(1, 1, z)) { bHaveUV = true, uv = new Vector2f(1, 1) });
+                int d = src.AppendVertex(new NewVertexInfo(new Vector3d(0, 1, z)) { bHaveUV = true, uv = new Vector2f(0, 1) });
+                if (!flip) { src.AppendTriangle(a, b, c); src.AppendTriangle(a, c, d); }
+                else { src.AppendTriangle(a, c, b); src.AppendTriangle(a, d, c); }
+                return src.MaxTriangleID - 2;
+            }
+            int redStart = AddSrcQuad(0.02, flip: false);
+            int blueStart = AddSrcQuad(-0.02, flip: true);
+            var triMats = new int[src.MaxTriangleID];
+            triMats[redStart] = 0; triMats[redStart + 1] = 0;
+            triMats[blueStart] = 1; triMats[blueStart + 1] = 1;
+            var mats = new List<BakeMaterial>
+            {
+                new BakeMaterial { BaseColorFactor = new Vector4f(1, 0, 0, 1) },
+                new BakeMaterial { BaseColorFactor = new Vector4f(0, 0, 1, 1) }
+            };
+            var bTight = new MeshAttributeBaker(src, MakeUnitQuad(-0.005, flipWinding: false))
+            {
+                Width = 16, Height = 16, DilationPixels = 0,
+                MaxRayDistance = 0.02,
+                Channels = BakeChannels.BaseColor,
+                SourceMaterials = mats,
+                HighPolyTriangleMaterialIds = triMats
+            };
+            Assert.True(bTight.Compute(), bTight.Error);
+            Assert.Equal(16 * 16, bTight.CoveredTexelCount);
+            Assert.Equal(0, bTight.UncertainTexelCount);
+            Assert.Equal(0, bTight.UnmatchedTexelCount);
+        }
     }
 }

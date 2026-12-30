@@ -854,9 +854,10 @@ namespace g3
             }
 
             // Never reject the closest match solely because source winding faces backwards,
-            // but flag it uncertain if a same-facing triangle exists within the match limit.
+            // but flag it uncertain if a same-facing triangle exists within min(maxMatchDistLocal, 0.05 * matchScale).
             if (highFaceNormals[bestId].Dot(nLow) < 0.0) {
-                double maxDistSqr = maxMatchDistLocal < 1e150 ? maxMatchDistLocal * maxMatchDistLocal : double.MaxValue;
+                double altMaxDist = Math.Min(maxMatchDistLocal, 0.05 * matchScale);
+                double maxDistSqr = altMaxDist < 1e150 ? altMaxDist * altMaxDist : double.MaxValue;
                 var altVisitor = new SameFacingExistsVisitor {
                     HighWork = highWork,
                     HighFaceNormals = highFaceNormals,

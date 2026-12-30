@@ -608,6 +608,8 @@ namespace g3
             bool wrapUvs = WrapUVs;
             int outOfUnitCount = 0;
             double lowWorkArea = 0.0;
+            double totalLowArea2 = 0.0;
+            double disagreeLowArea2 = 0.0;
             for (int tid = 0; tid < numLowTris; ++tid) {
                 if ((tid & 255) == 0 && CheckCancelled(cancel, cancelGate, ref cancelled))
                     return Fail(MeshAttributeBakerStatus.Cancelled, "Operation cancelled.");
@@ -620,15 +622,25 @@ namespace g3
                 triPosC[tid] = vC;
                 if (lowFaceNormals != null)
                     lowFaceNormals[tid] = MeshTangents.ComputeTriangleFaceNormal(vA, vB, vC);
-                if (wantCurvature) {
-                    double triArea2 = (vB - vA).Cross(vC - vA).Length;
-                    if (triArea2 > 0.0 && MathUtil.IsFinite(triArea2))
-                        lowWorkArea += 0.5 * triArea2;
-                }
                 int s0 = 3 * tid;
                 triNormA[tid] = tangents.ResolvedCornerNormals[s0];
                 triNormB[tid] = tangents.ResolvedCornerNormals[s0 + 1];
                 triNormC[tid] = tangents.ResolvedCornerNormals[s0 + 2];
+                if (wantCurvature || (lowFaceNormals != null && lowHasSuppliedNormals)) {
+                    double triArea2 = (vB - vA).Cross(vC - vA).Length;
+                    if (triArea2 > 0.0 && MathUtil.IsFinite(triArea2)) {
+                        if (wantCurvature)
+                            lowWorkArea += 0.5 * triArea2;
+                        if (lowFaceNormals != null && lowHasSuppliedNormals) {
+                            totalLowArea2 += triArea2;
+                            if (lowFaceNormals[tid] != Vector3d.Zero) {
+                                Vector3d avgSupplied = triNormA[tid] + triNormB[tid] + triNormC[tid];
+                                if (lowFaceNormals[tid].Dot(avgSupplied) < 0.0)
+                                    disagreeLowArea2 += triArea2;
+                            }
+                        }
+                    }
+                }
                 triTanA[tid] = tangents.CornerTangents[s0];
                 triTanB[tid] = tangents.CornerTangents[s0 + 1];
                 triTanC[tid] = tangents.CornerTangents[s0 + 2];
@@ -680,6 +692,10 @@ namespace g3
                         }
                     }
                 }
+            }
+            if (lowFaceNormals != null && lowHasSuppliedNormals && disagreeLowArea2 > 0.5 * totalLowArea2) {
+                for (int tid = 0; tid < numLowTris; ++tid)
+                    lowFaceNormals[tid] = -lowFaceNormals[tid];
             }
             double curvScale = (wantCurvature && lowWorkArea > 0.0 && MathUtil.IsFinite(lowWorkArea))
                 ? Math.Sqrt(lowWorkArea / Math.PI)
@@ -892,8 +908,6 @@ namespace g3
                                 Vector3d matchNormal = lowFaceNormals![tid];
                                 if (matchNormal == Vector3d.Zero)
                                     matchNormal = nLow;
-                                else if (lowHasSuppliedNormals && matchNormal.Dot(nLow) < 0.0)
-                                    matchNormal = -matchNormal;
                                 pbrHitTid = FindClosestSourceTriangle(
                                     highWork, highTree, highFaceNormals, pLow, matchNormal, maxRayDistLocal, matchScale,
                                     out double hitDistLocal, out bool wrongSideWithSameFacingAlt);
