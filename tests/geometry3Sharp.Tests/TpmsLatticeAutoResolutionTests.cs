@@ -724,8 +724,7 @@ namespace geometry3Sharp.Tests
             split.Compute();
             Assert.Equal(TpmsStatus.Ok, split.Status);
             Assert.Equal(1, split.LoosePartCount);
-            Assert.Contains("Result has no loose parts within its 2 domain bodies (1 beyond largest overall)", split.Message);
-            Assert.DoesNotContain("50%", split.Message);
+            Assert.Equal("", split.Message);
         }
 
         static DMesh3 MakeBoxMesh(Vector3d min, Vector3d max)
@@ -764,7 +763,7 @@ namespace geometry3Sharp.Tests
             three.Compute();
             Assert.Equal(TpmsStatus.Ok, three.Status);
             Assert.Equal(2, three.LoosePartCount);
-            Assert.Equal("Result has no loose parts within its 3 domain bodies (2 beyond largest overall); kept as generated", three.Message);
+            Assert.Equal("", three.Message);
 
             var threeScaled = new TpmsLattice {
                 Type = TpmsType.Gyroid, Style = TpmsStyle.Sheet, CellSize = 1024.0, Divisions = 14, VolumeFraction = 0.30,
@@ -773,7 +772,7 @@ namespace geometry3Sharp.Tests
             };
             threeScaled.Compute();
             Assert.Equal(TpmsStatus.Ok, threeScaled.Status);
-            Assert.Equal(three.Message, threeScaled.Message);
+            Assert.Equal("", threeScaled.Message);
 
             // 2. Two crossing boxes plus one disjoint box (2 solid domain pieces from 3 bodies): nothing breaks.
             DMesh3 crossPlusOne = MakeBoxMesh(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
@@ -786,7 +785,7 @@ namespace geometry3Sharp.Tests
             cross.Compute();
             Assert.Equal(TpmsStatus.Ok, cross.Status);
             Assert.Equal(1, cross.LoosePartCount);
-            Assert.Equal("Result has no loose parts within its 2 domain pieces (3 bodies) (1 beyond largest overall); kept as generated", cross.Message);
+            Assert.Equal("", cross.Message);
 
             // 3. Two disjoint boxes where one body actually breaks (SchwarzP SkeletalLow cuts off a second smaller lobe at x = 1.0).
             DMesh3 oneBreaks = MakeBoxMesh(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(1.2, 0.4, 0.4));
@@ -813,7 +812,7 @@ namespace geometry3Sharp.Tests
             hollow.Compute();
             Assert.Equal(TpmsStatus.Ok, hollow.Status);
             Assert.Equal(1, hollow.LoosePartCount);
-            Assert.Equal("Result has no loose parts within its 2 domain bodies (1 beyond largest overall); kept as generated", hollow.Message);
+            Assert.Equal("", hollow.Message);
 
             // 5. Nested solid box inside a larger solid box (no crossing, not in a cavity): merges to 1 domain piece (2 bodies).
             DMesh3 nested = MakeBoxMesh(new Vector3d(-0.4, -0.4, -0.4), new Vector3d(1.2, 0.4, 0.4));
@@ -826,6 +825,61 @@ namespace geometry3Sharp.Tests
             Assert.Equal(TpmsStatus.Ok, nestedLat.Status);
             Assert.True(nestedLat.LoosePartCount >= 1);
             Assert.Contains(" within 1 domain piece (2 bodies) (", nestedLat.Message);
+        }
+
+        [Fact]
+        public void LooseParts_SharedFaceAndRoundOffGap_MergeDomainBodies()
+        {
+            // SchwarzP SkeletalLow at CellSize 1.0, Fraction 0.25 produces 12 disconnected lobes across the two boxes
+            // (LoosePartCount == 11 overall: 6 in each box). Merged into 1 domain piece: 11 loose parts.
+            // Kept as 2 separate domain bodies: 5 + 5 = 10 loose parts.
+            DMesh3 TwoBoxesWithGap(double gap, double scale = 1.0)
+            {
+                DMesh3 m = MakeBoxMesh(new Vector3d(-0.4 * scale, -0.4 * scale, -0.4 * scale), new Vector3d(0.5 * scale, 0.4 * scale, 0.4 * scale));
+                MeshEditor.Append(m, MakeBoxMesh(new Vector3d((0.5 + gap) * scale, -0.4 * scale, -0.4 * scale), new Vector3d((1.4 + gap) * scale, 0.4 * scale, 0.4 * scale)));
+                return m;
+            }
+
+            // Shared flat face (gap = 0): Intersects() skipped this pair; IntersectsOrTouches() merges them into 1 domain piece.
+            var touch = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(0.0), VerifySelfIntersections = false
+            };
+            touch.Compute();
+            Assert.Equal(TpmsStatus.Ok, touch.Status);
+            Assert.Equal(11, touch.LoosePartCount);
+            Assert.Contains("Result has 11 loose parts within 1 domain piece (2 bodies) (", touch.Message);
+
+            // Gap of 0.5e-6 * diagonal (within 1e-6 round-off tolerance): still merged into 1 domain piece.
+            double diag = Math.Sqrt(1.8 * 1.8 + 0.8 * 0.8 + 0.8 * 0.8);
+            var nearTouch = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(0.5e-6 * diag), VerifySelfIntersections = false
+            };
+            nearTouch.Compute();
+            Assert.Equal(TpmsStatus.Ok, nearTouch.Status);
+            Assert.Equal(11, nearTouch.LoosePartCount);
+            Assert.Contains("Result has 11 loose parts within 1 domain piece (2 bodies) (", nearTouch.Message);
+
+            // Scale invariance (2^k): same gap relative to diagonal still merges identically.
+            var nearTouchScaled = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1024.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(0.5e-6 * diag, 1024.0), VerifySelfIntersections = false
+            };
+            nearTouchScaled.Compute();
+            Assert.Equal(TpmsStatus.Ok, nearTouchScaled.Status);
+            Assert.Equal(nearTouch.Message, nearTouchScaled.Message);
+
+            // Separate bodies beyond 1e-6 * diagonal (1e-4 * diagonal): stay separate (10 loose parts within 2 domain bodies).
+            var separate = new TpmsLattice {
+                Type = TpmsType.SchwarzP, Style = TpmsStyle.SkeletalLow, CellSize = 1.0, Divisions = 12, VolumeFraction = 0.25,
+                DomainMesh = TwoBoxesWithGap(1e-4 * diag), VerifySelfIntersections = false
+            };
+            separate.Compute();
+            Assert.Equal(TpmsStatus.Ok, separate.Status);
+            Assert.Equal(11, separate.LoosePartCount);
+            Assert.Contains("Result has 10 loose parts within 2 domain bodies (", separate.Message);
+            Assert.Contains("11 beyond largest overall", separate.Message);
         }
     }
 }

@@ -680,7 +680,13 @@ namespace g3
                 }
             }
 
-            // Merge intersecting/touching bodies and bodies nested strictly inside another body's solid (not inside a cavity).
+            // Merge intersecting/touching bodies (including gaps within 1e-6 of the domain diagonal from round-off)
+            // and bodies nested strictly inside another body's solid (not inside a cavity).
+            AxisAlignedBox3d domainBounds = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < B; ++i) domainBounds.Contain(bodyBoxes[i]);
+            double touchGap = 1e-6 * domainBounds.DiagonalLength;
+            bool checkGap = touchGap > 0 && touchGap * touchGap > 0 && MathUtil.IsFinite(touchGap * touchGap);
+
             var parent = new int[B];
             for (int i = 0; i < B; ++i) parent[i] = i;
             int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
@@ -700,15 +706,23 @@ namespace g3
             for (int a = 0; a < B; ++a) {
                 int i = bxOrder[a];
                 AxisAlignedBox3d bi = bodyBoxes[i];
+                AxisAlignedBox3d pbi = bi;
+                pbi.Expand(touchGap);
                 for (int b = a + 1; b < B; ++b) {
                     int j = bxOrder[b];
                     AxisAlignedBox3d bj = bodyBoxes[j];
-                    if (bj.Min.x > bi.Max.x) break;
-                    if (Find(i) == Find(j) || !bi.Intersects(bj)) continue;
-                    if (EnsureBodyTree(i).TestIntersection(EnsureBodyTree(j))) {
+                    if (bj.Min.x > pbi.Max.x) break;
+                    if (Find(i) == Find(j) || !pbi.IntersectsOrTouches(bj)) continue;
+                    bool boxTouches = bi.IntersectsOrTouches(bj);
+                    if (boxTouches && EnsureBodyTree(i).TestIntersection(EnsureBodyTree(j))) {
                         Union(i, j);
                         continue;
                     }
+                    if (checkGap && EnsureBodyTree(i).FindNearestTriangles(EnsureBodyTree(j), null, out _, touchGap) != Index2i.Max) {
+                        Union(i, j);
+                        continue;
+                    }
+                    if (!boxTouches) continue;
                     int inner = posVols[i] <= posVols[j] ? i : j;
                     int outer = inner == i ? j : i;
                     if (bodyBoxes[outer].Contains(bodyBoxes[inner])) {
@@ -791,11 +805,8 @@ namespace g3
             string overallNote = overallLoose != perBodyLoose
                 ? overallLoose + " beyond largest overall"
                 : "";
-            if (perBodyLoose == 0) {
-                return "Result has no loose parts within its " + bodyLabel
-                    + (overallNote.Length > 0 ? " (" + overallNote + ")" : "")
-                    + "; kept as generated";
-            }
+            if (perBodyLoose == 0)
+                return "";
             double loosePct = totalPosVol > 0 ? 100.0 * perBodyLooseVol / totalPosVol : 0.0;
             double largestPct = totalPosVol > 0 ? 100.0 * largestLoose / totalPosVol : 0.0;
             string sPct = FormatLoosePercent(loosePct);
