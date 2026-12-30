@@ -19,6 +19,13 @@ namespace g3
         /// precision before narrowing to <c>float</c>, keeping precision at large (e.g. UTM) coordinates.
         /// Uses Godot's CW front-face winding (<c>FlipWinding = true</c>) and never mutates <paramref name="pyramid"/>.
         /// </summary>
+        /// <param name="pyramid">A successfully computed <see cref="TerrainTilePyramid"/> (<c>Status == Ok</c>).</param>
+        /// <param name="tileX">Zero-based tile index along X.</param>
+        /// <param name="tileY">Zero-based tile index along Y.</param>
+        /// <param name="level">Zero-based level index (0 is finest).</param>
+        /// <param name="includeWalls">Include per-seam crack-closure walls when <c>true</c>.</param>
+        /// <param name="originOffset">Optional world-space offset subtracted in double precision; defaults to <see cref="TerrainTile.TileOrigin"/>.</param>
+        /// <returns>Headless-testable <see cref="GodotMeshData"/> with CW winding and matched vertex normals.</returns>
         public static GodotMeshData ToGodotMeshData(
             this TerrainTilePyramid pyramid,
             int tileX,

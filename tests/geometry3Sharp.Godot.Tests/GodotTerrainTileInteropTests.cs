@@ -36,14 +36,20 @@ namespace geometry3Sharp.Godot.Tests
             Assert.Empty(empty.Surfaces);
             Assert.Equal(0, empty.TotalTriangleCount);
 
-            // Export adjacent tiles (1,1) and (2,1) sharing vertical seam x = x0 + 32 at UTM coordinates.
+            // Export adjacent tiles sharing vertical (1,1)-(2,1), horizontal (1,1)-(1,2), and diagonal corner (1,1)-(2,2) seams.
             Vector3d sharedOffset = p.GetTile(1, 1, 0).TileOrigin;
             GodotMeshData left = p.ToGodotMeshData(1, 1, 0, includeWalls: true, originOffset: sharedOffset);
             GodotMeshData right = p.ToGodotMeshData(2, 1, 0, includeWalls: true, originOffset: sharedOffset);
+            GodotMeshData north = p.ToGodotMeshData(1, 2, 0, includeWalls: true, originOffset: sharedOffset);
+            GodotMeshData diag = p.ToGodotMeshData(2, 2, 0, includeWalls: true, originOffset: sharedOffset);
             Assert.Single(left.Surfaces);
             Assert.Single(right.Surfaces);
+            Assert.Single(north.Surfaces);
+            Assert.Single(diag.Surfaces);
             Assert.NotNull(left.Surfaces[0].Normals);
             Assert.NotNull(right.Surfaces[0].Normals);
+            Assert.NotNull(north.Surfaces[0].Normals);
+            Assert.NotNull(diag.Surfaces[0].Normals);
 
             // Verify CW front-face winding on surface triangles (normal dot ((b-a) x (c-a)) < 0 for Godot CW).
             GodotSurfaceData sl = left.Surfaces[0];
@@ -61,31 +67,67 @@ namespace geometry3Sharp.Godot.Tests
             }
             Assert.True(checkedCw > 0);
 
-            // Verify cross-edge normals along x = 32 match bit-for-bit.
+            // Verify cross-edge normals along vertical seam x = 32, horizontal seam y = 32, and corner (32, 32) match bit-for-bit.
             float seamX = (float)(g.X0 + 32 * g.CellSize - sharedOffset.x);
-            var leftNorms = new Dictionary<int, Vector3>();
+            float seamY = (float)(g.Y0 + 32 * g.CellSize - sharedOffset.y);
+            var leftNormsV = new Dictionary<int, Vector3>();
+            var leftNormsH = new Dictionary<int, Vector3>();
+            Vector3? leftCorner = null;
             for (int i = 0; i < sl.Vertices.Length; ++i) {
                 Vector3 v = sl.Vertices[i];
-                if (Math.Abs(v.X - seamX) < 1e-4f && sl.Normals![i].Z > 0.1f) {
-                    int gj = (int)Math.Round(v.Y + sharedOffset.y - g.Y0);
-                    leftNorms[gj] = sl.Normals[i];
-                }
+                if (sl.Normals![i].Z <= 0.1f) continue;
+                int gi = (int)Math.Round(v.X + sharedOffset.x - g.X0);
+                int gj = (int)Math.Round(v.Y + sharedOffset.y - g.Y0);
+                if (Math.Abs(v.X - seamX) < 1e-4f) leftNormsV[gj] = sl.Normals[i];
+                if (Math.Abs(v.Y - seamY) < 1e-4f) leftNormsH[gi] = sl.Normals[i];
+                if (Math.Abs(v.X - seamX) < 1e-4f && Math.Abs(v.Y - seamY) < 1e-4f) leftCorner = sl.Normals[i];
             }
+            Assert.NotNull(leftCorner);
+
             GodotSurfaceData sr = right.Surfaces[0];
-            int matched = 0;
+            int matchedV = 0;
             for (int i = 0; i < sr.Vertices.Length; ++i) {
                 Vector3 v = sr.Vertices[i];
                 if (Math.Abs(v.X - seamX) < 1e-4f && sr.Normals![i].Z > 0.1f) {
                     int gj = (int)Math.Round(v.Y + sharedOffset.y - g.Y0);
-                    if (leftNorms.TryGetValue(gj, out Vector3 ln)) {
+                    if (leftNormsV.TryGetValue(gj, out Vector3 ln)) {
                         Assert.Equal(ln.X, sr.Normals[i].X);
                         Assert.Equal(ln.Y, sr.Normals[i].Y);
                         Assert.Equal(ln.Z, sr.Normals[i].Z);
-                        matched++;
+                        matchedV++;
                     }
                 }
             }
-            Assert.True(matched >= 2);
+            Assert.True(matchedV >= 2);
+
+            GodotSurfaceData sn = north.Surfaces[0];
+            int matchedH = 0;
+            for (int i = 0; i < sn.Vertices.Length; ++i) {
+                Vector3 v = sn.Vertices[i];
+                if (Math.Abs(v.Y - seamY) < 1e-4f && sn.Normals![i].Z > 0.1f) {
+                    int gi = (int)Math.Round(v.X + sharedOffset.x - g.X0);
+                    if (leftNormsH.TryGetValue(gi, out Vector3 ln)) {
+                        Assert.Equal(ln.X, sn.Normals[i].X);
+                        Assert.Equal(ln.Y, sn.Normals[i].Y);
+                        Assert.Equal(ln.Z, sn.Normals[i].Z);
+                        matchedH++;
+                    }
+                }
+            }
+            Assert.True(matchedH >= 2);
+
+            GodotSurfaceData sd = diag.Surfaces[0];
+            bool matchedCorner = false;
+            for (int i = 0; i < sd.Vertices.Length; ++i) {
+                Vector3 v = sd.Vertices[i];
+                if (Math.Abs(v.X - seamX) < 1e-4f && Math.Abs(v.Y - seamY) < 1e-4f && sd.Normals![i].Z > 0.1f) {
+                    Assert.Equal(leftCorner.Value.X, sd.Normals[i].X);
+                    Assert.Equal(leftCorner.Value.Y, sd.Normals[i].Y);
+                    Assert.Equal(leftCorner.Value.Z, sd.Normals[i].Z);
+                    matchedCorner = true;
+                }
+            }
+            Assert.True(matchedCorner);
 
             // Default OriginOffset (= TileOrigin) produces identical normals and finite local float32 vertices.
             GodotMeshData def = p.ToGodotMeshData(1, 1, 0, includeWalls: false);
@@ -106,6 +148,19 @@ namespace geometry3Sharp.Godot.Tests
             TerrainTilePyramid? nullP = null;
             Assert.Throws<ArgumentNullException>(() => nullP!.ToGodotMeshData(0, 0, 0));
             Assert.Throws<InvalidOperationException>(() => new TerrainTilePyramid().ToGodotMeshData(0, 0, 0));
+        }
+
+        [Fact]
+        public void GodotTerrainTileInterop_IsMarkedG3EXP006()
+        {
+            string? foundId = null;
+            foreach (var cad in typeof(GodotTerrainTileInterop).GetCustomAttributesData()) {
+                if (cad.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.ExperimentalAttribute"
+                    && cad.ConstructorArguments.Count == 1
+                    && cad.ConstructorArguments[0].Value is string id)
+                    foundId = id;
+            }
+            Assert.Equal("G3EXP006", foundId);
         }
     }
 }

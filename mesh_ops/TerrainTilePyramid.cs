@@ -167,6 +167,8 @@ namespace gs
 
         TerrainTile[,,] _tiles;
         double[] _levelErrors;
+        internal int ComputedNX, ComputedNY;
+        internal double ComputedX0, ComputedY0, ComputedCellSize;
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -588,6 +590,11 @@ namespace gs
             TotalRescuedSeams = rescuedSeams;
             TotalRescuedNodes = rescuedNodes;
             _tiles = tiles;
+            ComputedNX = g.NX;
+            ComputedNY = g.NY;
+            ComputedX0 = g.X0;
+            ComputedY0 = g.Y0;
+            ComputedCellSize = g.CellSize;
             Status = TerrainTilePyramidStatus.Ok;
             return true;
         }
@@ -602,6 +609,11 @@ namespace gs
             _levelErrors = null;
             LevelErrors = new double[0];
             _tiles = null;
+            ComputedNX = 0;
+            ComputedNY = 0;
+            ComputedX0 = 0.0;
+            ComputedY0 = 0.0;
+            ComputedCellSize = 0.0;
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;

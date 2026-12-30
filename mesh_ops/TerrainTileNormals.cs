@@ -18,6 +18,8 @@ namespace gs
         /// interior seam and corner vertex matches adjacent same-level tiles bit-for-bit. Never mutates
         /// <paramref name="pyramid"/>. On <paramref name="includeWalls"/> = <c>true</c>, top surface vertices keep
         /// their stitched terrain normals while bottom wall vertices receive outward horizontal wall normals.
+        /// Uses the grid dimensions/origin/cell size captured at <see cref="TerrainTilePyramid.Compute"/> time and
+        /// a single level-wide power-of-two scale factor so normals remain finite and scale-invariant across extreme ranges.
         /// </summary>
         public static DMesh3 BuildTileMeshWithSharedNormals(
             TerrainTilePyramid pyramid, int tileX, int tileY, int level, bool includeWalls = true)
@@ -32,24 +34,50 @@ namespace gs
             if (!tile.HasData)
                 return new DMesh3(MeshComponents.VertexNormals);
 
+            double invScale = ComputeLevelNormalInvScale(pyramid, level, includeWalls);
             var boundaryCache = new Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>>();
-            return BuildTileMeshCore(pyramid, tile, includeWalls, boundaryCache);
+            return BuildTileMeshCore(pyramid, tile, includeWalls, invScale, boundaryCache);
+        }
+
+        internal static double ComputeLevelNormalInvScale(TerrainTilePyramid pyramid, int level, bool includeWalls)
+        {
+            double minZ = double.PositiveInfinity, maxZ = double.NegativeInfinity;
+            for (int ty = 0; ty < pyramid.TilesY; ++ty) {
+                for (int tx = 0; tx < pyramid.TilesX; ++tx) {
+                    TerrainTile t = pyramid.GetTile(tx, ty, level);
+                    if (t == null || !t.HasData) continue;
+                    DMesh3 m = includeWalls ? t.MeshWithWalls : t.SurfaceMesh;
+                    foreach (int vid in m.VertexIndices()) {
+                        double z = m.GetVertex(vid).z;
+                        if (z < minZ) minZ = z;
+                        if (z > maxZ) maxZ = z;
+                    }
+                }
+            }
+            double zHalfSpan = minZ <= maxZ ? Math.Abs(0.5 * maxZ - 0.5 * minZ) : 0.0;
+            double maxSpan = Math.Max(zHalfSpan, Math.Abs(pyramid.ComputedCellSize));
+            if (!(maxSpan > 0.0) || double.IsInfinity(maxSpan) || double.IsNaN(maxSpan))
+                return 1.0;
+            int exp = (int)((BitConverter.DoubleToInt64Bits(maxSpan) >> 52) & 0x7FF) - 1023;
+            if (exp > 1022) exp = 1022;
+            if (exp < -1022) exp = -1022;
+            return Math.Pow(2.0, -exp);
         }
 
         internal static DMesh3 BuildTileMeshWithSharedNormalsCached(
-            TerrainTilePyramid pyramid, TerrainTile tile, bool includeWalls,
+            TerrainTilePyramid pyramid, TerrainTile tile, bool includeWalls, double invScale,
             Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>> boundaryCache)
         {
             if (!tile.HasData)
                 return new DMesh3(MeshComponents.VertexNormals);
-            return BuildTileMeshCore(pyramid, tile, includeWalls, boundaryCache);
+            return BuildTileMeshCore(pyramid, tile, includeWalls, invScale, boundaryCache);
         }
 
         static DMesh3 BuildTileMeshCore(
-            TerrainTilePyramid pyramid, TerrainTile tile, bool includeWalls,
+            TerrainTilePyramid pyramid, TerrainTile tile, bool includeWalls, double invScale,
             Dictionary<(int tx, int ty), Dictionary<(int gi, int gj), Vector3d>> boundaryCache)
         {
-            HeightGrid g = pyramid.Grid;
+            double x0 = pyramid.ComputedX0, y0 = pyramid.ComputedY0, cellSize = pyramid.ComputedCellSize;
             DMesh3 surf = tile.SurfaceMesh;
             DMesh3 src = includeWalls ? tile.MeshWithWalls : surf;
             var outMesh = new DMesh3(src, false, false, false, false);
@@ -57,7 +85,7 @@ namespace gs
 
             // Compute area-weighted surface face-normal sums for this tile in ascending triangle ID order.
             var localSurfSums = new Vector3d[surf.MaxVertexID];
-            AccumulateFaceNormals(surf, localSurfSums);
+            AccumulateFaceNormals(surf, invScale, localSurfSums);
 
             // Precompute canonical boundary sums for this tile and any neighbor touching its border/corners.
             int tx = tile.TileX, ty = tile.TileY, level = tile.Level;
@@ -72,11 +100,11 @@ namespace gs
                         continue;
                     }
                     if (nx == tx && ny == ty) {
-                        boundaryCache[(nx, ny)] = ExtractBoundarySums(g, pyramid.TilesX, pyramid.TilesY, nt, localSurfSums);
+                        boundaryCache[(nx, ny)] = ExtractBoundarySums(x0, y0, cellSize, pyramid.TilesX, pyramid.TilesY, nt, localSurfSums);
                     } else {
                         var nSums = new Vector3d[nt.SurfaceMesh.MaxVertexID];
-                        AccumulateFaceNormals(nt.SurfaceMesh, nSums);
-                        boundaryCache[(nx, ny)] = ExtractBoundarySums(g, pyramid.TilesX, pyramid.TilesY, nt, nSums);
+                        AccumulateFaceNormals(nt.SurfaceMesh, invScale, nSums);
+                        boundaryCache[(nx, ny)] = ExtractBoundarySums(x0, y0, cellSize, pyramid.TilesX, pyramid.TilesY, nt, nSums);
                     }
                 }
             }
@@ -97,7 +125,7 @@ namespace gs
                                 && tr.b < isSurfaceVertex.Length && isSurfaceVertex[tr.b]
                                 && tr.c < isSurfaceVertex.Length && isSurfaceVertex[tr.c];
                     if (allSurf) continue;
-                    Vector3d fn = CrossNormal(outMesh, tr);
+                    Vector3d fn = CrossNormalScaled(outMesh, tr, invScale);
                     if (!isSurfaceVertex[tr.a]) wallBottomSums[tr.a] += fn;
                     if (!isSurfaceVertex[tr.b]) wallBottomSums[tr.b] += fn;
                     if (!isSurfaceVertex[tr.c]) wallBottomSums[tr.c] += fn;
@@ -115,7 +143,7 @@ namespace gs
                 }
 
                 Vector3d p = surf.GetVertex(vid);
-                GetGridNode(g, p, out int gi, out int gj);
+                GetGridNode(x0, y0, cellSize, p, out int gi, out int gj);
                 if (IsOnSharedInteriorBorder(tile, pyramid.TilesX, pyramid.TilesY, gi, gj)) {
                     Vector3d sum = Vector3d.Zero;
                     for (int ny = minNy; ny <= maxNy; ++ny) {
@@ -135,14 +163,15 @@ namespace gs
         }
 
         static Dictionary<(int gi, int gj), Vector3d> ExtractBoundarySums(
-            HeightGrid g, int tilesX, int tilesY, TerrainTile tile, Vector3d[] localSums)
+            double x0, double y0, double cellSize, int tilesX, int tilesY, TerrainTile tile, Vector3d[] localSums)
         {
             var dict = new Dictionary<(int gi, int gj), Vector3d>();
             DMesh3 surf = tile.SurfaceMesh;
             foreach (int vid in surf.VertexIndices()) {
-                GetGridNode(g, surf.GetVertex(vid), out int gi, out int gj);
+                GetGridNode(x0, y0, cellSize, surf.GetVertex(vid), out int gi, out int gj);
                 if (!IsOnSharedInteriorBorder(tile, tilesX, tilesY, gi, gj)) continue;
-                dict[(gi, gj)] = localSums[vid];
+                var key = (gi, gj);
+                dict[key] = dict.TryGetValue(key, out Vector3d prev) ? prev + localSums[vid] : localSums[vid];
             }
             return dict;
         }
@@ -155,29 +184,33 @@ namespace gs
                 || (tile.TileY + 1 < tilesY && gj == tile.CellY1);
         }
 
-        static void GetGridNode(HeightGrid g, Vector3d p, out int gi, out int gj)
+        static void GetGridNode(double x0, double y0, double cellSize, Vector3d p, out int gi, out int gj)
         {
-            gi = MathUtil.ToIntSaturating(Math.Round((p.x - g.X0) / g.CellSize));
-            gj = MathUtil.ToIntSaturating(Math.Round((p.y - g.Y0) / g.CellSize));
+            gi = MathUtil.ToIntSaturating(Math.Round((p.x - x0) / cellSize));
+            gj = MathUtil.ToIntSaturating(Math.Round((p.y - y0) / cellSize));
         }
 
-        static void AccumulateFaceNormals(DMesh3 mesh, Vector3d[] sums)
+        static void AccumulateFaceNormals(DMesh3 mesh, double invScale, Vector3d[] sums)
         {
             foreach (int tid in mesh.TriangleIndices()) {
                 Index3i tr = mesh.GetTriangle(tid);
-                Vector3d fn = CrossNormal(mesh, tr);
+                Vector3d fn = CrossNormalScaled(mesh, tr, invScale);
                 sums[tr.a] += fn;
                 sums[tr.b] += fn;
                 sums[tr.c] += fn;
             }
         }
 
-        static Vector3d CrossNormal(DMesh3 mesh, Index3i tr)
+        static Vector3d CrossNormalScaled(DMesh3 mesh, Index3i tr, double invScale)
         {
             Vector3d a = mesh.GetVertex(tr.a);
             Vector3d b = mesh.GetVertex(tr.b);
             Vector3d c = mesh.GetVertex(tr.c);
-            return (b - a).Cross(c - a);
+            // Multiply by exact power-of-two invScale before subtracting to avoid overflow at extreme scales
+            // and keep 2^k scale invariance bit-identical.
+            Vector3d u = new Vector3d(b.x * invScale - a.x * invScale, b.y * invScale - a.y * invScale, b.z * invScale - a.z * invScale);
+            Vector3d v = new Vector3d(c.x * invScale - a.x * invScale, c.y * invScale - a.y * invScale, c.z * invScale - a.z * invScale);
+            return u.Cross(v);
         }
 
         static Vector3f NormalizeSafe(Vector3d n, Vector3d fallback)

@@ -69,13 +69,13 @@ public partial class TerrainTileLodViewer : Node3D
     {
         Camera3D cam = GetViewport()?.GetCamera3D();
         if (cam == null || _instances == null) return;
-        Vector3 camPos = cam.GlobalPosition;
+        Vector3 camPos = ToLocal(cam.GlobalPosition);
 
         for (int ty = 0; ty < _pyramid.TilesY; ++ty) {
             for (int tx = 0; tx < _pyramid.TilesX; ++tx) {
                 float d = camPos.DistanceTo(_tileCenters[tx + _pyramid.TilesX * ty]);
                 int level = 0;
-                while (level + 1 < _pyramid.LevelCount && d > BaseSwitchDistance * (1 << level))
+                while (level + 1 < _pyramid.LevelCount && d > BaseSwitchDistance * Math.Pow(2.0, level))
                     level++;
 
                 for (int l = 0; l < _pyramid.LevelCount; ++l) {

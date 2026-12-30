@@ -85,7 +85,7 @@ function parseGLB(buf) {
       : new Uint32Array(buf, start, count);
   }
   const pos = getView(prim.attributes.POSITION);
-  const norm = prim.attributes.NORMAL !== undefined ? getView(prim.attributes.NORMAL) : new Float32Array(pos.length);
+  const norm = prim.attributes.NORMAL !== undefined ? getView(prim.attributes.NORMAL) : (() => { const a = new Float32Array(pos.length); for (let i = 1; i < a.length; i += 3) a[i] = 1; return a; })();
   const idx = getView(prim.indices);
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
@@ -149,13 +149,14 @@ function selectNodes(node, eye, h, fovY, maxSse, out, level) {
 function ensureLoaded(uri) {
   if (cache.has(uri)) return cache.get(uri);
   cache.set(uri, null);
-  fetch(uri).then(r => r.arrayBuffer()).then(buf => cache.set(uri, parseGLB(buf))).catch(console.error);
+  fetch(uri).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(buf => cache.set(uri, parseGLB(buf))).catch(console.error);
   return null;
 }
 
 function frame() {
   const dpr = window.devicePixelRatio || 1;
   const w = Math.floor(canvas.clientWidth * dpr), h = Math.floor(canvas.clientHeight * dpr);
+  if (w === 0 || h === 0) { requestAnimationFrame(frame); return; }
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   gl.viewport(0, 0, w, h);
   gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
