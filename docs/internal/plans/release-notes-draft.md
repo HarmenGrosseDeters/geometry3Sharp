@@ -79,6 +79,11 @@ now be refused or differ.
 
 - `Reducer.CheckSelfIntersections` is on: if a `ReduceTo...` method made new crossings, the input is reduced again with
   `PreventSelfIntersections`. Set it to `false` for the old results.
+- `Reducer.PatchMode` is `Automatic`: meshes from 500,000 triangles on are reduced on all cores. The result is another one than on
+  one core, of the same quality in the mean, and the same on every machine. At a quarter of the triangles 4 cores are about 1.4 times as
+  fast; one core alone is about 12 % slower, and the peak needs about 1.6 times the memory. Where the asked count can't be
+  reached (`TargetReached` is false), single models can end farther from the input than on one core. `Off` gives the old
+  results. `SolidOps.Simplify`, `MeshOps.Simplify` and `g3cli simplify` change too and have no switch: use `Reducer` with `Off`.
 
 - `Remesher.SeparateSweeps` is on, also in `RemesherPro` and `RegionRemesher` (off in `EdgeLoopRemesher`): all splits run first,
   then all collapses, then all flips.

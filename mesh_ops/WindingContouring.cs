@@ -1821,7 +1821,7 @@ namespace gs
         {
             Reducer reducer = new Reducer(mesh) {
                 AreaWeightedQuadrics = false, EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad), MinCollapseTriangleQuality = 0.05,
-                PreventSelfIntersections = preventSelfIntersections, CheckSelfIntersections = false
+                PreventSelfIntersections = preventSelfIntersections, CheckSelfIntersections = false, PatchMode = ReducerPatchMode.Off
             };
             reducer.ReduceToMaxQuadricError(tol * tol);
         }
