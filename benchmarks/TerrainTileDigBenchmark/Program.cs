@@ -75,6 +75,7 @@ static class Program
         int levels = args.Length > 2 ? int.Parse(args[2]) : 4;
         double eps = args.Length > 3 ? double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture) : 0.1;
         int runs = args.Length > 4 ? int.Parse(args[4]) : 3;
+        if (runs <= 0) { Console.WriteLine("runs must be >= 1."); return 1; }
 
         Console.WriteLine($"TerrainTileDigBenchmark: n={n}x{n}, tileSize={tileSize}, levels={levels}, eps={eps}, runs={runs}, processorCount={Environment.ProcessorCount}");
 

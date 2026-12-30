@@ -74,17 +74,19 @@ namespace gs
             if (!MatchesComputedState(g))
                 return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Grid dimensions, origin, cell size, or pyramid settings changed; call Compute() instead.");
 
-            double rx0 = (region.Min.x - g.X0) / g.CellSize;
-            double ry0 = (region.Min.y - g.Y0) / g.CellSize;
-            double rx1 = (region.Max.x - g.X0) / g.CellSize;
-            double ry1 = (region.Max.y - g.Y0) / g.CellSize;
-            if (!IsFinite(rx0) || !IsFinite(ry0) || !IsFinite(rx1) || !IsFinite(ry1))
-                return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Update region overflows index conversion.");
+            double gx1 = g.X0 + (g.NX - 1) * g.CellSize;
+            double gy1 = g.Y0 + (g.NY - 1) * g.CellSize;
+            if (!IsFinite(gx1) || !IsFinite(gy1))
+                return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Grid world bounds overflow finite double range.");
 
-            int minI = MathUtil.FloorToIntSaturating(rx0);
-            int minJ = MathUtil.FloorToIntSaturating(ry0);
-            int maxI = MathUtil.ToIntSaturating(Math.Ceiling(rx1));
-            int maxJ = MathUtil.ToIntSaturating(Math.Ceiling(ry1));
+            // Strictly disjoint from the grid: clean no-op without risking division overflow on huge boxes.
+            if (region.Max.x < g.X0 || region.Min.x > gx1 || region.Max.y < g.Y0 || region.Min.y > gy1)
+                return new TerrainTileUpdateResult(TerrainTilePyramidStatus.Ok, "", 0, 0, 0, 0, 0, new Index3i[0]);
+
+            int minI = region.Min.x <= g.X0 ? 0 : MathUtil.FloorToIntSaturating((region.Min.x - g.X0) / g.CellSize);
+            int minJ = region.Min.y <= g.Y0 ? 0 : MathUtil.FloorToIntSaturating((region.Min.y - g.Y0) / g.CellSize);
+            int maxI = region.Max.x >= gx1 ? g.NX - 1 : MathUtil.ToIntSaturating(Math.Ceiling((region.Max.x - g.X0) / g.CellSize));
+            int maxJ = region.Max.y >= gy1 ? g.NY - 1 : MathUtil.ToIntSaturating(Math.Ceiling((region.Max.y - g.Y0) / g.CellSize));
             return UpdateRegion(minI, minJ, maxI, maxJ);
         }
 
@@ -140,9 +142,11 @@ namespace gs
                 return FailUpdate(TerrainTilePyramidStatus.InvalidInput, "Shared vertical datum overflows finite double range.");
             bool datumChanged = BitConverter.DoubleToInt64Bits(newDatumZ) != BitConverter.DoubleToInt64Bits(SharedDatumZ);
 
-            // 2. Recompute SeamBottomV/H only for shared interior seams whose 2-cell strip overlaps the changed box.
+            // 2. Recompute SeamBottomV/H and data-coverage masks only for shared interior seams whose 2-cell strip overlaps the changed box.
             var newBottomV = (double[,])SeamBottomV.Clone();
             var newBottomH = (double[,])SeamBottomH.Clone();
+            var newBothV = (bool[,][])_seamBothSidesV.Clone();
+            var newBothH = (bool[,][])_seamBothSidesH.Clone();
             var wallDirty = new bool[tilesX, tilesY];
             var seamJobs = new List<(bool isVert, int a, int b, int level)>();
 
@@ -153,8 +157,10 @@ namespace gs
                     if (!OverlapsBox(gx - 1, gj0, gx + 1, gj1, minI, minJ, maxI, maxJ)) continue;
                     if (!TryComputeSeamBottomZ(g, true, gx, gj0, gj1, wallDrop, out double zBot))
                         return FailUpdate(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on vertical seam ({sx},{ty}).");
+                    bool[] bothMask = ComputeSeamBothSidesMask(g, true, gx, gj0, gj1);
                     newBottomV[sx, ty] = zBot;
-                    if (!SameBottomZ(zBot, SeamBottomV[sx, ty])) {
+                    newBothV[sx, ty] = bothMask;
+                    if (!SameBottomZ(zBot, SeamBottomV[sx, ty]) || !BoolArraysEqual(bothMask, _seamBothSidesV[sx, ty])) {
                         wallDirty[sx - 1, ty] = true;
                         wallDirty[sx, ty] = true;
                     }
@@ -169,8 +175,10 @@ namespace gs
                     if (!OverlapsBox(gi0, gy - 1, gi1, gy + 1, minI, minJ, maxI, maxJ)) continue;
                     if (!TryComputeSeamBottomZ(g, false, gy, gi0, gi1, wallDrop, out double zBot))
                         return FailUpdate(TerrainTilePyramidStatus.InvalidInput, $"Wall bottom elevation overflows finite double range on horizontal seam ({tx},{sy}).");
+                    bool[] bothMask = ComputeSeamBothSidesMask(g, false, gy, gi0, gi1);
                     newBottomH[tx, sy] = zBot;
-                    if (!SameBottomZ(zBot, SeamBottomH[tx, sy])) {
+                    newBothH[tx, sy] = bothMask;
+                    if (!SameBottomZ(zBot, SeamBottomH[tx, sy]) || !BoolArraysEqual(bothMask, _seamBothSidesH[tx, sy])) {
                         wallDirty[tx, sy - 1] = true;
                         wallDirty[tx, sy] = true;
                     }
@@ -378,8 +386,7 @@ namespace gs
                         bool spilledOutside = false;
                         foreach (var kv in addV) {
                             int sx = kv.Key.sx, ty = kv.Key.ty;
-                            MergeOffsets(newActiveV[l][sx, ty], kv.Value, out int added);
-                            if (added == 0) continue;
+                            if (!HasNewOffset(newActiveV[l][sx, ty], kv.Value)) continue;
                             if (!comp.Contains((ty, sx - 1)) || !comp.Contains((ty, sx))) {
                                 comp.Add((ty, sx - 1));
                                 comp.Add((ty, sx));
@@ -388,8 +395,7 @@ namespace gs
                         }
                         foreach (var kv in addH) {
                             int tx = kv.Key.tx, sy = kv.Key.sy;
-                            MergeOffsets(newActiveH[l][tx, sy], kv.Value, out int added);
-                            if (added == 0) continue;
+                            if (!HasNewOffset(newActiveH[l][tx, sy], kv.Value)) continue;
                             if (!comp.Contains((sy - 1, tx)) || !comp.Contains((sy, tx))) {
                                 comp.Add((sy - 1, tx));
                                 comp.Add((sy, tx));
@@ -546,18 +552,40 @@ namespace gs
                 }
             }
 
+            // Recompute live rescue diagnostics from committed seam tables.
+            int liveRescuedSeams = 0, liveRescuedNodes = 0;
+            for (int l = 0; l < levelCount; ++l) {
+                for (int ty = 0; ty < tilesY; ++ty)
+                    for (int sx = 1; sx < tilesX; ++sx)
+                        if (newHadRescueV[l][sx, ty]) {
+                            liveRescuedSeams++;
+                            liveRescuedNodes += CountAddedOffsets(newBaseV[l][sx, ty], newActiveV[l][sx, ty]);
+                        }
+                for (int sy = 1; sy < tilesY; ++sy)
+                    for (int tx = 0; tx < tilesX; ++tx)
+                        if (newHadRescueH[l][tx, sy]) {
+                            liveRescuedSeams++;
+                            liveRescuedNodes += CountAddedOffsets(newBaseH[l][tx, sy], newActiveH[l][tx, sy]);
+                        }
+            }
+
             // Commit atomically only after all levels succeed.
             SharedDatumZ = newDatumZ;
             _tileMinZ = newTileMinZ;
             _tileMaxZ = newTileMaxZ;
             SeamBottomV = newBottomV;
             SeamBottomH = newBottomH;
+            _seamBothSidesV = newBothV;
+            _seamBothSidesH = newBothH;
             BaseSeamsV = newBaseV;
             BaseSeamsH = newBaseH;
             ActiveSeamsV = newActiveV;
             ActiveSeamsH = newActiveH;
             HadRescueV = newHadRescueV;
             HadRescueH = newHadRescueH;
+            TotalRescuePasses = rescuePasses;
+            TotalRescuedSeams = liveRescuedSeams;
+            TotalRescuedNodes = liveRescuedNodes;
             _tiles = newTiles;
             Status = TerrainTilePyramidStatus.Ok;
             Message = "";
@@ -575,6 +603,7 @@ namespace gs
         bool MatchesComputedState(HeightGrid g)
         {
             return ReferenceEquals(g, _computedGrid)
+                && ReferenceEquals(g.Z, _computedZ)
                 && g.Z != null
                 && g.Z.Length == (long)_computedNX * _computedNY
                 && g.NX == _computedNX
@@ -584,7 +613,45 @@ namespace gs
                 && BitConverter.DoubleToInt64Bits(g.CellSize) == BitConverter.DoubleToInt64Bits(_computedCellSize)
                 && TileSize == _computedTileSize
                 && LevelCount == _computedLevelCount
-                && BitConverter.DoubleToInt64Bits(HeightError) == BitConverter.DoubleToInt64Bits(_computedHeightError);
+                && BitConverter.DoubleToInt64Bits(HeightError) == BitConverter.DoubleToInt64Bits(_computedHeightError)
+                && UseWallLockedPrepass == _computedWallLocked;
+        }
+
+        static bool[] ComputeSeamBothSidesMask(HeightGrid g, bool isVert, int fixedIdx, int s0, int s1)
+        {
+            int len = s1 - s0;
+            var mask = new bool[len];
+            for (int k = 0; k < len; ++k)
+                mask[k] = BothSidesHaveDataStep(g, isVert, fixedIdx, s0 + k);
+            return mask;
+        }
+
+        static bool BoolArraysEqual(bool[] a, bool[] b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; ++i)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
+
+        static bool HasNewOffset(int[] existing, SortedSet<int> additions)
+        {
+            foreach (int v in additions)
+                if (Array.BinarySearch(existing, v) < 0)
+                    return true;
+            return false;
+        }
+
+        static int CountAddedOffsets(int[] baseArr, int[] activeArr)
+        {
+            int added = 0, bi = 0;
+            for (int ai = 0; ai < activeArr.Length; ++ai) {
+                while (bi < baseArr.Length && baseArr[bi] < activeArr[ai]) bi++;
+                if (bi < baseArr.Length && baseArr[bi] == activeArr[ai]) bi++;
+                else added++;
+            }
+            return added;
         }
 
         static bool OverlapsBox(int ax0, int ay0, int ax1, int ay1, int bx0, int by0, int bx1, int by1)
