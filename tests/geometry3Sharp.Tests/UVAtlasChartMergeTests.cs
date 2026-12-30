@@ -283,5 +283,101 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, merged.Overlap.InvertedTriangles);
             Assert.True(MeshDiscCut.IsDiscs(merged.AtlasMesh, out string why), why);
         }
+
+        [Fact]
+        public void ChartMerge_FloatGuardRejectsMergeCausingFloatRoundingDefects()
+        {
+            // Gently arched 3x3 patch with a thin sliver triangle (eps = 4e-8) in the middle quad.
+            // Double UVs stay injective, but merging pushes the sliver across a float-rounding threshold.
+            const double eps = 4e-8;
+            DMesh3 mesh = new DMesh3();
+            int nx = 3, ny = 3;
+            var g = new int[nx + 1, ny + 1];
+            for (int i = 0; i <= nx; ++i)
+                for (int j = 0; j <= ny; ++j) {
+                    double x = (double)i / nx, y = (double)j / ny;
+                    double z = 0.35 * Math.Sin(Math.PI * x);
+                    g[i, j] = mesh.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    if (i == 1 && j == 1) {
+                        Vector3d p0 = mesh.GetVertex(g[1, 1]), p1 = mesh.GetVertex(g[2, 1]), p3 = mesh.GetVertex(g[1, 2]);
+                        int vm = mesh.AppendVertex(0.5 * (p0 + p1) + eps * (p3 - p0).Normalized);
+                        mesh.AppendTriangle(g[1, 1], g[2, 1], vm);
+                        mesh.AppendTriangle(g[1, 1], vm, g[1, 2]);
+                        mesh.AppendTriangle(g[2, 1], g[2, 2], vm);
+                        mesh.AppendTriangle(vm, g[2, 2], g[1, 2]);
+                    } else {
+                        mesh.AppendTriangle(g[i, j], g[i + 1, j], g[i + 1, j + 1]);
+                        mesh.AppendTriangle(g[i, j], g[i + 1, j + 1], g[i, j + 1]);
+                    }
+                }
+
+            var unguarded = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 15, UseMergeFloatGuard = false };
+            var guarded = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 15, UseMergeFloatGuard = true };
+
+            Assert.True(unguarded.Compute(), unguarded.Error);
+            Assert.True(guarded.Compute(), guarded.Error);
+
+            Assert.True(unguarded.FloatRoundingDefects > 0, $"expected unguarded merge to introduce float defects, got {unguarded.FloatRoundingDefects}");
+            Assert.Equal(0, guarded.FloatRoundingDefects);
+            Assert.True(guarded.MergedChartCount < unguarded.MergedChartCount);
+            Assert.Equal(0, guarded.Overlap.OverlappingPairs);
+            Assert.Equal(0, guarded.Overlap.InvertedTriangles);
+            Assert.Equal(0, guarded.CollapsedTriangleCount);
+            Assert.True(MeshDiscCut.IsDiscs(guarded.AtlasMesh, out string why), why);
+        }
+
+        [Fact]
+        public void ChartMerge_FloatGuard_ReuseIsBitIdentical()
+        {
+            DMesh3 mesh = FacetedIcoSphere(5);
+            var gen = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 35 };
+
+            Assert.True(gen.Compute(), gen.Error);
+            int charts1 = gen.ChartCount;
+            int merged1 = gen.MergedChartCount;
+            int frd1 = gen.FloatRoundingDefects;
+            long seam1 = BitConverter.DoubleToInt64Bits(gen.SeamLength);
+            long cov1 = BitConverter.DoubleToInt64Bits(gen.Coverage);
+            var uv1 = (Vector2d[])gen.UV.Clone();
+
+            Assert.True(gen.Compute(), gen.Error);
+            Assert.Equal(charts1, gen.ChartCount);
+            Assert.Equal(merged1, gen.MergedChartCount);
+            Assert.Equal(frd1, gen.FloatRoundingDefects);
+            Assert.Equal(seam1, BitConverter.DoubleToInt64Bits(gen.SeamLength));
+            Assert.Equal(cov1, BitConverter.DoubleToInt64Bits(gen.Coverage));
+            Assert.Equal(uv1.Length, gen.UV.Length);
+            for (int i = 0; i < uv1.Length; ++i) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(uv1[i].x), BitConverter.DoubleToInt64Bits(gen.UV[i].x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(uv1[i].y), BitConverter.DoubleToInt64Bits(gen.UV[i].y));
+            }
+        }
+
+        [Fact]
+        public void ChartMerge_FloatGuard_SerialMatchesParallel()
+        {
+            DMesh3 mesh = FacetedIcoSphere(5);
+            var par = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 35 };
+            Assert.True(par.Compute(), par.Error);
+
+            var ser = new UVAtlasGenerator(mesh) { Method = UVAtlasGenerator.Methods.Charts, MaxNormalAngle = 35 };
+            gParallel.SerialOnThisThread = true;
+            try { Assert.True(ser.Compute(), ser.Error); }
+            finally { gParallel.SerialOnThisThread = false; }
+
+            Assert.Equal(par.ChartCount, ser.ChartCount);
+            Assert.Equal(par.MergedChartCount, ser.MergedChartCount);
+            Assert.Equal(par.FloatRoundingDefects, ser.FloatRoundingDefects);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(par.SeamLength), BitConverter.DoubleToInt64Bits(ser.SeamLength));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(par.Coverage), BitConverter.DoubleToInt64Bits(ser.Coverage));
+            Assert.Equal(par.UV.Length, ser.UV.Length);
+            for (int i = 0; i < par.UV.Length; ++i) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(par.UV[i].x), BitConverter.DoubleToInt64Bits(ser.UV[i].x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(par.UV[i].y), BitConverter.DoubleToInt64Bits(ser.UV[i].y));
+            }
+        }
     }
 }

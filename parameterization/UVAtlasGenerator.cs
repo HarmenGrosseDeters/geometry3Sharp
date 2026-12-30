@@ -207,6 +207,7 @@ namespace g3
             public bool Injective;
             public int SlimFailedAt;        // triangles of the last chart on its line of splits that SLIM could not help; 0: none
             public int SlimFailures;        // how many charts on that line it could not help
+            public List<Chart> PreMergeLeaves; // original pre-merge charts (null if never merged); used to revert if final packed float UVs regress
         }
 
         DMesh3 work;
@@ -329,6 +330,9 @@ namespace g3
 
             List<List<int>> components = triangleComponents(work);
             ComponentCount = components.Count;
+            double totalWorkArea = 0;
+            foreach (int tid in work.TriangleIndices())
+                totalWorkArea += work.GetTriArea(tid);
             // the charts of the first pass of the components so far: the budget of a component does not depend on
             // whether an earlier one kept its second pass
             int firstPassCharts = 0;
@@ -369,12 +373,12 @@ namespace g3
                         }
                     }
                     int used;
-                    if (!flattenCharts(comp, budget, localFrom, ahead, out used))
+                    if (!flattenCharts(comp, budget, localFrom, ahead, totalWorkArea, out used))
                         return fail(UVAtlasStatus.Failed, Error);
                     firstPassCharts += used;
                 }
             }
-            assemble();
+            assemble(totalWorkArea);
             return Status == UVAtlasStatus.Success;
         }
 
@@ -403,6 +407,8 @@ namespace g3
         internal bool UsedOutlinePacking;
         /// <summary> internal switch for A/B benchmarks and tests (no public user option) </summary>
         internal bool UseChartMerge = true;
+        /// <summary> internal switch for testing the float-rounding merge guard </summary>
+        internal bool UseMergeFloatGuard = true;
         /// <summary> internal cap on merged chart MeanConformal (clamped to MaxConformalDistortion) </summary>
         internal double MergeMaxConformal = 1.05;
         /// <summary> internal cap on merged chart MeanAreaDistortion (clamped to MaxAreaDistortion) </summary>
@@ -458,7 +464,7 @@ namespace g3
         const double SecondPassShare = 0.25;
 
         // the charts of a component; used: the number of charts of the first pass
-        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, out int used)
+        bool flattenCharts(List<int> comp, int budget, int localFrom, SegmentAhead ahead, double totalWorkArea, out int used)
         {
             // the segmentation of the second pass is the first one stopped at half: it is resumed from there
             MeshChartSegmentation.State half0 = null;
@@ -487,7 +493,7 @@ namespace g3
                 Error = error;
             }
             if (UseChartMerge && result.Count > 1) {
-                result = mergeCharts(result);
+                result = mergeCharts(result, totalWorkArea);
                 used = result.Count;
             }
             charts.AddRange(result);
@@ -777,6 +783,49 @@ namespace g3
             // Tracks the dominant chart lineage (largest triangle count, min id on tie) so a large chart absorbing
             // small neighbours does not repeatedly re-test the same previously rejected neighbour pairs.
             public int Lineage;
+            // Lazily computed float-rounded overlap/inversion/collapse count at estimated packed atlas scale (-1: uncomputed).
+            public int FloatDefects = -1;
+        }
+
+        // Estimates float-rounding defects (overlapping pairs, inversions, collapsed triangles) of a chart after
+        // rounding its UVs to float at approximate packed atlas scale (near [0.5, 1.0] ULP bin when Pack is true).
+        int chartFloatDefects(Chart c, double atlasScale)
+        {
+            if (c.Disc == null || c.UV == null || c.Info.Method == "point")
+                return 0;
+            Vector2d[] fuv;
+            if (Pack) {
+                double surfArea = 0, uvArea = 0;
+                double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
+                double minY = double.PositiveInfinity, maxY = double.NegativeInfinity;
+                foreach (int v in c.Disc.VertexIndices()) {
+                    Vector2d p = c.UV[v];
+                    if (p.x < minX) minX = p.x;
+                    if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y;
+                    if (p.y > maxY) maxY = p.y;
+                }
+                foreach (int tid in c.Disc.TriangleIndices()) {
+                    Index3i t = c.Disc.GetTriangle(tid);
+                    surfArea += c.Disc.GetTriArea(tid);
+                    uvArea += 0.5 * Math.Abs((c.UV[t.b] - c.UV[t.a]).Cross(c.UV[t.c] - c.UV[t.a]));
+                }
+                double s = (uvArea > 0 && surfArea > 0) ? Math.Sqrt(surfArea / uvArea) * atlasScale : atlasScale;
+                double spanX = (maxX - minX) * s;
+                double spanY = (maxY - minY) * s;
+                double offX = spanX <= 0.5 ? 0.5 : Math.Max(0.0, 1.0 - spanX);
+                double offY = spanY <= 0.5 ? 0.5 : Math.Max(0.0, 1.0 - spanY);
+                fuv = new Vector2d[c.UV.Length];
+                foreach (int v in c.Disc.VertexIndices()) {
+                    Vector2d p = c.UV[v];
+                    Vector2f f = new Vector2f((float)(offX + (p.x - minX) * s), (float)(offY + (p.y - minY) * s));
+                    fuv[v] = new Vector2d(f.x, f.y);
+                }
+            } else {
+                fuv = storedUV(c.UV);
+            }
+            UVOverlap ov = UVOverlap.Compute(c.Disc, fuv);
+            return ov.OverlappingPairs + ov.InvertedTriangles + CollapsedTriangles(c.Disc, ov);
         }
 
         static (int, int) lineageKey(int a, int b)
@@ -785,13 +834,15 @@ namespace g3
         }
 
         // greedily merge neighbouring charts in descending shared-border order while the joined region stays one
-        // injective disc, net seam length strictly decreases, and distortion stays within min(user limit, merge cap)
-        List<Chart> mergeCharts(List<Chart> input)
+        // injective disc, net seam length strictly decreases, float-rounding defects do not increase, and distortion
+        // stays within min(user limit, merge cap)
+        List<Chart> mergeCharts(List<Chart> input, double totalWorkArea)
         {
             double confCap = Math.Min(MaxConformalDistortion, MergeMaxConformal);
             double areaCap = Math.Min(MaxAreaDistortion, MergeMaxArea);
             if (confCap < 1.0 || areaCap < 0.0)
                 return input;
+            double atlasScale = totalWorkArea > 0 ? 1.0 / Math.Sqrt(totalWorkArea) : 1.0;
 
             var active = new Dictionary<int, MergeEntry>(input.Count);
             var triChart = new Dictionary<int, int>();
@@ -916,13 +967,31 @@ namespace g3
                     rejected.Add(lkey);
                     continue;
                 }
+                int mergedDefects = -1;
+                if (UseMergeFloatGuard) {
+                    if (ea.FloatDefects < 0) ea.FloatDefects = chartFloatDefects(ea.Chart, atlasScale);
+                    if (eb.FloatDefects < 0) eb.FloatDefects = chartFloatDefects(eb.Chart, atlasScale);
+                    mergedDefects = chartFloatDefects(merged, atlasScale);
+                    if (mergedDefects > ea.FloatDefects + eb.FloatDefects) {
+                        rejected.Add(lkey);
+                        continue;
+                    }
+                }
 
+                if (ea.Chart.PreMergeLeaves == null && eb.Chart.PreMergeLeaves == null)
+                    merged.PreMergeLeaves = new List<Chart> { ea.Chart, eb.Chart };
+                else {
+                    var leaves = new List<Chart>((ea.Chart.PreMergeLeaves?.Count ?? 1) + (eb.Chart.PreMergeLeaves?.Count ?? 1));
+                    if (ea.Chart.PreMergeLeaves != null) leaves.AddRange(ea.Chart.PreMergeLeaves); else leaves.Add(ea.Chart);
+                    if (eb.Chart.PreMergeLeaves != null) leaves.AddRange(eb.Chart.PreMergeLeaves); else leaves.Add(eb.Chart);
+                    merged.PreMergeLeaves = leaves;
+                }
                 int nid = nextId++;
                 active.Remove(a);
                 active.Remove(b);
                 int naTris = ea.Chart.ToWorkT.Length, nbTris = eb.Chart.ToWorkT.Length;
                 int lin = naTris > nbTris ? ea.Lineage : (nbTris > naTris ? eb.Lineage : Math.Min(ea.Lineage, eb.Lineage));
-                active[nid] = new MergeEntry { Chart = merged, IntraSeam = newIntra, Lineage = lin };
+                active[nid] = new MergeEntry { Chart = merged, IntraSeam = newIntra, Lineage = lin, FloatDefects = mergedDefects };
                 MergedChartCount++;
                 foreach (int wt in mergedTris)
                     triChart[wt] = nid;
@@ -1682,8 +1751,13 @@ namespace g3
             return accepted;
         }
 
-        void assemble()
+        void assemble(double totalWorkArea, int revertPass = 0)
         {
+            SeamLength = 0;
+            UsedOutlinePacking = false;
+            Status = UVAtlasStatus.Success;
+            Error = null;
+            List<Chart> preSplitCharts = charts;
             DMesh3 atlas; Vector2d[] uvArr; int[] toVArr, toTArr, chartOfArr; List<int[]> discToT; List<ChartInfo> infos; int overLimit;
             buildAtlas(charts, out atlas, out uvArr, out toVArr, out toTArr, out chartOfArr, out discToT, out infos, out overLimit);
             discToAtlasT = discToT;
@@ -1790,6 +1864,97 @@ namespace g3
             }
             CollapsedTriangleCount = preOverlap != null ? preCollapsed : CollapsedTriangles(atlas, Overlap);
             FloatRoundingDefects = StoredOverlap.OverlappingPairs + StoredOverlap.InvertedTriangles + CollapsedTriangles(atlas, StoredOverlap);
+            if (UseMergeFloatGuard && Pack && revertPass < 3 && MergedChartCount > 0 && FloatRoundingDefects > 0
+                && packError == null && Overlap.OverlappingPairs == 0 && Overlap.InvertedTriangles == 0 && CollapsedTriangleCount == 0) {
+                var preChartOfInputT = new Dictionary<int, int>(atlas.TriangleCount);
+                for (int pi = 0; pi < preSplitCharts.Count; ++pi) {
+                    int[] wts = preSplitCharts[pi].ToWorkT;
+                    for (int k = 0; k < wts.Length; ++k)
+                        preChartOfInputT[workToT[wts[k]]] = pi;
+                }
+                var flagged = new bool[preSplitCharts.Count];
+                Action<int> flagAtlasTri = at => {
+                    if (at >= 0 && at < AtlasToInputTriangle.Length) {
+                        int pi;
+                        if (preChartOfInputT.TryGetValue(AtlasToInputTriangle[at], out pi) && preSplitCharts[pi].PreMergeLeaves != null)
+                            flagged[pi] = true;
+                    }
+                };
+                foreach (Index2i p in StoredOverlap.Pairs) {
+                    flagAtlasTri(p.a);
+                    flagAtlasTri(p.b);
+                }
+                foreach (int t in StoredOverlap.InvertedTriangleIds)
+                    flagAtlasTri(t);
+                foreach (int t in StoredOverlap.DegenerateTriangleIds) {
+                    Index3i tri = atlas.GetTriangle(t);
+                    if (!new TriangleFrame(atlas.GetVertex(tri.a), atlas.GetVertex(tri.b), atlas.GetVertex(tri.c)).Degenerate)
+                        flagAtlasTri(t);
+                }
+                if (StoredOverlap.OverlappingPairs > StoredOverlap.Pairs.Count) {
+                    for (int pi = 0; pi < preSplitCharts.Count; ++pi)
+                        if (preSplitCharts[pi].PreMergeLeaves != null)
+                            flagged[pi] = true;
+                }
+                bool anyFlagged = false;
+                for (int pi = 0; pi < flagged.Length; ++pi)
+                    if (flagged[pi]) { anyFlagged = true; break; }
+                if (anyFlagged) {
+                    double actualScale = (totalWorkArea > 0 && Coverage > 0)
+                        ? Math.Sqrt(Coverage / totalWorkArea)
+                        : (totalWorkArea > 0 ? 1.0 / Math.Sqrt(totalWorkArea) : 1.0);
+                    var trisByPre = new Dictionary<int, List<int>>();
+                    foreach (int at in atlas.TriangleIndices()) {
+                        int pi;
+                        if (preChartOfInputT.TryGetValue(AtlasToInputTriangle[at], out pi) && flagged[pi]) {
+                            List<int> list;
+                            if (!trisByPre.TryGetValue(pi, out list))
+                                trisByPre[pi] = list = new List<int>();
+                            list.Add(at);
+                        }
+                    }
+                    var revert = new bool[preSplitCharts.Count];
+                    bool anyRevert = false;
+                    foreach (var kv in trisByPre) {
+                        int pi = kv.Key;
+                        List<int> atList = kv.Value;
+                        var sub = new DMesh3(MeshComponents.None);
+                        var vmap = new Dictionary<int, int>(atList.Count * 2);
+                        var subUv = new List<Vector2d>(atList.Count * 2);
+                        for (int i = 0; i < atList.Count; ++i) {
+                            Index3i tri = atlas.GetTriangle(atList[i]);
+                            int a, b, c;
+                            if (!vmap.TryGetValue(tri.a, out a)) { a = sub.AppendVertex(atlas.GetVertex(tri.a)); vmap[tri.a] = a; subUv.Add((Vector2d)atlas.GetVertexUV(tri.a)); }
+                            if (!vmap.TryGetValue(tri.b, out b)) { b = sub.AppendVertex(atlas.GetVertex(tri.b)); vmap[tri.b] = b; subUv.Add((Vector2d)atlas.GetVertexUV(tri.b)); }
+                            if (!vmap.TryGetValue(tri.c, out c)) { c = sub.AppendVertex(atlas.GetVertex(tri.c)); vmap[tri.c] = c; subUv.Add((Vector2d)atlas.GetVertexUV(tri.c)); }
+                            sub.AppendTriangle(a, b, c);
+                        }
+                        UVOverlap subOv = UVOverlap.Compute(sub, subUv);
+                        int actualDef = subOv.OverlappingPairs + subOv.InvertedTriangles + CollapsedTriangles(sub, subOv);
+                        int leafDef = 0;
+                        foreach (Chart leaf in preSplitCharts[pi].PreMergeLeaves)
+                            leafDef += chartFloatDefects(leaf, actualScale);
+                        if (actualDef > leafDef) {
+                            revert[pi] = true;
+                            anyRevert = true;
+                        }
+                    }
+                    if (anyRevert) {
+                        var reverted = new List<Chart>(preSplitCharts.Count);
+                        for (int pi = 0; pi < preSplitCharts.Count; ++pi) {
+                            if (revert[pi]) {
+                                List<Chart> leaves = preSplitCharts[pi].PreMergeLeaves;
+                                reverted.AddRange(leaves);
+                                MergedChartCount -= (leaves.Count - 1);
+                            } else
+                                reverted.Add(preSplitCharts[pi]);
+                        }
+                        charts = reverted;
+                        assemble(totalWorkArea, revertPass + 1);
+                        return;
+                    }
+                }
+            }
             bool overflow = false;
             foreach (int v in atlas.VertexIndices()) {
                 Vector2f f = atlas.GetVertexUV(v);
