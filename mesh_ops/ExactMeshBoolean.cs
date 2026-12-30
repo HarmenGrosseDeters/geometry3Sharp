@@ -1917,7 +1917,7 @@ namespace g3
                     crossed_orders(beforeRepair);
                 if (leftover_cure_on) {
                     Counts["rounding_leftover_pair_tests"] = first.OpenEdgePairTests;
-                    if (beforeRepair != null && first.OpenEdgesLeftToOthers && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
+                    if (beforeRepair != null && first.OpenEdgesLeftToOthers && first.KeptWhenEmptied == 0 && defects_left(Rounding) > 0 && Cancellation.IsCancellationRequested == false)
                         leftover_cure(beforeRepair);
                 }
                 if (ResultExactVertices != null)

@@ -156,15 +156,18 @@ namespace geometry3Sharp.Tests
             Assert.True(ExactVolumeSign(d.Result) < 0, "the result's exact volume is negative");
         }
 
-        /// <summary> the cure of leftovers does not hide it: the result still has a part that is turned over, and says so </summary>
+        /// <summary>
+        /// the cure of leftovers does not hide it: it leaves such a result alone (#4715), so a part is still turned over, and the reason is the one without the cure
+        /// </summary>
         [Fact]
         public void KeptDifferences_TurnedInsideOut_AreReportedWithTheCureToo()
         {
-            foreach (string family in new[] { "shared vertex", "coplanar faces" }) {
+            foreach ((string family, string reason) in new[] { ("shared vertex", "degenerate triangles"), ("coplanar faces", "inside-out components") }) {
                 var (ta, tb) = ExactBooleanMetamorphicTests.TetFamilies[family];
                 ExactMeshBoolean d = Run(Flattened(ta, 46), Flattened(tb, 46), Ops.Difference);
                 Assert.False(d.RoundingClean);
-                Assert.Equal("inside-out components", MeshRobustRepair.NotCleanReason(d.Result));
+                Assert.Equal(reason, MeshRobustRepair.NotCleanReason(d.Result));
+                Assert.True(ExactVolumeSign(d.Result) < 0, "the result's exact volume is negative");
             }
         }
 
