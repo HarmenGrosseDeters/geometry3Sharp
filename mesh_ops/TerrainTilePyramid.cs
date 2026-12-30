@@ -121,7 +121,7 @@ namespace gs
     /// </para>
     /// </summary>
     [Experimental("G3EXP006")]
-    public class TerrainTilePyramid
+    public partial class TerrainTilePyramid
     {
         /// <summary> Input height grid (DGM/DTM) in consistent length units. </summary>
         public HeightGrid Grid;
@@ -167,6 +167,12 @@ namespace gs
 
         TerrainTile[,,] _tiles;
         double[] _levelErrors;
+        double _wallDrop;
+        double[,] _tileMinZ;
+        double[,] _tileMaxZ;
+        HeightGrid _computedGrid;
+        int _computedNX, _computedNY, _computedTileSize, _computedLevelCount;
+        double _computedX0, _computedY0, _computedCellSize, _computedHeightError;
 
         /// <summary>
         /// Returns the built tile at <paramref name="tileX"/>, <paramref name="tileY"/>, <paramref name="level"/>,
@@ -264,6 +270,11 @@ namespace gs
 
             int tilesX = (g.NX - 2) / TileSize + 1;
             int tilesY = (g.NY - 2) / TileSize + 1;
+            var tileMinZ = new double[tilesX, tilesY];
+            var tileMaxZ = new double[tilesX, tilesY];
+            for (int ty = 0; ty < tilesY; ++ty)
+                for (int tx = 0; tx < tilesX; ++tx)
+                    ComputeTileMinMaxZ(g, TileSize, tx, ty, out tileMinZ[tx, ty], out tileMaxZ[tx, ty]);
             long seamCountPerLevel = (long)(tilesX - 1) * tilesY + (long)tilesX * (tilesY - 1);
             long totalSeamJobs = seamCountPerLevel * LevelCount;
             if (totalSeamJobs > int.MaxValue)
@@ -588,6 +599,18 @@ namespace gs
             TotalRescuedSeams = rescuedSeams;
             TotalRescuedNodes = rescuedNodes;
             _tiles = tiles;
+            _wallDrop = wallDrop;
+            _tileMinZ = tileMinZ;
+            _tileMaxZ = tileMaxZ;
+            _computedGrid = g;
+            _computedNX = g.NX;
+            _computedNY = g.NY;
+            _computedX0 = g.X0;
+            _computedY0 = g.Y0;
+            _computedCellSize = g.CellSize;
+            _computedTileSize = TileSize;
+            _computedLevelCount = LevelCount;
+            _computedHeightError = HeightError;
             Status = TerrainTilePyramidStatus.Ok;
             return true;
         }
@@ -602,6 +625,18 @@ namespace gs
             _levelErrors = null;
             LevelErrors = new double[0];
             _tiles = null;
+            _wallDrop = 0.0;
+            _tileMinZ = null;
+            _tileMaxZ = null;
+            _computedGrid = null;
+            _computedNX = 0;
+            _computedNY = 0;
+            _computedX0 = 0.0;
+            _computedY0 = 0.0;
+            _computedCellSize = 0.0;
+            _computedTileSize = 0;
+            _computedLevelCount = 0;
+            _computedHeightError = 0.0;
             BaseSeamsV = null;
             BaseSeamsH = null;
             ActiveSeamsV = null;

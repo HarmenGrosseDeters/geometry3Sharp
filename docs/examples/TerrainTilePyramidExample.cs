@@ -35,5 +35,19 @@ namespace g3.Examples
             return pyramid;
         }
 #pragma warning restore G3EXP006
+        /// <summary>
+        /// Lowers a small pit inside the built pyramid's <see cref="TerrainTilePyramid.Grid"/> and updates only
+        /// the affected tiles and seams via <see cref="TerrainTilePyramid.UpdateRegion(int, int, int, int)"/>.
+        /// </summary>
+#pragma warning disable G3EXP006
+        public static TerrainTileUpdateResult DigAndUpdate(TerrainTilePyramid pyramid)
+        {
+            HeightGrid grid = pyramid.Grid;
+            for (int j = 20; j <= 24; ++j)
+                for (int i = 20; i <= 24; ++i)
+                    grid[i, j] -= 2.5;
+            return pyramid.UpdateRegion(20, 20, 24, 24);
+        }
+#pragma warning restore G3EXP006
     }
 }

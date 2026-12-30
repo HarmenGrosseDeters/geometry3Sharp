@@ -46,6 +46,7 @@ namespace geometry3Sharp.Tests
             { typeof(TerrainTilePyramid), "G3EXP006" },
             { typeof(TerrainTile), "G3EXP006" },
             { typeof(TerrainTilePyramidStatus), "G3EXP006" },
+            { typeof(TerrainTileUpdateResult), "G3EXP006" },
         };
 
         static string GetExperimentalDiagnosticId(MemberInfo member)

@@ -1220,6 +1220,506 @@ namespace geometry3Sharp.Tests
                     g[i, j] = 2.0 * Math.Sin(i * 0.23) * Math.Cos(j * 0.19) + 0.6 * (rng.NextDouble() * 2.0 - 1.0);
             return g;
         }
+
+        // ---- Stage 3: Incremental digging (UpdateRegion) ----
+
+        static ulong HashFullState(TerrainTilePyramid p)
+        {
+            ulong h = 14695981039346656037UL;
+            void Mix(long v) { unchecked { h = (h ^ (ulong)v) * 1099511628211UL; } }
+            void MixD(double d) => Mix(double.IsNaN(d) ? 0x7FF8000000000000L : BitConverter.DoubleToInt64Bits(d == 0 ? 0.0 : d));
+            void MixArr(int[] a)
+            {
+                if (a == null) { Mix(-1); return; }
+                Mix(a.Length);
+                for (int i = 0; i < a.Length; ++i) Mix(a[i]);
+            }
+            void MixMesh(DMesh3 m)
+            {
+                Mix(m.MaxVertexID); Mix(m.VertexCount);
+                for (int v = 0; v < m.MaxVertexID; ++v) {
+                    Mix(m.IsVertex(v) ? 1 : 0);
+                    if (m.IsVertex(v)) { Vector3d pt = m.GetVertex(v); MixD(pt.x); MixD(pt.y); MixD(pt.z); }
+                }
+                Mix(m.MaxTriangleID); Mix(m.TriangleCount);
+                for (int t = 0; t < m.MaxTriangleID; ++t) {
+                    Mix(m.IsTriangle(t) ? 1 : 0);
+                    if (m.IsTriangle(t)) { Index3i tr = m.GetTriangle(t); Mix(tr.a); Mix(tr.b); Mix(tr.c); }
+                }
+            }
+            Mix(p.TilesX); Mix(p.TilesY); Mix(p.LevelCount);
+            MixD(p.SharedDatumZ);
+            for (int sy = 1; sy < p.TilesY; ++sy)
+                for (int tx = 0; tx < p.TilesX; ++tx)
+                    MixD(p.SeamBottomH[tx, sy]);
+            for (int ty = 0; ty < p.TilesY; ++ty)
+                for (int sx = 1; sx < p.TilesX; ++sx)
+                    MixD(p.SeamBottomV[sx, ty]);
+            for (int l = 0; l < p.LevelCount; ++l) {
+                for (int sy = 1; sy < p.TilesY; ++sy)
+                    for (int tx = 0; tx < p.TilesX; ++tx) {
+                        MixArr(p.BaseSeamsH[l][tx, sy]);
+                        MixArr(p.ActiveSeamsH[l][tx, sy]);
+                        Mix(p.HadRescueH[l][tx, sy] ? 1 : 0);
+                    }
+                for (int ty = 0; ty < p.TilesY; ++ty)
+                    for (int sx = 1; sx < p.TilesX; ++sx) {
+                        MixArr(p.BaseSeamsV[l][sx, ty]);
+                        MixArr(p.ActiveSeamsV[l][sx, ty]);
+                        Mix(p.HadRescueV[l][sx, ty] ? 1 : 0);
+                    }
+                for (int ty = 0; ty < p.TilesY; ++ty)
+                    for (int tx = 0; tx < p.TilesX; ++tx) {
+                        TerrainTile t = p.GetTile(tx, ty, l);
+                        Mix(t.TileX); Mix(t.TileY); Mix(t.Level);
+                        Mix(t.CellX0); Mix(t.CellY0); Mix(t.CellX1); Mix(t.CellY1);
+                        Mix(t.HasData ? 1 : 0);
+                        MixD(t.GuaranteedError); MixD(t.SurfaceError); MixD(t.NodeError);
+                        MixD(t.TileOrigin.x); MixD(t.TileOrigin.y); MixD(t.TileOrigin.z);
+                        MixMesh(t.SurfaceMesh);
+                        MixMesh(t.MeshWithWalls);
+                    }
+            }
+            return h;
+        }
+
+        static void AssertBitIdenticalToFullRebuild(TerrainTilePyramid inc, HeightGrid g, int tileSize, int levels, double eps, bool wallLocked = true, bool fullCheck = true)
+        {
+            TerrainTilePyramid full = Run(g, tileSize, levels, eps, wallLocked);
+            Assert.Equal(full.TilesX, inc.TilesX);
+            Assert.Equal(full.TilesY, inc.TilesY);
+            Assert.Equal(full.LevelCount, inc.LevelCount);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(full.SharedDatumZ), BitConverter.DoubleToInt64Bits(inc.SharedDatumZ));
+            for (int sy = 1; sy < full.TilesY; ++sy)
+                for (int tx = 0; tx < full.TilesX; ++tx) {
+                    double fa = full.SeamBottomH[tx, sy], ia = inc.SeamBottomH[tx, sy];
+                    Assert.Equal(double.IsNaN(fa), double.IsNaN(ia));
+                    if (!double.IsNaN(fa)) Assert.Equal(BitConverter.DoubleToInt64Bits(fa), BitConverter.DoubleToInt64Bits(ia));
+                }
+            for (int ty = 0; ty < full.TilesY; ++ty)
+                for (int sx = 1; sx < full.TilesX; ++sx) {
+                    double fa = full.SeamBottomV[sx, ty], ia = inc.SeamBottomV[sx, ty];
+                    Assert.Equal(double.IsNaN(fa), double.IsNaN(ia));
+                    if (!double.IsNaN(fa)) Assert.Equal(BitConverter.DoubleToInt64Bits(fa), BitConverter.DoubleToInt64Bits(ia));
+                }
+            for (int l = 0; l < full.LevelCount; ++l) {
+                for (int sy = 1; sy < full.TilesY; ++sy)
+                    for (int tx = 0; tx < full.TilesX; ++tx) {
+                        Assert.Equal(full.BaseSeamsH[l][tx, sy], inc.BaseSeamsH[l][tx, sy]);
+                        Assert.Equal(full.ActiveSeamsH[l][tx, sy], inc.ActiveSeamsH[l][tx, sy]);
+                        Assert.Equal(full.HadRescueH[l][tx, sy], inc.HadRescueH[l][tx, sy]);
+                    }
+                for (int ty = 0; ty < full.TilesY; ++ty)
+                    for (int sx = 1; sx < full.TilesX; ++sx) {
+                        Assert.Equal(full.BaseSeamsV[l][sx, ty], inc.BaseSeamsV[l][sx, ty]);
+                        Assert.Equal(full.ActiveSeamsV[l][sx, ty], inc.ActiveSeamsV[l][sx, ty]);
+                        Assert.Equal(full.HadRescueV[l][sx, ty], inc.HadRescueV[l][sx, ty]);
+                    }
+            }
+            Assert.Equal(HashFullState(full), HashFullState(inc));
+            if (fullCheck) {
+                AssertValidTileSurfaceAndWalls(inc, g);
+                Assert.Null(CheckSameLevelSeams(inc, g));
+                AssertCrossLevelWallsCoverAllPairs(inc, g);
+            }
+        }
+
+        [Fact]
+        public void UpdateRegion_InteriorAndStripEdge_MinimalRebuildAndBitIdentical()
+        {
+            // Interior dig inside tile (1,1) touches zero seams and keeps untouched tile objects.
+            HeightGrid g = HillsAndCliffs(49, 49);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 3, eps: 0.15);
+            TerrainTile untouched00 = p.GetTile(0, 0, 0);
+            for (int j = 20; j <= 24; ++j)
+                for (int i = 20; i <= 24; ++i)
+                    g[i, j] -= 2.0;
+            TerrainTileUpdateResult r1 = p.UpdateRegion(20, 20, 24, 24);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r1.Status);
+            Assert.Equal(0, r1.RebuiltSeams);
+            Assert.Equal(0, r1.ChangedSeams);
+            Assert.Equal(3, r1.RebuiltTiles);
+            Assert.Equal(3, r1.RebuiltWallMeshes);
+            Assert.Equal(new[] { new Index3i(1, 1, 0), new Index3i(1, 1, 1), new Index3i(1, 1, 2) }, r1.RebuiltTileCoords);
+            Assert.Same(untouched00, p.GetTile(0, 0, 0));
+            AssertBitIdenticalToFullRebuild(p, g, 16, 3, 0.15);
+
+            // Tiny bump at i=15 (1 cell west of seam x=16) inside flat grid (with fixed +/-1 bounds far away
+            // so SharedDatumZ stays 0.0): seam strip is recomputed, base seam stays unchanged, and neighbor (1,1) is NOT rebuilt.
+            var gf = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+            gf[0, 32] = 1.0;
+            gf[0, 31] = -1.0;
+            TerrainTilePyramid pf = Run(gf, tileSize: 16, levels: 3, eps: 0.1);
+            TerrainTile neighbor = pf.GetTile(1, 1, 0);
+            gf[15, 24] = 0.01;
+            TerrainTileUpdateResult rf = pf.UpdateRegion(15, 24, 15, 24);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rf.Status);
+            Assert.Equal(3, rf.RebuiltSeams);
+            Assert.Equal(0, rf.ChangedSeams);
+            Assert.Equal(3, rf.RebuiltTiles);
+            Assert.Same(neighbor, pf.GetTile(1, 1, 0));
+            AssertBitIdenticalToFullRebuild(pf, gf, 16, 3, 0.1);
+
+            // Raising i=15 by +2.0 changes the seam and forces neighbor (1,1) to rebuild too.
+            gf[15, 24] = 2.0;
+            TerrainTileUpdateResult rf2 = pf.UpdateRegion(15, 24, 15, 24);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rf2.Status);
+            Assert.True(rf2.ChangedSeams >= 1);
+            Assert.Equal(6, rf2.RebuiltTiles);
+            Assert.NotSame(neighbor, pf.GetTile(1, 1, 0));
+            AssertBitIdenticalToFullRebuild(pf, gf, 16, 3, 0.1);
+        }
+
+        [Fact]
+        public void UpdateRegion_CrossSeamAndCornerDig_MatchesFullRebuild()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 3, eps: 0.15);
+
+            // Across vertical seam x=16 (touches tiles (0,1) and (1,1)).
+            for (int j = 20; j <= 24; ++j)
+                for (int i = 15; i <= 17; ++i)
+                    g[i, j] -= 3.0;
+            TerrainTileUpdateResult rSeam = p.UpdateRegion(15, 20, 17, 24);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rSeam.Status);
+            Assert.Equal(6, rSeam.RebuiltTiles);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 3, 0.15);
+
+            // Across 4-tile corner (16,16) (touches tiles (0,0), (1,0), (0,1), (1,1)).
+            for (int j = 15; j <= 17; ++j)
+                for (int i = 15; i <= 17; ++i)
+                    g[i, j] += 4.5;
+            TerrainTileUpdateResult rCorner = p.UpdateRegion(15, 15, 17, 17);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rCorner.Status);
+            Assert.Equal(12, rCorner.RebuiltTiles);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 3, 0.15);
+        }
+
+        [Fact]
+        public void UpdateRegion_DatumShift_UpdatesUntouchedOriginsWithoutRetriangulation()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+            double origDatum = p.SharedDatumZ;
+            TerrainTile old00 = p.GetTile(0, 0, 0);
+
+            // Lower global minZ inside tile (1,1).
+            g[22, 22] = -100.0;
+            TerrainTileUpdateResult r1 = p.UpdateRegion(22, 22, 22, 22);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r1.Status);
+            Assert.NotEqual(origDatum, p.SharedDatumZ);
+            Assert.Equal(2, r1.RebuiltTiles);
+            Assert.Same(old00.SurfaceMesh, p.GetTile(0, 0, 0).SurfaceMesh);
+            Assert.Same(old00.MeshWithWalls, p.GetTile(0, 0, 0).MeshWithWalls);
+            Assert.Equal(p.SharedDatumZ, p.GetTile(0, 0, 0).TileOrigin.z);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            // Raise global maxZ inside tile (1,1).
+            g[23, 23] = 200.0;
+            TerrainTileUpdateResult r2 = p.UpdateRegion(23, 23, 23, 23);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r2.Status);
+            Assert.Equal(2, r2.RebuiltTiles);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            // Mask both extremes to NaN so SharedDatumZ rebounds.
+            g[22, 22] = double.NaN;
+            g[23, 23] = double.NaN;
+            TerrainTileUpdateResult r3 = p.UpdateRegion(22, 22, 23, 23);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r3.Status);
+            Assert.Equal(origDatum, p.SharedDatumZ);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+        }
+
+        [Fact]
+        public void UpdateRegion_WallBottomOnlyChange_RebuildsNeighborWallsReusingSurface()
+        {
+            // Flat 33x17 grid with g[16,8]=-5 already present on the seam via valid east cells (16,7) and (16,8).
+            // Marking g[15,8]=NaN initially suppresses (16,8) from SeamBottomV[1,0]; restoring g[15,8]=0 drops
+            // SeamBottomV[1,0] from -0.8 to -5.8 without changing BaseSeamsV[L][1,0] = [0, 7, 8, 9, 16].
+            var g = new HeightGrid(new double[33 * 17], 33, 17, 0, 0, 1.0);
+            g[16, 8] = -5.0;
+            g[15, 8] = double.NaN;
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.1);
+            Assert.Equal(-0.8, p.SeamBottomV[1, 0]);
+            Assert.Equal(new[] { 0, 7, 8, 9, 16 }, p.BaseSeamsV[0][1, 0]);
+            TerrainTile east0 = p.GetTile(1, 0, 0);
+
+            g[15, 8] = 0.0;
+            TerrainTileUpdateResult r = p.UpdateRegion(15, 8, 15, 8);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, r.Status);
+            Assert.Equal(0, r.ChangedSeams);
+            Assert.Equal(2, r.RebuiltTiles);       // only west tile (0,0) across L0/L1
+            Assert.Equal(4, r.RebuiltWallMeshes);  // both west (0,0) and east (1,0) across L0/L1
+            Assert.Equal(-5.8, p.SeamBottomV[1, 0]);
+            Assert.Same(east0.SurfaceMesh, p.GetTile(1, 0, 0).SurfaceMesh);
+            Assert.NotSame(east0.MeshWithWalls, p.GetTile(1, 0, 0).MeshWithWalls);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.1);
+
+            // Reverse: masking g[15,8]=NaN again raises SeamBottomV[1,0] back to -0.8 while reusing east SurfaceMesh.
+            TerrainTile east1 = p.GetTile(1, 0, 0);
+            g[15, 8] = double.NaN;
+            TerrainTileUpdateResult rBack = p.UpdateRegion(15, 8, 15, 8);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rBack.Status);
+            Assert.Equal(0, rBack.ChangedSeams);
+            Assert.Equal(2, rBack.RebuiltTiles);
+            Assert.Equal(4, rBack.RebuiltWallMeshes);
+            Assert.Same(east1.SurfaceMesh, p.GetTile(1, 0, 0).SurfaceMesh);
+            Assert.Equal(-0.8, p.SeamBottomV[1, 0]);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.1);
+        }
+
+        [Fact]
+        public void UpdateRegion_NoDataHolesAndAllNoDataAtomicRollback()
+        {
+            HeightGrid g = HillsAndCliffs(49, 49, withNoData: true);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+
+            // Punch a new NaN hole crossing vertical seam x=32, then restore it.
+            var saved = new double[5, 5];
+            for (int j = 0; j < 5; ++j)
+                for (int i = 0; i < 5; ++i) {
+                    saved[i, j] = g[30 + i, 20 + j];
+                    g[30 + i, 20 + j] = double.NaN;
+                }
+            TerrainTileUpdateResult rHole = p.UpdateRegion(30, 20, 34, 24);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rHole.Status);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            for (int j = 0; j < 5; ++j)
+                for (int i = 0; i < 5; ++i)
+                    g[30 + i, 20 + j] = saved[i, j];
+            TerrainTileUpdateResult rFill = p.UpdateRegion(30, 20, 34, 24);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rFill.Status);
+            AssertBitIdenticalToFullRebuild(p, g, 16, 2, 0.15);
+
+            // Turning the entire grid NoData must return NoData and leave the prior pyramid intact.
+            ulong beforeHash = HashFullState(p);
+            for (int k = 0; k < g.Z.Length; ++k) g.Z[k] = double.NaN;
+            TerrainTileUpdateResult rEmpty = p.UpdateRegion(0, 0, g.NX - 1, g.NY - 1);
+            Assert.Equal(TerrainTilePyramidStatus.NoData, rEmpty.Status);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, p.Status);
+            Assert.Equal(beforeHash, HashFullState(p));
+        }
+
+        [Fact]
+        public void UpdateRegion_RescueComponentAndSpillRestart_MatchesFullRebuild()
+        {
+            // Case A: Rough terrain with plain E2 has coupled HadRescue seams; digging inside a rescued tile
+            // must expand across the coupled HadRescue component and match a fresh full rebuild bit-for-bit.
+            HeightGrid gr = MakeRoughTerrain(65, 65, 7);
+            TerrainTilePyramid pr = Run(gr, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false);
+            Assert.True(pr.TotalRescuePasses >= 1);
+            int rescueTx = -1, rescueTy = -1;
+            for (int l = 0; l < pr.LevelCount && rescueTx < 0; ++l) {
+                for (int ty = 0; ty < pr.TilesY && rescueTx < 0; ++ty)
+                    for (int sx = 1; sx < pr.TilesX; ++sx)
+                        if (pr.HadRescueV[l][sx, ty]) { rescueTx = sx; rescueTy = ty; break; }
+                for (int sy = 1; sy < pr.TilesY && rescueTx < 0; ++sy)
+                    for (int tx = 0; tx < pr.TilesX; ++tx)
+                        if (pr.HadRescueH[l][tx, sy]) { rescueTx = tx; rescueTy = sy; break; }
+            }
+            Assert.True(rescueTx >= 0);
+            int ci = rescueTx * 16 + 8, cj = rescueTy * 16 + 8;
+            gr[ci, cj] -= 1.25;
+            TerrainTileUpdateResult rr = pr.UpdateRegion(ci, cj, ci, cj);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rr.Status);
+            Assert.True(rr.RebuiltTiles > pr.LevelCount, "Expected HadRescue expansion to rebuild coupled neighbor(s)");
+            AssertBitIdenticalToFullRebuild(pr, gr, 16, 3, 0.15, wallLocked: false);
+
+            // Case B: Spill outside comp on DIAG 1 counterexample (start flat -> inject tile (0,0) spikes
+            // so initial seed is tile (0,0) only, rescue spills onto a boundary seam, and restart matches full rebuild).
+            HeightGrid diag = Diag1CounterexampleGrid();
+            var gd = new HeightGrid(new double[9 * 9], 9, 9, 0, 0, 1.0);
+            TerrainTilePyramid pd = Run(gd, tileSize: 4, levels: 3, eps: 0.15, wallLocked: false);
+            Assert.Equal(0, pd.TotalRescuePasses);
+            // Copy all non-seam interior/outer nodes of tile (0,0) and then remaining nodes in two stages.
+            for (int j = 0; j < 9; ++j)
+                for (int i = 0; i < 9; ++i)
+                    if (i <= 3 && j <= 3) gd[i, j] = diag[i, j];
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pd.UpdateRegion(0, 0, 3, 3).Status);
+            AssertBitIdenticalToFullRebuild(pd, gd, 4, 3, 0.15, wallLocked: false);
+            // Inject the remaining tile (1,1) / outer values (excluding seam 4 so the edit is interior to tile (1,1) etc.).
+            for (int j = 0; j < 9; ++j)
+                for (int i = 0; i < 9; ++i)
+                    if (i >= 5 && j >= 5) gd[i, j] = diag[i, j];
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pd.UpdateRegion(5, 5, 8, 8).Status);
+            AssertBitIdenticalToFullRebuild(pd, gd, 4, 3, 0.15, wallLocked: false);
+            // Inject remaining heights to reach full DIAG 1 counterexample.
+            for (int j = 0; j < 9; ++j)
+                for (int i = 0; i < 9; ++i)
+                    gd[i, j] = diag[i, j];
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pd.UpdateRegion(0, 0, 8, 8).Status);
+            AssertBitIdenticalToFullRebuild(pd, gd, 4, 3, 0.15, wallLocked: false);
+            // Now flatten back to 0 inside tile (0,0) to verify rescue teardown matches full rebuild.
+            for (int j = 0; j <= 3; ++j)
+                for (int i = 0; i <= 3; ++i)
+                    gd[i, j] = 0.0;
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pd.UpdateRegion(0, 0, 3, 3).Status);
+            AssertBitIdenticalToFullRebuild(pd, gd, 4, 3, 0.15, wallLocked: false);
+            // Case C: True spill outside comp on rough 33x33 (seed=34) adds a brand-new rescue on L1 V(1,1)
+            // and triggers spilledOutside restart, matching fresh Compute() bit-for-bit.
+            HeightGrid gs = MakeRoughTerrain(33, 33, 34);
+            TerrainTilePyramid ps = Run(gs, tileSize: 16, levels: 3, eps: 0.15, wallLocked: false);
+            bool hadBefore = ps.HadRescueV[1][1, 1];
+            gs[13, 13] -= 3.5;
+            TerrainTileUpdateResult rs = ps.UpdateRegion(13, 13, 13, 13);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rs.Status);
+            Assert.False(hadBefore);
+            Assert.True(ps.HadRescueV[1][1, 1]);
+            Assert.True(rs.RescuePasses >= 1);
+            Assert.True(rs.RebuiltTiles > ps.LevelCount);
+            AssertBitIdenticalToFullRebuild(ps, gs, 16, 3, 0.15, wallLocked: false);
+        }
+
+        [Fact]
+        public void UpdateRegion_ValidationNoOpCancelAndDeterminism()
+        {
+            // Calling before Compute() fails cleanly.
+            var uninit = new TerrainTilePyramid();
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, uninit.UpdateRegion(0, 0, 1, 1).Status);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, uninit.UpdateRegion(new AxisAlignedBox2d(0, 0, 1, 1)).Status);
+
+            HeightGrid g = HillsAndCliffs(49, 49, withNoData: true);
+            TerrainTilePyramid p = Run(g, tileSize: 16, levels: 2, eps: 0.15);
+            ulong stableHash = HashFullState(p);
+
+            // Invalid bounds leave state unchanged.
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(5, 0, 4, 5).Status);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(0, 5, 5, 4).Status);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(new AxisAlignedBox2d(double.NaN, 0, 1, 1)).Status);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(new AxisAlignedBox2d(double.PositiveInfinity, 0, 1, 1)).Status);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(new AxisAlignedBox2d(5, 0, 1, 1)).Status);
+
+            // Mutated pyramid settings or grid metadata return InvalidInput without corrupting prior state.
+            p.TileSize = 8;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(0, 0, 4, 4).Status);
+            p.TileSize = 16;
+            p.LevelCount = 3;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(0, 0, 4, 4).Status);
+            p.LevelCount = 2;
+            p.HeightError = 0.5;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(0, 0, 4, 4).Status);
+            p.HeightError = 0.15;
+            g.X0 = 10.0;
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(0, 0, 4, 4).Status);
+            g.X0 = 0.0;
+            p.Grid = HillsAndCliffs(49, 49, withNoData: true);
+            Assert.Equal(TerrainTilePyramidStatus.InvalidInput, p.UpdateRegion(0, 0, 4, 4).Status);
+            p.Grid = g;
+            Assert.Equal(stableHash, HashFullState(p));
+
+            // Disjoint regions are Ok no-ops.
+            TerrainTileUpdateResult rNoOp1 = p.UpdateRegion(-10, 0, -1, 5);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rNoOp1.Status);
+            Assert.Equal(0, rNoOp1.RebuiltTiles);
+            Assert.Equal(0, rNoOp1.RebuiltSeams);
+            TerrainTileUpdateResult rNoOp2 = p.UpdateRegion(new AxisAlignedBox2d(100, 100, 120, 120));
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rNoOp2.Status);
+            Assert.Equal(0, rNoOp2.RebuiltTiles);
+            Assert.Equal(stableHash, HashFullState(p));
+
+            // Cancellation during UpdateRegion leaves the previous pyramid completely intact (atomic).
+            for (int j = 20; j <= 24; ++j)
+                for (int i = 20; i <= 24; ++i)
+                    g[i, j] -= 2.5;
+            int polls = 0;
+            p.CancelF = () => Interlocked.Increment(ref polls) >= 1;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(20, 20, 24, 24).Status);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, p.Status);
+            Assert.Equal(stableHash, HashFullState(p));
+
+            // Cancel mid-update (after initial check) with a valid datum-shifting edit is also atomic.
+            g[40, 40] = -100.0;
+            polls = 0;
+            p.CancelF = () => Interlocked.Increment(ref polls) >= 4;
+            Assert.Equal(TerrainTilePyramidStatus.Cancelled, p.UpdateRegion(15, 15, 40, 40).Status);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, p.Status);
+            Assert.Equal(stableHash, HashFullState(p));
+
+            // Determinism across parallel, serial forward, reverse, and shuffled order.
+            p.CancelF = null;
+            TerrainTilePyramid pPar = Run(HillsAndCliffs(49, 49, withNoData: true), 16, 2, 0.15);
+            for (int j = 15; j <= 24; ++j)
+                for (int i = 15; i <= 24; ++i)
+                    pPar.Grid[i, j] -= 2.5;
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pPar.UpdateRegion(15, 15, 24, 24).Status);
+            ulong hRef = HashFullState(pPar);
+            AssertBitIdenticalToFullRebuild(pPar, pPar.Grid, 16, 2, 0.15);
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (int order in new[] { 0, -1, 42 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    TerrainTilePyramid ps = Run(HillsAndCliffs(49, 49, withNoData: true), 16, 2, 0.15);
+                    for (int j = 15; j <= 24; ++j)
+                        for (int i = 15; i <= 24; ++i)
+                            ps.Grid[i, j] -= 2.5;
+                    Assert.Equal(TerrainTilePyramidStatus.Ok, ps.UpdateRegion(15, 15, 24, 24).Status);
+                    Assert.Equal(hRef, HashFullState(ps));
+                }
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+                gParallel.SerialOrderOnThisThread = prevOrder;
+            }
+        }
+
+        [Fact]
+        public void UpdateRegion_WorldBoxUtmSingleTileAndSequentialEdits_MatchFullRebuild()
+        {
+            // UTM + non-dyadic cell size using AxisAlignedBox2d overload.
+            double x0 = 565626.500269071, y0 = 4909493.4995900635, cell = 0.3;
+            HeightGrid gUtm = HillsAndCliffs(49, 49, x0, y0, cell);
+            TerrainTilePyramid pUtm = Run(gUtm, tileSize: 16, levels: 2, eps: 0.15);
+            for (int j = 14; j <= 18; ++j)
+                for (int i = 14; i <= 18; ++i)
+                    gUtm[i, j] -= 1.8;
+            var box = new AxisAlignedBox2d(x0 + 14 * cell, y0 + 14 * cell, x0 + 18 * cell, y0 + 18 * cell);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pUtm.UpdateRegion(box).Status);
+            AssertBitIdenticalToFullRebuild(pUtm, gUtm, 16, 2, 0.15);
+            // Non-dyadic cell=0.3 at ~4.9e6 m introduces at most ~1 float32 ULP between different tile origins.
+            Assert.True(MaxFloat32ReconstructedGap(pUtm, gUtm) <= 1e-6);
+
+            // Fractional upper bound (15.5) covers cell 15 whose east corner is seam node 16 (ceiling vs floor).
+            gUtm[16, 10] += 5.0;
+            var ceilBox = new AxisAlignedBox2d(x0 + 15 * cell, y0 + 10 * cell, x0 + 15.5 * cell, y0 + 10 * cell);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, pUtm.UpdateRegion(ceilBox).Status);
+            AssertBitIdenticalToFullRebuild(pUtm, gUtm, 16, 2, 0.15);
+
+            // Single-tile pyramid update.
+            HeightGrid gOne = HillsAndCliffs(33, 33, 100, 200, 2.0);
+            TerrainTilePyramid pOne = Run(gOne, tileSize: 64, levels: 2, eps: 0.25);
+            for (int j = 10; j <= 14; ++j)
+                for (int i = 10; i <= 14; ++i)
+                    gOne[i, j] += 3.0;
+            TerrainTileUpdateResult rOne = pOne.UpdateRegion(10, 10, 14, 14);
+            Assert.Equal(TerrainTilePyramidStatus.Ok, rOne.Status);
+            Assert.Equal(0, rOne.RebuiltSeams);
+            Assert.Equal(2, rOne.RebuiltTiles);
+            AssertBitIdenticalToFullRebuild(pOne, gOne, 64, 2, 0.25);
+
+            // Sequential multi-dig sequence on 49x49 grid (all checked bit-for-bit against fresh Compute).
+            HeightGrid gSeq = HillsAndCliffs(49, 49);
+            TerrainTilePyramid pSeq = Run(gSeq, tileSize: 16, levels: 2, eps: 0.15);
+            var edits = new[] {
+                (20, 20, 24, 24, -1.5),
+                (15, 30, 17, 34, 2.2),
+                (31, 31, 33, 33, -4.0),
+                (0, 0, 5, 5, 1.0),
+                (20, 20, 24, 24, 1.5),
+            };
+            foreach (var (i0, j0, i1, j1, dz) in edits) {
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i)
+                        gSeq[i, j] += dz;
+                Assert.Equal(TerrainTilePyramidStatus.Ok, pSeq.UpdateRegion(i0, j0, i1, j1).Status);
+                AssertBitIdenticalToFullRebuild(pSeq, gSeq, 16, 2, 0.15, fullCheck: false);
+            }
+            AssertValidTileSurfaceAndWalls(pSeq, gSeq);
+            Assert.Null(CheckSameLevelSeams(pSeq, gSeq));
+            AssertCrossLevelWallsCoverAllPairs(pSeq, gSeq);
+        }
     }
 }
 #pragma warning restore G3EXP006
