@@ -41,10 +41,12 @@ static partial class Program
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
         if (s > 20) Defect("apply_over_20s", s);
-        if (!ok) { refused = string.IsNullOrEmpty(repair.ResultReason) ? "apply false" : repair.ResultReason; return; }
+        if (!ok) { CompareWithOld(mesh, null); refused = string.IsNullOrEmpty(repair.ResultReason) ? "apply false" : repair.ResultReason; return; }
         if (result == null || result.TriangleCount == 0) { Defect("result_empty", 1); return; }
         string notClean = MeshRobustRepair.NotCleanReason(result, true);
         if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Defect("apply_true_not_clean", 1); }
         row["vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+        row["losses"] = repair.ResultLosses.ToString();
+        CompareWithOld(mesh, result);
     }
 }

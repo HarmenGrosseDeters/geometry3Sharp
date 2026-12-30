@@ -1,0 +1,444 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+
+namespace g3
+{
+	public class PolyLine2d : IEnumerable<Vector2d>
+	{
+		protected List<Vector2d> vertices;
+		public int Timestamp;
+
+		public PolyLine2d() {
+			vertices = new List<Vector2d>();
+			Timestamp = 0;
+		}
+
+		public PolyLine2d(PolyLine2d copy)
+		{
+			vertices = new List<Vector2d>(copy.vertices);
+			Timestamp = 0;
+		}
+
+        public PolyLine2d(Polygon2d copy, bool bDuplicateFirstLast)
+		{
+            vertices = new List<Vector2d>(copy.VerticesItr(bDuplicateFirstLast));
+            Timestamp = 0;
+		}
+
+        public PolyLine2d(IList<Vector2d> copy)
+        {
+            vertices = new List<Vector2d>(copy);
+            Timestamp = 0;
+        }
+
+        public PolyLine2d(IEnumerable<Vector2d> copy)
+        {
+            vertices = new List<Vector2d>(copy);
+            Timestamp = 0;
+        }
+
+        public PolyLine2d(Vector2d[] v)
+		{
+			vertices = new List<Vector2d>(v);
+			Timestamp = 0;
+		}
+		public PolyLine2d(VectorArray2d v)
+		{
+			vertices = new List<Vector2d>(v.AsVector2d());
+			Timestamp = 0;
+		}
+
+
+		public Vector2d this[int key]
+		{
+			get { return vertices[key]; }
+			set { vertices[key] = value; Timestamp++; }
+		}
+
+		public Vector2d Start {
+			get { return vertices[0]; }
+		}
+		public Vector2d End {
+			get { return vertices[vertices.Count-1]; }
+		}
+
+
+		public ReadOnlyCollection<Vector2d> Vertices {
+			get { return vertices.AsReadOnly(); }
+		}
+
+		public int VertexCount
+		{
+			get { return vertices.Count; }
+		}
+
+		public virtual void AppendVertex(Vector2d v)
+		{
+			vertices.Add(v);
+			Timestamp++; 
+		}
+
+		public virtual void AppendVertices(IEnumerable<Vector2d> v) 
+		{
+			// (read first: v may run over this polyline itself, which cannot grow while it is read)
+			vertices.AddRange(v as ICollection<Vector2d> ?? new List<Vector2d>(v));
+			Timestamp++;
+		}
+
+		internal void ClearVertices()
+		{
+			vertices.Clear();
+			Timestamp++;
+		}
+
+
+		public virtual void Reverse()
+		{
+			vertices.Reverse();
+			Timestamp++;
+		}
+
+
+		public Vector2d GetTangent(int i)
+		{
+			if (i == 0)
+				return (vertices[1] - vertices[0]).Normalized;
+			else if (i == vertices.Count - 1)
+				return (vertices[vertices.Count - 1] - vertices[vertices.Count - 2]).Normalized;
+			else
+				return (vertices[i + 1] - vertices[i - 1]).Normalized;
+		}
+
+        public Vector2d GetNormal(int i)
+        {
+            return GetTangent(i).Perp;
+        }
+
+
+        public AxisAlignedBox2d GetBounds() {
+			if ( vertices.Count == 0 )
+				return AxisAlignedBox2d.Empty;
+			AxisAlignedBox2d box = new AxisAlignedBox2d(vertices[0]);
+			for ( int i = 1; i < vertices.Count; ++i )
+				box.Contain(vertices[i]);
+			return box;
+		}
+		public AxisAlignedBox2d Bounds {
+			get { return GetBounds(); }
+		}
+
+
+        public double DistanceSquared(Vector2d point)
+        {
+            if (vertices.Count == 1)
+                return vertices[0].DistanceSquared(point);
+            double fNearestSqr = Double.MaxValue;
+            for ( int i = 0; i < vertices.Count-1; ++i ) {
+                Segment2d seg = new Segment2d(vertices[i], vertices[i + 1]);
+                double d = seg.DistanceSquared(point);
+                if (d < fNearestSqr)
+                    fNearestSqr = d;
+            }
+            return fNearestSqr;
+        }
+
+
+        public Segment2d Segment(int iSegment)
+        {
+            return new Segment2d(vertices[iSegment], vertices[iSegment+1]);
+        }
+
+        public IEnumerable<Segment2d> SegmentItr() {
+			for ( int i = 0; i < vertices.Count-1; ++i )
+				yield return new Segment2d( vertices[i], vertices[i+1] );
+		}
+
+		public IEnumerator<Vector2d> GetEnumerator() {
+			return vertices.GetEnumerator();
+		}
+		IEnumerator IEnumerable.GetEnumerator() {
+			return vertices.GetEnumerator();
+		}
+
+
+        [System.Obsolete("This method name is confusing. Will remove in future. Use ArcLength instead")]
+        public double Length { get { return ArcLength; } }
+        public double ArcLength {
+            get {
+                double fLength = 0;
+                int N = vertices.Count;
+                for (int i = 0; i < N - 1; ++i)
+                    fLength += vertices[i].Distance(vertices[i + 1]);
+                return fLength;
+            }
+        }
+
+
+        /// <summary>
+        /// Offset each point by dist along vertex normal direction (ie tangent-perp)
+        /// </summary>
+        public void VertexOffset(double dist)
+        {
+            Vector2d[] newv = new Vector2d[vertices.Count];
+            for (int k = 0; k < vertices.Count; ++k)
+                newv[k] = vertices[k] + dist * GetNormal(k);
+            for (int k = 0; k < vertices.Count; ++k)
+                vertices[k] = newv[k];
+            Timestamp++;
+        }
+
+
+        /// <summary>
+        /// make polyline shorter by dist length, by removing from front
+        /// </summary>
+        public bool TrimStart(double dist)
+        {
+            int NV = vertices.Count;
+            int vi = 0;
+            double next_len = vertices[vi].Distance(vertices[vi + 1]);
+            double accum_len = 0;
+            // (an edge that is used up, or has no length, goes as a whole: else it stayed as an edge of no length, and
+            // the next trim divided by it)
+            while (vi < NV-2 && (next_len == 0 || (accum_len+next_len) <= dist)) {
+                accum_len += next_len;
+                vi++;
+                next_len = vertices[vi].Distance(vertices[vi + 1]);
+            }
+            if (vi == NV-2 && (accum_len+next_len) <= dist)
+                return false;
+            double t = (dist - accum_len) / next_len;
+            Vector2d pt = t == 0 ? vertices[vi] : Segment(vi).PointBetween(t);
+            if (vi > 0)
+                vertices.RemoveRange(0, vi);
+            vertices[0] = pt;
+            Timestamp++;
+            return true;
+        }
+
+        /// <summary>
+        /// make polyline shorter by dist length, by removing from end
+        /// </summary>
+        public bool TrimEnd(double dist)
+        {
+            int NV = vertices.Count;
+            int vi = NV-1;
+            double next_len = vertices[vi].Distance(vertices[vi-1]);
+            double accum_len = 0;
+            while (vi > 1 && (next_len == 0 || (accum_len + next_len) <= dist)) {
+                accum_len += next_len;
+                vi--;
+                next_len = vertices[vi].Distance(vertices[vi-1]);
+            }
+            if (vi == 1 && (accum_len + next_len) <= dist)
+                return false;
+            double t = (dist - accum_len) / next_len;
+            Vector2d pt = t == 0 ? vertices[vi] : Segment(vi-1).PointBetween(1-t);
+            if (vi < NV-1)
+                vertices.RemoveRange(vi, (NV-1)-vi);
+            vertices[vi] = pt;
+            Timestamp++;
+            return true;
+        }
+
+        /// <summary>
+        /// make polyline shorter by removing each_end_dist from start and end
+        /// </summary>
+        public bool Trim(double each_end_dist)
+        {
+            if (ArcLength <= 2 * each_end_dist)
+                return false;
+            // trim a copy, so a refusal (rounding at almost the full length) leaves the polyline as it was
+            PolyLine2d trimmed = new PolyLine2d(this);
+            if (trimmed.TrimEnd(each_end_dist) == false || trimmed.TrimStart(each_end_dist) == false)
+                return false;
+            vertices.Clear();      // in place: the Vertices view stays valid
+            vertices.AddRange(trimmed.vertices);
+            Timestamp++;
+            return true;
+        }
+
+
+
+        // Douglas-Peucker: marks the vertices of v[j] to v[k] that are part of the simplified polyline
+        static protected void simplifyDP(double tol, Vector2d[] v, int j, int k, bool[] mk)
+        {
+            PolySimplification2.simplifyDP(tol, v, j, k, mk);
+        }
+
+
+
+		/// <summary>
+		/// Removes vertices closer than clusterTol to the one kept before, then those that Douglas-Peucker finds within
+		/// lineDeviationTol of the line. With bSimplifyStraightLines = false the points of a straight stretch (on the
+		/// segment between the points before and after) are kept, the second step removes only the others
+		/// </summary>
+		public virtual void Simplify(double clusterTol = 0.0001,
+							  double lineDeviationTol = 0.01,
+							  bool bSimplifyStraightLines = true)
+		{
+			int n = vertices.Count;
+
+			int i, k, pv;            // misc counters
+			Vector2d[] vt = new Vector2d[n];  // vertex buffer
+			bool[] mk = new bool[n];
+			for (i = 0; i < n; ++i)     // marker buffer
+				mk[i] = false;
+
+			// STAGE 1.  Vertex Reduction within tolerance of prior vertex cluster
+			double clusterTol2 = clusterTol * clusterTol;
+			vt[0] = vertices[0];              // start at the beginning
+			for (i = k = 1, pv = 0; i < n; i++) {
+				if ((vertices[i] - vertices[pv]).LengthSquared < clusterTol2)
+					continue;
+				vt[k++] = vertices[i];
+				pv = i;
+			}
+			if (pv < n - 1)
+				vt[k++] = vertices[n - 1];      // finish at the end
+
+			// STAGE 2.  Douglas-Peucker polyline simplification
+			if (lineDeviationTol > 0) {
+				mk[0] = mk[k - 1] = true;       // mark the first and last vertices
+				simplifyDP(lineDeviationTol, vt, 0, k - 1, mk);
+			} else {
+				for (i = 0; i < k; ++i)
+					mk[i] = true;
+			}
+
+			if (bSimplifyStraightLines == false)
+				PolySimplification2.keep_straight_points(vt, k, mk, false);
+
+			// copy marked vertices back to this polygon
+			vertices.Clear();      // in place: the Vertices view stays valid
+			for (i = 0; i < k; ++i) {
+				if (mk[i])
+					vertices.Add(vt[i]);
+			}
+			Timestamp++;
+
+			return;
+		}
+
+
+        public PolyLine2d Transform(ITransform2 xform)
+        {
+            int N = vertices.Count;
+            for (int k = 0; k < N; ++k)
+                vertices[k] = xform.TransformP(vertices[k]);
+            Timestamp++;
+            return this;
+        }
+
+
+
+        static public PolyLine2d MakeBoxSpiral(Vector2d center, double len, double spacing)
+        {
+            PolyLine2d pline = new PolyLine2d();
+            pline.AppendVertex(center);
+
+            Vector2d c = center;
+            c.x += spacing / 2;
+            pline.AppendVertex(c);
+            c.y += spacing;
+            pline.AppendVertex(c);
+            double accum = spacing / 2 + spacing;
+
+            double w = spacing / 2;
+            double h = spacing;
+
+            double sign = -1.0;
+            while (accum < len) {
+                w += spacing;
+                c.x += sign * w;
+                pline.AppendVertex(c);
+                accum += w;
+
+                h += spacing;
+                c.y += sign * h;
+                pline.AppendVertex(c);
+                accum += h;
+
+                sign *= -1.0;
+            }
+
+            return pline;
+        }
+
+
+
+    }
+
+
+
+
+    /// <summary>
+    /// Wrapper for a PolyLine2d that provides minimal IParametricCurve2D interface
+    /// </summary>
+    public class PolyLine2DCurve : IParametricCurve2d
+    {
+        public PolyLine2d Polyline;
+
+        public bool IsClosed { get { return false; } }
+
+        // can call SampleT in range [0,ParamLength]: segment i (from vertex i to i+1) is the interval [i,i+1]
+        public double ParamLength { get { return Polyline.VertexCount - 1; } }
+        public Vector2d SampleT(double t)
+        {
+            int N = Polyline.VertexCount;
+            int i = MathUtil.FloorToIntSaturating(t);
+            if (i < 0)
+                return Polyline[0];
+            if (i >= N - 1)
+                return Polyline[N - 1];
+            Vector2d a = Polyline[i];
+            Vector2d b = Polyline[i + 1];
+            double alpha = t - (double)i;
+            return (1.0 - alpha) * a + (alpha) * b;
+        }
+        public Vector2d TangentT(double t)
+        {
+            int N = Polyline.VertexCount;
+            int i = MathUtil.Clamp(MathUtil.FloorToIntSaturating(t), 0, N - 2);
+            return (Polyline[i + 1] - Polyline[i]).Normalized;
+        }
+
+        public bool HasArcLength { get { return true; } }
+        public double ArcLength {
+            get { return Polyline.ArcLength; }
+        }
+
+        public Vector2d SampleArcLength(double a)
+        {
+            int N = Polyline.VertexCount;
+            if (a <= 0)
+                return Polyline[0];
+            for (int i = 0; i < N - 1; ++i) {
+                Vector2d p0 = Polyline[i], p1 = Polyline[i + 1];
+                double len = p0.Distance(p1);
+                if (a <= len)
+                    return (len > 0) ? Vector2d.Lerp(p0, p1, a / len) : p0;
+                a -= len;
+            }
+            return Polyline[N - 1];
+        }
+
+        public void Reverse()
+        {
+            Polyline.Reverse();
+        }
+
+        public IParametricCurve2d Clone()
+        {
+            return new PolyLine2DCurve() { Polyline = new PolyLine2d(this.Polyline) };
+        }
+
+        public bool IsTransformable { get { return true; } }
+        public void Transform(ITransform2 xform) {
+            Polyline.Transform(xform);
+        }
+    }
+
+}

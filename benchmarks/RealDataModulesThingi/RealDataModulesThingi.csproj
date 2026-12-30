@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <ProjectReference Include="..\OldLibrary\OldLibrary.csproj" Aliases="old" />
     <ProjectReference Include="..\..\addons\geometry3Sharp.Clipper2\geometry3Sharp.Clipper2.csproj" />
   </ItemGroup>
 
