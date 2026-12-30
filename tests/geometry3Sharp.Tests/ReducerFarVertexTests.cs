@@ -273,7 +273,7 @@ namespace geometry3Sharp.Tests
         // the lower part of a pyramid, open at the top: with its border free, the planes of its sides meet at the missing tip, at no error. The tip is taken if it is
         // outside the box by less than a tenth of the diagonal
         [Theory]
-        [InlineData(0.0, 1, 24)]
+        [InlineData(0.2, 1, 24)]
         [InlineData(0.4, 1, 24)]
         [InlineData(0.4, 1024, 24)]
         [InlineData(0.4, 1 / 1099511627776.0, 24)]
@@ -386,10 +386,11 @@ namespace geometry3Sharp.Tests
             foreach (int v in m.VertexIndices())
                 scaled.SetVertex(v, scale * m.GetVertex(v));
             Reducer r0 = Reduce(reference, 0.4), r = Reduce(scaled, 0.4);
+            double estimate = r.LargestErrorEstimate;       // (read before the mesh is changed)
             foreach (int v in scaled.VertexIndices())
                 scaled.SetVertex(v, scaled.GetVertex(v) / scale);
             Assert.True(r0.LargestErrorEstimate > 0);
-            Assert.Equal(r0.LargestErrorEstimate, r.LargestErrorEstimate / scale, 1e-9 * r0.LargestErrorEstimate);
+            Assert.Equal(r0.LargestErrorEstimate, estimate / scale, 1e-9 * r0.LargestErrorEstimate);
             Assert.Equal(reference.TriangleCount, scaled.TriangleCount);
             Assert.True(Largest(m, scaled) < 0.004);
         }

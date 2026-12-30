@@ -46,7 +46,7 @@ bool crosses = repair.ResultSelfIntersects == true;   // then use MeshRobustRepa
 
 - **Namespace & class:** `gs.MeshRobustRepair`
 - **Input / mutability:** Produces the repaired solid in `robust.Mesh`, working in a power-of-two normalized frame for scale invariance and scaling back on return.
-- **Guarantees & limits:** Returns `true` only when `ResultReason` and `NotCleanReason(Mesh, CheckSelfIntersections)` are empty (a closed, manifold, self-intersection-free mesh); returns `false` if cancelled, all fallbacks fail or stay unclean (e.g. an unclean solidify when the alpha wrap is off, failed, or rejected), or a scale disparity, nesting ambiguity, coarse-stage, thin-shell, or lost-component guard triggers.
+- **Guarantees & limits:** Returns `true` only when `ResultReason` and `NotCleanReason(Mesh, CheckSelfIntersections)` are empty (a closed, manifold, self-intersection-free mesh); returns `false` if cancelled (`ResultReason` is then `"cancelled"`, or keeps a refusal that was settled before; a `true` despite a cancel sets `CutShortByCancel`), all fallbacks fail or stay unclean (e.g. an unclean solidify when the alpha wrap is off, failed, or rejected), or a scale disparity, nesting ambiguity, coarse-stage, thin-shell, or lost-component guard triggers.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 
 ```csharp

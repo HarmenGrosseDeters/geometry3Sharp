@@ -31,6 +31,8 @@ using g3;
 
 // One mesh per object of the file; the handler gets the warnings
 List<DMesh3> objects = StandardMeshReader.ReadMeshes("scene.glb", (msg, _) => Console.WriteLine(msg));
+if (objects == null)
+    Console.WriteLine("failed to read scene.glb");
 
 // Or everything as one mesh
 DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
@@ -55,7 +57,23 @@ reader.warningEvent += (msg, _) => Console.WriteLine("warning: " + msg);
 IOReadResult readRes = reader.Read("scan.off", ReadOptions.Defaults);
 if (readRes.code == IOCode.Ok)
     Console.WriteLine($"{builder.Meshes.Count} meshes");      // the result is in the builder
+else
+    Console.WriteLine(readRes.message);
 ```
+
+### GLB meshes are often open
+
+glTF and GLB store a corner once per normal, texture coordinate or colour, so a box with sharp edges loads with 24 vertices and is not closed. `SolidPlaneCut`, `MeshOffset` (hollowing) and other solid operations refuse such a mesh. Repair each object before them:
+
+```csharp
+var repair = new MeshRobustRepair(mesh);
+if (repair.Apply())
+    mesh = repair.Mesh;   // closed, equal corners joined
+else
+    Console.WriteLine(repair.ResultReason);
+```
+
+`new MergeCoincidentEdges(mesh).Apply()` only joins equal corners and keeps the triangles. That is enough for a box, but many models stay open or cross themselves, so check `MeshRobustRepair.NotCleanReason(mesh)` after it. Either way, a joined corner keeps only one of its normals, texture coordinates and colours, so sharp edges and texture seams can look wrong afterwards. Where the repair has to change the surface, it can also fill openings, remove inner surfaces and drop these attributes altogether: compare the result with the file. More: [Repair a broken file](repair-and-wrapping.md#repair-a-broken-file).
 
 ### Which files `ReadMesh` reads
 

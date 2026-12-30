@@ -1264,7 +1264,7 @@ namespace g3cli
                     o["largest_error_estimate"] = r.LargestErrorEstimate;
                     double share = r.LargestErrorEstimate / input.GetBounds().DiagonalLength;
                     if (share > 0.02)
-                        warnings.Add($"parts of the mesh have lost their shape: a vertex is about {share * 100:F0} % of the model's size away from the surface it stands for; ask for more triangles");
+                        warnings.Add($"parts of the mesh have lost their shape: the surface has moved by an estimated {share * 100:F0} % of the model's size (it can be several times more or less); ask for more triangles");
                 }
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);
