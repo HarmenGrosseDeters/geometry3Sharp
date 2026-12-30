@@ -9,15 +9,19 @@ hashes of the results: no geometry, no path. A file is deleted after its row. Th
 """
 import argparse
 import csv
+import ctypes
 import hashlib
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -95,6 +99,46 @@ def both(src, td, key):
     return row
 
 
+NEXT, GATE = [0.0], threading.Lock()
+
+
+def fetch(url, dst):
+    """at most four downloads start per second over all workers, and a request to slow down (429) holds all of them back"""
+    for attempt in range(8):
+        with GATE:
+            time.sleep(max(0.0, NEXT[0] - time.monotonic()))
+            NEXT[0] = time.monotonic() + 0.25
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r, open(dst, "wb") as w:
+                shutil.copyfileobj(r, w)
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 410):
+                return False
+            wait = e.headers.get("Retry-After", "") if e.headers else ""
+            wait = min(int(wait), 300) if wait.isdigit() else 20 * (attempt + 1)
+            if e.code == 429:
+                NEXT[0] = max(NEXT[0], time.monotonic() + wait)
+            else:
+                time.sleep(5)
+        except OSError:
+            time.sleep(5 * (attempt + 1))
+    return False
+
+
+def free_gb():
+    """free memory on Windows: a new file waits while it is short"""
+    if os.name != "nt":
+        return 99.0
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in "tp ap tf af tv av ae".split()]
+    s = Status()
+    s.length = ctypes.sizeof(s)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
+    return s.ap / 2 ** 30
+
+
 def cups(path):
     """two open boxes that cross: today's repair answers with its grid, which closes them; the wrap leaves them open, which the second version takes for an emptied solid and refuses"""
     v, t = ra._make_box_verts_tris(0, 0, 0, 1, 1, 1)
@@ -125,7 +169,7 @@ def one_file(c, data, td):
     row = {"id": c["id"], "source": c["source"], "place": c.get("place")}
     f, src = os.path.join(data, os.path.basename(c["path"])), os.path.join(td, "in.g3ar")
     try:
-        if not ra._download_one(rr.BASES[c["source"]] + c["path"], f):
+        if not fetch(rr.BASES[c["source"]] + c["path"], f):
             return {**row, "state": "not_fetched"}
         load, _, late, crashed, _ = ra._run_subprocess_json(["dotnet", ra.DRIVER_DLL, "load", f, "none", src], 120)
         state = "load_timeout" if late else "load_failed" if crashed or not load or not load.get("load_ok") else "no_triangles" if load["tris"] == 0 else ""
@@ -163,6 +207,8 @@ def run(a):
         sys.exit("--data must be outside the repository")
     os.makedirs(data, exist_ok=True)
     ra.JUDGE_BIN = os.path.abspath(a.judge)
+    if os.name == "nt":
+        os.environ.setdefault("DOTNET_GCHeapHardLimit", "0x100000000")     # (4 GB for one repair, both versions alike)
     with open(a.cases, newline="", encoding="utf-8") as f:
         cases = [dict(c, place=i) for i, c in enumerate(csv.DictReader(f))]
     cases = cases[a.first:a.first + a.files if a.files else None][a.shard::a.shards]
@@ -190,11 +236,15 @@ def run(a):
     def work():
         with tempfile.TemporaryDirectory(prefix="g3w_", dir=data) as td:
             while True:
+                while free_gb() < 2.5:
+                    time.sleep(5)
                 try:
                     c = todo.get_nowait()
                 except queue.Empty:
                     return
                 if time.monotonic() - start > 60 * a.minutes:
+                    if a.jobs > 1:
+                        return      # (a long run of a random list: as many as fit)
                     emit({"id": c["id"], "source": c["source"], "place": c["place"], "state": "not_started"})
                     continue
                 try:
