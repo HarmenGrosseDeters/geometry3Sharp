@@ -36,7 +36,8 @@ before you upgrade. Remove a reference to upstream's
 
 - **How often repair gives a wrong result on large real files is not known for this release.** A random sample runs after
   the release, and its fixes go into beta 2. The last rate is from 27 December on an older state and files of mixed size:
-  right shape on 197 of 200 print files and 146 of 300 web files, 17 of the 300 web results wrong without a mark
+  right shape on 197 of 200 print files and 146 of 300 web files; wrong without a mark: 2 of the 200 print results and
+  17 of the 300 web results
   ([#4098](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4098#issuecomment-8122300761)). Much has changed since.
 - Searches for errors on small web files (about 3,500 files, chosen for being hard) found a handful of wrong results
   without a mark. The ones found are marked now. That is no rate.
@@ -47,7 +48,7 @@ Each core feature has a bar against a reference tool, set before the run. These 
 
 | Feature | Bar | Measured |
 |---|---|---|
-| Tetrahedral meshing against fTetWild | no model more than 1 % off in volume | 7 of 176 closed models are. Right on 166 against 154, with fewer tets ([run](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8172038152)) |
+| Tetrahedral meshing against fTetWild | no model more than 1 % off in volume | 10 of 176 closed models are. Right on 169 against 154, with fewer tets ([run](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8172038152)) |
 | `SolidBooleanPipeline` against MeshFix, then Manifold | right at least as often | 122 against 146 of 204 operations. That chain also returned 40 bad results without a word; ours refused 82 and none it answered is known to be wrong |
 | `MeshConvexDecomposition` against CoACD | success at most 7 points behind | 27 against 34 of 35 small web models. An overlap fallback added since gives about 29 by a local check, still missed ([run](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8205092971)) |
 | `MeshAlphaWrap` loss mark | at most 5 % false alarms | 18 of 191 right results marked (9.4 %), 15 of them on open inputs; 123 of 133 losses caught ([run](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4466#issuecomment-8193898475)) |
@@ -65,7 +66,7 @@ different commits of December, not all from the released one.
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean print pairs clean or consistently empty (November, `AllowOpenMeshes = true`); 60 of 60 with plain defaults on 28 December | Input must be closed and outward |
 | `SolidBooleanPipeline` | 100 random pairs of web models: 122 of 204 judged operations right, none known wrong | Refuses 4 of 10 judged operations on web models (see below) |
 | `MeshRobustRepair` | no rate for this release (see "Not measured yet") | Can give a wrong result without a mark. Can lose thin walls; some files take minutes |
-| `MeshAlphaWrap` | at 3D-print sizes right on 126 of 200 print files, CGAL 111 | At default sizes the wrap is coarse. Goes inside through wide openings |
+| `MeshAlphaWrap` | at 3D-print sizes right on 126 of 200 print files, CGAL 111; not shown better if CGAL's time-outs count as right | At default sizes the wrap is coarse. Goes inside through wide openings. A space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded, and `GuardNarrowPassages` does nothing where `Alpha` is at most `2 * Offset` |
 | 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | `QualityMesh2` on print-file cross-sections given as plain points and segments stops at its point limit on 17 of 100 and reports it (status `PointLimit`); many triangles can then stay below the asked angle. With closed outlines passed as `Mesh2Ring`: 0 of 86 |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | Near the surface of self-intersecting models a few points differ |
 
@@ -178,16 +179,20 @@ Cases where the library reports success and the result can be wrong:
   `ResultLosses` says so from 0.1 % of the input's surface on (`SmallLossMarkShare`); smaller losses have no mark.
 - `MeshRobustRepair` reads walls or copies that lie very near each other as one and can fill the space between them, or
   give a very thin plate many times its thickness, without a mark ([#4680](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4680), [#4681](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4681)).
-- `MeshRobustRepair` can close a space that was open to the outside and make it a hollow space. It is marked
-  (`UnclearHollowSpace`, `NarrowSpace`) where the lid has at least 0.1 % of the surface; smaller ones are not
+- `MeshRobustRepair` and `MeshAutoRepair` can close a space that was open to the outside and make it a hollow space. It is marked
+  (`UnclearHollowSpace`, `NarrowSpace`, `DoubtfulHollowSpaces`) where the lid has at least 0.1 % of the surface; smaller ones are not
   ([#4679](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4679)).
 - `MeshRobustRepair` can accept a small far part that comes out flat ([#4386](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4386)).
 - `MeshAutoRepair` keeps your triangles and need not give a clean result or the right shape. On 100 broken print files it
   warned of crossings on 72 of 73 wrong results. A hollow space thinner than the welding distance can be lost.
 - `ExactMeshBoolean` can bend or drop features below about 2e-6 of the diagonal while `RoundingClean` stays true
   (booleans options page; [#4682](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4682)).
-- `TpmsLattice`: a small body of a domain can end up empty, or the result can have loose parts, with status `Ok`
-  ([#4739](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4739), [#4640](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4640)).
+- `TpmsLattice` with status `Ok` often has loose parts: on 101 domains with coarse cells (`Divisions = 16`) 100 were `Ok`,
+  67 of them had loose parts and 18 were more than 0.015 off the asked volume fraction of 0.3
+  ([#4521](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/4521)). A small body of a domain can end up empty
+  ([#4739](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4739)).
+- `AutoHoleFill` can "fill" a crack with a triangle of no area and return `true`, in a mesh that already has a triangle of
+  no area ([#4683](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/4683)).
 
 Less used classes are less checked; more wrong results are likely there.
 
