@@ -10,7 +10,7 @@ namespace gs
         public enum TetMethod
         {
             /// <summary>
-            /// a closed input is meshed without a wrap (MeshEnvelopeTetrahedralization with its defaults), and with the alpha wrap if that refuses (EnvelopeRefusal says why, Counts["envelope_fallback"] is 1, except for an input that is open or encloses nothing). The wrap is used at once
+            /// a closed input is meshed without a wrap (MeshEnvelopeTetrahedralization with its defaults), and with the alpha wrap if that refuses (EnvelopeRefusal says why, Counts["envelope_fallback"] is 1, except for an input that is open, encloses nothing, or has an ambiguous closed-shell orientation, which stays InputNotSupported). The wrap is used at once
             /// for an open input, if none of the limits on the shape is on, and if an option is set that only the wrap has: any that is not named at Method
             /// </summary>
             Automatic = 0,
@@ -30,6 +30,8 @@ namespace gs
         /// wrap, which often lose them too
         /// </summary>
         public bool? SmallPartsKept { get; private set; }
+        /// <summary> true if <see cref="Result"/> was built on an alpha wrap of the input: the tets then fill a surface around the input and enclose it (see <see cref="Method"/>), also where <see cref="SurfaceTolerance"/> or the way without a wrap fell back to it, and whatever <see cref="Status"/> is. false for tets made without a wrap, for <see cref="KeepInputSurface"/> or within <see cref="SurfaceTolerance"/>, and if <see cref="Result"/> is null </summary>
+        public bool UsedWrap { get { return Result != null && Wrap != null; } }
 
         internal Action<MeshEnvelopeTetrahedralization> EnvelopeForTest;
 
@@ -59,6 +61,7 @@ namespace gs
             EnvelopeForTest?.Invoke(e);
             bool ok = e.Compute();
             if (e.Status == TetStatus.Cancelled) { ResetNotStarted(); Error = null; Fidelity = null; Status = TetStatus.Cancelled; return false; }
+            if (!ok && e.NestedShellOrientationRefused) { ResetNotStarted(); Error = e.Error; Fidelity = null; Status = TetStatus.InputNotSupported; EnvelopeRefusal = e.Error; return false; }
             if (!ok) { ran = e.Status != TetStatus.InputNotSupported; EnvelopeRefusal = e.Error; return false; }
             ResetNotStarted(); Error = null; Status = TetStatus.Success; Result = e.Result; Fidelity = e.Fidelity; Counts = e.Counts; Counts["envelope"] = 1; SmallPartsKept = e.SmallPartsKept;
             Targets = TetMeshQuality.CheckTargets(Result, SliverDihedralDegrees, MaxRadiusEdgeRatio);

@@ -835,6 +835,46 @@ namespace geometry3Sharp.Tests
             Assert.True(threads.Values.Single() > 10);
         }
 
+        // Rough small balls over a gently curved ground, reduced to a count that is reached. A patch refuses the collapses on the balls (far from the planes, but of small
+        // area, so one core does them first). If they counted as not done, the limit would rise until the ground pays for them
+        [Fact]
+        public void WhatAPatchRefusesIsNotTakenElsewhere()
+        {
+            const int n = 60;
+            double one = 0, patches = 0;
+            for (int seed = 0; seed < 3; ++seed) {
+                var r = new Random(seed);
+                var m = new DMesh3();
+                for (int j = 0; j <= n; ++j)
+                    for (int i = 0; i <= n; ++i) {
+                        double x = 100.0 * i / n - 50, y = 100.0 * j / n - 50;
+                        m.AppendVertex(new Vector3d(x + 0.1 * r.NextDouble(), 1.5 * PortableMath.Sin(0.09 * x + seed) * PortableMath.Cos(0.07 * y), y));
+                    }
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) {
+                        int a = j * (n + 1) + i;
+                        m.AppendTriangle(a, a + n + 1, a + n + 2); m.AppendTriangle(a, a + n + 2, a + 1);
+                    }
+                Vector3d[] ground = m.Vertices().ToArray();
+                for (int b = 0; b < 40; ++b) {
+                    DMesh3 ball = new Sphere3Generator_NormalizedCube { EdgeVertices = 8, Radius = 0.8 }.Generate().MakeDMesh();
+                    var at = new Vector3d(98 * r.NextDouble() - 49, 10, 98 * r.NextDouble() - 49);
+                    foreach (int v in ball.VertexIndices()) ball.SetVertex(v, at + (1 + 0.15 * r.NextDouble()) * ball.GetVertex(v));
+                    MeshEditor.Append(m, ball);
+                }
+                double distance(DMesh3 c)
+                {
+                    Assert.InRange(c.TriangleCount, m.TriangleCount / 2 - 2, m.TriangleCount / 2);
+                    var tree = new DMeshAABBTree3(c, true);
+                    return ground.Average(p => Math.Sqrt(MeshQueries.TriangleDistance(c, tree.FindNearestTriangle(p), p).GetSquared()));
+                }
+                Action<Reducer> set = x => { x.PatchTriangles = 1500; x.CheckSelfIntersections = false; };
+                one += distance(OnOneCore(m, m.TriangleCount / 2, set));
+                patches += distance(Reduced(m, m.TriangleCount / 2, set));
+            }
+            Assert.True(patches < 1.2 * one, $"the ground is {patches / one:F2} times as far off as on one core");
+        }
+
         // Pairs of small open cones that touch in their tips. A cut can part the two; each patch then sees a closed fan at the tip and could pull a border vertex
         // of its cone into it. The whole mesh refuses the second one (an inner edge between two vertices of open borders)
         [Fact]

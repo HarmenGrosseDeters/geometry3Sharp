@@ -357,7 +357,7 @@ namespace gs
 				{ var s = this.Spatial; }  // make sure this exists (one component: its rays go through the tree of the mesh; else through a tree of the component, below)
             // (bounds of the finite triangles: one non-finite vertex made them infinite or NaN, so every triangle was
             // skipped as degenerate and the far ray origins were not finite, ie no evidence at all)
-            finiteBounds = finite_triangle_bounds();
+            finiteBounds = finite_triangle_bounds(Mesh.TriangleIndices());
             areaDiag = Mesh.TriangleCount > 0 ? finiteBounds.DiagonalLength : 0;
             // Cannot do in parallel because we set a filter on spatial DS. 
             // Also we are doing rays in parallel anyway...
@@ -479,11 +479,11 @@ namespace gs
 		double areaDiag;
 		AxisAlignedBox3d finiteBounds;
 
-		AxisAlignedBox3d finite_triangle_bounds()
+		AxisAlignedBox3d finite_triangle_bounds(IEnumerable<int> triangles)
 		{
 			AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
 			Vector3d a = Vector3d.Zero, b = Vector3d.Zero, cc = Vector3d.Zero;
-			foreach (int t in Mesh.TriangleIndices()) {
+			foreach (int t in triangles) {
 				Mesh.GetTriVertices(t, ref a, ref b, ref cc);
 				if (a.IsFinite && b.IsFinite && cc.IsFinite) {
 					box.Contain(a); box.Contain(b); box.Contain(cc);
@@ -639,14 +639,46 @@ namespace gs
 		{
 			compute_statistics(FullSumsForTests == false);
 			MeshEditor editor = new MeshEditor(Mesh);
-			foreach (Component c in Components) {
-				if (c.inFacing > c.outFacing) {
-					editor.ReverseTriangles(c.triangles);
-				}
-			}
+			double diag = areaDiag;
+			var inward = Components.FindAll(c => is_inward(c, diag));
+			foreach (Component c in inward)
+				editor.ReverseTriangles(c.triangles);
 			componentsStamp = Mesh.ShapeTimestamp;      // (the parts are still the same)
 		}
 
+		// By the rays. Without any evidence (all triangles of c are too small for the size of the whole mesh), or where c is thinner than the rounding of rays that start that far away, they are asked again at its own size. A closed part whose two sides lie on each other up to the
+		// rounding goes by the exact sign of its volume: rays meet one side or the other by chance there
+		bool is_inward(Component c, double wholeDiag)
+		{
+			AxisAlignedBox3d bounds = finite_triangle_bounds(c.triangles);
+			if (is_flat(c, bounds.DiagonalLength)) {
+				int sign = MeshPostRepairCleanup.volume_sign(Mesh, c.triangles.ToArray());
+				if (sign != 0)
+					return sign < 0;
+			}
+			if (bounds.DiagonalLength < wholeDiag && ((c.inFacing == 0 && c.outFacing == 0) || is_flat(c, wholeDiag))) {
+				finiteBounds = bounds;		// (the next ComputeStatistics sets both for the whole mesh again)
+				areaDiag = bounds.DiagonalLength;
+				compute_statistics(c, FullSumsForTests == false);
+			}
+			return c.inFacing > c.outFacing;
+		}
+
+		// closed, and its volume is rounding noise for its area and size (as MeshPostRepairCleanup)
+		bool is_flat(Component c, double diag)
+		{
+			double volume = 0, area = 0;
+			Vector3d o = Mesh.GetVertex(Mesh.GetTriangle(c.triangles[0]).a);
+			foreach (int t in c.triangles) {
+				Index3i te = Mesh.GetTriEdges(t), tv = Mesh.GetTriangle(t);
+				if (Mesh.IsBoundaryEdge(te.a) || Mesh.IsBoundaryEdge(te.b) || Mesh.IsBoundaryEdge(te.c))
+					return false;
+				Vector3d a = Mesh.GetVertex(tv.a) - o, b = Mesh.GetVertex(tv.b) - o, e = Mesh.GetVertex(tv.c) - o;
+				volume += a.Dot(b.Cross(e));
+				area += Mesh.GetTriArea(t);
+			}
+			return MathUtil.IsFinite(volume) && Math.Abs(volume) <= MeshPostRepairCleanup.NoVolume * area * diag;
+		}
 
 
 	}

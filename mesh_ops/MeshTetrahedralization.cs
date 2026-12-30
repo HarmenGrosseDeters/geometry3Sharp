@@ -334,7 +334,7 @@ namespace gs
             CavityInput = 4,
             /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError, MaxWholeDistance or MaxRelativeDistance, or misses RequireSameTopology or RequireSameSolid (Error and Fidelity say which). Only with one of them </summary>
             InputNotFollowed = 5,
-            /// <summary> KeepInputSurface: the input is empty, open, not consistently oriented, has crossing, touching or degenerate faces, or is too large (Error says which); Result is null </summary>
+            /// <summary> KeepInputSurface: the input is empty, open, not consistently oriented, has crossing, touching or degenerate faces, or is too large (Error says which); Result is null. Also returned without a wrap fallback (all methods) when a closed shell has more than one third of its area turned against the rest and lies in, contains or crosses another shell </summary>
             InputNotSupported = 6,
             /// <summary> KeepInputSurface: the edges of the input need more split points than the work limit allows; Result is null. Counted, not timed </summary>
             WorkLimitReached = 7,
@@ -484,6 +484,23 @@ namespace gs
         {
             Error = null;
             // (non-finite coordinates are the wrap's InvalidInput, as before: the detection runs on a finite input only)
+            if (Mesh != null && Mesh.TriangleCount > 0 && Mesh.VertexIndices().All(v => Mesh.GetVertex(v).IsFinite)) {
+                DMesh3 closed = TetMeshFidelity.welded(Mesh);
+                if (CancelF()) {
+                    ResetNotStarted();
+                    Status = TetStatus.Cancelled;
+                    return false;
+                }
+                if (closed.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(closed) > 0) {
+                    MeshEnvelopeTetrahedralization.OrientClosedShells(closed, out _, out string orientRefusal);
+                    if (orientRefusal != null) {
+                        ResetNotStarted();
+                        Status = TetStatus.InputNotSupported;
+                        Error = orientRefusal;
+                        return false;
+                    }
+                }
+            }
             if (!FillEnclosedCavities && Mesh != null && Mesh.TriangleCount > 0 && Mesh.VertexIndices().All(v => Mesh.GetVertex(v).IsFinite)) {
                 List<(int[] Cavity, int[] Encloser)> cavities = MeshPostRepairCleanup.FindEnclosedCavities(Mesh);
                 // (the detection costs about 2.5 s on a hollow sphere of 2.1M triangles and grows with the square of the nested shells, as
