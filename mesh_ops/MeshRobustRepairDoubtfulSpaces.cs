@@ -18,12 +18,12 @@ namespace gs
         {
             phase_timer.Restart();
             DoubtfulHollowSpaces = MeshRepairDoubtfulSpaces.Count(given, Mesh, CancelF);
-            end_phase("doubtful_spaces");
             if (DoubtfulHollowSpaces > 0)
                 ResultLosses |= Losses.UnclearHollowSpace;
             // (the surface of the grid step and of the wrap is new everywhere)
             if ((ResultLosses & Losses.NarrowSpace) == 0 && ResultPath != ResultPaths.Solidify && ResultPath != ResultPaths.AlphaWrap && MeshRepairDoubtfulSpaces.IsCutOff(given, Mesh, CancelF))
                 ResultLosses |= Losses.NarrowSpace;
+            end_phase("doubtful_spaces");
         }
     }
 
