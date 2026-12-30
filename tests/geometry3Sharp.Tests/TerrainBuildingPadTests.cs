@@ -142,6 +142,7 @@ namespace geometry3Sharp.Tests
                     SwellFactor = swell
                 };
                 Assert.True(pad.Compute(), pad.Status + ": " + pad.Message);
+                Assert.True(pad.BisectionIterations > 0);
                 Assert.True(Math.Abs(pad.CutVolume * swell - pad.FillVolume) / pad.FillVolume < 1e-5);
                 AssertMatchesVolumeDiff(g, pad, 1e-12);
                 elevs.Add(pad.PadElevation);
@@ -319,6 +320,70 @@ namespace geometry3Sharp.Tests
             Assert.False(new TerrainBuildingPad { Grid = g, Polygon = Rect(10, 10, 16, 16), FixedElevation = double.PositiveInfinity }.Compute());
             Assert.False(new TerrainBuildingPad { Grid = g, Polygon = Rect(10, 10, 16, 16), CutSlope = SlopeSpec.Ratio(0.0) }.Compute());
 
+            // Pure-cut flat plane matches exact analytical frustum and TerrainVolumeDifference.
+            var gCutFlat = new HeightGrid(new double[45 * 45], 45, 45, 0, 0, 1.0);
+            var pCutFlat = new TerrainBuildingPad {
+                Grid = gCutFlat, Polygon = Rect(12, 12, 32, 32),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = -4.0
+            };
+            Assert.True(pCutFlat.Compute());
+            double exactFrustum = 20.0 * 20.0 * 4.0 + 2.0 * 20.0 * 16.0 + (Math.PI / 3.0) * 64.0;
+            Assert.Equal(0.0, pCutFlat.FillVolume);
+            Assert.Equal(pCutFlat.CutVolume, pCutFlat.SurplusVolume);
+            Assert.True(Math.Abs(pCutFlat.CutVolume - exactFrustum) / exactFrustum < 1e-4);
+            AssertMatchesVolumeDiff(gCutFlat, pCutFlat, 1e-12);
+
+            // SlopeHitsNoData on cut slope, on modified pad node adjacent to NoData, and with +/-Infinity as NoData.
+            var gCutNd = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+            gCutNd[10, 16] = double.PositiveInfinity;
+            var pCutNd = new TerrainBuildingPad {
+                Grid = gCutNd, Polygon = Rect(12, 14, 18, 18),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = -4.0
+            };
+            Assert.False(pCutNd.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.SlopeHitsNoData, pCutNd.Status);
+
+            var gPadAdjNd = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 1.0);
+            gPadAdjNd[11, 16] = double.NegativeInfinity;
+            var pPadAdjNd = new TerrainBuildingPad {
+                Grid = gPadAdjNd, Polygon = Rect(12, 14, 18, 18),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), FixedElevation = 0.5
+            };
+            Assert.False(pPadAdjNd.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.SlopeHitsNoData, pPadAdjNd.Status);
+
+            // Figure-8 (non-consecutive duplicate vertex) and T-junction polygon -> InvalidInput.
+            Assert.Equal(TerrainBuildingPadStatus.InvalidInput,
+                RunStatus(g, new Polygon2d(new[] {
+                    new Vector2d(10, 10), new Vector2d(14, 10), new Vector2d(12, 12),
+                    new Vector2d(14, 14), new Vector2d(10, 14), new Vector2d(12, 12)
+                })));
+            Assert.Equal(TerrainBuildingPadStatus.InvalidInput,
+                RunStatus(g, new Polygon2d(new[] {
+                    new Vector2d(10, 10), new Vector2d(18, 10), new Vector2d(18, 18),
+                    new Vector2d(14, 18), new Vector2d(14, 10), new Vector2d(10, 18)
+                })));
+
+            // Extreme out-of-bounds polygon (+/-1e308) reports PadOutOfBounds rather than overflowing (F4).
+            var pHugeOob = new TerrainBuildingPad {
+                Grid = g, Polygon = new Polygon2d(new[] {
+                    new Vector2d(-1e308, -1e308), new Vector2d(1e308, -1e308), new Vector2d(0, 1e308)
+                }), FixedElevation = 1.0
+            };
+            Assert.False(pHugeOob.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.PadOutOfBounds, pHugeOob.Status);
+
+            // CutVolume * SwellFactor overflow on FixedElevation path fails cleanly (F2).
+            var gBigVol = new HeightGrid(new double[17 * 17], 17, 17, 0, 0, 1e100);
+            var pOverflow = new TerrainBuildingPad {
+                Grid = gBigVol, Polygon = Rect(5e100, 5e100, 11e100, 11e100),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                FixedElevation = -1e100, SwellFactor = 1e100
+            };
+            Assert.False(pOverflow.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.Failed, pOverflow.Status);
+
+            // Pre-start, mid-bisection, and mid-BFS cancellation + post-cancel reuse (F5).
             int polls = 0;
             var pCancel = new TerrainBuildingPad {
                 Grid = g, Polygon = Rect(10, 10, 20, 20), FixedElevation = 3.0,
@@ -326,6 +391,35 @@ namespace geometry3Sharp.Tests
             };
             Assert.False(pCancel.Compute());
             Assert.Equal(TerrainBuildingPadStatus.Cancelled, pCancel.Status);
+
+            var gSlope = new HeightGrid(new double[49 * 49], 49, 49, 0, 0, 1.0);
+            for (int j = 0; j < 49; ++j)
+                for (int i = 0; i < 49; ++i)
+                    gSlope[i, j] = 0.2 * (i - 24.0) + 0.05 * (j - 24.0);
+            int bisPolls = 0;
+            var pBisCancel = new TerrainBuildingPad {
+                Grid = gSlope, Polygon = Rect(18, 18, 30, 30),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.5),
+                CancelF = () => Interlocked.Increment(ref bisPolls) >= 5
+            };
+            Assert.False(pBisCancel.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.Cancelled, pBisCancel.Status);
+            pBisCancel.CancelF = null;
+            Assert.True(pBisCancel.Compute());
+
+            var gBfs = new HeightGrid(new double[129 * 129], 129, 129, 0, 0, 1.0);
+            int bfsPolls = 0;
+            var pBfsCancel = new TerrainBuildingPad {
+                Grid = gBfs, Polygon = Rect(40, 40, 88, 88),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(3.0),
+                FixedElevation = 10.0,
+                CancelF = () => Interlocked.Increment(ref bfsPolls) >= 3
+            };
+            Assert.False(pBfsCancel.Compute());
+            Assert.Equal(TerrainBuildingPadStatus.Cancelled, pBfsCancel.Status);
+            Assert.True(bfsPolls >= 3);
+            pBfsCancel.CancelF = null;
+            Assert.True(pBfsCancel.Compute());
         }
 
         static TerrainBuildingPadStatus RunStatus(HeightGrid g, Polygon2d poly)
@@ -368,6 +462,74 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentNullException>(() => pad.ApplyTo(null));
             Assert.Throws<ArgumentException>(() => pad.ApplyTo(new HeightGrid(new double[16], 4, 4, 0, 0, 1.0)));
             Assert.Throws<ArgumentException>(() => pad.ApplyTo(new HeightGrid(new double[33 * 33], 33, 33, 1.0, 0, 1.0)));
+            Assert.Throws<ArgumentException>(() => pad.ApplyTo(new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 2.0)));
+
+            // BuildModifiedGrid after Grid swap or null throws cleanly.
+            pad.Grid = new HeightGrid(new double[33 * 33], 33, 33, 0, 0, 2.0);
+            Assert.Throws<ArgumentException>(() => pad.BuildModifiedGrid());
+            pad.Grid = null;
+            Assert.Throws<ArgumentNullException>(() => pad.BuildModifiedGrid());
+        }
+
+        [Fact]
+        public void ExtremeScales_SmallRelief_AndRotatedPolygon()
+        {
+            // Small relief (z in [0, 1e-12]) must still bisect instead of exiting at iter 0 (F1).
+            int n = 49;
+            double amp = 1e-12;
+            var zTiny = new double[n * n];
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    zTiny[i + n * j] = amp * (0.18 * (i - 24.0) + 0.05 * (j - 24.0));
+            var gTiny = new HeightGrid(zTiny, n, n, 0, 0, 1.0);
+            var pTiny = new TerrainBuildingPad {
+                Grid = gTiny, Polygon = Rect(18, 18, 30, 30),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.5),
+                ElevationTolerance = 1e-18
+            };
+            Assert.True(pTiny.Compute());
+            Assert.True(pTiny.BisectionIterations > 0);
+            Assert.True(Math.Abs(pTiny.EarthBalance) / pTiny.FillVolume < 1e-5);
+
+            // Small cell (1e-13): boundaryTol must not swallow outside nodes (F1).
+            double cTiny = 1e-13;
+            var gCellTiny = new HeightGrid(new double[17 * 17], 17, 17, 0, 0, cTiny);
+            var pCellTiny = new TerrainBuildingPad {
+                Grid = gCellTiny, Polygon = Rect(6 * cTiny, 6 * cTiny, 10 * cTiny, 10 * cTiny),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                FixedElevation = 0.5 * cTiny
+            };
+            Assert.True(pCellTiny.Compute());
+            Assert.Equal(25, pCellTiny.ChangedNodeCount); // exact 5x5 pad nodes, no outside nodes swallowed
+
+            // Huge cell (1e155): scaled area and distance stay finite (F4).
+            double cHuge = 1e155;
+            var gCellHuge = new HeightGrid(new double[17 * 17], 17, 17, 0, 0, cHuge);
+            var pCellHuge = new TerrainBuildingPad {
+                Grid = gCellHuge, Polygon = Rect(6 * cHuge, 6 * cHuge, 10 * cHuge, 10 * cHuge),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0),
+                FixedElevation = 0.0
+            };
+            Assert.True(pCellHuge.Compute());
+
+            // Rotated 30-degree rectangle matches TerrainVolumeDifference.
+            double angle = Math.PI / 6.0;
+            double ca = Math.Cos(angle), sa = Math.Sin(angle);
+            var rotVerts = new Vector2d[4];
+            Vector2d[] baseRect = { new Vector2d(-5, -4), new Vector2d(5, -4), new Vector2d(5, 4), new Vector2d(-5, 4) };
+            for (int k = 0; k < 4; ++k)
+                rotVerts[k] = new Vector2d(24.0 + ca * baseRect[k].x - sa * baseRect[k].y, 24.0 + sa * baseRect[k].x + ca * baseRect[k].y);
+            var zRot = new double[n * n];
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    zRot[i + n * j] = 0.2 * (i - 24.0) + 0.1 * (j - 24.0);
+            var gRot = new HeightGrid(zRot, n, n, 0, 0, 1.0);
+            var pRot = new TerrainBuildingPad {
+                Grid = gRot, Polygon = new Polygon2d(rotVerts),
+                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.5)
+            };
+            Assert.True(pRot.Compute());
+            AssertMatchesVolumeDiff(gRot, pRot, 1e-12);
         }
 
         [Fact]
@@ -389,19 +551,27 @@ namespace geometry3Sharp.Tests
             Assert.True(RelDiff(pLocal.CutVolume, pUtm.CutVolume) < 1e-11);
             Assert.True(RelDiff(pLocal.FillVolume, pUtm.FillVolume) < 1e-11);
 
-            // Power-of-two scaling (factor 8).
-            double s = 8.0;
-            var zScaled = new double[n * n];
-            for (int k = 0; k < zScaled.Length; ++k) zScaled[k] = zBase[k] * s;
-            var gScaled = new HeightGrid(zScaled, n, n, 0, 0, s);
-            var pScaled = new TerrainBuildingPad {
-                Grid = gScaled, Polygon = Rect(18 * s, 18 * s, 30 * s, 30 * s),
-                CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), ElevationTolerance = 1e-6 * s
-            };
-            Assert.True(pScaled.Compute());
-            Assert.True(Math.Abs(pScaled.PadElevation - pLocal.PadElevation * s) < 1e-6 * s);
-            Assert.True(RelDiff(pScaled.CutVolume, pLocal.CutVolume * s * s * s) < 1e-12);
-            Assert.True(RelDiff(pScaled.FillVolume, pLocal.FillVolume * s * s * s) < 1e-12);
+            // Power-of-two and metric similarity checks (Pow2Small, Pow2Large, Millimetre, Kilometre).
+            foreach (double s in new[] { 1.0 / 1024.0, 1024.0, 1e-3, 1e3 }) {
+                bool isPow2 = (s == 1.0 / 1024.0 || s == 1024.0);
+                var zScaled = new double[n * n];
+                for (int k = 0; k < zScaled.Length; ++k) zScaled[k] = zBase[k] * s;
+                var gScaled = new HeightGrid(zScaled, n, n, 0, 0, s);
+                var pScaled = new TerrainBuildingPad {
+                    Grid = gScaled, Polygon = Rect(18 * s, 18 * s, 30 * s, 30 * s),
+                    CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0), ElevationTolerance = 1e-6 * s
+                };
+                Assert.True(pScaled.Compute(), $"scale={s}: {pScaled.Status} {pScaled.Message}");
+                if (isPow2) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.PadElevation * s), BitConverter.DoubleToInt64Bits(pScaled.PadElevation));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.CutVolume * s * s * s), BitConverter.DoubleToInt64Bits(pScaled.CutVolume));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.FillVolume * s * s * s), BitConverter.DoubleToInt64Bits(pScaled.FillVolume));
+                } else {
+                    Assert.True(Math.Abs(pScaled.PadElevation - pLocal.PadElevation * s) < 1e-6 * s);
+                    Assert.True(RelDiff(pScaled.CutVolume, pLocal.CutVolume * s * s * s) < 1e-11);
+                    Assert.True(RelDiff(pScaled.FillVolume, pLocal.FillVolume * s * s * s) < 1e-11);
+                }
+            }
 
             // CW vs CCW polygon winding gives bit-identical result.
             Polygon2d cw = Rect(18, 18, 30, 30);
@@ -412,12 +582,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.CutVolume), BitConverter.DoubleToInt64Bits(pCw.CutVolume));
             Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.FillVolume), BitConverter.DoubleToInt64Bits(pCw.FillVolume));
 
-            // Reuse across failure -> success.
+            // Reuse across success A -> success B -> failure -> success A.
             var reuse = new TerrainBuildingPad {
-                Grid = gLocal, Polygon = Rect(-5, 0, 5, 5),
+                Grid = gLocal, Polygon = Rect(18, 18, 30, 30),
                 CutSlope = SlopeSpec.Ratio(1.0), FillSlope = SlopeSpec.Ratio(1.0)
             };
+            Assert.True(reuse.Compute());
+            reuse.FixedElevation = 2.0;
+            Assert.True(reuse.Compute());
+            Assert.NotEqual(pLocal.PadElevation, reuse.PadElevation);
+            reuse.FixedElevation = null;
+            reuse.Polygon = Rect(-5, 0, 5, 5);
             Assert.False(reuse.Compute());
+            Assert.Null(reuse.ChangedWindow);
+            Assert.Throws<InvalidOperationException>(() => reuse.ApplyTo(gLocal));
             reuse.Polygon = Rect(18, 18, 30, 30);
             Assert.True(reuse.Compute());
             Assert.Equal(BitConverter.DoubleToInt64Bits(pLocal.PadElevation), BitConverter.DoubleToInt64Bits(reuse.PadElevation));

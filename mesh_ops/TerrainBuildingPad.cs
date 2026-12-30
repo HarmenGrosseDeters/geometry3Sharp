@@ -47,6 +47,7 @@ namespace gs
     /// Volume integration uses the exact fixed <c>(i, j)-(i+1, j+1)</c> diagonal triangulation of
     /// <see cref="HeightGrid.BuildMesh"/> with cancellation-free positive/negative sub-triangle splitting,
     /// matching <see cref="TerrainVolumeDifference"/> up to floating-point rounding.
+    /// Polygon validation is <c>O(n^2)</c> in vertex count; bisection runs at most 80 iterations.
     /// Deterministic and single-threaded; never mutates <see cref="Grid"/>.
     /// </para>
     /// </summary>
@@ -212,19 +213,28 @@ namespace gs
                 if (v.y > maxY) maxY = v.y;
             }
 
+            if (minX < g.X0 || maxX > g.X1 || minY < g.Y0 || maxY > g.Y1)
+                return Fail(TerrainBuildingPadStatus.PadOutOfBounds, "Polygon extends outside the grid bounds.");
+
             Vector2d polyOrigin = Polygon[0];
             var localVerts = new Vector2d[n];
-            for (int i = 0; i < n; ++i)
-                localVerts[i] = Polygon[i] - polyOrigin;
+            double maxLocal = 0.0;
+            for (int i = 0; i < n; ++i) {
+                Vector2d lv = Polygon[i] - polyOrigin;
+                localVerts[i] = lv;
+                double ma = Math.Max(Math.Abs(lv.x), Math.Abs(lv.y));
+                if (ma > maxLocal) maxLocal = ma;
+            }
 
-            // Reject duplicate consecutive vertices and zero area.
+            // Reject duplicate consecutive vertices and zero area using power-of-two scaling to avoid overflow/underflow.
+            double invAreaScale = PowerOfTwoInvScale(maxLocal);
             double signedArea2 = 0.0;
             for (int i = 0; i < n; ++i) {
                 Vector2d a = localVerts[i];
                 Vector2d b = localVerts[(i + 1) % n];
                 if (a.x == b.x && a.y == b.y)
                     return Fail(TerrainBuildingPadStatus.InvalidInput, "Polygon contains duplicate consecutive vertices at index " + i + ".");
-                signedArea2 += a.x * b.y - a.y * b.x;
+                signedArea2 += (a.x * invAreaScale) * (b.y * invAreaScale) - (a.y * invAreaScale) * (b.x * invAreaScale);
             }
             if (signedArea2 == 0.0 || !IsFinite(signedArea2))
                 return Fail(TerrainBuildingPadStatus.InvalidInput, "Polygon must have positive finite area.");
@@ -233,18 +243,19 @@ namespace gs
             if (HasSelfIntersectionExact(localVerts))
                 return Fail(TerrainBuildingPadStatus.InvalidInput, "Polygon is self-intersecting.");
 
-            if (minX < g.X0 || maxX > g.X1 || minY < g.Y0 || maxY > g.Y1)
-                return Fail(TerrainBuildingPadStatus.PadOutOfBounds, "Polygon extends outside the grid bounds.");
-
             // Collect pad seed nodes inside or on the boundary of the polygon.
             int nx = g.NX, ny = g.NY;
             double x0 = g.X0, y0 = g.Y0, cell = g.CellSize;
-            int i0 = Math.Max(0, (int)Math.Floor((minX - x0) / cell) - 1);
-            int i1 = Math.Min(nx - 1, (int)Math.Ceiling((maxX - x0) / cell) + 1);
-            int j0 = Math.Max(0, (int)Math.Floor((minY - y0) / cell) - 1);
-            int j1 = Math.Min(ny - 1, (int)Math.Ceiling((maxY - y0) / cell) + 1);
+            double fi0 = Math.Floor((minX - x0) / cell) - 1.0;
+            double fi1 = Math.Ceiling((maxX - x0) / cell) + 1.0;
+            double fj0 = Math.Floor((minY - y0) / cell) - 1.0;
+            double fj1 = Math.Ceiling((maxY - y0) / cell) + 1.0;
+            int i0 = fi0 <= 0.0 ? 0 : (fi0 >= nx - 1 ? nx - 1 : (int)fi0);
+            int i1 = fi1 <= 0.0 ? 0 : (fi1 >= nx - 1 ? nx - 1 : (int)fi1);
+            int j0 = fj0 <= 0.0 ? 0 : (fj0 >= ny - 1 ? ny - 1 : (int)fj0);
+            int j1 = fj1 <= 0.0 ? 0 : (fj1 >= ny - 1 ? ny - 1 : (int)fj1);
 
-            double boundaryTol = 1e-12 * Math.Max(1.0, cell);
+            double boundaryTol = 1e-12 * cell;
             var padNodes = new List<int>();
             var padSet = new HashSet<int>();
             double minZPad = double.PositiveInfinity, maxZPad = double.NegativeInfinity;
@@ -336,18 +347,23 @@ namespace gs
                     EvalResult evalMid = evalLo;
                     double fMid = fLo;
                     bool haveMid = false;
+                    bool converged = false;
                     int iters = 0;
                     const int maxIterations = 80;
                     while (iters < maxIterations) {
-                        double midScale = Math.Max(1.0, Math.Abs(0.5 * lo + 0.5 * hi));
-                        double tol = Math.Max(ElevationTolerance, 1e-12 * midScale);
-                        if (hi - lo <= tol)
+                        double bracketScale = Math.Max(Math.Abs(lo), Math.Abs(hi));
+                        double tol = Math.Max(ElevationTolerance, 1e-12 * bracketScale);
+                        if (0.5 * hi - 0.5 * lo <= 0.5 * tol) {
+                            converged = true;
                             break;
+                        }
                         if (cancel())
                             return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
-                        double mid = lo + 0.5 * (hi - lo);
-                        if (mid == lo || mid == hi)
+                        double mid = 0.5 * lo + 0.5 * hi;
+                        if (mid == lo || mid == hi) {
+                            converged = true;
                             break;
+                        }
                         evalMid = ctx.Evaluate(mid);
                         if (evalMid.Cancelled)
                             return Fail(TerrainBuildingPadStatus.Cancelled, "cancelled");
@@ -356,8 +372,10 @@ namespace gs
                         iters++;
                         if (!IsFinite(fMid))
                             return Fail(TerrainBuildingPadStatus.Failed, "Non-finite volume balance during bisection.");
-                        if (fMid == 0.0)
+                        if (fMid == 0.0) {
+                            converged = true;
                             break;
+                        }
                         if (fMid < 0.0) {
                             lo = mid;
                             evalLo = evalMid;
@@ -368,6 +386,10 @@ namespace gs
                             fHi = fMid;
                         }
                     }
+
+                    if (!converged)
+                        return Fail(TerrainBuildingPadStatus.Failed,
+                            string.Format(CultureInfo.InvariantCulture, "Bisection did not converge within {0} iterations.", maxIterations));
 
                     // Choose the evaluated endpoint with smallest residual deterministically (mid, lo, hi).
                     finalEval = haveMid ? evalMid : evalLo;
@@ -383,16 +405,17 @@ namespace gs
                 }
             }
 
-            if (!IsFinite(finalEval.CutVolume) || !IsFinite(finalEval.FillVolume))
-                return Fail(TerrainBuildingPadStatus.Failed, "Computed cut/fill volume overflowed finite double range.");
+            double scaledCut = finalEval.CutVolume * SwellFactor;
+            double balance = scaledCut - finalEval.FillVolume;
+            if (!IsFinite(finalEval.CutVolume) || !IsFinite(finalEval.FillVolume) || !IsFinite(scaledCut) || !IsFinite(balance))
+                return Fail(TerrainBuildingPadStatus.Failed, "Computed cut/fill volume or balance overflowed finite double range.");
 
             PadElevation = finalEval.Elevation;
             CutVolume = finalEval.CutVolume;
             FillVolume = finalEval.FillVolume;
-            double scaledCut = CutVolume * SwellFactor;
-            EarthBalance = scaledCut - FillVolume;
-            SurplusVolume = EarthBalance > 0.0 ? EarthBalance : 0.0;
-            DeficitVolume = EarthBalance < 0.0 ? -EarthBalance : 0.0;
+            EarthBalance = balance;
+            SurplusVolume = balance > 0.0 ? balance : 0.0;
+            DeficitVolume = balance < 0.0 ? -balance : 0.0;
 
             if (finalEval.RunsOffMap)
                 return Fail(TerrainBuildingPadStatus.SlopeRunsOffMap,
@@ -760,25 +783,43 @@ namespace gs
             }
         }
 
+        static double PowerOfTwoInvScale(double maxAbs)
+        {
+            if (!(maxAbs > 0.0) || !IsFinite(maxAbs))
+                return 1.0;
+            int exp = (int)((BitConverter.DoubleToInt64Bits(maxAbs) >> 52) & 0x7FF) - 1023;
+            if (exp > 1022) exp = 1022;
+            if (exp < -1022) exp = -1022;
+            return Math.Pow(2.0, -exp);
+        }
+
         static double DistanceToPolygonBoundary(Vector2d p, Vector2d[] verts)
         {
-            double bestSq = double.PositiveInfinity;
+            double best = double.PositiveInfinity;
             int n = verts.Length;
             for (int i = 0; i < n; ++i) {
                 Vector2d a = verts[i];
                 Vector2d b = verts[(i + 1) % n];
                 double abx = b.x - a.x;
                 double aby = b.y - a.y;
-                double lenSq = abx * abx + aby * aby;
-                double t = lenSq > 0.0 ? ((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq : 0.0;
+                double apx = p.x - a.x;
+                double apy = p.y - a.y;
+                double maxComp = Math.Max(Math.Max(Math.Abs(abx), Math.Abs(aby)), Math.Max(Math.Abs(apx), Math.Abs(apy)));
+                if (maxComp == 0.0)
+                    return 0.0;
+                double inv = PowerOfTwoInvScale(maxComp);
+                double sabx = abx * inv, saby = aby * inv;
+                double sapx = apx * inv, sapy = apy * inv;
+                double lenSq = sabx * sabx + saby * saby;
+                double t = lenSq > 0.0 ? (sapx * sabx + sapy * saby) / lenSq : 0.0;
                 if (t < 0.0) t = 0.0;
                 else if (t > 1.0) t = 1.0;
-                double dx = p.x - (a.x + t * abx);
-                double dy = p.y - (a.y + t * aby);
-                double dSq = dx * dx + dy * dy;
-                if (dSq < bestSq) bestSq = dSq;
+                double dx = sapx - t * sabx;
+                double dy = sapy - t * saby;
+                double d = Math.Sqrt(dx * dx + dy * dy) / inv;
+                if (d < best) best = d;
             }
-            return Math.Sqrt(bestSq);
+            return best;
         }
 
         // Exact Dan Sunday winding number test in local coordinates using ExactPredicates.Orient2d.
@@ -808,8 +849,10 @@ namespace gs
                 Vector2d cur = verts[i];
                 Vector2d next = verts[(i + 1) % n];
                 if (ExactPredicates.Orient2d(prev, cur, next) == 0) {
-                    double dot = (prev.x - cur.x) * (next.x - cur.x) + (prev.y - cur.y) * (next.y - cur.y);
-                    if (dot > 0.0)
+                    double dx1 = prev.x - cur.x, dy1 = prev.y - cur.y;
+                    double dx2 = next.x - cur.x, dy2 = next.y - cur.y;
+                    if ((dx1 > 0.0 && dx2 > 0.0) || (dx1 < 0.0 && dx2 < 0.0)
+                        || (dy1 > 0.0 && dy2 > 0.0) || (dy1 < 0.0 && dy2 < 0.0))
                         return true; // 180-degree fold-back
                 }
             }

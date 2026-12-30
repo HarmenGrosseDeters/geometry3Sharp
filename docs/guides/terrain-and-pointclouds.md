@@ -140,7 +140,7 @@ TerrainTile finest = pyramid.GetTile(0, 0, 0);
 - **Guarantees & limits:**
   - Cut and fill slopes propagate from the pad seed nodes via 8-connected BFS (`h + s_cut * d` / `h - s_fill * d`), leaving disconnected valleys/hills behind ridges untouched and keeping `FillVolume(h) - CutVolume(h) * SwellFactor` monotonic.
   - Never silently clips: returns `PadOutOfBounds`, `PadHitsNoData`, `SlopeRunsOffMap`, or `SlopeHitsNoData` if the pad or graded slope leaves valid data.
-  - Integrates exact cut and fill volumes on `HeightGrid`'s fixed `(i, j)-(i+1, j+1)` diagonal triangulation, matching `TerrainVolumeDifference`. Exposes `ChangedWindow`, `ChangedMinI/J/MaxI/J`, `ChangedBounds`, `ApplyTo(HeightGrid)`, and `BuildModifiedGrid(source)`.
+  - Integrates exact cut and fill volumes on `HeightGrid`'s fixed `(i, j)-(i+1, j+1)` diagonal triangulation, matching `TerrainVolumeDifference`. Polygon validation is `O(n^2)` and bisection is capped at 80 iterations. Exposes `ChangedWindow`, `ChangedMinI/J/MaxI/J`, `ChangedBounds`, `ApplyTo(HeightGrid)`, and `BuildModifiedGrid(source)`.
 
 ---
 
