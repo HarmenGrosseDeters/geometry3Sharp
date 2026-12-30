@@ -288,7 +288,7 @@ namespace geometry3Sharp.Tests
             Assert.True(both.Compute());
             DMesh3 m = both.Result;
             MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, between(0, 90)));
-            Action<MeshOffset> tight = x => x.BandTolerance = 0.35 * H;
+            Action<MeshOffset> tight = x => { x.BandTolerance = 0.35 * H; x.GradedRounds = false; };      // (the steps certify the grid of one size)
             MeshOffset one = Run(m, -Ad, false, tight), larger = Run(m, -Ad, true, tight);
             Assert.True(one.UncertifiedTriangles > 0);
             Assert.True(larger.UsedLargerCells, larger.LargerReason);
