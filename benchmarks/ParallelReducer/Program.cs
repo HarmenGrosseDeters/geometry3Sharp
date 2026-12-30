@@ -60,7 +60,7 @@ static class Program
         GC.Collect(); GC.WaitForPendingFinalizers();
         var s = Stopwatch.StartNew();
         r = new Reducer(c) { PatchMode = !on ? ReducerPatchMode.Off : check ? ReducerPatchMode.Automatic : ReducerPatchMode.On, CheckSelfIntersections = check, PreventSelfIntersections = guard };
-        if (on) r.BorderPositions = new List<Vector3d>();
+        if (on && !check) r.BorderPositions = new List<Vector3d>();
         r.ReduceToTriangleCount(count);
         return s.Elapsed.TotalSeconds;
     }
@@ -90,12 +90,17 @@ static class Program
             }
     }
 
+    static long Kilobytes(string key) { return long.Parse(new string(System.IO.File.ReadLines("/proc/self/status").First(l => l.StartsWith(key)).Where(char.IsDigit).ToArray())); }
+
     static void Memory(DMesh3 m, string id, bool on, double q)
     {
-        long before = Process.GetCurrentProcess().PeakWorkingSet64;
-        Reduce(m, (int)(m.TriangleCount * q), on, out _);
-        Process p = Process.GetCurrentProcess();
-        Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"memory\",\"mode\":\"{(on ? "on" : "off")}\",\"ratio\":{F(q)},\"before_mb\":{before >> 20},\"peak_mb\":{p.PeakWorkingSet64 >> 20}}}");
+        // (the peak of loading would hide that of the reduction: it is set back first)
+        for (int k = 0; k < 3; ++k) { GC.Collect(2, GCCollectionMode.Aggressive, true, true); GC.WaitForPendingFinalizers(); }
+        System.IO.File.WriteAllText("/proc/self/clear_refs", "5");
+        long before = Kilobytes("VmRSS") << 10;
+        Reduce(m, (int)(m.TriangleCount * q), on, out _, false, true);
+        long peak = Kilobytes("VmHWM") << 10;
+        Console.WriteLine($"{{\"id\":\"{id}\",\"op\":\"memory\",\"mode\":\"{(on ? "on" : "off")}\",\"ratio\":{F(q)},\"before_mb\":{before >> 20},\"peak_mb\":{peak >> 20}}}");
     }
 
     struct Q { public double Largest, Mean, Angle, P01, BorderAngle, BorderDistance, BorderTriangles; public int Triangles, Crossings; public string Defects; }
