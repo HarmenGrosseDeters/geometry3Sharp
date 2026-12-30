@@ -168,9 +168,12 @@ namespace gs
             VolumeError = ExcessVolume = MissingVolume = SampledInputVolume = double.NaN; VolumeBySamples = false;
             DMesh3 boundary = result.ToSurfaceMesh(); double input = 0, covered = 0, unit = unit_for(solid.GetBounds().DiagonalLength);
             if (boundary.TriangleCount != result.BoundaryTriangles.Count) return true;       // (an edge used more than twice)
-            if (sides == null && solid.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(solid) > 0) {
-                solid = MeshEnvelopeTetrahedralization.OrientClosedShells(solid, out _, out string refused);
-                if (refused != null) return true;
+            if (sides == null) {
+                DMesh3 closed = welded(solid);
+                if (closed.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(closed) > 0) {
+                    solid = MeshEnvelopeTetrahedralization.OrientClosedShells(closed, out _, out string refused);
+                    if (refused != null) return true;
+                }
             }
             for (int side = 0; side < 2; ++side) {
                 DMesh3 part; if (sides != null) part = sides[side]; else if (!side_of(solid, side, cancel, out part)) return false;
@@ -192,8 +195,9 @@ namespace gs
         // both of them; null: cancelled
         internal static DMesh3[] SidesOf(DMesh3 m, Func<bool> cancel)
         {
-            if (m.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(m) > 0) {
-                m = MeshEnvelopeTetrahedralization.OrientClosedShells(m, out _, out string refused);
+            DMesh3 closed = welded(m);
+            if (closed.IsClosed() && MeshRepairMetrics.InconsistentlyOrientedEdges(closed) > 0) {
+                m = MeshEnvelopeTetrahedralization.OrientClosedShells(closed, out _, out string refused);
                 if (refused != null) return new DMesh3[2];
             }
             var sides = new DMesh3[2]; for (int side = 0; side < 2 && (side == 0 || sides[0] != null); ++side) if (!side_of(m, side, cancel, out sides[side])) return null;

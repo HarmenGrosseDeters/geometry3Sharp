@@ -1789,7 +1789,7 @@ namespace gs
 
         // do the triangles tris of mesh meet (exactly: intersect or touch, beyond the vertices they share) a triangle
         // of the submesh sub (with its tree)?
-        static bool surfaces_meet(DMesh3 mesh, int[] tris, DSubmesh3 sub, DMeshAABBTree3 tree)
+        internal static bool surfaces_meet(DMesh3 mesh, int[] tris, DSubmesh3 sub, DMeshAABBTree3 tree)
         {
             DMesh3 other = sub.SubMesh;
             bool found = false;

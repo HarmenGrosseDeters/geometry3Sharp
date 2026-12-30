@@ -21,7 +21,7 @@ namespace gs
             if (open > 0) return "the surface is open (" + open + " edges with one triangle): what is inside is a guess there. Close it first, eg with MeshRobustRepair";
             DMesh3 oriented = OrientClosedShells(m, out long turned, out string orientRefusal);
             if (orientRefusal != null) { nestedOrientationRefused = true; return orientRefusal; }
-            counts["triangles_turned"] = turned;
+            if (turned > 0) counts["triangles_turned"] = turned;
             input = new DMesh3(oriented, true); work.Ask();
             diagonal = input.GetBounds().DiagonalLength; eps = tolerance * diagonal;
             // where parts of the input cross or lie on each other, hardly any collapse passes the check for new crossings, and the fine strips that stay cut each other's tets again and again (226679: 12,616
@@ -47,9 +47,10 @@ namespace gs
         static Vector3d scaled(Vector3d p, int e) => new Vector3d(ExactPoint3.ScaleB(p.x, e), ExactPoint3.ScaleB(p.y, e), ExactPoint3.ScaleB(p.z, e));
 
         // a closed shell with some triangles turned the other way has no inside: the winding number is a fraction all around them, and the labels leak (81262: 2.7 times the volume, 75275: 1.4 times).
-        // Each edge-connected closed component is made consistent. A shell that lies in no other shell is oriented outward by its exact signed volume (never by the larger area alone, #4695).
-        // A nested shell that was already consistent in given keeps its exact orientation (cavity stays inward, nested solid stays outward). A nested shell that was inconsistent in given cannot
-        // be decided without guessing, so refusedReason is set instead. Consistently oriented inputs return given untouched (bit-identical).
+        // 1. A shell that is consistent in given is never turned (so an inside-out hollow body stays intact).
+        // 2. A shell with two directions takes that of the larger share of its area.
+        // 3. If the smaller share is above one third and the shell lies inside, contains or crosses another nonzero-volume shell, refusedReason is set (InputNotSupported).
+        // Consistently oriented inputs return given untouched (bit-identical); non-orientable inputs (after > 0) return given.
         internal static DMesh3 OrientClosedShells(DMesh3 given, out long turned, out string refusedReason)
         {
             turned = 0; refusedReason = null;
@@ -59,7 +60,13 @@ namespace gs
             new MeshRepairOrientation(m).OrientComponents();
             int after = MeshRepairMetrics.InconsistentlyOrientedEdges(m);
             if (after > 0) return given;
-            bool same(int t) => m.GetTriNormal(t).Dot(was.GetTriNormal(t)) >= 0;
+            bool same(int t)
+            {
+                Index3i a = m.GetTriangle(t), b = was.GetTriangle(t);
+                return (a.a == b.a && a.b == b.b && a.c == b.c)
+                    || (a.a == b.b && a.b == b.c && a.c == b.a)
+                    || (a.a == b.c && a.b == b.a && a.c == b.b);
+            }
             var parts = new MeshConnectedComponents(m); parts.FindConnectedT();
             int count = parts.Count;
             var compOf = new int[was.MaxTriangleID];
@@ -78,60 +85,90 @@ namespace gs
                     == (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) != DMesh3.InvalidID))
                     compInc[ci]++;
             }
-            var boxes = new List<AxisAlignedBox3d>(count);
-            var signs = new int[count];
-            var vols = new double[count];
-            var areas = new double[count];
-            for (int i = 0; i < count; ++i) {
-                int[] tris = parts.Components[i].Indices;
-                var box = AxisAlignedBox3d.Empty;
-                foreach (int t in tris) box.Contain(m.GetTriBounds(t));
-                boxes.Add(box);
-                Vector3d c = box.Center;
-                var va = MeshMeasurements.VolumeArea(m, tris, vid => m.GetVertex(vid) - c);
-                vols[i] = va.x; areas[i] = va.y;
-                signs[i] = MeshPostRepairCleanup.volume_sign(m, tris);
-            }
-            List<int>[] containers = count > 1 ? MeshPostRepairCleanup.enclosing_boxes(boxes) : null;
-            var subs = new DSubmesh3[count];
-            var trees = new DMeshAABBTree3[count];
-            DMeshAABBTree3 treeOf(int j)
+            double maxDim = m.GetBounds().MaxDim;
+            int exp = (maxDim > 0 && !double.IsInfinity(maxDim)) ? MeshTetrahedralization.Pow2Exp(maxDim) : 0;
+            Vector3d sv(Vector3d p) => exp == 0 ? p : scaled(p, -exp);
+            double triArea2(int t)
             {
-                if (trees[j] == null) {
-                    subs[j] = new DSubmesh3(m, parts.Components[j].Indices);
-                    trees[j] = new DMeshAABBTree3(subs[j].SubMesh, true);
-                }
-                return trees[j];
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                was.GetTriVertices(t, ref a, ref b, ref c);
+                return (sv(b) - sv(a)).Cross(sv(c) - sv(a)).Length;
             }
+            var ambiguous = new List<(int comp, double smaller, double total)>();
             for (int i = 0; i < count; ++i) {
+                if (compInc[i] == 0) continue;
                 int[] tris = parts.Components[i].Indices;
-                bool nested = false;
-                if (containers != null && containers[i].Count > 0 && signs[i] != 0) {
-                    List<Vector3d> samples = null;
-                    double depth = Math.Min(1e-4 * boxes[i].DiagonalLength, 0.25 * Math.Abs(vols[i]) / Math.Max(areas[i], double.Epsilon));
-                    foreach (int j in containers[i]) {
-                        if (signs[j] == 0) continue;
-                        if (samples == null)
-                            samples = MeshPostRepairCleanup.interior_samples(m, tris, signs[i] < 0, depth);
-                        int votes = samples.Count(p => Math.Abs(treeOf(j).FastWindingNumber(p)) > 0.5);
-                        if (2 * votes > samples.Count) {
-                            nested = true;
-                            if (compInc[i] > 0) {
-                                refusedReason = "a nested closed shell (" + tris.Length + " triangles, " + compInc[i] + " inconsistently oriented edges) lies inside another shell ("
-                                    + parts.Components[j].Indices.Length + " triangles): whether it is a cavity or a solid cannot be decided without guessing";
-                                return null;
-                            }
-                            break;
-                        }
+                double kept = 0, other = 0;
+                foreach (int t in tris) {
+                    if (same(t)) kept += triArea2(t);
+                    else other += triArea2(t);
+                }
+                if (other > kept)
+                    foreach (int t in tris)
+                        m.ReverseTriOrientation(t);
+                double smaller = Math.Min(kept, other);
+                double total = kept + other;
+                if (count > 1 && total > 0 && 3.0 * smaller > total)
+                    ambiguous.Add((i, smaller, total));
+            }
+            if (ambiguous.Count > 0) {
+                DMesh3 w = exp == 0 ? m : new DMesh3(m, true);
+                if (exp != 0)
+                    foreach (int v in w.VertexIndices()) w.SetVertex(v, scaled(w.GetVertex(v), -exp));
+                var boxes = new List<AxisAlignedBox3d>(count);
+                var signs = new int[count];
+                for (int k = 0; k < count; ++k) {
+                    int[] tris = parts.Components[k].Indices;
+                    var box = AxisAlignedBox3d.Empty;
+                    foreach (int t in tris) box.Contain(w.GetTriBounds(t));
+                    boxes.Add(box);
+                    signs[k] = MeshPostRepairCleanup.volume_sign(w, tris);
+                }
+                var subs = new DSubmesh3[count];
+                var trees = new DMeshAABBTree3[count];
+                void ensureSub(int k)
+                {
+                    if (trees[k] == null) {
+                        subs[k] = new DSubmesh3(w, parts.Components[k].Indices);
+                        trees[k] = new DMeshAABBTree3(subs[k].SubMesh, true);
                     }
                 }
-                if (!nested && signs[i] < 0) {
-                    foreach (int t in tris) m.ReverseTriOrientation(t);
-                    signs[i] = -signs[i];
-                } else if (nested && compInc[i] == 0 && !same(tris[0])) {
-                    // OrientComponents keeps single-patch components as given; guard explicitly just in case
-                    foreach (int t in tris) m.ReverseTriOrientation(t);
-                    signs[i] = -signs[i];
+                Vector3d samplePoint(int k)
+                {
+                    int[] tris = parts.Components[k].Indices;
+                    Vector3d a = Vector3d.Zero, b = a, c = a;
+                    foreach (int t in tris) {
+                        w.GetTriVertices(t, ref a, ref b, ref c);
+                        if ((b - a).Cross(c - a).Length > 0)
+                            return (a + b + c) / 3.0;
+                    }
+                    w.GetTriVertices(tris[0], ref a, ref b, ref c);
+                    return (a + b + c) / 3.0;
+                }
+                foreach (var (i, smaller, total) in ambiguous) {
+                    if (signs[i] == 0) continue;
+                    int[] trisI = parts.Components[i].Indices;
+                    for (int j = 0; j < count; ++j) {
+                        if (j == i || signs[j] == 0 || !boxes[i].Intersects(boxes[j])) continue;
+                        ensureSub(j);
+                        bool crosses = MeshPostRepairCleanup.surfaces_meet(w, trisI, subs[j], trees[j]);
+                        bool iInJ = false, jInI = false;
+                        if (!crosses) {
+                            iInJ = boxes[j].Contains(boxes[i]) && Math.Abs(trees[j].FastWindingNumber(samplePoint(i))) > 0.5;
+                            if (!iInJ && boxes[i].Contains(boxes[j])) {
+                                ensureSub(i);
+                                jInI = Math.Abs(trees[i].FastWindingNumber(samplePoint(j))) > 0.5;
+                            }
+                        }
+                        if (crosses || iInJ || jInI) {
+                            string relation = crosses ? "crosses" : (iInJ ? "lies inside" : "contains");
+                            string share = (100.0 * smaller / total).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %";
+                            refusedReason = "a closed shell (" + trisI.Length + " triangles, " + compInc[i] + " inconsistently oriented edges, smaller orientation share " + share + ") "
+                                + relation + " another shell (" + parts.Components[j].Indices.Length
+                                + " triangles): whether it is a solid or a cavity cannot be decided without guessing. Orient its triangles consistently first, eg with MeshRepairOrientation";
+                            return null;
+                        }
+                    }
                 }
             }
             turned = m.TriangleIndices().Count(t => !same(t));

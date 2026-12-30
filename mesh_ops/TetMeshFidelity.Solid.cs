@@ -251,7 +251,7 @@ namespace gs
         }
         // four solids at once need about 2.5 times the memory of one: 2.3 GB instead of 0.9 GB for 400,000 triangles. Larger inputs than this take one after the other
         internal static bool few_enough_beside(int triangles) { return triangles <= 100000; }
-        static DMesh3 welded(DMesh3 input)
+        internal static DMesh3 welded(DMesh3 input)
         {
             if (input.IsClosed()) return input;
             var m = new DMesh3(input, true); new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply(); return new DMesh3(m, true);

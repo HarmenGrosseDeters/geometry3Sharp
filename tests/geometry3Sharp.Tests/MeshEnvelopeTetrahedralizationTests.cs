@@ -46,6 +46,8 @@ namespace geometry3Sharp.Tests
             ["one side turned"] = (OneSideTurned, 1000, 1, 2),
             // (the cuts of one box go through the tets at the walls of the other: cuts have to be moved so that no tet turns over)
             ["two turned against each other"] = (() => { DMesh3 b = Box(0, 0, 0, 10, 10, 10); MeshTransforms.Rotate(b, new Vector3d(5, 5, 5), Quaterniond.AxisAngleD(Vector3d.AxisZ, 30)); return And(Box(0, 0, 0, 10, 10, 10), b); }, TurnedSquares(30) * 10, 1, 2),
+            // (the larger part of a shell decides, not its first triangle: a hollow stays a hollow)
+            ["hollow with one side turned"] = (() => And(Box(0, 0, 0, 10, 10, 10), FirstTurned(Turned(Box(3, 3, 3, 7, 7, 7)), 2)), 936, 2, 4),
             ["inside out"] = (() => Turned(Box(0, 0, 0, 10, 10, 10)), 1000, 1, 2),
         };
         public static IEnumerable<object[]> ShapeNames() => Shapes.Keys.Select(k => new object[] { k });
@@ -540,103 +542,298 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, EnvelopeTetImprover.Energy(a, b, c, d), 12); Assert.True(EnvelopeTetImprover.Energy(2 * a, b, c, d) > 3.1); Assert.Equal(1e100, EnvelopeTetImprover.Energy(b, a, c, d));
         }
 
-        // #4695: majority-area triangle turning on an outer shell must not hollow out a nested solid
+        static DMesh3 Scaled(DMesh3 src, double factor)
+        {
+            var m = new DMesh3(src, true);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) * factor);
+            return m;
+        }
+
+        // Closed Klein bottle (non-orientable, 0 boundary edges, before > 0 and after > 0)
+        static DMesh3 KleinBottle(int n = 8)
+        {
+            var m = new DMesh3();
+            var vid = new int[n, n];
+            for (int i = 0; i < n; ++i) {
+                double u = 2.0 * Math.PI * i / n;
+                double cu = Math.Cos(u), su = Math.Sin(u), cu2 = Math.Cos(u / 2.0), su2 = Math.Sin(u / 2.0);
+                for (int j = 0; j < n; ++j) {
+                    double v = 2.0 * Math.PI * j / n;
+                    double r = 2.0 + cu2 * Math.Sin(v) - su2 * Math.Sin(2.0 * v);
+                    vid[i, j] = m.AppendVertex(new Vector3d(r * cu, r * su, su2 * Math.Sin(v) + cu2 * Math.Sin(2.0 * v)));
+                }
+            }
+            for (int i = 0; i < n; ++i) {
+                int i1 = (i + 1) % n;
+                for (int j = 0; j < n; ++j) {
+                    int j1 = (j + 1) % n;
+                    // Twist at u seam: v -> (n - v) % n
+                    int a = vid[i, j];
+                    int b = vid[i, j1];
+                    int c = (i == n - 1) ? vid[i1, (n - j1) % n] : vid[i1, j1];
+                    int d = (i == n - 1) ? vid[i1, (n - j) % n] : vid[i1, j];
+                    m.AppendTriangle(a, d, c);
+                    m.AppendTriangle(a, c, b);
+                }
+            }
+            return m;
+        }
+
+        static DMesh3 ZeroVolumeClosedBox(double x0, double y0, double x1, double y1, double z)
+        {
+            DMesh3 b = Box(x0, y0, z - 1.0, x1, y1, z + 1.0);
+            foreach (int v in b.VertexIndices()) {
+                Vector3d p = b.GetVertex(v);
+                b.SetVertex(v, new Vector3d(p.x, p.y, z));
+            }
+            return b;
+        }
+
+        static int ShellCount(TetMesh3 tets)
+        {
+            var cc = new MeshConnectedComponents(tets.ToSurfaceMesh());
+            cc.FindConnectedT();
+            return cc.Count;
+        }
+
+        // #4695: outer 7/12 turned with outward inner box is identical triangle-for-triangle to a hollow box stored inside out
+        // with 5/12 turned, so every route (envelope, Automatic, AlphaWrap, SurfaceTolerance) and fidelity judge must refuse it.
         [Fact]
-        public void TwoBoxes_OuterMajorityReversed_StaysSolidAndFidelitySeesHollowTamper()
+        public void TwoBoxes_AmbiguousOuterMajorityReversed_IsRefusedOnAllRoutesAndJudges()
         {
             DMesh3 input = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 7), Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5));
-            MeshEnvelopeTetrahedralization t = Tets(input);
-            AssertGood(t, input);
-            Assert.InRange(Volume(t.Result), 7.99, 8.01);
-            Assert.Equal(7, t.Counts["triangles_turned"]);
-            Assert.InRange(t.Fidelity.VolumeError, 0, 1e-6);
 
-            // Tamper the result to the old wrong hollow output (vol = 7): Fidelity must report 12.5 % error and refuse
+            MeshEnvelopeTetrahedralization env = Tets(input);
+            Assert.Equal(TetStatus.InputNotSupported, env.Status);
+            Assert.Null(env.Result);
+            Assert.Contains("contains", env.Error);
+            Assert.Contains("MeshRepairOrientation", env.Error);
+
+            var auto = new MeshTetrahedralization(input) { MaxThreads = 2 };
+            Assert.False(auto.Compute());
+            Assert.Equal(TetStatus.InputNotSupported, auto.Status);
+            Assert.Null(auto.Result);
+            Assert.False(auto.Counts.ContainsKey("envelope_fallback"));
+            Assert.Contains("contains", auto.Error);
+            Assert.Contains("MeshRepairOrientation", auto.Error);
+
+            var wrap = new MeshTetrahedralization(input) { Method = MeshTetrahedralization.TetMethod.AlphaWrap, MaxThreads = 2 };
+            Assert.False(wrap.Compute());
+            Assert.Equal(TetStatus.InputNotSupported, wrap.Status);
+            Assert.Null(wrap.Result);
+            Assert.Contains("contains", wrap.Error);
+            Assert.Contains("MeshRepairOrientation", wrap.Error);
+            Assert.DoesNotContain("apart", wrap.Error);
+            Assert.DoesNotContain("InputNotFollowed", wrap.Error);
+
+            var tol = new MeshTetrahedralization(input) { SurfaceTolerance = 0.001, MaxThreads = 2 };
+            Assert.False(tol.Compute());
+            Assert.Equal(TetStatus.InputNotSupported, tol.Status);
+            Assert.Null(tol.Result);
+            Assert.False(tol.Counts.ContainsKey("surface_tolerance_fallback"));
+            Assert.Contains("contains", tol.Error);
+            Assert.Contains("MeshRepairOrientation", tol.Error);
+            Assert.DoesNotContain("apart", tol.Error);
+
+            // Turned and translated stays refused
+            DMesh3 moved = new DMesh3(input, true);
+            MeshTransforms.Rotate(moved, new Vector3d(1, 1, 1), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
+            MeshTransforms.Translate(moved, new Vector3d(12.5, -7.25, 3.75));
+            MeshEnvelopeTetrahedralization envMoved = Tets(moved);
+            Assert.Equal(TetStatus.InputNotSupported, envMoved.Status);
+            Assert.Null(envMoved.Result);
+
+            // Extreme scales (2^-330 and 2^330) stay refused
+            foreach (double factor in new[] { ExactPoint3.ScaleB(1.0, -330), ExactPoint3.ScaleB(1.0, 330) }) {
+                DMesh3 sc = Scaled(input, factor);
+                DMesh3 o = MeshEnvelopeTetrahedralization.OrientClosedShells(sc, out _, out string refused);
+                Assert.Null(o);
+                Assert.NotNull(refused);
+                Assert.Contains("contains", refused);
+            }
+
+            // Judges share the same refusal rule (SolidOf, SidesOf, MeasureVolumesExactly)
+            Assert.True(TetMeshFidelity.SolidOf(input, null, out DMesh3 solid, out string why));
+            Assert.Null(solid);
+            Assert.NotNull(why);
+            Assert.Contains("MeshRepairOrientation", why);
+
+            DMesh3[] sides = TetMeshFidelity.SidesOf(input, null);
+            Assert.NotNull(sides);
+            Assert.Null(sides[0]);
+            Assert.Null(sides[1]);
+
             DMesh3 cleanHollow = And(Box(0, 0, 0, 2, 2, 2), Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)));
             TetMesh3 hollowTets = Tets(cleanHollow).Result;
-            Assert.InRange(Volume(hollowTets), 6.99, 7.01);
-            MeshEnvelopeTetrahedralization tampered = Tets(input, x => x.TamperForTest = _ => hollowTets);
-            Assert.Equal(TetStatus.InputNotFollowed, tampered.Status);
-            Assert.InRange(tampered.Fidelity.VolumeError, 0.12, 0.13);
-
-            // Also via MeshTetrahedralization (Automatic default)
-            var auto = new MeshTetrahedralization(input) { MaxThreads = 2 };
-            Assert.True(auto.Compute(), auto.Error);
-            Assert.InRange(Volume(auto.Result), 7.99, 8.01);
+            var exact = new TetMeshFidelity();
+            Assert.True(exact.MeasureVolumesExactly(hollowTets, input, null));
+            Assert.True(double.IsNaN(exact.VolumeError));
         }
 
-        [Fact]
-        public void TwoBoxes_OuterMajorityReversed_TurnedAndMoved_StaysSolid()
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void HollowBoxStoredInsideOut_WithFewTurned_KeepsKnownVolume7(int flipped)
         {
-            DMesh3 input = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 7), Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5));
-            MeshTransforms.Rotate(input, new Vector3d(1, 1, 1), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
-            MeshTransforms.Translate(input, new Vector3d(12.5, -7.25, 3.75));
-            MeshEnvelopeTetrahedralization t = Tets(input);
-            AssertGood(t, input);
-            Assert.InRange(Volume(t.Result), 7.99, 8.01);
-            Assert.Equal(7, t.Counts["triangles_turned"]);
-        }
-
-        [Fact]
-        public void RealHollowBox_OuterMajorityReversed_StaysHollow()
-        {
-            DMesh3 input = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 7), Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)));
+            DMesh3 input = Turned(And(FirstTurned(Box(0, 0, 0, 2, 2, 2), flipped), Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5))));
             MeshEnvelopeTetrahedralization t = Tets(input);
             AssertGood(t, input);
             Assert.InRange(Volume(t.Result), 6.99, 7.01);
-            DMesh3 border = t.Result.ToSurfaceMesh();
-            var parts = new MeshConnectedComponents(border); parts.FindConnectedT();
-            Assert.Equal(2, parts.Count);
-            Assert.Equal(4, border.VertexCount - border.EdgeCount + border.TriangleCount);
+            Assert.Equal(2, ShellCount(t.Result));
+            Assert.Equal(flipped, t.Counts["triangles_turned"]);
         }
 
         [Fact]
-        public void ThreeNestedShells_OuterMajorityReversed_PreservesCavityAndIsland()
+        public void CleanHollowBoxInsideOut_BesideDamagedSeparateBox_KeepsKnownVolume8()
         {
-            DMesh3 input = And(FirstTurned(Box(0, 0, 0, 10, 10, 10), 7), Turned(Box(2, 2, 2, 8, 8, 8)), Box(3.5, 3.5, 3.5, 6.5, 6.5, 6.5));
+            DMesh3 hollowIn = Turned(And(Box(0, 0, 0, 2, 2, 2), Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5))));
+            DMesh3 damaged = FirstTurned(Box(4, 0, 0, 5, 1, 1), 2);
+            DMesh3 input = And(hollowIn, damaged);
             MeshEnvelopeTetrahedralization t = Tets(input);
             AssertGood(t, input);
-            Assert.InRange(Volume(t.Result), 810.5, 811.5); // 1000 - 216 + 27 = 811
-            DMesh3 border = t.Result.ToSurfaceMesh();
-            var parts = new MeshConnectedComponents(border); parts.FindConnectedT();
-            Assert.Equal(3, parts.Count);
-            Assert.Equal(6, border.VertexCount - border.EdgeCount + border.TriangleCount);
+            Assert.InRange(Volume(t.Result), 7.99, 8.01); // 7 + 1 = 8 (must NOT fill to 9)
+            Assert.Equal(3, ShellCount(t.Result));
+            Assert.Equal(2, t.Counts["triangles_turned"]);
         }
 
         [Fact]
-        public void InconsistentNestedShell_IsRefusedWithoutGuessing()
+        public void FourNestedShellsInsideOut_BesideDamagedSeparateBox_KeepsKnownVolume353()
         {
-            // Cavity with 2 of 12 triangles flipped ("hollow with one side turned")
-            DMesh3 inconsistentCavity = And(Box(0, 0, 0, 10, 10, 10), FirstTurned(Turned(Box(3, 3, 3, 7, 7, 7)), 2));
-            MeshEnvelopeTetrahedralization t1 = Tets(inconsistentCavity);
-            Assert.Equal(TetStatus.InputNotSupported, t1.Status);
-            Assert.Contains("nested closed shell", t1.Error);
-            Assert.Null(t1.Result);
-
-            // MeshTetrahedralization propagates InputNotSupported directly without falling back to AlphaWrap
-            var auto = new MeshTetrahedralization(inconsistentCavity) { MaxThreads = 2 };
-            Assert.False(auto.Compute());
-            Assert.Equal(TetStatus.InputNotSupported, auto.Status);
-            Assert.Contains("nested closed shell", auto.Error);
-            Assert.Null(auto.Result);
-
-            // Three nested shells where the middle shell is inconsistent
-            DMesh3 midBad = And(FirstTurned(Box(0, 0, 0, 10, 10, 10), 7), FirstTurned(Turned(Box(2, 2, 2, 8, 8, 8)), 5), Box(3.5, 3.5, 3.5, 6.5, 6.5, 6.5));
-            MeshEnvelopeTetrahedralization t2 = Tets(midBad);
-            Assert.Equal(TetStatus.InputNotSupported, t2.Status);
-            Assert.Contains("nested closed shell", t2.Error);
-            // Also verify MeshTetrahedralization propagates InputNotSupported instead of falling back to AlphaWrap
-            var autoMid = new MeshTetrahedralization(midBad) { MaxThreads = 2 };
-            Assert.False(autoMid.Compute());
-            Assert.Equal(TetStatus.InputNotSupported, autoMid.Status);
-            Assert.Contains("nested closed shell", autoMid.Error);
-            Assert.Null(autoMid.Result);
+            DMesh3 nested = Turned(And(
+                Box(0, 0, 0, 8, 8, 8),
+                Turned(Box(1, 1, 1, 7, 7, 7)),
+                Box(2, 2, 2, 6, 6, 6),
+                Turned(Box(3, 3, 3, 5, 5, 5))));
+            DMesh3 damaged = FirstTurned(Box(10, 0, 0, 11, 1, 1), 2);
+            DMesh3 input = And(nested, damaged);
+            MeshEnvelopeTetrahedralization t = Tets(input);
+            AssertGood(t, input);
+            Assert.InRange(Volume(t.Result), 351.0, 355.0); // 512 - 216 + 64 - 8 + 1 = 353 (must NOT be 513)
+            Assert.Equal(5, ShellCount(t.Result));
         }
 
         [Fact]
-        public void ConsistentInputs_AreUntouchedByOrientClosedShells_AndDisjointUnnestedEndOutward()
+        public void CavityPokingThroughWall_BesideDamagedSeparateBox_KeepsKnownVolume8()
         {
-            // Fast path returns exact reference untouched (bit-identical)
+            DMesh3 outer = Box(0, 0, 0, 2, 2, 2);
+            DMesh3 poking = Turned(Box(0.5, 0.5, 0.5, 2.5, 1.5, 1.5));
+            DMesh3 damaged = FirstTurned(Box(4, 0, 0, 5, 1, 1), 2);
+            DMesh3 input = And(outer, poking, damaged);
+            MeshEnvelopeTetrahedralization t = Tets(input);
+            AssertGood(t, input);
+            Assert.InRange(Volume(t.Result), 7.95, 8.05); // (8 - 1.5) + 0.5 + 1 = 8.0 (must NOT be 9.5)
+        }
+
+        [Fact]
+        public void InnerBall_WithOneTriangleTurned_SucceedsAsSolidAndAsCavity()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 8 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sphere, new Vector3d(2, 2, 2));
+            DMesh3 outer = Box(0, 0, 0, 4, 4, 4);
+
+            // As inner solid with 1 triangle turned
+            DMesh3 asSolid = And(outer, FirstTurned(sphere, 1));
+            MeshEnvelopeTetrahedralization envSolid = Tets(asSolid);
+            AssertGood(envSolid, asSolid);
+            Assert.InRange(Volume(envSolid.Result), 63.5, 64.5);
+
+            var wrapSolid = new MeshTetrahedralization(asSolid) { Method = MeshTetrahedralization.TetMethod.AlphaWrap, MaxThreads = 2 };
+            Assert.True(wrapSolid.Compute(), wrapSolid.Error);
+            Assert.InRange(Volume(wrapSolid.Result), 63.5, 67.0);
+
+            var tolSolid = new MeshTetrahedralization(asSolid) { SurfaceTolerance = 0.001, MaxThreads = 2 };
+            Assert.True(tolSolid.Compute(), tolSolid.Error);
+            Assert.InRange(Volume(tolSolid.Result), 63.5, 67.0);
+
+            // As inner cavity with 1 triangle turned
+            DMesh3 asCavity = And(outer, FirstTurned(Turned(sphere), 1));
+            MeshEnvelopeTetrahedralization envCavity = Tets(asCavity);
+            AssertGood(envCavity, asCavity);
+            Assert.InRange(Volume(envCavity.Result), 59.3, 60.3); // 64 - 4/3 * pi ~= 59.81
+            Assert.Equal(2, ShellCount(envCavity.Result));
+        }
+
+        [Fact]
+        public void InnerCavityStoredBeforeOuterShell_TestsAbsWindingBothDirections()
+        {
+            // Inner cavity stored BEFORE outer shell with 7/12 turned -> refused (kills missing Math.Abs on trees[i])
+            DMesh3 cavFirstAmbig = And(Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)), FirstTurned(Box(0, 0, 0, 2, 2, 2), 7));
+            MeshEnvelopeTetrahedralization tAmbig = Tets(cavFirstAmbig);
+            Assert.Equal(TetStatus.InputNotSupported, tAmbig.Status);
+            Assert.Contains("contains", tAmbig.Error);
+            Assert.Null(tAmbig.Result);
+
+            // Inner cavity stored BEFORE outer shell with 2/12 turned -> succeeds with volume 7
+            DMesh3 cavFirstClear = And(Turned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5)), FirstTurned(Box(0, 0, 0, 2, 2, 2), 2));
+            MeshEnvelopeTetrahedralization tClear = Tets(cavFirstClear);
+            AssertGood(tClear, cavFirstClear);
+            Assert.InRange(Volume(tClear.Result), 6.99, 7.01);
+            Assert.Equal(2, ShellCount(tClear.Result));
+
+            // Ambiguous inner shell (5/12) inside clean outer shell stored inside out -> refused (kills missing Math.Abs on trees[j])
+            DMesh3 innerAmbigInTurnedOuter = And(Turned(Box(0, 0, 0, 2, 2, 2)), FirstTurned(Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5), 5));
+            MeshEnvelopeTetrahedralization tInner = Tets(innerAmbigInTurnedOuter);
+            Assert.Equal(TetStatus.InputNotSupported, tInner.Status);
+            Assert.Contains("lies inside", tInner.Error);
+            Assert.Null(tInner.Result);
+        }
+
+        [Fact]
+        public void CrossingAmbiguousShell_IsRefused()
+        {
+            DMesh3 crossing = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 5), Box(1, 0.2, 0.2, 3, 1.8, 1.8));
+            MeshEnvelopeTetrahedralization t = Tets(crossing);
+            Assert.Equal(TetStatus.InputNotSupported, t.Status);
+            Assert.Contains("crosses", t.Error);
+            Assert.Null(t.Result);
+        }
+
+        [Fact]
+        public void OneThirdThreshold_AllowsExactlyOneThirdAndRefusesAbove()
+        {
+            // 4 of 12 equal-area triangles = exactly 1/3 -> allowed (takes majority = outward, volume 8)
+            DMesh3 atOneThird = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 4), Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5));
+            MeshEnvelopeTetrahedralization tAllow = Tets(atOneThird);
+            AssertGood(tAllow, atOneThird);
+            Assert.InRange(Volume(tAllow.Result), 7.99, 8.01);
+
+            // 5 of 12 equal-area triangles = 5/12 > 1/3 -> refused
+            DMesh3 aboveOneThird = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 5), Box(0.5, 0.5, 0.5, 1.5, 1.5, 1.5));
+            MeshEnvelopeTetrahedralization tRefuse = Tets(aboveOneThird);
+            Assert.Equal(TetStatus.InputNotSupported, tRefuse.Status);
+            Assert.Contains("contains", tRefuse.Error);
+        }
+
+        [Fact]
+        public void ZeroVolumeShellAndNonOrientableSurface_AreNotRefusedOrModified()
+        {
+            // Zero-volume shell inside ambiguous outer box: signs[j] == 0 skip
+            DMesh3 zeroInside = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 5), ZeroVolumeClosedBox(0.5, 0.5, 1.5, 1.5, 1.0));
+            DMesh3 o1 = MeshEnvelopeTetrahedralization.OrientClosedShells(zeroInside, out _, out string r1);
+            Assert.NotNull(o1);
+            Assert.Null(r1);
+
+            // Ambiguous zero-volume shell inside clean outer box: signs[i] == 0 skip
+            DMesh3 zeroAmbig = And(Box(0, 0, 0, 2, 2, 2), FirstTurned(ZeroVolumeClosedBox(0.5, 0.5, 1.5, 1.5, 1.0), 5));
+            DMesh3 o2 = MeshEnvelopeTetrahedralization.OrientClosedShells(zeroAmbig, out _, out string r2);
+            Assert.NotNull(o2);
+            Assert.Null(r2);
+
+            // Non-orientable closed Klein bottle: after > 0 returns given untouched
+            DMesh3 klein = KleinBottle(8);
+            Assert.True(klein.IsClosed());
+            Assert.True(MeshRepairMetrics.InconsistentlyOrientedEdges(klein) > 0);
+            DMesh3 ok = MeshEnvelopeTetrahedralization.OrientClosedShells(klein, out long turned, out string r3);
+            Assert.Same(klein, ok);
+            Assert.Equal(0, turned);
+            Assert.Null(r3);
+        }
+
+        [Fact]
+        public void ConsistentInputs_AreUntouched_AndDisjointAmbiguousShellUsesMajority()
+        {
+            // Fast path returns exact reference untouched (bit-identical) and omits triangles_turned in Counts
             foreach (string name in new[] { "hollow box", "inside out", "two that cross" }) {
                 DMesh3 m = Shapes[name].mesh();
                 DMesh3 o = MeshEnvelopeTetrahedralization.OrientClosedShells(m, out long turned, out string refused);
@@ -644,15 +841,15 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, turned);
                 Assert.Null(refused);
             }
-            // Two disjoint boxes: one inconsistent, one consistent inside out -> both end outward (no cavity)
+            MeshEnvelopeTetrahedralization cleanRun = Tets(Shapes["hollow box"].mesh());
+            Assert.False(cleanRun.Counts.ContainsKey("triangles_turned"));
+
+            // Disjoint ambiguous box (7/12 turned) beside clean inside-out box -> allowed, clean box kept, volume = 8 + 1 = 9
             DMesh3 disjoint = And(FirstTurned(Box(0, 0, 0, 2, 2, 2), 7), Turned(Box(4, 0, 0, 5, 1, 1)));
-            DMesh3 oriented = MeshEnvelopeTetrahedralization.OrientClosedShells(disjoint, out long dTurned, out string dRefused);
-            Assert.Null(dRefused);
-            Assert.True(dTurned > 0);
-            var cc = new MeshConnectedComponents(oriented); cc.FindConnectedT();
-            Assert.Equal(2, cc.Count);
-            foreach (var c in cc.Components)
-                Assert.True(MeshMeasurements.VolumeArea(oriented, c.Indices, oriented.GetVertex).x > 0);
+            MeshEnvelopeTetrahedralization t = Tets(disjoint);
+            AssertGood(t, disjoint);
+            Assert.InRange(Volume(t.Result), 8.99, 9.01);
+            Assert.Equal(2, ShellCount(t.Result));
         }
     }
 }

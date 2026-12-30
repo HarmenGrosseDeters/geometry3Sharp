@@ -88,7 +88,7 @@ namespace gs
                 return wrapped;
             }
             if (ComputeWithinTolerance()) return true;
-            if (Status == TetStatus.Cancelled) return false;
+            if (Status == TetStatus.Cancelled || Status == TetStatus.InputNotSupported) return false;
             bool ok = ComputeJudged();
             Counts["surface_tolerance_fallback"] = 1;
             return ok;
