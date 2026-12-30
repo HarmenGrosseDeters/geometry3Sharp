@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
 
         // Links of a hinge chain along x: each a bar with a hole at the left end and a fork with a round pin at the right end; the pin of one link sits in
         // the hole of the next.
-        static DMesh3 HingeChain(int links, int sides)
+        internal static DMesh3 HingeChain(int links, int sides)
         {
             DMesh3 Cylinder(double x, double r, double z0, double z1)
             {
@@ -239,7 +239,7 @@ namespace geometry3Sharp.Tests
         [InlineData(7)]
         public void HingeChain_SecondAttemptFails_KeepsTheEarlierResult(int maxHulls)
         {
-            var d = new MeshConvexDecomposition(HingeChain(3, 6)) { MaxHulls = maxHulls, MctsIterations = 0, SamplePointCount = 256 };
+            var d = new MeshConvexDecomposition(HingeChain(3, 6)) { MaxHulls = maxHulls, MctsIterations = 0, SamplePointCount = 256, AllowOverlapFallback = false };
             Assert.False(d.Compute());
             Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
             Assert.Equal(maxHulls, d.Hulls.Count);

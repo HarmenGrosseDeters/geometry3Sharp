@@ -33,6 +33,7 @@ namespace g3cli
             c.Params.Add(new Param("certify", ParamType.Boolean, "verify leaf and merge concavity with certified MeshHausdorffDistance") { Default = true });
             c.Params.Add(new Param("merge", ParamType.Boolean, "greedily merge adjacent pairs staying within the concavity threshold") { Default = true });
             c.Params.Add(new Param("prevent_overlap", ParamType.Boolean, "reject merges whose combined hull penetrates another hull's interior") { Default = true });
+            c.Params.Add(new Param("overlap_fallback", ParamType.Boolean, "if the hulls cannot be kept apart, decompose again with overlap allowed (used_overlap_fallback says so)") { Default = true });
             c.Params.Add(new Param("emit_parts", ParamType.Boolean, "also compute and (with output_dir) write clean watertight cut parts") { Default = true });
             c.Params.Add(new Param("max_threads", ParamType.Integer, "maximum worker threads (0 = auto parallel, 1 = serial; bit-identical)") { Default = 0 });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no limit)") { Default = 0 });
@@ -89,6 +90,7 @@ namespace g3cli
                     CertifyConcavity = args.Bool("certify"),
                     MergeHulls = args.Bool("merge"),
                     PreventHullOverlap = args.Bool("prevent_overlap"),
+                    AllowOverlapFallback = args.Bool("overlap_fallback"),
                     EmitParts = emitParts,
                     MaxThreads = maxThreads,
                     Cancellation = args.Cancellation
@@ -172,6 +174,7 @@ namespace g3cli
                 ["max_concavity"] = MeshReport.Num(decomp.MaxConcavity),
                 ["all_parts_clean"] = decomp.AllPartsClean,
                 ["all_hulls_convex_and_clean"] = decomp.AllHullsConvexAndClean,
+                ["used_overlap_fallback"] = decomp.UsedOverlapFallback,
                 ["input_volume"] = MeshReport.Num(decomp.InputVolume),
                 ["total_part_volume"] = MeshReport.Num(decomp.TotalPartVolume),
                 ["total_hull_volume"] = MeshReport.Num(decomp.TotalHullVolume),

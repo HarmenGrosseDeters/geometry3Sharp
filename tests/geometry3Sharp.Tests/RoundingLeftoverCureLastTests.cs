@@ -391,6 +391,192 @@ namespace geometry3Sharp.Tests
             Assert.All(on.Result.VertexIndices(), v => Assert.InRange(on.ResultExactVertices[v].ToVector3d().Distance(on.Result.GetVertex(v)), 0, 1.5 * on.Rounding.MaxLength));
         }
 
+        /// <summary> a defect that failed is not tried again after every repair elsewhere: the same result bit for bit, with less work (#4491) </summary>
+        [Theory]
+        [InlineData(300, 4, .6)]
+        [InlineData(280, 4, .8)]
+        [InlineData(410, 10, .6)]
+        [InlineData(690, 6, .6)]
+        // (a repair beside a failed defect makes it curable)
+        [InlineData(1100, 5, .96)]
+        [InlineData(10100, 6, .85)]
+        public void FailedDefects_AreRemembered(int seed, int count, double work)
+        {
+            ExactMeshBoolean every = NearlyEqualBodiesInARow(seed, count), once = NearlyEqualBodiesInARow(seed, count);
+            every.RoundingLeftoverCureMaxPairTests = once.RoundingLeftoverCureMaxPairTests = 20000000;
+            EveryTime(every);
+            Assert.True(once.Compute());
+            Assert.Equal(0, every.Rounding.SampleTriesSaved);
+            Assert.True(once.Rounding.SampleTriesSaved > 0);
+            Assert.True(once.Rounding.OpenEdgePairTests < work * every.Rounding.OpenEdgePairTests, once.Rounding.OpenEdgePairTests + " of " + every.Rounding.OpenEdgePairTests);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(every.Result, once.Result, 1));
+            Assert.True(once.Compute());
+            Assert.Equal("", BooleanFuzzCheck.SameBits(every.Result, once.Result, 1));
+        }
+
+        /// <summary> so the work limit is enough for defects that it did not reach before </summary>
+        [Theory]
+        [InlineData(420, 10)]
+        [InlineData(540, 10)]
+        public void FailedDefects_LeaveWorkForTheOthers(int seed, int count)
+        {
+            ExactMeshBoolean every = NearlyEqualBodiesInARow(seed, count), once = NearlyEqualBodiesInARow(seed, count);
+            every.RoundingLeftoverCureMaxPairTests = once.RoundingLeftoverCureMaxPairTests = 300000;
+            EveryTime(every);
+            Assert.True(once.Compute());
+            Assert.True(every.Rounding.RemainingFalseContacts + every.Rounding.RemainingDegenerate > 0);
+            Assert.Equal(0, once.Rounding.RemainingFalseContacts + once.Rounding.RemainingDegenerate + once.Rounding.RemainingIntersections);
+        }
+
+        /// <summary> the check mode makes every try that was passed over and throws if one succeeds, or if a proposal reaches out of the space remembered for its defect; it
+        /// changes nothing else </summary>
+        [Theory]
+        [InlineData(280, 4)]
+        [InlineData(300, 4)]
+        public void FailedDefects_FailAgain(int seed, int count) { FailAgain(() => NearlyEqualBodiesInARow(seed, count)); }
+
+        /// <summary> the same with triangles much larger than the bound: the space of a defect reaches as far as those of its neighbours </summary>
+        [Fact]
+        public void FailedDefects_BetweenLargeTriangles_FailAgain()
+        {
+            FailAgain(() => new ExactMeshBoolean(BooleanManySolidsCases.Make("near", 1146, out _).ToList(), x => x.Count(y => y > 0) % 2 == 1) { RoundingConflictSearch = true, RoundingLeftoverCure = true });
+        }
+
+        static void FailAgain(Func<ExactMeshBoolean> make)
+        {
+            ExactMeshBoolean plain = make(), check = make();
+            Assert.True(plain.Compute());
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                Assert.True(check.Compute());
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = false;
+            }
+            Assert.True(check.Rounding.SampleTriesSaved > 0);
+            Assert.Equal(plain.Rounding.OpenEdgePairTests, check.Rounding.OpenEdgePairTests);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(plain.Result, check.Result, 1));
+        }
+
+        /// <summary> the memory works the same in every frame scaled by a power of two </summary>
+        [Theory]
+        [InlineData(-20)]
+        [InlineData(11)]
+        public void FailedDefects_AreRememberedAtEveryScale(int exponent)
+        {
+            double scale = Math.Pow(2, exponent);
+            ExactMeshBoolean plain = NearlyEqualBodiesInARow(300, 4), scaled = NearlyEqualBodiesInARow(300, 4, scale);
+            Assert.True(plain.Compute());
+            Assert.True(scaled.Compute());
+            Assert.True(plain.Rounding.SampleTriesSaved > 0);
+            Assert.Equal(plain.Rounding.SampleTriesSaved, scaled.Rounding.SampleTriesSaved);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(plain.Result, scaled.Result, scale));
+        }
+
+        static ExactMeshBoolean SceneByDefault(string kind, int seed, double scale = 1)
+        {
+            return new ExactMeshBoolean(BooleanManySolidsCases.Make(kind, seed, out _).Select(m => Moved(m, p => scale * p)).ToList(), w => w.Count(x => x > 0) % 2 == 1);
+        }
+
+        /// <summary> the searches of single vertices come before the stage of whole points: it alone leaves these unclean (#4491) </summary>
+        [Theory]
+        [InlineData("near", 3938)]
+        [InlineData("near", 4261)]
+        [InlineData("hollow", 2578)]
+        public void SingleVerticesFirst_CleanWhatWholePointsLeave(string kind, int seed)
+        {
+            ExactMeshBoolean on = SceneByDefault(kind, seed), without = SceneByDefault(kind, seed);
+            Assert.True(on.Compute());
+            Assert.True(on.RoundingClean);
+            Assert.Equal("", BooleanOracle.CleanReason(on.Result));
+            MeshRoundingRepair.NoConflictSearchOnThisThread = true;
+            try {
+                Assert.True(without.Compute());
+            } finally {
+                MeshRoundingRepair.NoConflictSearchOnThisThread = false;
+            }
+            Assert.False(without.RoundingClean);
+            DMesh3 first = new DMesh3(on.Result);
+            Assert.True(on.Compute());
+            Assert.Equal("", BooleanFuzzCheck.SameBits(first, on.Result, 1));
+            foreach (double scale in new[] { Math.Pow(2, -9), Math.Pow(2, 14) }) {
+                ExactMeshBoolean scaled = SceneByDefault(kind, seed, scale);
+                Assert.True(scaled.Compute());
+                Assert.Equal("", BooleanFuzzCheck.SameBits(first, scaled.Result, scale));
+            }
+        }
+
+        /// <summary> the search for contacts passes over points where only open parts meet, not over those where an open part touches a closed one (in check mode the
+        /// repair compares it with the search over all points) </summary>
+        [Theory]
+        [InlineData(300, .3, false)]
+        [InlineData(410, .01, false)]
+        [InlineData(410, .01, true)]
+        [InlineData(300, .01, true)]
+        [InlineData(420, .01, true)]
+        public void PointsOfOpenParts_ArePassedOverOnlyAlone(int seed, double length, bool sameVertices)
+        {
+            ExactMeshBoolean off = NearlyEqualBodies(seed);
+            off.RoundingLeftoverCure = false;
+            Assert.True(off.Compute());
+            var m = new DMesh3(off.Result);
+            int closed = m.MaxVertexID;
+            Vector3d c = m.CachedBounds.Center;
+            double far = length * m.CachedBounds.DiagonalLength;
+            // open triangles at each point of two or more vertices, away from the middle: one with a vertex of its own, or one at every vertex there
+            foreach (var at in off.Result.VertexIndices().GroupBy(v => off.Result.GetVertex(v)).Where(g => g.Count() > 1).ToList()) {
+                Vector3d d = (at.Key - c).Normalized, e = d.UnitCross(new Vector3d(.3, .5, .8));
+                foreach (int v in sameVertices ? at.ToList() : new List<int> { -1 })
+                    Assert.True(m.AppendTriangle(v >= 0 ? v : m.AppendVertex(at.Key), m.AppendVertex(at.Key + far * d), m.AppendVertex(at.Key + far * d + 1e-3 * far * e)) >= 0);
+            }
+            Assert.True(m.MaxVertexID > closed);
+            Func<int, int> id = off.Rounding.PointIdF;
+            Func<bool, MeshRoundingRepair> run = check => {
+                var r = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = true, MovePointsAtOpenEdges = true, PointIdF = v => v < closed ? id(v) : -1 };
+                MeshRoundingRepair.CheckOnThisThread = check;
+                try { r.Apply(); } finally { MeshRoundingRepair.CheckOnThisThread = false; }
+                return r;
+            };
+            MeshRoundingRepair a = run(true), b = run(false);
+            Assert.True(a.openEdgesTried && a.OpenEdgePairTests > 0);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(a.Mesh, b.Mesh, 1));
+        }
+
+        /// <summary> the call before the first edit: never for a mesh without defects, else once, with the mesh as it was </summary>
+        [Fact]
+        public void BeforeEdits_OnlyWithADefect()
+        {
+            var box = new TrivialBox3Generator().Generate().MakeDMesh();
+            int calls = 0;
+            var repair = new MeshRoundingRepair(box) { BeforeEdits = () => calls++ };
+            Assert.True(repair.Apply());
+            Assert.Equal(0, calls);
+            DMesh3 flat = new DMesh3(box), start = null;
+            Assert.Equal(MeshResult.Ok, flat.PokeTriangle(0, out DMesh3.PokeTriangleInfo poke));
+            Index3i t = box.GetTriangle(0);
+            flat.SetVertex(poke.new_vid, .5 * (box.GetVertex(t.a) + box.GetVertex(t.b)));
+            DMesh3 given = new DMesh3(flat);
+            repair = new MeshRoundingRepair(flat) { BeforeEdits = () => { calls++; start = new DMesh3(flat); } };
+            repair.Apply();
+            Assert.Equal(1, calls);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(given, start, 1));
+            Assert.NotEqual("", BooleanFuzzCheck.SameBits(given, flat, 1));
+            // coarse coordinates can lead to an edit without a defect
+            DMesh3 far = Moved(box, p => p + new Vector3d(1e12, 0, 0));
+            repair = new MeshRoundingRepair(far) { BeforeEdits = () => calls++ };
+            repair.Apply();
+            Assert.Equal(2, calls);
+        }
+
+        static void EveryTime(ExactMeshBoolean b)
+        {
+            MeshRoundingRepair.NoSampleMemoryOnThisThread = true;
+            try {
+                Assert.True(b.Compute());
+            } finally {
+                MeshRoundingRepair.NoSampleMemoryOnThisThread = false;
+            }
+        }
+
         /// <summary> no kind of defect gets more than there were before the cure (no crossing, two degenerate triangles, nine contacts: once 7 crossings) </summary>
         [Fact]
         public void AnUncleanResult_GetsNoNewKindOfDefect()
@@ -436,7 +622,29 @@ namespace geometry3Sharp.Tests
         }
 
         // three to six nearly equal closed boxes or tetrahedra, corners moved by one step of the grid (a scene of the review of PR 4524)
-        static ExactMeshBoolean NearlyEqualBodies(int seed)
+        static ExactMeshBoolean NearlyEqualBodies(int seed) { return OddOf(NearlyEqual(seed)); }
+
+        static ExactMeshBoolean OddOf(List<DMesh3> bodies)
+        {
+            return new ExactMeshBoolean(bodies, w => w.Count(x => x > 0) % 2 == 1) { AllowOpenMeshes = true, RoundingLeftoverCure = true, RoundingConflictSearch = false };
+        }
+
+        // several of them beside each other in one boolean: each has defects of its own, near those of its bodies and far from the others
+        static ExactMeshBoolean NearlyEqualBodiesInARow(int seed, int count, double scale = 1)
+        {
+            var row = new List<DMesh3>();
+            for (int k = 0; k < count; k++) {
+                List<DMesh3> bodies = NearlyEqual(seed + k);
+                for (int i = 0; i < bodies.Count; i++) {
+                    if (row.Count <= i)
+                        row.Add(new DMesh3());
+                    MeshEditor.Append(row[i], Moved(bodies[i], p => scale * (p + new Vector3d(Math.Pow(2, -20) * k, 0, 0))));
+                }
+            }
+            return OddOf(row);
+        }
+
+        static List<DMesh3> NearlyEqual(int seed)
         {
             var r = new Random(seed);
             double u = Math.Pow(2, -32 + r.Next(4));
@@ -462,7 +670,7 @@ namespace geometry3Sharp.Tests
                 }
                 bodies.Add(m);
             }
-            return new ExactMeshBoolean(bodies, w => w.Count(x => x > 0) % 2 == 1) { AllowOpenMeshes = true, RoundingLeftoverCure = true, RoundingConflictSearch = false };
+            return bodies;
         }
 
         static DMesh3 Body(Random r, double u, int span)

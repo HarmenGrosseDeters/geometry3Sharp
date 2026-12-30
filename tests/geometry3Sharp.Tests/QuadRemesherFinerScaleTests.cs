@@ -11,13 +11,13 @@ namespace geometry3Sharp.Tests
     public class QuadRemesherFinerScaleTests
     {
         // (input, target edge over the bounding box diagonal, the factor that closes): refused by the default run, closed by the finer one
-        public static IEnumerable<object[]> Refused() => new[] { new object[] { "torus", 0.1, 0.85 }, new object[] { "box-cyl", 0.06, 0.7 } };
+        public static IEnumerable<object[]> Refused() => new[] { new object[] { "torus", 0.1, 0.85 }, new object[] { "plate", 0.15, 0.7 } };
 
-        // the box with a cylinder, reduced to 200 triangles and not compacted (compaction changes the outcome)
-        static DMesh3 BoxCyl200()
+        // the plate with holes, reduced to 230 triangles and not compacted (compaction changes the outcome)
+        static DMesh3 Plate230()
         {
-            DMesh3 m = QuadBooleanScenarioShapes.Shape("box-cyl");
-            new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(200);
+            DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
+            new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(230);
             return m;
         }
 
@@ -36,14 +36,14 @@ namespace geometry3Sharp.Tests
         static ulong HashOf(QuadRemesher q) => q.Result == null ? 0UL : QuadBooleanScenarioShapes.Hash(q.Result);
 
         [Fact]
-        public void TheOptionIsOffByDefault() => Assert.False(new QuadRemesher(BoxCyl200()).RetryFinerScales);
+        public void TheOptionIsOffByDefault() => Assert.False(new QuadRemesher(Plate230()).RetryFinerScales);
 
         // Slow: each row is a refused run and its finer retry (the default run, then 0.85 and 0.7 times the edge) at every power of two scale, 6 s alone (#1928)
         [Trait("Category", "Slow")]
         [Theory, MemberData(nameof(Refused))]
         public void RefusedInput_ClosesAtAFinerScale(string input, double rel, double scale)
         {
-            DMesh3 m = input == "torus" ? ThinTorus() : BoxCyl200();
+            DMesh3 m = input == "torus" ? ThinTorus() : Plate230();
             double edge = rel * m.GetBounds().DiagonalLength;
             QuadRemesher off = Run(new DMesh3(m), edge, finer: false);
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
         public void InputClosedByTheRemeshedCopy_IsUnchangedByTheOption()
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("tee");
-            new Reducer(m).ReduceToTriangleCount(500);
+            new Reducer(m).ReduceToTriangleCount(420);
             double edge = 0.08 * m.GetBounds().DiagonalLength;
             QuadRemesher off = Run(new DMesh3(m), edge, finer: false), on = Run(new DMesh3(m), edge, finer: true);
             Assert.True(off.RemeshedRun);

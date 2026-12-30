@@ -79,7 +79,7 @@ static class BudgetStops
               long refEvaluations = 0, refDefects = 0;
               foreach (bool on in new[] { false, true }) {
                 MeshRoundingRepair.NoAddedStarOnThisThread = on == false;
-                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = budget };
+                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = budget, RoundingLeftoverCure = false };      // (the rounding alone)
                 bool ok = op.Compute();
                 MeshRoundingRepair.NoAddedStarOnThisThread = false;
                 if (ok == false) { Console.WriteLine($"| {name} | {budget} | failed: {op.Error} |"); continue; }

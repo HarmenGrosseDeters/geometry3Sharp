@@ -907,7 +907,7 @@ namespace geometry3Sharp.Tests
             Assert.False(full.Rounding.EvaluationLimitReached);
             Assert.Equal(5000000L, full.Rounding.MaxPairTests);
 
-            var tiny = new ExactMeshBoolean(new DMesh3(ab[0]), new DMesh3(ab[1]), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 10 };
+            var tiny = new ExactMeshBoolean(new DMesh3(ab[0]), new DMesh3(ab[1]), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 10, RoundingLeftoverCure = false };
             Assert.True(tiny.Compute());
             Assert.Equal(10L, tiny.Rounding.MaxPairTests);
             Assert.True(tiny.Rounding.EvaluationLimitReached);
@@ -919,7 +919,7 @@ namespace geometry3Sharp.Tests
 
             // reuse: computing twice on one instance gives the same result
             Assert.True(tiny.Compute());
-            var again = new ExactMeshBoolean(new DMesh3(ab[0]), new DMesh3(ab[1]), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 10 };
+            var again = new ExactMeshBoolean(new DMesh3(ab[0]), new DMesh3(ab[1]), ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 10, RoundingLeftoverCure = false };
             Assert.True(again.Compute());
             Assert.Equal("", Invariance.Difference(again.Result, tiny.Result));
         }
@@ -930,7 +930,7 @@ namespace geometry3Sharp.Tests
             // the budget counts pair tests, not lengths: under 2^k scales the limited result is the same, scaled, bit for bit
             var ab = NearlyCoincidentSpheres();
             Func<DMesh3, DMesh3, ExactMeshBoolean> run = (a, b) => {
-                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 10 };
+                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = 10, RoundingLeftoverCure = false };
                 Assert.True(op.Compute());
                 return op;
             };

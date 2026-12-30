@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -189,9 +190,9 @@ namespace g3.tests
             Assert.InRange(Volume(repair.Mesh), both - 1.001e-4 * plate - 1e-9 * both, both + 1.001e-4 * plate + 1e-9 * both);
         }
 
-        // a speck of the size of that length is collapsed as before, here to fewer triangles
+        // a speck of the size of that length loses its short edges, but keeps its volume (#4676: it was collapsed to nearly nothing without a word)
         [Fact]
-        public void SpecksAreNotHeld()
+        public void SpecksLoseEdgesButNoVolume()
         {
             var box = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, 3 * Vector3d.One), EdgeVertices = 17 }.Generate().MakeDMesh();
             new MergeCoincidentEdges(box).Apply();
@@ -201,11 +202,12 @@ namespace g3.tests
             MeshEditor.Append(input, speck);
             var repair = new MeshAutoRepair(new DMesh3(input, true)) { PostRepairCleanup = false };
             Assert.True(repair.Apply());
-            // (the same length set by the caller holds no volume)
-            var unheld = new MeshAutoRepair(new DMesh3(input, true)) { PostRepairCleanup = false, MinEdgeLengthTol = repair.EffectiveMinEdgeLength };
-            Assert.True(unheld.Apply());
-            Assert.Equal(unheld.Mesh.TriangleCount, repair.Mesh.TriangleCount);
             Assert.True(repair.Mesh.TriangleCount < input.TriangleCount - 500, $"{input.TriangleCount} {repair.Mesh.TriangleCount}");
+            var kept = new MeshConnectedComponents(repair.Mesh);
+            kept.FindConnectedT();
+            Assert.Equal(2, kept.Count);
+            double was = Volume(speck), now = Volume(new DSubmesh3(repair.Mesh, kept.Components.OrderBy(c => c.Indices.Length).First().Indices).SubMesh);
+            Assert.InRange(now, was * (1 - 1.01e-4), was * (1 + 1.01e-4));
         }
 
         [Fact]

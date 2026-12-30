@@ -153,6 +153,13 @@ namespace gs
             // (after all that names lost surface. A wrap of the file as given is a solid around its surfaces)
             if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
                 mark_changed_parts(given, named);
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_doubtful_spaces(given);
+            if (ok && markLostSurface && InputWrapReason == "" && ResultPath != ResultPaths.PassThrough && CancelF() == false)
+                mark_filled_walls(given);
+            // (a wrap of the file as given is asked for where closed gaps are wanted)
+            if (ok && markLostSurface && UsedAlphaWrap && AlphaWrap != null && InputWrapReason == "" && (ResultLosses & Losses.NarrowSpace) == 0 && CancelF() == false)
+                mark_covered_surface(given);
             // (last: a mark for the reader, no step asks for it)
             if (ResultPath == ResultPaths.None || Mesh.TriangleCount == 0)
                 WallsAcrossBodies = 0;
@@ -281,7 +288,7 @@ namespace gs
                 SafeRounding = SafeRounding, RoundingMaxDisplacement = RoundingMaxDisplacement, RoundingUlpFactor = RoundingUlpFactor,
                 RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                 RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
-                RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true
+                RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth, RoundingConflictSearch = false, AllowOpenMeshes = true, Cancellation = Cancellation
             };
             if (resolve.Compute() == false || resolve.Result.TriangleCount == 0)
                 return null;
@@ -330,7 +337,7 @@ namespace gs
         {
             if (not_clean_reason(part, CheckSelfIntersections) != "") {
                 var repair = new MeshRobustRepair(part) {
-                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF
+                    NoCompletion = true, MarkLostSurface = false, MinVolumeIoU = MinVolumeIoU, CheckSelfIntersections = CheckSelfIntersections, AlphaWrapFallback = false, NewSurfaceFallback = NewSurfaceFallback, CancelF = CancelF, Cancellation = Cancellation
                 };
                 if (repair.Apply() == false)
                     return null;

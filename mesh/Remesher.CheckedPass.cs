@@ -42,6 +42,9 @@ namespace g3
             var before = new DMesh3(mesh);
             MeshConstraints constraintsBefore = constraints?.Copy();
             var partsBefore = (int[])PartOfVertex?.Clone();
+            PartLoss lossBefore = partLoss?.Copy();
+            bool lossValid = part_loss_is_current();
+            var lossSumBefore = partLossBefore;
             var heldBefore = (bool[])heldVertices?.Clone();
             int heldCountBefore = InvertingPartsHeld;
             Vector2d heldLengthsBefore = heldLengths;
@@ -56,6 +59,9 @@ namespace g3
                 if (constraints != null)
                     constraints.CopyFrom(constraintsBefore);
                 PartOfVertex = (int[])partsBefore?.Clone();
+                partLoss = lossBefore?.Copy();
+                partLossTimestamp = lossValid ? mesh.ShapeTimestamp : -1;
+                partLossBefore = lossSumBefore;
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;
                 heldTimestamp = heldValid ? mesh.Timestamp : -1;

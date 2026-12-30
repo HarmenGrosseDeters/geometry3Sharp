@@ -625,7 +625,7 @@ namespace gs
                             cached.VerI == leaves[i].Version && cached.VerJ == leaves[j].Version) {
                             if (!cached.Valid)
                                 continue;
-                            if (PreventHullOverlap) {
+                            if (KeepHullsApart) {
                                 bool overlapsThird = false;
                                 for (int k = 0; k < leaves.Count; ++k) {
                                     if (!leaves[k].Alive || k == i || k == j) continue;
@@ -715,7 +715,7 @@ namespace gs
                         }
 
                         // Enforce no overlap against any third live hull before running expensive union/Hausdorff.
-                        if (PreventHullOverlap) {
+                        if (KeepHullsApart) {
                             bool overlapsThird = false;
                             for (int k = 0; k < leaves.Count; ++k) {
                                 if (!leaves[k].Alive || k == i || k == j) continue;

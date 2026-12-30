@@ -201,6 +201,24 @@ namespace geometry3Sharp.Tests
 #endif
         }
 
+        // a triangle whose edge already has two is a normal false, in a Debug build too (SmoothedHoleFill restores the mesh then)
+        [Fact]
+        public void ReinsertSubmesh_ATriangleThatDoesNotFit_IsFalse()
+        {
+            DMesh3 mesh = Tetrahedron();
+            var region = new[] { 0 };
+            var part = new DSubmesh3(mesh, region);
+            part.ComputeBoundaryInfo(region);
+            Index3i face = mesh.GetTriangle(0);
+            var editor = new MeshEditor(mesh);
+            editor.RemoveTriangles(region, false);
+            // another triangle takes the face's place on edge (a,b)
+            int e = mesh.AppendVertex(new Vector3d(-1, -1, -1));
+            Assert.True(mesh.AppendTriangle(face.a, face.b, e) >= 0);
+            int[] new_tris = new int[1];
+            Assert.False(editor.ReinsertSubmesh(part, ref new_tris, out IndexMap map));
+        }
+
         [Fact]
         public void ExternalBoundaryEdge_AndMixedRegionExteriorEdge_AreSplitInBothTriangleOrders()
         {

@@ -98,7 +98,7 @@ namespace gs
             DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
             int unclear = 0;
             DMesh3 lossy = null;        // the closed copy that differs least from the input, where none passes
-            int lossyUnclear = 0;
+            int lossyUnclear = 0, lossyDoubtful = 0, doubtful = 0;
             double lossyShare = double.MaxValue;
             for (int k = 0; k < WeldDistances.Length && !lossyInputs.Contains(i) && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
                 if (k > 0 && !HasNearBoundary(input, WeldDistances[k - 1], 4 * WeldDistances[k]))
@@ -119,6 +119,7 @@ namespace gs
                         lossy = auto.Mesh;
                         lossyShare = check.ClearShare;
                         lossyUnclear = filled;
+                        lossyDoubtful = auto.DoubtfulHollowSpaces;
                     }
                     continue;
                 }
@@ -128,6 +129,7 @@ namespace gs
                 if (passed == null || pairs == 0) {
                     passed = auto.Mesh;
                     unclear = filled;
+                    doubtful = auto.DoubtfulHollowSpaces;
                 }
                 if (pairs == 0)
                     break;
@@ -139,7 +141,7 @@ namespace gs
                 if (lossyCopy == null)
                     lastClosedInput = i;
                 repaired = passed;
-                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, DoubtfulHollowSpaces = doubtful, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (lossy != null && !Cancellation.IsCancellationRequested) {
                 // (what it lost may lie where the operation does not look: the result decides, see lossyCopyRefused)
@@ -147,7 +149,7 @@ namespace gs
                 lossyInputs.Add(i);
                 lossyCopy = "every closed copy of MeshAutoRepair is another solid than the input: " + (100 * lossyShare).ToString("G3", CultureInfo.InvariantCulture) + " % of it is missing or added";
                 repaired = lossy;
-                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshAutoRepair", UnclearHollowSpaces = lossyUnclear, DoubtfulHollowSpaces = lossyDoubtful, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (Cancellation.IsCancellationRequested || InputRepair != InputRepairModes.AutoRepairThenRobust || !(robustCopy(i, input, clock, out repaired) is SolidBooleanInputRepair r))
                 return null;
@@ -240,6 +242,7 @@ namespace gs
             // (a wrap of the file as given has added thickness and is no solid to calculate with; the marks only report: ResolveLostParts would exchange a marked result, MaxLostSurfaceShare refuse one)
             var robust = new MeshRobustRepair(new DMesh3(input)) { ResolveLostParts = false, MaxLostSurfaceShare = 1, NoLostPieces = true, WrapInput = MeshRobustRepair.InputWraps.None };
             robust.CancelF = () => Cancellation.IsCancellationRequested;
+            robust.Cancellation = Cancellation;
             RobustRepairSetupForTests?.Invoke(robust);
             // Apply() false: the mesh in robust.Mesh is not a repair of the input (a thin shell around a solid, a part lost, ambiguous nesting, a
             // scale it does not handle, cancelled: see MeshRobustRepair.Apply), even where it is closed. It is not used; the run is refused and
@@ -251,7 +254,7 @@ namespace gs
             robust.CloseContacts();       // (as for RepairOnRefusal: what touches in the solid touches in the copy)
             if (ExactMeshBoolean.IsWindingClosed(robust.Mesh) && robust.Mesh.TriangleCount > 0) {
                 repaired = robust.Mesh;
-                var r = new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, WallsAcrossBodies = robust.WallsAcrossBodies, WallsUnderAHole = robust.WallsUnderAHole, HollowSpacesPutBack = robust.HollowSpacesPutBack };
+                var r = new SolidBooleanInputRepair { Index = i, Copy = repaired, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason, UnclearShellsFilled = robust.UnclearShellsFilled, WallsAcrossBodies = robust.WallsAcrossBodies, WallsUnderAHole = robust.WallsUnderAHole, DoubtfulHollowSpaces = robust.DoubtfulHollowSpaces, HollowSpacesPutBack = robust.HollowSpacesPutBack };
                 r.SetLosses(new SolidBooleanInputRepair.LossesOfRepair(robust));
                 return r;
             }
@@ -290,6 +293,7 @@ namespace gs
             var owners = new Dictionary<(Vector3d, Vector3d, Vector3d), List<int>>();
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
+            var flat = new bool[count];         // the same, but so flat that it is mostly a sliver that the repair made. It counts where it takes a visible share of the solid around it
             var box = new AxisAlignedBox3d[count];
             double near = KeptDistance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             DMeshAABBTree3 givenTree = null;
@@ -394,9 +398,11 @@ namespace gs
                 bool encloses = round[k] > 1e-10 && Math.Abs(way[k]) > 0.01 * area[k];       // (what the repair fills across a thin sliver lies near its other side: both ways)
                 hollow[k] = encloses && (found[k] > 0.75 * area[k] || found[k] > 0.5 * area[k] && round[k] > 0.01);
                 unclear[k] = encloses && !hollow[k] && round[k] > 1e-4;
+                flat[k] = encloses && !hollow[k] && !unclear[k];
             }
             if (Array.TrueForAll(way, w => w >= 0) || Array.TrueForAll(way, w => w <= 0))
                 return 0;
+            Func<int, double> volumeOf = k => round[k] * area[k] * Math.Sqrt(area[k]);
             var trees = new DMeshAABBTree3[count];
             var places = new Dictionary<(Vector3d, Vector3d, Vector3d), int>[count];
             var turn = new List<int>();
@@ -411,8 +417,14 @@ namespace gs
             };
             for (int k = 0; k < count; ++k) {
                 int around = 0;     // the winding number of the input in front of component k
-                for (int j = 0; j < count && (hollow[k] || unclear[k]); ++j)
-                    around += Math.Sign(way[j]) * aroundBy(k, j);
+                bool seen = hollow[k] || unclear[k];
+                for (int j = 0; j < count && (hollow[k] || unclear[k] || flat[k]); ++j) {
+                    int times = Math.Sign(way[j]) * aroundBy(k, j);
+                    around += times;
+                    seen |= times != 0 && volumeOf(k) > MaxFilledShare * volumeOf(j);
+                }
+                if (!seen)
+                    continue;
                 if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
                     continue;
                 if (hollow[k])
@@ -439,6 +451,9 @@ namespace gs
                     repaired.ReverseTriOrientation(t);
             return turn.Count;
         }
+
+        // a flat part inside another one that may be a hollow space is reported from this share of the volume around it
+        const double MaxFilledShare = 1e-4;
 
         // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
         static readonly double[] WeldDistances = { 1e-8, 1e-7, 1e-6 };

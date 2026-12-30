@@ -352,6 +352,7 @@ namespace g3
             // the signed distance to the closed domain mesh (negative inside), null for the box: MeshDomainDistance in TpmsLattice.cs (outside the
             // determinism proof scope: the AABB tree and the winding number are an obligation of a later stage)
             public Func<Vector3d, double> DomainDistance;
+            public Func<Vector3d, double, double> DomainMaxWithG;
             public GridTrig Grid;             // the sines and cosines at the nodes of the current grid (PhaseMap == null): see GridTrig
 
             public double Value(ref Vector3d p)
@@ -448,10 +449,8 @@ namespace g3
                     double d = MathUtil.MaxExact(dx, MathUtil.MaxExact(dy, dz));
                     return MathUtil.MaxExact(g, d);
                 }
-                if ((object)DomainDistance != null) {
-                    double d = DomainDistance(p);
-                    return MathUtil.MaxExact(g, d);
-                }
+                if ((object)DomainMaxWithG != null)
+                    return DomainMaxWithG(p, g);
                 return g;
             }
         }

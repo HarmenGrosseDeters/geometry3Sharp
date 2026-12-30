@@ -14,15 +14,15 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const [root, threeDir, shot] = process.argv.slice(2);
 // tunnel boring machine: `dotnet run --project demos/DigSpikeNative -c Release -- tbm '{"Rings":8}'`
-const tbm = { chain: '9fdf5710bf365c61', out: 'dc2ebde7852970cb', lining: '57272e094186f061', removed: '12.5685986936', liningVol: '4.2453961182' };
+const tbm = { chain: '73cda9e9c107d301', out: 'b5e0b4340353e89c', lining: '57272e094186f061', removed: '12.5685986954', liningVol: '4.2453961182' };
 // geology (ore veins, water pockets): `DigSpikeNative geo '{"Seed":7,"Rings":8}'`
-const geo = { line: 'rock=10.5572137107 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0', hash: '47f8a0b18e31db90' };
+const geo = { line: 'rock=10.5572137126 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0', hash: '47f8a0b18e31db90' };
 // stability: `DigSpikeNative stab '{"Depth":0.5}'`
-const stab = { line: 'fell=25.0817334942 worldDelta=25.0817334942 left=0 chain=6e03fbec8c710e18 out=20161458088770f8' };
+const stab = { line: 'fell=25.0817339322 worldDelta=25.0817339322 left=0 chain=f88a4c09cde23adf out=bb462e1be04b73fa' };
 // floor and minecart: `DigSpikeNative nav '{"Rings":8}'`
-const nav = { line: 'floorTris=101 area=5.61105979603 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=dc2ebde7852970cb' };
+const nav = { line: 'floorTris=101 area=5.611059785 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=b5e0b4340353e89c' };
 // challenge: `DigSpikeNative challenge '{"Seed":3}'` (seed 3, chambers 5 m apart, a straight bore of 5 rings)
-const challenge = { line: 'rings=5/5 bad=0 connected=True excavated=2.89766951692', tail: 'breaches=0 score=2.89766951692 par=2.76378361548 efficiency=0.953795 rating=gold out=99ccba6f6d1a0256 geoHash=f889186586b7ce81' };
+const challenge = { line: 'rings=5/5 bad=0 connected=True excavated=2.89766951693', tail: 'breaches=0 score=2.89766951693 par=2.76378361548 efficiency=0.953795 rating=gold out=860bf76214bcd236 geoHash=f889186586b7ce81' };
 // replay by share code and STL export: `DigSpikeNative tunnelshare '{"Seed":7,"Digs":6}'`
 const share = { line: 'code=7-6 digs=6 bad=0 removed=14.6382775376 chain=7251992c064777d3 out=b2ccdba6a9aa8477 export ok=True tris=3436 volume=2033.36172246', tail: 'stlBytes=171884 solidHash=a098724fad5b5d19' };
 const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
@@ -148,7 +148,7 @@ await page.click('#tbm-bore');
 await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.rings === '5', null, { timeout: 120000 });
 await page.click('#ch-check');
 await page.waitForFunction(() => document.querySelector('#ch-status')?.dataset.connected === 'yes', null, { timeout: 120000 });
-if (await page.getAttribute('#ch-status', 'data-excavated') !== '2.89766951692') problems.push('challenge excavated volume differs from the native run: ' + await page.getAttribute('#ch-status', 'data-excavated'));
+if (await page.getAttribute('#ch-status', 'data-excavated') !== '2.89766951693') problems.push('challenge excavated volume differs from the native run: ' + await page.getAttribute('#ch-status', 'data-excavated'));
 console.log((await page.textContent('#ch-status')).replace(/\s+/g, ' ').trim());
 
 // replay of the share code 7-6 gives the world bits of the native run; the export is one sound solid with the native triangle count

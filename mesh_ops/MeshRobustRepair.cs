@@ -210,6 +210,11 @@ namespace gs
         /// <summary> return true to cancel (checked after the repair stage, during solidify, the alpha wrap and its simplification) </summary>
         public Func<bool> CancelF = () => { return false; };
         /// <summary>
+        /// a token that ends Apply() as CancelF does, and sooner: the exact resolves also stop inside their run (not yet those that put hollow spaces back). CancelF is asked only between the stages, so it can lag
+        /// by the length of one exact resolve (3 to 4 s on a damaged mesh of 45,000 triangles). Either one cancels.
+        /// </summary>
+        public System.Threading.CancellationToken Cancellation;
+        /// <summary>
         /// before solidifying: resolve the self-intersections exactly (the solid where the winding number is
         /// positive, ExactMeshBoolean.Resolve); used if the result is clean and its volume agrees with the input.
         /// Only for meshes that are closed in the winding number sense (exact winding numbers).
@@ -620,7 +625,7 @@ namespace gs
             /// <summary>
             /// narrow space of the input is filled: more than LostSurfaceMarkShare of its surface had empty space beside it and lies inside the result's solid, eg the gap between two walls
             /// that an alpha wrap closes (only for a result that RepairLostSurface took; LostSurfaceShare does not include it). With MarkLostSurface for every result: one connected piece of the input's surface that is long
-            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength)
+            /// enough lies inside the result's solid, eg the wall of a ring that became a plug (FilledPieceLength), or an alpha wrap closed over more than SmallLossMarkShare of what one can see (CoveredSurfaceShare), or the inside of a thin shell is solid: more than 1.25 times the volume of the file's solids
             /// </summary>
             NarrowSpace = 32,
             /// <summary> a closed body of the input is gone (more than half of its solid) and could not be put back (BodiesLost), or only a remnant of a separate part is left, eg a flat one (with MarkLostSurface, PartsChanged), however small it is </summary>
@@ -632,7 +637,7 @@ namespace gs
             OpenSpaceFilled = 128,
             /// <summary>
             /// surfaces without thickness became thin plates. More than LostSurfaceMarkShare of the input's area, eg a flat sheet beside a solid, where the grid step or the alpha wrap made the result (with MarkLostSurface,
-            /// ThickenedSurfaceShare); or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
+            /// ThickenedSurfaceShare); or a thin solid, eg a plate or a shell, became a thick one there: the result has more than 1.25 times the volume of the file's solids; or the whole result is no repair but a solid around the surfaces of the file (with WrapInput; see InputWrapReason and UsedSurfaceThickness)
             /// </summary>
             ThickenedSurface = 256,
             /// <summary>
@@ -650,7 +655,7 @@ namespace gs
             EnclosedSpace = 1024,
             /// <summary>
             /// the input has a closed wall that is that of a hollow space or a body stored inside out, and does not say which: one that lies in several bodies together, eg across the joint of two that
-            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). The result has one of the two: look at it where that matters
+            /// touch, or in one body and for more than half in another one that runs through it (WallsAcrossBodies), or one that runs inward under a hole of the surface around it (WallsUnderAHole). Or the result has a hollow space that was open to the outside in the input, or that is hollow only because of a shell whose triangles run against each other (with MarkLostSurface, DoubtfulHollowSpaces). The result has one of the two: look at it where that matters
             /// </summary>
             UnclearHollowSpace = 2048
         }
@@ -751,7 +756,7 @@ namespace gs
         /// <summary> the solidify fallback, if it ran (for its statistics); null otherwise </summary>
         public MeshWindingNumberSolidify Solidify;
         /// <summary>
-        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason).
+        /// "" if the result in Mesh is clean (see class comment), otherwise why not (NotCleanReason or refusal reason); "cancelled" if CancelF ended Apply() before it had a reason of its own.
         /// Every Apply() that returns true leaves ResultReason == "" and NotCleanReason(Mesh, CheckSelfIntersections) == "";
         /// an unclean solidify or alpha wrap result returns false with the defect reason here and the mesh kept in Mesh.
         /// </summary>
@@ -907,6 +912,18 @@ namespace gs
             if (reversed)
                 given.ReverseOrientation(false);
             bool ok;
+            // (whether CancelF ever said true in this call is remembered, so that it is not asked again and a CancelF that says so only once counts; its answers go through unchanged)
+            Func<bool> userCancel = CancelF;
+            System.Threading.CancellationToken token = Cancellation;
+            bool cancelSeen = false;
+            // (Cancellation counts as a cancel also in the stages that only ask CancelF)
+            if (userCancel != null || token.CanBeCanceled)
+                CancelF = () => {
+                    bool cancel = token.IsCancellationRequested || (userCancel != null && userCancel());
+                    if (cancel)
+                        cancelSeen = true;
+                    return cancel;
+                };
             try {
                 ok = apply_unreversed();
             } catch {
@@ -914,6 +931,7 @@ namespace gs
                     given.ReverseOrientation(false);
                 throw;
             } finally {
+                CancelF = userCancel;
                 // (an instance that its caller keeps holds no tree and no copy of the input)
                 inputSolid = rawReferenceSolid = null;
                 inputSolidOf = coreReference = null;
@@ -927,6 +945,11 @@ namespace gs
                 reversed = false;
             }
             InputReversedAsAWhole = reversed;
+            // (a false without a reason of its own, after a cancel. A refusal that was settled before, eg one that retries could not cure, keeps its reason)
+            cancelSeen |= token.IsCancellationRequested;      // (an exact resolve that the token ended may be the last thing that ran)
+            if (ok == false && (ResultReason == "" || ResultReason == "not repaired") && cancelSeen)
+                ResultReason = "cancelled";
+            CutShortByCancel = ok && cancelSeen;
             return ok;
         }
 
@@ -941,6 +964,12 @@ namespace gs
 
         /// <summary> true if the last Apply() reversed its input as a whole (CheckInsideOut and the input was inside out); false for a failed Apply() that left the input in Mesh </summary>
         public bool InputReversedAsAWhole { get; private set; }
+
+        /// <summary>
+        /// true if the last Apply() returned true although CancelF had said true during it. The result in Mesh is as described, but something after or beside it may be
+        /// missing: a mark in ResultLosses, a measure of a report, or the check that refuses a result as SurfaceLost. To rely on those, run again without a cancel.
+        /// </summary>
+        public bool CutShortByCancel { get; private set; }
 
         bool apply_unreversed()
         {
@@ -1202,7 +1231,7 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = 0;
+            HollowSpacesFilled = ThinHollowSpacesFilled = UnclearShellsFilled = WallsAcrossBodies = WallsUnderAHole = DoubtfulHollowSpaces = 0;
             UnclearShellPoints = OtherFilledShellPoints = null;
             HollowsAskedTwice = false;
             HollowSpacesPutBack = false;
@@ -1890,7 +1919,7 @@ namespace gs
             if (LostTriangleIds == null || LostTriangleIds.Count > 0)
                 LostTriangleIds = new List<int>();
             ThickenedSurfaceShare = DividedSpaceShare = double.NaN;
-            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = double.NaN;
+            LostSurfaceShare = LostOpenSurfaceShare = GoneSurfaceShare = AddedSurfaceShare = FilledSpaceShare = CoveredSurfaceShare = double.NaN;
             LostPieceLength = FilledPieceLength = double.NaN;
             LostSolidLength = LostSolidDepth = double.NaN;
             lossesOfAll = Losses.None;

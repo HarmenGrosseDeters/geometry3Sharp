@@ -30,7 +30,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Union(DMesh3 a, DMesh3 b, long budget, double scale)
         {
-            var u = new ExactMeshBoolean(a, b, Ops.Union) { RoundingMaxPairTests = budget, RoundingPairTestsDefectScale = scale };
+            var u = new ExactMeshBoolean(a, b, Ops.Union) { RoundingMaxPairTests = budget, RoundingPairTestsDefectScale = scale, RoundingLeftoverCure = false };
             Assert.True(u.Compute(), u.Error);
             return u;
         }
@@ -150,7 +150,7 @@ namespace geometry3Sharp.Tests
         public void Ceiling_StopsTheGrowth()
         {
             var ab = NearlyCoincidentSpheres();
-            var u = new ExactMeshBoolean(ab[0], ab[1], Ops.Union) { RoundingMaxPairTests = Budget, RoundingPairTestsDefectScale = Scale, RoundingPairTestsMaxGrowth = 1.2 };
+            var u = new ExactMeshBoolean(ab[0], ab[1], Ops.Union) { RoundingMaxPairTests = Budget, RoundingPairTestsDefectScale = Scale, RoundingPairTestsMaxGrowth = 1.2, RoundingLeftoverCure = false };
             Assert.True(u.Compute());
             Assert.Equal(3600, u.Rounding.PairBudget);
             Assert.True(u.Rounding.StoppedByPairTests);

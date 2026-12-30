@@ -282,6 +282,7 @@ namespace g3 {
         // ProcessEdge for every edge of the mesh that it can change; false: cancelled
         bool process_edges()
         {
+            forget_folds_back();
             StageProgressReporter rep = activeProgress;
             int cur_eid = start_edges();
             bool[] busy = find_busy_edges();

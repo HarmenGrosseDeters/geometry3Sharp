@@ -12,6 +12,7 @@ namespace geometry3Sharp.Tests
     /// #1577: TpmsLattice.Evaluate uses the correctly rounded CoreMath sin / cos (the same bits on every runtime, WebAssembly included). The grid
     /// nodes take their sines and cosines from per-axis tables; that is only a speed-up: the result must be the bits of the direct CoreMath path.
     /// </summary>
+    [Collection("TpmsStaticHooks")]
     public class TpmsAxisTableTests
     {
         // the direct reference: the plain CoreMath drop-in of the original expression, written out here independently of EvaluateTrig

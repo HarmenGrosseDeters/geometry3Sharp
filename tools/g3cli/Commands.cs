@@ -290,7 +290,7 @@ namespace g3cli
                     o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
                     o["hollow_spaces_unclear"] = repair.UnclearHollowSpaces;
                     if (repair.DoubtfulHollowSpaces > 0)
-                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways, or the wall reaches out of the solid around it");
+                        warnings.Add(repair.DoubtfulHollowSpaces + " hollow space(s) may be solid parts that are only turned wrong in the input: other parts of it are turned both ways, or the wall reaches out of the solid around it; or they were open to the outside and got a lid");
                     if (repair.UnclearHollowSpaces > 0)
                         warnings.Add(repair.UnclearHollowSpaces + " part(s) may be walls of hollow spaces, but too little of them is left to say so: they are filled");
                 } else {
@@ -410,6 +410,7 @@ namespace g3cli
                     o["unclear_shells_filled"] = repair.UnclearShellsFilled;
                     o["walls_across_bodies"] = repair.WallsAcrossBodies;
                     o["walls_under_a_hole"] = repair.WallsUnderAHole;
+                    o["hollow_spaces_doubtful"] = repair.DoubtfulHollowSpaces;
                     // (what completed a result that would have been refused)
                     o["solidify_resolved"] = repair.SolidifyResolved;
                     o["lost_parts_put_back"] = repair.LostPartsPutBack;
@@ -504,12 +505,12 @@ namespace g3cli
         }
 
         /// <summary> what a repair lost, from MeshRobustRepair or from a repaired input of SolidBooleanPipeline (Bodies: -1 if the number is not known) </summary>
-        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Changed = 0);
+        internal readonly record struct RepairLosses(MeshRobustRepair.Losses Flags, double Surface, double OpenSurface, double Thickened, double MissingVolume, double Divided, double LostPiece, double FilledPiece, int Bodies, int AcrossBodies, int UnderAHole, int Doubtful, int Changed = 0);
 
-        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.PartsChanged);
+        static RepairLosses LossesOf(MeshRobustRepair r) => new(r.ResultLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, r.LostPieceLength, r.FilledPieceLength, r.BodiesLost, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces, r.PartsChanged);
 
         internal static RepairLosses LossesOf(SolidBooleanInputRepair r) => new(r.RepairLosses, r.LostSurfaceShare, r.LostOpenSurfaceShare, r.ThickenedSurfaceShare, r.WrapMissingVolumeShare, r.DividedSpaceShare, double.NaN, double.NaN,
-            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole);
+            r.RepairLosses.HasFlag(MeshRobustRepair.Losses.Body) ? -1 : 0, r.WallsAcrossBodies, r.WallsUnderAHole, r.DoubtfulHollowSpaces);
 
         internal static void AddLosses(JsonObject o, RepairLosses repair)
         {
@@ -563,6 +564,8 @@ namespace g3cli
                 lost += (lost == "" ? "" : "; ") + "a wall that lies in several bodies together is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.AcrossBodies;
             if (repair.UnderAHole > 0)
                 lost += (lost == "" ? "" : "; ") + "a closed wall that runs inward under a hole of the surface around it is that of a hollow space or a body stored inside out, and the result has one of the two: " + repair.UnderAHole;
+            if (repair.Doubtful > 0)
+                lost += (lost == "" ? "" : "; ") + "the result has a hollow space that the input does not clearly have (it was open to the outside there and got a lid, or parts of the shell around it are turned both ways): " + repair.Doubtful;
             return lost;
         }
 
@@ -1120,6 +1123,13 @@ namespace g3cli
                     warnings.Add($"{partsHeld} closed parts were kept as they were from some pass on, because remeshing turned them inside out (edge length far above their thickness?); the rest was remeshed");
                 string percent(double ratio) => MathUtil.IsFinite(ratio) ? $"{100 * ratio:F0} %" : "(none)";
                 RemeshLoss loss = report?.Loss ?? RemeshLoss.Compute(input, mesh, len);
+                if (report == null) {           // (without the guard: from the remesher)
+                    loss.PartsLost = made[0].PartsLost;
+                    loss.PartsNotMeasured = made[0].PartsNotMeasured;
+                    loss.WorstPartVolumeRatio = made[0].WorstPartVolumeRatio;
+                    loss.WorstPartAreaRatio = made[0].WorstPartAreaRatio;
+                    loss.SurfaceLost |= loss.PartsLost > 0;
+                }
                 if (loss.SurfaceLost)
                     warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
@@ -1149,8 +1159,8 @@ namespace g3cli
                 o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
                 o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
                 o["open_area_ratio"] = MathUtil.IsFinite(openAreaRatio) ? openAreaRatio : null;
-                o["parts_lost"] = report != null ? loss.PartsLost : null;
-                o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
+                o["parts_lost"] = loss.PartsLost;
+                o["parts_not_measured"] = loss.PartsNotMeasured;
                 o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
                 o["worst_part_area_ratio"] = MathUtil.IsFinite(loss.WorstPartAreaRatio) ? loss.WorstPartAreaRatio : null;
                 o["surface_lost"] = loss.SurfaceLost;
@@ -1259,9 +1269,8 @@ namespace g3cli
                 else {
                     o["self_intersection_check"] = r.CheckStatus.ToString();     // (Repeated: reduced again with the guard)
                     o["largest_error_estimate"] = r.LargestErrorEstimate;
-                    double share = r.LargestErrorEstimate / input.GetBounds().DiagonalLength;
-                    if (share > 0.02)
-                        warnings.Add($"parts of the mesh have lost their shape: a vertex is about {share * 100:F0} % of the model's size away from the surface it stands for; ask for more triangles");
+                    if (SimplifiedShape.Warning(input, mesh) is string lost)
+                        warnings.Add(lost);
                 }
                 if (args.Bool("deviation"))
                     o["hausdorff"] = Hausdorff(input, mesh);

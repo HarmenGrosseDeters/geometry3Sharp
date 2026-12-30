@@ -8,7 +8,7 @@ Settings, statuses and measured limits of the two offset classes. Back to the [t
 
 - **Namespace & class:** `gs.MeshOffset`
 - **Input / mutability:** Takes a closed, clean `DMesh3`; outputs a new offset (`Distance > 0`) or inset (`Distance < 0`) `DMesh3`.
-- **Status and cancellation:** Check `Compute()` and read `ResultStatus` (type `MeshOffset.Status`). `MeshOffset` has no `Error` property. Cancel with `CancelF` (`Func<bool>`).
+- **Status and cancellation:** Check `Compute()` and read `ResultStatus` (type `MeshOffset.Status`). After a false `Compute()`, `Error` says why in words. Cancel with `CancelF` (`Func<bool>`).
 - **Guarantees & limits:** Dual-contours the exact signed distance field on a grid of `RelativeCellSize * |Distance|` (default `1/4`, maximum `1/2`), keeping inner voids and sharp creases where offset sheets meet.
   - Closed, manifold, and scale-free (bit-identical under power-of-two scaling).
   - **Far from the origin (#1802):** a part whose box centre is more than 16 of its extents (the larger of its box's largest side and `|Distance|`) from the origin in a coordinate is offset on a copy translated near the origin (exactly) and translated back, so at UTM coordinates the result is the near-origin result translated, with one rounding per coordinate.

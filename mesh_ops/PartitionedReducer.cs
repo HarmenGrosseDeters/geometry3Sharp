@@ -157,7 +157,7 @@ namespace gs
                 UsedPartition = pr.SerialFallbacks == 0;
                 return Plain(result);
             }
-            var reducer = new Reducer(work);
+            var reducer = Reducer.OnOneCore(work);
             configure(reducer);
             reducer.ReduceToMaxQuadricError(maxQuadricError);
             return Plain(work);
