@@ -48,8 +48,8 @@ jobs:
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_MODELS: ${{ inputs.pilot == 'true' && '4' || '40' }}
-          G_SHARDS: ${{ inputs.pilot == 'true' && '2' || '40' }}
-          G_SEC_PER_CASE: '900'
+          G_SHARDS: ${{ inputs.pilot == 'true' && '2' || '20' }}
+          G_SEC_PER_CASE: '500'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
@@ -59,9 +59,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(inputs.pilot == 'true' && '1' || '4') }}
+      max-parallel: ${{ fromJSON(inputs.pilot == 'true' && '1' || '2') }}
       matrix:
-        part: ${{ fromJSON(inputs.pilot == 'true' && '[0, 1]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]') }}
+        part: ${{ fromJSON(inputs.pilot == 'true' && '[0, 1]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,7 +72,7 @@ jobs:
       - name: Canary, then speed on 1, 2 and 4 cores, memory and quality beside one core (#2229)
         env:
           PART: ${{ matrix.part }}
-          PARTS: ${{ inputs.pilot == 'true' && '2' || '40' }}
+          PARTS: ${{ inputs.pilot == 'true' && '2' || '20' }}
           COUNT: ${{ inputs.pilot == 'true' && '4' || '40' }}
         run: |
           echo "commit=$(git rev-parse HEAD) cores=$(nproc)" | tee -a "$GITHUB_STEP_SUMMARY"

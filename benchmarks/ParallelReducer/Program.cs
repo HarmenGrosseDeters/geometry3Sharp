@@ -55,13 +55,11 @@ static class Program
         return h;
     }
 
-    static double Share = 1.0 / 16; static bool CountsRefused;
     static double Reduce(DMesh3 c, int count, bool on, out Reducer r, bool guard = false, bool check = false)
     {
         GC.Collect(); GC.WaitForPendingFinalizers();
         var s = Stopwatch.StartNew();
         r = new Reducer(c) { PatchMode = !on ? ReducerPatchMode.Off : check ? ReducerPatchMode.Automatic : ReducerPatchMode.On, CheckSelfIntersections = check, PreventSelfIntersections = guard };
-        if (on) { r.PatchErrorShare = Share; r.PatchCountsRefused = CountsRefused; }
         if (on && !check) r.BorderPositions = new List<Vector3d>();
         r.ReduceToTriangleCount(count);
         return s.Elapsed.TotalSeconds;
@@ -162,16 +160,11 @@ static class Program
             double total = m.TriangleIndices().Sum(t => m.GetTriArea(t));
             foreach (double q in Ratios.Append(0.02)) {
                 int count = (int)(m.TriangleCount * q);
-                DMesh3 off = new DMesh3(m);
-                double s0 = Reduce(off, count, false, out _), radius = Math.Sqrt(2.3 * total / count);
-                Reducer r = null;
-                foreach (string arm in new[] { "on16", "on64", "on64c" }) {     // (#4714: the limit of a patch's collapses, c: the refused ones count as done)
-                    Share = arm == "on16" ? 1.0 / 16 : 1.0 / 64; CountsRefused = arm == "on64c";
-                    var on = new DMesh3(m);
-                    double s1 = Reduce(on, count, true, out r);
-                    Print(id, m, q, order, arm, Measure(m, tree, on, r.BorderPositions, radius), s1);
-                }
+                DMesh3 off = new DMesh3(m), on = new DMesh3(m);
+                double s0 = Reduce(off, count, false, out _), s1 = Reduce(on, count, true, out Reducer r);
+                double radius = Math.Sqrt(2.3 * total / count);
                 Print(id, m, q, order, "off", Measure(m, tree, off, r.BorderPositions, radius), s0);
+                Print(id, m, q, order, "on", Measure(m, tree, on, r.BorderPositions, radius), s1);
                 if (meshopt == null || order > 0) continue;
                 string obj = Path.Combine(folder, "m.obj"), faces = Path.Combine(folder, "f.txt");
                 Vector3d center = m.GetBounds().Center;
