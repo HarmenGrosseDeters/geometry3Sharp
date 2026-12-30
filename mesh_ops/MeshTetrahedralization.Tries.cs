@@ -21,7 +21,12 @@ namespace gs
         public bool Compute()
         {
             shared = new TetInputStructures { Keep = KeepInputStructures };
-            try { return ComputeWithFallback() && ReportOnResult(); }
+            try {
+                bool ok = ComputeWithFallback() && ReportOnResult();
+                if (Status == TetStatus.Cancelled)
+                    Error = "cancelled";
+                return ok;
+            }
             finally { InputStructuresBuilt = shared.Built; shared = null; }
         }
 
@@ -32,7 +37,7 @@ namespace gs
             if (!LimitsOnTheInput || Fidelity == null || Result == null) return true;
             if ((!CheckCrossingInput || RequireSameSolid || CompareSolid()) && (!MeasureDistance || LimitOn(MaxWholeDistance) || MeasureWholeDistance())) return true;
             if (KeepInputSurface || Counts.ContainsKey("surface_tolerance") || Counts.ContainsKey("envelope")) { Result = null; Targets = null; SmallPartsKept = null; }
-            Status = TetStatus.Cancelled; return false;
+            Status = TetStatus.Cancelled; Error = "cancelled"; return false;
         }
         bool CompareSolid()
         {
@@ -49,13 +54,37 @@ namespace gs
 
         bool ComputeWithFallback()
         {
+            bool ok = ComputeEitherWay();
+            if (!ok) TellWhy();
+            return ok;
+        }
+
+        // after a false Compute(), Error alone says the whole reason; EnvelopeRefusal, SurfaceToleranceRefusal and WrapStatus stay as the details
+        void TellWhy()
+        {
+            if (Status == TetStatus.Cancelled) Error = "cancelled";
+            else if (string.IsNullOrEmpty(Error)) {
+                if (Status == TetStatus.WrapFailed)
+                    Error = "the alpha wrap failed (" + WrapStatus + ")" + (string.IsNullOrEmpty(Wrap?.Error) ? "" : ": " + Wrap.Error);
+                else if (Status == TetStatus.PointLimitReached)
+                    Error = "MaxSteinerPoints or the work bound was reached: Result is valid but not fully refined";
+                else
+                    Error = "the tetrahedralization failed (" + Status + ")";
+            }
+            if (Status == TetStatus.Cancelled) return;
+            if (EnvelopeRefusal != null && !Error.Contains(EnvelopeRefusal)) Error += ". Without a wrap: " + EnvelopeRefusal;
+            if (SurfaceToleranceRefusal != null && !Error.Contains(SurfaceToleranceRefusal)) Error += ". Within SurfaceTolerance: " + SurfaceToleranceRefusal;
+        }
+
+        bool ComputeEitherWay()
+        {
             SurfaceToleranceRefusal = null; EnvelopeRefusal = null; SmallPartsKept = null;
             if (KeepInputSurface) return ComputeJudged();
             if (!LimitOn(SurfaceTolerance)) {
                 Status = TetStatus.Success; if (ComputeWithoutWrap(out bool ran)) return true;
                 if (Status == TetStatus.Cancelled) return false;
                 bool wrapped = ComputeJudged(); if (!ran) return wrapped;
-                Counts["envelope_fallback"] = 1; if (!wrapped && Error != null && Status != TetStatus.Cancelled) Error += ". Without a wrap: " + EnvelopeRefusal;
+                Counts["envelope_fallback"] = 1;
                 return wrapped;
             }
             if (ComputeWithinTolerance()) return true;
@@ -275,8 +304,17 @@ namespace gs
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (KeepInputSurface ? "KeepInputSurface has no wrap that could be made finer; without it the surface is wrapped" : FollowAdvice(finerTryStopped));
             return false;
+        }
+
+        // what to do about tets that do not follow the input: an open input is to be closed first, a finer wrap does not make it a solid
+        string FollowAdvice(string finerTryStopped)
+        {
+            var m = new DMesh3(Mesh, true);
+            new MergeCoincidentEdges(m) { MergeDistance = 0 }.Apply();
+            if (m.IsClosed()) return finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely";
+            return "the surface is open, so what is inside is a guess there: close it first, eg with MeshRobustRepair" + (finerTryStopped == null ? "" : "; " + finerTryStopped);
         }
 
         // how much finer the offset must be for a volume within the limit, with the alpha of the second try; NaN if that cannot help. The wrap lies the offset outside the surface, which

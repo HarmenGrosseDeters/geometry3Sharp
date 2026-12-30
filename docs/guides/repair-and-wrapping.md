@@ -56,11 +56,11 @@ More: [`MeshAutoRepair`](#meshautorepair--meshpostrepaircleanup).
 foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToArray()) {
     var fill = new AutoHoleFill(mesh, loop);
     if (!fill.Apply())
-        Console.WriteLine("hole left open");
+        Console.WriteLine($"hole left open: {fill.FailureReason}");
 }
 ```
 
-This changes `mesh`. More: [which filler for which hole](#hole-filling).
+This changes `mesh`. `AutoHoleFill` already tries the three fillers; if it returns `false`, use `MeshRobustRepair` ([Repair a broken file](#repair-a-broken-file)). More: [which filler for which hole](#hole-filling).
 
 ---
 

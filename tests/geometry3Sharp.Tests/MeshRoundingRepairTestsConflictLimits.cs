@@ -216,6 +216,9 @@ namespace geometry3Sharp.Tests
             try { return f(); } finally { MeshRoundingRepair.NoConflictSearchOnThisThread = false; }
         }
 
+        // (the cure of the rounding leftovers, on by default (#4491), answers this input too)
+        static readonly Action<ExactMeshBoolean> NoLeftoverCure = b => b.RoundingLeftoverCure = false;
+
         static SolidBooleanPipeline Pipeline(SolidBooleanPipeline.AutomaticStepModes? steps = null, Action<ExactMeshBoolean> configure = null)
         {
             var p = new SolidBooleanPipeline(new List<DMesh3> { Input() }, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = false, ConfigureBoolean = configure };
@@ -239,7 +242,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Pipeline_WithoutTheGrid_IsAnsweredByTheStage_AfterTheFailure()
         {
-            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None)), on = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None);
+            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, NoLeftoverCure)), on = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, NoLeftoverCure);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, off.Status);
             Assert.True(on.Status == SolidBooleanPipeline.PipelineStatus.Success, on.Error);
             Assert.Equal("", on.Error ?? "");
@@ -264,7 +267,7 @@ namespace geometry3Sharp.Tests
         {
             // the second run stops at a budget of one piece: its status, error and report are not those of the call
             int booleans = 0;
-            SolidBooleanPipeline p = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, b => { if (++booleans > 1) b.MaxPieces = 1; });
+            SolidBooleanPipeline p = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, b => { NoLeftoverCure(b); if (++booleans > 1) b.MaxPieces = 1; });
             Assert.Equal(2, booleans);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, p.Status);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
@@ -274,7 +277,7 @@ namespace geometry3Sharp.Tests
             SolidBooleanRouteStep step = p.Report.Route.Single(s => s.Name == "ConflictSearch");
             Assert.Contains("failed too", step.Change);
             Assert.Contains("BudgetExceeded", step.Change);
-            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None));
+            SolidBooleanPipeline off = Without(() => Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, NoLeftoverCure));
             Assert.Equal(off.Error, p.Error);
             // (the report is the one of the first run: every field but the times)
             foreach (System.Reflection.FieldInfo f in typeof(SolidBooleanReport).GetFields().Where(f => f.FieldType.IsValueType && f.Name.EndsWith("Milliseconds") == false))

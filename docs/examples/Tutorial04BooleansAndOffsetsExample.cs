@@ -360,6 +360,7 @@ namespace g3.Examples
             };
             bool certifiedOk = certifiedOffset.Compute();
 
+            #pragma warning disable G3EXP005
             var miteredOutward = new MeshMiteredOffset {
                 Mesh = lBlock,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
@@ -375,6 +376,7 @@ namespace g3.Examples
                 MiterLimit = 4.0
             };
             bool inwardOk = miteredInward.Compute();
+            #pragma warning restore G3EXP005
             // </snippet:t04_certified_and_mitered_offsets>
 
             if (!certifiedOk || certifiedOffset.Result == null)

@@ -185,7 +185,7 @@ namespace geometry3Sharp.Tests
             Assert.True(MovedAtOpenEdges(off, on) > 0);
             Assert.InRange(on.Rounding.OpenEdgePairTests, 1, on.RoundingLeftoverCureMaxPairTests);
             // (the work is on top of the repair's own limit)
-            Assert.Equal(off.Rounding.PairBudget + on.Rounding.OpenEdgePairTests, on.Rounding.PairBudget);
+            Assert.Equal(off.Rounding.PairBudget + on.Rounding.OpenEdgePairTests + on.Rounding.SmallestMovePairTests, on.Rounding.PairBudget);
             Assert.Equal(name.StartsWith("walk") || name == "crossing", on.Rounding.PointWalkRepairs > 0);
         }
 
@@ -210,6 +210,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(crossings, off.Rounding.RemainingIntersections);
             Assert.Equal(contacts, off.Rounding.RemainingFalseContacts);
             AssertClean(on);
+            // (it goes on where the repair ended: no second repair from the exact result)
+            Assert.False(on.Counts.ContainsKey("rounding_leftover_cure"));
             AssertOnlyPointsMoved(off, on);
             Assert.True(on.Result.IsClosed());
             Assert.Equal("", BooleanOracle.CleanReason(on.Result));
@@ -217,6 +219,69 @@ namespace geometry3Sharp.Tests
             // the volume stays, within the bound over the surface
             double area = on.Result.TriangleIndices().Sum(t => on.Result.GetTriArea(t));
             Assert.InRange(Math.Abs(Volume(on.Result) - Volume(off.Result)), 0, on.Rounding.MaxLength * area);
+        }
+
+        // the largest move of a vertex between two results with the same vertices, over the bound
+        static double LargestMove(ExactMeshBoolean from, ExactMeshBoolean to)
+        {
+            return from.Result.VertexIndices().Max(v => from.Result.GetVertex(v).Distance(to.Result.GetVertex(v))) / to.Rounding.MaxLength;
+        }
+
+        static T FirstMoves<T>(Func<T> f)
+        {
+            MeshRoundingRepair.FirstMovesOnThisThread = true;
+            try {
+                return f();
+            } finally {
+                MeshRoundingRepair.FirstMovesOnThisThread = false;
+            }
+        }
+
+        static int Moved(ExactMeshBoolean from, ExactMeshBoolean to) { return from.Result.VertexIndices().Count(v => from.Result.GetVertex(v) != to.Result.GetVertex(v)); }
+
+        /// <summary>
+        /// the cure moves no farther than it needs to (#4491): the first move that works is up to the bound long and changes the volume; what stays of it is the size of the defect
+        /// </summary>
+        [Theory]
+        [InlineData(938)]
+        [InlineData(1103)]
+        [InlineData(1634)]
+        // (two points that can go back only together)
+        [InlineData(68)]
+        public void OnSolids_TheMovesAreSmall(int seed)
+        {
+            ExactMeshBoolean off = Odd("near", seed, false), first = FirstMoves(() => Odd("near", seed, true)), on = Odd("near", seed, true);
+            AssertClean(first);
+            AssertClean(on);
+            Assert.True(LargestMove(off, first) > 0.05, LargestMove(off, first) + " of the bound");
+            Assert.True(LargestMove(off, on) < 1e-3 * LargestMove(off, first), LargestMove(off, on) + " of the bound");
+            Assert.True(Math.Abs(Volume(on.Result) - Volume(off.Result)) <= 1e-3 * Math.Abs(Volume(first.Result) - Volume(off.Result)));
+            Assert.True(Moved(off, on) < Moved(off, first) && on.Rounding.SmallerMoves > 0 && first.Rounding.SmallerMoves == 0);
+            // (the reused instance, and the work it took)
+            Assert.InRange(on.Rounding.SmallestMovePairTests, 1, 100000);
+            DMesh3 again = new DMesh3(on.Result);
+            Assert.True(on.Compute());
+            Assert.Equal("", Invariance.Difference(again, on.Result));
+        }
+
+        /// <summary> a triangle far smaller than the bound needs a move of its own size: the points around it go back, each by itself, and it stays above the limit </summary>
+        [Theory]
+        [InlineData("rim")]
+        [InlineData("three")]
+        [InlineData("contact")]
+        [InlineData("crossing")]
+        [InlineData("walk")]
+        [InlineData("walk2")]
+        [InlineData("open contact")]
+        public void OnOpenSheets_OnlyThePointsThatMustMoveDo(string name)
+        {
+            // (the open contact needs more than the default limit)
+            Action<ExactMeshBoolean> most = op => op.RoundingLeftoverCureMaxPairTests = 1000000;
+            ExactMeshBoolean off = Union(name, false), first = FirstMoves(() => Union(name, true, most)), on = Union(name, true, most);
+            AssertClean(on);
+            Assert.True(LargestMove(off, on) <= LargestMove(off, first));
+            Assert.True(Moved(off, on) < 0.8 * Moved(off, first), Moved(off, on) + " of " + Moved(off, first));
+            Assert.True(SmallestArea(on.Result) >= 1);
         }
 
         static double Volume(DMesh3 m)
@@ -290,35 +355,79 @@ namespace geometry3Sharp.Tests
             Assert.True(clean >= 25 && left >= 5, clean + " " + left);
         }
 
-        /// <summary> the option is off by default, and switches the conflict search on </summary>
+        /// <summary> on by default (#4491), with the conflict search; off where the cure or the conflict search is switched off, and in the repair used directly </summary>
         [Fact]
-        public void OffByDefault()
+        public void OnByDefault_OffWithoutTheConflictSearch()
         {
             DMesh3[] ab = Sheets(Cases["rim"]);
             var op = new ExactMeshBoolean(ab[0], ab[1], ExactMeshBoolean.Operations.Union) { AllowOpenMeshes = true };
-            Assert.False(op.RoundingLeftoverCure || new MeshRoundingRepair(ab[0]).MovePointsAtOpenEdges);
+            Assert.True(op.RoundingLeftoverCure == null && op.RoundingConflictSearch == null);
+            Assert.False(new MeshRoundingRepair(ab[0]).MovePointsAtOpenEdges);
             Assert.True(op.Compute());
-            Assert.False(op.RoundingClean || op.Rounding.ConflictSearch || op.Rounding.MovePointsAtOpenEdges);
-            op.RoundingLeftoverCure = true;
-            Assert.True(op.Compute());
-            Assert.True(op.RoundingClean && op.Rounding.ConflictSearch);
+            Assert.True(op.RoundingClean && op.Rounding.MovePointsAtOpenEdges);
+            var first = new DMesh3(op.Result);
+            foreach ((bool? cure, bool? search, bool on) in new (bool?, bool?, bool)[] { (false, null, false), (null, false, false), (false, true, false), (true, null, true), (null, true, true), (null, null, true) }) {
+                op.RoundingLeftoverCure = cure;
+                op.RoundingConflictSearch = search;
+                Assert.True(op.Compute());
+                Assert.True(on == op.RoundingClean && on == op.Rounding.MovePointsAtOpenEdges && on == op.Counts.ContainsKey("rounding_leftover_pair_tests"), cure + " " + search);
+                if (on)
+                    Assert.Equal("", Invariance.Difference(first, op.Result));
+            }
         }
 
-        /// <summary> triangles that no move can open: the others are repaired, those stay and are reported, and no work is spent on them </summary>
+        /// <summary> what the cure leaves is not repaired from the start again, by the orders for crossed sheets either, and its many small repairs share one search tree </summary>
         [Fact]
-        public void TrianglesAtOnePoint_StayAndAreReported()
+        public void WhatTheCureLeaves_IsNotRepairedAgain()
+        {
+            ExactMeshBoolean some = Union("crossing", true, op => op.RoundingLeftoverCureMaxPairTests = 100000);
+            Assert.True(some.Rounding.RemainingDegenerate > 0 && some.Rounding.RemainingIntersections == 0 && some.Rounding.InitialCrossedContacts > 0, some.Rounding.NotCleanReason);
+            Assert.Equal(0, some.RetryRunsForTests);
+            Assert.False(some.Counts.ContainsKey("rounding_leftover_cure"));
+            Assert.InRange(some.Rounding.KeptTreeSearches, 5, 100);
+        }
+
+        /// <summary> a crossing or a contact first gets the searches of RoundingConflictSearch, where the call has them off (without the cure: none) </summary>
+        [Fact]
+        public void TheOtherSearches_RunBeforeTheCure()
+        {
+            Func<bool, ExactMeshBoolean> run = (cure) => {
+                var op = new ExactMeshBoolean(BooleanManySolidsCases.Make("hollow", 2555, out _).ToList(), w => w.Count(x => x > 0) % 2 == 1) { RoundingLeftoverCure = cure };
+                Assert.True(op.Compute(), op.Error);
+                return op;
+            };
+            ExactMeshBoolean off = run(false), on = run(true);
+            Assert.True(off.Rounding.RemainingFalseContacts > 0 && off.Rounding.ConflictSearchProposals == 0);
+            Assert.False(on.Rounding.ConflictSearch);
+            Assert.True(on.Rounding.ConflictMoves > 0);
+            AssertClean(on);
+        }
+
+        /// <summary> what other steps can answer is left to them, and too much of it is not tried after them either </summary>
+        [Fact]
+        public void WhatOthersCanAnswer_IsLeftToThem()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            Func<int, int, MeshRoundingRepair> repair = (leave, most) => Again(off, r => { r.LeaveDegenerateToOthers = leave; r.OpenEdgeMaxDefects = most; });
+            MeshRoundingRepair left = repair(12, 12), tooMuch = repair(12, 11), tried = repair(11, 12);
+            Assert.True(left.OpenEdgesLeftToOthers && left.OpenEdgePairTests == 0 && left.RemainingDegenerate == 12);
+            Assert.False(tooMuch.OpenEdgesLeftToOthers);
+            Assert.True(tried.IsClean && tried.OpenEdgesLeftToOthers == false, tried.NotCleanReason);
+        }
+
+        /// <summary> triangles that no move can open: the others are repaired by moves, those are taken out (#4491), and little work is spent on them </summary>
+        [Fact]
+        public void TrianglesAtOnePoint_AreTakenOut()
         {
             ExactMeshBoolean off = Union("point", false), on = Union("point", true);
             Assert.Equal(13, off.Rounding.RemainingDegenerate);
-            Assert.False(on.RoundingClean);
-            Assert.Equal(2, on.Rounding.RemainingDegenerate);
+            Assert.True(on.RoundingClean, on.Rounding.NotCleanReason);
+            Assert.Equal(2, on.Rounding.PointTrianglesRemoved);
+            Assert.Equal(off.Result.TriangleCount - 2, on.Result.TriangleCount);
             Assert.InRange(on.Rounding.OpenEdgePairTests, 1, 10000);
             Assert.Equal(0, Crossing(on.Result));
-            double eps = 1e-12 * on.Result.CachedBounds.Diagonal.LengthSquared;
-            int[] left = on.Result.TriangleIndices().Where(t => on.Result.GetTriArea(t) < eps).ToArray();
-            Assert.Equal(2, left.Length);
-            Assert.All(left, t => Assert.Equal(0, on.Result.GetTriArea(t)));
-            AssertOnlyPointsMoved(off, on);
+            Assert.All(on.Result.TriangleIndices(), t => Assert.True(on.Result.GetTriArea(t) > 0));
+            Assert.True(on.Result.CheckValidity(eFailMode: FailMode.ReturnOnly) && on.Rounding.MaxDrift <= on.Rounding.MaxLength);
         }
 
         [Fact]
@@ -386,15 +495,22 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.NoContactOrderOnThisThread = true;
             try {
-                Func<long, MeshRoundingRepair> run = (limit) => {
+                Func<long, ExactMeshBoolean> run = (limit) => {
                     var op = new ExactMeshBoolean(BooleanManySolidsCases.Make("hollow", 2555, out _).ToList(), w => w.Count(x => x > 0) % 2 == 1) { RoundingConflictSearch = true, RoundingLeftoverCure = true, RoundingLeftoverCureMaxPairTests = limit };
                     Assert.True(op.Compute(), op.Error);
-                    return op.Rounding;
+                    return op;
                 };
-                MeshRoundingRepair all = run(100000);
-                Assert.True(all.IsClean && all.OpenEdgePairTests > 2000, all.NotCleanReason + " " + all.OpenEdgePairTests);
-                MeshRoundingRepair some = run(1500);
-                Assert.InRange(some.OpenEdgePairTests, 1500, 1700);
+                ExactMeshBoolean all = run(100000);
+                Assert.True(all.RoundingClean && all.Rounding.OpenEdgePairTests > 2000, all.Rounding.NotCleanReason + " " + all.Rounding.OpenEdgePairTests);
+                // too little for both runs together: no fewer defects, so the result without the cure stays
+                foreach (long limit in new[] { 0, 1500, 9 * all.Rounding.OpenEdgePairTests / 10 }) {
+                    ExactMeshBoolean some = run(limit);
+                    Assert.False(some.RoundingClean, limit + " of " + all.Rounding.OpenEdgePairTests);
+                    Assert.False(some.Counts.ContainsKey("rounding_leftover_cure"));
+                    // (the work of the try is told all the same)
+                    Assert.InRange(some.Counts["rounding_leftover_pair_tests"], limit == 0 ? 0 : 1, limit + 100);
+                    Assert.Equal("", Invariance.Difference(run(0).Result, some.Result));
+                }
             } finally {
                 MeshRoundingRepair.NoContactOrderOnThisThread = false;
             }
@@ -407,6 +523,17 @@ namespace geometry3Sharp.Tests
             set(r);
             r.Apply();
             return r;
+        }
+
+        /// <summary> past its own limit the way back stops: the moves stay as they are, and the result is as clean </summary>
+        [Fact]
+        public void TheWayBack_HasItsOwnLimit()
+        {
+            ExactMeshBoolean off = Union("walk", false);
+            MeshRoundingRepair all = Again(off, r => { }), some = Again(off, r => r.SmallestMoveMaxPairTests = 2000), none = Again(off, r => r.SmallestMoveMaxPairTests = 0);
+            Assert.True(all.SmallestMovePairTests > 4000 && some.SmallestMovePairTests < 4000, all.SmallestMovePairTests + " and " + some.SmallestMovePairTests);
+            Assert.True(all.SmallerMoves > some.SmallerMoves && some.SmallerMoves > none.SmallerMoves, all.SmallerMoves + ", " + some.SmallerMoves + ", " + none.SmallerMoves);
+            Assert.True(all.IsClean && some.IsClean && none.IsClean);
         }
 
         /// <summary> a hard-fixed vertex keeps its whole point, and so does a vertex at a shared position whose exact point is not known </summary>
@@ -494,14 +621,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.Rounding.OpenEdgePairTests + op.Rounding.PointWalkRepairs);
         }
 
-        /// <summary> with the retries: the cure runs first, a retry only for what it leaves </summary>
+        /// <summary> with the retries: the cure comes after them, for what they leave (#4491) </summary>
         [Fact]
-        public void WithRetryOrders_TheCureRunsFirst()
+        public void WithRetryOrders_TheCureRunsLast()
         {
             ExactMeshBoolean on = Union("rim", true), both = Union("rim", true, op => op.RoundingRetryOrders = 3);
             AssertClean(both);
-            Assert.Equal(0, both.RetryRunsForTests);
+            Assert.Equal(3, both.RetryRunsForTests);
+            Assert.Equal(1, both.Counts["rounding_leftover_cure"]);
             Assert.Equal("", Invariance.Difference(on.Result, both.Result));
+            // (without the cure of crossed contacts, which puts it last as well)
+            foreach (Action<ExactMeshBoolean> set in new Action<ExactMeshBoolean>[] { op => op.RoundingRetryOrders = 3, op => op.RoundingLastOrders = 3 }) {
+                ExactMeshBoolean only = Union("rim", true, op => { op.RoundingConflictSearch = false; set(op); });
+                AssertClean(only);
+                Assert.Equal(1, only.Counts["rounding_leftover_cure"]);
+            }
         }
     }
 }

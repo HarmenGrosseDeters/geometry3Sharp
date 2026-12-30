@@ -1288,6 +1288,17 @@ namespace geometry3Sharp.Tests
             Assert.False(again.StoppedOnSelfIntersections);
         }
 
+        // a wrap that CancelF ended: its reason names the status once, not "Cancelled: cancelled"
+        [Fact]
+        public void CancelledWrap_WrapReasonNamesItOnce()
+        {
+            var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = SolidifyResolution692,
+                WrapRelativeAlpha = WrapAlpha692, WrapRelativeOffset = WrapOffset692 };
+            r.CancelF = () => r.AlphaWrap != null;
+            Assert.False(WithUnrepairedContour(() => r.Apply()));
+            Assert.Equal("Cancelled", r.WrapReason);
+        }
+
         // FinishPostProcess: a cancel first seen there (also one that is true only once and consumed by the post-processing) leaves no result
         [Theory]
         [InlineData(false)]
@@ -1307,6 +1318,7 @@ namespace geometry3Sharp.Tests
             s.FinishPostProcess();
             Assert.True(fired);
             Assert.Null(s.Result);
+            Assert.Equal("cancelled", s.ResultReason);
             Assert.False(s.StoppedOnSelfIntersections);
         }
 

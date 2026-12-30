@@ -16,7 +16,9 @@ namespace g3
     /// and TEXCOORD_0. Meshes without triangles are written as point primitives, empty meshes as nodes without mesh.
     /// No materials are written unless <see cref="WriteMaterials"/> or <see cref="WriteOptions.bWriteMaterials"/> is true;
     /// when enabled, <see cref="PbrMaterial"/> entries in <see cref="WriteMesh.Materials"/> are written as glTF 2.0
-    /// metallic-roughness materials (with optional texture URIs and per-material primitives via <see cref="WriteMesh.TriToMaterialMap"/>).
+    /// metallic-roughness materials (with optional texture URIs, embedded <see cref="PbrImageData"/> payloads as
+    /// 4-byte aligned GLB <c>bufferView</c> entries or <c>data:</c> URIs in <c>.gltf</c>, and per-material primitives
+    /// via <see cref="WriteMesh.TriToMaterialMap"/>).
     /// 
     /// glTF stores positions as 32-bit floats. With CenterNodes = true (default), each mesh is
     /// written relative to the center of its bounding box and the center is stored as node
@@ -97,11 +99,39 @@ namespace g3
 
         static bool has_any_texture(PbrMaterial pm)
         {
-            return !string.IsNullOrEmpty(pm.BaseColorTextureUri)
-                || !string.IsNullOrEmpty(pm.MetallicRoughnessTextureUri)
-                || !string.IsNullOrEmpty(pm.NormalTextureUri)
-                || !string.IsNullOrEmpty(pm.OcclusionTextureUri)
-                || !string.IsNullOrEmpty(pm.EmissiveTextureUri);
+            return !string.IsNullOrEmpty(pm.BaseColorTextureUri) || pm.BaseColorImage != null
+                || !string.IsNullOrEmpty(pm.MetallicRoughnessTextureUri) || pm.MetallicRoughnessImage != null
+                || !string.IsNullOrEmpty(pm.NormalTextureUri) || pm.NormalImage != null
+                || !string.IsNullOrEmpty(pm.OcclusionTextureUri) || pm.OcclusionImage != null
+                || !string.IsNullOrEmpty(pm.EmissiveTextureUri) || pm.EmissiveImage != null;
+        }
+
+
+        static bool ValidateImageData(string uri, PbrImageData img, string slot, int meshIdx, int matIdx, out IOWriteResult error)
+        {
+            error = IOWriteResult.Ok;
+            if (img == null)
+                return true;
+            if (!string.IsNullOrEmpty(uri)) {
+                error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " sets both a texture URI and an embedded image (mesh " + meshIdx + ", material " + matIdx + "); clear one before writing");
+                return false;
+            }
+            if (img.Bytes == null || img.Bytes.Length == 0) {
+                error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " image Bytes must be non-empty (mesh " + meshIdx + ", material " + matIdx + ")");
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(img.MimeType)) {
+                error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " image MimeType must be non-empty (mesh " + meshIdx + ", material " + matIdx + ")");
+                return false;
+            }
+            for (int k = 0; k < img.MimeType.Length; ++k) {
+                char c = img.MimeType[k];
+                if (c == ',' || c == ';' || char.IsWhiteSpace(c)) {
+                    error = new IOWriteResult(IOCode.WriterError, "PbrMaterial " + slot + " image MimeType must not contain ',', ';', or whitespace (mesh " + meshIdx + ", material " + matIdx + ")");
+                    return false;
+                }
+            }
+            return true;
         }
 
 
@@ -145,6 +175,12 @@ namespace g3
                             error = new IOWriteResult(IOCode.WriterError, "PbrMaterial AlphaCutoff must be finite and non-negative (mesh " + mi + ", material " + i + ")");
                             return false;
                         }
+                        if (!ValidateImageData(pm.BaseColorTextureUri, pm.BaseColorImage, "BaseColorImage", mi, i, out error)
+                            || !ValidateImageData(pm.MetallicRoughnessTextureUri, pm.MetallicRoughnessImage, "MetallicRoughnessImage", mi, i, out error)
+                            || !ValidateImageData(pm.NormalTextureUri, pm.NormalImage, "NormalImage", mi, i, out error)
+                            || !ValidateImageData(pm.OcclusionTextureUri, pm.OcclusionImage, "OcclusionImage", mi, i, out error)
+                            || !ValidateImageData(pm.EmissiveTextureUri, pm.EmissiveImage, "EmissiveImage", mi, i, out error))
+                            return false;
                     }
                 }
                 if (hasTriangles) {
@@ -199,11 +235,70 @@ namespace g3
         }
 
 
+        sealed class EmbeddedImageKey : IEquatable<EmbeddedImageKey>
+        {
+            readonly string mimeType;
+            readonly byte[] bytes;
+            readonly int hash;
+
+            public EmbeddedImageKey(string mimeType, byte[] bytes)
+            {
+                this.mimeType = mimeType;
+                this.bytes = bytes;
+                unchecked {
+                    uint h = 2166136261u;
+                    for (int i = 0; i < mimeType.Length; ++i)
+                        h = (h ^ mimeType[i]) * 16777619u;
+                    h = (h ^ (uint)bytes.Length) * 16777619u;
+                    for (int i = 0; i < bytes.Length; ++i)
+                        h = (h ^ bytes[i]) * 16777619u;
+                    this.hash = (int)h;
+                }
+            }
+
+            public bool Equals(EmbeddedImageKey other)
+            {
+                if (other == null || hash != other.hash || bytes.Length != other.bytes.Length)
+                    return false;
+                if (!string.Equals(mimeType, other.mimeType, StringComparison.Ordinal))
+                    return false;
+                if (ReferenceEquals(bytes, other.bytes))
+                    return true;
+                for (int i = 0; i < bytes.Length; ++i) {
+                    if (bytes[i] != other.bytes[i])
+                        return false;
+                }
+                return true;
+            }
+
+            public override bool Equals(object obj) { return Equals(obj as EmbeddedImageKey); }
+            public override int GetHashCode() { return hash; }
+        }
+
+
         class JsonList
         {
             public List<string> Items = new List<string>();
             public int Add(string json) { Items.Add(json); return Items.Count - 1; }
             public override string ToString() { return "[" + string.Join(",", Items.ToArray()) + "]"; }
+        }
+
+
+        static void align4(BinaryWriter bw, MemoryStream data)
+        {
+            int rem = (int)(data.Length & 3);
+            if (rem != 0) {
+                for (int i = rem; i < 4; ++i)
+                    bw.Write((byte)0);
+            }
+        }
+
+
+        sealed class RefEq<T> : IEqualityComparer<T> where T : class
+        {
+            public static readonly RefEq<T> Instance = new RefEq<T>();
+            public bool Equals(T x, T y) { return ReferenceEquals(x, y); }
+            public int GetHashCode(T obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
         }
 
 
@@ -218,21 +313,64 @@ namespace g3
             JsonList images = writeMats ? new JsonList() : null;
             Dictionary<PbrMaterial, int> matMap = writeMats ? new Dictionary<PbrMaterial, int>() : null;
             Dictionary<string, int> texUriMap = writeMats ? new Dictionary<string, int>(StringComparer.Ordinal) : null;
+            Dictionary<PbrImageData, int> imageObjMap = writeMats ? new Dictionary<PbrImageData, int>(RefEq<PbrImageData>.Instance) : null;
+            Dictionary<byte[], List<KeyValuePair<string, int>>> imageBytesRefMap = writeMats ? new Dictionary<byte[], List<KeyValuePair<string, int>>>(RefEq<byte[]>.Instance) : null;
+            Dictionary<EmbeddedImageKey, int> texImageMap = writeMats ? new Dictionary<EmbeddedImageKey, int>() : null;
             HashSet<GenericMaterial> skippedMaterials = writeMats ? new HashSet<GenericMaterial>() : null;
 
             Func<int, int, string> addView = (offset, length) =>
                 views.Add(string.Format(ci, "{{\"buffer\":0,\"byteOffset\":{0},\"byteLength\":{1}}}", offset, length)).ToString(ci);
 
-            Func<string, int> registerTexture = (uri) => {
+            Func<string, PbrImageData, int> registerTexture = (uri, image) => {
+                if (image != null) {
+                    if (imageObjMap.TryGetValue(image, out int refTexIdx))
+                        return refTexIdx;
+                    string mime = image.MimeType;
+                    if (imageBytesRefMap.TryGetValue(image.Bytes, out List<KeyValuePair<string, int>> refList)) {
+                        for (int ri = 0; ri < refList.Count; ++ri) {
+                            if (string.Equals(refList[ri].Key, mime, StringComparison.Ordinal)) {
+                                int cachedByBytes = refList[ri].Value;
+                                imageObjMap[image] = cachedByBytes;
+                                return cachedByBytes;
+                            }
+                        }
+                    }
+                    EmbeddedImageKey key = new EmbeddedImageKey(mime, image.Bytes);
+                    int texIdx;
+                    if (!texImageMap.TryGetValue(key, out texIdx)) {
+                        string nameField = string.IsNullOrEmpty(image.Name) ? "" : ",\"name\":" + MiniJson.Quote(image.Name);
+                        int imgIdx;
+                        if (!bEmbedBuffer) {
+                            align4(bw, data);
+                            int imgOffset = (int)data.Length;
+                            bw.Write(image.Bytes);
+                            string imgView = addView(imgOffset, image.Bytes.Length);
+                            align4(bw, data);
+                            imgIdx = images.Add("{\"bufferView\":" + imgView + ",\"mimeType\":" + MiniJson.Quote(mime) + nameField + "}");
+                        } else {
+                            string dataUri = "data:" + mime + ";base64," + Convert.ToBase64String(image.Bytes);
+                            imgIdx = images.Add("{\"uri\":" + MiniJson.Quote(dataUri) + ",\"mimeType\":" + MiniJson.Quote(mime) + nameField + "}");
+                        }
+                        texIdx = textures.Add("{\"source\":" + imgIdx.ToString(ci) + "}");
+                        texImageMap[key] = texIdx;
+                    }
+                    imageObjMap[image] = texIdx;
+                    if (refList == null) {
+                        refList = new List<KeyValuePair<string, int>>(1);
+                        imageBytesRefMap[image.Bytes] = refList;
+                    }
+                    refList.Add(new KeyValuePair<string, int>(mime, texIdx));
+                    return texIdx;
+                }
                 if (string.IsNullOrEmpty(uri))
                     return -1;
                 int existing;
                 if (texUriMap.TryGetValue(uri, out existing))
                     return existing;
-                int imgIdx = images.Add("{\"uri\":" + MiniJson.Quote(uri) + "}");
-                int texIdx = textures.Add("{\"source\":" + imgIdx.ToString(ci) + "}");
-                texUriMap[uri] = texIdx;
-                return texIdx;
+                int uriImgIdx = images.Add("{\"uri\":" + MiniJson.Quote(uri) + "}");
+                int uriTexIdx = textures.Add("{\"source\":" + uriImgIdx.ToString(ci) + "}");
+                texUriMap[uri] = uriTexIdx;
+                return uriTexIdx;
             };
 
             Func<PbrMaterial, int> registerMaterial = (pm) => {
@@ -253,21 +391,21 @@ namespace g3
                     f2s(pm.BaseColorFactor.x), f2s(pm.BaseColorFactor.y), f2s(pm.BaseColorFactor.z), f2s(pm.BaseColorFactor.w)));
                 msb.Append(string.Format(ci, ",\"metallicFactor\":{0},\"roughnessFactor\":{1}",
                     f2s(pm.MetallicFactor), f2s(pm.RoughnessFactor)));
-                int baseTex = registerTexture(pm.BaseColorTextureUri);
+                int baseTex = registerTexture(pm.BaseColorTextureUri, pm.BaseColorImage);
                 if (baseTex >= 0)
                     msb.Append(string.Format(ci, ",\"baseColorTexture\":{{\"index\":{0}}}", baseTex));
-                int mrTex = registerTexture(pm.MetallicRoughnessTextureUri);
+                int mrTex = registerTexture(pm.MetallicRoughnessTextureUri, pm.MetallicRoughnessImage);
                 if (mrTex >= 0)
                     msb.Append(string.Format(ci, ",\"metallicRoughnessTexture\":{{\"index\":{0}}}", mrTex));
                 msb.Append('}');
 
-                int normTex = registerTexture(pm.NormalTextureUri);
+                int normTex = registerTexture(pm.NormalTextureUri, pm.NormalImage);
                 if (normTex >= 0)
                     msb.Append(string.Format(ci, ",\"normalTexture\":{{\"index\":{0}}}", normTex));
-                int occTex = registerTexture(pm.OcclusionTextureUri);
+                int occTex = registerTexture(pm.OcclusionTextureUri, pm.OcclusionImage);
                 if (occTex >= 0)
                     msb.Append(string.Format(ci, ",\"occlusionTexture\":{{\"index\":{0}}}", occTex));
-                int emTex = registerTexture(pm.EmissiveTextureUri);
+                int emTex = registerTexture(pm.EmissiveTextureUri, pm.EmissiveImage);
                 if (emTex >= 0)
                     msb.Append(string.Format(ci, ",\"emissiveTexture\":{{\"index\":{0}}}", emTex));
                 if (pm.EmissiveFactor.x != 0.0f || pm.EmissiveFactor.y != 0.0f || pm.EmissiveFactor.z != 0.0f) {

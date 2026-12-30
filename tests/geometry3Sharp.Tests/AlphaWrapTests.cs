@@ -736,7 +736,7 @@ namespace geometry3Sharp.Tests
             w = new MeshAlphaWrap(s) { RelativeAlpha = 100, CancelF = () => w.PhaseMilliseconds.ContainsKey("wrap") && ++callsAfterRefinement > 0 };
             Assert.False(w.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, w.Status);
-            Assert.Null(w.Error);
+            Assert.Equal("cancelled", w.Error);
             Assert.True(w.Counts["steiner_points"] > 2048);     // enough vertex checks for the step to ask
             Assert.False(w.PhaseMilliseconds.ContainsKey("manifold"));
         }

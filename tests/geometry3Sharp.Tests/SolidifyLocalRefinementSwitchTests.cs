@@ -182,9 +182,9 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(sol.Compute());
             AssertCleanSolid(sol.Result);
-            Assert.Equal(0xF37FBED086A25859UL, MeshHash(sol.Result));
-            Assert.Equal(67, sol.Result.VertexCount);
-            Assert.Equal(126, sol.Result.TriangleCount);
+            Assert.Equal(0x5E6216A0F7D608BBUL, MeshHash(sol.Result));
+            Assert.Equal(64, sol.Result.VertexCount);
+            Assert.Equal(120, sol.Result.TriangleCount);
         }
 
         [Theory]

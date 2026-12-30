@@ -572,6 +572,8 @@ namespace gs
                     if (Result != null)
                         ResultDistanceBound = distance_bound(Result, shift);
                 }
+                if (Status == WrapStatus.Cancelled)
+                    Error = "cancelled";
                 measure_lost_surface();
                 return ok;
             } finally {
@@ -849,7 +851,7 @@ namespace gs
             }
             if (manifold != WrapStatus.Success) {
                 Status = manifold;
-                Error = manifold == WrapStatus.Cancelled ? null : "could not make the result manifold";
+                Error = manifold == WrapStatus.Cancelled ? "cancelled" : "could not make the result manifold";
                 return false;
             }
             end_phase("manifold");

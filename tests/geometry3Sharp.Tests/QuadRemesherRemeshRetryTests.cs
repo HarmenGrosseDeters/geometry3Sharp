@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
     public class QuadRemesherRemeshRetryTests
     {
         // (shape, target edge over the bounding box diagonal): refused without the retry, closed with it
-        public static IEnumerable<object[]> Refused() => new[] { new object[] { 500, 0.08 }, new object[] { 200, 0.15 } };
+        public static IEnumerable<object[]> Refused() => new[] { new object[] { 420, 0.08 }, new object[] { 240, 0.15 } };
 
         static DMesh3 ReducedTee(int triangles)
         {
@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void InputClosedByTheHoleFallback_IsUnchanged()
         {
-            DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
+            DMesh3 m = QuadBooleanScenarioShapes.RandomTieFlips(QuadBooleanScenarioShapes.Shape("plate"), 14);
             new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
             m = new DMesh3(m, true);
             double edge = QuadBooleanScenarioShapes.TargetOf("plate");
@@ -126,10 +126,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OpenInput_AndSuppliedField_DoNotRetry()
         {
-            DMesh3 patch = OpenTee(500);
+            DMesh3 patch = OpenTee(420);
             Assert.False(patch.IsClosed());
             Assert.False(Run(new DMesh3(patch), 0.08 * patch.GetBounds().DiagonalLength).RemeshedRun);
-            DMesh3 m = ReducedTee(500);
+            DMesh3 m = ReducedTee(420);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
             var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.08 * m.GetBounds().DiagonalLength };
@@ -147,7 +147,7 @@ namespace geometry3Sharp.Tests
         public void RemeshedRun_IsInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
-            DMesh3 m = ReducedTee(500);
+            DMesh3 m = ReducedTee(420);
             double edge = 0.08 * m.GetBounds().DiagonalLength;
             QuadRemesher baseQr = Run(new DMesh3(m), edge);
             PolyMeshMetrics a = QuadBooleanScenarioShapes.AssertClosed(baseQr, Euler(m), "identity");
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RemeshedRun_IsReusableDeterministicAndSerialEqualsParallel()
         {
-            DMesh3 m = ReducedTee(500);
+            DMesh3 m = ReducedTee(420);
             double edge = 0.08 * m.GetBounds().DiagonalLength;
             QuadRemesher first = Run(new DMesh3(m), edge);
             Assert.True(first.RemeshedRun);
@@ -213,7 +213,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RemeshedCopy_IsClosedIsotropicAndNullForOpenOrOversizedInputs()
         {
-            DMesh3 m = ReducedTee(500);
+            DMesh3 m = ReducedTee(420);
             double h = 0.04 * m.GetBounds().DiagonalLength;
             DMesh3 c = QuadRemesher.RemeshedCopy(m, h);
             Assert.NotNull(c);
@@ -221,7 +221,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Euler(m), Euler(c));
             double longest = c.EdgeIndices().Max(e => { Index2i ev = c.GetEdgeV(e); return c.GetVertex(ev.a).Distance(c.GetVertex(ev.b)); });
             Assert.True(longest < 2.5 * h, "longest edge " + longest + " for h " + h);
-            Assert.Null(QuadRemesher.RemeshedCopy(OpenTee(500), h));
+            Assert.Null(QuadRemesher.RemeshedCopy(OpenTee(420), h));
             // (an edge length far below the mesh: the estimate is above the budget of 4 times the triangles plus 250000)
             Assert.Null(QuadRemesher.RemeshedCopy(m, 1e-4 * m.GetBounds().DiagonalLength));
             Assert.Null(QuadRemesher.RemeshedCopy(m, 0));

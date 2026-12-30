@@ -197,3 +197,5 @@ python3 -m unittest benchmarks/MeshAutoRepairThingi/test_random_rates.py
 ```
 
 On GitHub: `.github/workflows/release-rates.yml` (manual), `what` = `repair`.
+
+`random_rates.py hard rows.jsonl --data DIR` repairs the known hard files of [hard_cases.csv](hard_cases.csv) and prints what changed ([hard-cases.md](../../docs/internal/qa/hard-cases.md)). It gives no rate.

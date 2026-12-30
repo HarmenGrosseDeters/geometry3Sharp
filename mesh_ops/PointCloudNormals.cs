@@ -337,7 +337,7 @@ namespace gs
                     }
                 }
                 if (!usable) {
-                    Error = "alpha wrap: " + wrap.Status + " " + wrap.Error + (notClean == "" ? "" : " (not clean: " + notClean + ")");
+                    Error = "alpha wrap: " + wrap.Status + (wrap.Status == MeshAlphaWrap.WrapStatus.Cancelled ? "" : " " + wrap.Error) + (notClean == "" ? "" : " (not clean: " + notClean + ")");
                     Vector3d[] sign = new Vector3d[m];
                     for (int i = 0; i < m; ++i) sign[i] = CanonicalSign(axes[i]);
                     expand(sign);

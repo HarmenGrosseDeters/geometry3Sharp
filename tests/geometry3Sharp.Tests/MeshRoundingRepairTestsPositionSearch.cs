@@ -147,9 +147,9 @@ namespace geometry3Sharp.Tests
             // exact vertex rounds to nearest now and the passes repair that one; "36 4 6" has an edit rejected at 2.5 % above the bound)
             foreach (string name in new[] { "utm FoldedCluster 36 4 6", "utm FoldedCluster 36 4 4" }) {
                 // (without the joint sample stage, which repairs one of them; it reports no rejected edit either)
-                var strict = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
+                var strict = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true, RoundingLeftoverCure = false };
                 // (nor the measured drift, whose passes have edits of their own rejected: 0.7 % above the bound in "36 4 6", #2764)
-                var sampled = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true };
+                var sampled = new ExactMeshBoolean(Leftover(name), new DMesh3(), Ops.Union) { StrictRounding = true, RoundingLeftoverCure = false };
                 MeshRoundingRepair.NoJointSampleOnThisThread = MeshRoundingRepair.NoMeasuredDriftOnThisThread = true;
                 try {
                     Assert.False(strict.Compute());
