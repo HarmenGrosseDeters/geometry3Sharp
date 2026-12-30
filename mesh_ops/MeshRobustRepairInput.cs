@@ -63,24 +63,7 @@ namespace gs
                 anyBoundary |= b;
             if (anyBoundary == false && conflict == false)
                 return null;
-            // the shortest edge at each vertex: a vertex is welded to another only within a hundredth of it, and of the median of those (the weld
-            // distance of MeshAutoRepair is 1e-8 of the diagonal, capped by a hundredth of the median edge; here the hundredth only, so that a soup with
-            // noise on its corners is welded too, and local, so that a small part far from the others keeps its vertices)
-            var shortest = new double[maxV];
-            for (int i = 0; i < maxV; ++i)
-                shortest[i] = double.PositiveInfinity;
-            foreach (int eid in input.EdgeIndices()) {
-                Index2i ev = input.GetEdgeV(eid);
-                double len = input.GetVertex(ev.a).Distance(input.GetVertex(ev.b));
-                if (len < shortest[ev.a]) shortest[ev.a] = len;
-                if (len < shortest[ev.b]) shortest[ev.b] = len;
-            }
-            var finite = new List<double>();
-            for (int i = 0; i < maxV; ++i)
-                if (shortest[i] < double.PositiveInfinity)
-                    finite.Add(shortest[i]);
-            finite.Sort();
-            double tol = finite.Count > 0 ? 0.01 * finite[finite.Count / 2] : 0;
+            double tol = weld_distance(input, out double[] shortest);
             if (!(tol > 0 && tol < double.PositiveInfinity))
                 return null;
             // the vertices on boundary edges. First those that lie on each other (as MeshAutoRepair welds them); then only what is still open there, farther and farther up to the hundredth. At once, the two walls
@@ -90,9 +73,9 @@ namespace gs
                 rep[vid] = vid;
             bool welded = false, first = true;
             var copy = new bool[input.MaxTriangleID];
-            double limit = SamePlace * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
+            double limit = first_distance(input, tol);
             do {
-                limit = limit > 0 && limit < tol ? limit : tol;
+                limit = Math.Min(limit, tol);
                 if (weld_vertices(input, onBoundary, shortest, limit, rep, ref welded) == false)
                     return null;
                 limit *= WeldSteps;
@@ -136,6 +119,62 @@ namespace gs
             if (repeats)
                 MeshRobustRepairPatches.TurnOpenInsideOut(m, cancelF);
             return m;
+        }
+
+        // the farthest a corner is welded; shortest: the shortest edge at each vertex
+        static double weld_distance(DMesh3 input, out double[] shortest)
+        {
+            // the shortest edge at each vertex: a vertex is welded to another only within a hundredth of it, and of the median of those (the weld
+            // distance of MeshAutoRepair is 1e-8 of the diagonal, capped by a hundredth of the median edge; here the hundredth only, so that a soup with
+            // noise on its corners is welded too, and local, so that a small part far from the others keeps its vertices)
+            int maxV = input.MaxVertexID;
+            shortest = new double[maxV];
+            for (int i = 0; i < maxV; ++i)
+                shortest[i] = double.PositiveInfinity;
+            foreach (int eid in input.EdgeIndices()) {
+                Index2i ev = input.GetEdgeV(eid);
+                double len = input.GetVertex(ev.a).Distance(input.GetVertex(ev.b));
+                if (len < shortest[ev.a]) shortest[ev.a] = len;
+                if (len < shortest[ev.b]) shortest[ev.b] = len;
+            }
+            var finite = new List<double>();
+            for (int i = 0; i < maxV; ++i)
+                if (shortest[i] < double.PositiveInfinity)
+                    finite.Add(shortest[i]);
+            finite.Sort();
+            return finite.Count > 0 ? 0.01 * finite[finite.Count / 2] : 0;
+        }
+
+        // the triangles that the reading of the file leaves out as copies of others (find_copies), null if there are none. The repaired mesh is better without them too: welded to the solid, a copy takes the edges
+        // of its neighbours, and the repair needs the grid for a file that it repairs exactly without it. Not those that run the other way: they can be the other side of a sheet, or the face at which two solids touch
+        static List<int> copies_of(DMesh3 input)
+        {
+            double tol = weld_distance(input, out double[] shortest);
+            if (!(tol > 0 && tol < double.PositiveInfinity))
+                return null;
+            var open = new bool[input.MaxVertexID];
+            foreach (int eid in input.EdgeIndices())
+                if (input.GetEdgeT(eid).b == DMesh3.InvalidID) {
+                    Index2i ev = input.GetEdgeV(eid);
+                    open[ev.a] = open[ev.b] = true;
+                }
+            var rep = new int[input.MaxVertexID];
+            foreach (int vid in input.VertexIndices())
+                rep[vid] = vid;
+            var copy = new bool[input.MaxTriangleID];
+            bool welded = false;
+            if (weld_vertices(input, open, shortest, first_distance(input, tol), rep, ref welded) == false || still_open(input, rep, copy, open) == false)
+                return null;
+            find_copies(input, rep, tol, copy, false);
+            List<int> found = input.TriangleIndices().Where(tid => copy[tid]).ToList();
+            return found.Count > 0 ? found : null;
+        }
+
+        // corners nearer than this are welded first
+        static double first_distance(DMesh3 input, double tol)
+        {
+            double limit = SamePlace * MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
+            return limit > 0 && limit < tol ? limit : tol;
         }
 
         // for WeldedOriented: the welded triangles that are stored more than once, eg a rounding apart, as MeshRobustRepairRepeats has them (which drops those of equal corners before). A copy would take the place of
@@ -270,7 +309,7 @@ namespace gs
         // copy: the triangles of open pieces that lie within limit and a hundredth of their shortest edge of a triangle of a closed or larger piece and run the same way. The walls of a hollow space or a thin solid, which are
         // as near to each other, run against each other: such a triangle is a copy only within a millionth of its edge, where no wall is. Of several walls that close (a box in a box) every second one runs the same way again,
         // so a copy also has none that runs against it nearer than the one it repeats (on the other side there can be one, where the wall between has a hole), and no wall between the two, however that is cut into triangles
-        static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy)
+        static void find_copies(DMesh3 input, int[] rep, double limit, bool[] copy, bool bothWays = true)
         {
             var piece = new int[copy.Length];
             var size = new int[copy.Length];
@@ -325,7 +364,7 @@ namespace gs
                             like = other;
                         }
                         against = Math.Min(against, turned);
-                        if (stays && turned <= BothWays * near[tid]) {
+                        if (bothWays && stays && turned <= BothWays * near[tid]) {
                             copy[tid] = true;
                             break;
                         }

@@ -269,6 +269,73 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Invariance.Volume(MeshRobustRepair.OrientedReference(Doubled(cube, t => false, 0, 1e-5, gone, false))), Invariance.Volume(read), 1);
         }
 
+        // two walls that run the same way are near enough to be the one that is repeated, and the nearer of them is
+        [Fact]
+        public void ACopyBesideSeveralWalls_IsThatOfTheNearest()
+        {
+            var walls = new DMesh3();
+            for (int i = 0; i < 4; ++i)
+                MeshEditor.Append(walls, Box(0.04 * i * Vector3d.One, (20 - 0.04 * i) * Vector3d.One, i % 2 == 1));
+            Assert.Equal(48, MeshRobustRepair.OrientedReference(Doubled(walls, t => t < 12, 0.01, 0, t => false, false)).TriangleCount);
+        }
+
+        // two cubes that touch along a face, loose triangles with noise at their corners, some stored twice a little apart
+        static DMesh3 TouchingCubes(int cells, int every, double apart, double noise)
+        {
+            DMesh3 cube(double from) => new DMesh3(new GridBox3Generator { Box = new Box3d(new Vector3d(5, 5, from + 5), 5 * Vector3d.One), EdgeVertices = cells + 1, NoSharedVertices = false }.Generate().MakeDMesh(), false, MeshComponents.None);
+            DMesh3 cubes = cube(0);
+            MeshEditor.Append(cubes, cube(10));
+            return Doubled(cubes, t => t % every == 0, apart, noise, t => false, false);
+        }
+
+        // with the copies in the repaired mesh, the grid had to be used, and 13 % of the solid were lost
+        [Theory]
+        [InlineData(2, 2, 1e-3, 1e-4)]
+        [InlineData(2, 5, 1e-2, 1e-5)]
+        [InlineData(3, 2, 1e-4, 1e-4)]
+        public void CubesThatTouch_WithCopies_ComeOutExact(int cells, int every, double apart, double noise)
+        {
+            DMesh3 loose = TouchingCubes(cells, every, apart, noise);
+            MeshRobustRepair repair = Repaired(loose);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, repair.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.None, repair.ResultLosses);
+            Assert.InRange(Invariance.Volume(repair.Mesh), 1999.8, 2000.2);
+            int copies = loose.TriangleCount - 2 * 12 * cells * cells;
+            Assert.InRange(repair.RepeatedTrianglesDropped, 0.8 * copies, copies);
+        }
+
+        [Fact]
+        public void CubesThatTouch_WithCopies_InEveryFrame()
+        {
+            DMesh3 loose = TouchingCubes(2, 5, 1e-2, 1e-5);
+            var plain = new MeshRobustRepair(new DMesh3(loose));
+            Assert.True(plain.Apply());
+            var first = new DMesh3(plain.Mesh);
+            plain.Mesh = new DMesh3(loose);
+            Assert.True(plain.Apply());
+            Assert.Equal("", Invariance.Difference(first, plain.Mesh));
+            foreach (Similarity s in Similarity.All()) {
+                MeshRobustRepair repair = Repaired(Invariance.Transformed(loose, s));
+                DMesh3 back = Invariance.MappedBack(repair.Mesh, s);
+                Assert.InRange(Invariance.Volume(back), 1999.8, 2000.2);
+                Assert.Equal(plain.RepeatedTrianglesDropped, repair.RepeatedTrianglesDropped);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(first, back));
+            }
+        }
+
+        // the copies are left out of another mesh: a cancelled repair gives back the file
+        [Fact]
+        public void ACancelledRepair_KeepsTheCopies()
+        {
+            DMesh3 loose = TouchingCubes(2, 5, 1e-2, 1e-5);
+            int asked = 0;
+            var repair = new MeshRobustRepair(new DMesh3(loose)) { CancelF = () => ++asked > 3 };
+            Assert.False(repair.Apply());
+            Assert.Equal(loose.TriangleCount, repair.Mesh.TriangleCount);
+            Assert.True(repair.RepeatedTrianglesDropped > 0);
+        }
+
         // a wall that runs the other way is a copy only within a millionth of the edges: this one is at 4 millionths
         [Fact]
         public void AWallAgainstAnother_IsNoCopy()
