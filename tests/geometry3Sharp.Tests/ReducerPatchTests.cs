@@ -833,6 +833,32 @@ namespace geometry3Sharp.Tests
             Assert.True(threads.Values.Single() > 10);
         }
 
+        // a cancelled run leaves nothing behind in the object: the next one runs to its count, and one on another thread can be cancelled
+        [Fact]
+        public void AfterACancelTheSameObjectReducesAgain()
+        {
+            DMesh3 m = Bumpy();
+            int count = m.TriangleCount / 6, asked = 0;
+            Reducer r = Make(new DMesh3(m));
+            r.Progress = new ProgressCancel(() => ++asked > 5);
+            r.ReduceToTriangleCount(count);
+            Assert.True(asked > 5 && r.Mesh.TriangleCount > 2 * count, $"{asked} {r.Mesh.TriangleCount}");
+
+            r.Progress = null;
+            r.ReduceToTriangleCount(count);
+            Assert.Equal(ReducerPatchStatus.Used, r.PatchStatus);
+            Assert.True(r.TargetReached);
+            Assert.InRange(r.Mesh.TriangleCount, count - 2, count);
+            Assert.True(r.Mesh.CheckValidity(false, FailMode.ReturnOnly));
+
+            r.PatchMode = ReducerPatchMode.Off;
+            r.Progress = new ProgressCancel(() => true);
+            var other = new Thread(() => r.ReduceToTriangleCount(count / 4));
+            other.Start();
+            other.Join();
+            Assert.True(r.Mesh.TriangleCount > count / 2, $"{r.Mesh.TriangleCount} of {count}");
+        }
+
         // the outputs of the reduction on one core say the same with patches
         [Fact]
         public void EstimateAndTargetReachedAreSet()
