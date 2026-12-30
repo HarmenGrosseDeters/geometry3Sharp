@@ -30,6 +30,8 @@ namespace gs
         /// wrap, which often lose them too
         /// </summary>
         public bool? SmallPartsKept { get; private set; }
+        /// <summary> true if <see cref="Result"/> was built on an alpha wrap of the input: the tets then fill a surface around the input and enclose it (see <see cref="Method"/>), also where <see cref="SurfaceTolerance"/> or the way without a wrap fell back to it, and whatever <see cref="Status"/> is. false for tets made without a wrap, for <see cref="KeepInputSurface"/> or within <see cref="SurfaceTolerance"/>, and if <see cref="Result"/> is null </summary>
+        public bool UsedWrap { get { return Result != null && Wrap != null; } }
 
         internal Action<MeshEnvelopeTetrahedralization> EnvelopeForTest;
 
