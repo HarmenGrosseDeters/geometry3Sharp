@@ -158,7 +158,7 @@ static class Program
             DMesh3 m = Shuffled(input, order);
             var tree = new DMeshAABBTree3(m, true);
             double total = m.TriangleIndices().Sum(t => m.GetTriArea(t));
-            foreach (double q in Ratios) {
+            foreach (double q in Ratios.Append(0.02)) {
                 int count = (int)(m.TriangleCount * q);
                 DMesh3 off = new DMesh3(m), on = new DMesh3(m);
                 double s0 = Reduce(off, count, false, out _), s1 = Reduce(on, count, true, out Reducer r);
