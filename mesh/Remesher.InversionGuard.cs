@@ -23,6 +23,7 @@ namespace g3 {
             public MeshConstraints Constraints;
             public ComponentSigns Signs;
             public int[] Parts;        // (PartOfVertex)
+            public PartLoss Loss;
         }
 
         // the signs after the last guarded pass, valid while mesh.Timestamp is unchanged (saves one count per pass)
@@ -59,7 +60,8 @@ namespace g3 {
         {
             if (RejectInvertingPasses == false)
                 return null;
-            update_component_signs();
+            begin_part_loss();
+            update_component_signs(true);
             return (signsCached.Counts.a == 0 && signsCached.Counts.b == 0) ? null : signsCached;
         }
 
@@ -67,15 +69,20 @@ namespace g3 {
         {
             if (before == null)
                 return;
-            update_component_signs();
+            update_component_signs(true);
             count_volume((ComponentSigns)before, signsCached);
         }
 
-        void update_component_signs()
+        // parts: also what is left of each part. Not when a status is read, since the caller may have changed the mesh since the last pass
+        void update_component_signs(bool parts)
         {
-            if (signsCached != null && mesh.Timestamp == signsTimestamp)
+            if (signsCached != null && mesh.Timestamp == signsTimestamp && (parts == false || part_loss_is_current()))
                 return;
-            signsCached = compute_component_signs(mesh, null, null, out _);
+            if (parts) {
+                signsCached = compute_component_signs(mesh, null, null, out _, true, ref partLoss);
+                partLossTimestamp = mesh.Timestamp;
+            } else
+                signsCached = compute_component_signs(mesh, null, null, out _);
             signsTimestamp = mesh.Timestamp;
         }
 
@@ -105,7 +112,7 @@ namespace g3 {
             get {
                 if (!(openAreaFirst > 0))
                     return double.NaN;
-                update_component_signs();
+                update_component_signs(false);
                 return signsCached.OpenArea / openAreaFirst;
             }
         }
@@ -126,7 +133,8 @@ namespace g3 {
             release_changed_parts();
             if (RejectInvertingPasses == false)
                 return null;
-            update_component_signs();
+            begin_part_loss();
+            update_component_signs(true);
             if (double.IsNaN(openAreaFirst))
                 openAreaFirst = signsCached.OpenArea;
             if (signsCached.Counts.a == 0 && signsCached.Counts.b == 0)
@@ -134,7 +142,7 @@ namespace g3 {
             guardRemovedVertices = new bool[mesh.MaxVertexID];
             return new InversionSnapshot() {
                 Mesh = new DMesh3(mesh), Constraints = constraints?.Copy(), Signs = signsCached,
-                Parts = (int[])PartOfVertex?.Clone()
+                Parts = (int[])PartOfVertex?.Clone(), Loss = partLoss.Copy()
             };
         }
 
@@ -150,13 +158,16 @@ namespace g3 {
             var snapshot = guard as InversionSnapshot;
             bool[] removed = guardRemovedVertices;
             guardRemovedVertices = null;
-            if (snapshot == null)
+            if (snapshot == null) {
+                if (RejectInvertingPasses && partLoss != null)
+                    update_component_signs(true);       // (only open parts; the next pass starts with the same signs)
                 return false;
-            ComponentSigns signs = compute_component_signs(mesh, snapshot.Signs.VertexSign, removed, out bool componentChanged);
+            }
+            ComponentSigns signs = compute_component_signs(mesh, snapshot.Signs.VertexSign, removed, out bool componentChanged, true, ref partLoss);
             if (componentChanged == false && signs.Counts.a == snapshot.Signs.Counts.a && signs.Counts.b == snapshot.Signs.Counts.b) {
                 count_volume(snapshot.Signs, signs);
                 signsCached = signs;
-                signsTimestamp = heldTimestamp = mesh.Timestamp;
+                signsTimestamp = heldTimestamp = partLossTimestamp = mesh.Timestamp;
                 holdAttempts = 0;
                 return false;
             }
@@ -165,7 +176,8 @@ namespace g3 {
             count_volume(snapshot.Signs, snapshot.Signs);       // (undone: nothing is lost)
             mesh.Copy(snapshot.Mesh);
             signsCached = snapshot.Signs;
-            signsTimestamp = heldTimestamp = mesh.Timestamp;
+            partLoss = snapshot.Loss;
+            signsTimestamp = heldTimestamp = partLossTimestamp = mesh.Timestamp;
             if (constraints != null)
                 constraints.CopyFrom(snapshot.Constraints);
             PartOfVertex = snapshot.Parts;
@@ -293,12 +305,19 @@ namespace g3 {
             return compute_component_signs(mesh, null, null, out _).Counts;
         }
 
+        static ComponentSigns compute_component_signs(DMesh3 mesh, sbyte[] before, bool[] removed, out bool componentChanged)
+        {
+            PartLoss none = null;
+            return compute_component_signs(mesh, before, removed, out componentChanged, false, ref none);
+        }
+
         // The signs of the closed components. With before (VertexSign of an earlier state), componentChanged is true
         // if a closed component has another sign than most of its vertices had before (by id): catches two components that
         // change sign in opposite directions in the same pass, which leaves the counts unchanged. The ids in removed (true:
         // removed since that state, so possibly reused by a new vertex elsewhere) do not vote; without removed a reused id
         // votes with its old sign, which outvoted a coarse component whose new vertices took the ids of a dense one (#1801)
-        static ComponentSigns compute_component_signs(DMesh3 mesh, sbyte[] before, bool[] removed, out bool componentChanged)
+        // parts: also what is left of each part since partLoss was started (null: start it here)
+        static ComponentSigns compute_component_signs(DMesh3 mesh, sbyte[] before, bool[] removed, out bool componentChanged, bool parts, ref PartLoss partLoss)
         {
             // the buffers directly: this runs twice per pass
             DVector<int> edges = mesh.EdgesBuffer, tris = mesh.TrianglesBuffer;
@@ -347,8 +366,10 @@ namespace g3 {
                 int va = tris[3 * t], vb = tris[3 * t + 1], vc = tris[3 * t + 2];
                 if (isOpen[r]) {
                     double x = verts[3 * va], y = verts[3 * va + 1], z = verts[3 * va + 2];
-                    openArea += new Vector3d(verts[3 * vb] - x, verts[3 * vb + 1] - y, verts[3 * vb + 2] - z)
+                    double twiceArea = new Vector3d(verts[3 * vb] - x, verts[3 * vb + 1] - y, verts[3 * vb + 2] - z)
                         .Cross(new Vector3d(verts[3 * vc] - x, verts[3 * vc + 1] - y, verts[3 * vc + 2] - z)).Length;
+                    openArea += twiceArea;
+                    area[r] += twiceArea;
                     continue;
                 }
                 if (origin[r] < 0)
@@ -365,6 +386,14 @@ namespace g3 {
                     if (vb < before.Length && (removed == null || vb >= removed.Length || removed[vb] == false)) votes[r] += before[vb];
                     if (vc < before.Length && (removed == null || vc >= removed.Length || removed[vc] == false)) votes[r] += before[vc];
                 }
+            }
+            if (parts) {
+                for (int t = 0; t < NT; ++t)
+                    parent[t] = trisRef.isValidUnsafe(t) ? find(t) : -1;    // (find(t) <= t, so the ones below t are roots already)
+                if (partLoss == null)
+                    partLoss = PartLoss.Start(mesh, parent, isOpen, volume, area);
+                else
+                    partLoss.Measure(mesh, parent, isOpen, volume, area);
             }
             int nPositive = 0, nNegative = 0;
             double total = 0, totalAbs = 0;

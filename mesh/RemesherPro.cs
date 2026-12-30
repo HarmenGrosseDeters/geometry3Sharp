@@ -327,6 +327,7 @@ namespace gs
             if (has_non_finite_vertices())
                 return 0;
 
+            bool partsKnown = part_loss_is_current();
             PushState();
             EnableFlips = EnableCollapses = EnableSmoothing = false;
             ProjectionMode = TargetProjectionMode.NoProjection;
@@ -427,6 +428,8 @@ namespace gs
             abort_compute:
             SplitF = null;
             PopState();
+            if (partsKnown)
+                keep_part_loss();
 
             end_pass();
 
