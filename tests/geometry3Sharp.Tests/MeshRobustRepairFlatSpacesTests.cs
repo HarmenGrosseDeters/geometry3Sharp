@@ -304,23 +304,31 @@ namespace geometry3Sharp.Tests
             Assert.InRange(repair.RepeatedTrianglesDropped, 0.8 * copies, copies);
         }
 
-        [Fact]
-        public void CubesThatTouch_WithCopies_InEveryFrame()
+        static readonly Lazy<MeshRobustRepair> TouchingCubesPlain = new Lazy<MeshRobustRepair>(() => Repaired(TouchingCubes(2, 5, 1e-2, 1e-5)));
+        public static IEnumerable<object[]> Frames() { return Similarity.All().Select(s => new object[] { s.Name }); }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void CubesThatTouch_WithCopies_InEveryFrame(string frame)
         {
-            DMesh3 loose = TouchingCubes(2, 5, 1e-2, 1e-5);
-            var plain = new MeshRobustRepair(new DMesh3(loose));
-            Assert.True(plain.Apply());
-            var first = new DMesh3(plain.Mesh);
-            plain.Mesh = new DMesh3(loose);
-            Assert.True(plain.Apply());
-            Assert.Equal("", Invariance.Difference(first, plain.Mesh));
-            foreach (Similarity s in Similarity.All()) {
-                MeshRobustRepair repair = Repaired(Invariance.Transformed(loose, s));
-                DMesh3 back = Invariance.MappedBack(repair.Mesh, s);
-                Assert.InRange(Invariance.Volume(back), 1999.8, 2000.2);
-                Assert.Equal(plain.RepeatedTrianglesDropped, repair.RepeatedTrianglesDropped);
-                if (s.IsExact)
-                    Assert.Equal("", Invariance.Difference(first, back));
+            Similarity s = Similarity.All().Single(x => x.Name == frame);
+            MeshRobustRepair plain = TouchingCubesPlain.Value, repair = Repaired(Invariance.Transformed(TouchingCubes(2, 5, 1e-2, 1e-5), s));
+            DMesh3 back = Invariance.MappedBack(repair.Mesh, s);
+            Assert.InRange(Invariance.Volume(back), 1999.8, 2000.2);
+            Assert.Equal(plain.RepeatedTrianglesDropped, repair.RepeatedTrianglesDropped);
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(plain.Mesh, back));
+        }
+
+        [Fact]
+        public void CubesThatTouch_WithCopies_Twice()
+        {
+            MeshRobustRepair plain = TouchingCubesPlain.Value, again = new MeshRobustRepair(TouchingCubes(2, 5, 1e-2, 1e-5));
+            for (int run = 0; run < 2; ++run) {
+                again.Mesh = TouchingCubes(2, 5, 1e-2, 1e-5);
+                Assert.True(again.Apply());
+                Assert.Equal("", Invariance.Difference(plain.Mesh, again.Mesh));
+                Assert.Equal(plain.RepeatedTrianglesDropped, again.RepeatedTrianglesDropped);
             }
         }
 
